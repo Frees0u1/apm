@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>apm design prototype</title>
+<!--
+  Static design prototype for the apm Paseo plugin. Not shipped.
+  Query: ?theme=light|dark &view=tasks|reviews|settings|onboard|states &compact=1 &drag=1 &sheet=1
+  Token values are copied from Paseo 0.18.2's built-in "light" and default dark themes
+  (app-dist bundle). The implementation must read them from props.theme.colors, never hardcode.
+  Host chrome (sidebar, screen header) is an approximation drawn only for context.
+-->
+<style>
+  :root[data-theme=light]{
+    --surface0:#ffffff;--surface1:#fafafa;--surface2:#f4f4f5;--border:#e4e4e7;
+    --foreground:#1a1a1e;--foregroundMuted:#71717a;--accent:#20744A;--accentForeground:#ffffff;
+    --statusSuccess:#3e704a;--statusWarning:#7b5d39;--statusDanger:#9d433b;
+    --hostSidebar:#f4f4f5;
+  }
+  :root[data-theme=dark]{
+    --surface0:#181B1A;--surface1:#1E2120;--surface2:#272A29;--border:#252B2A;
+    --foreground:#fafafa;--foregroundMuted:#A1A5A4;--accent:#20744A;--accentForeground:#ffffff;
+    --statusSuccess:#6cb17b;--statusWarning:#c09664;--statusDanger:#d8847b;
+    --hostSidebar:#141716;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    background:var(--surface0);color:var(--foreground);font-size:14px;line-height:20px;
+    font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+  .mono{font-family:SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:12px}
+  .muted{color:var(--foregroundMuted)}
+  svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  svg.i14{width:14px;height:14px}
+
+  /* host approximation */
+  .app{display:grid;grid-template-columns:240px 1fr;height:100vh}
+  .compact .app{grid-template-columns:1fr}
+  .host-side{background:var(--hostSidebar);border-right:1px solid var(--border);padding:12px 8px;display:flex;flex-direction:column;gap:2px}
+  .compact .host-side{display:none}
+  .host-row{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:6px;color:var(--foregroundMuted);font-size:14px}
+  .host-row.on{background:var(--surface2);color:var(--foreground);font-weight:500}
+  .host-sep{height:1px;background:var(--border);margin:8px 4px}
+  .host-head{height:44px;display:flex;align-items:center;padding:0 16px;font-weight:600;font-size:14px;border-bottom:1px solid var(--border)}
+  .compact .host-head{justify-content:center;height:48px}
+  .screen{display:flex;flex-direction:column;min-width:0;min-height:0}
+
+  /* plugin toolbar */
+  .bar{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--border)}
+  .compact .bar{padding:8px 12px}
+  .seg{display:inline-grid;grid-auto-flow:column;background:var(--surface2);border-radius:8px;padding:2px}
+  .seg button{height:28px;padding:0 12px;border-radius:6px;font-size:13px;font-weight:500;color:var(--foregroundMuted);display:flex;gap:6px;align-items:center;border:1px solid transparent}
+  .compact .seg button{height:36px;padding:0 16px}
+  .seg button.on{background:var(--surface0);color:var(--foreground);font-weight:600;border-color:var(--border)}
+  .seg .n{font-weight:500;color:var(--foregroundMuted)}
+  .grow{flex:1}
+  .repo{font-size:12px;color:var(--foregroundMuted);display:flex;align-items:center;gap:4px}
+  .compact .repo{display:none}
+  .ib{width:32px;height:32px;display:grid;place-items:center;border-radius:6px;color:var(--foregroundMuted)}
+  .compact .ib{width:40px;height:40px}
+
+  /* board */
+  .board{flex:1;display:grid;grid-auto-flow:column;grid-auto-columns:272px;gap:16px;padding:16px;overflow:auto;align-items:start}
+  .reviews .board{grid-auto-columns:304px}
+  .col{display:flex;flex-direction:column;gap:8px;min-height:0;border-radius:12px;padding:4px;margin:-4px;border:1px solid transparent}
+  .col.target{background:var(--surface2);border-color:var(--accent)}
+  .colh{display:flex;align-items:baseline;gap:8px;height:28px;padding:4px 4px 0}
+  .colh h2{font-size:13px;font-weight:600}
+  .colh .n{font-size:12px;font-weight:500;color:var(--foregroundMuted)}
+  .slot{height:64px;border:1px dashed var(--border);border-radius:8px}
+  .col.target .slot.drop{border-color:var(--accent);border-style:dashed}
+
+  .card{background:var(--surface1);border:1px solid var(--border);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px}
+  .card.lifted{opacity:.4}
+  .card.pending .meta{opacity:.6}
+  .card.ghost{box-shadow:0 8px 24px rgba(0,0,0,.18);width:256px;position:absolute}
+  .t{font-size:14px;font-weight:500;line-height:20px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .meta{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--foregroundMuted);min-height:24px}
+  .move{display:flex;align-items:center;gap:2px;font-size:12px;font-weight:500;color:var(--foregroundMuted);padding:2px 6px;margin-right:-6px;border-radius:6px;height:24px}
+  .move:active,.move.pressed{background:var(--surface2)}
+  .pill{font-size:12px;font-weight:500;color:var(--foregroundMuted);background:var(--surface2);border-radius:4px;padding:0 6px;line-height:20px}
+  .ck{display:inline-flex;align-items:center;gap:4px;font-weight:500}
+  .ck.pass{color:var(--statusSuccess)} .ck.fail{color:var(--statusDanger)} .ck.pending{color:var(--statusWarning)}
+  .acts{display:flex;align-items:center;gap:8px}
+  .btn{height:32px;padding:0 12px;border-radius:6px;font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:6px;background:var(--surface2);color:var(--foreground)}
+  .btn.quiet{background:none;color:var(--foregroundMuted);font-weight:500;padding:0 6px}
+  .btn.primary{background:var(--accent);color:var(--accentForeground)}
+  .btn[disabled]{opacity:.5}
+  .sum{border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:12px;font-size:13px}
+  .sum h3{font-size:12px;font-weight:600;color:var(--foregroundMuted);margin-bottom:4px}
+  .quote{border-left:2px solid var(--border);padding-left:10px}
+  .files{display:flex;flex-direction:column;gap:2px}
+  .link{color:var(--foregroundMuted);font-size:12px;display:inline-flex;align-items:center;gap:4px;text-decoration:underline;text-underline-offset:2px}
+  .err-inline{color:var(--statusDanger);font-size:12px;display:flex;gap:6px;align-items:flex-start}
+
+  /* compact */
+  .pills{display:flex;gap:8px;overflow-x:auto;padding:8px 12px;border-bottom:1px solid var(--border);scrollbar-width:none}
+  .pills button{flex:none;height:32px;padding:0 12px;border-radius:16px;background:var(--surface2);font-size:13px;font-weight:500;display:flex;gap:6px;align-items:center}
+  .pills button .n{color:var(--foregroundMuted);font-size:12px}
+  .pills button.on{background:var(--foreground);color:var(--surface0);font-weight:600}
+  .pills button.on .n{color:var(--surface0);opacity:.7}
+  .list{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+  .compact .move{height:32px;padding:4px 8px}
+
+  /* sheet / modal approximation */
+  .scrim{position:fixed;inset:0;background:rgba(0,0,0,.4);display:flex;align-items:flex-end;justify-content:center}
+  .sheet{background:var(--surface0);width:100%;border-radius:16px 16px 0 0;padding:8px 0 24px;border-top:1px solid var(--border)}
+  .sheet .grab{width:36px;height:4px;border-radius:2px;background:var(--border);margin:0 auto 8px}
+  .sheet h4{font-size:16px;font-weight:600;padding:8px 20px 12px}
+  .opt{display:flex;align-items:center;height:48px;padding:0 20px;font-size:15px;font-weight:500;gap:12px}
+  .opt.cur{color:var(--foregroundMuted)}
+  .opt .grow{flex:1}
+
+  /* settings / onboarding */
+  .form{max-width:600px;width:100%;margin:0 auto;padding:24px 16px;display:flex;flex-direction:column;gap:24px;overflow:auto}
+  .sec h3{font-size:13px;font-weight:600;color:var(--foregroundMuted);margin:0 4px 8px}
+  .sc{background:var(--surface1);border:1px solid var(--border);border-radius:12px}
+  .row{display:grid;grid-template-columns:180px 1fr;gap:12px;align-items:start;padding:12px 16px;border-top:1px solid var(--border)}
+  .row:first-child{border-top:0}
+  .compact .row{grid-template-columns:1fr;gap:6px}
+  .compact .onb{padding-top:48px}
+  .compact .in{font-size:16px}
+  .row label{font-size:14px;font-weight:500;padding-top:6px}
+  .row .hint{font-size:12px;color:var(--foregroundMuted);margin-top:4px}
+  .row .errt{font-size:12px;color:var(--statusDanger);margin-top:4px;display:flex;gap:4px;align-items:center}
+  .in{height:36px;border:1px solid var(--border);border-radius:6px;background:var(--surface0);padding:0 10px;font-size:14px;width:100%;color:var(--foreground)}
+  .in.bad{border-color:var(--statusDanger)}
+  .tags{display:flex;flex-wrap:wrap;gap:6px;border:1px solid var(--border);border-radius:6px;background:var(--surface0);padding:5px}
+  .tag{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 4px 0 8px;border-radius:4px;background:var(--surface2);font-size:13px;font-weight:500}
+  .tag svg{color:var(--foregroundMuted)}
+  .onb{max-width:420px;width:100%;margin:0 auto;padding:96px 16px 24px;display:flex;flex-direction:column;gap:16px}
+  .onb h2{font-size:20px;font-weight:600;line-height:28px}
+  .id{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--foregroundMuted)}
+  .dot{width:8px;height:8px;border-radius:4px;background:var(--statusSuccess)}
+
+  /* states sheet */
+  .sgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;padding:16px;overflow:auto;align-content:start}
+  .sgrid figure{display:flex;flex-direction:column;gap:8px}
+  .states figcaption{font-size:12px;color:var(--foregroundMuted)}
+  .sk{background:var(--surface2);border-radius:8px}
+  .banner{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--statusDanger);border-radius:8px;background:var(--surface1);font-size:13px}
+  .banner svg{color:var(--statusDanger)}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--foreground);color:var(--surface0);padding:10px 14px;border-radius:8px;font-size:13px;display:flex;gap:8px;align-items:center}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const q = new URLSearchParams(location.search);
+const theme = q.get('theme') || 'light', view = q.get('view') || 'tasks', compact = q.get('compact') === '1';
+const drag = q.get('drag') === '1', sheet = q.get('sheet') === '1';
+document.documentElement.dataset.theme = theme;
+if (compact) document.body.classList.add('compact');
+
+const P = { // lucide paths
+  check:'<path d="M20 6 9 17l-5-5"/>', x:'<path d="M18 6 6 18M6 6l12 12"/>',
+  cc:'<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>', cx:'<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/>',
+  cd:'<path d="M10.1 2.18a9.93 9.93 0 0 1 3.8 0M17.6 3.71a9.95 9.95 0 0 1 2.69 2.7M21.82 10.1a9.93 9.93 0 0 1 0 3.8M20.29 17.6a9.95 9.95 0 0 1-2.7 2.69M13.9 21.82a9.94 9.94 0 0 1-3.8 0M6.4 20.29a9.95 9.95 0 0 1-2.69-2.7M2.18 13.9a9.93 9.93 0 0 1 0-3.8M3.71 6.4a9.95 9.95 0 0 1 2.7-2.69"/>',
+  down:'<path d="m6 9 6 6 6-6"/>', up:'<path d="m18 15-6-6-6 6"/>', refresh:'<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  gear:'<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  kanban:'<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7M12 7v4M16 7v9"/>',
+  alert:'<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>', ext:'<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  copy:'<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  bot:'<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/>',
+  folder:'<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+};
+const I = (n, s='') => `<svg class="i ${s}" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
+
+const STATES = ['Backlog','Triage','PendingPick','Working','PendingReview','PendingUser'];
+const ISSUES = {
+  Backlog:[[188,'Export board as CSV for weekly review','6d'],[175,'Keyboard shortcut to jump between columns','2w']],
+  Triage:[[214,'Approve button stays disabled after force-push','1h'],[212,'Column order resets when config file is edited by hand','3h']],
+  PendingPick:[[209,'Show agent run link on cards that are in progress','5h']],
+  Working:[[203,'Dark theme: drop target border is invisible on some hosts','12m'],[198,'Summary should list failing checks before passing ones and collapse the long tail','40m']],
+  PendingReview:[],
+  PendingUser:[[190,'Decide whether drafts belong on the review board at all','1d']],
+};
+const issueCard = ([n,t,ago], st, extra='') => `<article class="card ${extra}" aria-label="#${n} ${t}">
+  <a class="t">${t}</a>
+  <div class="meta"><span>#${n}</span><span>·</span><span>${ago}</span><span class="grow"></span>
+  ${extra.includes('pending') ? '<span class="muted">Moving…</span>' : `<button class="move" aria-label="Move #${n}">Move${I('down','i14')}</button>`}</div></article>`;
+
+const host = (body, title='APM') => `<div class="app">
+  <nav class="host-side" aria-label="host sidebar (approximation)">
+    <div class="host-row">${I('bot')}Agents</div>
+    <div class="host-row on">${I('kanban')}APM</div>
+    <div class="host-sep"></div>
+    <div class="host-row">${I('folder')}acme/widgets</div>
+    <div class="host-row">${I('folder')}docs-site</div>
+  </nav>
+  <section class="screen ${view}"><header class="host-head">${title}</header>${body}</section></div>`;
+
+const bar = (tab) => `<div class="bar" role="toolbar">
+  <div class="seg" role="tablist">
+    <button role="tab" class="${tab==='tasks'?'on':''}" aria-selected="${tab==='tasks'}">Tasks</button>
+    <button role="tab" class="${tab==='reviews'?'on':''}" aria-selected="${tab==='reviews'}">Reviews<span class="n">3</span></button>
+  </div>
+  <span class="grow"></span>
+  <a class="repo">acme/widgets${I('ext','i14')}</a>
+  <button class="ib" aria-label="Refresh">${I('refresh')}</button>
+  <button class="ib" aria-label="Settings">${I('gear')}</button></div>`;
+
+function tasks() {
+  if (compact) {
+    const cur = 'Triage';
+    return host(bar('tasks') + `<div class="pills" role="tablist">${STATES.map(s=>`<button class="${s===cur?'on':''}" role="tab">${s}<span class="n">${ISSUES[s].length}</span></button>`).join('')}</div>
+      <div class="list">${ISSUES[cur].map(i=>issueCard(i,cur, sheet && i[0]===203 ? '' : '')).join('')}</div>` +
+      (sheet ? `<div class="scrim"><div class="sheet" role="dialog" aria-label="Move #214"><div class="grab"></div><h4>Move #214</h4>
+        ${STATES.map(s=>`<div class="opt ${s===cur?'cur':''}"><span class="grow">${s}</span>${s===cur?I('check'):''}</div>`).join('')}</div></div>` : ''));
+  }
+  const cols = STATES.map(s => {
+    const target = drag && s === 'PendingPick';
+    const cards = ISSUES[s].map(i => issueCard(i, s, drag && i[0]===203 ? 'lifted' : (i[0]===212 && !drag ? '' : ''))).join('');
+    return `<section class="col ${target?'target':''}" aria-label="${s}"><div class="colh"><h2>${s}</h2><span class="n">${ISSUES[s].length}</span></div>
+      ${target?'<div class="slot drop"></div>':''}${cards || (target?'':'<div class="slot"></div>')}</section>`;
+  }).join('');
+  const ghost = drag ? `<div style="position:fixed;left:880px;top:236px;pointer-events:none">${issueCard(ISSUES.Working[0],'', 'ghost')}</div>` : '';
+  return host(bar('tasks') + `<div class="board">${cols}</div>` + ghost);
+}
+
+const PRS = {
+  review:[
+    {n:231,t:'Pin approval to head commit and refuse stale approvals',a:'dev-bot',s:'PendingReview',c:'pass',ago:'2h',open:true,confirm:false},
+    {n:229,t:'Compact layout: one column at a time with a column switcher',a:'mira',s:'PendingReview',c:'pending',ago:'35m',confirm:true},
+    {n:226,t:'Read gh token from the user keychain, never from GH_TOKEN',a:'dev-bot',s:null,c:'fail',ago:'5h'}],
+  changes:[{n:220,t:'Settings: validate state labels against the repo label list',a:'dev-bot',s:'Working',c:'fail',ago:'1d'}],
+  approved:[{n:218,t:'Use host Modal for the move-to sheet',a:'mira',s:'PendingUser',c:'pass',ago:'3h'}],
+  draft:[{n:233,t:'Sidebar badge with review count',a:'dev-bot',s:null,c:'none',ago:'8m'}],
+};
+const CK = {pass:['cc','Checks passed'],fail:['cx','Checks failed'],pending:['cd','Checks running']};
+const prCard = (p, col) => {
+  const ck = CK[p.c] ? `<span class="ck ${p.c}">${I(CK[p.c][0],'i14')}${CK[p.c][1]}</span>` : '';
+  const canApprove = col==='review'||col==='changes';
+  const acts = p.confirm
+    ? `<button class="btn quiet">Cancel</button><button class="btn primary">${I('check','i14')}Approve <span class="mono">3f9c1e2</span></button>`
+    : `<button class="btn quiet" aria-expanded="${!!p.open}">Summary${I(p.open?'up':'down','i14')}</button>${canApprove?`<button class="btn">${I('check','i14')}Approve</button>`:''}`;
+  const sum = p.open ? `<div class="sum">
+    <div><h3>Latest verdict</h3><div class="quote">pass: approval is pinned to the head commit and a stale sha is refused; adds one test for force-push.</div></div>
+    <div><h3>Checks</h3><div class="files"><span class="ck pass">${I('cc','i14')}test (node 22)</span><span class="ck pass">${I('cc','i14')}typecheck</span></div></div>
+    <div><h3>Changes <span class="mono" style="font-weight:500">+86 −12 · 4 files</span></h3><div class="files mono">
+      <span>server/gh.ts</span><span>shared/contracts.ts</span><span>client/Screen.tsx</span><span>test/approve.test.ts</span></div></div>
+    <div><h3>Description</h3><div>The client sends the head sha the reviewer saw; the server submits the review with <span class="mono">commit_id</span> and fails instead of approving newer code.</div></div>
+    <a class="link">Open on GitHub${I('ext','i14')}</a></div>` : '';
+  return `<article class="card"><a class="t">${p.t}</a>
+    <div class="meta"><span>#${p.n}</span><span>·</span><span>${p.a}</span><span>·</span><span>${p.ago}</span></div>
+    <div class="meta">${p.s?`<span class="pill">${p.s}</span>`:''}${ck}</div>
+    <div class="acts" style="justify-content:flex-end">${acts}</div>${sum}</article>`;
+};
+const PCOL = {review:'To review',changes:'Changes requested',approved:'Approved',draft:'Draft'};
+function reviews() {
+  if (compact) {
+    return host(bar('reviews') + `<div class="pills">${Object.keys(PCOL).map(k=>`<button class="${k==='review'?'on':''}">${PCOL[k]}<span class="n">${PRS[k].length}</span></button>`).join('')}</div>
+      <div class="list">${PRS.review.map(p=>prCard(p,'review')).join('')}</div>`);
+  }
+  return host(bar('reviews') + `<div class="board">${Object.keys(PCOL).map(k=>`<section class="col"><div class="colh"><h2>${PCOL[k]}</h2><span class="n">${PRS[k].length}</span></div>${PRS[k].map(p=>prCard(p,k)).join('')||'<div class="slot"></div>'}</section>`).join('')}</div>`);
+}
+
+function settings() {
+  const row = (l, ctl, hint='', err='') => `<div class="row"><label>${l}</label><div>${ctl}${err?`<div class="errt">${I('alert','i14')}${err}</div>`:''}${hint?`<div class="hint">${hint}</div>`:''}</div></div>`;
+  return host(bar('none').replace('class="ib" aria-label="Settings"','class="ib" aria-label="Settings" aria-pressed="true" style="background:var(--surface2);color:var(--foreground)"') + `<div class="form">
+    <section class="sec"><h3>GitHub</h3><div class="sc">
+      ${row('Repository','<input class="in" value="acme/widgets" autocomplete="off" aria-label="Repository">')}
+      ${row('Signed in as','<div class="id" style="padding-top:6px"><span class="dot"></span>mira</div>')}
+      ${row('Account','<input class="in" placeholder="Active gh account" aria-label="Account">')}
+      ${row('gh path','<input class="in mono" value="gh" aria-label="gh path">')}</div></section>
+    <section class="sec"><h3>Board</h3><div class="sc">
+      ${row('State labels', `<div class="tags">${STATES.map(s=>`<span class="tag">${s}${I('x','i14')}</span>`).join('')}<input class="in" style="border:0;height:24px;width:120px;flex:1" placeholder="Add label" aria-label="Add state label"></div>`, '', 'acme/widgets has no PendingUser label')}
+      ${row('Verdict pattern','<input class="in mono" value="verdict|review" aria-label="Verdict pattern">')}</div></section>
+    <div style="display:flex;align-items:center;gap:12px"><span class="mono muted grow">~/.config/apm/config.json</span><button class="btn">Cancel</button><button class="btn primary">Save</button></div>
+  </div>`);
+}
+
+function onboard() {
+  return host(`<div class="onb">
+    <h2>Choose a repository</h2>
+    <div><input class="in" placeholder="owner/name" aria-label="Repository" autocomplete="off"></div>
+    <button class="btn primary" style="height:44px;justify-content:center">Connect</button>
+    <div class="id"><span class="dot"></span>Acting as mira via gh</div>
+  </div>`);
+}
+
+function states() {
+  const skCol = (h) => `<section class="col"><div class="colh"><h2>${h}</h2><span class="n">–</span></div><div class="sk" style="height:76px"></div><div class="sk" style="height:96px"></div></section>`;
+  return host(bar('tasks') + `<div class="sgrid">
+    <figure><figcaption>Loading: real column names, placeholders at card height</figcaption>${skCol('Backlog')}</figure>
+    <figure><figcaption>Empty column (wide): dashed drop slot only</figcaption><section class="col"><div class="colh"><h2>PendingReview</h2><span class="n">0</span></div><div class="slot"></div></section></figure>
+    <figure><figcaption>Board failed to load</figcaption><div class="banner" role="alert">${I('alert')}<span class="grow">Couldn’t load issues: GitHub returned 502</span><button class="btn">Retry</button></div></figure>
+    <figure><figcaption>gh not signed in</figcaption><div class="banner" role="alert" style="flex-wrap:wrap">${I('alert')}<span class="grow">gh is not signed in</span><span class="mono" style="width:100%;display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:var(--surface2);border-radius:6px">gh auth login<button class="ib" aria-label="Copy command" style="width:24px;height:24px">${I('copy','i14')}</button></span></div></figure>
+    <figure><figcaption>Moving (optimistic, waiting for GitHub)</figcaption>${issueCard([214,'Approve button stays disabled after force-push','1h'],'','pending')}</figure>
+    <figure><figcaption>Approve refused: head changed</figcaption><article class="card"><a class="t">Pin approval to head commit</a><div class="meta"><span>#231</span><span>·</span><span>dev-bot</span></div>
+      <div class="err-inline">${I('alert','i14')}<span>New commits since you looked. Not approved.</span></div><div class="acts" style="justify-content:flex-end"><button class="btn quiet">Summary${I('down','i14')}</button><button class="btn">${I('check','i14')}Approve</button></div></article></figure>
+    <figure><figcaption>Approving</figcaption><article class="card"><a class="t">Compact layout: one column at a time</a><div class="meta"><span>#229</span></div><div class="acts" style="justify-content:flex-end"><button class="btn primary" disabled>Approving…</button></div></article></figure>
+    <figure><figcaption>Summary loading / failed</figcaption><article class="card"><a class="t">Read gh token from keychain</a><div class="sum"><div class="sk" style="height:12px;width:60%"></div><div class="sk" style="height:12px;width:85%"></div><div class="err-inline">${I('alert','i14')}<span>Couldn’t load summary</span><a class="link">Retry</a></div></div></article></figure>
+  </div><div class="toast" role="status">${I('alert','i14')}Couldn’t move #203. Moved back to Working.</div>`);
+}
+
+document.getElementById('root').innerHTML = ({tasks, reviews, settings, onboard, states})[view]();
+</script>
+</body>
+</html>

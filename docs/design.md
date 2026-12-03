@@ -1,0 +1,360 @@
+# APM interface design
+
+APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by my latest review), and **Settings**.
+
+This document is the visual and interaction spec. A static prototype that renders every frame described here is at `docs/design/prototype.html`, using real Paseo token values. Open it with query params: `?theme=light|dark&view=tasks|reviews|settings|onboard|states&compact=1&drag=1&sheet=1`. The screenshots in `docs/design/` were taken from it.
+
+The sidebar and screen header in the mockups approximate the host chrome; only the area under the header is ours.
+
+## 1. Fitting into Paseo
+
+### 1.1 Color tokens
+
+The plugin gets exactly 11 colors from `props.theme.colors`. Below are the values Paseo 0.18.2 ships for its built-in light theme and default dark theme, used here only to draw the mockups. Code must read them from props, never hardcode them.
+
+| Token | Light | Dark | APM uses it for |
+| --- | --- | --- | --- |
+| `surface0` | `#ffffff` | `#181B1A` | Screen background, active segment, input fields, sheet |
+| `surface1` | `#fafafa` | `#1E2120` | Cards, settings groups, error banner fill |
+| `surface2` | `#f4f4f5` | `#272A29` | Segmented-control track, state-label pill, secondary button, skeleton blocks, drop-target column fill |
+| `border` | `#e4e4e7` | `#252B2A` | Card outline, toolbar divider, summary divider, empty-column dashed slot |
+| `foreground` | `#1a1a1e` | `#fafafa` | Titles, primary text, active column pill fill (inverted) |
+| `foregroundMuted` | `#71717a` | `#A1A5A4` | Metadata, counts, quiet buttons, section headings, icons |
+| `accent` | `#20744A` | `#20744A` (other dark themes: `#e4e4e7`, `#3b6fcf`, `#d97757`) | Drop-target outline and slot, confirm-approve fill, Save/Connect |
+| `accentForeground` | `#ffffff` | `#ffffff` (zinc dark: `#18181b`) | Text on accent fills only |
+| `statusSuccess` | `#3e704a` | `#6cb17b` | Passing checks, signed-in dot |
+| `statusWarning` | `#7b5d39` | `#c09664` | Running checks |
+| `statusDanger` | `#9d433b` | `#d8847b` | Failing checks, error text, error banner outline |
+
+Rules that follow from the real palettes:
+
+- **Accent changes per theme.** It is green in the default themes, near-white in zinc dark, and blue or orange in others. Use it only as a fill under `accentForeground`, or as a 1px outline. Never use it as text on a surface.
+- **In dark themes, `border` is almost the same as `surface2`** (`#252B2A` vs `#272A29`). Separate things by surface step (surface0 → surface1 → surface2), not by borders alone. The card is `surface1` on a `surface0` screen, so it reads in both themes even if the border disappears.
+- **No alpha tints.** Do not build colors like `${c.statusDanger}1a`, as pr-views and the workbench do; the token format is not part of the contract. Status colors appear only as text, icons and 1px outlines. They are muted and text-safe in both palettes.
+- **One shadow-free plane.** Cards have no shadow. The drag image on web is drawn by the browser.
+- **State never relies on color alone.** Checks show a distinct icon shape plus a word. The drop target changes fill and outline and shows an insertion slot. Errors carry an `AlertCircle` icon and text. The selected column pill is inverted and bold.
+
+### 1.2 Type, spacing, radius, touch (host scale)
+
+Values come from the Paseo app bundle:
+
+- **Font**: the host's `system-ui` stack, so do not set `fontFamily`. The one exception is monospace for commit SHAs, file paths and the gh path: `Platform.select({ ios: "Menlo", default: "monospace" })`, as pr-views does.
+- **Sizes**: 12 (meta), 13 (controls, column titles, summary body), 14 (card titles), 16 (sheet title), 20 (onboarding heading). Nothing below 12; the skeleton uses 11 in `Block`.
+- **Weights**: 500 and 600 only.
+- **Numbers**: `fontVariant: ["tabular-nums"]` on counts and `#123`.
+- **Spacing** uses a 4-point grid: 4, 8, 12, 16, 24.
+- **Radii**: 4 (pills, tags), 6 (buttons, inputs), 8 (cards, segmented track, banners), 12 (settings groups), 16 (column pills, sheet top).
+- **Touch targets**: 44 on touch and 36 with a pointer (host `TOUCH_TARGET`). Small visual controls such as Move get `hitSlop` up to 44 on compact.
+
+### 1.3 Host components to reuse (`@getpaseo/plugin/client/ui` and `/client`)
+
+| Need | Use | Instead of |
+| --- | --- | --- |
+| Icons | `Icon` with Lucide names: `Check`, `X`, `CircleCheck`, `CircleX`, `CircleDashed`, `ChevronDown`, `ChevronUp`, `RefreshCw`, `Settings`, `AlertCircle`, `ExternalLink`, `Copy` | Glyphs such as `●` |
+| Move-to picker | `Modal` + `Modal.Content`. Host-styled, keyboard-dismissable, and pr-views uses it for dialogs | Inline chip expansion |
+| Transient results | `useToast()`: `.error(...)` for a failed move, `.show(..., { variant: "success" })` for an approval | A persistent `ErrorLine` above the board |
+| Settings form | `SettingsSection`, `SettingsCard`, `SettingsRow` (`error` prop for field errors), `SettingsInput` | Hand-made `TextInput` fields |
+| Rich text | `Markdown` for the verdict comment and the PR description | Plain `Text` with `numberOfLines` |
+| Links out | `openExternalUrl` from `@getpaseo/plugin/client`, or `ExternalLink` | `client/web.ts` (duplicates the SDK) |
+| Copy | `copyText` for `gh auth login` | — |
+| Text input | Host `TextInput` (integrates with modal keyboard positioning) | RN `TextInput` |
+| Scroll | Host `ScrollView` / `FlatList` (sheet gestures) | RN `ScrollView` |
+| First config load | `Loading` | `"Loading…"` text |
+
+### 1.4 Layout modes
+
+- `layout.compact` is true below 600px wide (host breakpoints xs/sm). Two modes are enough:
+  - **Wide (≥600)**: the board scrolls horizontally, and columns sit side by side.
+  - **Compact (<600)**: one column at a time, picked from a horizontally scrolling pill row. Cards are full width, refresh is pull-to-refresh (`RefreshControl`, as in pr-views), and the toolbar loses the repo link and the Refresh button.
+- `layout.platform === "web"` is the only place drag and drop exists (HTML5 DnD). On iOS and Android the Move control is the only way to move a card. It is visible on every platform, so the two are equal entry points.
+- Do not rely on hover. Hover may add a `surface2` background to quiet buttons on web (`({ hovered, pressed })` style function), but nothing is revealed only on hover.
+
+### 1.5 Ecosystem conventions taken (and not taken)
+
+- **Taken from paseo-kanban:**
+  - The drop target is a `surface2` fill with an `accent` outline, plus a dashed accent insertion slot.
+  - Failed moves report through `toast.error`.
+  - Card radius 8, padding 12, gap 8 between cards.
+  - The primary button is an accent fill.
+- **Taken from pr-views:**
+  - Host `Modal` for dialogs, host `Markdown` for bodies, monospace for code-like strings, and pull-to-refresh on compact.
+  - pr-views kept (and later dropped) the same compact column-pill switcher I specify here.
+- **Not taken:**
+  - **Boxed columns** (kanban: `surface1` column with a 2px border holding `surface2` cards). That nests a box in a box; APM columns are unboxed and only the cards are surfaces.
+  - **Long-press-to-drag on native.** Kanban's only native move path is long-press drag, which conflicts with scrolling. APM uses the visible Move control instead.
+  - **The workbench's hardcoded palettes and box shadows.**
+  - **A second in-screen title.** The host already draws the screen header ("APM" with the sidebar icon), and the toolbar sits directly under it.
+
+### 1.6 Where the current skeleton departs from this
+
+Line numbers refer to `client/Screen.tsx` as of this review (310 lines, English strings).
+
+| Where | Issue | Fix |
+| --- | --- | --- |
+| L28–34 `ApmScreen` toolbar | Three equal chips make Settings a peer of the two boards. The inverted `foreground` chip fill is heavy. `repo · as user` text competes with the tabs. | Tasks/Reviews segmented control on the left. Right side: repo link (wide only), Refresh, and a Settings icon button (`aria-pressed` when open). See 2.1. |
+| L36, L78, L132 | Bare "Loading…" text. | `Loading` for the first config read. Board skeleton (real column headers plus card-height blocks) for issues and PRs. |
+| L37 | A config read error leaves the user stuck with no retry. | Error banner with Retry. "gh not signed in" gets its own state (2.5). |
+| L82 | A failed move shows a persistent `ErrorLine` that pushes the board down until the next mutation. | `toast.error("Couldn't move #N. Moved back to <State>.")` |
+| L105, L170, `client/web.ts` | Custom `openExternal`. | `openExternalUrl` from the SDK. Delete `client/web.ts`. |
+| L108–118 `IssueCard` | "Move to…" expands chips inside the card, so the card grows and the column reflows. | `Move` quiet control opens a host `Modal` list (2.2.3). |
+| L126 | — | Keep these column titles. They are the spec's titles. |
+| L127, L174 | `●` glyph plus color. "No checks" is noise. State label, author and checks are crammed onto one text line. | `CircleCheck` / `CircleX` / `CircleDashed` icon plus word. Omit when `none`. Two meta lines (2.3.1). |
+| L162 | The 4s auto-cancel is fine, but the confirm label doesn't show what is being approved. | Confirm reads `Approve 3f9c1e2` (short head SHA, mono) and auto-cancels after 5s (2.3.2). |
+| L175–186 | Summary and Approve sit left-aligned and compete with the title. | Actions right-aligned: Summary (quiet) then Approve (secondary). |
+| L193–198 `Block` | `fontSize: 11`. `numberOfLines={12}` cuts Markdown into raw text. | 12/600 muted headings and host `Markdown` (2.3.3). |
+| L213–231 `Settings` | Hand-made fields. Instructions are packed into labels ("comma-separated, in order", "empty = active account"). The paragraph explains GH_TOKEN. | Host `Settings*` components, two sections, a field-level `error`. The GH_TOKEN explanation belongs in `OVERVIEW.md`, not the UI (2.4). |
+| L242–245 `Board` | Padding 12, gap 12, and the horizontal board is also used on compact. | Wide: padding 16, gap 16. Compact: the pill switcher plus one list. |
+| L250–252 `Column` | Boxed `surface1` column with `surface0` cards inside: a box in a box, and in dark the card is darker than its column. A highlight that only recolors the border is invisible in dark (border ≈ surface2). | Unboxed column; target = `surface2` fill + `accent` outline + slot. |
+| L261–268 `CardList` | Empty text "Drop here" / "Empty". | Wide: a dashed `border` slot with no text. Compact: "No issues in <State>" (the only text in an otherwise blank screen). |
+| L270–271 `Card` | Radius 10, padding 10, `surface0`. | Radius 8, padding 12, `surface1`. |
+| L274–292 `Chip`, `SmallButton` | `minHeight: 32` on touch. | 36 pointer / 44 touch (hitSlop is fine). Pressed opacity 0.85. Disabled 0.5. |
+| `client/dnd.tsx` | The source card is not dimmed. There is no `dragend`, so the hover highlight can stick after a cancelled drag. `dragleave` fires when the pointer enters a child card, so the highlight flickers. | Dim the source in `dragstart` and restore it in `dragend`. Count `dragenter`/`dragleave`, or check `relatedTarget` containment. Clear on `drop` and `dragend`. |
+| Everywhere | No reduced-motion handling. | `AccessibilityInfo.isReduceMotionEnabled()` plus `reduceMotionChanged`. With it on, skip translate and keep instant swaps (section 3). |
+
+## 2. Screens
+
+### 2.1 Shell
+
+Below the host header there is one toolbar row and then content. The toolbar is 48px tall on wide and 52px on compact, has 16/12 horizontal padding, and a 1px `border` bottom divider.
+
+- **Left: segmented control `Tasks | Reviews 3`.**
+  - Track is `surface2`, radius 8, padding 2.
+  - Segments are 28px tall (36 on compact), 13/500 `foregroundMuted`.
+  - Active segment: `surface0` fill, 1px `border`, 13/600 `foreground`.
+  - The number on Reviews is the count of **To review** PRs. It is the one number worth carrying across views because it means "someone is waiting on me". It is 13/500 muted and hidden at 0.
+- **Right:**
+  - `owner/name ↗`, 12 muted, wide only. It opens the repo and shows which repo this is.
+  - **Refresh** (`RefreshCw` 16, icon button 32/40). While a refetch runs, the icon is replaced by a small `ActivityIndicator` in `foregroundMuted`.
+  - **Settings** (`Settings` 16). When Settings is open, this button shows `surface2` fill with `foreground` color and `aria-pressed`, and no segment is selected.
+- **Why Settings is a button, not a third segment:** the coordinator asked for tabs "Tasks, Reviews, Settings", and all three are still reachable with those labels. Settings is visited once and the boards daily, so a peer segment would give a rare action the same weight as the two boards. If a third segment is preferred, the rest of this spec still holds.
+- **Not configured:** the toolbar is hidden and onboarding fills the screen (2.4.1).
+
+### 2.2 Tasks
+
+Frames: `tasks-wide-light-drag.png`, `tasks-wide-dark.png`, `tasks-compact-light-move.png`, `tasks-compact-dark.png`.
+
+#### 2.2.1 Columns (wide)
+
+- Width 272, gap 16, board padding 16, scrolling horizontally.
+- Each column scrolls vertically on its own, and the header stays visible.
+- Header: 28px tall. Label name 13/600 `foreground`, then count 12/500 `foregroundMuted` 8px to the right, tabular. No background, no box.
+- Columns follow config order. A leading **No state** column appears only when such issues exist. It is not a drop target, because removing the state label is not a move.
+- Cards stack with 8px gaps.
+
+#### 2.2.2 Issue card
+
+Top to bottom:
+
+| Element | Spec |
+| --- | --- |
+| Container | `surface1`, 1px `border`, radius 8, padding 12, gap 8. No shadow. |
+| Title | 14/500 `foreground`, line height 20, max 3 lines. Pressable as a link: opens the issue (`accessibilityRole="link"`, label "Open issue #N"). |
+| Meta row (min height 24) | `#188` · `6d` in 12/500 `foregroundMuted`, tabular. Age is `updatedAt` relative (`12m`, `5h`, `6d`, `2w`). Then a flexible spacer. |
+| Move control | Right end of the meta row: `Move` 12/500 `foregroundMuted` plus `ChevronDown` 14. Visual 24 high with 6px padding and radius 6, pressed/hovered `surface2`. hitSlop to 44 on compact. Label "Move #188". |
+
+There is no state pill on issue cards because the column already says the state.
+
+#### 2.2.3 Move control
+
+1. Press Move. A host `Modal` opens titled `Move #214`. On compact it presents as a bottom sheet (assumed; see section 5).
+2. The body lists every configured state in column order as full-width rows, min height 44 (48 on compact), 14/500 `foreground`.
+3. The current state row is `foregroundMuted`, has a trailing `Check` icon, `accessibilityState={{ selected: true, disabled: true }}`, and does nothing on press.
+4. Choosing a row closes the modal at once and runs the same optimistic move as a drop.
+5. Escape, the scrim, and the host close button dismiss it. Focus returns to the Move control.
+
+There is no "Cancel" row; the host close is enough.
+
+#### 2.2.4 Drag and drop (web only)
+
+| Phase | Visual |
+| --- | --- |
+| Pick up (`dragstart`) | The source card drops to opacity 0.4 and stays in place (keeps the gap). The browser draws the drag image; we add none. Cursor: `grab` at rest, `grabbing` while dragging. |
+| Over a valid target (`dragover` on another state column) | That column gets a `surface2` fill, a 1px `accent` outline, and radius 12 with 4px bleed. A 64px dashed 1px `accent` slot appears at the top of its list (where the card will land). The source column is never highlighted. |
+| Over an invalid area or the source column | No highlight; `dropEffect` stays `none`. |
+| Drop | Optimistic: the card leaves the source and appears first in the target, fading in (3). Its meta row shows `Moving…` (12 muted) in place of the Move control until the server answers. The rest of the card is unchanged. |
+| Success | Nothing extra; the card's new place is the confirmation. A background refetch reconciles order. |
+| Failure | The card returns to its original column (same insert motion). Then `toast.error("Couldn't move #203. Moved back to Working.")`. The toast carries the reason when the server gives one. |
+| Cancel (Esc or drop outside) | `dragend` restores opacity and clears the highlight. |
+
+During a move, that card's Move control is disabled, so a second move cannot race the first.
+
+#### 2.2.5 Compact
+
+1. The column pill row sits under the toolbar: a horizontal ScrollView with 12px padding, 8px gaps and a bottom divider.
+2. Each pill is 32 high (44 hit), radius 16, `surface2`, 13/500 `foreground`, with the count 12 muted.
+3. The selected pill is a `foreground` fill with `surface0` text at 600, and the count at 0.7 opacity.
+4. The selected pill is scrolled into view on mount and on change. The selection persists per view across visits.
+5. Below the row is the full-width list of the selected column: padding 12, gap 8, and pull-to-refresh.
+6. An empty column shows `No issues in Triage`, 13 muted, centred 48px from the top.
+
+### 2.3 Reviews
+
+Frames: `reviews-wide-light.png`, `reviews-wide-dark.png`, `reviews-compact-dark.png`.
+
+The columns are fixed: **To review / Changes requested / Approved / Draft**. They are 304 wide; the extra width over Tasks is because the summary expands inline. Headers, gaps and the compact pill switcher work as in Tasks. PR cards are not draggable.
+
+#### 2.3.1 PR card
+
+| Element | Spec |
+| --- | --- |
+| Container | Same as the issue card. |
+| Title | 14/500, max 3 lines, link to the PR. |
+| Meta line 1 | `#231 · dev-bot · 2h`, 12/500 muted, tabular. |
+| Meta line 2 | State-label pill, then checks. The pill (only when the PR carries a configured state label) is `surface2`, radius 4, padding 0×6, 12/500 muted. Checks are an icon at 14 plus a word at 12/500 in the status color: `CircleCheck` + "Checks passed" (`statusSuccess`), `CircleX` + "Checks failed" (`statusDanger`), `CircleDashed` + "Checks running" (`statusWarning`). With no checks the element is omitted, and the line too if both parts are absent. |
+| Actions row | Right-aligned, gap 8. **Summary** is a quiet button: 13/500 muted, `ChevronDown`/`ChevronUp` 14, `aria-expanded`. **Approve** is secondary: `surface2` fill, 13/600 `foreground`, `Check` 14, height 32 (44 touch), radius 6. Approve appears only in To review and Changes requested; Approved and Draft cards show only Summary. |
+| Summary | Inline below the actions (2.3.3). |
+
+#### 2.3.2 Approve in two steps
+
+1. **Approve** turns the same button into the confirm state: `accent` fill, `accentForeground` text, label `Approve 3f9c1e2`. The 7-character head SHA is in monospace and comes from `pr.headSha`, or `summary.headSha` when loaded. It is the commit the approval will be pinned to. Summary is replaced by a quiet **Cancel**.
+   - Accessible label: "Approve PR #231 at commit 3f9c1e2".
+   - Focus stays on the button, so keyboard users press Enter twice.
+2. Within 5s, press again to submit. Cancel, or 5s without a second press, returns to step 0 with no message.
+3. **Submitting**: label `Approving…`, disabled at opacity 0.5. Cancel is hidden.
+4. **Success**: `toast.show("Approved #231", { variant: "success" })`. The card fades out and the refetch places it in Approved.
+5. **Head changed** (server refuses a stale SHA): the button returns to Approve. An inline error appears under meta line 2 in `statusDanger` 12 with `AlertCircle`: "New commits since you looked. Not approved." The summary query is invalidated so the next look shows the new head.
+6. **Other failure**: the same inline error with the server message, plus Retry in the same row.
+
+#### 2.3.3 Summary, expanded in place
+
+- The expanded summary is part of the card: a 1px `border` divider and 12px top padding, with 12px between sections.
+- Section headings are 12/600 muted. Order is by decision value:
+  1. **Latest verdict** (only if a comment matches the pattern). Host `Markdown` at 13, indented 10 with a 2px `border` rule on the left.
+  2. **Checks**: one line each, icon + name at 12 in status color, failing first, then running, then passing. More than 6 shows `+N more`, a link to the checks page.
+  3. **Changes** `+86 −12 · 4 files`: stats in mono 12 inline with the heading. File paths below in mono 12 `foreground`, at most 8, then `+N more`, a link to the files tab.
+  4. **Description**: host `Markdown` at 13, clipped to 240px. Full text is one tap away via the link below.
+  5. `Open on GitHub ↗`: 12 muted, underlined.
+- **Loading**: two `surface2` bars (12 high, 60% and 85% wide).
+- **Error**: inline `AlertCircle` + "Couldn't load summary" + Retry.
+- A refetch keeps the open state. It is keyed by number and `headSha`, so a new commit reloads automatically.
+
+### 2.4 Settings and onboarding
+
+Frames: `settings-wide-dark.png`, `settings-compact-light.png`, `onboard-compact-light.png`, `onboard-wide-dark.png`.
+
+#### 2.4.1 Onboarding (no repository configured)
+
+A single column, max width 420, centred horizontally, with 96px top padding (48 on compact so the keyboard doesn't cover it). No toolbar.
+
+1. `Choose a repository`, 20/600.
+2. One input with placeholder `owner/name`, accessible label "Repository". Host `TextInput`, 16px on compact so iOS doesn't zoom, `autoCapitalize="none"`, `autoCorrect={false}`.
+3. **Connect**: full width, 44 high, `accent` fill.
+4. An identity line, 13 muted: an 8px dot plus `Acting as mira via gh`.
+   - With gh signed in, the dot is `statusSuccess`.
+   - With gh not signed in, the identity line is replaced by the gh banner (2.5) and Connect is disabled.
+
+Validation errors (bad format, repo not found or no access) appear under the input in `statusDanger` 12 with `AlertCircle`. Everything else keeps its default and lives in Settings.
+
+#### 2.4.2 Settings
+
+Use the host `SettingsSection` and `SettingsCard` with one `SettingsRow` per field, max width 600, centred, scrolling.
+
+- **GitHub**
+  - Repository
+  - Signed in as (read-only, dot plus login)
+  - Account (placeholder "Active gh account")
+  - gh path (mono)
+- **Board**
+  - **State labels.** P0 is a `SettingsInput`, comma-separated, with the host `hint`: "Comma-separated, in column order". P2 is the tag editor in the mockup: removable tags and an "Add label" input, which drops the hint.
+  - Verdict pattern (mono).
+- **Footer**: the config file path in mono 12 muted on the left (useful for an open-source user editing JSON by hand), then **Cancel** (secondary) and **Save** (`accent`). Cancel is hidden on onboarding.
+- **Errors**: zod issues go to the matching row's `error`. Unknown errors show under the footer.
+- **After Save**: a success toast `Settings saved`, then return to the last board.
+
+No paragraph about GH_TOKEN or identity mechanics; that goes in `OVERVIEW.md`.
+
+### 2.5 States
+
+Frames: `states-wide-light.png`, `states-wide-dark.png`.
+
+| State | Treatment |
+| --- | --- |
+| First config load | Host `Loading`. |
+| Board loading | Real column headers with count `–`, plus 2 `surface2` blocks per column, 76 and 96 high (card shapes). No shimmer, so nothing to disable for reduced motion. |
+| Board error | Banner at the top of the content: `surface1`, 1px `statusDanger` outline, radius 8, padding 10×12. `AlertCircle` in `statusDanger`, message 13 `foreground` ("Couldn't load issues: GitHub returned 502"), secondary **Retry**. Stale data, if any, stays visible below. |
+| gh not signed in | The same banner with "gh is not signed in" and a mono row `gh auth login` on `surface2` with a Copy icon button (`copyText`, label "Copy command"). Shown on boards, onboarding and Settings. |
+| Empty column | Wide: dashed 1px `border` slot, 64 high, no text. Compact: `No issues in <State>` / `No pull requests in <Column>`. |
+| Everything empty | The same per column. No special hero. |
+| Moving / approving / summary | See 2.2.4, 2.3.2, 2.3.3. |
+
+## 3. Motion
+
+Motion here is feedback only. Use RN `Animated` with `useNativeDriver: true`, animate only opacity and transform, and add no new library.
+
+When `AccessibilityInfo.isReduceMotionEnabled()` is true (react-native-web maps it to `prefers-reduced-motion`), every translate is dropped. Opacity changes become instant, except the drag dim, which is state rather than motion.
+
+| Trigger | Element | Purpose | Spec |
+| --- | --- | --- | --- |
+| `dragstart` | Source card | Feedback | Opacity 1 → 0.4, 120ms ease-out. Back on `dragend`. |
+| `dragover` target | Column fill, outline, slot | Feedback | Instant (≤100ms). It follows the pointer and must not lag. |
+| Drop, move, or rollback | The card at its new place | Origin | Opacity 0 → 1 and translateY 4 → 0, 160ms ease-out. Reduced: instant. |
+| Press any button | Button | Feedback | Pressed opacity 0.85. No scale, to match host controls. |
+| Approve → confirm | Same button | Feedback | Fill and label swap instantly; the color change is the signal. |
+| Approve success | Card | Origin | Opacity 1 → 0 over 120ms ease-in before the refetch moves it. Reduced: instant. |
+| Summary open | Summary block | Origin | Content opacity 0 → 1, 140ms. No height animation; the chevron icon swaps. |
+| Modal | Move picker | — | Host-owned. |
+
+## 4. Implementation checklist
+
+Everything stays inside `client/`; `shared/contracts.ts` changes are marked as such.
+
+### P0 (correctness, native fit)
+
+1. Replace `Column` and `Card`:
+   - Unboxed column: width 272 (304 on Reviews), header 13/600 plus count 12/500 muted.
+   - Card: `surface1`, 1px `border`, radius 8, padding 12, gap 8.
+   - Board: padding 16, gap 16.
+2. Drop target: `surface2` fill plus 1px `accent` outline on the hovered column, plus the 64px dashed accent slot at the top of its list.
+3. `dnd.tsx`:
+   - Dim the source on `dragstart` and restore on `dragend`.
+   - Add `onDragEnd`.
+   - Make `dragleave` ignore moves into child elements (enter/leave counter or `relatedTarget` check).
+   - Clear the highlight on `drop` and `dragend`.
+4. Move control: a quiet `Move ⌄` in the issue meta row opens a host `Modal` list (current state checked and disabled). Delete the inline chip expansion.
+5. Move failure: rollback (already there) plus `useToast().error(...)`. Remove the persistent `ErrorLine` at L82. Show `Moving…` and disable Move while pending.
+6. Approve: confirm label `Approve <sha7>` in an accent fill with Cancel, 5s auto-cancel, `Approving…`. Success toast. Inline "New commits since you looked. Not approved." on a stale head.
+7. Checks: `Icon` (`CircleCheck` / `CircleX` / `CircleDashed`) plus word in status color. Omit `none`. PR card meta as two lines plus a right-aligned actions row.
+8. Touch: controls are 36 tall with a pointer and 44 on touch (`layout.platform !== "web"` or `layout.compact`). Use hitSlop for Move. No text below 12 (fix `Block`).
+9. Links: `openExternalUrl` from `@getpaseo/plugin/client`. Delete `client/web.ts`.
+10. Reduced motion: read `AccessibilityInfo` once and subscribe to `reduceMotionChanged`. Gate every translate.
+
+### P1 (layout and states)
+
+11. Toolbar:
+    - Tasks/Reviews segmented control, with the To review count on Reviews.
+    - Repo link (wide only), Refresh with an in-flight spinner, and a Settings icon button that toggles the Settings view.
+    - Remove the `repo · as user` text.
+12. Compact (`layout.compact`): a column-pill switcher with the selected pill scrolled into view, a full-width `FlatList` for the selected column, `RefreshControl`, and per-column empty text.
+13. Loading: host `Loading` for config. Skeleton columns for both boards.
+14. Error banner with `AlertCircle` and Retry. A dedicated "gh is not signed in" banner with a copyable `gh auth login` (`copyText`). This needs the server to report the not-signed-in case distinctly: an `error` code or `user: null` already works for config.
+15. Onboarding: a single-field Choose a repository screen with Connect and the identity line, replacing the forced Settings tab.
+16. Settings:
+    - Host `SettingsSection` / `SettingsCard` / `SettingsRow` / `SettingsInput`, in two sections (GitHub, Board).
+    - Field errors via `error`.
+    - Footer with the config path, Cancel and Save.
+    - Remove the explanatory paragraph; move the GH_TOKEN note to `OVERVIEW.md`.
+17. Summary:
+    - Order: Latest verdict, Checks, Changes, Description.
+    - Host `Markdown` for the verdict and description (description clipped to 240).
+    - Mono file list capped at 8 plus a `+N more` link.
+    - Skeleton while loading, inline Retry on error.
+
+### P2 (polish, small contract additions)
+
+18. `shared/contracts.ts`: make `prSummary.checks` `{ name, state }[]` so the summary can sort and color per check. Then sort failing → running → passing.
+19. Motion from section 3: card insert after a move or rollback, fade-out on approve, summary fade.
+20. Tag editor for state labels in Settings.
+21. Register the same Settings component with `client.addSettingsScreen({ id: "apm", title: "APM", icon: "SquareKanban", ... })` so APM also appears in Paseo's settings.
+
+### P3 (optional)
+
+22. Sidebar: `SidebarRow` `trailing` showing the To review count (12/500 muted, hidden at 0).
+23. Settings validation that each state label exists in the repo. Needs a server RPC listing labels; the mockup shows the error copy.
+
+## 5. Not verified
+
+- **No screenshots of the real Paseo app.** macOS screen capture was not permitted for this session, and driving the web client would have meant pairing with the local daemon's credentials. The sidebar and header in the mockups are approximations.
+- **Token values come from the app bundle, not from runtime.** Which dark theme is the default is inferred (the green-accent dark theme pairs with the default light theme). The design rules in 1.1 hold for all six bundled palettes.
+- **Host `Modal` behaviour on compact** (bottom sheet versus centred dialog) and the exact host header height were not observed.
+- **Whether `Icon name="KanbanSquare"` still resolves.** Lucide renamed it `SquareKanban`; check that the sidebar icon renders and prefer `SquareKanban`.
+- **The prototype is static HTML.** Motion timings, real HTML5 drag behaviour in react-native-web, and screen-reader output were not run.
