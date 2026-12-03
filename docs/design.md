@@ -1,5 +1,15 @@
 # APM interface design
 
+**Figma:** https://www.figma.com/design/7GM6ZAfmXbgZmrkoBbv5O6
+
+The file has three pages, because the Starter plan allows no more:
+
+- **Components & tokens:** Lucide icons and all components.
+- **Screens:** one Section per surface (Tasks, Reviews, Settings, First run, States), holding the 13 frames below as editable layers.
+- **Open decision:** Settings as a gear versus Settings as a third tab.
+
+Colors are bound to the variable collections `Paseo theme / Light` and `Paseo theme / Dark`. Starter allows one mode per collection, so dark frames bind to the Dark collection instead of switching modes. On a Professional plan the two collections can be merged into one collection with Light/Dark modes.
+
 APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by my latest review), and **Settings**.
 
 This document is the visual and interaction spec. A static prototype that renders every frame described here is at `docs/design/prototype.html`, using real Paseo token values. Open it with query params: `?theme=light|dark&view=tasks|reviews|settings|onboard|states&compact=1&drag=1&sheet=1`. The screenshots in `docs/design/` were taken from it.
