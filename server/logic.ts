@@ -1,0 +1,21 @@
+import type { Pr } from "../shared/contracts";
+
+// 纯函数，不依赖 gh，方便测试。
+
+export type Check = { conclusion?: string; status?: string; state?: string; name?: string; context?: string };
+export const result = (c: Check) => c.conclusion || c.state || c.status || "";
+export const checksOf = (rollup: Check[]): Pr["checks"] => {
+  if (!rollup.length) return "none";
+  if (rollup.some((c) => ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"].includes(result(c)))) return "fail";
+  return rollup.every((c) => ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(result(c))) ? "pass" : "pending";
+};
+
+export function labelEdits(states: string[], have: string[], to: string): string[] {
+  const drop = states.filter((s) => s !== to && have.includes(s));
+  return [...(have.includes(to) ? [] : ["--add-label", to]), ...(drop.length ? ["--remove-label", drop.join(",")] : [])];
+}
+
+export function prColumn(p: { isDraft: boolean; reviews: { author: { login: string } | null; state: string }[] }, me: string): Pr["column"] {
+  const mine = p.reviews.filter((r) => r.author?.login === me && (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED")).at(-1)?.state;
+  return p.isDraft ? "draft" : mine === "APPROVED" ? "approved" : mine === "CHANGES_REQUESTED" ? "changes" : "review";
+}
