@@ -162,7 +162,8 @@ function TaskBoard({ states, picked, onPick }: { states: string[]; picked?: stri
       setState(number, from);
       toast.error(`Couldn't move #${number}. Moved back to ${from ?? "No state"}. ${msg(e)}`);
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: key }),
+    // Refetch only when the last move settles; an earlier refetch would overwrite cards still moving optimistically.
+    onSettled: () => (qc.isMutating({ mutationKey: ["apm", "move"] }) <= 1 ? qc.invalidateQueries({ queryKey: key }) : undefined),
   });
   const moving = useMutationState({
     filters: { mutationKey: ["apm", "move"], status: "pending" },

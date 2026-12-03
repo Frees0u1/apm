@@ -9,7 +9,7 @@ export const configSchema = z.object({
   // Which logged-in gh account to act as; empty = the active one. GH_TOKEN/GITHUB_TOKEN in the environment are
   // always ignored, so a bot token inherited by the daemon is never used by accident.
   ghUser: z.string().default(""),
-  ghPath: z.string().default("gh"),
+  ghPath: z.string().min(1, "Enter the gh command or its full path").default("gh"),
   // The newest PR comment whose start matches this regex is shown as the verdict in the summary.
   verdictPattern: z.string().default("verdict|review"),
 });

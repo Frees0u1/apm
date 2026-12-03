@@ -1,4 +1,4 @@
-import { createElement, type ReactNode } from "react";
+import { createElement, useEffect, useRef, type ReactNode } from "react";
 import { Platform } from "react-native";
 
 // Native HTML5 drag and drop on web only; on every platform the visible Move control on each card is the equal path.
@@ -7,7 +7,7 @@ const MIME = "text/x-apm-issue";
 
 type Transfer = { setData(t: string, v: string): void; getData(t: string): string; types: ArrayLike<string>; effectAllowed: string; dropEffect: string };
 type El = { style: Record<string, string>; contains(node: unknown): boolean };
-type DragEvt = { preventDefault(): void; dataTransfer: Transfer | null; currentTarget: El; relatedTarget: unknown };
+type DragEvt = { preventDefault(): void; dataTransfer: Transfer | null; currentTarget: El };
 const div = (props: Record<string, unknown>, children: ReactNode) => createElement("div", props as never, children);
 
 export function Draggable(props: { id: number; reduceMotion: boolean; onStart(): void; onEnd(): void; children: ReactNode }) {
@@ -39,21 +39,30 @@ const ours = (e: DragEvt) => Array.from(e.dataTransfer?.types ?? []).includes(MI
 
 // `accept` false (the source column) leaves dropEffect at none, so it is never highlighted or dropped on.
 export function DropZone(props: { accept: boolean; onDrop(id: number): void; onHover(over: boolean): void; children: ReactNode }) {
+  // Enter/leave also fire at every child boundary, and relatedTarget is null in some browsers, so count depth instead.
+  const depth = useRef(0);
+  useEffect(() => {
+    if (!props.accept) depth.current = 0; // the drag ended
+  }, [props.accept]);
   if (!canDrag) return <>{props.children}</>;
   return div(
     {
       style: { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 },
+      onDragEnter: () => {
+        depth.current++;
+      },
       onDragOver: (e: DragEvt) => {
         if (!props.accept || !ours(e)) return;
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
         props.onHover(true);
       },
-      // Moving onto a child card also fires dragleave; only leaving the zone itself counts.
-      onDragLeave: (e: DragEvt) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) props.onHover(false);
+      onDragLeave: () => {
+        depth.current = Math.max(0, depth.current - 1);
+        if (depth.current === 0) props.onHover(false);
       },
       onDrop: (e: DragEvt) => {
+        depth.current = 0;
         props.onHover(false);
         const id = Number(e.dataTransfer?.getData(MIME));
         if (!props.accept || !id) return;

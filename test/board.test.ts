@@ -28,8 +28,15 @@ test("check rollup", () => {
 });
 
 test("gh signed-out stderr is recognised, other failures are not", () => {
-  assert.ok(signedOut("To get started with GitHub CLI, please run:  gh auth login"));
-  assert.ok(signedOut("no oauth token found for github.com account someone"));
-  assert.ok(!signedOut("GraphQL: Could not resolve to a Repository with the name 'owner/name'."));
-  assert.ok(!signedOut("HTTP 502: Bad Gateway"));
+  const cases: [string, boolean][] = [
+    ["To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.", true],
+    ["You are not logged into any GitHub hosts. To log in, run: gh auth login", true],
+    ["no oauth token found for github.com account someone", true],
+    ["HTTP 401: Bad credentials (https://api.github.com/graphql)\nTry authenticating with:  gh auth login", true],
+    ["GraphQL: Could not resolve to a Repository with the name 'owner/name'. (repository)", false],
+    ["HTTP 502: Bad Gateway (https://api.github.com/graphql)", false],
+    ["gh: Not Found (HTTP 404)", false],
+    ["failed to run git: fatal: not a git repository", false],
+  ];
+  for (const [stderr, want] of cases) assert.equal(signedOut(stderr), want, stderr);
 });
