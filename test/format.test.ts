@@ -1,0 +1,14 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { age } from "../client/format.ts";
+
+test("card age is compact and rounds down", () => {
+  const now = Date.parse("2026-12-04T12:00:00Z");
+  const ago = (min: number) => new Date(now - min * 60_000).toISOString();
+  assert.equal(age(ago(0), now), "0m");
+  assert.equal(age(ago(12), now), "12m");
+  assert.equal(age(ago(5 * 60 + 59), now), "5h");
+  assert.equal(age(ago(6 * 1440), now), "6d");
+  assert.equal(age(ago(15 * 1440), now), "2w");
+  assert.equal(age(new Date(now + 60_000).toISOString(), now), "0m"); // clock skew
+});

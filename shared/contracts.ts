@@ -5,7 +5,7 @@ import { z } from "zod";
 export const configSchema = z.object({
   repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/, "Use owner/name").or(z.literal("")).default(""),
   // Board columns = issue state labels, at most one per open issue; order is column order.
-  stateLabels: z.array(z.string().min(1)).min(1).default(["Backlog", "Todo", "In progress", "In review"]),
+  stateLabels: z.array(z.string().min(1)).min(1, "Add at least one state label").default(["Backlog", "Todo", "In progress", "In review"]),
   // Which logged-in gh account to act as; empty = the active one. GH_TOKEN/GITHUB_TOKEN in the environment are
   // always ignored, so a bot token inherited by the daemon is never used by accident.
   ghUser: z.string().default(""),
@@ -14,6 +14,10 @@ export const configSchema = z.object({
   verdictPattern: z.string().default("verdict|review"),
 });
 export type Config = z.infer<typeof configSchema>;
+
+// Fixed server messages the client recognises to pick a dedicated state.
+export const GH_SIGNED_OUT = "gh is not signed in";
+export const STALE_HEAD = "New commits since you looked. Not approved.";
 
 export const issueSchema = z.object({
   number: z.number(),

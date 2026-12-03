@@ -19,3 +19,6 @@ export function prColumn(p: { isDraft: boolean; reviews: { author: { login: stri
   const mine = p.reviews.filter((r) => r.author?.login === me && (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED")).at(-1)?.state;
   return p.isDraft ? "draft" : mine === "APPROVED" ? "approved" : mine === "CHANGES_REQUESTED" ? "changes" : "review";
 }
+
+// gh's stderr when there is no usable login: no account at all, or the configured ghUser is not logged in.
+export const signedOut = (stderr: string) => /gh auth login|no oauth token found/i.test(stderr);

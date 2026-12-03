@@ -1,121 +1,249 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { useRpc } from "@getpaseo/plugin/client";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import {
-  approvePr, boardIssues, boardPrs, configSchema, getConfig, moveIssue, prSummary, saveConfig,
+  copyText, FlatList, Icon, Loading, Markdown, Modal, ScrollView, SettingsCard, SettingsInput, SettingsRow, SettingsSection,
+  TextInput, useToast,
+} from "@getpaseo/plugin/client/ui";
+import { useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  AccessibilityInfo, ActivityIndicator, Platform, Pressable, RefreshControl, Text, View,
+  type ScrollView as NativeScrollView, type ViewStyle,
+} from "react-native";
+import {
+  approvePr, boardIssues, boardPrs, configSchema, getConfig, GH_SIGNED_OUT, moveIssue, prSummary, saveConfig, STALE_HEAD,
   type Config, type Issue, type Pr,
 } from "../shared/contracts";
-import { canDrag, Draggable, DropZone } from "./dnd";
-import { openExternal } from "./web";
+import { Draggable, DropZone } from "./dnd";
+import { age } from "./format";
 
 type C = PluginScreenProps["theme"]["colors"];
-type Tab = "tasks" | "reviews" | "settings";
+type Ui = { c: C; compact: boolean; touch: boolean; reduceMotion: boolean };
+type BoardView = "tasks" | "reviews";
+type ConfigData = { config: Config; path: string; user: string | null; error: string | null };
+
+const UiContext = createContext<Ui | null>(null);
+const useUi = () => useContext(UiContext)!;
 const REFRESH_MS = 60_000;
+const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
+const TABULAR = ["tabular-nums"] as ["tabular-nums"];
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const signedOut = (e: unknown) => msg(e).includes(GH_SIGNED_OUT);
+const open = (url: string) => void openExternalUrl(url).catch(() => {});
+// react-native-web passes `hovered` to Pressable style functions; RN's types only declare `pressed`.
+type PressState = { pressed: boolean; hovered?: boolean };
+
+function useReduceMotion() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    void AccessibilityInfo.isReduceMotionEnabled().then(setOn);
+    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", setOn);
+    return () => sub.remove();
+  }, []);
+  return on;
+}
+
+function useIssues() {
+  const list = useRpc(boardIssues);
+  return useQuery({ queryKey: ["apm", "issues"], queryFn: () => list({}), refetchInterval: REFRESH_MS });
+}
+function usePrs(enabled = true) {
+  const list = useRpc(boardPrs);
+  return useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: REFRESH_MS, enabled });
+}
 
 export function ApmScreen({ theme, layout }: PluginScreenProps) {
-  const c = theme.colors;
+  const reduceMotion = useReduceMotion();
+  const ui = useMemo<Ui>(
+    () => ({ c: theme.colors, compact: layout.compact, touch: layout.compact || layout.platform !== "web", reduceMotion }),
+    [theme.colors, layout.compact, layout.platform, reduceMotion],
+  );
+  const c = ui.c;
   const fetchConfig = useRpc(getConfig);
   const cfg = useQuery({ queryKey: ["apm", "config"], queryFn: () => fetchConfig({}) });
   const configured = !!cfg.data?.config.repo;
-  const [tab, setTab] = useState<Tab>("tasks");
-  const shown: Tab = cfg.data && !configured ? "settings" : tab;
+  const [view, setView] = useState<BoardView>("tasks");
+  const [settings, setSettings] = useState(false);
+  // The compact column picked per board, kept across board switches.
+  const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined });
+  const prs = usePrs(configured);
+  const toReview = prs.data?.prs.filter((p) => p.column === "review").length ?? 0;
 
+  let body: ReactNode;
+  if (cfg.isLoading) body = <Loading />;
+  else if (!cfg.data) body = <View style={{ padding: 16 }}><LoadError what="settings" error={cfg.error} onRetry={() => void cfg.refetch()} /></View>;
+  else if (!configured) body = <Onboarding data={cfg.data} onRetry={() => void cfg.refetch()} />;
+  else {
+    const pick = (k: string) => setPicked((p) => ({ ...p, [view]: k }));
+    body = (
+      <>
+        <Toolbar view={settings ? null : view} repo={cfg.data.config.repo} toReview={toReview} settings={settings}
+          onView={(v) => { setView(v); setSettings(false); }} onSettings={() => setSettings(!settings)} />
+        {settings ? <Settings data={cfg.data} onRetry={() => void cfg.refetch()} onDone={() => setSettings(false)} />
+          : view === "tasks" ? <TaskBoard states={cfg.data.config.stateLabels} picked={picked.tasks} onPick={pick} />
+          : <ReviewBoard picked={picked.reviews} onPick={pick} />}
+      </>
+    );
+  }
   return (
-    <View style={{ flex: 1, backgroundColor: c.surface0 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: layout.compact ? 12 : 20, paddingVertical: 10, borderBottomWidth: 1, borderColor: c.border }}>
-        {(["tasks", "reviews", "settings"] as const).map((t) => (
-          <Chip key={t} c={c} active={shown === t} disabled={!configured && t !== "settings"} onPress={() => setTab(t)}
-            label={{ tasks: "Tasks", reviews: "Reviews", settings: "Settings" }[t]} />
-        ))}
-        <View style={{ flex: 1 }} />
-        {cfg.data?.user ? <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{cfg.data.config.repo} · as {cfg.data.user}</Text> : null}
+    <UiContext.Provider value={ui}>
+      <View style={{ flex: 1, backgroundColor: c.surface0 }}>{body}</View>
+    </UiContext.Provider>
+  );
+}
+
+/* ---------- Toolbar: Tasks | Reviews on the left; repo, refresh and settings on the right ---------- */
+
+function Toolbar(p: { view: BoardView | null; repo: string; toReview: number; settings: boolean; onView(v: BoardView): void; onSettings(): void }) {
+  const { c, compact } = useUi();
+  const qc = useQueryClient();
+  const key = ["apm", p.settings ? "config" : p.view === "tasks" ? "issues" : "prs"];
+  const fetching = useIsFetching({ queryKey: key }) > 0;
+  const segment = (v: BoardView, label: string, count?: number) => {
+    const active = p.view === v;
+    return (
+      <Pressable key={v} accessibilityRole="tab" aria-selected={active} onPress={() => p.onView(v)} hitSlop={compact ? 4 : { top: 4, bottom: 4 }}
+        style={({ pressed }) => ({
+          height: compact ? 36 : 28, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 6,
+          borderColor: active ? c.border : "transparent", backgroundColor: active ? c.surface0 : "transparent", opacity: pressed ? 0.85 : 1,
+        })}>
+        <Text style={{ fontSize: 13, fontWeight: active ? "600" : "500", color: active ? c.foreground : c.foregroundMuted }}>{label}</Text>
+        {count ? <Text style={{ fontSize: 13, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{count}</Text> : null}
+      </Pressable>
+    );
+  };
+  return (
+    <View style={{ height: compact ? 52 : 48, paddingHorizontal: compact ? 12 : 16, flexDirection: "row", alignItems: "center", gap: 8, borderBottomWidth: 1, borderColor: c.border }}>
+      <View accessibilityRole="tablist" style={{ flexDirection: "row", backgroundColor: c.surface2, borderRadius: 8, padding: 2 }}>
+        {segment("tasks", "Tasks")}
+        {segment("reviews", "Reviews", p.toReview)}
       </View>
-      {cfg.isLoading ? <Muted c={c}>Loading…</Muted>
-        : cfg.error ? <ErrorLine c={c} text={msg(cfg.error)} />
-        : shown === "settings" && cfg.data ? <Settings c={c} data={cfg.data} onSaved={() => setTab("tasks")} />
-        : shown === "tasks" && cfg.data ? <TaskBoard c={c} states={cfg.data.config.stateLabels} compact={layout.compact} />
-        : <ReviewBoard c={c} compact={layout.compact} />}
+      <View style={{ flex: 1 }} />
+      {compact ? null : (
+        <Pressable accessibilityRole="link" accessibilityLabel={`Open ${p.repo} on GitHub`} onPress={() => open(`https://github.com/${p.repo}`)}
+          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 32, opacity: pressed ? 0.85 : 1 })}>
+          <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{p.repo}</Text>
+          <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
+        </Pressable>
+      )}
+      {compact ? null : (
+        <IconButton icon="RefreshCw" label="Refresh" busy={fetching} onPress={() => void qc.invalidateQueries({ queryKey: key })} />
+      )}
+      <IconButton icon="Settings" label="Settings" pressed={p.settings} onPress={p.onSettings} />
     </View>
   );
 }
 
-/* ---------- Tasks: columns are state labels; drag or "Move to…" swaps the label ---------- */
+/* ---------- Tasks: columns are state labels; drag (web) or Move swaps the label ---------- */
 
 const NONE = "__none__";
 
-function TaskBoard({ c, states, compact }: { c: C; states: string[]; compact: boolean }) {
+function TaskBoard({ states, picked, onPick }: { states: string[]; picked?: string; onPick(k: string): void }) {
+  const { c } = useUi();
+  const toast = useToast();
   const qc = useQueryClient();
   const key = ["apm", "issues"];
-  const list = useRpc(boardIssues);
+  const q = useIssues();
   const move = useRpc(moveIssue);
-  const q = useQuery({ queryKey: key, queryFn: () => list({}), refetchInterval: REFRESH_MS });
+  const [drag, setDrag] = useState<{ number: number; from: string | null } | null>(null);
   const [hover, setHover] = useState<string | null>(null);
+  const [picking, setPicking] = useState<Issue | null>(null);
+  const setState = (number: number, state: string | null) =>
+    qc.setQueryData<{ issues: Issue[] }>(key, (d) => d && { issues: d.issues.map((i) => (i.number === number ? { ...i, state } : i)) });
   const mut = useMutation({
-    mutationFn: (v: { number: number; to: string }) => move(v),
+    mutationKey: ["apm", "move"],
+    mutationFn: (v: { number: number; to: string; from: string | null }) => move({ number: v.number, to: v.to }),
     onMutate: async ({ number, to }) => {
       await qc.cancelQueries({ queryKey: key });
-      const prev = qc.getQueryData<{ issues: Issue[] }>(key);
-      qc.setQueryData<{ issues: Issue[] }>(key, (d) => d && { issues: d.issues.map((i) => (i.number === number ? { ...i, state: to } : i)) });
-      return { prev };
+      setState(number, to);
     },
-    onError: (_e, _v, ctx) => ctx?.prev && qc.setQueryData(key, ctx.prev),
+    // Roll back only this card, so a second move in flight is not undone with it.
+    onError: (e, { number, from }) => {
+      setState(number, from);
+      toast.error(`Couldn't move #${number}. Moved back to ${from ?? "No state"}. ${msg(e)}`);
+    },
     onSettled: () => qc.invalidateQueries({ queryKey: key }),
   });
+  const moving = useMutationState({
+    filters: { mutationKey: ["apm", "move"], status: "pending" },
+    select: (m) => (m.state.variables as { number: number }).number,
+  });
   const columns = useMemo(() => {
-    const issues = q.data?.issues ?? [];
     const by = new Map<string, Issue[]>([[NONE, []], ...states.map((s) => [s, []] as [string, Issue[]])]);
-    for (const i of issues) by.get(i.state ?? NONE)?.push(i);
+    for (const i of q.data?.issues ?? []) by.get(i.state ?? NONE)?.push(i);
     return [...by].filter(([s, items]) => s !== NONE || items.length > 0);
   }, [q.data, states]);
-  const drop = (to: string) => (number: number) => {
+  const moveTo = (number: number, to: string) => {
+    setDrag(null);
+    setHover(null);
     const cur = q.data?.issues.find((i) => i.number === number);
-    if (cur && cur.state !== to) mut.mutate({ number, to });
+    if (cur && cur.state !== to && !moving.includes(number)) mut.mutate({ number, to, from: cur.state });
   };
 
-  if (q.isLoading) return <Muted c={c}>Loading issues…</Muted>;
-  if (q.error) return <ErrorLine c={c} text={msg(q.error)} onRetry={() => q.refetch()} />;
   return (
-    <View style={{ flex: 1 }}>
-      {mut.error ? <ErrorLine c={c} text={`Move failed and was undone: ${msg(mut.error)}`} /> : null}
-      <Board>
-        {columns.map(([state, items]) => (
-          <Column key={state} c={c} compact={compact} title={state === NONE ? "No state" : state} count={items.length} highlight={hover === state}>
-            {state === NONE ? <CardList items={items} render={(i) => <IssueCard c={c} issue={i} states={states} onMove={(to) => mut.mutate({ number: i.number, to })} />} />
-              : (
-                <DropZone onDrop={drop(state)} onHover={(on) => setHover(on ? state : (h) => (h === state ? null : h))}>
-                  <CardList items={items} empty={canDrag ? "Drop here" : "Empty"} c={c}
-                    render={(i) => <IssueCard c={c} issue={i} states={states} onMove={(to) => mut.mutate({ number: i.number, to })} />} />
-                </DropZone>
-              )}
-          </Column>
-        ))}
-      </Board>
-    </View>
+    <>
+      <Board
+        noun="issues" width={272} query={q} picked={picked} onPick={onPick}
+        cols={columns.map(([state, items]) => ({
+          key: state, title: state === NONE ? "No state" : state, items,
+          target: !!drag && hover === state && drag.from !== state,
+          zone: state === NONE ? undefined : (children: ReactNode) => (
+            <DropZone accept={!!drag && drag.from !== state} onDrop={(n) => moveTo(n, state)}
+              onHover={(on) => setHover((h) => (on ? state : h === state ? null : h))}>
+              {children}
+            </DropZone>
+          ),
+        }))}
+        render={(i: Issue) => (
+          <IssueCard issue={i} moving={moving.includes(i.number)} onMove={() => setPicking(i)}
+            onDragStart={() => setDrag({ number: i.number, from: i.state })} onDragEnd={() => { setDrag(null); setHover(null); }} />
+        )}
+      />
+      <Modal title={picking ? `Move #${picking.number}` : "Move"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }}>
+        <Modal.Content contentContainerStyle={{ padding: 8, gap: 0 }}>
+          {states.map((s) => <MoveRow key={s} state={s} current={picking?.state === s} onPress={() => { const n = picking!.number; setPicking(null); moveTo(n, s); }} />)}
+        </Modal.Content>
+      </Modal>
+    </>
   );
 }
 
-function IssueCard({ c, issue, states, onMove }: { c: C; issue: Issue; states: string[]; onMove: (to: string) => void }) {
-  const [open, setOpen] = useState(false);
+function MoveRow({ state, current, onPress }: { state: string; current: boolean; onPress(): void }) {
+  const { c, compact } = useUi();
   return (
-    <Draggable id={issue.number}>
-      <Card c={c}>
-        <Pressable accessibilityRole="link" accessibilityLabel={`Open issue #${issue.number}`} onPress={() => void openExternal(issue.url)}>
-          <Text style={{ color: c.foreground, fontSize: 14, fontWeight: "500" }}>{issue.title}</Text>
-        </Pressable>
-        <View style={{ flexDirection: "row", alignItems: "center", marginTop: 6 }}>
-          <Text style={{ color: c.foregroundMuted, fontSize: 12, flex: 1 }}>#{issue.number}</Text>
-          <SmallButton c={c} label={open ? "Cancel" : "Move to…"} a11y={`Move issue #${issue.number}`} onPress={() => setOpen(!open)} />
+    <Pressable accessibilityRole="button" accessibilityState={{ selected: current, disabled: current }} disabled={current} onPress={onPress}
+      style={(s) => ({
+        minHeight: compact ? 48 : 44, paddingHorizontal: 16, borderRadius: 6, flexDirection: "row", alignItems: "center",
+        backgroundColor: !current && ((s as PressState).pressed || (s as PressState).hovered) ? c.surface2 : "transparent",
+      })}>
+      <Text style={{ flex: 1, fontSize: 14, fontWeight: "500", color: current ? c.foregroundMuted : c.foreground }}>{state}</Text>
+      {current ? <Icon name="Check" size={16} color={c.foregroundMuted} /> : null}
+    </Pressable>
+  );
+}
+
+function IssueCard(p: { issue: Issue; moving: boolean; onMove(): void; onDragStart(): void; onDragEnd(): void }) {
+  const { c, compact, reduceMotion } = useUi();
+  const { issue } = p;
+  return (
+    <Draggable id={issue.number} reduceMotion={reduceMotion} onStart={p.onDragStart} onEnd={p.onDragEnd}>
+      <Card>
+        <TitleLink title={issue.title} url={issue.url} label={`Open issue #${issue.number}`} />
+        <View style={{ flexDirection: "row", alignItems: "center", minHeight: 24 }}>
+          <Meta>#{issue.number} · {age(issue.updatedAt)}</Meta>
+          <View style={{ flex: 1 }} />
+          {p.moving ? <Meta>Moving…</Meta> : (
+            <Pressable accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
+              hitSlop={compact ? 10 : 6}
+              style={(s) => ({
+                height: 24, paddingHorizontal: 6, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 2,
+                backgroundColor: (s as PressState).pressed || (s as PressState).hovered ? c.surface2 : "transparent",
+              })}>
+              <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Move</Text>
+              <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+            </Pressable>
+          )}
         </View>
-        {open ? (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
-            {states.filter((s) => s !== issue.state).map((s) => (
-              <Chip key={s} c={c} label={s} onPress={() => { setOpen(false); onMove(s); }} />
-            ))}
-          </View>
-        ) : null}
       </Card>
     </Draggable>
   );
@@ -124,187 +252,492 @@ function IssueCard({ c, issue, states, onMove }: { c: C; issue: Issue; states: s
 /* ---------- Reviews: columns follow my latest verdict ---------- */
 
 const PR_TITLES: Record<Pr["column"], string> = { review: "To review", changes: "Changes requested", approved: "Approved", draft: "Draft" };
-const CHECK_TEXT: Record<Pr["checks"], string> = { pass: "Checks passed", fail: "Checks failed", pending: "Checks running", none: "No checks" };
 
-function ReviewBoard({ c, compact }: { c: C; compact: boolean }) {
-  const list = useRpc(boardPrs);
-  const q = useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: REFRESH_MS });
-  if (q.isLoading) return <Muted c={c}>Loading pull requests…</Muted>;
-  if (q.error) return <ErrorLine c={c} text={msg(q.error)} onRetry={() => q.refetch()} />;
+function ReviewBoard({ picked, onPick }: { picked?: string; onPick(k: string): void }) {
+  const q = usePrs();
   const prs = q.data?.prs ?? [];
   return (
-    <Board>
-      {(Object.keys(PR_TITLES) as Pr["column"][]).map((col) => {
-        const items = prs.filter((p) => p.column === col);
-        return (
-          <Column key={col} c={c} compact={compact} title={PR_TITLES[col]} count={items.length}>
-            <CardList items={items} empty="Empty" c={c} render={(p) => <PrCard c={c} pr={p} />} />
-          </Column>
-        );
-      })}
-    </Board>
+    <Board noun="pull requests" width={304} query={q} picked={picked} onPick={onPick}
+      cols={(Object.keys(PR_TITLES) as Pr["column"][]).map((col) => ({ key: col, title: PR_TITLES[col], items: prs.filter((p) => p.column === col) }))}
+      render={(p: Pr) => <PrCard pr={p} />} />
   );
 }
 
-function PrCard({ c, pr }: { c: C; pr: Pr }) {
+function PrCard({ pr }: { pr: Pr }) {
+  const { c } = useUi();
   const qc = useQueryClient();
+  const toast = useToast();
   const summarize = useRpc(prSummary);
   const approve = useRpc(approvePr);
-  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const sum = useQuery({ queryKey: ["apm", "summary", pr.number, pr.headSha], queryFn: () => summarize({ number: pr.number }), enabled: open });
+  const sum = useQuery({ queryKey: ["apm", "summary", pr.number, pr.headSha], queryFn: () => summarize({ number: pr.number }), enabled: expanded });
+  const sha = sum.data?.headSha ?? pr.headSha;
   const mut = useMutation({
-    mutationFn: () => approve({ number: pr.number, headSha: sum.data?.headSha ?? pr.headSha }),
+    mutationFn: () => approve({ number: pr.number, headSha: sha }),
+    onSuccess: () => toast.show(`Approved #${pr.number}`, { variant: "success" }),
+    onError: (e) => { if (msg(e).includes(STALE_HEAD)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.number] }); },
     onSettled: () => { setConfirming(false); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
   });
   useEffect(() => {
-    if (!confirming) return;
-    const t = setTimeout(() => setConfirming(false), 4000);
+    if (!confirming || mut.isPending) return;
+    const t = setTimeout(() => setConfirming(false), 5000);
     return () => clearTimeout(t);
-  }, [confirming]);
-  const checkColor = { pass: c.statusSuccess, fail: c.statusDanger, pending: c.statusWarning, none: c.foregroundMuted }[pr.checks];
+  }, [confirming, mut.isPending]);
   const canApprove = pr.column === "review" || pr.column === "changes";
+  const check = CHECKS[pr.checks];
+  const stale = mut.error && msg(mut.error).includes(STALE_HEAD);
+  const sha7 = sha.slice(0, 7);
 
   return (
-    <Card c={c}>
-      <Pressable accessibilityRole="link" accessibilityLabel={`Open PR #${pr.number}`} onPress={() => void openExternal(pr.url)}>
-        <Text style={{ color: c.foreground, fontSize: 14, fontWeight: "500" }}>{pr.title}</Text>
-      </Pressable>
-      <Text style={{ color: c.foregroundMuted, fontSize: 12, marginTop: 4 }}>
-        #{pr.number} · {pr.author}{pr.state ? ` · ${pr.state}` : ""} · <Text style={{ color: checkColor }}>● {CHECK_TEXT[pr.checks]}</Text>
-      </Text>
-      <View style={{ flexDirection: "row", gap: 6, marginTop: 8 }}>
-        <SmallButton c={c} label={open ? "Hide summary" : "Summary"} a11y={`Summarize PR #${pr.number}`} onPress={() => setOpen(!open)} />
+    <Card>
+      <TitleLink title={pr.title} url={pr.url} label={`Open PR #${pr.number}`} />
+      <Meta>#{pr.number} · {pr.author} · {age(pr.updatedAt)}</Meta>
+      {pr.state || check ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+          {pr.state ? (
+            <View style={{ backgroundColor: c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
+              <Text style={{ fontSize: 12, fontWeight: "500", lineHeight: 20, color: c.foregroundMuted }}>{pr.state}</Text>
+            </View>
+          ) : null}
+          {check ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <Icon name={check.icon} size={14} color={c[check.color]} />
+              <Text style={{ fontSize: 12, fontWeight: "500", color: c[check.color] }}>{check.text}</Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+      {mut.error ? <InlineError text={stale ? STALE_HEAD : msg(mut.error)} onRetry={stale ? undefined : () => mut.mutate()} /> : null}
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 8 }}>
+        {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y="Cancel approval" onPress={() => setConfirming(false)} />
+          : <Btn kind="quiet" label="Summary" a11y={`Summary of PR #${pr.number}`} iconRight={expanded ? "ChevronUp" : "ChevronDown"} expanded={expanded} onPress={() => setExpanded(!expanded)} />}
         {canApprove ? (
-          <SmallButton c={c} primary label={mut.isPending ? "Approving…" : confirming ? `Confirm approve #${pr.number}` : "Approve"}
-            a11y={confirming ? `Confirm approve PR #${pr.number}` : `Approve PR #${pr.number}`} disabled={mut.isPending}
-            onPress={() => (confirming ? mut.mutate() : setConfirming(true))} />
+          <Btn kind={confirming || mut.isPending ? "accent" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
+            a11y={confirming ? `Approve PR #${pr.number} at commit ${sha7}` : `Approve PR #${pr.number}`}
+            label={mut.isPending ? "Approving…" : confirming ? <>Approve <Text style={{ fontFamily: MONO }}>{sha7}</Text></> : "Approve"}
+            onPress={() => { if (confirming) mut.mutate(); else { mut.reset(); setConfirming(true); } }} />
         ) : null}
       </View>
-      {mut.error ? <Text style={{ color: c.statusDanger, fontSize: 12, marginTop: 6 }}>{msg(mut.error)}</Text> : null}
-      {open ? (
-        <View style={{ marginTop: 8, gap: 6 }}>
-          {sum.isLoading ? <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>Loading…</Text>
-            : sum.error ? <Text style={{ color: c.statusDanger, fontSize: 12 }}>{msg(sum.error)}</Text>
-            : sum.data ? (
-              <>
-                <Text style={{ color: c.foreground, fontSize: 12 }}>{sum.data.stats}{sum.data.checks.length ? ` · ${sum.data.checks.join("，")}` : ""}</Text>
-                {sum.data.verdict ? <Block c={c} title="Latest verdict" text={sum.data.verdict} /> : null}
-                <Block c={c} title="Description" text={sum.data.body || "(none)"} />
-                <Block c={c} title={`Files (${sum.data.files.length})`} text={sum.data.files.slice(0, 20).join("\n") + (sum.data.files.length > 20 ? "\n…" : "")} />
-              </>
-            ) : null}
+      {expanded ? (
+        <View style={{ borderTopWidth: 1, borderColor: c.border, paddingTop: 12, gap: 12 }}>
+          {sum.data ? <Summary pr={pr} data={sum.data} />
+            : sum.error ? <InlineError text="Couldn't load summary" onRetry={() => void sum.refetch()} />
+            : <View style={{ gap: 8 }}><Bar width="60%" /><Bar width="85%" /></View>}
         </View>
       ) : null}
     </Card>
   );
 }
 
-/* ---------- Settings ---------- */
+const CHECKS: Record<Pr["checks"], { icon: string; color: "statusSuccess" | "statusDanger" | "statusWarning"; text: string } | null> = {
+  pass: { icon: "CircleCheck", color: "statusSuccess", text: "Checks passed" },
+  fail: { icon: "CircleX", color: "statusDanger", text: "Checks failed" },
+  pending: { icon: "CircleDashed", color: "statusWarning", text: "Checks running" },
+  none: null,
+};
 
-function Settings({ c, data, onSaved }: { c: C; data: { config: Config; path: string; user: string | null; error: string | null }; onSaved: () => void }) {
-  const qc = useQueryClient();
-  const save = useRpc(saveConfig);
-  const [form, setForm] = useState({ ...data.config, stateLabels: data.config.stateLabels.join(", ") });
-  const mut = useMutation({
-    mutationFn: () => save(configSchema.parse({ ...form, repo: form.repo.trim(), stateLabels: form.stateLabels.split(",").map((s) => s.trim()).filter(Boolean) })),
-    onSuccess: async () => { await qc.invalidateQueries({ queryKey: ["apm"] }); onSaved(); },
-  });
-  const field = (k: keyof typeof form, label: string, placeholder: string) => (
+type SummaryData = { stats: string; checks: string[]; files: string[]; verdict: string | null; body: string };
+
+function Summary({ pr, data }: { pr: Pr; data: SummaryData }) {
+  const { c } = useUi();
+  const mono = { fontFamily: MONO, fontSize: 12 } as const;
+  return (
+    <>
+      {data.verdict ? (
+        <Section title="Latest verdict">
+          <View style={{ paddingLeft: 10, borderLeftWidth: 2, borderColor: c.border }}><Markdown>{data.verdict}</Markdown></View>
+        </Section>
+      ) : null}
+      {data.checks.length ? (
+        <Section title="Checks">
+          {data.checks.slice(0, 6).map((t, i) => <Text key={i} style={{ fontSize: 12, color: c.foreground }}>{t}</Text>)}
+          {data.checks.length > 6 ? <MoreLink n={data.checks.length - 6} url={`${pr.url}/checks`} /> : null}
+        </Section>
+      ) : null}
+      <Section title="Changes" trailing={<Text style={{ ...mono, color: c.foregroundMuted }}>{data.stats}</Text>}>
+        {data.files.slice(0, 8).map((f) => <Text key={f} selectable style={{ ...mono, color: c.foreground }}>{f}</Text>)}
+        {data.files.length > 8 ? <MoreLink n={data.files.length - 8} url={`${pr.url}/files`} /> : null}
+      </Section>
+      {data.body.trim() ? (
+        <Section title="Description">
+          <View style={{ maxHeight: 240, overflow: "hidden" }}><Markdown>{data.body}</Markdown></View>
+        </Section>
+      ) : null}
+      <Pressable accessibilityRole="link" onPress={() => open(pr.url)} style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: 24 }}>
+        <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Open on GitHub</Text>
+        <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
+      </Pressable>
+    </>
+  );
+}
+
+function Section({ title, trailing, children }: { title: string; trailing?: ReactNode; children: ReactNode }) {
+  const { c } = useUi();
+  return (
     <View style={{ gap: 4 }}>
-      <Text nativeID={`apm-${k}`} style={{ color: c.foreground, fontSize: 13, fontWeight: "500" }}>{label}</Text>
-      <TextInput accessibilityLabelledBy={`apm-${k}`} accessibilityLabel={label} value={form[k]} placeholder={placeholder} placeholderTextColor={c.foregroundMuted}
-        autoCapitalize="none" autoCorrect={false} onChangeText={(v) => setForm({ ...form, [k]: v })}
-        style={{ color: c.foreground, borderWidth: 1, borderColor: c.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: c.surface1 }} />
+      <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
+        <Text accessibilityRole="header" style={{ fontSize: 12, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>
+        {trailing}
+      </View>
+      {children}
     </View>
   );
+}
+
+function MoreLink({ n, url }: { n: number; url: string }) {
+  const { c } = useUi();
   return (
-    <ScrollView contentContainerStyle={{ padding: 20, gap: 14, maxWidth: 560 }}>
-      {data.error ? <ErrorLine c={c} text={data.error} /> : null}
-      {field("repo", "Repository", "owner/name")}
-      {field("stateLabels", "State columns (issue labels, comma-separated, in order)", "Backlog, Todo, In progress")}
-      {field("ghUser", "Act as gh account (empty = active account)", "")}
-      {field("ghPath", "gh path", "gh")}
-      {field("verdictPattern", "Verdict comment pattern (regex)", "verdict|review")}
-      <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
-        Acting as {data.user ?? "not signed in"}. GH_TOKEN in the environment is always ignored. Saved to {data.path}
-      </Text>
-      {mut.error ? <Text style={{ color: c.statusDanger, fontSize: 13 }}>{msg(mut.error)}</Text> : null}
-      <View style={{ flexDirection: "row" }}>
-        <SmallButton c={c} primary label={mut.isPending ? "Saving…" : "Save"} a11y="Save settings" disabled={mut.isPending} onPress={() => mut.mutate()} />
+    <Pressable accessibilityRole="link" onPress={() => open(url)} style={{ alignSelf: "flex-start" }}>
+      <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>+{n} more</Text>
+    </Pressable>
+  );
+}
+
+/* ---------- Onboarding and Settings ---------- */
+
+function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
+  const { c, compact } = useUi();
+  const qc = useQueryClient();
+  const save = useRpc(saveConfig);
+  const [repo, setRepo] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const mut = useMutation({
+    mutationFn: (config: Config) => save(config),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["apm"] }),
+    onError: (e) => setError(msg(e)),
+  });
+  const connect = () => {
+    const parsed = configSchema.safeParse({ ...data.config, repo: repo.trim() });
+    if (!repo.trim() || !parsed.success) return setError("Use owner/name");
+    setError(null);
+    mut.mutate(parsed.data);
+  };
+  return (
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: compact ? 48 : 96, paddingHorizontal: 16, paddingBottom: 24 }}>
+      <View style={{ width: "100%", maxWidth: 420, alignSelf: "center", gap: 16 }}>
+        <Text accessibilityRole="header" style={{ fontSize: 20, fontWeight: "600", color: c.foreground }}>Choose a repository</Text>
+        <View style={{ gap: 8 }}>
+          <TextInput value={repo} onChangeText={setRepo} onSubmitEditing={connect} placeholder="owner/name" accessibilityLabel="Repository"
+            placeholderTextColor={c.foregroundMuted} autoCapitalize="none" autoCorrect={false} returnKeyType="go"
+            style={{ height: 44, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, borderColor: error ? c.statusDanger : c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? 16 : 14 }} />
+          {error ? <InlineError text={error} /> : null}
+        </View>
+        <Btn kind="accent" label={mut.isPending ? "Connecting…" : "Connect"} a11y="Connect repository" full disabled={!data.user || mut.isPending} onPress={connect} />
+        {data.user ? <Identity user={data.user} />
+          : data.error ? <Banner text={data.error} onRetry={onRetry} />
+          : <GhBanner />}
       </View>
     </ScrollView>
   );
 }
 
+function Identity({ user }: { user: string }) {
+  const { c } = useUi();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.statusSuccess }} />
+      <Text style={{ fontSize: 13, color: c.foregroundMuted }}>Acting as {user} via gh</Text>
+    </View>
+  );
+}
+
+const FIELDS = ["repo", "ghUser", "ghPath", "stateLabels", "verdictPattern"] as const;
+
+function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void; onDone(): void }) {
+  const { c, compact } = useUi();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const save = useRpc(saveConfig);
+  const form = useRef({ ...data.config, stateLabels: data.config.stateLabels.join(", ") });
+  const [errors, setErrors] = useState<Partial<Record<(typeof FIELDS)[number] | "other", string>>>({});
+  const mut = useMutation({
+    mutationFn: (config: Config) => save(config),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["apm"] });
+      toast.show("Settings saved", { variant: "success" });
+      onDone();
+    },
+    onError: (e) => setErrors(msg(e).includes("Repository not found") ? { repo: msg(e) } : { other: msg(e) }),
+  });
+  const submit = () => {
+    const f = form.current;
+    const parsed = configSchema.safeParse({ ...f, repo: f.repo.trim(), stateLabels: f.stateLabels.split(",").map((s) => s.trim()).filter(Boolean) });
+    if (!parsed.success) {
+      const next: typeof errors = {};
+      for (const i of parsed.error.issues) {
+        const k = FIELDS.find((f) => f === i.path[0]) ?? "other";
+        next[k] ??= i.message;
+      }
+      return setErrors(next);
+    }
+    setErrors({});
+    mut.mutate(parsed.data);
+  };
+  const input = (k: (typeof FIELDS)[number], label: string, extra: { placeholder?: string; hint?: string } = {}) => (
+    <SettingsInput label={label} initialValue={form.current[k]} error={errors[k]} {...extra}
+      onChangeText={(v) => { form.current = { ...form.current, [k]: v }; }} />
+  );
+  return (
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: compact ? 12 : 16, paddingBottom: 24 }}>
+      <View style={{ width: "100%", maxWidth: 600, alignSelf: "center", gap: 24 }}>
+        {data.error ? <Banner text={data.error} onRetry={onRetry} /> : !data.user ? <GhBanner /> : null}
+        <SettingsSection title="GitHub">
+          <SettingsCard>
+            {input("repo", "Repository", { placeholder: "owner/name" })}
+            <SettingsRow label="Signed in as">
+              {data.user ? (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.statusSuccess }} />
+                  <Text style={{ fontSize: 13, color: c.foreground }}>{data.user}</Text>
+                </View>
+              ) : <Text style={{ fontSize: 13, color: c.foregroundMuted }}>Not signed in</Text>}
+            </SettingsRow>
+            {input("ghUser", "Account", { placeholder: "Active gh account" })}
+            {input("ghPath", "gh path", { placeholder: "gh" })}
+          </SettingsCard>
+        </SettingsSection>
+        <SettingsSection title="Board">
+          <SettingsCard>
+            {input("stateLabels", "State labels", { hint: "Comma-separated, in column order" })}
+            {input("verdictPattern", "Verdict pattern")}
+          </SettingsCard>
+        </SettingsSection>
+        <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+            <Text selectable style={{ flex: 1, minWidth: 160, fontFamily: MONO, fontSize: 12, color: c.foregroundMuted }}>{data.path}</Text>
+            <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={onDone} />
+            <Btn kind="accent" label={mut.isPending ? "Saving…" : "Save"} a11y="Save settings" disabled={mut.isPending} onPress={submit} />
+          </View>
+          {errors.other ? <InlineError text={errors.other} /> : null}
+        </View>
+      </View>
+    </ScrollView>
+  );
+}
+
+/* ---------- Board layout: columns side by side (wide) or one column with a pill switcher (compact) ---------- */
+
+type Col<T> = { key: string; title: string; items: T[]; target?: boolean; zone?(children: ReactNode): ReactNode };
+type BoardQuery = { isLoading: boolean; isRefetching: boolean; error: unknown; data: unknown; refetch(): unknown };
+
+function Board<T extends { number: number }>(p: {
+  cols: Col<T>[]; width: number; noun: string; query: BoardQuery; picked?: string; onPick(k: string): void; render(t: T): ReactNode;
+}) {
+  const { c, compact } = useUi();
+  const q = p.query;
+  const loading = q.isLoading;
+  const error = q.error ? (
+    <View style={{ padding: compact ? 12 : 16, paddingBottom: 0 }}>
+      <LoadError what={p.noun} error={q.error} onRetry={() => void q.refetch()} />
+    </View>
+  ) : null;
+  if (!q.data && !loading) return error;
+  const count = (col: Col<T>) => (loading ? "–" : String(col.items.length));
+
+  if (compact) {
+    const sel = p.cols.find((col) => col.key === p.picked) ?? p.cols[0];
+    return (
+      <View style={{ flex: 1 }}>
+        {error}
+        <Pills cols={p.cols} selected={sel?.key} count={count} onPick={p.onPick} />
+        <FlatList
+          style={{ flex: 1 }}
+          data={loading ? [] : sel?.items ?? []}
+          keyExtractor={(t) => String(t.number)}
+          renderItem={({ item }) => <>{p.render(item)}</>}
+          ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
+          contentContainerStyle={{ padding: 12 }}
+          ListEmptyComponent={loading ? <Skeleton /> : (
+            <Text style={{ marginTop: 48, textAlign: "center", fontSize: 13, color: c.foregroundMuted }}>No {p.noun} in {sel?.title}</Text>
+          )}
+          refreshControl={<RefreshControl refreshing={q.isRefetching && !loading} onRefresh={() => void q.refetch()} tintColor={c.foregroundMuted} />}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <View style={{ flex: 1 }}>
+      {error}
+      <ScrollView horizontal style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 16, alignItems: "stretch" }}>
+        {p.cols.map((col) => {
+          const content = (
+            <>
+              <View style={{ height: 28, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 }}>
+                <Text accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, fontWeight: "600", color: c.foreground }}>{col.title}</Text>
+                <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{count(col)}</Text>
+              </View>
+              <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 8, paddingTop: 4, paddingBottom: 16 }}>
+                {loading ? <Skeleton /> : null}
+                {col.target ? <Slot color={c.accent} /> : !loading && !col.items.length ? <Slot color={c.border} /> : null}
+                {col.items.map((t) => <View key={t.number}>{p.render(t)}</View>)}
+              </ScrollView>
+            </>
+          );
+          // The 4px bleed and transparent outline are always there, so highlighting never shifts the layout.
+          const style: ViewStyle = {
+            width: p.width + 8, margin: -4, padding: 3, borderRadius: 12, borderWidth: 1,
+            borderColor: col.target ? c.accent : "transparent", backgroundColor: col.target ? c.surface2 : "transparent",
+          };
+          return <View key={col.key} style={style}>{col.zone ? col.zone(content) : content}</View>;
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
+function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?: string; count(c: Col<T>): string; onPick(k: string): void }) {
+  const { c, reduceMotion } = useUi();
+  const ref = useRef<NativeScrollView>(null);
+  const xs = useRef<Record<string, number>>({});
+  const reveal = (animated: boolean) => {
+    const x = selected ? xs.current[selected] : undefined;
+    if (x !== undefined) ref.current?.scrollTo({ x: Math.max(0, x - 12), animated: animated && !reduceMotion });
+  };
+  useEffect(() => reveal(true), [selected]);
+  return (
+    <View style={{ borderBottomWidth: 1, borderColor: c.border }}>
+      <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 12, gap: 8 }}>
+        {cols.map((col) => {
+          const on = col.key === selected;
+          return (
+            <Pressable key={col.key} accessibilityRole="tab" aria-selected={on} onPress={() => onPick(col.key)} hitSlop={6}
+              onLayout={(e) => { xs.current[col.key] = e.nativeEvent.layout.x; if (on) reveal(false); }}
+              style={({ pressed }) => ({
+                height: 32, paddingHorizontal: 12, borderRadius: 16, flexDirection: "row", alignItems: "center", gap: 6,
+                backgroundColor: on ? c.foreground : c.surface2, opacity: pressed ? 0.85 : 1,
+              })}>
+              <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.surface0 : c.foreground }}>{col.title}</Text>
+              <Text style={{ fontSize: 12, fontWeight: "500", color: on ? c.surface0 : c.foregroundMuted, opacity: on ? 0.7 : 1, fontVariant: TABULAR }}>{count(col)}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
 /* ---------- Small components ---------- */
 
-function Board({ children }: { children: ReactNode }) {
+function Card({ children }: { children: ReactNode }) {
+  const { c } = useUi();
+  return <View style={{ backgroundColor: c.surface1, borderRadius: 8, borderWidth: 1, borderColor: c.border, padding: 12, gap: 8 }}>{children}</View>;
+}
+
+function TitleLink({ title, url, label }: { title: string; url: string; label: string }) {
+  const { c } = useUi();
   return (
-    <ScrollView horizontal style={{ flex: 1 }} contentContainerStyle={{ padding: 12, gap: 12, alignItems: "stretch" }}>
-      {children}
-    </ScrollView>
+    <Pressable accessibilityRole="link" accessibilityLabel={label} onPress={() => open(url)} style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}>
+      <Text numberOfLines={3} style={{ fontSize: 14, fontWeight: "500", lineHeight: 20, color: c.foreground }}>{title}</Text>
+    </Pressable>
   );
 }
 
-function Column({ c, compact, title, count, highlight, children }: { c: C; compact: boolean; title: string; count: number; highlight?: boolean; children: ReactNode }) {
+function Meta({ children }: { children: ReactNode }) {
+  const { c } = useUi();
+  return <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{children}</Text>;
+}
+
+function Btn(p: {
+  kind: "quiet" | "secondary" | "accent"; label: ReactNode; a11y: string; onPress(): void;
+  icon?: string; iconRight?: string; disabled?: boolean; full?: boolean; expanded?: boolean;
+}) {
+  const { c, touch } = useUi();
+  const fg = p.kind === "accent" ? c.accentForeground : p.kind === "quiet" ? c.foregroundMuted : c.foreground;
   return (
-    <View style={{ width: compact ? 260 : 300, borderRadius: 12, padding: 10, gap: 8, backgroundColor: c.surface1, borderWidth: 1, borderColor: highlight ? c.accent : c.border }}>
-      <Text accessibilityRole="header" style={{ color: c.foreground, fontSize: 13, fontWeight: "600" }}>
-        {title} <Text style={{ color: c.foregroundMuted, fontWeight: "500" }}>{count}</Text>
-      </Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={p.a11y} aria-expanded={p.expanded} disabled={p.disabled} onPress={p.onPress}
+      hitSlop={touch ? undefined : 2}
+      style={(s) => ({
+        minHeight: touch || p.full ? 44 : 32, paddingHorizontal: p.kind === "quiet" ? 8 : 12, borderRadius: 6, flexDirection: "row", alignItems: "center",
+        justifyContent: "center", gap: 6, alignSelf: p.full ? "stretch" : undefined, opacity: p.disabled ? 0.5 : s.pressed ? 0.85 : 1,
+        backgroundColor: p.kind === "accent" ? c.accent : p.kind === "secondary" || (s as PressState).hovered ? c.surface2 : "transparent",
+      })}>
+      {p.icon ? <Icon name={p.icon} size={14} color={fg} /> : null}
+      <Text style={{ fontSize: 13, fontWeight: p.kind === "quiet" ? "500" : "600", color: fg }}>{p.label}</Text>
+      {p.iconRight ? <Icon name={p.iconRight} size={14} color={fg} /> : null}
+    </Pressable>
+  );
+}
+
+function IconButton(p: { icon: string; label: string; onPress(): void; busy?: boolean; pressed?: boolean }) {
+  const { c, touch } = useUi();
+  const size = touch ? 40 : 32;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={p.label} aria-pressed={p.pressed} aria-busy={p.busy}
+      onPress={p.onPress} hitSlop={2}
+      style={(s) => ({
+        width: size, height: size, borderRadius: 6, alignItems: "center", justifyContent: "center", opacity: s.pressed ? 0.85 : 1,
+        backgroundColor: p.pressed || (s as PressState).hovered ? c.surface2 : "transparent",
+      })}>
+      {p.busy ? <ActivityIndicator size="small" color={c.foregroundMuted} />
+        : <Icon name={p.icon} size={16} color={p.pressed ? c.foreground : c.foregroundMuted} />}
+    </Pressable>
+  );
+}
+
+function Banner({ text, onRetry, children }: { text: string; onRetry?(): void; children?: ReactNode }) {
+  const { c } = useUi();
+  return (
+    <View accessibilityRole="alert" style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.statusDanger, borderRadius: 8, paddingVertical: 10, paddingHorizontal: 12, gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Icon name="AlertCircle" size={16} color={c.statusDanger} />
+        <Text style={{ flex: 1, fontSize: 13, color: c.foreground }}>{text}</Text>
+        {onRetry ? <Btn kind="secondary" label="Retry" a11y="Retry" onPress={onRetry} /> : null}
+      </View>
       {children}
     </View>
   );
 }
 
-function CardList<T extends { number: number }>({ items, render, empty, c }: { items: T[]; render: (t: T) => ReactNode; empty?: string; c?: C }) {
+function GhBanner() {
+  const { c } = useUi();
+  const toast = useToast();
+  const cmd = "gh auth login";
   return (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 8, flexGrow: 1 }}>
-      {items.length ? items.map((t) => <View key={t.number}>{render(t)}</View>)
-        : empty && c ? <Text style={{ color: c.foregroundMuted, fontSize: 12, textAlign: "center", paddingVertical: 16 }}>{empty}</Text> : null}
-    </ScrollView>
+    <Banner text={GH_SIGNED_OUT}>
+      <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: c.surface2, borderRadius: 6, paddingLeft: 8 }}>
+        <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: 12, color: c.foreground }}>{cmd}</Text>
+        <IconButton icon="Copy" label="Copy command" onPress={() => void copyText(cmd).then(() => toast.show("Copied"), () => toast.error("Couldn't copy"))} />
+      </View>
+    </Banner>
   );
 }
 
-const Card = ({ c, children }: { c: C; children: ReactNode }) => (
-  <View style={{ backgroundColor: c.surface0, borderRadius: 10, borderWidth: 1, borderColor: c.border, padding: 10 }}>{children}</View>
-);
-
-function Chip({ c, label, active, disabled, onPress }: { c: C; label: string; active?: boolean; disabled?: boolean; onPress: () => void }) {
-  return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected: !!active, disabled: !!disabled }} disabled={disabled} onPress={onPress}
-      style={({ pressed }) => ({ paddingHorizontal: 12, minHeight: 32, justifyContent: "center", borderRadius: 16, opacity: disabled ? 0.4 : pressed ? 0.7 : 1,
-        backgroundColor: active ? c.foreground : c.surface2 })}>
-      <Text style={{ color: active ? c.surface0 : c.foreground, fontSize: 13, fontWeight: "500" }}>{label}</Text>
-    </Pressable>
-  );
+function LoadError({ what, error, onRetry }: { what: string; error: unknown; onRetry(): void }) {
+  return signedOut(error) ? <GhBanner /> : <Banner text={`Couldn't load ${what}: ${msg(error)}`} onRetry={onRetry} />;
 }
 
-function SmallButton({ c, label, a11y, primary, disabled, onPress }: { c: C; label: string; a11y: string; primary?: boolean; disabled?: boolean; onPress: () => void }) {
+function InlineError({ text, onRetry }: { text: string; onRetry?(): void }) {
+  const { c } = useUi();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={a11y} disabled={disabled} onPress={onPress}
-      style={({ pressed }) => ({ paddingHorizontal: 12, minHeight: 32, justifyContent: "center", borderRadius: 8, opacity: disabled ? 0.5 : pressed ? 0.7 : 1,
-        backgroundColor: primary ? c.accent : c.surface2 })}>
-      <Text style={{ color: primary ? c.accentForeground : c.foreground, fontSize: 12, fontWeight: "600" }}>{label}</Text>
-    </Pressable>
-  );
-}
-
-const Block = ({ c, title, text }: { c: C; title: string; text: string }) => (
-  <View style={{ gap: 2 }}>
-    <Text style={{ color: c.foregroundMuted, fontSize: 11, fontWeight: "600" }}>{title}</Text>
-    <Text selectable style={{ color: c.foreground, fontSize: 12 }} numberOfLines={12}>{text}</Text>
-  </View>
-);
-
-const Muted = ({ c, children }: { c: C; children: ReactNode }) => <Text style={{ color: c.foregroundMuted, padding: 20 }}>{children}</Text>;
-
-function ErrorLine({ c, text, onRetry }: { c: C; text: string; onRetry?: () => void }) {
-  return (
-    <View accessibilityRole="alert" style={{ flexDirection: "row", alignItems: "center", gap: 10, margin: 12, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: c.statusDanger }}>
-      <Text style={{ color: c.foreground, flex: 1, fontSize: 13 }}>{text}</Text>
-      {onRetry ? <SmallButton c={c} label="Retry" a11y="Retry" onPress={onRetry} /> : null}
+    <View accessibilityRole="alert" style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
+      <Icon name="AlertCircle" size={14} color={c.statusDanger} />
+      <Text style={{ flexShrink: 1, fontSize: 12, color: c.statusDanger }}>{text}</Text>
+      {onRetry ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Retry" onPress={onRetry} hitSlop={10}>
+          <Text style={{ fontSize: 12, fontWeight: "500", color: c.statusDanger, textDecorationLine: "underline" }}>Retry</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
+}
+
+function Skeleton() {
+  const { c } = useUi();
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={{ height: 76, borderRadius: 8, backgroundColor: c.surface2 }} />
+      <View style={{ height: 96, borderRadius: 8, backgroundColor: c.surface2 }} />
+    </View>
+  );
+}
+
+function Bar({ width }: { width: `${number}%` }) {
+  const { c } = useUi();
+  return <View style={{ height: 12, width, borderRadius: 4, backgroundColor: c.surface2 }} />;
+}
+
+function Slot({ color }: { color: string }) {
+  return <View style={{ height: 64, borderRadius: 8, borderWidth: 1, borderStyle: "dashed", borderColor: color }} />;
 }

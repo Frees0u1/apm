@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checksOf, labelEdits, prColumn } from "../server/logic.ts";
+import { checksOf, labelEdits, prColumn, signedOut } from "../server/logic.ts";
 
 const S = ["Backlog", "Todo", "Doing"];
 
@@ -25,4 +25,11 @@ test("check rollup", () => {
   assert.equal(checksOf([{ conclusion: "SUCCESS" }, { conclusion: "FAILURE" }]), "fail");
   assert.equal(checksOf([{ conclusion: "SUCCESS" }, { status: "IN_PROGRESS" }]), "pending");
   assert.equal(checksOf([{ conclusion: "SUCCESS" }, { state: "SUCCESS" }, { conclusion: "SKIPPED" }]), "pass");
+});
+
+test("gh signed-out stderr is recognised, other failures are not", () => {
+  assert.ok(signedOut("To get started with GitHub CLI, please run:  gh auth login"));
+  assert.ok(signedOut("no oauth token found for github.com account someone"));
+  assert.ok(!signedOut("GraphQL: Could not resolve to a Repository with the name 'owner/name'."));
+  assert.ok(!signedOut("HTTP 502: Bad Gateway"));
 });

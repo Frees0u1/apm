@@ -1,0 +1,8 @@
+// Compact relative age for card metadata: 12m, 5h, 6d, 2w.
+export function age(iso: string, now = Date.now()): string {
+  const m = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
+  if (m < 60) return `${m}m`;
+  if (m < 1440) return `${Math.floor(m / 60)}h`;
+  if (m < 14 * 1440) return `${Math.floor(m / 1440)}d`;
+  return `${Math.floor(m / 10080)}w`;
+}

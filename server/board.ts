@@ -1,4 +1,4 @@
-import type { Issue, Pr } from "../shared/contracts";
+import { STALE_HEAD, type Issue, type Pr } from "../shared/contracts";
 import { type Check, checksOf, labelEdits, prColumn, result } from "./logic";
 import { readConfig } from "./config";
 import { gh, ghJson, repoOf, whoami } from "./gh";
@@ -53,7 +53,7 @@ export async function listPrs(): Promise<Pr[]> {
 export async function approvePr(number: number, headSha: string): Promise<void> {
   const repo = await repoOf();
   const head = (await gh(["pr", "view", String(number), "-R", repo, "--json", "headRefOid", "--jq", ".headRefOid"])).trim();
-  if (head !== headSha) throw new Error("New commits landed after you looked. Refresh and review again before approving.");
+  if (head !== headSha) throw new Error(STALE_HEAD);
   await gh(["api", "-X", "POST", `repos/${repo}/pulls/${number}/reviews`, "--input", "-"], JSON.stringify({ commit_id: head, event: "APPROVE" }));
 }
 
@@ -74,8 +74,8 @@ export async function summarize(number: number) {
   }
   return {
     headSha: d.headRefOid,
-    stats: `${d.changedFiles} ${d.changedFiles === 1 ? "file" : "files"}, +${d.additions} −${d.deletions}`,
-    checks: d.statusCheckRollup.map((c) => `${c.name ?? c.context ?? "check"}：${result(c)}`),
+    stats: `+${d.additions} −${d.deletions} · ${d.changedFiles} ${d.changedFiles === 1 ? "file" : "files"}`,
+    checks: d.statusCheckRollup.map((c) => `${c.name ?? c.context ?? "check"}: ${result(c).toLowerCase()}`),
     files: d.files.map((f) => f.path),
     verdict: d.comments.filter((c) => re.test(c.body.slice(0, 80))).at(-1)?.body ?? null,
     body: d.body.slice(0, 1500),
