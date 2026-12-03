@@ -1,7 +1,7 @@
 import { createElement, type ReactNode } from "react";
 import { Platform } from "react-native";
 
-// 只在 web 上用原生 HTML5 拖拽；原生端没有拖拽，卡片上的「移到…」按钮是始终可见的同等入口。
+// Native HTML5 drag and drop on web only; on native, the always-visible "Move to…" button on each card is the equivalent path.
 export const canDrag = Platform.OS === "web";
 const MIME = "text/x-apm-issue";
 

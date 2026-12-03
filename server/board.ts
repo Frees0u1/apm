@@ -18,10 +18,10 @@ export async function listIssues(): Promise<Issue[]> {
   return raw.map((i) => toIssue(stateLabels, i));
 }
 
-// 拖到某列 = 把状态标签换成那一列：读最新标签，只摘其它状态标签，保持「至多一个状态」。
+// Dropping on a column swaps the state label: read fresh labels and remove only other state labels, so an issue keeps at most one state.
 export async function moveIssue(number: number, to: string): Promise<Issue> {
   const [repo, { stateLabels }] = await Promise.all([repoOf(), readConfig()]);
-  if (!stateLabels.includes(to)) throw new Error(`「${to}」不是配置里的状态列。`);
+  if (!stateLabels.includes(to)) throw new Error(`"${to}" is not a configured state column.`);
   const view = () => ghJson<RawIssue>(["issue", "view", String(number), "-R", repo, "--json", ISSUE_FIELDS]);
   const have = (await view()).labels.map((l) => l.name);
   const edits = labelEdits(stateLabels, have, to);
@@ -36,7 +36,7 @@ type RawPr = {
   reviews: { author: { login: string } | null; state: string }[];
 };
 
-// 列按「我最新一次的评审结论」分：草稿 / 我要求修改 / 我已批准 / 其余都等我评审。
+// Columns follow my latest verdict: draft / changes requested / approved / everything else awaits my review.
 export async function listPrs(): Promise<Pr[]> {
   const [repo, { stateLabels }, me] = await Promise.all([repoOf(), readConfig(), whoami()]);
   const raw = await ghJson<RawPr[]>(["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json",
@@ -49,11 +49,11 @@ export async function listPrs(): Promise<Pr[]> {
   });
 }
 
-// 批准钉在用户看到的 commit：head 变了就拒绝，避免批准没看过的代码。
+// Approval is pinned to the commit the user saw: refuse if the head moved, so unseen code is never approved.
 export async function approvePr(number: number, headSha: string): Promise<void> {
   const repo = await repoOf();
   const head = (await gh(["pr", "view", String(number), "-R", repo, "--json", "headRefOid", "--jq", ".headRefOid"])).trim();
-  if (head !== headSha) throw new Error("你查看之后 PR 有新提交，刷新后再批准。");
+  if (head !== headSha) throw new Error("New commits landed after you looked. Refresh and review again before approving.");
   await gh(["api", "-X", "POST", `repos/${repo}/pulls/${number}/reviews`, "--input", "-"], JSON.stringify({ commit_id: head, event: "APPROVE" }));
 }
 
@@ -62,7 +62,7 @@ type Detail = {
   files: { path: string }[]; statusCheckRollup: Check[]; comments: { body: string }[];
 };
 
-// 快速总结只整理 GitHub 上已有的事实，不调模型：规模、检查、改动文件、最近一条结论评论。
+// The quick summary only gathers facts already on GitHub, no model call: size, checks, files, latest verdict comment.
 export async function summarize(number: number) {
   const [repo, { verdictPattern }] = await Promise.all([repoOf(), readConfig()]);
   const d = await ghJson<Detail>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,body,additions,deletions,changedFiles,files,statusCheckRollup,comments"]);
@@ -70,11 +70,11 @@ export async function summarize(number: number) {
   try {
     re = new RegExp(verdictPattern, "i");
   } catch {
-    throw new Error(`verdictPattern 不是合法正则：${verdictPattern}`);
+    throw new Error(`verdictPattern is not a valid regex: ${verdictPattern}`);
   }
   return {
     headSha: d.headRefOid,
-    stats: `${d.changedFiles} 个文件，+${d.additions} −${d.deletions}`,
+    stats: `${d.changedFiles} ${d.changedFiles === 1 ? "file" : "files"}, +${d.additions} −${d.deletions}`,
     checks: d.statusCheckRollup.map((c) => `${c.name ?? c.context ?? "check"}：${result(c)}`),
     files: d.files.map((f) => f.path),
     verdict: d.comments.filter((c) => re.test(c.body.slice(0, 80))).at(-1)?.body ?? null,

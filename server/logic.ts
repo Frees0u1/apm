@@ -1,6 +1,6 @@
 import type { Pr } from "../shared/contracts";
 
-// 纯函数，不依赖 gh，方便测试。
+// Pure functions with no gh dependency, so they are testable.
 
 export type Check = { conclusion?: string; status?: string; state?: string; name?: string; context?: string };
 export const result = (c: Check) => c.conclusion || c.state || c.status || "";

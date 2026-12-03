@@ -1,6 +1,6 @@
 # paseo-apm
 
-Workflow board plugin for [Paseo](https://paseo.sh). See [OVERVIEW.md](OVERVIEW.md) for features and setup.
+APM (Agent Program Manager), a workflow board plugin for [Paseo](https://paseo.sh). See [OVERVIEW.md](OVERVIEW.md) for features and setup.
 
 ## Example: a label-driven agent workflow
 
@@ -8,7 +8,7 @@ Workflow board plugin for [Paseo](https://paseo.sh). See [OVERVIEW.md](OVERVIEW.
 {
   "repo": "owner/name",
   "stateLabels": ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "PendingUser"],
-  "verdictPattern": "verdict|裁决|复核"
+  "verdictPattern": "verdict|reviewed by"
 }
 ```
 

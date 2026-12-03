@@ -5,7 +5,7 @@ import { readConfig } from "./config";
 
 const run = promisify(execFile);
 
-// 忽略环境里的令牌：daemon 可能继承了别的身份（如自动化的机器人令牌），个人操作必须用本人的登录。
+// Ignore tokens from the environment: the daemon may have inherited another identity (e.g. an automation bot); personal actions must use the user's own login.
 const cleanEnv = (): NodeJS.ProcessEnv => {
   const env = { ...process.env };
   delete env.GH_TOKEN;
@@ -14,7 +14,7 @@ const cleanEnv = (): NodeJS.ProcessEnv => {
 };
 
 const tokens = new Map<string, Promise<string>>();
-// ghUser 为空时返回 undefined，让 gh 用它当前登录的账号。
+// Empty ghUser returns undefined so gh uses its active account.
 function userToken(c: Config): Promise<string> | undefined {
   if (!c.ghUser) return undefined;
   const key = `${c.ghPath}\0${c.ghUser}`;
@@ -36,7 +36,7 @@ export async function gh(args: string[], input?: string): Promise<string> {
     return (await child).stdout;
   } catch (e) {
     const err = e as { code?: string; stderr?: string; message: string };
-    if (err.code === "ENOENT") throw new Error(`找不到 gh（${c.ghPath}）。安装 GitHub CLI 或在配置里设置 ghPath。`);
+    if (err.code === "ENOENT") throw new Error(`gh not found (${c.ghPath}). Install the GitHub CLI or set ghPath in Settings.`);
     throw new Error((err.stderr || err.message).trim());
   }
 }
@@ -47,6 +47,6 @@ export async function whoami(): Promise<string> {
 }
 export async function repoOf(): Promise<string> {
   const { repo } = await readConfig();
-  if (!repo) throw new Error("还没有配置仓库。");
+  if (!repo) throw new Error("No repository configured yet.");
   return repo;
 }

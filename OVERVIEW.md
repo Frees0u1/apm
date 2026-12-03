@@ -1,4 +1,4 @@
-# Workflow Board
+# APM — Agent Program Manager
 
 A board for repositories where people and AI agents share the work, driven by issue state labels.
 

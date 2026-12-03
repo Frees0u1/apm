@@ -1,17 +1,17 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
-// 配置文件 ~/.config/apm/config.json（可用 APM_CONFIG 指定路径）；缺省值对任何 GitHub 仓库都通用。
+// Config file ~/.config/apm/config.json (override with APM_CONFIG). Defaults work for any GitHub repo.
 export const configSchema = z.object({
-  repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/, "格式应为 owner/name").or(z.literal("")).default(""),
-  // 看板的列 = issue 上的状态标签，一个 open issue 至多一个；顺序即列顺序。
+  repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/, "Use owner/name").or(z.literal("")).default(""),
+  // Board columns = issue state labels, at most one per open issue; order is column order.
   stateLabels: z.array(z.string().min(1)).min(1).default(["Backlog", "Todo", "In progress", "In review"]),
-  // 以哪个 gh 账号操作；空 = gh 当前登录账号。无论哪种，都会忽略环境里的 GH_TOKEN/GITHUB_TOKEN，
-  // 以免 daemon 继承了机器人令牌而用错身份。
+  // Which logged-in gh account to act as; empty = the active one. GH_TOKEN/GITHUB_TOKEN in the environment are
+  // always ignored, so a bot token inherited by the daemon is never used by accident.
   ghUser: z.string().default(""),
   ghPath: z.string().default("gh"),
-  // PR 评论里匹配这个正则的最新一条，当作「裁决/评审结论」显示在总结里。
-  verdictPattern: z.string().default("verdict|review|裁决|复核"),
+  // The newest PR comment whose start matches this regex is shown as the verdict in the summary.
+  verdictPattern: z.string().default("verdict|review"),
 });
 export type Config = z.infer<typeof configSchema>;
 

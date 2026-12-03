@@ -28,12 +28,12 @@ export function ApmScreen({ theme, layout }: PluginScreenProps) {
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: layout.compact ? 12 : 20, paddingVertical: 10, borderBottomWidth: 1, borderColor: c.border }}>
         {(["tasks", "reviews", "settings"] as const).map((t) => (
           <Chip key={t} c={c} active={shown === t} disabled={!configured && t !== "settings"} onPress={() => setTab(t)}
-            label={{ tasks: "任务", reviews: "评审", settings: "设置" }[t]} />
+            label={{ tasks: "Tasks", reviews: "Reviews", settings: "Settings" }[t]} />
         ))}
         <View style={{ flex: 1 }} />
-        {cfg.data?.user ? <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{cfg.data.config.repo} · 以 {cfg.data.user} 操作</Text> : null}
+        {cfg.data?.user ? <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{cfg.data.config.repo} · as {cfg.data.user}</Text> : null}
       </View>
-      {cfg.isLoading ? <Muted c={c}>加载中…</Muted>
+      {cfg.isLoading ? <Muted c={c}>Loading…</Muted>
         : cfg.error ? <ErrorLine c={c} text={msg(cfg.error)} />
         : shown === "settings" && cfg.data ? <Settings c={c} data={cfg.data} onSaved={() => setTab("tasks")} />
         : shown === "tasks" && cfg.data ? <TaskBoard c={c} states={cfg.data.config.stateLabels} compact={layout.compact} />
@@ -42,7 +42,7 @@ export function ApmScreen({ theme, layout }: PluginScreenProps) {
   );
 }
 
-/* ---------- 任务看板：列 = 状态标签，拖拽或「移到…」换标签 ---------- */
+/* ---------- Tasks: columns are state labels; drag or "Move to…" swaps the label ---------- */
 
 const NONE = "__none__";
 
@@ -75,18 +75,18 @@ function TaskBoard({ c, states, compact }: { c: C; states: string[]; compact: bo
     if (cur && cur.state !== to) mut.mutate({ number, to });
   };
 
-  if (q.isLoading) return <Muted c={c}>加载 issue…</Muted>;
+  if (q.isLoading) return <Muted c={c}>Loading issues…</Muted>;
   if (q.error) return <ErrorLine c={c} text={msg(q.error)} onRetry={() => q.refetch()} />;
   return (
     <View style={{ flex: 1 }}>
-      {mut.error ? <ErrorLine c={c} text={`移动失败，已还原：${msg(mut.error)}`} /> : null}
+      {mut.error ? <ErrorLine c={c} text={`Move failed and was undone: ${msg(mut.error)}`} /> : null}
       <Board>
         {columns.map(([state, items]) => (
-          <Column key={state} c={c} compact={compact} title={state === NONE ? "未标状态" : state} count={items.length} highlight={hover === state}>
+          <Column key={state} c={c} compact={compact} title={state === NONE ? "No state" : state} count={items.length} highlight={hover === state}>
             {state === NONE ? <CardList items={items} render={(i) => <IssueCard c={c} issue={i} states={states} onMove={(to) => mut.mutate({ number: i.number, to })} />} />
               : (
                 <DropZone onDrop={drop(state)} onHover={(on) => setHover(on ? state : (h) => (h === state ? null : h))}>
-                  <CardList items={items} empty={canDrag ? "拖到这里" : "空"} c={c}
+                  <CardList items={items} empty={canDrag ? "Drop here" : "Empty"} c={c}
                     render={(i) => <IssueCard c={c} issue={i} states={states} onMove={(to) => mut.mutate({ number: i.number, to })} />} />
                 </DropZone>
               )}
@@ -102,12 +102,12 @@ function IssueCard({ c, issue, states, onMove }: { c: C; issue: Issue; states: s
   return (
     <Draggable id={issue.number}>
       <Card c={c}>
-        <Pressable accessibilityRole="link" accessibilityLabel={`打开 issue #${issue.number}`} onPress={() => void openExternal(issue.url)}>
+        <Pressable accessibilityRole="link" accessibilityLabel={`Open issue #${issue.number}`} onPress={() => void openExternal(issue.url)}>
           <Text style={{ color: c.foreground, fontSize: 14, fontWeight: "500" }}>{issue.title}</Text>
         </Pressable>
         <View style={{ flexDirection: "row", alignItems: "center", marginTop: 6 }}>
           <Text style={{ color: c.foregroundMuted, fontSize: 12, flex: 1 }}>#{issue.number}</Text>
-          <SmallButton c={c} label={open ? "收起" : "移到…"} a11y={`移动 issue #${issue.number}`} onPress={() => setOpen(!open)} />
+          <SmallButton c={c} label={open ? "Cancel" : "Move to…"} a11y={`Move issue #${issue.number}`} onPress={() => setOpen(!open)} />
         </View>
         {open ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
@@ -121,15 +121,15 @@ function IssueCard({ c, issue, states, onMove }: { c: C; issue: Issue; states: s
   );
 }
 
-/* ---------- 评审看板：按我最新的评审结论分列 ---------- */
+/* ---------- Reviews: columns follow my latest verdict ---------- */
 
-const PR_TITLES: Record<Pr["column"], string> = { review: "待我评审", changes: "我要求修改", approved: "我已批准", draft: "草稿" };
-const CHECK_TEXT: Record<Pr["checks"], string> = { pass: "检查通过", fail: "检查失败", pending: "检查中", none: "无检查" };
+const PR_TITLES: Record<Pr["column"], string> = { review: "To review", changes: "Changes requested", approved: "Approved", draft: "Draft" };
+const CHECK_TEXT: Record<Pr["checks"], string> = { pass: "Checks passed", fail: "Checks failed", pending: "Checks running", none: "No checks" };
 
 function ReviewBoard({ c, compact }: { c: C; compact: boolean }) {
   const list = useRpc(boardPrs);
   const q = useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: REFRESH_MS });
-  if (q.isLoading) return <Muted c={c}>加载 PR…</Muted>;
+  if (q.isLoading) return <Muted c={c}>Loading pull requests…</Muted>;
   if (q.error) return <ErrorLine c={c} text={msg(q.error)} onRetry={() => q.refetch()} />;
   const prs = q.data?.prs ?? [];
   return (
@@ -138,7 +138,7 @@ function ReviewBoard({ c, compact }: { c: C; compact: boolean }) {
         const items = prs.filter((p) => p.column === col);
         return (
           <Column key={col} c={c} compact={compact} title={PR_TITLES[col]} count={items.length}>
-            <CardList items={items} empty="空" c={c} render={(p) => <PrCard c={c} pr={p} />} />
+            <CardList items={items} empty="Empty" c={c} render={(p) => <PrCard c={c} pr={p} />} />
           </Column>
         );
       })}
@@ -167,31 +167,31 @@ function PrCard({ c, pr }: { c: C; pr: Pr }) {
 
   return (
     <Card c={c}>
-      <Pressable accessibilityRole="link" accessibilityLabel={`打开 PR #${pr.number}`} onPress={() => void openExternal(pr.url)}>
+      <Pressable accessibilityRole="link" accessibilityLabel={`Open PR #${pr.number}`} onPress={() => void openExternal(pr.url)}>
         <Text style={{ color: c.foreground, fontSize: 14, fontWeight: "500" }}>{pr.title}</Text>
       </Pressable>
       <Text style={{ color: c.foregroundMuted, fontSize: 12, marginTop: 4 }}>
         #{pr.number} · {pr.author}{pr.state ? ` · ${pr.state}` : ""} · <Text style={{ color: checkColor }}>● {CHECK_TEXT[pr.checks]}</Text>
       </Text>
       <View style={{ flexDirection: "row", gap: 6, marginTop: 8 }}>
-        <SmallButton c={c} label={open ? "收起总结" : "总结"} a11y={`总结 PR #${pr.number}`} onPress={() => setOpen(!open)} />
+        <SmallButton c={c} label={open ? "Hide summary" : "Summary"} a11y={`Summarize PR #${pr.number}`} onPress={() => setOpen(!open)} />
         {canApprove ? (
-          <SmallButton c={c} primary label={mut.isPending ? "批准中…" : confirming ? `确认批准 #${pr.number}` : "批准"}
-            a11y={confirming ? `确认批准 PR #${pr.number}` : `批准 PR #${pr.number}`} disabled={mut.isPending}
+          <SmallButton c={c} primary label={mut.isPending ? "Approving…" : confirming ? `Confirm approve #${pr.number}` : "Approve"}
+            a11y={confirming ? `Confirm approve PR #${pr.number}` : `Approve PR #${pr.number}`} disabled={mut.isPending}
             onPress={() => (confirming ? mut.mutate() : setConfirming(true))} />
         ) : null}
       </View>
       {mut.error ? <Text style={{ color: c.statusDanger, fontSize: 12, marginTop: 6 }}>{msg(mut.error)}</Text> : null}
       {open ? (
         <View style={{ marginTop: 8, gap: 6 }}>
-          {sum.isLoading ? <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>读取中…</Text>
+          {sum.isLoading ? <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>Loading…</Text>
             : sum.error ? <Text style={{ color: c.statusDanger, fontSize: 12 }}>{msg(sum.error)}</Text>
             : sum.data ? (
               <>
                 <Text style={{ color: c.foreground, fontSize: 12 }}>{sum.data.stats}{sum.data.checks.length ? ` · ${sum.data.checks.join("，")}` : ""}</Text>
-                {sum.data.verdict ? <Block c={c} title="最近结论" text={sum.data.verdict} /> : null}
-                <Block c={c} title="说明" text={sum.data.body || "（无）"} />
-                <Block c={c} title={`改动文件（${sum.data.files.length}）`} text={sum.data.files.slice(0, 20).join("\n") + (sum.data.files.length > 20 ? "\n…" : "")} />
+                {sum.data.verdict ? <Block c={c} title="Latest verdict" text={sum.data.verdict} /> : null}
+                <Block c={c} title="Description" text={sum.data.body || "(none)"} />
+                <Block c={c} title={`Files (${sum.data.files.length})`} text={sum.data.files.slice(0, 20).join("\n") + (sum.data.files.length > 20 ? "\n…" : "")} />
               </>
             ) : null}
         </View>
@@ -200,7 +200,7 @@ function PrCard({ c, pr }: { c: C; pr: Pr }) {
   );
 }
 
-/* ---------- 设置 ---------- */
+/* ---------- Settings ---------- */
 
 function Settings({ c, data, onSaved }: { c: C; data: { config: Config; path: string; user: string | null; error: string | null }; onSaved: () => void }) {
   const qc = useQueryClient();
@@ -221,23 +221,23 @@ function Settings({ c, data, onSaved }: { c: C; data: { config: Config; path: st
   return (
     <ScrollView contentContainerStyle={{ padding: 20, gap: 14, maxWidth: 560 }}>
       {data.error ? <ErrorLine c={c} text={data.error} /> : null}
-      {field("repo", "仓库", "owner/name")}
-      {field("stateLabels", "状态列（issue 状态标签，逗号分隔，按顺序）", "Backlog, Todo, In progress")}
-      {field("ghUser", "以哪个 gh 账号操作（空 = gh 当前账号）", "")}
-      {field("ghPath", "gh 路径", "gh")}
-      {field("verdictPattern", "评审结论评论匹配（正则）", "verdict|review")}
+      {field("repo", "Repository", "owner/name")}
+      {field("stateLabels", "State columns (issue labels, comma-separated, in order)", "Backlog, Todo, In progress")}
+      {field("ghUser", "Act as gh account (empty = active account)", "")}
+      {field("ghPath", "gh path", "gh")}
+      {field("verdictPattern", "Verdict comment pattern (regex)", "verdict|review")}
       <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
-        当前身份：{data.user ?? "未登录"}。总是忽略环境变量里的 GH_TOKEN。配置保存在 {data.path}
+        Acting as {data.user ?? "not signed in"}. GH_TOKEN in the environment is always ignored. Saved to {data.path}
       </Text>
       {mut.error ? <Text style={{ color: c.statusDanger, fontSize: 13 }}>{msg(mut.error)}</Text> : null}
       <View style={{ flexDirection: "row" }}>
-        <SmallButton c={c} primary label={mut.isPending ? "保存中…" : "保存"} a11y="保存设置" disabled={mut.isPending} onPress={() => mut.mutate()} />
+        <SmallButton c={c} primary label={mut.isPending ? "Saving…" : "Save"} a11y="Save settings" disabled={mut.isPending} onPress={() => mut.mutate()} />
       </View>
     </ScrollView>
   );
 }
 
-/* ---------- 小组件 ---------- */
+/* ---------- Small components ---------- */
 
 function Board({ children }: { children: ReactNode }) {
   return (
@@ -304,7 +304,7 @@ function ErrorLine({ c, text, onRetry }: { c: C; text: string; onRetry?: () => v
   return (
     <View accessibilityRole="alert" style={{ flexDirection: "row", alignItems: "center", gap: 10, margin: 12, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: c.statusDanger }}>
       <Text style={{ color: c.foreground, flex: 1, fontSize: 13 }}>{text}</Text>
-      {onRetry ? <SmallButton c={c} label="重试" a11y="重试" onPress={onRetry} /> : null}
+      {onRetry ? <SmallButton c={c} label="Retry" a11y="Retry" onPress={onRetry} /> : null}
     </View>
   );
 }

@@ -28,7 +28,7 @@
     "typescript": "^5.9.3",
     "zod": "^4.4.3"
   },
-  "description": "Workflow board for Paseo: drag issues across state-label columns and triage PRs (summary, pinned approve) with your own gh identity.",
+  "description": "APM (Agent Program Manager): workflow board plugin for Paseo. Drag issues across state-label columns, triage PRs with a facts-only summary and commit-pinned approve, using your own gh identity.",
   "license": "MIT",
   "type": "module"
 }

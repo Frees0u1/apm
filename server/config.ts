@@ -10,7 +10,7 @@ export async function readConfig(): Promise<Config> {
     return configSchema.parse(JSON.parse(await readFile(configPath(), "utf8")));
   } catch (e) {
     if ((e as { code?: string }).code === "ENOENT") return configSchema.parse({});
-    throw new Error(`配置文件 ${configPath()} 无效：${(e as Error).message}`);
+    throw new Error(`Invalid config file ${configPath()}: ${(e as Error).message}`);
   }
 }
 
