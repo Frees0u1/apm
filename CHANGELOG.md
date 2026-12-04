@@ -26,6 +26,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   - `report post` puts the report on GitHub as an `apm:report` comment;
   - the overseer routes by a fixed table and reports in a fixed template.
 - Optional Claude Code PreToolUse hook (`hooks install`) that blocks edits, diffs and transcript reads in an `APM_ROLE=overseer` session.
+- Repository-defined labels:
+  - the kit finds labels by group, never by name, so a repository may rename its priorities, sizes and modes;
+  - groups `area` and `custom` hold any number of the repository's own labels, which the kit never reads;
+  - reusing a kit group's key there (for example `Priority:High`) or duplicating a name is a config error;
+  - labels on GitHub that are not listed are left alone.
 - CI (typecheck, tests, skill lint, label check), issue forms, a PR template, CONTRIBUTING and SECURITY.
 
 ### Changed
