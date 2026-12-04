@@ -137,7 +137,7 @@ Subagents do the work, and approvals happen on GitHub.
    - anywhere else: a crontab line for you to add (`schedule.intervalMinutes` must divide an hour).
 3. Check it with `apm-flow doctor` and remove it with `apm-flow schedule uninstall`.
 
-Never schedule `dispatch` where an interactive overseer also runs.
+**One overseer at a time.** The overseer starts with `apm-flow overseer claim`: a second one is refused while the first is online (its own `apm-flow` calls keep the claim fresh; an hour without them counts as gone), and `--force` takes over when you say so. A new overseer starts from its own records: the previous one's `agents.md` and `handled.txt` move to `previous/` in the state directory, and GitHub stays the shared truth. `apm-flow overseer status` shows who is online, `apm-flow overseer release <id>` ends it, and `apm-flow dispatch` does nothing while an overseer is online. Never schedule `dispatch` where an interactive overseer also runs.
 
 **Backlog pick.** Both the overseer and the dispatcher take `PendingPick` first. When it is empty and there is capacity, they promote the best `Backlog` issue (`apm-flow promote`), ranked by priority, type, size and age, and only while quota use is under `dispatch.backlog.quotaPercent`. Only issues a maintainer or the trusted bot opened or put in `Backlog` count; the issue forms file into `Triage`. File anything a maintainer must decide in `Triage`, not `Backlog`. Turn it off with `dispatch.backlog.enabled: false` ([states.md](workflow/spec/states.md) section 1.1).
 

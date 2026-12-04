@@ -1,5 +1,6 @@
 // Runtime state per repository, outside any checkout: ${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<repo>/.
-// Files: dispatch.json, quota.json, report.json, handled.txt, deferred.txt, agents.md, PAUSED, PAUSED_DISPATCH, logs/.
+// Files: dispatch.json, quota.json, report.json, handled.txt, deferred.txt, agents.md, overseer.json, PAUSED,
+// PAUSED_DISPATCH, logs/, previous/ (a former overseer's records).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";

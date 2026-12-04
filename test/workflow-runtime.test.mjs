@@ -223,3 +223,37 @@ test("lint: format rules, links and command references", () => {
   assert.deepEqual(lintText("no frontmatter", { kind: "skill", dirName: "x" }), ["frontmatter must start on line 1 with ---"]);
   assert.deepEqual(lintAll(skills.SKILLS_SRC, skills.AGENTS_SRC, CLI_COMMANDS), []);
 });
+
+test("overseer: one at a time; a fresh claim starts from its own records; only the holder releases", async () => {
+  const fs = (await import("node:fs")).default;
+  const os = (await import("node:os")).default;
+  const path = (await import("node:path")).default;
+  const o = await import("../workflow/lib/overseer.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-overseer-"));
+  fs.writeFileSync(path.join(dir, "agents.md"), "#6 implementer failed -> retry\n");
+  fs.writeFileSync(path.join(dir, "deferred.txt"), "7 # waits on a decision\n");
+  const t0 = Date.parse("2026-12-04T10:00:00Z");
+  const a = o.claimOverseer(dir, { now: t0, id: "aaaa", host: "h" });
+  assert.equal(a.ok, true);
+  assert.equal(a.archived.length, 1, "the previous overseer's agents.md moved aside");
+  assert.ok(!fs.existsSync(path.join(dir, "agents.md")));
+  assert.ok(fs.existsSync(path.join(dir, "deferred.txt")), "deferral decisions stay");
+  // A second overseer is refused while the first is fresh, even after the first's last call long ago within the window.
+  const b = o.claimOverseer(dir, { now: t0 + 30 * 60_000, id: "bbbb" });
+  assert.equal(b.ok, false);
+  assert.equal(b.other.id, "aaaa");
+  assert.match(o.describe(b.other, t0 + 30 * 60_000), /overseer aaaa on h, since .*last seen 30 min ago/);
+  // Its own calls keep it fresh; silence past STALE_MS frees it.
+  o.touchOverseer(dir, t0 + 50 * 60_000);
+  assert.equal(o.claimOverseer(dir, { now: t0 + 100 * 60_000, id: "bbbb" }).ok, false);
+  assert.equal(o.activeOverseer(dir, t0 + 50 * 60_000 + o.STALE_MS), null);
+  // --force takes over and reports whom it replaced.
+  const c = o.claimOverseer(dir, { now: t0 + 101 * 60_000, id: "cccc", force: true });
+  assert.equal(c.ok, true);
+  assert.equal(c.other.id, "aaaa");
+  // Only the holder releases.
+  assert.match(o.releaseOverseer(dir, "aaaa"), /belongs to overseer cccc/);
+  assert.equal(o.releaseOverseer(dir, "cccc"), null);
+  assert.equal(o.activeOverseer(dir), null);
+  assert.equal(o.releaseOverseer(dir, "cccc"), "no overseer is online");
+});
