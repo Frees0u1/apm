@@ -4,6 +4,11 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The issue and label check reads the repository's live issues, not the PR's code, so it runs on main, daily and
+  # on demand. On pull requests it would turn every PR red over an issue the PR never touched, and block the CI gate.
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -11,6 +16,7 @@ permissions:
 
 jobs:
   check:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +28,18 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: node bin/apm-flow.mjs lint
-      - name: Labels and issues follow .github/apm.yml
+
+  issues:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Labels and issues follow .github/apm.example.yml
         run: node bin/apm-flow.mjs labels check
         env:
           GH_TOKEN: ${{ github.token }}
