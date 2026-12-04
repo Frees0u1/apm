@@ -18,6 +18,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The verifier runs `apm-flow ci` and fails a PR whose head has a failed or unfinished check.
 - `apm-flow status` (and `report`/`watch`) no longer lists a PR still labeled `Working` as waiting for the maintainer's review.
 
+### Fixed
+
+- The macOS `notify` example in the `apm.yml` template passes title and message to `osascript` as arguments. The old form broke on double quotes in the text and could run it as a shell command. If you copied the old line into your own `.github/apm.yml`, replace it with the new one.
+
 ## [0.2.0] - not yet released
 
 ### Upgrade notes
