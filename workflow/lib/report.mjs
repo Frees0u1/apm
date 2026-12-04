@@ -1,6 +1,6 @@
 // The report envelope every agent ends with, and the overseer's routing table. Spec: workflow/spec/report.md.
 // The overseer reads only formatLine() output and acts by ROUTES; it never opens transcripts or diffs.
-import { marker } from "./protocol.mjs";
+import { isMaintainer, marker } from "./protocol.mjs";
 
 export const FENCE = "apm-report";
 export const REPORT_MARKER = marker("report");
@@ -97,6 +97,12 @@ export const routeOf = (r) => ROUTES[r.role][r.status];
 // The comment that carries the report on GitHub: the marker, then the agent's message (details first, block last).
 export const reportComment = (text) => `${REPORT_MARKER}\n${String(text).trim()}\n`;
 export const isReportComment = (body = "") => body.trimStart().startsWith(REPORT_MARKER);
+// Reports count only from a maintainer's login (identity: human) or a bot account (identity: app); anyone else could forge one.
+// shortcut: with identity app any Bot author is trusted, not only this App; pin the App login in config if other bots comment.
+export const trustedReport = (item, config) =>
+  isReportComment(item.body) && (isMaintainer(item.login, config.maintainers) || (config.identity === "app" && item.bot));
+// The newest trusted report among comment items ({ body, login, bot, at }), or "".
+export const latestReport = (items, config) => items.filter((i) => trustedReport(i, config)).at(-1)?.body ?? "";
 
 // agents.md: one line per agent, keyed by number and role: `#12 implementer awaiting-approval -> verify · since <iso> · id:<agent>`.
 export function recordLine(text, entry, now = new Date().toISOString()) {

@@ -10,8 +10,9 @@ const codexHome = () => process.env.CODEX_HOME || path.join(home(), ".codex");
 
 export const PROVIDERS = {
   claude: {
-    // Headless runs must not stop for permission prompts; tighten this in config if the machine is shared.
-    command: ["claude", "-p", "{prompt}", "--model={model}", "--dangerously-skip-permissions"],
+    // Edits are allowed; other tools follow the user's Claude Code permission settings. Skipping all permission
+    // checks is an explicit opt-in in .github/apm.yml (see the template), never a default.
+    command: ["claude", "-p", "{prompt}", "--model={model}", "--permission-mode", "acceptEdits"],
     models: { S: "sonnet", default: "opus" },
     // Read-only review: the code-review skill inside a session, or headless through the CLI.
     review: {
@@ -25,12 +26,13 @@ export const PROVIDERS = {
     hookSettings: { user: () => path.join(home(), ".claude", "settings.json"), project: ".claude/settings.json" },
   },
   codex: {
-    command: ["codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "-C", "{cwd}", "--model={model}", "{prompt}"],
+    // Sandboxed workspace writes; bypassing the sandbox is an explicit opt-in in .github/apm.yml.
+    command: ["codex", "exec", "--full-auto", "-C", "{cwd}", "--model={model}", "{prompt}"],
     models: {},
-    // Codex's built-in reviewer. The bypass flag lets it run the test suite (the sandbox blocks local sockets); it only reads.
+    // Codex's built-in reviewer, in its default read-only sandbox.
     review: {
       skill: null,
-      command: ["codex", "exec", "review", "--dangerously-bypass-approvals-and-sandbox", "--base", "{base}", "Review only these files: {files}. Focus: {focus}. Read only. Start the report with the exact tool you invoked."],
+      command: ["codex", "exec", "review", "--base", "{base}", "Review only these files: {files}. Focus: {focus}. Read only. Start the report with the exact tool you invoked."],
     },
     // Codex reads skills from .agents/skills (repository) and ~/.agents/skills (user); ~/.codex/skills is legacy.
     skillsDir: { user: () => path.join(home(), ".agents", "skills"), project: ".agents/skills" },
@@ -124,3 +126,7 @@ function tail(file, bytes) {
   }
   return buf.toString("utf8");
 }
+
+// Flags that turn off a provider's permission checks or sandbox. Agents run on issue and PR text, so these are opt-in.
+export const UNSANDBOXED_FLAGS = ["--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox"];
+export const isUnsandboxed = (command = []) => command.some((a) => UNSANDBOXED_FLAGS.includes(a));

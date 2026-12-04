@@ -6,6 +6,7 @@ In scope:
 
 - credential handling: the board and `apm-flow` drop `GH_TOKEN` and `GITHUB_TOKEN` from the environment so the configured `gh` login acts; the optional GitHub App mode (`workflow/identity/`) mints installation tokens and stores them with mode 600;
 - anything that lets a non-maintainer's comment trigger agent work (`maintainers` in `.github/apm.yml`, [states.md](workflow/spec/states.md) §3);
-- the overseer guard hook and the scheduled jobs (`apm-flow schedule`).
+- the overseer guard hook and the scheduled jobs (`apm-flow schedule`);
+- forged agent reports: `apm:report` comments count only from maintainers, or from a bot account with `identity: app`.
 
-Agents in this workflow run with broad permissions on the machine that runs them. The App identity gives attribution, not isolation.
+Agents act on issue and PR text, which anyone who can comment can influence. The default provider commands keep permission checks (Claude Code `--permission-mode acceptEdits`) and the sandbox (Codex `--full-auto`) on. Two flags turn them off, and `.github/apm.yml` must set them explicitly: Claude Code's `--dangerously-skip-permissions` and Codex's `--dangerously-bypass-approvals-and-sandbox`. Use them only on a machine and repository you trust, with no secrets the agent can reach; `apm-flow schedule install dispatch` warns when the dispatcher would run that way. The App identity gives attribution, not isolation.

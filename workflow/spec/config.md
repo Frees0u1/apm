@@ -22,7 +22,7 @@ One file per repository, committed with it. Every workflow setting lives here, i
 | `commands.setup` | `""` | Run once in a new agent worktree (e.g. `npm ci`). |
 | `commands.deploy` | `""` | Run in the primary checkout after a merge. Empty means no deploy step. |
 | `dispatch.provider` | `claude` | Provider for headless runs (`apm-flow dispatch`) and the default reviewer. |
-| `dispatch.maxImplementers` | `5` | Parallel implementer cap for the overseer. |
+| `dispatch.maxImplementers` | `5` | The overseer's cap on implementers running in parallel. `apm-flow dispatch` does not use it: it runs one job at a time. |
 | `dispatch.timeoutMinutes` | `240` | A headless run is stopped after this long. |
 | `dispatch.cooldownMinutes` | `30` | Wait after a provider limit when its message has no reset time. |
 | `schedule.jobs` | `[]` | Any of `dispatch`, `report`, `audit`. `apm-flow schedule install` sets them up, and doctor checks they are installed. |
@@ -42,15 +42,17 @@ The adapter table in [`workflow/lib/providers.mjs`](../lib/providers.mjs) knows 
 
 | | Claude Code (`claude`) | Codex (`codex`) |
 |---|---|---|
-| headless run | `claude -p {prompt} --model={model} --dangerously-skip-permissions` | `codex exec --dangerously-bypass-approvals-and-sandbox -C {cwd} --model={model} {prompt}` |
+| headless run | `claude -p {prompt} --model={model} --permission-mode acceptEdits` | `codex exec --full-auto -C {cwd} --model={model} {prompt}` |
 | models by size | `S: sonnet`, `default: opus` | provider default |
-| review tool | skill `code-review`; headless `claude -p "Run the code-review skill …"` | `codex exec review --base {base} "Review only these files: {files}. Focus: {focus} …"` |
+| review tool | skill `code-review`; headless `claude -p "Run the code-review skill …"` | `codex exec review --base {base} "Review only these files: {files}. Focus: {focus} …"` (read-only sandbox) |
 | skills (user / project) | `~/.claude/skills` / `.claude/skills` | `~/.agents/skills` / `.agents/skills` |
 | agents (user / project) | `~/.claude/agents/*.md` / `.claude/agents` | `~/.codex/agents/*.toml` / `.codex/agents` |
 | overseer guard hook (optional) | PreToolUse hook in `~/.claude/settings.json` / `.claude/settings.json` | none; the report envelope and routing table apply |
 | quota reader | one cheap `claude -p` call, which reports its usage windows | the newest Codex session logs |
 
 Command templates are lists of arguments with the placeholders `{prompt}`, `{model}`, `{cwd}` for runs, and `{base}`, `{head}`, `{files}`, `{focus}` for reviews. An argument whose placeholder expands to an empty value is dropped, so `--model={model}` disappears when no model is set.
+
+The defaults keep each provider's permission checks or sandbox on. Headless agents act on issue and PR text, which anyone who can comment can influence, so turning them off is an explicit opt-in: set `providers.claude.command` with `--dangerously-skip-permissions` or `providers.codex.command` with `--dangerously-bypass-approvals-and-sandbox` (commented examples in the template). `apm-flow schedule install dispatch` warns about unattended runs and says when the dispatch command is unsandboxed. With the defaults, a run that needs a tool the provider does not allow stops and reports `failed` or `needs-user`; allow those tools in the provider's own settings.
 
 A future provider needs only config:
 

@@ -11,7 +11,7 @@ import { hooks } from "../workflow/lib/hooks.mjs";
 import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
 import { audit, labelsCheck, labelsSync, pool, prLabel } from "../workflow/lib/ops.mjs";
-import { providerNames } from "../workflow/lib/providers.mjs";
+import { isUnsandboxed, providerNames, resolveProvider } from "../workflow/lib/providers.mjs";
 import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
 import * as review from "../workflow/lib/review.mjs";
@@ -105,8 +105,8 @@ function reportCommand(sub) {
   const agent = option("--agent");
   let text;
   if (target) {
-    const comments = ctx().gh.list(`repos/{owner}/{repo}/issues/${target}/comments?per_page=100`);
-    text = comments.filter((c) => envelope.isReportComment(c.body)).at(-1)?.body ?? "";
+    const { config, gh } = ctx();
+    text = envelope.latestReport(gh.issueItems(Number(target)), config);
   } else text = readStdin();
   const { report: r, errors } = envelope.extractReport(text);
   if (record) {
@@ -310,6 +310,10 @@ async function main() {
         return console.log(schedule.renderCron(s));
       }
       if (kind === "cron") fail(`No launchd or systemd here. Add this to your crontab:\n${jobs.map((j) => schedule.renderCron(spec(j))).join("\n")}`);
+      if (sub === "install" && jobs.includes("dispatch")) {
+        const unsandboxed = isUnsandboxed(resolveProvider(config, config.dispatch.provider).command);
+        console.warn(`warning: the dispatcher runs ${config.dispatch.provider} unattended on issue and PR text, which anyone who can comment can influence.${unsandboxed ? " Its command turns off permission checks or the sandbox, so it runs UNSANDBOXED." : ""}`);
+      }
       if (sub === "install") return jobs.forEach((j) => console.log(`installed ${schedule.install(kind, spec(j)).join(", ")}`));
       if (sub === "uninstall") return jobs.forEach((j) => console.log(`removed ${schedule.uninstall(kind, schedule.unitName(slug, j)).join(", ")}`));
       return fail("schedule install|uninstall|print <job...>");
@@ -345,7 +349,8 @@ async function main() {
       if (sub === "collect") {
         const n = option("--pr") || option("--issue");
         if (!/^\d+$/.test(n || "")) fail("memory collect --pr <n>|--issue <n>");
-        const body = ctx().gh.list(`repos/{owner}/{repo}/issues/${n}/comments?per_page=100`).filter((c) => envelope.isReportComment(c.body)).at(-1)?.body ?? "";
+        const { config, gh } = ctx();
+        const body = envelope.latestReport(gh.issueItems(Number(n)), config);
         let next = text;
         const added = extractProposals(body).filter((p) => {
           const out = addEntry(next, p.section, p.entry);

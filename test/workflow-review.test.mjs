@@ -70,7 +70,7 @@ test("providers: round-robin in review.providers order, default is dispatch prov
   assert.equal(slices[0].skill, "code-review");
   assert.match(slices[0].command.at(-1), /server\/x.ts server\/y.ts/);
   assert.equal(slices[1].skill, null);
-  assert.deepEqual(slices[1].command.slice(0, 6), ["codex", "exec", "review", "--dangerously-bypass-approvals-and-sandbox", "--base", "origin/main"]);
+  assert.deepEqual(slices[1].command.slice(0, 5), ["codex", "exec", "review", "--base", "origin/main"]);
   assert.match(slices[1].command.at(-1), /client\/a.tsx client\/b.tsx/);
   const ordered = configWith({ providers: { codex: { models: {} } }, review: { providers: ["codex", "claude"], maxReviewers: 3 } });
   assert.deepEqual(plan(ordered, ["client/a.tsx", "client/b.tsx", "server/x.ts", "server/y.ts", "docs/a.md", "docs/b.md"], { base: "b" }).map((s) => s.provider), ["codex", "claude", "codex"]);
