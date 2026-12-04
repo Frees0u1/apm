@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import * as ci from "../workflow/lib/ci.mjs";
 import { CONFIG_PATH, KIT_ROOT, loadConfig, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
 import { dispatch } from "../workflow/lib/dispatch.mjs";
 import { failures, formatDoctor, runDoctor } from "../workflow/lib/doctor.mjs";
@@ -46,6 +47,8 @@ Work
                                             comment (--provider picks the comment prefix)
   watch [<number:signal>...]                block until something needs the overseer, then print why
   pr-label <pr> <Working|PendingDesign|PendingReview|none>
+  ci <pr> [--timeout <minutes>] [--json]    wait for CI on the PR's head commit (default 30 min); exit 0 pass or
+                                            no CI, 1 failed, 3 still running. The gate before review and merge
   audit [--dry-run]                         tick tracker checklists, report label problems, sync Status
   dispatch [--dry-run]                      run agents headless through the configured provider
   report [--force] [--dry-run]              notify when what needs the maintainer changed
@@ -109,6 +112,7 @@ const FLAGS = {
   promote: { "--provider": true },
   watch: { "--interval": true },
   audit: { "--dry-run": false },
+  ci: { "--timeout": true, "--json": false },
   dispatch: { "--dry-run": false },
   report: { "--force": false, "--dry-run": false },
   "report parse": { "--pr": true, "--issue": true, "--number": true, "--record": false, "--json": false, "--role": true, "--agent": true },
@@ -341,6 +345,15 @@ async function main() {
       const { gh } = ctx();
       if (!/^\d+$/.test(sub || "") || !rest[0]) fail("pr-label <pr> <state|none>");
       return console.log(`PR #${sub}: ${prLabel(gh, Number(sub), rest[0])}`);
+    }
+    case "ci": {
+      const timeout = Number(option("--timeout", "30"));
+      const json = flag("--json");
+      if (!/^\d+$/.test(sub || "") || !(timeout > 0)) fail("ci <pr> [--timeout <minutes>] [--json]");
+      const { gh } = ctx();
+      const v = await ci.waitCi(() => ci.fetchCi(gh, Number(sub)), { timeoutMs: timeout * 60_000 });
+      console.log(json ? JSON.stringify(v, null, 2) : ci.formatCi(v));
+      return process.exit(ci.ciExit(v.state));
     }
     case "audit": {
       const { config, gh } = ctx();

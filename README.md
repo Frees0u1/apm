@@ -16,12 +16,14 @@ stateDiagram-v2
   PendingPick --> Working: agent claims
   Working --> PendingDesign: design draft
   PendingDesign --> Working: draft marked ready
-  Working --> PendingReview: PR opened
+  Working --> PendingReview: PR opened, CI green
   PendingReview --> Working: maintainer asks for changes
   PendingReview --> [*]: approved, merged, verified
   Working --> Blocked: needs a maintainer
   Blocked --> PendingPick: maintainer replied
 ```
+
+An implementer asks for review only once CI is green on the PR's head commit (`apm-flow ci <pr>`), and fixes red CI itself first.
 
 Only maintainers give signals: an Approve review, `/approve` on their own PR after the newest commit, `/reject`, or any other review comment (rework). Agents mark their comments with `<!-- apm:… -->` and prefix them with `[<agent>]`, so they never count as signals. The full protocol is in [workflow/spec/states.md](workflow/spec/states.md).
 

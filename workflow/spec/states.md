@@ -28,7 +28,7 @@ stateDiagram-v2
   PendingPick --> Working: claimed
   Working --> PendingDesign: Design mode, draft PR opened
   PendingDesign --> Working: draft converted to Ready for review, or feedback
-  Working --> PendingReview: PR opened
+  Working --> PendingReview: PR opened, CI green
   PendingReview --> Working: feedback (revise)
   Working --> Blocked: stuck, needs a maintainer
   Backlog --> Blocked: scheduled but missing input
@@ -47,7 +47,7 @@ stateDiagram-v2
 | `Backlog` → `PendingPick` on their own | overseer, dispatcher | `apm-flow promote <n>`, which posts `apm:promoted` (section 1.1) |
 | → `Working` | dispatcher or implementer | add `Working`, remove every other state |
 | `Working` → `PendingDesign` | design agent | after posting `apm:design-review` |
-| `Working` → `PendingReview` | implementer | after posting `apm:awaiting-approval` |
+| `Working` → `PendingReview` | implementer | after `apm-flow ci <pr>` passes on the PR head, then posting `apm:awaiting-approval`; never with red CI |
 | any → `Blocked` | anyone | **first** post a blocker comment, then swap the label |
 | `Blocked` → `PendingPick` | dispatcher | a maintainer replied after the newest `apm:blocked` |
 | `Blocked` → resume | dispatcher | a maintainer replied after the newest `apm:needs-user` (an agent's phase marker) |

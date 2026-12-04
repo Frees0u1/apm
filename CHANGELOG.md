@@ -4,6 +4,20 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Skills and the verifier changed: run `apm-flow skills update --provider <name>` and restart agent sessions.
+
+### Added
+
+- `apm-flow ci <pr> [--timeout <minutes>] [--json]`, the CI gate: waits for the check runs and commit statuses on the PR's current head commit and exits 0 (green, or no CI after a grace period), 1 (a check failed, with links to the failed runs) or 3 (still running at the timeout). A rerun replaces the failed run of the same name. Read only.
+
+### Changed
+
+- Implementers pass the CI gate before they ask for review: the PR opens labeled `Working` without a reviewer, and only a green `apm-flow ci` leads to the reviewer request, `apm:awaiting-approval` and `PendingReview`. The same gate runs after a revision and before a merge (apm-work-issue, apm-polish-pr). Failures outside the change are checked against the default branch, rerun once when flaky, and otherwise blocked.
+- The verifier runs `apm-flow ci` and fails a PR whose head has a failed or unfinished check.
+- `apm-flow status` (and `report`/`watch`) no longer lists a PR still labeled `Working` as waiting for the maintainer's review.
+
 ## [0.2.0] - not yet released
 
 ### Upgrade notes
