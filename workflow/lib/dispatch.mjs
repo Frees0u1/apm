@@ -220,7 +220,10 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   log(`report issue #${job.issue}: ${JSON.stringify(result)}`);
   // The GitHub trail carries every report, whatever the agent posted itself.
   const where = result.pr || job.issue;
-  if (!gh.issueItems(where).some((i) => i.at >= started && trustedReport(i, config))) gh.comment(where, reportComment(reportText(output).slice(reportText(output).lastIndexOf("```apm-report"))));
+  if (!gh.issueItems(where).some((i) => i.at >= started && trustedReport(i, config))) {
+    const text = reportText(output);
+    gh.comment(where, reportComment(text.slice(text.lastIndexOf("```apm-report"))));
+  }
   if (result.status === "needs-user") notify(`issue${job.issue}`, "APM needs you", `issue #${job.issue}: ${result.needs}`);
   if (result.status === "awaiting-approval") notify(`pr${result.pr}`, "APM opened a PR", `PR #${result.pr} waits for review: ${result.summary}`);
   if (result.status === "done") removeWorktree(config, root, job.issue);

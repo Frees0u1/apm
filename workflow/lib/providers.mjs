@@ -154,6 +154,8 @@ export const HEADLESS_ACCESS = {
   },
   codex(read) {
     const config = read(path.join(codexHome(), "config.toml")) || "";
-    return /\[sandbox_workspace_write\][^[]*network_access\s*=\s*true/.test(config) ? [] : ["the workspace-write sandbox has no network, so push and gh fail ([sandbox_workspace_write] network_access = true)"];
+    // The section runs up to the next header line; values such as `writable_roots = [...]` may contain brackets.
+    const section = /^\[sandbox_workspace_write\][ \t]*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(config)?.[1] ?? "";
+    return /^\s*network_access\s*=\s*true\b/m.test(section) ? [] : ["the workspace-write sandbox has no network, so push and gh fail ([sandbox_workspace_write] network_access = true)"];
   },
 };

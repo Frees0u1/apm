@@ -89,6 +89,9 @@ test("headless access: detected from the providers' own settings files", async (
   assert.equal(HEADLESS_ACCESS.claude(files({ "settings.local.json": "{broken" }), "/r").length, 2);
   assert.equal(HEADLESS_ACCESS.codex(files({ "config.toml": 'model = "x"\n' })).length, 1);
   assert.deepEqual(HEADLESS_ACCESS.codex(files({ "config.toml": "[sandbox_workspace_write]\nnetwork_access = true\n" })), []);
+  // Brackets in a value before the setting, and the setting in another section, are handled.
+  assert.deepEqual(HEADLESS_ACCESS.codex(files({ "config.toml": '[sandbox_workspace_write]\nwritable_roots = ["/r/.git"]\nnetwork_access = true\n' })), []);
+  assert.equal(HEADLESS_ACCESS.codex(files({ "config.toml": "[sandbox_workspace_write]\nwritable_roots = []\n[other]\nnetwork_access = true\n" })).length, 1);
   // Codex CLI 0.173.0 has no `exec --full-auto`; the default uses the explicit sandbox flag.
   assert.deepEqual(PROVIDERS.codex.command.slice(0, 4), ["codex", "exec", "--sandbox", "workspace-write"]);
 });
