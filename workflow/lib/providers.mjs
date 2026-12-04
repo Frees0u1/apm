@@ -54,7 +54,7 @@ export function resolveProvider(config, name) {
   const over = config.providers?.[name] || {};
   const command = over.command || base.command;
   if (!command) throw new Error(`Unknown provider "${name}". Define providers.${name}.command in .github/apm.yml.`);
-  return { name, ...base, ...over, command, models: { ...(base.models || {}), ...(over.models || {}) }, tiers: { ...(base.tiers || {}), ...(over.tiers || {}) }, roles: { ...(base.roles || {}), ...(over.roles || {}) }, review: { ...(base.review || {}), ...(over.review || {}) }, prefix: `[${name}]` };
+  return { name, ...base, ...over, command, models: { ...(base.models || {}), ...(over.models || {}) }, tiers: { ...(base.tiers || {}), ...(over.tiers ?? {}) }, roles: { ...(base.roles || {}), ...(over.roles ?? {}) }, review: { ...(base.review || {}), ...(over.review || {}) }, prefix: `[${name}]` };
 }
 
 // Fills {placeholders}; an argument whose placeholder expands to an empty value is dropped (e.g. "--model={model}").

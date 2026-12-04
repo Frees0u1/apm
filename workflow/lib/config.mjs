@@ -109,8 +109,11 @@ export function validateConfig(raw) {
   else
     for (const [name, pv] of Object.entries(c.providers)) {
       if (!isObj(pv)) continue;
-      const strMap = (v) => v === undefined || (isObj(v) && Object.values(v).every((x) => typeof x === "string"));
-      if (!strMap(pv.tiers) || Object.values(pv.tiers || {}).some((x) => !x)) errors.push(`providers.${name}.tiers: tier names to model ids, e.g. {light: haiku, standard: sonnet, deep: opus}`);
+      // A key whose body is commented out (null) counts as unset.
+      const strMap = (v) => v == null || (isObj(v) && Object.values(v).every((x) => typeof x === "string"));
+      const tiers = isObj(pv.tiers) ? pv.tiers : {};
+      if (!strMap(pv.tiers) || Object.values(tiers).some((x) => !x)) errors.push(`providers.${name}.tiers: tier names to model ids, e.g. {light: haiku, standard: sonnet, deep: opus}`);
+      else for (const [t, x] of Object.entries(tiers).filter(([, x]) => Object.hasOwn(tiers, x))) errors.push(`providers.${name}.tiers.${t}: "${x}" is another tier; a tier names a model id`);
       if (!strMap(pv.models)) errors.push(`providers.${name}.models: labels to a tier or model id`);
       if (!strMap(pv.roles)) errors.push(`providers.${name}.roles: roles to a tier or model id`);
       else for (const r of Object.keys(pv.roles || {}).filter((r) => !MODEL_ROLES.includes(r))) errors.push(`providers.${name}.roles: "${r}" is not one of ${MODEL_ROLES.join(", ")}`);

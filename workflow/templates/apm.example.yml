@@ -108,7 +108,7 @@ providers: {}
 #    review: {skill: code-review, command: [claude, -p, "--model={model}", "Review {base}...{head}, files {files}, focus {focus}"]}
 #    command: [claude, -p, "{prompt}", "--model={model}", --dangerously-skip-permissions]
 #  codex:            # list a provider here to make it a reviewer too; tiers name the model ids your account offers
-#    tiers: {standard: <a model id>, deep: <a larger model id>}
+#    tiers: {standard: <a model id>, deep: <a larger model id>}   # replace both with real model ids
 #    models: {S: standard, default: deep}
 #    command: [codex, exec, --dangerously-bypass-approvals-and-sandbox, -C, "{cwd}", "--model={model}", "{prompt}"]
 

@@ -249,7 +249,15 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
     return "ok";
   }
   // A revise, land or accepted-design run is the implementer again: the same model the issue's labels chose for it.
-  if (job.model === undefined) job.model = jobModel(job, gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`), provider, config.labels);
+  if (job.model === undefined) {
+    let issue = null;
+    try {
+      issue = gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`);
+    } catch (e) {
+      log(`could not read issue #${job.issue} for its model, using the default: ${String(e.stderr || "").trim().split("\n")[0] || "gh failed"}`);
+    }
+    job.model = jobModel(job, issue, provider, config.labels);
+  }
   const cwd = ensureWorktree(config, root, job.issue);
   gh.setState(job.issue, STATES, "Working");
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");

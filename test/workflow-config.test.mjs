@@ -148,4 +148,7 @@ test("config: provider tiers, models and roles", () => {
   assert.match(withProviders("{claude: {tiers: [haiku]}}"), /providers.claude.tiers/);
   assert.match(withProviders("{claude: {roles: {lander: deep}}}"), /"lander" is not one of verifier, reviewer, planner, setup/);
   assert.match(withProviders("{claude: {models: {S: [a]}}}"), /providers.claude.models/);
+  assert.match(withProviders("{claude: {tiers: {standard: deep, deep: opus}}}"), /tiers.standard: "deep" is another tier/);
+  // A key whose body is commented out is unset, not an error.
+  assert.equal(withProviders("{claude: {tiers: null, models: null, roles: null}}"), "");
 });
