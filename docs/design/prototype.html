@@ -140,30 +140,34 @@
   /* states sheet */
   .sgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;padding:16px;overflow:auto;align-content:start}
   .sgrid figure{display:flex;flex-direction:column;gap:8px}
-  .states figcaption{font-size:12px;color:var(--foregroundMuted)}
+  .states figcaption,.request-states figcaption{font-size:12px;color:var(--foregroundMuted)}
   .sk{background:var(--surface2);border-radius:8px}
   .banner{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--statusDanger);border-radius:8px;background:var(--surface1);font-size:13px}
   .banner svg{color:var(--statusDanger)}
   .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--foreground);color:var(--surface0);padding:10px 14px;border-radius:8px;font-size:13px;display:flex;gap:8px;align-items:center}
 
   /* ---------- New request (issue #6) ---------- */
-  .screen{position:relative}
+  /* Scoped to the request views (body.req), so the original frames above render as before. */
+  .req .screen{position:relative}
   .newreq{margin-left:4px}
-  .compact .bar .ib[aria-label=Refresh]{display:none} /* spec 1.4: compact refreshes by pull */
+  .req.compact .bar .ib[aria-label=Refresh],.req .compact .bar .ib[aria-label=Refresh]{display:none} /* spec 1.4: compact refreshes by pull */
   .fab{position:fixed;right:16px;bottom:24px;height:48px;padding:0 18px 0 14px;border-radius:24px;background:var(--accent);color:var(--accentForeground);
     font-size:14px;font-weight:600;display:flex;gap:8px;align-items:center;border:1px solid var(--accent)}
-  .compact .list.fabpad{padding-bottom:88px}
+  .compact .list.fabpad{padding-bottom:88px} /* 24 + 48 + 16, plus the bottom safe-area inset on a real phone */
   .composer{position:fixed;left:0;right:0;bottom:0;padding:8px 12px 24px;border-top:1px solid var(--border);background:var(--surface0)}
   .composer div{height:44px;border:1px solid var(--border);border-radius:22px;background:var(--surface1);display:flex;align-items:center;gap:8px;padding:0 6px 0 16px;color:var(--foregroundMuted);font-size:15px}
   .composer b{margin-left:auto;width:32px;height:32px;border-radius:16px;background:var(--accent);color:var(--accentForeground);display:grid;place-items:center}
   .reqchip{height:32px;padding:0 10px;border-radius:6px;display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--foregroundMuted);background:var(--surface2)}
   .reqchip .rd{width:6px;height:6px;border-radius:3px;background:var(--foreground)}
+  .ib.cnt{position:relative}
+  .ib.cnt .n{position:absolute;top:4px;right:3px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--surface2);color:var(--foreground);font-size:11px;font-weight:600;line-height:16px;text-align:center}
   .compact .reqchip{height:40px}
   .spin{animation:none}
   /* dialog (host Modal on wide) and sheet bodies */
   .scrim.mid{align-items:center}
   .dlg{background:var(--surface0);border:1px solid var(--border);border-radius:12px;width:560px;max-height:calc(100vh - 80px);display:flex;flex-direction:column;overflow:hidden}
-  .dlg.two{width:960px}
+  .dlg.two{width:960px;max-width:calc(100vw - 48px)}
+  @media (max-width:1007px){.dlg.two .panes{grid-template-columns:1fr;overflow:auto}.dlg.two .panes>section{overflow:visible}.dlg.two .panes>section+section{border-left:0;border-top:1px solid var(--border);padding-top:16px}}
   .dlg .hd{display:flex;align-items:center;gap:8px;height:52px;padding:0 12px 0 20px;flex:none}
   .dlg .hd h4{font-size:16px;font-weight:600;flex:1;padding:0}
   .dlg .bd{padding:4px 20px 20px;display:flex;flex-direction:column;gap:16px;overflow:auto;min-height:0}
@@ -171,7 +175,8 @@
   .panes{display:grid;grid-template-columns:340px 1fr;min-height:0;flex:1;overflow:hidden}
   .panes>section{padding:4px 20px 20px;display:flex;flex-direction:column;gap:16px;overflow:auto}
   .panes>section+section{border-left:1px solid var(--border);padding-top:4px}
-  .sheet.tall{max-height:92vh;display:flex;flex-direction:column;padding-bottom:0}
+  .sheet.tall{max-height:92vh;display:flex;flex-direction:column}
+  .sheet.hasf{padding-bottom:0} /* the footer carries the bottom padding */
   .sheet .sb{padding:0 16px 16px;display:flex;flex-direction:column;gap:16px;overflow:auto;min-height:0}
   .sheet .sf{display:flex;gap:8px;padding:12px 16px 28px;border-top:1px solid var(--border);background:var(--surface0)}
   .sheet .sf .btn{height:44px;flex:1;justify-content:center}
@@ -243,6 +248,7 @@ const theme = q.get('theme') || 'light', view = q.get('view') || 'tasks', compac
 const drag = q.get('drag') === '1', sheet = q.get('sheet') === '1';
 document.documentElement.dataset.theme = theme;
 if (compact) document.body.classList.add('compact');
+if (view.startsWith('request')) document.body.classList.add('req');
 
 const P = { // lucide paths
   check:'<path d="M20 6 9 17l-5-5"/>', x:'<path d="M18 6 6 18M6 6l12 12"/>',
@@ -399,6 +405,7 @@ Object.assign(P, {
   redo:'<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
   sqcheck:'<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/>',
   arrowup:'<path d="m5 12 7-7 7 7M12 19V5"/>',
+  search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
 });
 const step = q.get('step') || 'compose';
 const NEW_BTN = `<button class="btn newreq" aria-label="New request">${I('plus','i14')}New request</button>`;
@@ -421,8 +428,9 @@ const FEAT = {
   labels:['Area:Board','Priority:P2'],
   body:`<h5>What you want</h5><p>Cards in <code>Working</code> show which agent is on them (provider and run age), and pressing it opens that agent's session in Paseo. Today the card shows only the state, so finding the agent means searching the agent list by issue number.</p>
     <h5>Done when</h5><ul><li>A card in <code>Working</code> shows the agent, e.g. <code>claude · 12m</code>, when a Paseo agent carries the issue in its metadata.</li><li>Pressing it opens that agent; cards without an agent look as today.</li><li>Works on compact and wide.</li></ul>`,
+  raw:`### What you want\n\nCards in \`Working\` show which agent is on them (provider and run age), and pressing it opens that agent's session in Paseo. Today the card shows only the state, so finding the agent means searching the agent list by issue number.\n\n### Done when\n\n- A card in \`Working\` shows the agent, e.g. \`claude · 12m\`, when a Paseo agent carries the issue in its metadata.\n- Pressing it opens that agent; cards without an agent look as today.\n- Works on compact and wide.|`,
   questions:['Should cards in PendingReview link the agent that opened the PR too?'],
-  similar:[209,'Show agent run link on cards that are in progress'],
+  similar:[209,'Show agent run link on cards that are in progress'], // found by the board's search, not by the agent
 };
 
 const typeSeg = (sel, full=true) => `<div class="seg ${full?'full':''}" role="radiogroup" aria-label="Issue type">${['Auto','Bug','Feature','Task'].map(t=>`<button role="radio" aria-checked="${t===sel}" class="${t===sel?'on':''}">${t}</button>`).join('')}</div>`;
@@ -438,15 +446,16 @@ const chips = (d, compact) => `<div class="chiprow">
 // Multiline, so a long title wraps on a phone instead of scrolling sideways.
 const titleField = (d) => `<div class="fl"><label>Title</label><div class="ta" role="textbox" aria-label="Title" style="min-height:0;padding:7px 10px">${d.title}</div></div>`;
 const bodyBox = (d, edit=false) => `<div class="fl"><div class="boxhd"><span class="lbl">Body</span><button class="btn quiet" aria-pressed="${edit}">${edit?I('check','i14')+'Done':I('pencil','i14')+'Edit'}</button></div>
-    ${edit ? `<div class="ta mono" style="min-height:300px">${d.raw.replace('|','<span class="caret"></span>')}</div>` : `<div class="mdbox">${d.body}<details><summary>Original request</summary></details></div>`}</div>`;
-const questions = (d) => `<div class="qbox"><h3>${I('help','i14')}The agent is unsure about</h3>${d.questions.map(x=>`<div>${x}</div>`).join('')}${d.similar?`<div>Similar open issue: <a class="link" style="font-size:13px">#${d.similar[0]} ${d.similar[1]}</a></div>`:''}</div>`;
+    ${edit ? `<div class="ta mono" style="min-height:300px">${(d.raw ?? d.body).replace('|','<span class="caret"></span>')}</div>` : `<div class="mdbox">${d.body}<details><summary>Original request</summary></details></div>`}</div>`;
+const questions = (d) => `<div class="qbox"><h3>${I('help','i14')}The agent is unsure about</h3>${d.questions.map(x=>`<div>${x}</div>`).join('')}</div>` +
+  (d.similar ? `<div class="qbox"><h3>${I('search','i14')}Similar open issues</h3><div><a class="link" style="font-size:13px">#${d.similar[0]} ${d.similar[1]}</a></div></div>` : '');
 const redraft = (compact) => `<div class="fl"><label>Change something <span class="muted">(optional)</span></label>
     <div class="ta ph" style="min-height:${compact?64:72}px">Answer a question or say what to change</div>
     <div style="display:flex;justify-content:flex-end"><button class="btn">${I('redo','i14')}Redraft</button></div></div>`;
 const keepOriginal = `<div class="tick" role="checkbox" aria-checked="true">${I('sqcheck')}Attach my original words</div>`;
 // Only what the board knows: the agent started and is writing. It uses no tools, so there is no activity to stream.
 const progress = (secs) => `<div class="prog" role="status" aria-live="polite">
-    <div class="l1">${I('loader','spin')}Drafting an issue<span class="t">0:${String(secs).padStart(2,'0')}</span></div>
+    <div class="l1">${I('loader','spin')}Drafting an issue<span class="t">${Math.floor(secs/60)}:${String(secs%60).padStart(2,'0')}</span></div>
     <div class="steps">
       <div class="done">${I('cc','i14')}Started claude on this host</div>
       <div>${I('cd','i14')}Writing the draft</div>
@@ -463,14 +472,23 @@ function boardBehind(kind='tasks') {
   }
   return tasks();
 }
-const sheetWrap = (title, sub, body, foot, tall=true) => `<div class="scrim"><div class="sheet ${tall?'tall':''}" role="dialog" aria-label="${title}"><div class="grab"></div>
+const sheetWrap = (title, sub, body, foot, tall=true) => `<div class="scrim"><div class="sheet ${tall?'tall':''} ${foot?'hasf':''}" role="dialog" aria-label="${title}"><div class="grab"></div>
   <h4 style="padding:4px 16px 12px">${title}${sub?`<span class="sub">${sub}</span>`:''}</h4><div class="sb">${body}</div>${foot?`<div class="sf">${foot}</div>`:''}</div></div>`;
 const dialogWrap = (title, sub, body, foot, two=false) => `<div class="scrim mid"><div class="dlg ${two?'two':''}" role="dialog" aria-label="${title}">
   <div class="hd"><h4>${title}${sub?` <span class="muted" style="font-size:13px;font-weight:500">${sub}</span>`:''}</h4><button class="ib" aria-label="Close">${I('x')}</button></div>
   ${two ? body : `<div class="bd">${body}</div>`}${foot?`<div class="ft">${foot}</div>`:''}</div></div>`;
 
+// The request views show the kit's state names (Blocked, not the original frames' PendingUser), as their Settings frame does.
+function kitStates() {
+  const i = STATES.indexOf('PendingUser');
+  if (i >= 0) { STATES[i] = 'Blocked'; ISSUES.Blocked = ISSUES.PendingUser; delete ISSUES.PendingUser; }
+}
+// Compact: the Requests chip collapses to an Inbox icon button with the count (spec 6.3).
+const INBOX = (n, what) => `<button class="ib cnt" aria-label="Requests, ${n} ${what}">${I('inbox')}<span class="n">${n}</span></button>`;
+
 function request() {
-  barExtra = compact ? '' : (step==='drafting' ? `<span class="reqchip">${I('loader','i14')}Drafting 1</span>` : '') + NEW_BTN;
+  kitStates();
+  barExtra = compact ? (step==='drafting' ? INBOX(1, 'drafting') : '') : (step==='drafting' ? `<span class="reqchip">${I('loader','i14')}Drafting 1</span>` : '') + NEW_BTN;
   const d = compact ? BUG : FEAT;
   const multi = !compact; // the wide frames show a host with two repositories
   let overlay = '';
@@ -483,7 +501,7 @@ function request() {
     const body = quoteInput(d) + progress(18);
     overlay = compact
       ? sheetWrap('New request', 'acme/widgets', body, `<button class="btn">Stop</button><button class="btn">Hide</button>`, false)
-      : dialogWrap('New request', 'acme/widgets', body, `<button class="btn quiet">Stop</button><span class="grow"></span><button class="btn">Hide</button>`);
+      : dialogWrap('New request', 'acme/widgets', body, `<button class="btn">Stop</button><span class="grow"></span><button class="btn">Hide</button>`);
   } else if (step === 'preview' || step === 'edit') {
     const edit = step === 'edit';
     if (compact) {
@@ -492,10 +510,10 @@ function request() {
         `<button class="btn">Discard</button><button class="btn primary">Create issue</button>`);
     } else {
       const left = `<section aria-label="Your request"><div class="fl"><label>Your request</label><div class="ta" style="min-height:120px">${d.input}</div></div>
-          <div class="fl"><label>Type</label>${typeSeg('Auto')}</div>${questions(d)}${redraft(false)}</section>`;
+          ${questions(d)}${redraft(false)}</section>`;
       const right = `<section aria-label="Draft">${titleField(d)}${chips(d)}${bodyBox(d, edit)}${keepOriginal}</section>`;
       overlay = dialogWrap('Review draft', `${d.form} · acme/widgets`, `<div class="panes">${left}${right}</div>`,
-        `<span class="helper grow">Drafted by claude in 41s. Files as you (octocat) through gh.</span><button class="btn">Discard</button><button class="btn primary">Create issue</button>`, true);
+        `<span class="helper grow">Drafted by claude in 41s. Files as you (mira) through gh.</span><button class="btn">Discard</button><button class="btn primary">Create issue</button>`, true);
     }
   } else if (step === 'created') {
     if (compact) {
@@ -517,20 +535,22 @@ function requestEntry() {
   const phone = (variant) => {
     const extra = variant === 'icon' ? `<button class="ib" aria-label="New request">${I('plus')}</button>` : '';
     barExtra = extra;
+    kitStates();
     const cur = 'Triage';
     const inner = `<header class="host-head">APM</header>${bar('tasks')}<div class="pills">${STATES.map(s=>`<button class="${s===cur?'on':''}">${s}<span class="n">${ISSUES[s].length}</span></button>`).join('')}</div>
-      <div class="list">${[...ISSUES.Triage, ...ISSUES.Working].map(i=>issueCard(i,cur)).join('')}</div>
+      <div class="list ${variant==='fab'?'fabpad':''}">${ISSUES[cur].map(i=>issueCard(i,cur)).join('')}</div>
       ${variant==='fab'?FAB:''}${variant==='composer'?`<div class="composer"><div>${I('plus','i14')}New request…<b>${I('arrowup','i14')}</b></div></div>`:''}`;
     return `<div class="compact"><div class="phone">${inner}</div></div>`;
   };
   return `<div class="explore">
     <figure>${phone('icon')}<figcaption><b>A. Plus in the toolbar</b>Same place as on wide; costs no screen space. At the top edge, far from the thumb, and easy to read as "add a column".</figcaption></figure>
-    <figure>${phone('fab')}<figcaption><b>B. Floating Request button <span class="rec">Recommended</span></b>Bottom right, in thumb reach, labelled. Covers the end of the list, so lists get 88px bottom padding. Shown on Tasks and Reviews, hidden in Settings.</figcaption></figure>
+    <figure>${phone('fab')}<figcaption><b>B. Floating Request button <span class="rec">Recommended</span></b>Bottom right, in thumb reach, labelled. Covers the end of the list, so lists get 88px bottom padding plus the safe area. Shown on Tasks and Reviews, hidden in Settings.</figcaption></figure>
     <figure>${phone('composer')}<figcaption><b>C. Composer bar</b>Reads like Paseo's own chat input. Always takes 68px, and invites one-liners where a few sentences make a better issue.</figcaption></figure>
   </div>`;
 }
 
 function requestStates() {
+  kitStates();
   barExtra = NEW_BTN;
   const fig = (cap, html) => `<figure><figcaption>${cap}</figcaption>${html}</figure>`;
   const row = (one, st, cls='', icon='right') => `<div class="reqrow"><span class="grow"><span class="one">${one}</span><span class="st ${cls}">${st}</span></span>${I(icon,'i14')}</div>`;
@@ -540,27 +560,28 @@ function requestStates() {
     ${fig('Requests list (host Modal), opened from the toolbar chip', `<div class="card" style="padding:4px 0;gap:0">
       ${row('Move sheet: the last state row is hidden…', 'Ready · Bug · acme/widgets')}
       ${row('能不能在 Working 的卡片上显示是哪个 agent…', `${I('loader','i14')}Drafting · 0:42`)}
-      ${row('Export the board as CSV for the weekly…', `${I('alert','i14')}Agent stopped · Retry`, 'fail')}</div>`)}
-    ${fig('No agent on this host', `<div class="banner" role="alert">${I('alert')}<span class="grow">No agent provider is available on this host. Choose one under Settings, Requests.</span></div>`)}
+      ${row('Export the board as CSV for the weekly…', `${I('alert','i14')}Timed out · Retry`, 'fail')}</div>`)}
+    ${fig('No drafting agent on this host', `<div class="banner" role="alert">${I('alert')}<span class="grow">No agent provider with a restricted mode is available on this host. Choose one under Settings, Requests.</span></div>`)}
     ${fig('Agent stopped or timed out: the request text is kept', `<div class="card">${quoteInput(BUG)}<div class="err-inline">${I('alert','i14')}<span>The agent stopped before finishing: usage limit reached.</span></div><div class="acts" style="justify-content:flex-end"><button class="btn quiet">Edit request</button><button class="btn">${I('redo','i14')}Retry</button></div></div>`)}
-    ${fig('Filing failed: the draft is kept, nothing half-filed', `<div class="card"><a class="t">${BUG.title}</a><div class="err-inline">${I('alert','i14')}<span>Couldn't create the issue: label Priority:P1 does not exist in acme/widgets. Remove it or create the label, then try again.</span></div><div class="acts" style="justify-content:flex-end"><button class="btn primary">Create issue</button></div></div>`)}
+    ${fig('Filing failed: the draft is kept; one request, so nothing is half-filed', `<div class="card"><a class="t">${BUG.title}</a><div class="err-inline">${I('alert','i14')}<span>Couldn't create the issue: label Priority:P1 does not exist in acme/widgets. Remove it or create the label, then try again.</span></div><div class="acts" style="justify-content:flex-end"><button class="btn primary">Create issue</button></div></div>`)}
     ${fig('Discard asks once more, like Approve (5s)', `<div class="card"><div class="acts" style="justify-content:flex-end"><button class="btn quiet">Cancel</button><button class="btn" style="color:var(--statusDanger);border:1px solid var(--statusDanger)">Discard draft</button></div></div>`)}
     ${fig('Creating', `<div class="card"><a class="t">${FEAT.title}</a><div class="acts" style="justify-content:flex-end"><button class="btn primary" disabled>Creating…</button></div></div>`)}
   </div>`);
 }
 
 function requestSettings() {
+  kitStates();
   barExtra = compact ? '' : NEW_BTN;
   const row = (l, ctl, hint='') => `<div class="row"><label>${l}</label><div>${ctl}${hint?`<div class="hint">${hint}</div>`:''}</div></div>`;
   const val = (t) => `<div class="mono" style="padding-top:8px;font-size:13px">${t}</div>`;
   return host(bar('none').replace('class="ib" aria-label="Settings"','class="ib" aria-label="Settings" aria-pressed="true" style="background:var(--surface2);color:var(--foreground)"') + `<div class="form">
     <section class="sec"><h3>Requests</h3><div class="sc">
-      ${row('Drafting agent', `<div class="pickf"><span class="grow">claude</span>${I('down','i14')}</div>`, 'Runs on this host, read-only. It never writes to GitHub.')}
+      ${row('Drafting agent', `<div class="pickf"><span class="grow">claude</span>${I('down','i14')}</div>`, 'Runs on this host in Plan Mode, with no tools. It sees only your request and the repository\'s forms and labels; the board files the issue.')}
       ${row('Model', `<div class="pickf"><span class="grow muted">Provider default</span>${I('down','i14')}</div>`)}
     </div></section>
     <section class="sec"><h3>Workflow</h3><div class="sc">
-      ${row('acme/widgets', `<button class="btn">Open</button>`, '.github/apm.yml')}
-      ${row('States', val('Backlog, Triage, PendingPick, Working, PendingDesign, PendingReview, Blocked'))}
+      ${row('acme/widgets', `<button class="btn">Open</button>`, '.github/apm.example.yml')}
+      ${row('States', val(STATES.join(', ')))}
       ${row('Issue formats', val('Bug, Feature, Task'), 'From the issue forms in .github/ISSUE_TEMPLATE')}
       ${row('New requests land in', val('Backlog'))}
       ${row('Issue language', val('en'))}

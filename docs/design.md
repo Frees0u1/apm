@@ -379,7 +379,7 @@ Figma, in the file linked at the top:
 - [Open decision: entry on compact](https://www.figma.com/design/7GM6ZAfmXbgZmrkoBbv5O6?node-id=15-3789), on the Open decision page.
 - New components (Components & tokens page, "New request (#6) components"): the icons `plus`, `loader-circle`, `pencil`, `chevron-right`, `inbox`, `circle-help`, `rotate-ccw`, `square-check`, and Floating button, Key chip, Label tag, Text area.
 
-The Figma frames and the prototype show the same screens; the prototype also has a few extra frames (wide drafting, compact edit, compact settings).
+The Figma frames and the prototype show the same screens; the prototype also has a few extra frames (wide drafting, compact and wide edit, compact settings). The Figma frames were drawn before the second review round; where they differ, the prototype and the PNGs below are current: the compact Requests icon button while drafting, Stop as a secondary button on wide, no Type control in the wide review's left pane, similar issues as their own block found by the board, and the kit's state names (`Blocked`) on the board.
 
 A maintainer, usually on a phone, types a rough request in their own words and language. A Paseo agent turns it into an issue in the repository's own format. The maintainer reviews the draft and files it. Nothing reaches GitHub before **Create issue**, and the issue is filed through the maintainer's own `gh` login, like every other write on the board.
 
@@ -391,7 +391,7 @@ Frames (`?view=request&step=…`, `?view=request-entry|request-states|request-se
 | Compose | `request-compose-compact-light.png` | `request-compose-wide-dark.png` |
 | Drafting | `request-drafting-compact-dark.png` | `request-drafting-wide-light.png` |
 | Review draft | `request-preview-compact-light.png`, `request-preview-compact-dark.png` | `request-preview-wide-light.png`, `request-preview-wide-dark.png` |
-| Edit body (Markdown) | `request-edit-compact-dark.png` | the same field in the right pane |
+| Edit body (Markdown) | `request-edit-compact-dark.png` | `request-edit-wide-dark.png` (the same field in the right pane) |
 | Filed | `request-created-compact-light.png` | `request-created-wide-dark.png` |
 | States | — | `request-states-wide-light.png`, `request-states-wide-dark.png` |
 | Settings | `request-settings-compact-light.png` | `request-settings-wide-dark.png` |
@@ -399,7 +399,7 @@ Frames (`?view=request&step=…`, `?view=request-entry|request-states|request-se
 ### 6.1 Entry point
 
 - **Wide:** a secondary button `+ New request` (`Plus` 14, 13/600, height 32) at the right end of the toolbar, after Settings. It is the toolbar's only labelled button, so it reads as the primary action without an accent fill.
-- **Compact, recommended (B):** a floating button, bottom right, 16 from the edge and 24 plus the safe area from the bottom. 48 high, radius 24, `accent` fill with `accentForeground` text, `Plus` 16 + "Request" 14/600, a 1px `accent` outline and no shadow (1.1). Board lists get 88px bottom padding so the last card's Move control stays reachable. It shows on Tasks and Reviews and is hidden in Settings and onboarding.
+- **Compact, recommended (B):** a floating button, bottom right, 16 from the edge and 24 plus the safe area from the bottom. 48 high, radius 24, `accent` fill with `accentForeground` text, `Plus` 16 + "Request" 14/600, a 1px `accent` outline and no shadow (1.1). Board lists get bottom padding of 24 + 48 + 16 plus the bottom safe-area inset (88 without an inset), so the last card's Move control stays clear of the button on a phone with a home indicator too. It shows on Tasks and Reviews and is hidden in Settings and onboarding.
 - **Alternatives drawn in `request-entry-options-light.png`:**
   - **A.** `Plus` icon button in the compact toolbar. Costs no space, but sits at the top edge, out of thumb reach, and reads like "add a column".
   - **C.** A composer bar pinned to the bottom, like Paseo's chat input. Familiar, but it takes 68px of every board screen and invites one-liners.
@@ -432,18 +432,19 @@ With reduced motion on, the spinner is replaced by a static `LoaderCircle` and t
 
 ### 6.4 Review draft
 
-Compact: a tall sheet (max 92% of the height) whose body scrolls and whose footer stays visible. Wide: a 960-wide dialog with two panes, the request on the left (340) and the draft on the right.
+Compact: a tall sheet (max 92% of the height) whose body scrolls and whose footer stays visible. Wide: a 960-wide dialog with two panes, the request on the left (340) and the draft on the right; the type is set only with the draft's Type chip. In a window too narrow for 960 plus margins, the dialog fits the window and the panes stack, the request above the draft.
 
 | Element | Spec |
 | --- | --- |
 | Header | `Review draft`, subtitle `Bug form · acme/widgets · drafted in 38s` (12 muted). |
 | Title | Multiline host `TextInput`, wraps instead of scrolling, 16 on compact. |
-| Chips row | `Type Bug ⌄` and `Lands in Backlog ⌄`: 28 high (32 compact), 1px `border`, radius 6, key in muted. Each opens a `PickRow` list. Then the suggested labels as removable tags (the Settings tag style), then a dashed `+ Label` chip that opens a list of the repository's labels in the allowed groups. |
+| Chips row | `Type Bug ⌄` and `Lands in Backlog ⌄`: 28 high (32 compact), 1px `border`, radius 6, key in muted. Each opens a `PickRow` list. Lands in offers only the states an issue may be opened in (`workflow/spec/states.md` section 1): `Backlog`, `Triage` and `PendingPick`, those of them the repository has as state labels, each with one muted line: Backlog "Agents may pick it up on their own", Triage "Waits for you to decide", PendingPick "Next for an agent". Then the suggested labels as removable tags (the Settings tag style), then a dashed `+ Label` chip that opens a list of the repository's labels in the allowed groups. |
 | Body | Rendered with host `Markdown` in a `surface1` box (radius 8, padding 12). `Edit` (quiet, `Pencil`) swaps it for a mono multiline `TextInput` holding the Markdown; `Done` swaps back. The fold "Original request" at the end previews what 6.7 appends. |
-| Agent questions | At most three, under "The agent is unsure about" (12/600 muted, `CircleHelp`), with the 2px left rule. Omitted when there are none. A possible duplicate appears here too: "Similar open issue: #212 Column order resets…", a link. |
+| Agent questions | At most three, under "The agent is unsure about" (12/600 muted, `CircleHelp`), with the 2px left rule. Omitted when there are none. |
+| Similar open issues | Up to three, found by the board (not the agent) from the draft's title (6.9 step 5): "Similar open issue: #209 Show agent run link…", each a link. Omitted when there are none. |
 | Change something | Optional multiline field "Answer a question or say what to change", then **Redraft** (secondary, `RotateCcw`). Redraft sends the note to the same agent, which keeps its context, and returns to the drafting step. Manual edits to the title or body are overwritten by a redraft, so Redraft asks once more if you edited them. |
 | Attach my original words | Checkbox row, on by default (6.7). |
-| Footer | **Discard** (secondary; second press within 5s confirms, as Approve does) and **Create issue** (`accent`). Wide adds "Drafted by claude in 41s. Files as you (octocat) through gh." on the left. |
+| Footer | **Discard** (secondary; second press within 5s confirms, as Approve does) and **Create issue** (`accent`). Wide adds "Drafted by claude in 41s. Files as you (mira) through gh." on the left. |
 
 ### 6.5 Filed
 
@@ -453,10 +454,10 @@ The sheet closes. The new card appears first in its column with the insert motio
 
 | State | Treatment |
 | --- | --- |
-| No agent provider on this host | Banner in the sheet: "No agent provider is available on this host. Choose one under Settings, Requests." Draft issue is disabled. |
-| Agent stopped, timed out (5 min) or asked for a permission | Inline `statusDanger` error under the request with the reason; **Retry** (secondary) and **Edit request** (quiet). The text is kept. A permission request is never shown to the user here: the drafting agent needs no tools, so asking for one means it went off task; the run is stopped and reported as "The agent tried to use a tool; stopped." |
+| No drafting agent on this host | Banner in the sheet: "No agent provider with a restricted mode is available on this host. Choose one under Settings, Requests." Draft issue is disabled. |
+| Agent stopped, timed out (5 min) or asked for a permission | Inline `statusDanger` error under the request with the reason; **Retry** (secondary) and **Edit request** (quiet). The text is kept. Retry archives the stopped agent and starts a new one with the same request (6.9 step 8). On a timeout the board stops the turn and records the failure on the agent, so the Requests list shows `Timed out · Retry` even if the sheet was closed (6.9 step 6). A permission request is never shown to the user here: the drafting agent needs no tools, so asking for one means it went off task; the run is stopped and reported as "The agent tried to use a tool; stopped." |
 | Agent returned something unusable | The same error: "The agent's answer was not a valid draft." The raw last message is available behind "Show answer". |
-| Filing failed | The draft stays; inline error with GitHub's message, e.g. a missing label. Create issue stays enabled. Nothing is half-filed: if setting the native type fails after the issue exists, the issue stays and a `toast.error` says the type was not set. |
+| Filing failed | The draft stays; inline error with GitHub's message, e.g. a missing label or issue type. Create issue stays enabled. The issue, its labels and its native type are created in one request (6.9 step 9), so a failure leaves nothing behind, and a retry after a lost response finds the issue already filed instead of filing it twice. |
 | Creating | `Creating…`, disabled at 0.5, Discard hidden. |
 | gh not signed in | The existing gh banner (2.5); Create issue disabled. Drafting still works. |
 
@@ -466,64 +467,98 @@ The sheet closes. The new card appears first in its column with the insert motio
   ```
   <details><summary>Original request</summary>
 
-  > <the text as typed>
+  > <the text as typed, every line prefixed with "> ">
 
   </details>
   ```
-- **Labels:** the start state (`Lands in`, default `intake.state`) plus the labels left in the chips row. A state label preset by an issue form (the kit's forms preset `Triage` for strangers) is replaced by the start state, because a maintainer filing from the board has already triaged it (`workflow/spec/states.md`: maintainers may file straight into `Backlog`).
-- **Native type** with `gh api -X PATCH repos/{owner}/{repo}/issues/<n> -f type=<Type>`, only when the repository uses types (`issueTypes` in `.github/apm.yml`, default `[Bug, Feature, Task]`) and the format's type is one of them. `issueTypes: []` means no native type; the format still shapes the body.
-- **Author** is the maintainer's gh login. No `[<agent>]` prefix by default, because the maintainer reviewed and filed it; see open decision 2.
+  Every line of the typed text is quoted, and `<` is written as `&lt;`, so a typed `### Steps` stays inside the quote and a typed `</details>` cannot close the fold early.
+- **A hidden marker** as the body's last line: `<!-- apm:request <request id> -->`. GitHub does not render it. The duplicate guard looks for it (6.9 step 9). It is not a comment marker: `workflow/spec/states.md` section 2 reads markers only on the first line of comments.
+- **Labels:** the start state (`Lands in`, default `intake.state`) plus the labels left in the chips row. The start state is one of `Backlog`, `Triage` and `PendingPick`, the states an issue may be opened in (states.md section 1); a state label preset by an issue form (the kit's forms preset `Triage` for strangers) is replaced by it, because a maintainer filing from the board has already looked at it. A maintainer's `Backlog` issue counts as trusted for automatic picking (states.md section 1.1): with backlog promotion on, an agent may start it on a dispatcher run once `PendingPick` has nothing ready. That is what `Backlog` means; a request that still needs thought goes to `Triage`, as the chip's hint says (6.4). Open decision 4 asks which default the board uses.
+- **Native type**, sent with the create request, only when the repository's `issueTypes` is not empty and contains the format's type. `issueTypes` defaults to `[]` (`workflow/lib/config.mjs`, `workflow/spec/config.md`); the kit's template and this repository set `[Bug, Feature, Task]` in `.github/apm.example.yml`. With `[]` no type is sent; the format still shapes the body.
+- **Author** is the maintainer's gh login. No `[<agent>]` prefix by default, because the maintainer reviewed and filed it; see open decision 2. `workflow/spec/states.md` section 7 asks for the prefix on everything an agent writes, so if decision 2 stays "no prefix", the implementation adds that exception (a request the maintainer reviewed and filed from the board is the maintainer's own writing) to section 7 in the same PR.
 
-### 6.8 Issue format: the issue forms, plus `intake` in `.github/apm.yml`
+### 6.8 Issue format: the issue forms, plus `intake` in the shared config
 
-**The format is the repository's own issue forms.** Each `.github/ISSUE_TEMPLATE/*.yml` form with a `type:` (or, without one, its `name:`) is one format. Its `textarea` and `input` fields become `### <label>` sections, with their `description` as guidance and `required` kept, which is how GitHub renders a submitted form. A repository changes its format by editing its forms, the same files people use on GitHub. Without forms, the kit's forms in `workflow/templates/github/ISSUE_TEMPLATE` apply (Bug, Feature, Task), bundled with the board. Read from the default branch and cached with the rest of the workflow (one minute).
+**The format is the repository's own issue forms.** Each `.github/ISSUE_TEMPLATE/*.yml` or `*.yaml` form with a `type:` (or, without one, its `name:`) is one format; `config.yml` and `config.yaml` (the template chooser's settings) are skipped. Its `textarea`, `input`, `dropdown` and `checkboxes` fields become `### <label>` sections, which is how GitHub renders a submitted form (a dropdown as the chosen option, checkboxes as a `- [ ]` list), with their `description` as guidance and `required` kept; `markdown` elements are passed as guidance only. A repository changes its format by editing its forms, the same files people use on GitHub. Without forms, the kit's forms in `workflow/templates/github/ISSUE_TEMPLATE` apply (Bug, Feature, Task), bundled with the board. Read from the default branch and cached with the rest of the workflow (one minute).
 
-The rest is an optional `intake` block. A repository without it, or without the file, gets the defaults.
+**Where the settings live.** The kit's config is two files (`workflow/spec/config.md`): the committed `.github/apm.example.yml` holds what the repository shares, and each developer's git-ignored `.github/apm.yml` holds only their own choices, layered over it (`apm-flow config` prints the result). Everything this feature reads from the config is a convention of the repository, so it is shared:
+
+| Setting | Lives in | Read by |
+| --- | --- | --- |
+| `intake.state`, `intake.language`, `intake.guidance` (new) | `.github/apm.example.yml`, shared and committed | the board, from the default branch; `apm-flow` validates it |
+| `issueTypes`, `labels` with their groups (existing) | `.github/apm.example.yml` | the board and `apm-flow` |
+| Issue forms | `.github/ISSUE_TEMPLATE/`, committed | the board |
+| Drafting agent, Model (new) | Paseo's plugin settings on the host (6.10), in no file | the board |
+
+The board reads the shared file as it already does for its other workflow values: `WORKFLOW_FILES` in `server/workflow.ts`, `.github/apm.example.yml`, else the committed `.github/apm.yml` of a repository from before the split. It never sees a developer's git-ignored file, so an `intake` key in a personal `.github/apm.yml` would change only what `apm-flow config` prints on that machine. `workflow/spec/config.md` will say to set `intake` in the shared file, as it says for `postMerge`. The board writes no config file: changing the format or the start state is a PR that edits the forms or `.github/apm.example.yml`, and the Settings Workflow card links to that file (6.10).
+
+The rest is an optional `intake` block. A repository without it, or without a config file, gets the defaults.
 
 ```yaml
+# In .github/apm.example.yml (shared, committed).
 intake:
-  # State label new issues from the board get. Default: Backlog, else the first state label.
+  # Where new issues from the board start: Backlog, Triage or PendingPick.
+  # Default: Backlog, or Triage when the repository has no Backlog label.
   state: Backlog
-  # Language of the drafted issue. Default: empty, the language of the request.
+  # Language of the drafted issue, a BCP 47 tag. Default: empty, the language of the request.
   language: en
   # Extra instructions for the drafting agent.
   guidance: "Name the screen or command affected. Keep titles under 80 characters."
 ```
 
-The agent may suggest labels from the `priority` and `area` groups of `labels:` (the kit's groups; a repository without them gets no suggestions). The board's resolver (`server/workflow.ts`) and the CLI's validator (`workflow/lib/config.mjs`) check the same rules, kept aligned by the existing test: `state` must be a state label, `language` a BCP 47 tag, `guidance` a string. A bad key falls back to its default with an error shown in Settings, as the other keys do.
+The agent may suggest labels from the `priority` and `area` groups of `labels:` (the kit's groups; a repository without them gets no suggestions). The board's resolver (`server/workflow.ts`) and the CLI's validator (`workflow/lib/config.mjs`) check the same rules: `state` is one of `Backlog`, `Triage` and `PendingPick` and a state label of the repository; `language` is empty or a BCP 47 tag (both validators accept empty and omitted); `guidance` is a string. A bad key falls back to its default with an error shown in Settings, as the other keys do. Today `test/workflow-align.test.mjs` covers only `approveCommand` and the `board.*` keys; the implementation extends it to `intake`, `issueTypes` and the label groups (6.14).
 
 Not in this version: a per-type `formats` override (a path or inline Markdown in `intake`) and configurable label groups. The forms already give every repository its own format; add the override when a repository needs a format it cannot express as a form.
 
 ### 6.9 Dispatching the drafting agent
 
-The board starts a Paseo agent directly. No daemon-side process or `apm-flow` command is involved. **The agent needs no tools**: everything it needs is in the prompt, so no read-only mode or `gh` permission has to work for it.
+The board starts a Paseo agent directly. No daemon-side process or `apm-flow` command is involved. **The agent needs no tools and sees only trusted text:** the maintainer's request and the repository's own forms, labels and guidance, which only people with push or triage access can change. Nothing a stranger can write, such as an open issue's title or body, goes into the prompt; the board looks for similar issues itself (step 5). So the prompt carries nothing that could talk an agent into running a command, and the board still runs the agent in the provider's most restricted mode (step 2).
 
-1. **Prepare (server RPC `requestContext({ repo, type, input })`):** resolves the formats, the allowed labels with their descriptions, the start state, language and guidance, and fetches the open issues (`gh issue list --state open --json number,title -L 200`) for the duplicate check. It builds the prompt with a pure, tested `draftPrompt()` in `shared/` and returns the prompt, the JSON schema of the draft, and a scratch working directory (`~/.cache/apm/requests`).
-2. **Start (client):** `usePaseo().agents.create({ config: { provider }, cwd, prompt, outputSchema, background: true, title: "Request: <first line>", labels: { "apm.request": "<owner/name>" }, metadata: { "apm.request": { repo, type, input, startedAt } } })`. `provider` (`provider/model`) comes from the new plugin setting **Drafting agent** (6.10). As a background agent it stays out of the user's agent tabs and notifications, and can still be opened by id.
-3. **Prompt contents:** the request text; the repository; the chosen type or "choose one of"; each format's sections and guidance; the allowed labels; the open issue titles; the language; `guidance`. It tells the agent to answer only from what it is given, without tools; to keep the maintainer's intent rather than invent scope; to name similar open issues; and to ask instead of guessing.
-4. **Output schema:** `{ type, title, body, labels: string[], questions: string[] (max 3), similar: { number, title }[] }`. The board validates it with zod. Labels outside the allowed set and numbers not among the open issues are dropped.
-5. **Wait while the sheet is open:** `handle.waitForFinish(5 min)`. `idle` → parse `lastMessage` and store the draft on the agent with `setMetadata({ "apm.request": { …, draft } })`. `error`, `timeout` or `permission` → the error state (6.6); `permission` also stops the agent.
-6. **Reconcile when the sheet was closed or the app reloaded:** the Requests list is `paseo.agents.list({ filter: { labels: { "apm.request": repo }, includeBackground: true } })` (background agents are hidden from default lists). For an agent that is idle but has no stored draft, the board reads its last message (`handle.timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true })`), parses and stores it. So a draft finishes even if the phone slept the whole time.
-7. **Redraft:** `handle.run(note)` on the same agent, then the same parsing.
-8. **File (server RPC `fileIssue({ repo, title, body, type, labels })`):** first looks for an issue by the same author with the same title created in the last 10 minutes (`gh issue list --author @me --state all --search "<title> in:title"`) and returns it instead of creating a second one, so a retry after a lost response cannot file twice. Otherwise `gh issue create --title … --body-file - --label …`, then the native type (6.7). Uses the board's gh identity rules (`GH_TOKEN` ignored, the chosen account).
-9. **Clean up:** archive the agent after filing or discarding. Agents left unarchived (for example after a crash) show in the Requests list and can be discarded there.
+1. **Prepare (server RPC `requestContext({ repo, type, input })`):** resolves the formats, the allowed labels with their descriptions, the start states, language and guidance. It builds the prompt with a pure, tested `draftPrompt()` in `shared/` and returns the prompt, the JSON schema of the draft, and an empty scratch working directory (`~/.cache/apm/requests/<request id>`).
+2. **Start (client):** `usePaseo().agents.create({ idempotencyKey: <request id>, config: { provider, modeId }, cwd, prompt, outputSchema, background: true, title: "Request: <first line>", labels: { "apm.request": "<owner/name>" }, metadata: { "apm.request": { id, repo, type, input, startedAt, turn: 1, turnStartedAt } } })`.
+   - `provider` (`provider/model`) comes from the plugin setting **Drafting agent** (6.10).
+   - `modeId` is the provider's most restricted mode, from `paseo.providers.listModes(provider)`: the mode whose `colorTier` is `planning` (Claude's `plan`, "without executing tools or edits"; OpenCode's `plan`), else one whose `colorTier` is `safe` (asks before every tool, such as Claude's `default`), so any tool call stops as `permission`. A provider with neither is not offered for drafting (6.10; Codex today has only `auto`, `auto-review` and `full-access`). Open decision 5 asks whether to keep that rule.
+   - The request id is made by the client when Draft issue is pressed; as `idempotencyKey` it keeps a double tap from starting two agents.
+   - As a background agent it stays out of the user's agent tabs and notifications, and can still be opened by id.
+3. **Prompt contents:** the request text; the repository; the chosen type or "choose one of"; each format's sections and guidance; the allowed labels; the language; `guidance`. It tells the agent to answer only from what it is given, without tools; to keep the maintainer's intent rather than invent scope; and to ask instead of guessing.
+4. **Output schema:** `{ type, title, body, labels: string[], questions: string[] (max 3) }`. The board validates it with zod. Labels outside the allowed set are dropped.
+5. **Wait while the sheet is open:** `handle.waitForFinish(<what is left of 5 min since turnStartedAt>)`.
+   - `idle`: parse `lastMessage` and store the draft with its turn, `setMetadata({ "apm.request": { …, draft: { …, turn } } })`. Then the server RPC `similarIssues({ repo, title })` searches the open issues by the words of the draft's title (`repo:<owner/name> is:issue is:open in:title …`, top three). Their titles are shown to the maintainer as links (6.4) and never sent to an agent.
+   - `timeout`: stop the turn with `handle.reload()` (which interrupts a running turn) and store `failed: "timeout"` in the metadata.
+   - `permission`: archive the agent (it stops) and show the error.
+   - `error`: store `failed` with the message.
+6. **Reconcile when the sheet was closed or the app reloaded:** the Requests list is `paseo.agents.list({ filter: { labels: { "apm.request": repo }, includeBackground: true } })` (background agents are hidden from default lists). For each agent:
+   - `failed` in its metadata: the row shows `Agent stopped · Retry` or `Timed out · Retry`.
+   - still running more than 5 minutes after `turnStartedAt`: handled as a timeout (step 5), so a closed sheet never shows `Drafting · 47:12`.
+   - idle with no stored draft for its current `turn`: the board reads its last message (`handle.timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true })`), parses and stores it. So a draft finishes even if the phone slept the whole time.
+7. **Redraft:** first `setMetadata` with `turn` + 1, a new `turnStartedAt` and `draft: null`, then `handle.run(note)` on the same agent, then the same parsing. Because the old draft is cleared and every draft carries its turn, a reconcile after the phone slept never offers the draft the maintainer asked to change.
+8. **Retry:** archive the failed agent and start a new one with the same request (step 2), so nothing from the stopped run can arrive later.
+9. **File (server RPC `fileIssue({ repo, requestId, startedAt, title, body, type, labels })`):** the body ends with the hidden marker `<!-- apm:request <requestId> -->` (6.7).
+   - First, list the maintainer's own issues updated since the request started, `gh api "repos/<owner/name>/issues?creator=<login>&since=<startedAt>&state=all&per_page=100"`. This is the REST list, not the search index, so it does not lag, and the marker matches exactly. If an issue carries the marker, it was already filed (a lost response, a retry): return it, adding any reviewed label or the type it lacks.
+   - Otherwise create the title, body, labels and type in one request: `gh api -X POST repos/<owner/name>/issues -f title=… -F body=@- -f type=… -f "labels[]=…"`. Nothing is half-filed.
+   - The client then stores `filed: <number>` on the agent before archiving it.
+   - Uses the board's gh identity rules (`GH_TOKEN` ignored, the chosen account).
+10. **Clean up:** archive the agent after filing or discarding. Agents left unarchived (for example after a crash) show in the Requests list and can be discarded there.
 
 Why not alternatives:
 
 - Running `claude -p` from the plugin server (the kit's dispatch adapters) would work without Paseo's agent API, but it hides the run from Paseo, cannot be opened or stopped from the app, and duplicates the provider configuration Paseo already has.
-- Letting the agent read the repository itself (gh, files) could add code pointers to the issue, but needs a provider mode that allows read-only commands and nothing else, which is not verified for any provider (6.13). The request comes from the maintainer, who knows the code; the issue's job is to state the need well.
+- Giving the agent the open issue titles so it names duplicates itself (an earlier draft of this design): anyone can write an issue title, so that puts a stranger's text into the prompt of an agent on the maintainer's host. The board's own search after drafting finds the same candidates.
+- Letting the agent read the repository itself (gh, files) could add code pointers to the issue, but needs a provider mode that allows read-only commands and nothing else, which is not verified for any provider (6.13), and would expose the agent to text strangers wrote. The request comes from the maintainer, who knows the code; the issue's job is to state the need well.
 - Letting the agent file the issue would skip the review step and write as whatever identity the agent has.
 
 ### 6.10 Settings
 
-- New plugin section **Requests** (host scope, stored with the other plugin settings): **Drafting agent** (a `PickRow` list of the host's providers, default the first available) and **Model** (provider default unless chosen). Hint: "Runs on this host, read-only. It never writes to GitHub."
-- In each repository's read-only **Workflow** card: **Issue formats** (`Bug, Feature, Task`, with the source as the hint: "From the issue forms in .github/ISSUE_TEMPLATE" or "The kit's default forms"), **New requests land in**, **Issue language** ("Same as the request" when unset).
+- New plugin section **Requests** (host scope, stored by Paseo with the other plugin settings, in neither config file): **Drafting agent**, a `PickRow` list of the host's providers. Providers without a `planning` or `safe` mode are listed disabled with "No restricted mode". Default: the first available. And **Model** (provider default unless chosen). Hint: "Runs on this host in Plan Mode, with no tools. It sees only your request and the repository's forms and labels; the board files the issue." The mode name is the chosen provider's mode label.
+- In each repository's read-only **Workflow** card, which already names the file the board reads (`.github/apm.example.yml`, or a pre-split repository's `.github/apm.yml`) with an Open button: **Issue formats** (`Bug, Feature, Task`, with the source as the hint: "From the issue forms in .github/ISSUE_TEMPLATE" or "The kit's default forms"), **New requests land in**, **Issue language** ("Same as the request" when unset). The board does not edit them; they change through a PR to those files.
 
 ### 6.11 Open decisions
 
 1. **Compact entry point:** B (floating button, recommended), A (toolbar icon) or C (composer bar).
-2. **Prefix on filed issues:** none (recommended; the maintainer reviewed and files it as themselves) or `[<agent>]` on the title, as agent-written issues carry.
-3. **Default issue language:** the request's own language (recommended as the kit default), or the repository's `report.language`. This repository would set `intake.language: en` to keep issues in English (CONTRIBUTING.md).
+2. **Prefix on filed issues:** none (recommended; the maintainer reviewed and files it as themselves, and states.md section 7 gets that exception) or `[<agent>]` on the title, as agent-written issues carry.
+3. **Default issue language when `intake.language` is unset:** the request's own language (recommended as the kit default) or English. `report.language` is not an option any more: it is a personal setting in each developer's git-ignored file, which the board cannot read. This repository would set `intake.language: en` in `.github/apm.example.yml` to keep issues in English (CONTRIBUTING.md).
+4. **Default start state (`intake.state` unset):** `Backlog` (recommended; the maintainer reviewed the draft, and states.md lets maintainers file into Backlog) or `Triage` (nothing filed from a phone is picked by an agent until the maintainer moves it).
+5. **Providers without a restricted mode** (Codex today): not offered for drafting (recommended), or offered with a warning, since the prompt holds only trusted text.
 
 ### 6.12 Not decided here, follow-ups
 
@@ -537,13 +572,17 @@ Why not alternatives:
 
 - `outputSchema` support per provider, and whether `lastMessage` is the JSON when it is set. If a provider ignores it, the prompt asks for a fenced JSON block and the board parses that.
 - How each provider behaves when told to use no tools, and whether a stray tool call reaches the board as `permission` (the design stops the run then).
-- Host `Modal` width on wide: the two-pane review needs about 960px. If the host caps the dialog, the panes stack (request above the draft).
+- Whether `providers.listModes` reports `colorTier` for every provider. The protocol's provider manifest has it; if the list drops it, the board falls back to a small table (Claude and OpenCode `plan`).
+- Whether `handle.reload()` interrupts a running turn as its typings say, on every provider.
+- The `type` field on GitHub's create-issue request: documented by GitHub, not run here.
+- Host `Modal` width on wide: the two-pane review needs about 960px. If the host caps the dialog, the panes stack (request above the draft), as the prototype does below 1008px.
 - Whether background agents may be created from a plugin screen on a phone that is connected to a remote daemon (the screen runs on the phone, the agent on the daemon host).
 
 ### 6.14 Implementation checklist (after the design is accepted)
 
-1. `shared/contracts.ts`: `intake`, `issueTypes` and the labels with their groups in `workflowSchema` (today `server/workflow.ts` keeps only the state labels); RPCs `requestContext` and `fileIssue`; the draft schema; `draftPrompt()` with tests.
-2. `server/intake.ts`: format resolution (issue forms, then kit forms) with tests over fixtures; `fileIssue` with label and type handling and the duplicate guard.
-3. `workflow/lib/config.mjs` and `workflow/spec/config.md`: the `intake` keys and their validation, aligned with the board by the existing test.
-4. `client/`: extract the toolbar's `segment` closure into a `Segmented` component (the Type picker reuses it); entry point, `RequestSheet` (compose, drafting, review), Requests chip and list with the reconcile step, Settings rows. Reuse `Sheet`, `Multiline`, `PickRow`, `Btn`, `InlineError`, `Banner`.
-5. README and OVERVIEW: the feature, the setting, and the data it touches (the server reads open issue titles and the forms; the agent sees only the prompt; filing writes one issue).
+1. `shared/contracts.ts`: `intake`, `issueTypes` and the labels with their groups in `workflowSchema` (today `server/workflow.ts` keeps only the state labels); RPCs `requestContext`, `similarIssues` and `fileIssue`; the draft schema; `draftPrompt()` and the original-words quoting, with tests (including that no open-issue text reaches the prompt).
+2. `server/intake.ts`: format resolution (issue forms, then kit forms; `.yml` and `.yaml`, `dropdown` and `checkboxes`, `config.yml` skipped) with tests over fixtures; `fileIssue` with the marker lookup, the one-request create and the repair of a missing label or type.
+3. `workflow/lib/config.mjs`, `workflow/spec/config.md` (the `intake` rows, marked as shared) and `workflow/templates/apm.example.yml` (a commented `intake` block): the keys and their validation. Extend `test/workflow-align.test.mjs` to `intake`, `issueTypes` and the label groups.
+4. `client/`: extract the toolbar's `segment` closure into a `Segmented` component (the Type picker reuses it); entry point, `RequestSheet` (compose, drafting, review), Requests chip and list with the reconcile step (turns, timeouts), Settings rows with the mode filter. Reuse `Sheet`, `Multiline`, `PickRow`, `Btn`, `InlineError`, `Banner`.
+5. README and OVERVIEW: the feature, the setting, and the data it touches (the server reads the forms, labels and config; the agent sees only the prompt; the board searches open issues for similar ones; filing writes one issue).
+6. If open decision 2 stays "no prefix": the exception in `workflow/spec/states.md` section 7.
