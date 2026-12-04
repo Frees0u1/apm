@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { primaryRoot } from "./config.mjs";
 import { makeGh } from "./github.mjs";
-import { branchFor, isRateLimited, marker, modelFor, parseRetryAt, STATES, stateAfter } from "./protocol.mjs";
+import { branchFor, isBlockerNote, isRateLimited, marker, modelFor, parseRetryAt, phaseOf, STATES, stateAfter } from "./protocol.mjs";
 import { extractReport, reportComment, trustedReport } from "./report.mjs";
 import { expandCommand, resolveProvider } from "./providers.mjs";
 import { appendLog, readJson, stateDir, writeJson } from "./state.mjs";
@@ -44,6 +44,14 @@ export function reportFor(job, output) {
   if (out.report && out.report.role !== roleFor(job)) return { report: null, errors: [`role ${out.report.role} does not match the ${job.phase} phase (expected ${roleFor(job)})`] };
   return out;
 }
+
+// A run that ends in Blocked needs a blocker comment, or a maintainer's reply would never resume it (states.md §4).
+export function blockerFor(result, prefix = "") {
+  const needed = result.needs || "Reply here when the cause is fixed, and the phase runs again.";
+  return `${marker("needs-user")}\n${prefix}${result.summary}\n\n**Reason**\n\nThe ${result.role} run ended with status ${result.status}: ${result.summary}\n\n**Needed**\n\n${needed}`;
+}
+export const needsBlocker = (result, itemsSinceStart) =>
+  stateAfter(result.status) === "Blocked" && !itemsSinceStart.some((i) => phaseOf(i.body) === "needs-user" || isBlockerNote(i.body));
 
 export function prompt(job, config, cwd) {
   const target = job.pr ? `PR #${job.pr} (issue #${job.issue})` : `issue #${job.issue}`;
@@ -95,7 +103,10 @@ function removeWorktree(config, root, issue) {
 export function runAgent(provider, args, cwd, logFile, timeoutMs) {
   const out = fs.openSync(logFile, "a");
   return new Promise((resolve) => {
-    const child = spawn(args[0], args.slice(1), { cwd, stdio: ["ignore", out, out] });
+    // Agents the dispatcher starts are workers, never the overseer, so the overseer guard must not apply to them.
+    const env = { ...process.env };
+    delete env.APM_ROLE;
+    const child = spawn(args[0], args.slice(1), { cwd, env, stdio: ["ignore", out, out] });
     const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
     const done = (code, extra = "") => {
       clearTimeout(timer);
@@ -213,6 +224,7 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   if (result.status === "needs-user") notify(`issue${job.issue}`, "APM needs you", `issue #${job.issue}: ${result.needs}`);
   if (result.status === "awaiting-approval") notify(`pr${result.pr}`, "APM opened a PR", `PR #${result.pr} waits for review: ${result.summary}`);
   if (result.status === "done") removeWorktree(config, root, job.issue);
+  if (needsBlocker(result, gh.issueItems(job.issue).filter((i) => i.at >= started))) gh.comment(job.issue, blockerFor(result, prefix));
   // Safety net when the agent forgot its label: the issue never stays in Working.
   gh.setState(job.issue, STATES, stateAfter(result.status));
   return "ok";

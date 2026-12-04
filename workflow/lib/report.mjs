@@ -71,17 +71,15 @@ export function validateReport(r) {
   return errors;
 }
 
-// The message must end with exactly one ```apm-report block. Returns { report, errors }.
+// The last ```apm-report block in the text counts. Earlier blocks (quoted examples, transcripts) and trailing
+// provider output (Codex prints usage lines after the final message) are ignored; CRLF line ends are accepted.
 export function extractReport(text) {
-  const source = String(text || "");
+  const source = String(text || "").replace(/\r\n?/g, "\n");
   const blocks = [...source.matchAll(new RegExp("```" + FENCE + "[ \\t]*\\n([\\s\\S]*?)\\n?```", "g"))];
   if (!blocks.length) return { report: null, errors: [`no \`\`\`${FENCE} block`] };
-  if (blocks.length > 1) return { report: null, errors: [`${blocks.length} \`\`\`${FENCE} blocks; send exactly one`] };
-  const [m] = blocks;
-  if (source.slice(m.index + m[0].length).trim()) return { report: null, errors: [`the \`\`\`${FENCE} block must end the message`] };
   let report;
   try {
-    report = JSON.parse(m[1]);
+    report = JSON.parse(blocks.at(-1)[1]);
   } catch (e) {
     return { report: null, errors: [`the block is not valid JSON: ${e.message}`] };
   }
@@ -102,7 +100,9 @@ export const isReportComment = (body = "") => body.trimStart().startsWith(REPORT
 export const trustedReport = (item, config) =>
   isReportComment(item.body) && (isMaintainer(item.login, config.maintainers) || (config.identity === "app" && item.bot));
 // The newest trusted report among comment items ({ body, login, bot, at }), or "".
-export const latestReport = (items, config) => items.filter((i) => trustedReport(i, config)).at(-1)?.body ?? "";
+// Items may come from several threads (the issue and its PR); the newest by time wins.
+export const latestReport = (items, config) =>
+  items.filter((i) => trustedReport(i, config)).sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0)).at(-1)?.body ?? "";
 
 // agents.md: one line per agent, keyed by number and role: `#12 implementer awaiting-approval -> verify · since <iso> · id:<agent>`.
 export function recordLine(text, entry, now = new Date().toISOString()) {
@@ -113,6 +113,10 @@ export function recordLine(text, entry, now = new Date().toISOString()) {
   const line = `${key}${entry.status} -> ${entry.next} · since ${now}${id ? ` · id:${id}` : ""}`;
   return [...lines.filter((l) => !l.startsWith(key)), line].join("\n") + "\n";
 }
+// The ledger entry for a missing or invalid report: resend the first time, stuck from then on.
+export const missEntry = (previous, ref, role, id) =>
+  previous === "invalid" || previous === "stuck" ? { ref, role, status: "stuck", next: "maintainer", id } : { ref, role, status: "invalid", next: "resend", id };
+
 // The recorded status of an agent, or null.
 export const statusOf = (text, ref, role) => {
   const line = String(text || "").split("\n").find((l) => l.startsWith(`${ref} ${role} `));

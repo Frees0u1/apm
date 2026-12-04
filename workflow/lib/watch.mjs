@@ -42,7 +42,8 @@ export const sendNotify = (config, title, message) => {
 
 // Entries to skip, written `number:signal` or `number:comment@time`: only that signal, so a newer one still wakes.
 export function freshSignals(sum, exclude) {
-  const skip = new Set(exclude);
+  // Accept "420:land 421:revise" as one quoted argument as well as separate arguments.
+  const skip = new Set(exclude.flatMap((e) => String(e).split(/\s+/)).filter(Boolean));
   return [
     ...sum.toAct.filter((x) => !skip.has(`${x.number}:${x.signal}`)).map((x) => `${x.kind === "pr" ? "PR" : "issue"} #${x.number} ${x.signal}`),
     ...sum.unanswered.filter((u) => !skip.has(`${u.number}:comment@${u.at}`)).map((u) => `issue #${u.number} unanswered maintainer comment (comment@${u.at})`),

@@ -5,7 +5,7 @@ import test from "node:test";
 import { decide } from "../workflow/hooks/overseer-guard.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { hasGuard, withGuard, withoutGuard } from "../workflow/lib/hooks.mjs";
-import { extractReport, formatLine, NEXTS, recordLine, reportComment, reportSchema, ROUTES, routeOf, routingTable, statusOf } from "../workflow/lib/report.mjs";
+import { extractReport, formatLine, latestReport, missEntry, NEXTS, recordLine, reportComment, reportSchema, ROUTES, routeOf, routingTable, statusOf } from "../workflow/lib/report.mjs";
 
 const PKG = path.join(KIT_ROOT, "..");
 const base = { v: 1, role: "implementer", issue: 12, pr: 34, status: "awaiting-approval", next: "verify", needs: null, summary: "Added the export button" };
@@ -21,11 +21,9 @@ test("report: a valid block at the end parses to one routing line", () => {
   assert.equal(formatLine(extractReport(msg({ ...base, role: "setup", issue: null, pr: null, status: "ready", next: "none", summary: "doctor green" })).report), "setup setup ready -> none");
 });
 
-test("report: missing, repeated, trailing, malformed and off-enum blocks are rejected with the reason", () => {
+test("report: missing, malformed and off-enum blocks are rejected with the reason", () => {
   const cases = [
     ["no block", /no ```apm-report block/],
-    [msg(base) + msg(base, ""), /2 ```apm-report blocks/],
-    [msg(base, "", "PS: one more thing"), /must end the message/],
     ["```apm-report\n{nope}\n```", /not valid JSON/],
     [msg({ ...base, status: "pass" }), /status for implementer must be one of/],
     [msg({ ...base, role: "reviewer" }), /role must be one of/],
@@ -153,4 +151,61 @@ test("providers: the defaults keep permission checks and the sandbox on", async 
     assert.ok(!isUnsandboxed(p.review.command));
   }
   assert.ok(isUnsandboxed(["claude", "-p", "x", "--dangerously-skip-permissions"]));
+});
+
+test("blocker (c): the last block counts, after quoted examples and before trailing Codex output, with CRLF", () => {
+  const example = { ...base, issue: 1, summary: "an example quoted from the skill" };
+  const out = [msg(example, "skill text\n"), "working...\n", msg(base, ""), "tokens used: 12,345\n", "[2026-12-04T10:00:00] codex exited\n"].join("");
+  assert.equal(formatLine(extractReport(out).report), "#12 implementer awaiting-approval -> verify");
+  assert.equal(extractReport(out.replace(/\n/g, "\r\n")).report?.issue, 12);
+  assert.match(extractReport(msg(base) + "```apm-report\n{oops}\n```").errors[0], /not valid JSON/);
+});
+
+test("blocker (b): misses are per agent; stuck stays stuck", () => {
+  assert.equal(missEntry(null, "#7", "implementer").status, "invalid");
+  assert.equal(missEntry("awaiting-approval", "#7", "implementer").status, "invalid");
+  assert.equal(missEntry("invalid", "#7", "implementer").status, "stuck");
+  assert.equal(missEntry("stuck", "#7", "implementer").status, "stuck");
+  let ledger = recordLine("", missEntry(null, "#7", "implementer"), "T1");
+  ledger = recordLine(ledger, missEntry(statusOf(ledger, "#8", "implementer"), "#8", "implementer"), "T2");
+  assert.equal(statusOf(ledger, "#7", "implementer"), "invalid");
+  assert.equal(statusOf(ledger, "#8", "implementer"), "invalid");
+});
+
+test("blocker (d): the newest report wins across the issue and its PR", () => {
+  const config = { maintainers: ["alice"], identity: "human" };
+  const at = (s) => `2026-12-04T10:00:${s}Z`;
+  const issueThread = [{ body: `<!-- apm:report -->\n${msg({ ...base, pr: null, status: "needs-user", next: "maintainer", needs: "A or B?" })}`, login: "alice", bot: false, at: at("10") }];
+  const prThread = [{ body: `<!-- apm:report -->\n${msg(base)}`, login: "alice", bot: false, at: at("20") }];
+  assert.equal(extractReport(latestReport([...prThread, ...issueThread], config)).report.status, "awaiting-approval");
+  assert.equal(extractReport(latestReport(issueThread, config)).report.status, "needs-user");
+});
+
+test("blocker (a): a failed or needs-user run gets a blocker comment that a reply resumes", async () => {
+  const { blockerFor, needsBlocker } = await import("../workflow/lib/dispatch.mjs");
+  const { resumeSignal } = await import("../workflow/lib/protocol.mjs");
+  const failed = { ...base, status: "failed", next: "retry", summary: "tests would not start" };
+  assert.ok(needsBlocker(failed, []));
+  assert.ok(needsBlocker({ ...base, status: "needs-user", next: "maintainer", needs: "A or B?" }, []));
+  assert.ok(!needsBlocker(base, []));
+  const comment = blockerFor(failed, "[claude] ");
+  assert.ok(!needsBlocker(failed, [{ body: comment }]));
+  assert.match(comment, /^<!-- apm:needs-user -->\n\[claude\] tests would not start\n\n\*\*Reason\*\*[\s\S]*\*\*Needed\*\*/);
+  const items = [{ body: comment, login: "alice", bot: false, at: "2026-12-04T10:00:00Z" }, { body: "fixed the runner, try again", login: "alice", bot: false, at: "2026-12-04T11:00:00Z" }];
+  assert.equal(resumeSignal(items, { maintainers: ["alice"], agents: ["claude"] })?.action, "revise");
+});
+
+test("blocker (e): watch excludes work as one quoted argument or several", async () => {
+  const { freshSignals } = await import("../workflow/lib/watch.mjs");
+  const sum = { toAct: [{ number: 420, signal: "land", kind: "pr" }, { number: 421, signal: "revise", kind: "pr" }], unanswered: [], ready: [] };
+  const left = (ex) => freshSignals(sum, ex).filter((l) => /#42\d/.test(l));
+  assert.deepEqual(left(["420:land 421:revise"]), []);
+  assert.deepEqual(left(["420:land", "421:revise"]), []);
+  assert.deepEqual(left(["420:land"]).length, 1);
+});
+
+test("guard: diffs through git global options and log -p are denied too", () => {
+  const env = { APM_ROLE: "overseer" };
+  for (const command of ["git --no-pager diff", "git -C x --no-pager show HEAD", "git log -p -3", "git log --patch main..x"]) assert.ok(decide({ tool_name: "Bash", tool_input: { command } }, env), command);
+  for (const command of ["git log --oneline -5", "git status", "git push"]) assert.equal(decide({ tool_name: "Bash", tool_input: { command } }, env), null, command);
 });

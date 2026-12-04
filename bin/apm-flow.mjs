@@ -46,7 +46,7 @@ Work
   audit [--dry-run]                         tick tracker checklists, report label problems, sync Status
   dispatch [--dry-run]                      run agents headless through the configured provider
   report [--force] [--dry-run]              notify when what needs the maintainer changed
-  report parse [--pr <n>|--issue <n>] [--record --role <role> [--agent <id>]] [--json]
+  report parse [--pr <n>|--issue <n>] [--record --role <role> [--number <n>] [--agent <id>]] [--json]
                                             validate an agent's apm-report block (stdin, or the latest
                                             apm:report comment) and print one routing line
   report post --pr <n>|--issue <n>          post the message on stdin as an apm:report comment
@@ -89,8 +89,10 @@ const readStdin = () => fs.readFileSync(0, "utf8");
 function reportCommand(sub) {
   const pr = option("--pr");
   const issue = option("--issue");
+  // --number names the issue (or PR) a report on stdin belongs to, for --record; --issue/--pr read GitHub instead.
+  const number = option("--number");
   const target = pr || issue;
-  if (target && !/^\d+$/.test(target)) fail("--pr and --issue take a number");
+  for (const n of [target, number]) if (n && !/^\d+$/.test(n)) fail("--pr, --issue and --number take a number");
   if (sub === "post") {
     if (!target) fail("report post --pr <n>|--issue <n> < message");
     const text = readStdin();
@@ -106,18 +108,24 @@ function reportCommand(sub) {
   let text;
   if (target) {
     const { config, gh } = ctx();
-    text = envelope.latestReport(gh.issueItems(Number(target)), config);
+    let items = gh.issueItems(Number(target));
+    // Implementers post on their PR once it exists: --issue also reads the issue's agent PR.
+    if (issue) {
+      const prs = gh.json("pr", "list", "--head", `${config.branchPrefix}${issue}`, "--state", "all", "--json", "number") || [];
+      for (const p of prs) items = items.concat(gh.issueItems(p.number));
+    }
+    text = envelope.latestReport(items, config);
   } else text = readStdin();
   const { report: r, errors } = envelope.extractReport(text);
   if (record) {
-    if (!role && !r) fail("--record needs --role when the report is invalid");
+    const key = issue || number;
+    const ref = r ? (r.issue ? `#${r.issue}` : r.pr ? `PR #${r.pr}` : "setup") : key ? `#${key}` : pr ? `PR #${pr}` : null;
+    const who = r?.role ?? role;
+    // Without a number an invalid report would land on a shared key and mark other agents stuck.
+    if (!r && (!who || !ref)) fail("--record of an invalid report needs --role and --issue, --pr or --number");
     const file = path.join(stateDir(repoRoot()), "agents.md");
     const old = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-    const ref = r ? (r.issue ? `#${r.issue}` : r.pr ? `PR #${r.pr}` : "setup") : issue ? `#${issue}` : pr ? `PR #${pr}` : "setup";
-    const who = r?.role ?? role;
-    const entry = r ? { ref, role: who, status: r.status, next: r.next, id: agent }
-      : envelope.statusOf(old, ref, who) === "invalid" ? { ref, role: who, status: "stuck", next: "maintainer", id: agent }
-      : { ref, role: who, status: "invalid", next: "resend", id: agent };
+    const entry = r ? { ref, role: who, status: r.status, next: r.next, id: agent } : envelope.missEntry(envelope.statusOf(old, ref, who), ref, who, agent);
     fs.writeFileSync(file, envelope.recordLine(old, entry));
     if (!r) {
       console.log(`${ref} ${who} ${entry.status} -> ${entry.next} · ${errors.join("; ")}`);

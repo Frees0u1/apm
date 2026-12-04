@@ -7,7 +7,8 @@ import { pathToFileURL } from "node:url";
 
 const WHY = "APM overseer: you orchestrate only. Route by the table in the apm-overseer skill (\"Routing\") using `apm-flow report parse`; any doubt about quality -> dispatch the verifier.";
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
-const DIFF_RE = /\b(gh\s+pr\s+diff|git\s+(?:-C\s+\S+\s+)?(?:diff|show))\b/;
+// git with any global options (-C dir, --no-pager), then diff, show, or log -p/--patch.
+const DIFF_RE = /\bgh\s+pr\s+diff\b|\bgit(?:\s+(?:-C\s+\S+|--?[\w-]+))*\s+(?:diff|show)\b|\bgit(?:\s+(?:-C\s+\S+|--?[\w-]+))*\s+log\b[^|;&]*\s(?:-p|--patch)\b/;
 // Agent transcripts and outputs: Claude Code session files, subagent and background task output, apm-flow run logs.
 const TRANSCRIPT_RE = /\.claude\/projects\/\S*\.jsonl|\/subagents\/|\/tasks\/\S*\.output\b|\/apm\/[^\s/]+\/logs\//;
 

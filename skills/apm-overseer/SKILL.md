@@ -16,7 +16,7 @@ The protocol is in the kit's `workflow/spec/states.md`. Per-repository settings 
 ## 0. Ground rules
 
 - **Preflight.** Run `apm-flow doctor` at the start and after any setup change. If it fails, stop and tell the maintainer to run the apm-setup skill. Do not work around a failing check.
-- **Start the session with `APM_ROLE=overseer`.** If the provider supports it, `apm-flow hooks install --provider claude` then blocks edits, diffs and transcript reads in this session; a denial means you were about to leave your role. Go back to the routing table.
+- **Start the session with `APM_ROLE=overseer`.** If the provider supports it, `apm-flow hooks install --provider claude` then blocks edits, diffs and transcript reads in this session; a denial means you were about to leave your role. Go back to the routing table. Start any agent CLI from the shell (a headless reviewer, a fallback implementer) with `env -u APM_ROLE`, so the guard does not block its work.
 - **Do not run next to the headless dispatcher.** If `schedule.jobs` contains `dispatch`, both would take the same work. Ask which one should run.
 - Only PRs, never direct pushes to the default branch, including changes to skills and tooling.
 - "Done" means merged, deployed and verified. An open PR only means "waiting for review".
@@ -44,7 +44,7 @@ discover -> dispatch -> follow up -> verdict -> report -> discover
 
 **Follow up.** Agents run in the background and report when they finish. For each finished agent:
 
-1. Agents that write to GitHub have posted their report: run `apm-flow report parse --issue <n> --record --role <role>` (or `--pr <n>`). For the verifier, which is read-only, first post its final message unchanged with `apm-flow report post --pr <n>`, then parse with `--pr <n>`.
+1. Agents that write to GitHub have posted their report: run `apm-flow report parse --issue <n> --record --role <role>`. It reads the issue and its agent PR, so it finds the report wherever the agent posted it. Use `--pr <n>` only for a PR without an issue. For the verifier, which is read-only, first post its final message unchanged with `apm-flow report post --pr <n>`, then parse with `--pr <n>`.
 2. Act on the printed line by the routing table (section 3), and nothing else. Do not read the details above the block; they are for the PR.
 3. Exit code 1 (invalid or missing block): ask the agent once to resend its block. Exit code 3 (the second miss): the agent is stuck; tell the maintainer. Never open its transcript, log or diff to fill the gap.
 
