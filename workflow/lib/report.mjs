@@ -87,6 +87,13 @@ export function extractReport(text) {
   return { report: errors.length ? null : report, errors };
 }
 
+// The text up to and including the closing fence of the last block, without provider output after it.
+export function reportText(text) {
+  const source = String(text || "").replace(/\r\n?/g, "\n");
+  const last = [...source.matchAll(new RegExp("```" + FENCE + "[ \\t]*\\n[\\s\\S]*?\\n?```", "g"))].at(-1);
+  return last ? source.slice(0, last.index + last[0].length) : source;
+}
+
 const ref = (r) => (r.issue ? `#${r.issue}` : r.pr ? `PR #${r.pr}` : "setup");
 // One line for the overseer: `#12 implementer awaiting-approval -> verify`.
 export const formatLine = (r) => `${ref(r)} ${r.role} ${r.status} -> ${r.next}${r.needs ? ` · needs: ${r.needs.replace(/\s+/g, " ")}` : ""}`;

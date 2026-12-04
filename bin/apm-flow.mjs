@@ -317,11 +317,11 @@ async function main() {
         }
         return console.log(schedule.renderCron(s));
       }
-      if (kind === "cron") fail(`No launchd or systemd here. Add this to your crontab:\n${jobs.map((j) => schedule.renderCron(spec(j))).join("\n")}`);
       if (sub === "install" && jobs.includes("dispatch")) {
         const unsandboxed = isUnsandboxed(resolveProvider(config, config.dispatch.provider).command);
         console.warn(`warning: the dispatcher runs ${config.dispatch.provider} unattended on issue and PR text, which anyone who can comment can influence.${unsandboxed ? " Its command turns off permission checks or the sandbox, so it runs UNSANDBOXED." : ""}`);
       }
+      if (kind === "cron") fail(`No launchd or systemd here. Add this to your crontab:\n${jobs.map((j) => schedule.renderCron(spec(j))).join("\n")}`);
       if (sub === "install") return jobs.forEach((j) => console.log(`installed ${schedule.install(kind, spec(j)).join(", ")}`));
       if (sub === "uninstall") return jobs.forEach((j) => console.log(`removed ${schedule.uninstall(kind, schedule.unitName(slug, j)).join(", ")}`));
       return fail("schedule install|uninstall|print <job...>");

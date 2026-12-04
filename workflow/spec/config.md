@@ -42,7 +42,7 @@ The adapter table in [`workflow/lib/providers.mjs`](../lib/providers.mjs) knows 
 
 | | Claude Code (`claude`) | Codex (`codex`) |
 |---|---|---|
-| headless run | `claude -p {prompt} --model={model} --permission-mode acceptEdits` | `codex exec --full-auto -C {cwd} --model={model} {prompt}` |
+| headless run | `claude -p {prompt} --model={model} --permission-mode acceptEdits` | `codex exec --sandbox workspace-write -C {cwd} --model={model} {prompt}` (checked against Codex CLI 0.173.0) |
 | models by size | `S: sonnet`, `default: opus` | provider default |
 | review tool | skill `code-review`; headless `claude -p "Run the code-review skill …"` | `codex exec review --base {base} "Review only these files: {files}. Focus: {focus} …"` (read-only sandbox) |
 | skills (user / project) | `~/.claude/skills` / `.claude/skills` | `~/.agents/skills` / `.agents/skills` |
@@ -52,7 +52,7 @@ The adapter table in [`workflow/lib/providers.mjs`](../lib/providers.mjs) knows 
 
 Command templates are lists of arguments with the placeholders `{prompt}`, `{model}`, `{cwd}` for runs, and `{base}`, `{head}`, `{files}`, `{focus}` for reviews. An argument whose placeholder expands to an empty value is dropped, so `--model={model}` disappears when no model is set.
 
-The defaults keep each provider's permission checks or sandbox on. Headless agents act on issue and PR text, which anyone who can comment can influence, so turning them off is an explicit opt-in: set `providers.claude.command` with `--dangerously-skip-permissions` or `providers.codex.command` with `--dangerously-bypass-approvals-and-sandbox` (commented examples in the template). `apm-flow schedule install dispatch` warns about unattended runs and says when the dispatch command is unsandboxed. With the defaults, a run that needs a tool the provider does not allow stops and reports `failed` or `needs-user`; allow those tools in the provider's own settings.
+The defaults keep each provider's permission checks or sandbox on. Headless agents act on issue and PR text, which anyone who can comment can influence, so turning them off is an explicit opt-in: set `providers.claude.command` with `--dangerously-skip-permissions` or `providers.codex.command` with `--dangerously-bypass-approvals-and-sandbox` (commented examples in the template). `apm-flow schedule install dispatch` warns about unattended runs and says when the dispatch command is unsandboxed. With the defaults, headless runs cannot push or open PRs until those tools are allowed in the provider's own settings (README, "Headless permissions"); `apm-flow doctor` warns while they are missing. A run that needs a tool the provider does not allow reports `failed` or `needs-user`.
 
 A future provider needs only config:
 

@@ -60,3 +60,35 @@ test("doctor: an oversize memory file warns, a missing section fails", () => {
   assert.equal(memoryCheck("m.md", big).level, "warn");
   assert.equal(memoryCheck("m.md", "# Verifier memory\n").level, "error");
 });
+
+test("template: uncommenting every provider override gives valid YAML, one block per provider", () => {
+  const lines = template.split("\n");
+  const at = lines.findIndex((l) => l.startsWith("providers: {}"));
+  const out = [...lines];
+  out[at] = "providers:";
+  for (let i = at + 1; i < out.length && out[i].startsWith("#"); i++) out[i] = out[i].replace(/^#/, "");
+  const doc = YAML.parse(out.join("\n"));
+  assert.deepEqual(Object.keys(doc.providers), ["claude", "codex"]);
+  assert.ok(doc.providers.claude.command.includes("--dangerously-skip-permissions"));
+  assert.ok(doc.providers.codex.command.includes("--dangerously-bypass-approvals-and-sandbox"));
+});
+
+test("dispatcher: the posted report stops at the closing fence", async () => {
+  const { reportText } = await import("../workflow/lib/report.mjs");
+  const block = '```apm-report\n{"v":1}\n```';
+  assert.equal(reportText(`details\n${block}\ntokens used: 12\r\ncodex exited\n`), `details\n${block}`);
+  assert.equal(reportText(`a\r\n${block.replace(/\n/g, "\r\n")}\r\ntrailer`), `a\n${block}`);
+  assert.equal(reportText("no block"), "no block");
+});
+
+test("headless access: detected from the providers' own settings files", async () => {
+  const { HEADLESS_ACCESS, PROVIDERS } = await import("../workflow/lib/providers.mjs");
+  const files = (map) => (f) => Object.entries(map).find(([k]) => f.endsWith(k))?.[1] ?? null;
+  assert.equal(HEADLESS_ACCESS.claude(files({}), "/r").length, 2);
+  assert.deepEqual(HEADLESS_ACCESS.claude(files({ "/r/.claude/settings.json": JSON.stringify({ permissions: { allow: ["Bash(git push:*)", "Bash(gh:*)"] } }) }), "/r"), []);
+  assert.equal(HEADLESS_ACCESS.claude(files({ "settings.local.json": "{broken" }), "/r").length, 2);
+  assert.equal(HEADLESS_ACCESS.codex(files({ "config.toml": 'model = "x"\n' })).length, 1);
+  assert.deepEqual(HEADLESS_ACCESS.codex(files({ "config.toml": "[sandbox_workspace_write]\nnetwork_access = true\n" })), []);
+  // Codex CLI 0.173.0 has no `exec --full-auto`; the default uses the explicit sandbox flag.
+  assert.deepEqual(PROVIDERS.codex.command.slice(0, 4), ["codex", "exec", "--sandbox", "workspace-write"]);
+});

@@ -79,6 +79,11 @@ If the maintainer runs the overseer in Claude Code, offer `apm-flow hooks instal
 
 Only if the maintainer wants unattended runs:
 
+- **headless permissions first.** The default commands keep the provider's checks on (Claude Code `acceptEdits`, Codex `workspace-write` sandbox), which block `git push` and `gh` in headless runs. Show the maintainer what to allow, ask before writing to their settings, and add it:
+  - Claude Code: `permissions.allow` entries `"Bash(git push:*)"`, `"Bash(gh:*)"` and the test command (e.g. `"Bash(npm test:*)"`) in `~/.claude/settings.json`, or in the repository's `.claude/settings.json` if they want it per project;
+  - Codex: in `~/.codex/config.toml`, `[sandbox_workspace_write]` with `network_access = true` and the primary checkout's `.git` in `writable_roots`.
+  Then `apm-flow doctor` shows `headless.<provider>` as ok. Never switch to the `--dangerously-…` flags on your own; that is the maintainer's explicit choice (SECURITY.md);
+
 - set `schedule.jobs` in `.github/apm.yml` (`dispatch`, `report`, `audit`) and `schedule.intervalMinutes`;
 - run `apm-flow schedule install`. It writes launchd agents on macOS and systemd user timers on Linux, with PATH set explicitly. Elsewhere it prints a crontab line for the maintainer;
 - for desktop notifications, set `notify` (see the comments in the config file).

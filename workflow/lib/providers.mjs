@@ -26,8 +26,9 @@ export const PROVIDERS = {
     hookSettings: { user: () => path.join(home(), ".claude", "settings.json"), project: ".claude/settings.json" },
   },
   codex: {
-    // Sandboxed workspace writes; bypassing the sandbox is an explicit opt-in in .github/apm.yml.
-    command: ["codex", "exec", "--full-auto", "-C", "{cwd}", "--model={model}", "{prompt}"],
+    // Sandboxed workspace writes (Codex CLI 0.173.0: `exec --sandbox workspace-write`; exec never asks for approval).
+    // Bypassing the sandbox is an explicit opt-in in .github/apm.yml.
+    command: ["codex", "exec", "--sandbox", "workspace-write", "-C", "{cwd}", "--model={model}", "{prompt}"],
     models: {},
     // Codex's built-in reviewer, in its default read-only sandbox.
     review: {
@@ -130,3 +131,29 @@ function tail(file, bytes) {
 // Flags that turn off a provider's permission checks or sandbox. Agents run on issue and PR text, so these are opt-in.
 export const UNSANDBOXED_FLAGS = ["--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox"];
 export const isUnsandboxed = (command = []) => command.some((a) => UNSANDBOXED_FLAGS.includes(a));
+
+// What a headless run with the default (checked or sandboxed) command still cannot do, judged from the provider's own
+// settings files. read(path) -> text | null. Returns the gaps to report; [] when allowed or when the check is unknown.
+// shortcut: a text check of the settings files, not the provider's full permission evaluation; it can miss
+// equivalent rules written differently (wildcards, managed settings), which is why doctor only warns.
+export const HEADLESS_ACCESS = {
+  claude(read, root) {
+    const files = [path.join(home(), ".claude", "settings.json"), path.join(root, ".claude", "settings.json"), path.join(root, ".claude", "settings.local.json")];
+    const allow = files.flatMap((f) => {
+      try {
+        return JSON.parse(read(f) || "{}").permissions?.allow || [];
+      } catch {
+        return [];
+      }
+    });
+    const has = (re) => allow.some((rule) => re.test(rule));
+    return [
+      ...(has(/^Bash\(git push\b/) || has(/^Bash\(git\b[: ]?\*?\)$/) ? [] : ["`git push` is not allowed (permissions.allow: \"Bash(git push:*)\")"]),
+      ...(has(/^Bash\(gh\b/) ? [] : ["`gh` is not allowed (permissions.allow: \"Bash(gh:*)\")"]),
+    ];
+  },
+  codex(read) {
+    const config = read(path.join(codexHome(), "config.toml")) || "";
+    return /\[sandbox_workspace_write\][^[]*network_access\s*=\s*true/.test(config) ? [] : ["the workspace-write sandbox has no network, so push and gh fail ([sandbox_workspace_write] network_access = true)"];
+  },
+};

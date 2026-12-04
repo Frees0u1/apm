@@ -8,7 +8,7 @@ import { WRAPPER_DIR, appDir } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
 import { isMaintainer } from "./protocol.mjs";
-import { PROVIDERS, resolveProvider } from "./providers.mjs";
+import { HEADLESS_ACCESS, isUnsandboxed, PROVIDERS, resolveProvider } from "./providers.mjs";
 import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
 import { installed, VERSION } from "./skills.mjs";
@@ -123,6 +123,14 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
     if (legacy && ["apm-work-issue", "apm-overseer"].some((s) => p.exists(path.join(legacy, s)))) {
       add(check(`skills.${name}.legacy`, false, `old copies in ${legacy} can show up twice`, `delete ${legacy}/apm-* (the current location is ~/.agents/skills)`, "warn"));
     }
+  }
+
+  // Headless runs with the default, checked command need push and gh allowed in the provider's own settings.
+  const dispatcher = config.dispatch.provider;
+  const access = HEADLESS_ACCESS[dispatcher];
+  if (access && !isUnsandboxed(resolveProvider(config, dispatcher).command)) {
+    const gaps = access(read, root);
+    add(check(`headless.${dispatcher}`, !gaps.length, gaps.length ? gaps.join("; ") : "push and gh allowed for headless runs", `allow them in ${dispatcher}'s own settings (README, "Headless permissions"), or skip if agents only run interactively`, "warn"));
   }
 
   // Every provider that takes part in reviews needs its review tool.

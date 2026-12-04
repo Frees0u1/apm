@@ -7,7 +7,7 @@ import path from "node:path";
 import { primaryRoot } from "./config.mjs";
 import { makeGh } from "./github.mjs";
 import { branchFor, isBlockerNote, isRateLimited, marker, modelFor, parseRetryAt, phaseOf, STATES, stateAfter } from "./protocol.mjs";
-import { extractReport, reportComment, trustedReport } from "./report.mjs";
+import { extractReport, reportComment, reportText, trustedReport } from "./report.mjs";
 import { expandCommand, resolveProvider } from "./providers.mjs";
 import { appendLog, readJson, stateDir, writeJson } from "./state.mjs";
 import { scan } from "./status.mjs";
@@ -220,7 +220,7 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   log(`report issue #${job.issue}: ${JSON.stringify(result)}`);
   // The GitHub trail carries every report, whatever the agent posted itself.
   const where = result.pr || job.issue;
-  if (!gh.issueItems(where).some((i) => i.at >= started && trustedReport(i, config))) gh.comment(where, reportComment(output.slice(output.lastIndexOf("```apm-report"))));
+  if (!gh.issueItems(where).some((i) => i.at >= started && trustedReport(i, config))) gh.comment(where, reportComment(reportText(output).slice(reportText(output).lastIndexOf("```apm-report"))));
   if (result.status === "needs-user") notify(`issue${job.issue}`, "APM needs you", `issue #${job.issue}: ${result.needs}`);
   if (result.status === "awaiting-approval") notify(`pr${result.pr}`, "APM opened a PR", `PR #${result.pr} waits for review: ${result.summary}`);
   if (result.status === "done") removeWorktree(config, root, job.issue);
