@@ -155,7 +155,12 @@ function checkArgs(cmd, args) {
     }
     if (!/^--[a-z]|^-[a-zA-Z]$/.test(a)) continue; // "- rule" or "-5" is a value, not a flag
     if (!(a in allowed)) bad.push(a);
-    else if (allowed[a]) i++;
+    else if (allowed[a]) {
+      // An option's value never looks like a flag: `--title --dry-run` must not eat --dry-run (it once filed for real).
+      const v = args[i + 1];
+      if (v === undefined || v === "--" || /^--[a-z]|^-[a-zA-Z]$/.test(v)) fail(`apm-flow ${cmd}: ${a} needs a value${v === undefined || v === "--" ? "" : `, not the flag ${v}`}\n${usage(cmd)}`);
+      i++;
+    }
   }
   if (bad.length) fail(`apm-flow ${cmd}: unknown flag ${bad.join(", ")} (put \`--\` before a value that starts with -)\n${usage(cmd)}`);
 }
@@ -511,10 +516,18 @@ async function main() {
       const noEnv = flag("--no-env");
       const dryRun = flag("--dry-run");
       const kind = argv[1];
-      const usageLine = "feedback <bug|feature|feedback> --title <title> [--body-file <path|->] [--] [<text>...]";
+      const usageLine = "feedback <bug|feature|feedback> --title <title> [--body-file <path|->] [--no-env] [--dry-run] [--] [<text>...]";
       if (!Object.hasOwn(feedback.KINDS, kind ?? "")) fail(`${usageLine}\nkind is one of ${Object.keys(feedback.KINDS).join(", ")}`);
       let text = positional(2).join(" ");
-      if (bodyFile) text = [text, bodyFile === "-" ? readStdin() : fs.readFileSync(bodyFile, "utf8")].filter((t) => t.trim()).join("\n\n");
+      if (bodyFile) {
+        let fromFile;
+        try {
+          fromFile = bodyFile === "-" ? readStdin() : fs.readFileSync(bodyFile, "utf8");
+        } catch (e) {
+          fail(`${usageLine}\ncannot read --body-file ${bodyFile}: ${e.code || e.message}`);
+        }
+        text = [text, fromFile].filter((t) => t.trim()).join("\n\n");
+      }
       let issue, repo;
       try {
         issue = feedback.feedbackIssue({ kind, title, text, env: noEnv ? null : feedback.environment(skills.VERSION) });
@@ -526,7 +539,9 @@ async function main() {
       try {
         return console.log(`filed ${feedback.fileFeedback(repo, issue)}`);
       } catch (e) {
-        console.error(`could not file the issue on ${repo}: ${(e.stderr || e.message).toString().trim()}\nCheck \`gh auth status\`, or retry with --dry-run and file it by hand.`);
+        // Never e.message: it holds the whole command line, body included.
+        const why = (e.stderr || "").toString().trim() || (e.signal ? `gh was stopped by ${e.signal}` : `gh exited with status ${e.status ?? "unknown"}`);
+        console.error(`could not file the issue on ${repo}: ${why}\nCheck \`gh auth status\`, or retry with --dry-run and file it by hand.`);
         return process.exit(1);
       }
     }

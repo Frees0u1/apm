@@ -98,3 +98,38 @@ test("cli feedback: usage errors exit 2 and send nothing", () => {
     assert.deepEqual(r.calls, [], args.join(" "));
   }
 });
+
+test("cli feedback: an option never takes a flag as its value, so --dry-run is never lost", () => {
+  for (const args of [["bug", "--title", "--dry-run", "x"], ["bug", "--title", "t", "--body-file", "--dry-run", "x"], ["bug", "x", "--title"], ["bug", "--title", "--", "x"]]) {
+    const r = cli(args);
+    assert.equal(r.status, 2, args.join(" "));
+    assert.match(r.stderr, /--(title|body-file) needs a value/, args.join(" "));
+    assert.deepEqual(r.calls, [], args.join(" "));
+  }
+});
+
+test("cli feedback: an unreadable --body-file is a usage error before any gh call", () => {
+  const r = cli(["bug", "--title", "t", "--body-file", path.join(outside, "missing.md")]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /cannot read --body-file .*missing\.md: ENOENT/);
+  assert.deepEqual(r.calls, []);
+});
+
+test("cli feedback: a gh failure prints gh's own error, never the command line with the body", () => {
+  const failing = fs.mkdtempSync(path.join(os.tmpdir(), "apm-feedback-fail-"));
+  const run = (script) => {
+    fs.writeFileSync(path.join(failing, "gh"), script, { mode: 0o755 });
+    return spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "feedback", "bug", "--title", "t", "SECRETBODY"], {
+      cwd: outside,
+      encoding: "utf8",
+      env: { ...process.env, APM_FEEDBACK_REPO: "acme/widgets", PATH: `${failing}${path.delimiter}${process.env.PATH}` },
+    });
+  };
+  const loud = run("#!/bin/sh\necho 'HTTP 401: Bad credentials' >&2\nexit 1\n");
+  assert.equal(loud.status, 1);
+  assert.match(loud.stderr, /could not file the issue on acme\/widgets: HTTP 401: Bad credentials/);
+  const quiet = run("#!/bin/sh\nexit 4\n");
+  assert.equal(quiet.status, 1);
+  assert.match(quiet.stderr, /gh exited with status 4/);
+  for (const r of [loud, quiet]) assert.ok(!r.stderr.includes("SECRETBODY") && !r.stderr.includes("body="), r.stderr);
+});
