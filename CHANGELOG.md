@@ -8,6 +8,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - `apm-flow feedback <bug|feature|feedback> --title <title> [<text>]`: files a public issue on the kit's own repository (package.json `repository`, or `APM_FEEDBACK_REPO`) through the signed-in `gh`, in `Triage`, with the apm-flow, Node and OS versions unless `--no-env`. Works outside a configured repository; `--dry-run` prints the issue instead.
 
+### Fixed
+
+- The macOS `notify` example in the `apm.yml` template passes title and message to `osascript` as arguments. The old form broke on double quotes in the text and could run it as a shell command. If you copied the old line into your own `.github/apm.yml`, replace it with the new one.
+
 ## [0.2.0] - not yet released
 
 ### Upgrade notes
