@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blockerOf, checksOf, labelEdits, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, configSchema, markerRegex } from "../shared/contracts.ts";
+import { blockerOf, checksOf, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
+import { BLOCKED_TEMPLATE, configSchema, markerRegex, upgradeConfig } from "../shared/contracts.ts";
 
 const S = ["Backlog", "Todo", "Doing"];
 
@@ -72,4 +72,23 @@ test("blocked config: defaults, and the template must start with the marker", ()
   assert.ok(!configSchema.safeParse({ blocked: { template: "{reason} {needed}" } }).success);
   assert.ok(!configSchema.safeParse({ blocked: { markerPattern: "(" } }).success);
   assert.ok(configSchema.safeParse({ blocked: { label: "Waiting" } }).success);
+});
+
+test("config: a legacy single repo is read as repos, repos wins, empty stays empty", () => {
+  assert.deepEqual(configSchema.parse({ repo: "acme/widgets" }).repos, ["acme/widgets"]);
+  assert.deepEqual(configSchema.parse({ repo: "acme/old", repos: ["acme/a", "acme/b"] }).repos, ["acme/a", "acme/b"]);
+  assert.deepEqual(configSchema.parse({ repo: "" }).repos, []);
+  assert.deepEqual(configSchema.parse({}).repos, []);
+  assert.ok(!("repo" in (upgradeConfig({ repo: "acme/widgets" }) as object)));
+  assert.ok(!configSchema.safeParse({ repos: ["not a repo"] }).success);
+});
+
+test("merge per repository: partial failure is reported, total failure throws the real reason", async () => {
+  const ok = (v: number[]) => Promise.resolve(v);
+  const bad = (m: string) => Promise.reject(new Error(m));
+  const some = mergeRepos(["a/x", "a/y", "a/z"], await Promise.allSettled([ok([1, 2]), bad("HTTP 502"), ok([3])]));
+  assert.deepEqual(some, { items: [1, 2, 3], errors: [{ repo: "a/y", message: "HTTP 502" }] });
+  const all = await Promise.allSettled([bad("gh is not signed in"), bad("other")]);
+  assert.throws(() => mergeRepos(["a/x", "a/y"], all), /gh is not signed in/);
+  assert.deepEqual(mergeRepos([], []), { items: [], errors: [] });
 });

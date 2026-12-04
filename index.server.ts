@@ -20,26 +20,35 @@ export default function contribute(server: PluginServerContext) {
     }
   });
   server.handle(saveConfig, async (config) => {
-    if (config.repo) {
-      await gh(["repo", "view", config.repo, "--json", "name"], undefined, config).catch((e: Error) => {
-        throw e.message === GH_SIGNED_OUT ? e : new Error(`Repository not found, or you have no access: ${e.message}`);
-      });
-    }
+    // Every repository must exist and be readable with this gh login before anything is written.
+    const failed = await Promise.all(config.repos.map((repo) =>
+      gh(["repo", "view", repo, "--json", "name"], undefined, config).then(() => null, (e: Error) => {
+        if (e.message === GH_SIGNED_OUT) throw e;
+        return repo;
+      })));
+    const bad = failed.filter(Boolean);
+    if (bad.length) throw new Error(`Repository not found, or you have no access: ${bad.join(", ")}`);
     await writeConfig(config);
     return { ok: true as const };
   });
   server.handle(listRepos, async () => ({ repos: await board.listRepos() }));
-  server.handle(boardIssues, async () => ({ issues: await board.listIssues() }));
-  server.handle(moveIssue, ({ number, to, reason, needed }) => board.moveIssue(number, to, { reason, needed }));
-  server.handle(commentIssue, async ({ number, body }) => {
-    await board.commentIssue(number, body);
+  server.handle(boardIssues, async () => {
+    const { items, errors } = await board.listIssues();
+    return { issues: items, errors };
+  });
+  server.handle(moveIssue, ({ repo, number, to, reason, needed }) => board.moveIssue(repo, number, to, { reason, needed }));
+  server.handle(commentIssue, async ({ repo, number, body }) => {
+    await board.commentIssue(repo, number, body);
     return { ok: true as const };
   });
-  server.handle(boardPrs, async () => ({ prs: await board.listPrs() }));
-  server.handle(approvePr, async ({ number, headSha }) => {
-    await board.approvePr(number, headSha);
+  server.handle(boardPrs, async () => {
+    const { items, errors } = await board.listPrs();
+    return { prs: items, errors };
+  });
+  server.handle(approvePr, async ({ repo, number, headSha }) => {
+    await board.approvePr(repo, number, headSha);
     return { ok: true as const };
   });
-  server.handle(prSummary, ({ number }) => board.summarize(number));
+  server.handle(prSummary, ({ repo, number }) => board.summarize(repo, number));
   return () => {};
 }

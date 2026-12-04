@@ -1,21 +1,25 @@
-import { blockedLabel, markerRegex, STALE_HEAD, type Issue, type Pr, type Repo } from "../shared/contracts";
-import { blockerOf, type Check, checksOf, labelEdits, parseRepos, prColumn, renderTemplate, result } from "./logic";
+import { blockedLabel, markerRegex, STALE_HEAD, type Config, type Issue, type Pr, type Repo } from "../shared/contracts";
+import { blockerOf, type Check, checksOf, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, result } from "./logic";
 import { readConfig } from "./config";
-import { gh, ghJson, repoOf, whoami } from "./gh";
+import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 
 type Label = { name: string };
 const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels.some((l) => l.name === s)) ?? null;
 
 type RawIssue = { number: number; title: string; url: string; labels: Label[]; updatedAt: string };
 const ISSUE_FIELDS = "number,title,url,labels,updatedAt";
-const toIssue = (states: string[], i: RawIssue): Issue => ({
-  number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt, blocker: null,
+const toIssue = (repo: string, states: string[], i: RawIssue): Issue => ({
+  repo, number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt, blocker: null,
 });
 
-export async function listIssues(): Promise<Issue[]> {
-  const [repo, config] = await Promise.all([repoOf(), readConfig()]);
+export async function listIssues() {
+  const [repos, config] = await Promise.all([reposOf(), readConfig()]);
+  return mergeRepos(repos, await Promise.allSettled(repos.map((repo) => repoIssues(repo, config))));
+}
+
+async function repoIssues(repo: string, config: Config): Promise<Issue[]> {
   const raw = await ghJson<RawIssue[]>(["issue", "list", "-R", repo, "--state", "open", "--limit", "200", "--json", ISSUE_FIELDS]);
-  const issues = raw.map((i) => toIssue(config.stateLabels, i));
+  const issues = raw.map((i) => toIssue(repo, config.stateLabels, i));
   // Comments are fetched only for blocked issues, to show what is needed from the user.
   const blocked = blockedLabel(config);
   const marker = markerRegex(config.blocked.markerPattern);
@@ -26,14 +30,15 @@ export async function listIssues(): Promise<Issue[]> {
   return issues;
 }
 
-export async function commentIssue(number: number, body: string): Promise<void> {
-  await gh(["issue", "comment", String(number), "-R", await repoOf(), "--body-file", "-"], body);
+export async function commentIssue(repo: string, number: number, body: string): Promise<void> {
+  await gh(["issue", "comment", String(number), "-R", await checkRepo(repo), "--body-file", "-"], body);
 }
 
 // Dropping on a column swaps the state label: read fresh labels and remove only other state labels, so an issue keeps at most one state.
 // Moving into the blocked label posts the blocker comment first; if that fails, nothing moves.
-export async function moveIssue(number: number, to: string, note?: { reason?: string; needed?: string }): Promise<Issue> {
-  const [repo, config] = await Promise.all([repoOf(), readConfig()]);
+export async function moveIssue(repo: string, number: number, to: string, note?: { reason?: string; needed?: string }): Promise<Issue> {
+  const config = await readConfig();
+  await checkRepo(repo);
   const { stateLabels } = config;
   if (!stateLabels.includes(to)) throw new Error(`"${to}" is not a configured state column.`);
   const view = () => ghJson<RawIssue>(["issue", "view", String(number), "-R", repo, "--json", ISSUE_FIELDS]);
@@ -41,11 +46,11 @@ export async function moveIssue(number: number, to: string, note?: { reason?: st
   if (to === blockedLabel(config) && !have.includes(to)) {
     const reason = note?.reason?.trim(), needed = note?.needed?.trim();
     if (!reason || !needed) throw new Error("Reason and Needed are both required to block an issue.");
-    await commentIssue(number, renderTemplate(config.blocked.template, { reason, needed }));
+    await commentIssue(repo, number, renderTemplate(config.blocked.template, { reason, needed }));
   }
   const edits = labelEdits(stateLabels, have, to);
   if (edits.length) await gh(["issue", "edit", String(number), "-R", repo, ...edits]);
-  return toIssue(stateLabels, await view());
+  return toIssue(repo, stateLabels, await view());
 }
 
 
@@ -56,21 +61,25 @@ type RawPr = {
 };
 
 // Columns follow my latest verdict: draft / changes requested / approved / everything else awaits my review.
-export async function listPrs(): Promise<Pr[]> {
-  const [repo, { stateLabels }, me] = await Promise.all([repoOf(), readConfig(), whoami()]);
+export async function listPrs() {
+  const [repos, { stateLabels }, me] = await Promise.all([reposOf(), readConfig(), whoami()]);
+  return mergeRepos(repos, await Promise.allSettled(repos.map((repo) => repoPrs(repo, stateLabels, me))));
+}
+
+async function repoPrs(repo: string, stateLabels: string[], me: string): Promise<Pr[]> {
   const raw = await ghJson<RawPr[]>(["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json",
     "number,title,url,isDraft,updatedAt,headRefOid,author,labels,statusCheckRollup,reviews"]);
   return raw.map((p) => {
     return {
-      number: p.number, title: p.title, url: p.url, author: p.author.login, column: prColumn(p, me),
+      repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column: prColumn(p, me),
       checks: checksOf(p.statusCheckRollup), state: stateOf(stateLabels, p.labels), headSha: p.headRefOid, updatedAt: p.updatedAt,
     };
   });
 }
 
 // Approval is pinned to the commit the user saw: refuse if the head moved, so unseen code is never approved.
-export async function approvePr(number: number, headSha: string): Promise<void> {
-  const repo = await repoOf();
+export async function approvePr(repo: string, number: number, headSha: string): Promise<void> {
+  await checkRepo(repo);
   const head = (await gh(["pr", "view", String(number), "-R", repo, "--json", "headRefOid", "--jq", ".headRefOid"])).trim();
   if (head !== headSha) throw new Error(STALE_HEAD);
   await gh(["api", "-X", "POST", `repos/${repo}/pulls/${number}/reviews`, "--input", "-"], JSON.stringify({ commit_id: head, event: "APPROVE" }));
@@ -82,8 +91,8 @@ type Detail = {
 };
 
 // The quick summary only gathers facts already on GitHub, no model call: size, checks, files, latest verdict comment.
-export async function summarize(number: number) {
-  const [repo, { verdictPattern }] = await Promise.all([repoOf(), readConfig()]);
+export async function summarize(repo: string, number: number) {
+  const [, { verdictPattern }] = await Promise.all([checkRepo(repo), readConfig()]);
   const d = await ghJson<Detail>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,body,additions,deletions,changedFiles,files,statusCheckRollup,comments"]);
   let re: RegExp;
   try {

@@ -10,14 +10,14 @@ type El = { style: Record<string, string>; contains(node: unknown): boolean };
 type DragEvt = { preventDefault(): void; dataTransfer: Transfer | null; currentTarget: El };
 const div = (props: Record<string, unknown>, children: ReactNode) => createElement("div", props as never, children);
 
-export function Draggable(props: { id: number; reduceMotion: boolean; disabled?: boolean; onStart(): void; onEnd(): void; children: ReactNode }) {
+export function Draggable(props: { id: string; reduceMotion: boolean; disabled?: boolean; onStart(): void; onEnd(): void; children: ReactNode }) {
   if (!canDrag) return <>{props.children}</>;
   return div(
     {
       draggable: !props.disabled, // off while typing in the card, so text can be selected
       style: { cursor: "grab", transition: props.reduceMotion ? undefined : "opacity 120ms ease-out" },
       onDragStart: (e: DragEvt) => {
-        e.dataTransfer?.setData(MIME, String(props.id));
+        e.dataTransfer?.setData(MIME, props.id);
         if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
         const el = e.currentTarget;
         // Deferred so the browser snapshots the drag image before the source dims and the board re-renders.
@@ -38,7 +38,7 @@ export function Draggable(props: { id: number; reduceMotion: boolean; disabled?:
 const ours = (e: DragEvt) => Array.from(e.dataTransfer?.types ?? []).includes(MIME);
 
 // `accept` false (the source column) leaves dropEffect at none, so it is never highlighted or dropped on.
-export function DropZone(props: { accept: boolean; onDrop(id: number): void; onHover(over: boolean): void; children: ReactNode }) {
+export function DropZone(props: { accept: boolean; onDrop(id: string): void; onHover(over: boolean): void; children: ReactNode }) {
   // Enter/leave also fire at every child boundary, and relatedTarget is null in some browsers, so count depth instead.
   const depth = useRef(0);
   useEffect(() => {
@@ -64,7 +64,7 @@ export function DropZone(props: { accept: boolean; onDrop(id: number): void; onH
       onDrop: (e: DragEvt) => {
         depth.current = 0;
         props.onHover(false);
-        const id = Number(e.dataTransfer?.getData(MIME));
+        const id = e.dataTransfer?.getData(MIME);
         if (!props.accept || !id) return;
         e.preventDefault();
         props.onDrop(id);

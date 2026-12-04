@@ -6,7 +6,7 @@ APM (Agent Program Manager), a workflow board plugin for [Paseo](https://paseo.s
 
 ```json
 {
-  "repo": "owner/name",
+  "repos": ["owner/name"],
   "stateLabels": ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"],
   "verdictPattern": "verdict|reviewed by",
   "blocked": {

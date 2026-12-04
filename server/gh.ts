@@ -48,8 +48,14 @@ export const ghJson = async <T>(args: string[]): Promise<T> => JSON.parse(await 
 export async function whoami(): Promise<string> {
   return (await gh(["api", "user", "--jq", ".login"])).trim();
 }
-export async function repoOf(): Promise<string> {
-  const { repo } = await readConfig();
-  if (!repo) throw new Error("No repository configured yet.");
+export async function reposOf(): Promise<string[]> {
+  const { repos } = await readConfig();
+  if (!repos.length) throw new Error("No repository configured yet.");
+  return repos;
+}
+// Trust boundary: a client may only address repositories the user configured.
+export async function checkRepo(repo: string): Promise<string> {
+  const { repos } = await readConfig();
+  if (!repos.includes(repo)) throw new Error(`${repo} is not one of the configured repositories.`);
   return repo;
 }

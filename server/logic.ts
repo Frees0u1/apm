@@ -39,3 +39,16 @@ export function blockerOf(comments: { body: string }[], marker: RegExp): string 
   const hit = comments.findLast((c) => marker.test(c.body.split("\n", 1)[0].trim()));
   return hit ? hit.body.split("\n").slice(1).join("\n").trim() : null;
 }
+
+// Per-repository results merged: items from those that loaded and an error for each that did not.
+// When every repository fails, that is the board's failure, so the real reason (e.g. gh signed out) is thrown.
+export function mergeRepos<T>(repos: string[], results: PromiseSettledResult<T[]>[]): { items: T[]; errors: { repo: string; message: string }[] } {
+  const items: T[] = [];
+  const errors: { repo: string; message: string }[] = [];
+  results.forEach((r, i) => {
+    if (r.status === "fulfilled") items.push(...r.value);
+    else errors.push({ repo: repos[i], message: r.reason instanceof Error ? r.reason.message : String(r.reason) });
+  });
+  if (repos.length && errors.length === repos.length) throw (results[0] as PromiseRejectedResult).reason;
+  return { items, errors };
+}

@@ -2,6 +2,7 @@
 
 A board for repositories where people and AI agents share the work, driven by issue state labels.
 
+- **Several repositories**: pick one or more; both boards merge them, and a repository that fails to load is reported on its own without hiding the others.
 - **Tasks**: one column per state label. Drag a card (web) or use **Move** on any card (touch, keyboard) to swap its state label; other labels are kept, and an issue never ends up with two states.
 - **Blocked**: one state column can mean "waiting on me". Moving a card there asks for a reason and what is needed, posts that as a comment first, then swaps the label. Blocked cards show the newest such comment and have a **Reply** that comments as you; the label is left for your own workflow to change.
 - **Reviews**: open PRs in four columns by *your* latest review: to review, changes requested, approved, draft. **Summary** expands in place with facts from GitHub only (size, checks, files, the latest verdict comment, description). **Approve** is two-step and pinned to the head commit you saw; if new commits landed, it refuses.
@@ -13,7 +14,7 @@ Requires the GitHub CLI on the daemon machine (`gh auth login`). Open the board 
 
 ```json
 {
-  "repo": "owner/name",
+  "repos": ["owner/name"],
   "stateLabels": ["Backlog", "Todo", "In progress", "In review"],
   "ghUser": "",
   "ghPath": "gh",
@@ -26,6 +27,7 @@ Requires the GitHub CLI on the daemon machine (`gh auth login`). Open the board 
 }
 ```
 
+- `repos`: one or more repositories, merged on both boards; cards name their repository when there are several. An older config with a single `"repo"` still works and is saved as `repos` next time.
 - `stateLabels`: the columns, in order. They must exist as labels in the repo.
 - `ghUser`: which logged-in `gh` account to act as; empty means the active one.
 - `verdictPattern`: the newest PR comment whose start matches this regex is shown as the verdict in the summary.
