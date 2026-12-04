@@ -55,7 +55,9 @@ Work
                                             Backlog candidates when capacity and quota allow
   promote <issue> [--provider <name>]       move a Backlog candidate to PendingPick with an apm:promoted
                                             comment (--provider picks the comment prefix)
-  watch [<number:signal>...]                block until something needs the overseer, then print why
+  watch [<number:signal>...] [--id <overseer id>]
+                                            block until something needs the overseer, then print why; --id
+                                            keeps that overseer's claim fresh meanwhile
   overseer claim [--id <yours>] [--force] | release <id> | status
                                             one overseer per repository: claim before the loop (refused while
                                             another is online; --force takes over), release at the end
@@ -131,7 +133,7 @@ const FLAGS = {
   "labels check": { "--json": false },
   status: { "--json": false, "--fast": false },
   promote: { "--provider": true },
-  watch: { "--interval": true },
+  watch: { "--interval": true, "--id": true },
   overseer: { "--force": false, "--id": true },
   audit: { "--dry-run": false },
   ci: { "--timeout": true, "--head": true, "--json": false },
@@ -237,7 +239,6 @@ function reportCommand(sub) {
     // Without a number an invalid report would land on a shared key and mark other agents stuck.
     if (!r && (!who || !ref)) fail("--record of an invalid report needs --role and --issue, --pr or --number");
     const file = path.join(stateDir(repoRoot()), "agents.md");
-    overseer.touchOverseer(path.dirname(file));
     const old = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
     const entry = r ? { ref, role: who, status: r.status, next: r.next, id: agent } : envelope.missEntry(envelope.statusOf(old, ref, who), ref, who, agent);
     fs.writeFileSync(file, envelope.recordLine(old, entry));
@@ -409,11 +410,15 @@ async function main() {
       const dir = stateDir(repoRoot());
       if (sub === "claim") {
         const r = overseer.claimOverseer(dir, { force: flag("--force"), mine: option("--id", null) });
+        if (r.busy) {
+          console.error("another overseer is claiming right now; run apm-flow overseer status");
+          return process.exit(1);
+        }
         if (!r.ok) {
           console.error(`another overseer is online: ${overseer.describe(r.other)}. Stop, or take over with --force if the maintainer says so.`);
           return process.exit(1);
         }
-        if (r.resumed) return console.log(`overseer ${r.lock.id} still online; your records are kept`);
+        if (r.resumed) return console.log(`overseer ${r.lock.id} online (claim refreshed); your records are kept`);
         if (r.other) console.log(`took over from ${overseer.describe(r.other)}`);
         for (const f of r.archived) console.log(`moved the previous overseer's ${path.basename(f)} to ${path.dirname(f)}`);
         return console.log(`overseer ${r.lock.id} online; release it with: apm-flow overseer release ${r.lock.id}`);
@@ -432,14 +437,12 @@ async function main() {
     }
     case "status": {
       const { config, gh } = ctx();
-      overseer.touchOverseer(stateDir(config.root));
       const sum = summarize(scan(config, gh, { withUnanswered: !flag("--fast") }));
       console.log(flag("--json") ? JSON.stringify({ ...sum, needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
       const { config, gh } = ctx();
-      overseer.touchOverseer(stateDir(config.root));
       const { items, notes } = pool(config, gh, backlogBudget(config, stateDir(config.root)));
       return [...items, ...notes].forEach((l) => console.log(l));
     }
@@ -453,10 +456,13 @@ async function main() {
     case "watch": {
       const { config, gh } = ctx();
       const interval = Number(option("--interval", "120")) * 1000;
-      // A long watch is the overseer waiting, not gone: keep its lock fresh meanwhile.
-      const dir = stateDir(config.root);
-      overseer.touchOverseer(dir);
-      setInterval(() => overseer.touchOverseer(dir), 5 * 60_000).unref();
+      // A long watch is the overseer waiting, not gone: --id keeps its claim fresh meanwhile.
+      const id = option("--id", null);
+      if (id) {
+        const dir = stateDir(config.root);
+        overseer.touchOverseer(dir, id);
+        setInterval(() => overseer.touchOverseer(dir, id), 5 * 60_000).unref();
+      }
       return console.log(`${envelope.OVERSEER_REMINDER}\n\n${await watch(config, gh, positional(1), { intervalMs: interval })}`);
     }
     case "pr-label": {
