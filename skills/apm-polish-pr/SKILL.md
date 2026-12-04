@@ -36,6 +36,8 @@ Start one reviewer per slice, all at the same time:
 - **Slice on your own provider, and you can start subagents:** start a subagent whose first step invokes the slice's `skill`. Without subagents, run the slice's `command` in the background.
 - **Slice on another provider:** run its `command` as a background process.
 
+**Wait for every reviewer before you go on,** and never end your turn while one is still running. A headless run (the dispatcher's) or a subagent stops when its turn ends and takes its background reviewers with it, so their reports are lost and the round is not done. Start subagent reviewers so that their results come back to you in this turn (in parallel, not detached), and wait for background commands to exit.
+
 Reviewers do not see each other, round one, or your opinions. Each report must start with the exact tool it invoked. If the invocation fails or the tool is missing, that slice's review is **not done**. Say so in the report and the PR, and never replace it with your own reading.
 
 Brief each reviewer (the planned command already carries files and focus; add the rest to a subagent's brief):

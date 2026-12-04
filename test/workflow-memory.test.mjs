@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseConfig } from "../workflow/lib/config.mjs";
-import { memoryCheck } from "../workflow/lib/doctor.mjs";
+import { cliCopiesCheck, memoryCheck } from "../workflow/lib/doctor.mjs";
 import { addEntry, checkMemory, extractProposals, MAX_LINES, TEMPLATE } from "../workflow/lib/memory.mjs";
 
 test("memory: the template is valid and entries land dated under their section", () => {
@@ -48,4 +48,21 @@ test("memory: verifier proposals are read from the Memory section only, known se
   const report = "### Blocking\n- pitfalls: not a proposal\n\n### Memory\n- pitfalls: Quote YAML colors (PR #4)\n- lore: ignored\n  - checks:   Run tsc (CI)\n\n```apm-report\n{}\n```\n- pitfalls: after the block";
   assert.deepEqual(extractProposals(report), [{ section: "pitfalls", entry: "Quote YAML colors (PR #4)" }, { section: "checks", entry: "Run tsc (CI)" }]);
   assert.deepEqual(extractProposals("no memory here"), []);
+});
+
+test("doctor: more than one apm-flow on PATH is a warning, symlinks to one copy are not", () => {
+  const real = { "/a/bin/apm-flow": "/a/lib/paseo-apm/bin/apm-flow.mjs", "/b/bin/apm-flow": "/b/lib/paseo-apm/bin/apm-flow.mjs", "/c/apm-flow": "/a/lib/paseo-apm/bin/apm-flow.mjs" };
+  const rp = (f) => real[f];
+  assert.equal(cliCopiesCheck(["/a/bin/apm-flow", "/c/apm-flow", ""], rp).ok, true);
+  const two = cliCopiesCheck(["/a/bin/apm-flow", "/b/bin/apm-flow"], rp);
+  assert.equal(two.ok, false);
+  assert.equal(two.level, "warn");
+  assert.match(two.detail, /2 apm-flow installs on PATH/);
+  assert.equal(cliCopiesCheck([], rp).ok, true);
+  // A dangling symlink cannot be resolved and counts by its own path.
+  const dangling = cliCopiesCheck(["/a/bin/apm-flow", "/gone/apm-flow"], (f) => {
+    if (!real[f]) throw new Error("ENOENT");
+    return real[f];
+  });
+  assert.match(dangling.detail, /\/gone\/apm-flow/);
 });

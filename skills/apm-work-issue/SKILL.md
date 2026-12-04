@@ -62,7 +62,7 @@ Post the comment first, then move the label:
 
 ## CI gate
 
-Run `apm-flow ci <pr>` after the push that comes before asking for review, replying to feedback, or merging. It waits for the checks on the PR's head commit (up to 30 minutes by default) and exits:
+Run `apm-flow ci <pr>` after the push that comes before asking for review, replying to feedback, or merging. Run it in the PR's worktree: it first waits until GitHub shows your HEAD as the PR's head, so the previous commit's checks never answer for the one you just pushed. It waits for the checks on the PR's head commit (up to 30 minutes by default) and exits:
 
 - **0:** CI passed, or the repository reports no checks. Continue.
 - **1, a check failed:** read the failed run with `gh run view <run id> --log-failed` (the id is in the printed URL), fix the cause, run `commands.test`, commit, push, and run the gate again. Never weaken, skip or delete a check to make it pass.

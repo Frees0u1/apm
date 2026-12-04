@@ -23,7 +23,7 @@ Run `apm-flow doctor`. If `apm-flow` is not found, go to step 2. Otherwise fix t
 | apm-flow | `apm-flow version` | `npm install -g github:<owner>/paseo-apm` (or from npm once published); in a clone, `npm install -g .` |
 | the agent CLI for each provider in use | `claude --version`, `codex --version`, … | the provider's install docs |
 
-After upgrading apm-flow, always do step 6 again, because installed skills carry the version they were built for.
+After upgrading apm-flow, always do step 6 again, because installed skills carry the version they were built for. Keep exactly one copy of the CLI on PATH (check with `which -a apm-flow`): agents may run with another PATH than your shell, for example with a tool's own Node first, and an old copy there misreads the config. `apm-flow doctor` warns about extra copies.
 
 ## 3. GitHub sign-in for the acting identity
 

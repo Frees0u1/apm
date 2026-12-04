@@ -51,9 +51,11 @@ Work
                                             comment (--provider picks the comment prefix)
   watch [<number:signal>...]                block until something needs the overseer, then print why
   pr-label <pr> <Working|PendingDesign|PendingReview|none>
-  ci <pr> [--timeout <minutes>] [--json]    wait for CI on the PR's head commit (default 30 min); exit 0 pass or
+  ci <pr> [--timeout <minutes>] [--head <sha>] [--json]
+                                            wait for CI on the PR's head commit (default 30 min); exit 0 pass or
                                             no CI (seen after 3 min), 1 failed, 3 still running. The gate before
-                                            review and merge
+                                            review and merge. Run in the PR branch's checkout, it first waits
+                                            until the PR's head is your HEAD (or --head)
   audit [--dry-run]                         tick tracker checklists, report label problems, sync Status
   dispatch [--dry-run]                      run agents headless through the configured provider
   report [--force] [--dry-run]              notify when what needs the maintainer changed
@@ -121,7 +123,7 @@ const FLAGS = {
   promote: { "--provider": true },
   watch: { "--interval": true },
   audit: { "--dry-run": false },
-  ci: { "--timeout": true, "--json": false },
+  ci: { "--timeout": true, "--head": true, "--json": false },
   dispatch: { "--dry-run": false },
   report: { "--force": false, "--dry-run": false },
   "report parse": { "--pr": true, "--issue": true, "--number": true, "--record": false, "--json": false, "--role": true, "--agent": true },
@@ -387,9 +389,19 @@ async function main() {
     case "ci": {
       const timeout = Number(option("--timeout", "30"));
       const json = flag("--json");
-      if (!/^\d+$/.test(sub || "") || !(timeout > 0)) fail("ci <pr> [--timeout <minutes>] [--json]");
+      const head = option("--head", "");
+      if (!/^\d+$/.test(sub || "") || !(timeout > 0) || (head && !/^[0-9a-f]{7,40}$/i.test(head))) fail("ci <pr> [--timeout <minutes>] [--head <sha>] [--json]");
       const { gh } = ctx();
-      const v = await ci.waitCi(() => ci.fetchCi(gh, Number(sub)), { timeoutMs: timeout * 60_000 });
+      // In the PR branch's own checkout, the commit to gate is this HEAD, which may not be on GitHub yet.
+      const git = (...a) => {
+        try {
+          return execFileSync("git", a, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+        } catch {
+          return "";
+        }
+      };
+      const expect = head ? { sha: head.toLowerCase() } : { sha: git("rev-parse", "HEAD"), branch: git("symbolic-ref", "--short", "-q", "HEAD") };
+      const v = await ci.waitCi(() => ci.fetchCi(gh, Number(sub), expect.branch === "" ? null : expect), { timeoutMs: timeout * 60_000 });
       console.log(json ? JSON.stringify(v, null, 2) : ci.formatCi(v));
       return process.exit(ci.ciExit(v.state));
     }

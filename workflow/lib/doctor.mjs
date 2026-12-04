@@ -64,13 +64,28 @@ const probeRun = (cmd, args, cwd) => {
   return { ok: r.status === 0, out: `${r.stdout || ""}${r.stderr || ""}`.trim() };
 };
 
+// Every apm-flow on PATH, by real path. Agents may run with another PATH than the maintainer's shell (a tool's own
+// Node first, say) and then get an older copy that misreads the config, so more than one copy is a warning.
+export function cliCopiesCheck(paths, realpath = (f) => fs.realpathSync(f)) {
+  const real = [...new Set(paths.filter(Boolean).map((f) => {
+    try {
+      return realpath(f);
+    } catch {
+      return f;
+    }
+  }))];
+  return check("cli.copies", real.length <= 1, real.length <= 1 ? `one apm-flow on PATH` : `${real.length} apm-flow installs on PATH: ${real.join(", ")}`, "keep one: remove the others with the npm that installed them (`npm uninstall -g paseo-apm`), so agents with another PATH run the same version", "warn");
+}
+
 // probe is injectable for tests: { run(cmd, args) -> {ok,out}, which(cmd) -> path|"", exists(path) -> bool, read?(path) -> text|null }.
 export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) {
-  const p = probe || { run: (c, a) => probeRun(c, a, cwd), which: (c) => probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out.split("\n")[0], exists: fs.existsSync };
+  const p = probe || { run: (c, a) => probeRun(c, a, cwd), which: (c) => probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out.split("\n")[0], exists: fs.existsSync, whichAll: (c) => (spawnSync("sh", ["-c", 'which -a "$1"', "_", c], { encoding: "utf8" }).stdout || "").split("\n") };
   const results = [];
   const add = (r) => r && results.push(r);
 
   add(check("node", atLeast(parseVersion(process.versions.node), [22, 0, 0]), `node ${process.versions.node}`, "install Node.js 22 or newer"));
+  // Stdout only: a which that also reports misses on stderr must not add a bogus path. A test probe without whichAll skips it.
+  add(cliCopiesCheck(p.whichAll ? p.whichAll("apm-flow") : []));
   const git = p.run("git", ["--version"]);
   add(check("git", git.ok, git.ok ? git.out : "git not found", "install git"));
   const ghv = p.run("gh", ["--version"]);
