@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -33,6 +33,7 @@ export default function contribute(server: PluginServerContext) {
       await mkdir(dir, { recursive: true });
       return dir;
     },
+    discard: (id) => rm(join(homedir(), ".cache", "apm", "requests", id), { recursive: true, force: true }),
     remoteOf: async (cwd) => {
       try {
         return remoteRepo((await run("git", ["-C", cwd, "remote", "get-url", "origin"])).stdout);

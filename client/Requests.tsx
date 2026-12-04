@@ -14,6 +14,8 @@ import { Banner, Btn, GhBanner, InlineError, msg, open, PickRow, Sheet, TABULAR,
 
 // The words typed per repository, kept until they are sent, so closing the sheet by accident loses nothing.
 const drafts = new Map<string, string>();
+// A Send whose answer was lost keeps its request id, so sending the same words again starts no second agent.
+const unsent = new Map<string, { text: string; id: string }>();
 export const NO_PROVIDER = "No agent on this host can draft without tools. Choose one under Settings, Requests.";
 
 type Toast =
@@ -82,7 +84,9 @@ export function RequestsProvider(p: {
   };
 
   const send = async (repo: string, text: string) => {
-    const requestId = newRequestId();
+    const prev = unsent.get(repo);
+    const requestId = prev && prev.text === text ? prev.id : newRequestId();
+    unsent.set(repo, { text, id: requestId });
     mine.current.add(requestId);
     lastRepo.current = repo;
     setSheet((s) => ({ ...s, open: false }));
@@ -90,6 +94,7 @@ export function RequestsProvider(p: {
     try {
       await submit({ repo, text, requestId });
       drafts.delete(repo);
+      unsent.delete(repo);
     } catch (e) {
       setToast({ kind: "failed", text: `Couldn't file your request: ${msg(e)}. Your words are kept.`, words: { repo, text } });
     }

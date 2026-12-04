@@ -110,6 +110,7 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
     throw new Error(`unexpected gh ${args.join(" ")}`);
   };
   let now = Date.parse("2026-12-04T10:00:00Z");
+  const discarded: string[] = [];
   const deps: IntakeDeps = {
     gh, login: async () => "maint",
     settings: async () => settingsSchema.parse({ repos: ["acme/widgets"] }),
@@ -117,13 +118,14 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
     formats: async () => ({ formats: kitFormats(), source: "kit", error: null }),
     notify: async (n) => { notes.push(n); return { status: "sent" }; },
     scratch: async (id) => `/tmp/apm-requests/${id}`,
+    discard: async (id) => { discarded.push(id); },
     remoteOf: async (cwd) => (cwd === "/src/widgets" ? "acme/widgets" : null),
     now: () => now,
   };
   const intake = createIntake(deps);
   const drain = async () => { while (intake.inflight.size) await Promise.all([...intake.inflight.values()]); };
   const paseo = api as never;
-  return { intake, paseo, agents, created, calls, notes, issues, drain, tick: (ms: number) => { now += ms; } };
+  return { intake, paseo, agents, created, calls, notes, issues, drain, discarded, tick: (ms: number) => { now += ms; } };
 }
 
 const ID = "req-0001-abcd";
@@ -453,4 +455,21 @@ test("round 2: a first answer that says close is not filed", async () => {
   await s.drain();
   assert.equal(posts(s.calls).length, 0);
   assert.match(String(s.created[0].meta.failed), /close/);
+});
+
+test("round 3: the marker lookup allows for a fast local clock; a failed listing keeps the rows; expired requests are cleaned up", async () => {
+  const s = await filed();
+  const lookup = s.calls.find((c) => c.args.some((a) => a.includes("/issues?creator=")))!;
+  assert.match(lookup.args.find((a) => a.includes("since="))!, /since=2026-12-04T09%3A45%3A00/);
+  const api = s.paseo as { agents: { list(): Promise<unknown> } };
+  const list = api.agents.list;
+  api.agents.list = async () => { throw new Error("daemon busy"); };
+  await s.intake.reconcile(s.paseo);
+  assert.equal(s.intake.rows().length, 1, "rows stay while the listing fails");
+  api.agents.list = list;
+  s.tick(REQUEST_TTL_MS * 2);
+  s.agent.updatedAt = new Date(0).toISOString();
+  await s.intake.reconcile(s.paseo);
+  assert.equal(s.intake.rows().length, 0);
+  assert.deepEqual(s.discarded, [ID]);
 });

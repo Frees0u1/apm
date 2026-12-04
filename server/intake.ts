@@ -24,6 +24,8 @@ export type IntakeDeps = {
   notify(n: Notice): Promise<unknown>;
   // Makes the empty scratch directory for a request and returns its path (~/.cache/apm/requests/<id>).
   scratch(id: string): Promise<string>;
+  // Removes that directory once the request has left the list.
+  discard?(id: string): Promise<void>;
   // The owner/name of a checkout's origin remote, for /request typed in an agent's composer; null when none.
   remoteOf(cwd: string): Promise<string | null>;
   now(): number;
@@ -234,7 +236,9 @@ export function createIntake(deps: IntakeDeps) {
   // The marker lookup: the maintainer's issues since startedAt, closed ones included, from the REST list (not search).
   async function findFiled(meta: RequestMeta): Promise<{ number: number; html_url: string; title: string } | null> {
     const login = await deps.login();
-    const out = await deps.gh(["api", `repos/${meta.repo}/issues?creator=${encodeURIComponent(login)}&since=${encodeURIComponent(meta.startedAt)}&state=all&per_page=100`]);
+    // `since` compares GitHub's clock with this host's: a margin keeps a fast local clock from hiding the issue.
+    const since = new Date(Date.parse(meta.startedAt) - 15 * 60_000).toISOString();
+    const out = await deps.gh(["api", `repos/${meta.repo}/issues?creator=${encodeURIComponent(login)}&since=${encodeURIComponent(since)}&state=all&per_page=100`]);
     const issues = JSON.parse(out) as { number: number; html_url: string; title: string; body: string | null; pull_request?: unknown }[];
     return issues.find((i) => !i.pull_request && markerOf(i.body) === meta.id) ?? null;
   }
@@ -398,6 +402,8 @@ export function createIntake(deps: IntakeDeps) {
         agents = await agentsOf(api, repo);
       } catch (e) {
         log(`list ${repo}: ${(e as Error).message}`);
+        // Keep what the list showed for this repository until a listing works again.
+        for (const r of rows.values()) if (r.repo.toLowerCase() === repo.toLowerCase()) seen.add(r.id);
         continue;
       }
       // The newest attempt of each request speaks for it.
@@ -414,6 +420,7 @@ export function createIntake(deps: IntakeDeps) {
         if (!active && now - last > REQUEST_TTL_MS) {
           // Filed rows go after a day, and the agent with them.
           if (!agent.archivedAt) await api.agents.ref(agent).archive().catch(() => {});
+          await deps.discard?.(meta.id).catch(() => {});
           continue;
         }
         seen.add(meta.id);
