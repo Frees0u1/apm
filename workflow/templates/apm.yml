@@ -11,6 +11,17 @@ identity: human
 # Agents start every title, body and comment with [<agent>], e.g. [claude].
 agentPrefix: true
 
+# On a PR a maintainer opened (GitHub forbids self-approval), this exact comment after the newest commit approves it.
+approveCommand: /approve
+
+# Read by the verifier before every verdict; created by apm-flow init, maintained with apm-flow memory add.
+verifierMemory: .github/apm/verifier-memory.md
+
+# The APM board in Paseo reads these per repository.
+board:
+  unblockTo: PendingPick          # where "Reply & unblock" moves a blocked card
+  verdictPattern: "verdict|review"  # newest PR comment matching this near its start = the verdict
+
 branchPrefix: agent/issue-
 worktreeDir: .worktrees
 # How issue bodies declare dependencies; the dispatcher skips issues whose dependencies are still open.

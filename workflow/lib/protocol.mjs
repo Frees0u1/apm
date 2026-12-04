@@ -30,13 +30,15 @@ const latestAt = (items, test) => items.reduce((at, i) => (test(i.body || "") &&
 const latestPhase = (items) => latestAt(items, (b) => PHASE_RE.test(b));
 
 // The newest maintainer signal after the newest phase marker, or null.
-// opts: { maintainers, agents, prAuthor?, headAt? } — prAuthor and headAt enable `/approve` on a maintainer's own PR.
+// opts: { maintainers, agents, approveCommand?, prAuthor?, headAt? } — prAuthor and headAt enable the approve
+// command (default /approve) on a maintainer's own PR.
 export function userSignal(items, opts) {
   const since = latestPhase(items);
   const fresh = sorted(items).filter((i) => i.at > since && isSignalItem(i, opts));
   const text = (i) => (i.body || "").trim();
   const selfPr = isMaintainer(opts.prAuthor, opts.maintainers);
-  const approveComment = (i) => text(i) === "/approve";
+  const command = (opts.approveCommand || "/approve").toLowerCase();
+  const approveComment = (i) => text(i).toLowerCase() === command;
   if (fresh.some((i) => /(^|\s)\/reject\b/.test(i.body || ""))) return { action: "reject", at: fresh.at(-1).at };
   const land = fresh.filter((i) => i.approved || (selfPr && approveComment(i) && opts.headAt && i.at > opts.headAt));
   if (land.length) return { action: "land", at: land.at(-1).at };

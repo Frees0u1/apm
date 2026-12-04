@@ -1,6 +1,6 @@
 ---
 name: apm-setup
-description: Sets up or repairs the APM agent workflow on a machine and repository. It covers required tools, GitHub sign-in, .github/apm.yml, labels, skills per provider, and the optional scheduler and bot identity, finishing when `apm-flow doctor` passes. Use the first time, when any apm skill or the dispatcher says "run apm-setup", after upgrading apm-flow, or when asked to "set up APM" or "fix the APM setup".
+description: Sets up or repairs the APM agent workflow on a machine and repository. It covers required tools, GitHub sign-in, .github/apm.yml, the verifier memory, labels, skills per provider, and the optional scheduler and bot identity, finishing when `apm-flow doctor` passes. Use the first time, when any apm skill or the dispatcher says "run apm-setup", after upgrading apm-flow, or when asked to "set up APM" or "fix the APM setup".
 license: MIT
 compatibility: Requires a shell with git; installs or checks Node.js 22+, GitHub CLI 2.48+ and the apm-flow CLI.
 ---
@@ -44,7 +44,22 @@ In the repository's primary checkout:
    - **dispatch.provider and models:** which agent CLI runs headless work.
    - **issueTypes:** `[]` if the repository has no native issue types.
    - **area labels:** `Area:*` entries for the repository's main domains.
+   - **approveCommand** and **board** keys: keep the defaults unless the maintainer uses other words.
 3. Run `apm-flow doctor --offline` to validate the file.
+
+### Verifier memory
+
+The verifier reads `verifierMemory` (default `.github/apm/verifier-memory.md`) before every verdict; the rules are in the kit's `workflow/spec/memory.md`. `apm-flow init` writes an empty skeleton. If its sections are still empty, fill them once by distilling the repository's own rules:
+
+1. Read `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, any known-issues document, the test, build and deploy commands (scripts, CI workflows) and release rules.
+2. Keep only what a reviewer can check on a diff. Write one line per rule with its source, under:
+   - **Invariants:** what must always hold (single sources of truth, forbidden patterns, contracts);
+   - **Always check:** commands beyond `commands.test` (typecheck, lint, build, asset or version bumps);
+   - **Recurring pitfalls:** known mistakes and known issues that a change can reintroduce;
+   - **Intentional (not bugs):** things that look wrong but are deliberate.
+3. Do not copy whole documents or style preferences that tools already enforce. Stay well under the limit, then run `apm-flow memory check`.
+
+If the file already has entries, leave them; the overseer maintains it from here.
 
 ## 5. Labels
 
@@ -76,4 +91,4 @@ This gives attribution, not isolation: agents could still reach the maintainer's
 
 ## 9. Finish
 
-Run `apm-flow doctor` until every required check passes; warnings may stay if the maintainer accepts them. Report the final doctor output and anything left for the maintainer. If you changed `.github/apm.yml`, the issue forms or the PR template, commit them on a branch and open a PR. Do not push to the default branch.
+Run `apm-flow doctor` until every required check passes; warnings may stay if the maintainer accepts them. Report the final doctor output and anything left for the maintainer. If you changed `.github/apm.yml`, the verifier memory, the issue forms or the PR template, commit them on a branch and open a PR. Do not push to the default branch.

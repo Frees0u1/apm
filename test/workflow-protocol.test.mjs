@@ -52,6 +52,9 @@ test("signals: /approve counts only on a maintainer's own PR and only after the 
   assert.equal(userSignal([m, c(5, "/approve but fix the typo")], own).action, "revise");
   // A bot-authored PR has a real Approve button; a bare /approve comment there is ignored, not feedback.
   assert.equal(userSignal([m, c(5, "/approve")], { ...opts, prAuthor: "agent-app[bot]", headAt: c(3).at }), null);
+  // The command is configurable (approveCommand in .github/apm.yml).
+  assert.equal(userSignal([m, c(5, "/ship")], { ...own, approveCommand: "/ship" }).action, "land");
+  assert.equal(userSignal([m, c(5, "/approve")], { ...own, approveCommand: "/ship" }).action, "revise");
 });
 
 test("blocked: agent-stuck issues resume, manual blocks return the reply time", () => {

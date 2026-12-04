@@ -1,12 +1,17 @@
 # `.github/apm.yml`
 
-One file per repository, committed with it. `apm-flow init` writes it from [the template](../templates/apm.yml), and `apm-flow doctor` validates it. Every key is optional except `maintainers` and `labels`.
+One file per repository, committed with it. Every workflow setting lives here, including what the APM board in Paseo shows for this repository: the board reads the file from the default branch, so all clients agree. `apm-flow init` writes it from [the template](../templates/apm.yml), and `apm-flow doctor` validates it. Every key is optional except `maintainers` and `labels`.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `maintainers` | — | GitHub logins whose comments and reviews are signals ([states.md](states.md) §3). `"@owner"` means the repository owner, from the origin remote. The first entry is requested as reviewer on agent PRs and assigned to agent issues. |
 | `identity` | `human` | `human`: agents use the maintainer's `gh` login. `app`: agents write as a GitHub App through the wrappers in `apm-flow identity path`. |
 | `agentPrefix` | `true` | Agents start titles, bodies and comments with `[<agent>]`. |
+| `approveCommand` | `/approve` | On a PR a maintainer opened (GitHub forbids approving your own PR), this exact comment after the newest commit approves it ([states.md](states.md) §3). |
+| `verifierMemory` | `.github/apm/verifier-memory.md` | The verifier's repository memory, see [memory.md](memory.md). |
+| `board.unblockTo` | `PendingPick` | The APM board: where "Reply & unblock" moves a blocked card. |
+| `board.verdictPattern` | `verdict\|review` | The APM board: the newest PR comment whose first 80 characters match this regex (case-insensitive) is shown as the verdict. |
+| `board.blockedTemplate` | the `<!-- apm:blocked -->` template | The APM board: the comment posted when a card is blocked; must contain `{reason}` and `{needed}`. |
 | `branchPrefix` | `agent/issue-` | Agent branches are `<branchPrefix><issue>`. This is how PRs map to issues. |
 | `worktreeDir` | `.worktrees` | Agent worktrees: `<worktreeDir>/issue-<n>` in the primary checkout. Add it to `.gitignore`. |
 | `dependsPattern` | `Depends on #(\d+)` | Regex with one group capturing an issue number. Ready issues with an open dependency wait. |

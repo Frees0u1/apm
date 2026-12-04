@@ -6,6 +6,7 @@ import path from "node:path";
 import { CONFIG_PATH, loadConfig, repoRoot } from "./config.mjs";
 import { WRAPPER_DIR, appDir } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
+import { checkMemory } from "./memory.mjs";
 import { isMaintainer } from "./protocol.mjs";
 import { PROVIDERS, resolveProvider } from "./providers.mjs";
 import { reviewProviders } from "./review.mjs";
@@ -23,6 +24,13 @@ export const atLeast = (have, want) => {
 };
 
 export const check = (id, ok, detail, fix, level = "error") => ({ id, ok, level, detail, fix: ok ? null : fix });
+
+// The verifier memory: present, every section, within the size limit. text is null when the file is missing.
+export function memoryCheck(rel, text) {
+  if (text === null) return check("memory", false, `${rel} is missing`, `${SETUP} (it writes the file from the repository's rules)`);
+  const problems = checkMemory(text);
+  return check("memory", !problems.length, problems.length ? `${rel}: ${problems.join("; ")}` : `${rel} within limits`, `prune or fix ${rel} (rules: the kit's workflow/spec/memory.md)`);
+}
 
 // Skills of one provider: every unit present in some scope, and every present unit stamped with this CLI's version.
 export function evaluateSkills(provider, scopes, version, required) {
@@ -45,7 +53,7 @@ const probeRun = (cmd, args, cwd) => {
   return { ok: r.status === 0, out: `${r.stdout || ""}${r.stderr || ""}`.trim() };
 };
 
-// probe is injectable for tests: { run(cmd, args) -> {ok,out}, which(cmd) -> path|"", exists(path) -> bool }.
+// probe is injectable for tests: { run(cmd, args) -> {ok,out}, which(cmd) -> path|"", exists(path) -> bool, read?(path) -> text|null }.
 export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) {
   const p = probe || { run: (c, a) => probeRun(c, a, cwd), which: (c) => probeRun("sh", ["-c", `command -v "${c}"`]).out.split("\n")[0], exists: fs.existsSync };
   const results = [];
@@ -67,6 +75,8 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   }
   const root = config.root;
   const slug = repoSlug(root);
+  const read = p.read || ((f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null));
+  add(memoryCheck(config.verifierMemory, read(path.join(root, config.verifierMemory))));
 
   if (config.identity === "app") {
     const ghPath = p.which("gh");

@@ -43,6 +43,8 @@ discover -> dispatch -> follow up -> verdict -> report -> discover
 
 **Verdict.** When an implementer hands back `awaiting-approval`, send the verifier. Notify the maintainer only on `pass`. On `fail`, forward the blocking items and nits verbatim to the implementer. After fixes, the verifier re-checks only the blocking items; the implementer proves the nits (diff or screenshot).
 
+**Remember.** The verifier's `memory` field and the maintainer's reviews feed the verifier memory (kit spec `workflow/spec/memory.md`). Add an entry with `apm-flow memory add --section <section> "<rule> (<source>)"` when the same kind of finding fails a second PR, when a maintainer states an unwritten rule, or when a maintainer says a flagged thing is deliberate. Skip one-off bugs and rules a test already enforces. Collect entries and land them in one small PR, as with any change; prune in the same PR when `apm-flow memory check` reports the file near its limit.
+
 **Keep watching.** While any PR awaits review or any agent runs, keep `apm-flow watch "<number:signal …>"` running in the background. It costs no tokens and returns when something needs you: a new maintainer signal, a new ready issue, a non-empty pool, audit findings, an unanswered maintainer comment, or the quota guard. **Restart it after every return.** Exclude only signals already handed to an agent that has not posted its next marker yet, as `number:signal` (e.g. `420:land`) or `number:comment@<time>`. Never exclude a whole number, or the maintainer's next reply on it is missed. Before saying "nothing to do", run `apm-flow status`.
 
 ## 3. Roles

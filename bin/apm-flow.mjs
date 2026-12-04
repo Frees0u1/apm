@@ -11,6 +11,7 @@ import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
 import { audit, labelsCheck, labelsSync, pool, prLabel } from "../workflow/lib/ops.mjs";
 import { providerNames } from "../workflow/lib/providers.mjs";
+import { addEntry, checkMemory, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
@@ -29,6 +30,8 @@ Setup
   schedule install|uninstall <job...>       ${SCHEDULE_JOBS.join(", ")} (launchd on macOS, systemd on Linux)
   schedule print <job> [--format launchd|systemd|cron]
   identity path|token                       the GitHub App wrapper dir, or a token (identity: app)
+  memory path|check                         the verifier memory file, and its size and sections
+  memory add --section <${Object.keys(SECTIONS).join("|")}> "<entry>"
 
 Work
   status [--json] [--fast]                  what needs whom; exit 1 when the maintainer is needed
@@ -109,7 +112,13 @@ async function main() {
         fs.copyFileSync(path.join(gh, rel), to);
         console.log(`wrote .github/${rel}`);
       }
-      return console.log("Next: review the file, then `apm-flow labels sync` and `apm-flow skills install --provider <name>`.");
+      const memory = path.join(root, loadConfig(root).verifierMemory);
+      if (!fs.existsSync(memory)) {
+        fs.mkdirSync(path.dirname(memory), { recursive: true });
+        fs.writeFileSync(memory, MEMORY_TEMPLATE);
+        console.log(`wrote ${path.relative(root, memory)} (empty; the apm-setup skill fills it in)`);
+      }
+      return console.log("Next: review the files, then `apm-flow labels sync` and `apm-flow skills install --provider <name>`.");
     }
 
     case "doctor": {
@@ -252,6 +261,29 @@ async function main() {
       if (sub === "path") return console.log(WRAPPER_DIR);
       if (sub === "token") return process.stdout.write(await token(repoSlug(repoRoot())));
       return fail("identity path|token");
+    }
+
+    case "memory": {
+      const root = repoRoot();
+      const rel = loadConfig(root).verifierMemory;
+      const file = path.join(root, rel);
+      if (sub === "path") return console.log(rel);
+      if (!fs.existsSync(file)) fail(`${rel} is missing. Run \`apm-flow init\` or the apm-setup skill.`);
+      const text = fs.readFileSync(file, "utf8");
+      if (sub === "check") {
+        const problems = checkMemory(text);
+        console.log(problems.length ? problems.map((p) => `- ${p}`).join("\n") : `${rel}: ok`);
+        return process.exit(problems.length ? 1 : 0);
+      }
+      if (sub !== "add") fail("memory path|check|add");
+      const section = option("--section");
+      const entry = argv.slice(2).join(" ");
+      const out = addEntry(text, section, entry);
+      if (!out.added) return console.log("An equivalent entry exists; nothing added.");
+      fs.writeFileSync(file, out.text);
+      const problems = checkMemory(out.text);
+      console.log(`added to ${rel}${problems.length ? `\nnow over the limit, prune it: ${problems.join("; ")}` : ""}`);
+      return process.exit(problems.length ? 1 : 0);
     }
 
     case "lint": {

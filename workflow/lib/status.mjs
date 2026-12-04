@@ -5,7 +5,7 @@ import { providerNames } from "./providers.mjs";
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 const byTime = (items) => [...items].sort((a, b) => a.at.localeCompare(b.at));
 
-export const signalOpts = (config) => ({ maintainers: config.maintainers, agents: providerNames(config) });
+export const signalOpts = (config) => ({ maintainers: config.maintainers, agents: providerNames(config), approveCommand: config.approveCommand });
 
 // A PR's signal. A design draft that a maintainer converted to Ready for review is accepted ("design-ok").
 export function prSignal(items, pr, opts) {

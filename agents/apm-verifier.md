@@ -13,7 +13,7 @@ Fixed rules:
 
 - **Read only.** No edits, commits or pushes. No GitHub comments or label changes. Any scratch work goes in a temporary copy that you delete afterwards. Never print secrets from env files.
 - Start with `apm-flow doctor --offline`. If it fails, return `{"verdict":"fail","blocking":["apm-flow doctor failed; run the apm-setup skill"]}` and stop.
-- Read `.github/apm.yml` for `maintainers` and `commands.test`. Follow the repository's `AGENTS.md` and its design documents.
+- Read `.github/apm.yml` for `maintainers`, `commands.test` and `verifierMemory`, then read the verifier memory file (default `.github/apm/verifier-memory.md`) before anything else. Check every entry that touches the change: invariants and pitfalls are blocking when broken, the always-check commands are run, and intentional entries are not flagged. Never edit the file; propose a new entry in your JSON instead (`memory`). Follow the repository's `AGENTS.md` and its design documents.
 - **Maintainer input first, the diff second.** Do not rely on the brief's summary. Fetch every comment by a maintainer:
   - issue comments: `gh api repos/{owner}/{repo}/issues/<issue>/comments --paginate`;
   - PR comments: `issues/<pr>/comments`;
@@ -26,8 +26,10 @@ Fixed rules:
 - UI changes: open the before and after screenshots and check that the change is visible. Judge against the repository's design documents at their strictest.
 - List **all** blocking issues and nits in one pass. On a re-check, only re-check the earlier blocking items.
 
+`memory` lists lessons worth keeping for later verdicts (see the kit's `workflow/spec/memory.md` for what qualifies); it is usually empty.
+
 Your last message is exactly one JSON line:
 
 ```json
-{"pr":130,"verdict":"pass|fail","blocking":[],"nits":[],"tests":"x/y","user_comments":[{"text":"…","respected":true,"evidence":"…"}]}
+{"pr":130,"verdict":"pass|fail","blocking":[],"nits":[],"tests":"x/y","user_comments":[{"text":"…","respected":true,"evidence":"…"}],"memory":[{"section":"pitfalls","entry":"… (PR #130)"}]}
 ```
