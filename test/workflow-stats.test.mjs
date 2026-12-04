@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, parseSince, priceFor, readClaude } from "../workflow/lib/stats.mjs";
+import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, issueFromDir, parseSince, priceFor, readClaude } from "../workflow/lib/stats.mjs";
 
 const user = (t, text, extra = {}) => ({ type: "user", timestamp: t, message: { role: "user", content: text }, ...extra });
 const toolResult = (t) => ({ type: "user", timestamp: t, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "x", content: "ok" }] } });
@@ -33,6 +33,10 @@ test("stats: classify reads the role, phase, issue and PR from a prompt", () => 
   assert.equal(classify("Run the code-review skill (/code-review) on the changes a...b").role, "reviewer");
   assert.equal(classify("Round 2 code review: docs slice").role, "reviewer");
   assert.equal(classify("Please verify the dashboard loads"), null);
+  assert.equal(classify("The verifier passed PR #45 on abc; Frees0u1 approved. Land it.").role, "lander");
+  assert.equal(classify("Implement issue #3; the verifier checks it after.").role, "implementer");
+  assert.equal(issueFromDir("/repo/.worktrees/issue-9"), 9);
+  assert.equal(issueFromDir("-repo--worktrees-issue-12"), 12);
   assert.equal(classify("Run the apm-overseer for this repository"), null); // the overseer is found by what it ran
 });
 
@@ -63,6 +67,24 @@ test("stats: one Claude message counts once, and a call-back to land starts a la
   assert.deepEqual(revise.unpriced, []);
   // Grouped by run, the two runs of one agent stay apart.
   assert.deepEqual(group(runs, "run").map((r) => r.key).sort(), ["claude:agent1 implementer/revise #6", "claude:agent1 lander/land #6"]);
+  // Counting since the call-back: only the landing, though the revise prompt still set the issue.
+  const late = claudeRuns(entries, { id: "agent1", role: "implementer", issue: null, pr: null, label: "" }, {}, Date.parse("2026-12-04T12:00:00Z"));
+  assert.deepEqual(late.map((r) => [r.role, r.issue, r.messages]), [["lander", 6, 1]]);
+});
+
+test("stats: a passing mention of another issue keeps the run; a harness entry first adds no empty run", () => {
+  const entries = [
+    { type: "queue-operation", timestamp: "2026-12-04T09:59:59Z" },
+    user("2026-12-04T10:00:00Z", "Work issue #6, phase implement."),
+    assistant("2026-12-04T10:00:10Z", "a"),
+    user("2026-12-04T10:01:00Z", "The coordinator sent a message while you were working:\nNote that issue #12 touches the same file; implement issue #6 as planned.", { isMeta: true }),
+    assistant("2026-12-04T10:01:10Z", "b"),
+  ];
+  const runs = claudeRuns(entries, { id: "x", role: "other", issue: null });
+  assert.deepEqual(runs.map((r) => [r.role, r.issue, r.messages]), [["implementer", 6, 2]]);
+  // A record with 1-hour cache writes only never gives a negative 5-minute count.
+  const odd = claudeRuns([{ type: "assistant", timestamp: "2026-12-04T10:00:00Z", message: { id: "o", model: "claude-opus-5-5", usage: { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_creation: { ephemeral_1h_input_tokens: 50 } } } }], { id: "y", role: "other" });
+  assert.equal(odd[0].tokens.cacheWrite, 0);
 });
 const priceSonnet = () => costOf({ input: 10, output: 100, cacheRead: 1000, cacheWrite: 150, cacheWrite1h: 50 }, priceFor("claude-sonnet-5-5"));
 
@@ -83,6 +105,7 @@ test("stats: Codex sessions in this repository count once with their last cumula
     { type: "session_meta", timestamp: "2026-12-04T10:00:00Z", payload: { id: "c1", cwd: "/repo/.worktrees/issue-9" } },
     { type: "turn_context", timestamp: "2026-12-04T10:00:00Z", payload: { model: "gpt-6.1-sol" } },
     { type: "response_item", timestamp: "2026-12-04T10:00:00Z", payload: { role: "user", content: [{ type: "input_text", text: "<environment_context>…" }] } },
+    { type: "response_item", timestamp: "2026-12-04T10:00:00Z", payload: { role: "user", content: [{ type: "input_text", text: "# AGENTS.md instructions for /repo\n\nA reviewer or verifier treats it as blocking." }] } },
     { type: "response_item", timestamp: "2026-12-04T10:00:00Z", payload: { role: "user", content: [{ type: "input_text", text: 'Use the apm-work-issue skill and run its "implement" phase for issue #9.' }] } },
     { type: "event_msg", timestamp: "2026-12-04T10:01:00Z", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 100, cached_input_tokens: 40, output_tokens: 5 } } } },
     { type: "event_msg", timestamp: "2026-12-04T10:02:00Z", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 300, cached_input_tokens: 200, output_tokens: 20 } } } },
@@ -93,6 +116,13 @@ test("stats: Codex sessions in this repository count once with their last cumula
   assert.equal(run.costUsd, (100 + 200 + 20) / 1e6);
   assert.equal(run.activeMs, 120_000);
   assert.equal(codexRun([{ type: "session_meta", payload: { cwd: "/repo-other" } }], root), null);
+  // Since 10:01:30 only the second total's growth counts.
+  const late = codexRun(entries, root, {}, Date.parse("2026-12-04T10:01:30Z"));
+  assert.deepEqual(late.tokens, { input: 40, output: 15, cacheRead: 160, cacheWrite: 0, cacheWrite1h: 0 });
+  assert.equal(codexRun(entries, root, {}, Date.parse("2026-12-04T11:00:00Z")), null);
+  // No issue in the prompt: the worktree's.
+  const plain = entries.map((e) => (e.payload?.content?.[0]?.text?.startsWith("Use the") ? { ...e, payload: { ...e.payload, content: [{ type: "input_text", text: "Fix the failing test." }] } } : e));
+  assert.deepEqual([codexRun(plain, root).role, codexRun(plain, root).issue], ["other", 9]);
 });
 
 test("stats: reads the primary checkout, its worktrees and their subagents, and finds the overseer", () => {

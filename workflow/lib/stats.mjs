@@ -58,12 +58,13 @@ export function classify(text) {
   const phase = /\b(implement|revise|land)\b["”]?\s+phase\b/i.exec(s)?.[1] || /\bphase\s*[:"“]?\s*(implement|revise|land)\b/i.exec(s)?.[1];
   // The overseer is never classified from text (a prompt may mention it); readClaude finds it by what the session ran.
   let role = null;
+  // The specific verbs come first: a call-back such as "the verifier passed PR #45, land it" is a lander's.
   if (phase) role = phase.toLowerCase() === "land" ? "lander" : "implementer";
+  else if (/\bland (?:PR|pull request|it)\b/i.test(s)) role = "lander";
+  else if (/\b(?:implement|design draft for|fix) issue\b/i.test(s) || /\brevise (?:PR|issue)\b/i.test(s)) role = "implementer";
   else if (/apm-verifier|\bverify (?:PR|pull request)\b|\bverifier\b/i.test(s)) role = "verifier";
   else if (/code-review|review the changes|\breview(?:er)? slice|\breview round|\bround[ -]\d (?:code[ -])?review/i.test(s)) role = "reviewer";
   else if (/\bplanner\b/i.test(s)) role = "planner";
-  else if (/\b(?:implement|design draft for|fix) issue\b/i.test(s) || /\brevise (?:PR|issue)\b/i.test(s)) role = "implementer";
-  else if (/\bland (?:PR|pull request)\b/i.test(s)) role = "lander";
   return role ? { role, phase: phase ? phase.toLowerCase() : null, issue, pr } : null;
 }
 
@@ -116,8 +117,8 @@ function finishRun(run, prices) {
 
 // One Claude Code transcript (a session or a subagent) as runs. A prompt that names another role or issue starts a new
 // run, so an implementer called back to land counts its landing as a lander run. base: { id, role, issue, pr, label }
-// to use until a prompt says otherwise.
-export function claudeRuns(entries, base, prices = {}) {
+// to use until a prompt says otherwise. Only entries at or after `since` count; earlier prompts still classify.
+export function claudeRuns(entries, base, prices = {}, since = 0) {
   const runs = [];
   let cur = null;
   const open = (c) => {
@@ -130,19 +131,23 @@ export function claudeRuns(entries, base, prices = {}) {
     const text = overseer ? "" : promptText(e);
     const c = text ? classify(text) : null;
     if (!cur) open(c ? { ...c, issue: c.issue ?? base.issue, pr: c.pr ?? base.pr } : base);
-    else if (c && (c.role !== cur.role || (c.issue && c.issue !== cur.issue) || (c.phase && c.phase !== cur.phase))) open({ ...c, issue: c.issue ?? cur.issue, pr: c.pr ?? cur.pr });
+    // A new role or phase starts a new run; a passing mention of another issue does not.
+    else if (c && (c.role !== cur.role || (c.phase && (c.phase !== cur.phase || (c.issue && c.issue !== cur.issue))))) open({ ...c, issue: c.issue ?? cur.issue, pr: c.pr ?? cur.pr });
     const t = Date.parse(e.timestamp);
-    if (Number.isFinite(t)) cur.times.push(t);
+    if (!Number.isFinite(t) || t < since) continue;
+    cur.times.push(t);
     const m = e.message;
     if (e.type === "assistant" && m?.usage && m.model && m.model !== "<synthetic>") seen.set(m.id || e.uuid, [seen.get(m.id || e.uuid)?.[0] || cur, m.model, m.usage]);
   }
   for (const [run, model, u] of seen.values()) {
     const w1h = u.cache_creation?.ephemeral_1h_input_tokens || 0;
-    const t = { input: u.input_tokens || 0, output: u.output_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, cacheWrite: (u.cache_creation_input_tokens || 0) - w1h, cacheWrite1h: w1h };
+    const w5m = u.cache_creation?.ephemeral_5m_input_tokens ?? Math.max(0, (u.cache_creation_input_tokens || 0) - w1h);
+    const t = { input: u.input_tokens || 0, output: u.output_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, cacheWrite: w5m, cacheWrite1h: w1h };
     addTokens((run.byModel[model] ||= zero()), t);
     run.messages++;
   }
-  return runs.filter((r) => r.times.length).map((r) => finishRun(r, prices));
+  // A run without a model call (a harness entry before the first prompt, or only entries before `since`) is dropped.
+  return runs.filter((r) => r.times.length && r.messages).map((r) => finishRun(r, prices));
 }
 
 const readLines = (file) => {
@@ -186,8 +191,16 @@ export const ranOverseer = (e) =>
   Array.isArray(e.message?.content) &&
   e.message.content.some((b) => b?.type === "tool_use" && (/^\s*apm-flow overseer claim\b/.test(b.input?.command || "") || b.input?.skill === "apm-overseer"));
 
-const issueFromDir = (dir) => Number(/-issue-(\d+)$/.exec(dir)?.[1]) || null;
-const recent = (file, since) => !since || fs.statSync(file).mtimeMs >= since;
+// The issue of a worktree: a Claude project directory (…-issue-12) or a Codex cwd (…/issue-12).
+export const issueFromDir = (dir) => Number(/[-/\\]issue-(\d+)$/.exec(dir)?.[1]) || null;
+// A file last written before `since` has nothing in the window. One that vanished mid-scan is skipped.
+const recent = (file, since) => {
+  try {
+    return !since || fs.statSync(file).mtimeMs >= since;
+  } catch {
+    return false;
+  }
+};
 
 export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects } = {}) {
   const runs = [];
@@ -201,7 +214,7 @@ export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects
         // The overseer is a long session in the primary checkout: one run for all of it, whatever it was asked.
         const isOverseer = entries.some(ranOverseer);
         const base = { id: session, role: isOverseer ? "overseer" : "other", issue: dirIssue, pr: null, label: isOverseer ? "overseer session" : "" };
-        runs.push(...claudeRuns(entries, base, prices));
+        runs.push(...claudeRuns(entries, base, prices, since));
       }
       const subDir = path.join(dir, session, "subagents");
       if (!fs.existsSync(subDir)) continue;
@@ -225,31 +238,36 @@ export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects
         // A subagent of a subagent is a reviewer, or a helper of one (code-review fans out).
         const role = x.fromMeta?.role || ((x.meta.spawnDepth || 1) >= 2 ? "reviewer" : "other");
         const base = { id: x.id, role, issue: issueOf(x) ?? dirIssue, pr: x.fromMeta?.pr ?? null, label: x.meta.description || "" };
-        runs.push(...claudeRuns(readLines(x.file), base, prices));
+        runs.push(...claudeRuns(readLines(x.file), base, prices, since));
       }
     }
   }
   return runs;
 }
 
-// One Codex session as a run, or null when it ran elsewhere. Token counts are cumulative; the last one is the total.
-export function codexRun(entries, root, prices = {}) {
+// One Codex session as a run, or null when it ran elsewhere or not since `since`. Token counts are cumulative: the
+// run's tokens are the last total less the last total before `since`.
+export function codexRun(entries, root, prices = {}, since = 0) {
   const meta = entries.find((e) => e.type === "session_meta")?.payload;
   if (!meta?.cwd || !(meta.cwd === root || meta.cwd.startsWith(`${root}${path.sep}`))) return null;
   const texts = entries
     .filter((e) => e.type === "response_item" && e.payload?.role === "user")
     .flatMap((e) => (e.payload.content || []).filter((b) => b.type === "input_text").map((b) => b.text))
-    .filter((t) => !/^\s*</.test(t));
+    .filter((t) => !/^\s*<|^# AGENTS\.md instructions\b/.test(t)); // environment context and the repository's AGENTS.md
   const c = texts.map(classify).find(Boolean) || { role: "other", phase: null, issue: null, pr: null };
-  const usage = entries.filter((e) => e.payload?.type === "token_count" && e.payload.info?.total_token_usage).at(-1)?.payload.info.total_token_usage;
+  const counts = entries.filter((e) => e.payload?.type === "token_count" && e.payload.info?.total_token_usage);
+  const totals = (u) => (u ? { input: (u.input_tokens || 0) - (u.cached_input_tokens || 0), output: u.output_tokens || 0, cacheRead: u.cached_input_tokens || 0, cacheWrite: u.cache_write_input_tokens || 0, cacheWrite1h: 0 } : zero());
+  const before = totals(counts.filter((e) => Date.parse(e.timestamp) < since).at(-1)?.payload.info.total_token_usage);
+  const t = totals(counts.at(-1)?.payload.info.total_token_usage);
+  TOKEN_KEYS.forEach((k) => (t[k] = Math.max(0, t[k] - before[k])));
   const model = entries.filter((e) => e.type === "turn_context").at(-1)?.payload?.model || "codex";
-  const t = usage ? { input: (usage.input_tokens || 0) - (usage.cached_input_tokens || 0), output: usage.output_tokens || 0, cacheRead: usage.cached_input_tokens || 0, cacheWrite: usage.cache_write_input_tokens || 0, cacheWrite1h: 0 } : zero();
-  const times = entries.map((e) => Date.parse(e.timestamp)).filter(Number.isFinite);
-  const run = { provider: "codex", id: meta.id || meta.session_id, ...c, issue: c.issue ?? issueFromDir(meta.cwd), label: "", times, byModel: { [model]: t }, messages: entries.filter((e) => e.payload?.type === "token_count").length };
+  const times = entries.map((e) => Date.parse(e.timestamp)).filter((x) => Number.isFinite(x) && x >= since);
+  if (!times.length) return null;
+  const run = { provider: "codex", id: meta.id || meta.session_id, ...c, issue: c.issue ?? issueFromDir(meta.cwd), label: "", times, byModel: { [model]: t }, messages: counts.filter((e) => Date.parse(e.timestamp) >= since).length };
   return finishRun(run, prices);
 }
 
-export function readCodex(root, { since = 0, prices = {}, now = Date.now(), sessions = path.join(process.env.CODEX_HOME || path.join(home(), ".codex"), "sessions") } = {}) {
+export function readCodex(root, { since = 0, prices = {}, sessions = path.join(process.env.CODEX_HOME || path.join(home(), ".codex"), "sessions") } = {}) {
   const runs = [];
   const files = [];
   const walk = (dir, depth) => {
@@ -265,13 +283,11 @@ export function readCodex(root, { since = 0, prices = {}, now = Date.now(), sess
       else if (n.endsWith(".jsonl")) files.push(p);
     }
   };
-  // Day directories from the day before `since` (a session can start before midnight) through today.
-  if (since) {
-    for (let d = since - 86400_000; d <= now + 86400_000; d += 86400_000) walk(path.join(sessions, ...new Date(d).toISOString().slice(0, 10).split("-")), 3);
-  } else walk(sessions, 0);
-  for (const f of [...new Set(files)]) {
+  // Every day directory: a session started long ago may still be written to. Files are then picked by mtime.
+  walk(sessions, 0);
+  for (const f of files) {
     if (!recent(f, since)) continue;
-    const run = codexRun(readLines(f), root, prices);
+    const run = codexRun(readLines(f), root, prices, since);
     if (run) runs.push(run);
   }
   return runs;
@@ -288,10 +304,11 @@ export function parseSince(value, now = Date.now()) {
 }
 
 // root: the primary checkout. Run from a linked worktree, config.root is that worktree, whose transcripts are a subset.
-export function collect(config, { root = config.root, since = 0, projects, sessions, now } = {}) {
+// Each run counts only its activity at or after `since`.
+export function collect(config, { root = config.root, since = 0, projects, sessions } = {}) {
   const prices = config.stats?.prices || {};
-  const runs = [...readClaude(root, config.worktreeDir, { since, prices, projects }), ...readCodex(root, { since, prices, sessions, now })];
-  return runs.filter((r) => !since || Date.parse(r.end) >= since).sort((a, b) => String(a.start).localeCompare(String(b.start)));
+  const runs = [...readClaude(root, config.worktreeDir, { since, prices, projects }), ...readCodex(root, { since, prices, sessions })];
+  return runs.sort((a, b) => String(a.start).localeCompare(String(b.start)));
 }
 
 // One agent can make several runs (an implementer called back to land), so the role and issue are part of the key.
@@ -322,7 +339,10 @@ export function group(runs, by = "role") {
 }
 
 const human = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
-const minutes = (ms) => (ms >= 3600_000 ? `${Math.floor(ms / 3600_000)}h${String(Math.round((ms % 3600_000) / 60_000)).padStart(2, "0")}m` : `${Math.round(ms / 60_000)}m`);
+const minutes = (ms) => {
+  const m = Math.round(ms / 60_000);
+  return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m` : `${m}m`;
+};
 
 export function format(rows, by, { runs = [], since = 0 } = {}) {
   const head = [by, "runs", "time", "input", "output", "cache read", "cache write", "est. cost"];
