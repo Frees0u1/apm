@@ -1,6 +1,7 @@
 // Optional `identity: app`: agents write to GitHub as a GitHub App. The wrappers in workflow/identity/bin put an
 // installation token into GH_TOKEN for gh and for git's network commands. Attribution only, not isolation:
 // an agent can still reach the person's own gh login.
+import { spawnSync } from "node:child_process";
 import { createSign } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -127,6 +128,28 @@ export async function appFacts(slug, { fetchImpl = fetch, dir = appDir(slug) } =
   }
 }
 
+// GitHub saves a generated key as <slug>.<date>.private-key.pem in the browser's download folder: the newest one.
+export const downloadsDir = () => path.join(home(), "Downloads");
+export function findDownloadedKey(appSlug, dir = downloadsDir()) {
+  let names = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return null;
+  }
+  const keys = names
+    .filter((n) => n.toLowerCase().startsWith(`${appSlug.toLowerCase()}.`) && n.endsWith(".private-key.pem"))
+    .map((n) => path.join(dir, n))
+    .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+  return keys[0] || null;
+}
+
+// Whether git pushes to GitHub with gh's credentials (gh auth setup-git), in any credential.helper setting.
+export function gitUsesGh(cwd) {
+  const r = spawnSync("git", ["config", "--get-regexp", "^credential\\..*helper$"], { cwd, encoding: "utf8" });
+  return /gh(\.exe)?['"]? auth git-credential/.test(r.stdout || "");
+}
+
 // The permissions as GitHub's App form shows them, under "Repository permissions": one line each.
 const LABEL = { contents: "Contents", issues: "Issues", pull_requests: "Pull requests", metadata: "Metadata", checks: "Checks", statuses: "Commit statuses", workflows: "Workflows" };
 const ACCESS = { read: "Read-only", write: "Read and write", admin: "Admin" };
@@ -143,10 +166,10 @@ export function browserPrompt(slug, { name = defaultAppName(slug), org = null, h
    The form is filled in. Check it before creating: name "${name}" (if it is taken, add a short suffix), and under "Repository permissions":
 ${perms}
    and ${PERMISSIONS_REST}. Click "Create GitHub App".
-2. On the new App's page, note the App's slug (the last part of its URL, github.com/apps/<slug>) and its Client ID.
+2. On the new App's page, note the App's slug: the last part of its public URL, github.com/apps/<slug> (shown as "Public link").
 3. Under "Private keys", click "Generate a private key". The browser downloads a .pem file. Never open it, print it, upload it or paste its content anywhere: only tell me the file's path in Downloads.
 4. Click "Install App", choose ${org || slug.split("/")[0]}, select "Only select repositories", pick ${slug}, and install.
-5. Report back: the slug, the Client ID and the .pem path. Nothing else.
+5. Report back: the App's slug and the .pem file's path. Nothing else.
 
-Then I run on my machine: apm-flow identity keys --client-id <Client ID> --pem <path> --slug <slug>, and apm-flow doctor.`;
+Then I run on my machine: apm-flow identity keys --slug <slug> (add --pem <path> if the file is not in Downloads), and apm-flow identity guide for what is left.`;
 }

@@ -41,18 +41,36 @@ The overseer skill runs the loop: it dispatches implementers, sends an independe
 
 ## Adopt the kit
 
+Three commands, with [Node.js](https://nodejs.org) 22+ and [git](https://git-scm.com/downloads) installed:
+
 ```sh
-npm install -g github:<owner>/paseo-apm#v<version>   # a release tag (see Releases), or #main; Node 22+, GitHub CLI 2.48+
-cd your-repo
-apm-flow init                                 # shared .github/apm.example.yml, your own .github/apm.yml, issue forms, PR template
-apm-flow labels sync
-apm-flow skills install --provider claude     # and/or --provider codex
-apm-flow doctor                               # every check green
+npm install -g github:Frees0u1/paseo-apm     # the newest code; pin a release with #v<version> (see Releases)
+cd your-repo                                 # a clone of your GitHub repository
+apm-flow setup
 ```
+
+`apm-flow setup` does the rest in order and can be run again at any time:
+
+1. It checks Node.js, git and the GitHub CLI (2.48+), your `gh` sign-in and your push access.
+2. It writes the config (`apm-flow init`), syncs the labels (`apm-flow labels sync`), and installs the skills for the agent CLIs it finds (Claude Code, Codex; `--provider` to choose).
+3. It runs `apm-flow doctor`.
+
+When something needs you, such as installing `gh` or `gh auth login`, it stops and prints the exact command; run it, then run `apm-flow setup` again. It ends with what is left:
+- the **apm-setup** skill, which confirms the repository's settings with you and fills in the verifier memory from your `AGENTS.md`;
+- the bot identity (below);
+- restarting your agent sessions.
+
+`apm-flow setup --dry-run` shows what it would do.
+
+You can also hand all of it to your agent. Paste this into Claude Code or Codex, opened in your repository:
+
+> Set up the APM workflow kit in this repository: run `npm install -g github:Frees0u1/paseo-apm`, then `apm-flow setup`. If it stops, do what it says, or tell me what I must do; then run it again. When it finishes, do everything under "What is left", one item at a time, and run the apm-setup skill when it says so.
+
+The steps `apm-flow setup` runs, by hand: `apm-flow init`, `apm-flow labels sync`, `apm-flow skills install --provider claude` (and/or `codex`), `apm-flow doctor`.
 
 Keep exactly one `apm-flow` on PATH (`which -a apm-flow`): agents may run with another PATH than your shell, for example with a tool's own Node first, and would pick up an older copy. Doctor warns about extra copies (`cli.copies`). After upgrading, run `apm-flow skills update --provider <name>` and restart agent sessions.
 
-Or ask your agent to run the **apm-setup** skill once it is installed: it does all of the above idempotently, fills in the verifier memory from your `AGENTS.md`, and finishes when `apm-flow doctor` passes. Settings are documented in [workflow/spec/config.md](workflow/spec/config.md).
+The **apm-setup** skill does all of the above idempotently as well, starting with `apm-flow setup`, and finishes when `apm-flow doctor` passes. Settings are documented in [workflow/spec/config.md](workflow/spec/config.md).
 
 The config is two files. **`.github/apm.example.yml` is committed**: the repository's shared settings, which CI, the board and every clone read. **`.github/apm.yml` is yours and git-ignored**: only what you choose differently (provider, models, cap, schedule, notifications, report language, identity), layered over the example. `apm-flow config` prints the result. Never commit `.github/apm.yml`; agents don't either.
 
@@ -153,7 +171,7 @@ Subagents do the work, and approvals happen on GitHub.
 **Identity.**
 - `identity: human` (the default): agents act as the signed-in `gh` user, mark their comments, and you approve your own agent PRs with `/approve`.
 - `identity: app` with `appSlug` (strongly recommended): agents act as a GitHub App you create or reuse, so their issues, PRs and comments are told apart from yours and you can use the Approve button. Only that App's bot (`<appSlug>[bot]`) is trusted besides the maintainers. `apm-flow doctor` warns `identity.bot` while it is not set, and the overseer recommends it once per session.
-- Setting it up (the apm-setup skill, step 9, guides you): `apm-flow identity guide` lists what is left, with a link that opens GitHub's new-App form already filled in (name, no webhook, private, the permissions this repository needs; `--org <org>` for an organization), and lists those permissions as the form shows them under "Repository permissions": Contents, Issues and Pull requests *Read and write*; Metadata, Checks and Commit statuses *Read-only*; Workflows *Read and write* when the repository has `.github/workflows`; everything else *No access*; the webhook's "Active" unticked; installable "Only on this account". `apm-flow identity prompt` prints the same steps for an agent that can use your signed-in browser; it reports the slug, Client ID and the key's path, never the key. Then `apm-flow identity keys --client-id <id> --pem <file> --slug <slug>` saves the key (mode 600) and sets `identity: app`, and `apm-flow identity session --provider claude` puts the gh wrapper first on PATH for Claude Code sessions started in the primary checkout, where the overseer starts agents (other providers: it prints what to set); the headless dispatcher does that itself for the agents it starts. Doctor then checks the keys, the App, its installation on this repository and its permissions (failures, each with a fix), and warns about git's credential helper.
+- Setting it up (the apm-setup skill, step 9, guides you): `apm-flow identity guide` lists what is left, with a link that opens GitHub's new-App form already filled in (name, no webhook, private, the permissions this repository needs; `--org <org>` for an organization), and lists those permissions as the form shows them under "Repository permissions": Contents, Issues and Pull requests *Read and write*; Metadata, Checks and Commit statuses *Read-only*; Workflows *Read and write* when the repository has `.github/workflows`; everything else *No access*; the webhook's "Active" unticked; installable "Only on this account". It ends with a **Next** line: the one command or link to do now; run the guide again after each step. `apm-flow identity prompt` prints the same steps for an agent that can use your signed-in browser; it reports the App's slug and the key's path, never the key. `apm-flow identity keys --slug <slug>` then finds the Client ID on GitHub and the newest `<slug>.*.private-key.pem` in Downloads (or take `--client-id` and `--pem`), checks the key with GitHub, saves it (mode 600) and sets `identity: app`, and `apm-flow identity session --provider claude` puts the gh wrapper first on PATH for Claude Code sessions started in the primary checkout, where the overseer starts agents (other providers: it prints what to set); the headless dispatcher does that itself for the agents it starts. Doctor then checks the keys, the App, its installation on this repository and its permissions (failures, each with a fix), and warns about git's credential helper.
 
 **A repository that already has labels.** Its labels stay: unlisted labels only cause warnings and are never deleted without `--prune`. List the ones you want to keep in group `area` or `custom`, or rename them into the scheme with `aliases`. Do not reuse the kit's keys (`Priority:`, `Size:`, `Source:`) for your own labels; the config check rejects that. Details and an example: [labels.md](workflow/spec/labels.md).
 

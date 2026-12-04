@@ -9,9 +9,19 @@ compatibility: Requires a shell with git; installs or checks Node.js 22+, GitHub
 
 Every step is idempotent: check first, change only what is missing, and never overwrite the maintainer's choices. Use `apm-flow` commands rather than hand-written shell. Ask the maintainer only for what cannot be inferred. Stop at anything that needs their hands (installing system software, signing in, creating a GitHub App) and tell them the exact command or click.
 
-## 1. Find out where things stand
+## 1. Run the setup script first
 
-Run `apm-flow doctor`. If `apm-flow` is not found, go to step 2. Otherwise fix the failing checks in the order below. Each failure prints its fix.
+The mechanical part is a script; run it before anything else and let it lead:
+
+1. If `apm-flow` is not found, install it: `npm install -g github:Frees0u1/paseo-apm` (Node.js 22+ and git needed; see step 2 if they are missing).
+2. In the repository's primary checkout, run `apm-flow setup`. In order, it:
+   - checks the tools, the `gh` sign-in and push access;
+   - runs `apm-flow init`, `apm-flow labels sync` and `apm-flow skills install` for the agent CLIs it finds;
+   - runs doctor.
+3. If it prints `STOP`, do what its fix line says when you can (a command in this repository). When it needs the maintainer's hands, such as installing software or `gh auth login`, tell them the exact command and wait. Then run `apm-flow setup` again.
+4. When it passes, it prints "What is left". Do those items with the steps below: the repository's settings (step 4), the verifier memory, the bot identity (step 9).
+
+The steps below say what the script does and what it cannot: judgment and the maintainer's choices.
 
 ## 2. Tools
 
@@ -20,7 +30,7 @@ Run `apm-flow doctor`. If `apm-flow` is not found, go to step 2. Otherwise fix t
 | Node.js 22+ | `node --version` | ask the maintainer to install it (nodejs.org or their package manager) |
 | git | `git --version` | ask the maintainer to install it |
 | GitHub CLI 2.48+ | `gh --version` | https://cli.github.com |
-| apm-flow | `apm-flow version` | `npm install -g github:<owner>/paseo-apm` (or from npm once published); in a clone, `npm install -g .` |
+| apm-flow | `apm-flow version` | `npm install -g github:Frees0u1/paseo-apm` (a release: `#v<version>`); in a clone of the kit, `npm install -g .` |
 | the agent CLI for each provider in use | `claude --version`, `codex --version`, … | the provider's install docs |
 
 After upgrading apm-flow, always do step 6 again, because installed skills carry the version they were built for. Keep exactly one copy of the CLI on PATH (check with `which -a apm-flow`): agents may run with another PATH than your shell, for example with a tool's own Node first, and an old copy there misreads the config. `apm-flow doctor` warns about extra copies.
@@ -98,12 +108,13 @@ Never schedule `dispatch` for a repository where an interactive overseer also ru
 
 Agents work without it, as the maintainer's own login, but then nobody can tell their issues, PRs and comments from the maintainer's, and a maintainer cannot approve a PR they "wrote". Recommend it every time doctor warns `identity.bot`, and guide the maintainer through it unless they decline. Never assume a particular App: each maintainer creates or reuses their own.
 
-1. Run `apm-flow identity guide`. It lists the six steps with what is already done, and a link that opens GitHub's "new App" form with every field filled in (name, no webhook, private, the permissions this repository needs), and the permissions as the form labels them, to check or to set by hand on an App the maintainer reuses. For an organization's App, add `--org <org>`; for another name, `--name <name>`.
+1. Run `apm-flow identity guide`. It lists the steps with what is already done, ends with a **Next** line (the one command or link to do now), and has a link that opens GitHub's "new App" form with every field filled in (name, no webhook, private, the permissions this repository needs), and the permissions as the form labels them, to check or to set by hand on an App the maintainer reuses. For an organization's App, add `--org <org>`; for another name, `--name <name>`.
 2. Offer the maintainer two ways:
    - **By hand**: walk them through the guide one step at a time, rerunning it after each.
-   - **By a browser agent**: if they have an agent that can use their signed-in browser (Claude in Chrome, a computer-use agent), give them `apm-flow identity prompt` to paste. It creates and installs the App and reports only the slug, Client ID and the downloaded key's path, never the key itself. If you can use the browser yourself and the maintainer agrees, follow that prompt yourself.
+   - **By a browser agent**: if they have an agent that can use their signed-in browser (Claude in Chrome, a computer-use agent), give them `apm-flow identity prompt` to paste. It creates and installs the App and reports only the App's slug and the downloaded key's path, never the key itself. If you can use the browser yourself and the maintainer agrees, follow that prompt yourself.
    Creating the App, generating its key and installing it are the maintainer's actions on GitHub; never do them without their go-ahead.
-3. `apm-flow identity keys --client-id <id> --pem <path> --slug <slug>` checks the key with GitHub, saves it for this repository (mode 600; a rejected key or another App's key replaces nothing), and sets `identity: app` and `appSlug` in the maintainer's own `.github/apm.yml`. Then the downloaded .pem can be deleted.
+   Go step by step: after each one, run `apm-flow identity guide` again and do its Next line.
+3. `apm-flow identity keys --slug <slug>` finds the Client ID on GitHub and the newest `<slug>.*.private-key.pem` in Downloads (pass `--client-id` or `--pem` when they are elsewhere), checks the key with GitHub, saves it for this repository (mode 600; a rejected key or another App's key replaces nothing), and sets `identity: app` and `appSlug` in the maintainer's own `.github/apm.yml`. Then the downloaded .pem can be deleted.
 4. `apm-flow identity session --provider claude` puts the gh wrapper first on PATH for Claude Code sessions started in the primary checkout (`.claude/settings.local.json`, git-ignored), which is where the overseer starts agents. It copies the current PATH, so rerun it after changing PATH. The headless dispatcher puts the wrapper first on PATH itself for the agents it starts in worktrees. For other providers it prints what to set in the environment that launches them, not in the maintainer's own shell. git must use gh's credentials: `gh auth setup-git`.
 5. Run `apm-flow doctor`: it checks the keys, the App, that it is installed on this repository, and its permissions, with a fix for each. When the App was given new permissions later, the owner accepts them on the installation's page.
 

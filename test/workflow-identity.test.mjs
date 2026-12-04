@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { appChecks, botRecommendation } from "../workflow/lib/doctor.mjs";
 import { runAgent } from "../workflow/lib/dispatch.mjs";
-import { appFacts, browserPrompt, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
+import { appFacts, browserPrompt, findDownloadedKey, gitUsesGh, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 
 const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" });
@@ -59,7 +59,7 @@ test("identity: the new-App link is prefilled for a user or an organization, and
     "Commit statuses: Read-only",
     "Workflows: Read and write",
   ]);
-  assert.match(prompt, /apm-flow identity keys --client-id/);
+  assert.match(prompt, /apm-flow identity keys --slug <slug>/);
 });
 
 test("identity: appFacts reports missing keys, a rejected key, not installed and installed", async () => {
@@ -122,4 +122,34 @@ test("dispatch: with identity: app, agents it starts find the gh wrapper first o
   fs.rmSync(log);
   const human = await runAgent({ name: "node" }, args, os.tmpdir(), log, 10_000);
   assert.notEqual(human.output.trim(), WRAPPER_DIR);
+});
+
+test("identity: the newest downloaded key of the App is found, others are not", () => {
+  const dl = fs.mkdtempSync(path.join(os.tmpdir(), "apm-dl-"));
+  assert.equal(findDownloadedKey("my-bot", dl), null);
+  const old = path.join(dl, "my-bot.2026-01-01.private-key.pem");
+  const recent = path.join(dl, "my-bot.2026-12-04.private-key.pem");
+  fs.writeFileSync(old, "x");
+  fs.writeFileSync(recent, "x");
+  fs.writeFileSync(path.join(dl, "my-bot-two.2026-12-05.private-key.pem"), "x");
+  fs.utimesSync(old, new Date(2026, 0, 1), new Date(2026, 0, 1));
+  assert.equal(findDownloadedKey("my-bot", dl), recent);
+  assert.equal(findDownloadedKey("other", dl), null);
+  assert.equal(findDownloadedKey("my-bot", path.join(dl, "missing")), null);
+});
+
+test("identity: git's credential helper is recognized when it is gh's", () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-git-"));
+  spawnSync("git", ["init", "-q"], { cwd: repo });
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: path.join(repo, "none"), GIT_CONFIG_NOSYSTEM: "1" };
+  const saved = { ...process.env };
+  Object.assign(process.env, env);
+  try {
+    assert.equal(gitUsesGh(repo), false);
+    spawnSync("git", ["config", "credential.https://github.com.helper", "!/opt/homebrew/bin/gh auth git-credential"], { cwd: repo });
+    assert.equal(gitUsesGh(repo), true);
+  } finally {
+    for (const k of ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"]) if (saved[k] === undefined) delete process.env[k];
+    else process.env[k] = saved[k];
+  }
 });
