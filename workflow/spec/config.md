@@ -23,10 +23,10 @@ One file per repository, committed with it. Every workflow setting lives here, i
 | `commands.deploy` | `""` | Run in the primary checkout after a merge. Empty means no deploy step. |
 | `dispatch.provider` | `claude` | Provider for headless runs (`apm-flow dispatch`) and the default reviewer. |
 | `dispatch.maxImplementers` | `5` | The overseer's cap on implementers running in parallel. `apm-flow dispatch` does not use it: it runs one job at a time. |
-| `dispatch.timeoutMinutes` | `240` | A headless run is stopped after this long. |
+| `dispatch.timeoutMinutes` | `240` | A headless run is stopped after this long (a positive number). |
 | `dispatch.cooldownMinutes` | `30` | Wait after a provider limit when its message has no reset time. |
 | `schedule.jobs` | `[]` | Any of `dispatch`, `report`, `audit`. `apm-flow schedule install` sets them up, and doctor checks they are installed. |
-| `schedule.intervalMinutes` | `10` | How often scheduled jobs run. |
+| `schedule.intervalMinutes` | `10` | How often scheduled jobs run. With cron it must divide an hour (e.g. 10, 15) or be whole hours dividing a day. |
 | `quota.enabled` | `false` | Pause new work when the dispatch provider's usage reaches `quota.pausePercent`. |
 | `quota.pausePercent` | `90` | Threshold for any usage window. |
 | `review.providers` | `[]` | Reviewers for the parallel review round, assigned round-robin in this order. `[]` means `dispatch.provider`, then every provider under `providers`. |

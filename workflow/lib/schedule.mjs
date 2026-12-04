@@ -84,8 +84,15 @@ WantedBy=timers.target
 }
 
 const shq = (a) => `'${a.replace(/'/g, "'\\''")}'`;
+// cron can only express intervals that divide an hour, or whole hours that divide a day.
+export function cronTimes(minutes) {
+  if (minutes < 60 && 60 % minutes === 0) return `*/${minutes} * * * *`;
+  const hours = minutes / 60;
+  if (Number.isInteger(hours) && hours <= 24 && 24 % hours === 0) return hours === 24 ? "0 0 * * *" : `0 */${hours} * * *`;
+  throw new Error(`cron cannot run every ${minutes} minutes; use a divisor of 60 minutes or of 24 hours`);
+}
 export const renderCron = (spec) =>
-  `*/${spec.intervalMinutes} * * * * cd ${shq(spec.cwd)} && PATH=${shq(spec.pathEnv)} ${spec.program.map(shq).join(" ")} >> ${shq(spec.logFile)} 2>&1`;
+  `${cronTimes(spec.intervalMinutes)} cd ${shq(spec.cwd)} && PATH=${shq(spec.pathEnv)} ${spec.program.map(shq).join(" ")} >> ${shq(spec.logFile)} 2>&1`;
 
 export const platformKind = (platform = process.platform) => (platform === "darwin" ? "launchd" : platform === "linux" ? "systemd" : "cron");
 

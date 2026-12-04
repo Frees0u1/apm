@@ -24,7 +24,7 @@ Four sections, in this order. Each entry is one line, `- YYYY-MM-DD: <rule> (<so
 | `## Recurring pitfalls` | Mistakes that reached review more than once. |
 | `## Intentional (not bugs)` | Things that look wrong but are deliberate, so the verifier does not flag them. |
 
-Limits: at most 120 lines and 8000 bytes. `apm-flow memory check` and `apm-flow doctor` fail beyond them, and `apm-flow memory add` warns when an entry crosses them.
+Limits: at most 120 lines and 8000 bytes. `apm-flow memory check` fails beyond them. `apm-flow doctor` warns but does not fail, so an automatic `memory collect` that crosses the limit never stops agent runs; a missing file or section is a doctor failure. `apm-flow memory add` warns when an entry crosses the limit.
 
 ## Writing it
 

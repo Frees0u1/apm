@@ -65,6 +65,7 @@ export function parseConfig(text) {
   if (!isObj(c.providers)) errors.push("providers: a mapping of provider name to overrides");
   const n = c.dispatch.maxImplementers;
   if (!Number.isInteger(n) || n < 1) errors.push("dispatch.maxImplementers: a whole number of at least 1");
+  for (const k of ["timeoutMinutes", "cooldownMinutes"]) if (typeof c.dispatch[k] !== "number" || !(c.dispatch[k] > 0)) errors.push(`dispatch.${k}: a positive number of minutes`);
   if (typeof c.quota.pausePercent !== "number" || c.quota.pausePercent <= 0 || c.quota.pausePercent > 100) errors.push("quota.pausePercent: 1 to 100");
   if (!strList(c.schedule.jobs) || c.schedule.jobs.some((j) => !SCHEDULE_JOBS.includes(j))) errors.push(`schedule.jobs: any of ${SCHEDULE_JOBS.join(", ")}`);
   if (!Number.isInteger(c.schedule.intervalMinutes) || c.schedule.intervalMinutes < 1) errors.push("schedule.intervalMinutes: a whole number of minutes");
@@ -76,14 +77,16 @@ export function parseConfig(text) {
   if (!Array.isArray(r.domains) || r.domains.some((d) => !isObj(d) || typeof d.name !== "string" || !strList(d.paths) || !d.paths.length)) errors.push("review.domains: a list of {name, paths: [globs], focus}");
   if (typeof c.report.language !== "string" || !/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(c.report.language)) errors.push("report.language: a language tag such as en or zh-CN");
   if (typeof c.approveCommand !== "string" || !/^\S+$/.test(c.approveCommand)) errors.push("approveCommand: one word, e.g. /approve");
-  if (typeof c.verifierMemory !== "string" || !c.verifierMemory || path.isAbsolute(c.verifierMemory)) errors.push("verifierMemory: a path inside the repository");
-  if (typeof c.board.unblockTo !== "string") errors.push("board.unblockTo: a state label");
+  if (typeof c.verifierMemory !== "string" || !c.verifierMemory || path.isAbsolute(c.verifierMemory) || c.verifierMemory.split(/[\\/]/).includes("..")) errors.push("verifierMemory: a path inside the repository");
+  // The board applies the same rules to approveCommand and board.* (server/workflow.ts); a test keeps them aligned.
+  const states = Array.isArray(c.labels) ? c.labels.filter((l) => isObj(l) && l.group === "state").map((l) => l.name) : [];
+  if (typeof c.board.unblockTo !== "string" || (states.length && !states.includes(c.board.unblockTo)) || c.board.unblockTo === "Blocked") errors.push("board.unblockTo: a state label other than Blocked");
   try {
     new RegExp(c.board.verdictPattern);
   } catch {
     errors.push("board.verdictPattern: a regular expression");
   }
-  if (c.board.blockedTemplate && (!c.board.blockedTemplate.startsWith("<!-- apm:blocked -->") || !/\{reason\}/.test(c.board.blockedTemplate) || !/\{needed\}/.test(c.board.blockedTemplate))) errors.push("board.blockedTemplate: starts with <!-- apm:blocked --> and contains {reason} and {needed}");
+  if (c.board.blockedTemplate !== "" && (typeof c.board.blockedTemplate !== "string" || !c.board.blockedTemplate.startsWith("<!-- apm:blocked -->") || !/\{reason\}/.test(c.board.blockedTemplate) || !/\{needed\}/.test(c.board.blockedTemplate))) errors.push("board.blockedTemplate: starts with <!-- apm:blocked --> and contains {reason} and {needed}");
   if (!Array.isArray(c.labels)) errors.push("labels: a list");
   else {
     const seen = new Set();

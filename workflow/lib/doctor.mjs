@@ -29,7 +29,9 @@ export const check = (id, ok, detail, fix, level = "error") => ({ id, ok, level,
 export function memoryCheck(rel, text) {
   if (text === null) return check("memory", false, `${rel} is missing`, `${SETUP} (it writes the file from the repository's rules)`);
   const problems = checkMemory(text);
-  return check("memory", !problems.length, problems.length ? `${rel}: ${problems.join("; ")}` : `${rel} within limits`, `prune or fix ${rel} (rules: the kit's workflow/spec/memory.md)`);
+  // Over the size limit is a warning: memory collect can push it over, and that must not stop every agent run.
+  const oversize = problems.length && problems.every((p) => p.includes("prune to"));
+  return check("memory", !problems.length, problems.length ? `${rel}: ${problems.join("; ")}` : `${rel} within limits`, `prune or fix ${rel} (rules: the kit's workflow/spec/memory.md)`, oversize ? "warn" : "error");
 }
 
 // Skills of one provider: every unit present in some scope, and every present unit stamped with this CLI's version.

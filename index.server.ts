@@ -6,7 +6,7 @@ import {
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
 import { gh, whoami as ghWhoami } from "./server/gh";
-import { repoWorkflow } from "./server/workflow";
+import { allWorkflows, clearWorkflowCache } from "./server/workflow";
 
 export default function contribute(server: PluginServerContext) {
   useStore(server.registerSettings(apmSettings));
@@ -31,7 +31,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(legacyConfig, () => readLegacy());
   server.handle(repoWorkflows, async () => {
     const { repos } = await readSettings();
-    return { workflows: await Promise.all(repos.map(repoWorkflow)) };
+    clearWorkflowCache();
+    return { workflows: await allWorkflows(repos) };
   });
   server.handle(listRepos, async () => ({ repos: await board.listRepos() }));
   server.handle(boardIssues, async () => {

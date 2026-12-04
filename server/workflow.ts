@@ -22,6 +22,16 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     return { workflow: DEFAULT_WORKFLOW, error: `${WORKFLOW_FILE} is not valid YAML (${(e as Error).message.split("\n")[0]}); using defaults` };
   }
   const board = obj(doc.board) ?? {};
+  // The same rules as the CLI's validator (workflow/lib/config.mjs), checked before the schema: a test keeps them aligned.
+  const errors: string[] = [];
+  if (doc.approveCommand !== undefined && !(typeof doc.approveCommand === "string" && /^\S+$/.test(doc.approveCommand))) {
+    errors.push("approveCommand: one word, e.g. /approve");
+    delete doc.approveCommand;
+  }
+  if (board.blockedTemplate !== undefined && board.blockedTemplate !== "" && !(typeof board.blockedTemplate === "string" && board.blockedTemplate.startsWith("<!-- apm:blocked -->"))) {
+    errors.push("board.blockedTemplate: starts with <!-- apm:blocked -->");
+    delete board.blockedTemplate;
+  }
   const states = Array.isArray(doc.labels) ? doc.labels.map(obj).filter((l) => l?.group === "state").map((l) => l!.name) : [];
   const candidate: Raw = {
     stateLabels: states.length ? states : undefined,
@@ -34,7 +44,6 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     stateLabels: "labels", verdictPattern: "board.verdictPattern", selfApprove: "approveCommand",
     "blocked.template": "board.blockedTemplate", "blocked.unblockTo": "board.unblockTo",
   };
-  const errors: string[] = [];
   for (let i = 0; i < 5; i++) {
     const parsed = workflowSchema.safeParse(candidate);
     if (parsed.success) {
@@ -60,6 +69,17 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
 
 const TTL_MS = 60_000;
 const cache = new Map<string, { at: number; value: Promise<RepoWorkflow> }>();
+// Settings asks for fresh values, so an edited .github/apm.yml shows at once there.
+export const clearWorkflowCache = () => cache.clear();
+
+// For Settings: one repository that cannot be read shows its error with defaults, without hiding the others.
+export async function allWorkflows(repos: string[]): Promise<RepoWorkflow[]> {
+  const results = await Promise.allSettled(repos.map(repoWorkflow));
+  return results.map((r, i) => (r.status === "fulfilled" ? r.value : {
+    repo: repos[i], source: "defaults", url: `https://github.com/${repos[i]}`, workflow: DEFAULT_WORKFLOW,
+    error: `Could not read ${WORKFLOW_FILE}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`,
+  }));
+}
 
 // Cached briefly so a board refresh reads each repository's file once a minute at most.
 export function repoWorkflow(repo: string): Promise<RepoWorkflow> {
