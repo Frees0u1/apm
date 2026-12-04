@@ -36,3 +36,12 @@ export function firstLine(md: string): string {
   const line = md.split("\n").find((l) => l.replace(/[*_`#>\s-]/g, "") !== "") ?? "";
   return line.replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
 }
+
+// RPC errors arrive wrapped by the transport ("Request failed: <reason> requestType=… code=…"); keep the reason.
+export function errorText(message: string): string {
+  return message
+    .replace(/^\s*Request failed:\s*/i, "")
+    .replace(/\s*\(?\s*requestType=\S+(\s+code=\S+)?\s*\)?\s*$/i, "")
+    .replace(/^gh:\s*/, "")
+    .trim() || message;
+}

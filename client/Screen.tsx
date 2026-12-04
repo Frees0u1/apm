@@ -15,7 +15,7 @@ import {
   type Config, type Issue, type Pr,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
-import { age, enterChoice, firstLine, matchesRepo, neededPreview } from "./format";
+import { age, enterChoice, errorText, firstLine, matchesRepo, neededPreview } from "./format";
 
 type C = PluginScreenProps["theme"]["colors"];
 // multi: several repositories are on the boards, so cards name their repository.
@@ -32,7 +32,7 @@ function useUi(): Ui {
 const REFRESH_MS = 60_000;
 const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 const TABULAR = ["tabular-nums"] as ["tabular-nums"];
-const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const msg = (e: unknown) => errorText(e instanceof Error ? e.message : String(e));
 const signedOut = (e: unknown) => msg(e).includes(GH_SIGNED_OUT);
 const open = (url: string) => void openExternalUrl(url).catch(() => {});
 // react-native-web passes `hovered` to Pressable style functions; RN's types only declare `pressed`.
@@ -74,7 +74,8 @@ export function ApmScreen({ theme, layout }: PluginScreenProps) {
   // The compact column picked per board, kept across board switches.
   const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined });
   const prs = usePrs(configured);
-  const toReview = prs.data?.prs.filter((p) => p.column === "review").length ?? 0;
+  // Your own PRs wait on others, not on you.
+  const toReview = prs.data?.prs.filter((p) => p.column === "review" && !p.mine).length ?? 0;
 
   let body: ReactNode;
   if (cfg.isLoading) body = <Loading />;
@@ -479,7 +480,7 @@ function PrCard({ pr }: { pr: Pr }) {
     const t = setTimeout(() => setConfirming(false), 5000);
     return () => clearTimeout(t);
   }, [confirming, mut.isPending]);
-  const canApprove = pr.column === "review" || pr.column === "changes";
+  const canApprove = !pr.mine && (pr.column === "review" || pr.column === "changes");
   const check = CHECKS[pr.checks];
   const stale = mut.error && msg(mut.error).includes(STALE_HEAD);
   const sha7 = sha.slice(0, 7);
@@ -488,8 +489,9 @@ function PrCard({ pr }: { pr: Pr }) {
     <Card>
       <TitleLink title={pr.title} url={pr.url} label={`Open PR ${refOf(pr, multi)}`} />
       <Meta label={`${refOf(pr, multi)} by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>{tagOf(pr, multi)}#{pr.number} · {pr.author} · {age(pr.updatedAt)}</Meta>
-      {pr.state || check ? (
+      {pr.mine || pr.state || check ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+          {pr.mine ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
           {pr.state ? (
             <View style={{ backgroundColor: c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
               <Text style={{ fontSize: 12, fontWeight: "500", lineHeight: 20, color: c.foregroundMuted }}>{pr.state}</Text>

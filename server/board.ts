@@ -92,6 +92,7 @@ async function repoPrs(repo: string, stateLabels: string[], me: string): Promise
     return {
       repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column: prColumn(p, me),
       checks: checksOf(p.statusCheckRollup), state: stateOf(stateLabels, p.labels), headSha: p.headRefOid, updatedAt: p.updatedAt,
+      mine: p.author.login.toLowerCase() === me.toLowerCase(),
     };
   });
 }
@@ -99,7 +100,12 @@ async function repoPrs(repo: string, stateLabels: string[], me: string): Promise
 // Approval is pinned to the commit the user saw: refuse if the head moved, so unseen code is never approved.
 export async function approvePr(repo: string, number: number, headSha: string): Promise<void> {
   await checkRepo(repo);
-  const head = (await gh(["pr", "view", String(number), "-R", repo, "--json", "headRefOid", "--jq", ".headRefOid"])).trim();
+  const [pr, me] = await Promise.all([
+    ghJson<{ headRefOid: string; author: { login: string } }>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,author"]),
+    whoami(),
+  ]);
+  if (pr.author.login.toLowerCase() === me.toLowerCase()) throw new Error("You can't approve your own pull request.");
+  const head = pr.headRefOid;
   if (head !== headSha) throw new Error(STALE_HEAD);
   await gh(["api", "-X", "POST", `repos/${repo}/pulls/${number}/reviews`, "--input", "-"], JSON.stringify({ commit_id: head, event: "APPROVE" }));
 }

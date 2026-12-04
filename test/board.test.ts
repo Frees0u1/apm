@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blockerOf, bodyExcerpt, checksOf, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
+import { blockerOf, bodyExcerpt, checksOf, ghErrorText, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
 import { BLOCKED_TEMPLATE, configSchema, markerRegex, unblockProblem, unblockTarget, uniqRepos, upgradeConfig } from "../shared/contracts.ts";
 
 const S = ["Backlog", "Todo", "Doing"];
@@ -124,4 +124,18 @@ test("issue body excerpt: HTML tags and images removed, alt text kept", () => {
   assert.equal(bodyExcerpt("![](https://x/y.png)\n\nFix the crash."), "Fix the crash.");
   assert.equal(bodyExcerpt("![trace](https://x/t.png) Crash on open"), "trace Crash on open");
   assert.equal(bodyExcerpt("<details><summary>Logs</summary>\n\nstack\n</details>\nReal text"), "Logs\n\nstack\n\nReal text");
+});
+
+test("gh errors: GitHub's specific reason beats the HTTP summary", () => {
+  const summary = "gh: Unprocessable Entity (HTTP 422)\n";
+  const cases: [string, string][] = [
+    ['{"message":"Unprocessable Entity","errors":["Can not approve your own pull request"]}', "Can not approve your own pull request"],
+    ['{"message":"Validation Failed","errors":[{"resource":"Issue","code":"custom","message":"Label does not exist"},{"code":"missing"}]}', "Label does not exist"],
+    ['{"message":"Not Found","documentation_url":"https://docs.github.com/rest"}', "Not Found"],
+    ["not json at all", "gh: Unprocessable Entity (HTTP 422)"],
+    ["", "gh: Unprocessable Entity (HTTP 422)"],
+  ];
+  for (const [stdout, want] of cases) assert.equal(ghErrorText(summary, stdout), want, stdout);
+  // the signed-out text still reaches signedOut() unchanged when there is no body
+  assert.ok(signedOut(ghErrorText("To get started with GitHub CLI, please run:  gh auth login")));
 });

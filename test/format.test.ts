@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { age, enterChoice, firstLine, matchesRepo, neededPreview } from "../client/format.ts";
+import { age, enterChoice, errorText, firstLine, matchesRepo, neededPreview } from "../client/format.ts";
 import { bodyExcerpt } from "../server/logic.ts";
 
 test("card age is compact and rounds down", () => {
@@ -44,4 +44,11 @@ test("first line of an issue body, as plain text", () => {
 test("card first line, from the server's cleaned excerpt, skips images and HTML", () => {
   assert.equal(firstLine(bodyExcerpt("![](https://x/y.png)\n<details><summary>Why</summary>\nBecause</details>")!), "Why");
   assert.equal(firstLine(bodyExcerpt('<img src="a.png">\n\n## Goal\nShip it')!), "Goal");
+});
+
+test("error text drops the RPC transport wrapper", () => {
+  assert.equal(errorText("Request failed: gh: Unprocessable Entity (HTTP 422) requestType=plugin.rpc.invoke.request code=handler_error"), "Unprocessable Entity (HTTP 422)");
+  assert.equal(errorText("Request failed: You can't approve your own pull request. (requestType=plugin.rpc.invoke.request code=handler_error)"), "You can't approve your own pull request.");
+  assert.equal(errorText("gh is not signed in"), "gh is not signed in");
+  assert.equal(errorText("Plain reason"), "Plain reason");
 });

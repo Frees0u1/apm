@@ -102,6 +102,8 @@ export const prSchema = z.object({
   state: z.string().nullable(),
   headSha: z.string(),
   updatedAt: z.string(),
+  // Authored by the signed-in user: GitHub refuses to let you approve it.
+  mine: z.boolean(),
 });
 export type Pr = z.infer<typeof prSchema>;
 

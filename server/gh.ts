@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { GH_SIGNED_OUT, type Config } from "../shared/contracts";
-import { signedOut } from "./logic";
+import { ghErrorText, signedOut } from "./logic";
 import { readConfig } from "./config";
 
 const run = promisify(execFile);
@@ -37,9 +37,9 @@ export async function gh(args: string[], input?: string, config?: Config): Promi
     if (input !== undefined) child.child.stdin?.end(input);
     return (await child).stdout;
   } catch (e) {
-    const err = e as { code?: string; stderr?: string; message: string };
+    const err = e as { code?: string; stderr?: string; stdout?: string; message: string };
     if (err.code === "ENOENT") throw new Error(`gh not found (${c.ghPath}). Install the GitHub CLI or set ghPath in Settings.`);
-    const text = (err.stderr || err.message).trim();
+    const text = err.stderr || err.stdout ? ghErrorText(err.stderr ?? "", err.stdout) : err.message.trim();
     throw new Error(signedOut(text) ? GH_SIGNED_OUT : text);
   }
 }

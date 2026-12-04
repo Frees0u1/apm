@@ -71,3 +71,20 @@ export function bodyExcerpt(body: string, max = 600): string | null {
   }
   return out || `${text.slice(0, max).trimEnd()}…`;
 }
+
+// gh api prints GitHub's JSON error body on stdout and only a summary ("gh: Unprocessable Entity (HTTP 422)") on
+// stderr. Prefer the body's specific reasons: errors[] (strings or { message }), else its message, else stderr.
+export function ghErrorText(stderr: string, stdout = ""): string {
+  let body: { message?: unknown; errors?: unknown } | null = null;
+  try {
+    body = JSON.parse(stdout);
+  } catch {
+    // not a JSON error body
+  }
+  const errors = Array.isArray(body?.errors)
+    ? body.errors.map((e) => (typeof e === "string" ? e : typeof e?.message === "string" ? e.message : "")).filter(Boolean)
+    : [];
+  if (errors.length) return errors.join("; ");
+  if (typeof body?.message === "string" && body.message) return body.message;
+  return stderr.trim();
+}
