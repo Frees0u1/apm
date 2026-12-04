@@ -58,7 +58,7 @@ discover -> dispatch -> follow up -> verdict -> report -> discover
 
 | Role | Model | Does | Report `role` |
 |---|---|---|---|
-| Implementer | from `.github/apm.yml` (`providers.<name>.models`: by the mode label, then the size label, then `default`) | apm-work-issue: implement (own worktree), review rounds, PR | `implementer` |
+| Implementer | from `.github/apm.yml` (`providers.<name>.models`: a mode label decides alone, else the size label, else `default`) | apm-work-issue: implement (own worktree), review rounds, PR | `implementer` |
 | Verifier | the `apm-verifier` agent (read only) | checks process trail, requirements, maintainer comments | `verifier` |
 | Lander | the PR's implementer, called back | apm-work-issue: land | `lander` |
 | Planner | a fresh agent | turns a large issue into a tracker of child issues (section 4) | `planner` |

@@ -74,21 +74,24 @@ const priority = (issue, catalog) => {
 };
 
 // Highest priority first, then lowest number; issues that depend on a still-open issue wait.
-export function pickIssue(issues, openNumbers, dependsPattern, catalog = []) {
+export function pickIssue(issues, openNumbers, dependsPattern, catalog) {
+  if (!Array.isArray(catalog)) throw new Error("pickIssue needs the label catalog (config.labels)");
   const re = new RegExp(dependsPattern, "gi");
   const waits = (issue) => [...(issue.body || "").matchAll(re)].some((m) => openNumbers.has(Number(m[1])));
   return issues.filter((i) => !waits(i)).sort((a, b) => priority(a, catalog) - priority(b, catalog) || a.number - b.number)[0] || null;
 }
 
-// The model for an issue: its mode label, then its size label, looked up in `models` by full label name or by the
-// part after `Key:` (so `Size:S` matches `S`), then `default`. An empty string means the provider's default.
-export function modelFor(issue, models = {}, catalog = []) {
+// The model for an issue. A mode label decides alone: its model, else `default` (size is not consulted). Without a
+// mode label, the size label's model, else `default`. Labels are looked up in `models` by full name or by the part
+// after `Key:` (so `Size:S` matches `S`). An empty string means the provider's default.
+export function modelFor(issue, models, catalog) {
+  if (!Array.isArray(catalog)) throw new Error("modelFor needs the label catalog (config.labels)");
+  models ||= {};
   const lookup = (name) => models[name] ?? models[name.slice(name.indexOf(":") + 1)];
-  for (const group of ["mode", "size"]) {
-    const hit = inGroup(issue, catalog, group).map(lookup).find((m) => m !== undefined);
-    if (hit !== undefined) return hit;
-  }
-  return models.default ?? "";
+  const [mode] = inGroup(issue, catalog, "mode");
+  if (mode) return lookup(mode) ?? models.default ?? "";
+  const hit = inGroup(issue, catalog, "size").map(lookup).find((m) => m !== undefined);
+  return hit ?? models.default ?? "";
 }
 
 // The state an issue ends in after a work-issue run (null: closed, no state).

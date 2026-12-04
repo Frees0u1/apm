@@ -94,14 +94,16 @@ test("labels by group, not name: a repository's own priority and size names work
   assert.equal(modelFor({ labels: ["Size:S"] }, { S: "small", default: "big" }, own), "big");
 });
 
-test("modelFor: mode, then size (full name or the part after Key:), then default; empty means the provider default", () => {
+test("modelFor: a mode label decides alone (its model or default); else size by full name or after Key:; else default", () => {
   const models = { S: "small", default: "big" };
   assert.equal(modelFor({ labels: ["Size:S"] }, models, catalog), "small");
   assert.equal(modelFor({ labels: ["Size:S"] }, { "Size:S": "exact", S: "small" }, catalog), "exact");
-  assert.equal(modelFor({ labels: ["Size:S", "Explore"] }, models, catalog), "small");
+  assert.equal(modelFor({ labels: ["Size:S", "Explore"] }, models, catalog), "big");
   assert.equal(modelFor({ labels: ["Size:S", "Explore"] }, { ...models, Explore: "deep" }, catalog), "deep");
   assert.equal(modelFor({ labels: ["Size:M"] }, models, catalog), "big");
   assert.equal(modelFor({ labels: [] }, {}, catalog), "");
+  assert.throws(() => modelFor({ labels: [] }, models), /label catalog/);
+  assert.throws(() => pickIssue([], new Set(), "#(\\d+)"), /label catalog/);
 });
 
 test("results and branches", () => {

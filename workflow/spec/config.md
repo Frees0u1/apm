@@ -43,7 +43,7 @@ The adapter table in [`workflow/lib/providers.mjs`](../lib/providers.mjs) knows 
 | | Claude Code (`claude`) | Codex (`codex`) |
 |---|---|---|
 | headless run | `claude -p {prompt} --model={model} --permission-mode acceptEdits` | `codex exec --sandbox workspace-write -C {cwd} --model={model} {prompt}` (checked against Codex CLI 0.173.0) |
-| models (by mode label, then size label: full name or the part after `Key:`) | `S: sonnet`, `default: opus` | provider default |
+| models (a mode label decides alone, its model or `default`; otherwise the size label; by full name or the part after `Key:`) | `S: sonnet`, `default: opus` | provider default |
 | review tool | skill `code-review`; headless `claude -p "Run the code-review skill …"` | `codex exec review --base {base} "Review only these files: {files}. Focus: {focus} …"` (read-only sandbox) |
 | skills (user / project) | `~/.claude/skills` / `.claude/skills` | `~/.agents/skills` / `.agents/skills` |
 | agents (user / project) | `~/.claude/agents/*.md` / `.claude/agents` | `~/.codex/agents/*.toml` / `.codex/agents` |

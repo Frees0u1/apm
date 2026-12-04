@@ -21,7 +21,7 @@ Every label has a `group`. The kit finds labels by group, never by name: only th
 | `state` | `Backlog`, `Triage`, `PendingPick`, `Working`, `PendingDesign`, `PendingReview`, `Blocked` | drives the workflow ([states.md](states.md)) | exactly one on every open issue, none on closed issues, at most one on an open PR |
 | `priority` | `Priority:P0` broken or losing data, `P1` clear pain, `P2` nice to have, `P3` low | orders the queue by list order, first is highest; no priority sorts last | at most one |
 | `size` | `Size:S` about an hour, `Size:M` 1–3 hours, `Size:L` should be split | selects the model: `providers.<name>.models` by full label name, or by the part after `Key:` (`S`) | at most one |
-| `mode` | `Explore` delivers a report, `Design` puts a design draft first on a draft PR | selects the model like size, before it; the skills give `Explore` and `Design` their meaning | at most one |
+| `mode` | `Explore` delivers a report, `Design` puts a design draft first on a draft PR | decides the model alone: its entry in `models`, else `default` (size is then ignored); the skills give `Explore` and `Design` their meaning | at most one |
 | `source` | none by default, e.g. `Source:Ops` for an automation's own issues | an automation deduplicates on it | any number; never add it to issues people opened |
 | `area` | none; the repository's own | never read | any number |
 | `custom` | none; the repository's own | never read | any number |
