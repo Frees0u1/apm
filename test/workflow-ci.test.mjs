@@ -88,3 +88,23 @@ test("ci: a failed poll is retried; three in a row end the wait", async () => {
   assert.equal((await waitCi(flaky, { ...c, intervalMs: 10_000 })).state, "pass");
   await assert.rejects(waitCi(() => { throw new Error("HTTP 502"); }, { ...clock(), intervalMs: 10_000 }), /HTTP 502/);
 });
+
+test("ci: waits until the PR's head is the commit just pushed, so the old head's checks never answer for it", () => {
+  const gh = (headSha) => ({
+    json: (...args) => {
+      if (args[1].endsWith("/pulls/9")) return { head: { sha: headSha, ref: "agent/issue-9" } };
+      if (args[1].includes("/check-runs")) return [{ check_runs: [run(1, "check", "completed", "success")] }];
+      return [{ statuses: [] }];
+    },
+  });
+  const stale = fetchCi(gh("old1234aaaa"), 9, { sha: "new5678bbbb", branch: "agent/issue-9" });
+  assert.equal(stale.state, "pending");
+  assert.equal(stale.expected, "new5678bbbb");
+  assert.match(formatCi({ ...stale, state: "timeout" }), /head is still old1234, not new5678 .*Push it/);
+  assert.equal(fetchCi(gh("new5678bbbb"), 9, { sha: "new5678bbbb", branch: "agent/issue-9" }).state, "pass");
+  // Another branch's checkout (the primary, a verifier elsewhere) says nothing about this PR's head.
+  assert.equal(fetchCi(gh("old1234aaaa"), 9, { sha: "new5678bbbb", branch: "main" }).state, "pass");
+  // --head has no branch and always applies; an abbreviated sha matches.
+  assert.equal(fetchCi(gh("old1234aaaa"), 9, { sha: "new5678" }).state, "pending");
+  assert.equal(fetchCi(gh("new5678bbbb"), 9, { sha: "new5678" }).state, "pass");
+});

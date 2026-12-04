@@ -27,8 +27,13 @@ export function ciVerdict(checkRuns = [], statuses = []) {
 }
 
 // The head commit and its checks, fetched fresh on every poll so a push during the wait is followed.
-export function fetchCi(gh, pr) {
-  const sha = gh.json("api", `repos/{owner}/{repo}/pulls/${pr}`).head.sha;
+// expect ({sha, branch?}): the commit the caller just pushed. GitHub shows a push on the PR a few seconds late, and
+// until then the old head's checks would answer for the new commit, so the PR waits ("pending", stale) until its
+// head is expect.sha. With a branch, only when the PR's head branch is that branch (the caller's own checkout).
+export function fetchCi(gh, pr, expect = null) {
+  const head = gh.json("api", `repos/{owner}/{repo}/pulls/${pr}`).head;
+  const sha = head.sha;
+  if (expect?.sha && (!expect.branch || expect.branch === head.ref) && !sha.startsWith(expect.sha)) return { sha, expected: expect.sha, state: "pending", checks: [] };
   const pages = gh.json("api", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`, "--paginate", "--slurp") || [];
   const runs = pages.flatMap((p) => p.check_runs || []);
   const statusPages = gh.json("api", `repos/{owner}/{repo}/commits/${sha}/status?per_page=100`, "--paginate", "--slurp") || [];
@@ -66,6 +71,7 @@ export function formatCi(v) {
   const n = (b) => v.checks.filter((c) => c.bucket === b).length;
   const lines = v.checks.filter((c) => c.bucket === "fail" || c.bucket === "pending").map((c) => `${c.bucket.padEnd(7)} ${c.name}${c.url ? `  ${c.url}` : ""}`);
   const head = `ci ${v.state} on ${v.sha.slice(0, 7)}`;
+  if (v.expected) return `${head}: the PR's head is still ${v.sha.slice(0, 7)}, not ${v.expected.slice(0, 7)} (your HEAD, or --head). Push it, or pull if the PR moved on, then run apm-flow ci again.`;
   const tail = {
     pass: `${n("pass")} passed${n("skip") ? `, ${n("skip")} skipped` : ""}`,
     none: "no checks reported; nothing to wait for",
