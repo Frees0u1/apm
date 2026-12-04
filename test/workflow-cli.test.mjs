@@ -5,17 +5,19 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { CLI_COMMANDS } from "../workflow/lib/lint.mjs";
+import { TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 
 // A stub gh on PATH that records every call, so a test can prove nothing was sent to GitHub.
 const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-cli-"));
 const log = path.join(bin, "calls.txt");
 fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\necho "$*" >> ${JSON.stringify(log)}\necho '[]'\n`, { mode: 0o755 });
-const cli = (...args) => {
+const cliIn = (cwd, ...args) => {
   fs.rmSync(log, { force: true });
-  const r = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: PACKAGE_ROOT, encoding: "utf8", env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+  const r = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd, encoding: "utf8", env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
   return { ...r, calls: fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "" };
 };
+const cli = (...args) => cliIn(PACKAGE_ROOT, ...args);
 
 test("cli: --help prints usage and writes nothing", () => {
   const r = cli("labels", "sync", "--help");
@@ -40,4 +42,18 @@ test("cli: an unknown flag is a usage error (exit 2) before anything runs", () =
   const t = cli("report", "template", "--role", "implementer", "--status", "failed", "--issue", "3");
   assert.equal(t.status, 0);
   assert.match(t.stdout, /"next": "retry"/);
+});
+
+test("cli: after `--` everything is positional, so an entry may start with a dash", () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
+  spawnSync("git", ["init", "-q"], { cwd: repo });
+  fs.mkdirSync(path.join(repo, ".github"));
+  const template = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.yml"), "utf8");
+  fs.writeFileSync(path.join(repo, ".github", "apm.yml"), template.replace("[octocat]", "[alice]"));
+  fs.mkdirSync(path.join(repo, ".github", "apm"));
+  fs.writeFileSync(path.join(repo, ".github", "apm", "verifier-memory.md"), MEMORY_TEMPLATE);
+  const r = cliIn(repo, "memory", "add", "--section", "pitfalls", "--", "- a rule --json");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(fs.readFileSync(path.join(repo, ".github", "apm", "verifier-memory.md"), "utf8"), /a rule --json/);
+  assert.equal(cliIn(repo, "memory", "add", "--section", "pitfalls", "- a rule").status, 2); // without `--`, a usage error
 });

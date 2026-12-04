@@ -35,7 +35,7 @@ Setup
                                             the optional overseer guard (providers with PreToolUse hooks)
   identity path|token                       the GitHub App wrapper dir, or a token (identity: app)
   memory path|check                         the verifier memory file, and its size and sections
-  memory add --section <${Object.keys(SECTIONS).join("|")}> "<entry>"
+  memory add --section <${Object.keys(SECTIONS).join("|")}> [--] "<entry>"
   memory collect --pr <n>|--issue <n>       add the lessons a verifier proposed in its latest apm:report comment
 
 Work
@@ -65,14 +65,27 @@ Maintenance
   version`;
 
 const argv = process.argv.slice(2);
-const flag = (name) => {
+// Flags and options are looked up only before `--`; everything after it is positional.
+const flagIndex = (name) => {
   const i = argv.indexOf(name);
+  const end = argv.indexOf("--");
+  return end >= 0 && i > end ? -1 : i;
+};
+// Positional arguments from index `from`, without the `--` separator.
+const positional = (from) => {
+  const a = argv.slice(from);
+  const i = a.indexOf("--");
+  if (i >= 0) a.splice(i, 1);
+  return a;
+};
+const flag = (name) => {
+  const i = flagIndex(name);
   if (i < 0) return false;
   argv.splice(i, 1);
   return true;
 };
 const option = (name, fallback) => {
-  const i = argv.indexOf(name);
+  const i = flagIndex(name);
   if (i < 0) return fallback;
   const v = argv[i + 1];
   argv.splice(i, 2);
@@ -126,6 +139,7 @@ function checkArgs(cmd, args) {
   const bad = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
+    if (a === "--") break;
     if (a === "--help" || a === "-h") {
       console.log(usage(cmd));
       process.exit(0);
@@ -321,7 +335,7 @@ async function main() {
     case "watch": {
       const { config, gh } = ctx();
       const interval = Number(option("--interval", "120")) * 1000;
-      return console.log(`${envelope.OVERSEER_REMINDER}\n\n${await watch(config, gh, argv.slice(1), { intervalMs: interval })}`);
+      return console.log(`${envelope.OVERSEER_REMINDER}\n\n${await watch(config, gh, positional(1), { intervalMs: interval })}`);
     }
     case "pr-label": {
       const { gh } = ctx();
@@ -448,7 +462,7 @@ async function main() {
       }
       if (sub !== "add") fail("memory path|check|add|collect");
       const section = option("--section");
-      const entry = argv.slice(2).join(" ");
+      const entry = positional(2).join(" ");
       const out = addEntry(text, section, entry);
       if (!out.added) return console.log("An equivalent entry exists; nothing added.");
       fs.writeFileSync(file, out.text);
