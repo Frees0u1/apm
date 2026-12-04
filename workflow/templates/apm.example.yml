@@ -1,4 +1,5 @@
-# APM workflow configuration. Reference: workflow/spec/config.md in the paseo-apm package.
+# APM workflow configuration shared by this repository: commit this file. Each developer layers their own choices
+# over it in .github/apm.yml, which is git-ignored (apm-flow init writes it). Reference: workflow/spec/config.md.
 
 # Only these GitHub logins give signals (approve, reject, feedback, unblock replies).
 # The first one is requested as reviewer on agent PRs and assigned to agent issues.

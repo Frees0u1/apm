@@ -1,4 +1,5 @@
-# APM workflow configuration for this repository (it uses its own kit). Reference: workflow/spec/config.md.
+# APM workflow configuration shared by this repository (it uses its own kit): committed. Your own choices go in
+# .github/apm.yml, git-ignored and layered over this file (apm-flow init writes it). Reference: workflow/spec/config.md.
 
 # Only these GitHub logins give signals (approve, reject, feedback, unblock replies).
 # The first one is requested as reviewer on agent PRs and assigned to agent issues.

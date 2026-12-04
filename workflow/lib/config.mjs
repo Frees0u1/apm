@@ -8,6 +8,9 @@ import { repoSlug } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
 
 export const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// Two files make a repository's config (workflow/spec/config.md): the committed example, shared by everyone and read
+// by CI and the board, and each developer's own git-ignored file, layered over it.
+export const EXAMPLE_PATH = ".github/apm.example.yml";
 export const CONFIG_PATH = ".github/apm.yml";
 export const SCHEDULE_JOBS = ["dispatch", "report", "audit"];
 const KNOWN_PROVIDERS = ["claude", "codex"];
@@ -51,15 +54,38 @@ const DEFAULTS = {
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
 const strList = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
 
-// Returns { config, errors }: defaults filled in, every problem listed (not just the first).
-export function parseConfig(text) {
+// The personal file over the example: mappings merge key by key, anything else (a list, a value) replaces.
+export function overlay(base, top) {
+  if (!isObj(base) || !isObj(top)) return top === undefined ? base : top;
+  const out = { ...base };
+  for (const [k, v] of Object.entries(top)) out[k] = overlay(base[k], v);
+  return out;
+}
+
+// One file's YAML as a mapping; an empty file is {}. Throws with the file's name.
+export function readYaml(text, name) {
   let raw;
   try {
     raw = YAML.parse(text) ?? {};
   } catch (e) {
-    return { config: null, errors: [`not valid YAML: ${e.message.split("\n")[0]}`] };
+    throw new Error(`${name}: not valid YAML: ${e.message.split("\n")[0]}`);
   }
-  if (!isObj(raw)) return { config: null, errors: ["the file must be a mapping"] };
+  if (!isObj(raw)) throw new Error(`${name}: the file must be a mapping`);
+  return raw;
+}
+
+// Returns { config, errors }: defaults filled in, every problem listed (not just the first).
+export function parseConfig(text) {
+  let raw;
+  try {
+    raw = readYaml(text, "config");
+  } catch (e) {
+    return { config: null, errors: [e.message.replace(/^config: /, "")] };
+  }
+  return validateConfig(raw);
+}
+
+export function validateConfig(raw) {
   const c = { ...DEFAULTS, ...raw };
   for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
   c.dispatch.backlog = { ...DEFAULTS.dispatch.backlog, ...(isObj(raw.dispatch?.backlog) ? raw.dispatch.backlog : {}) };
@@ -142,16 +168,26 @@ export function primaryRoot(cwd = process.cwd()) {
   return path.basename(common) === ".git" ? path.dirname(common) : repoRoot(cwd);
 }
 
-// The verifier memory file. It is git-ignored by default, so it exists only in the primary checkout, and a linked
-// worktree (where agents work) reads that copy. A repository that tracks the file reads the checkout's own copy.
-export function memoryFile(root, rel) {
+// A git-ignored file (the personal config, the verifier memory) exists only in the primary checkout; a linked
+// worktree, where agents work, uses that copy. A tracked file is the checkout's own. null when neither exists.
+export function localFile(root, rel) {
   const here = path.join(root, rel);
   if (fs.existsSync(here)) return here;
   try {
-    return path.join(primaryRoot(root), rel);
+    const there = path.join(primaryRoot(root), rel);
+    return fs.existsSync(there) ? there : null;
   } catch {
-    return here;
+    return null;
   }
+}
+
+// The verifier memory file; where it would be created when there is none yet.
+export const memoryFile = (root, rel) => localFile(root, rel) ?? path.join(root, rel);
+
+// The files behind the config: the committed example in this checkout, and the personal file (see localFile).
+export function configFiles(root) {
+  const example = path.join(root, EXAMPLE_PATH);
+  return { example: fs.existsSync(example) ? example : null, personal: localFile(root, CONFIG_PATH) };
 }
 
 export function isTracked(root, rel) {
@@ -173,12 +209,16 @@ export function ensureIgnored(root, rel) {
   return true;
 }
 
+// The effective config: the personal file layered over the example. Either may be missing, not both. A repository
+// from before the split (a committed .github/apm.yml, no example) works as before.
 export function loadConfig(root = repoRoot()) {
-  const file = path.join(root, CONFIG_PATH);
-  if (!fs.existsSync(file)) throw new Error(`${CONFIG_PATH} not found in ${root}. Run \`apm-flow init\` first.`);
-  const { config, errors } = parseConfig(fs.readFileSync(file, "utf8"));
-  if (errors.length) throw new Error(`${CONFIG_PATH} is invalid:\n- ${errors.join("\n- ")}`);
-  return { ...config, maintainers: resolveMaintainers(config.maintainers, repoSlug(root)), root };
+  const files = configFiles(root);
+  if (!files.example && !files.personal) throw new Error(`Neither ${EXAMPLE_PATH} nor ${CONFIG_PATH} found in ${root}. Run \`apm-flow init\` first.`);
+  const read = (f, name) => (f ? readYaml(fs.readFileSync(f, "utf8"), name) : {});
+  const { config, errors } = validateConfig(overlay(read(files.example, EXAMPLE_PATH), read(files.personal, CONFIG_PATH)));
+  const names = [files.example && EXAMPLE_PATH, files.personal && CONFIG_PATH].filter(Boolean).join(" + ");
+  if (errors.length) throw new Error(`${names} is invalid:\n- ${errors.join("\n- ")}`);
+  return { ...config, maintainers: resolveMaintainers(config.maintainers, repoSlug(root)), root, files };
 }
 
 // "@owner" stands for the repository owner (from the origin remote), handy for personal repositories.

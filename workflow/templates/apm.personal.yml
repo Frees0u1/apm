@@ -1,0 +1,17 @@
+# Your own APM settings for this repository, layered over .github/apm.example.yml (shared, committed).
+# This file is git-ignored: put here only what you choose differently. Mappings merge key by key; a list or a
+# value here replaces the example's. `apm-flow config` prints the result, `apm-flow doctor` checks it.
+#
+# report:
+#   language: zh-CN                 # the overseer's reports to you
+# dispatch:
+#   provider: codex
+#   maxImplementers: 3
+# providers:
+#   claude:
+#     models: { S: sonnet, default: opus }
+# notify: [notify-send, "{title}", "{message}"]
+# schedule:
+#   jobs: [report]
+# identity: app
+# appSlug: my-apm-bot

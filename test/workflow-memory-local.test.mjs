@@ -17,7 +17,7 @@ function repoWithWorktree() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-mem-")));
   git(root, "init", "-q");
   fs.mkdirSync(path.join(root, ".github"));
-  const template = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.yml"), "utf8");
+  const template = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
   fs.writeFileSync(path.join(root, ".github", "apm.yml"), template.replace("[octocat]", "[alice]"));
   git(root, "add", "-A");
   git(root, "commit", "-qm", "init");
@@ -72,7 +72,7 @@ test("init: new memory is git-ignored; an already tracked one is left tracked", 
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /added \.github\/apm\/verifier-memory\.md to \.gitignore/);
   assert.match(fs.readFileSync(path.join(root, ".gitignore"), "utf8"), /^\/\.github\/apm\/verifier-memory\.md$/m);
-  assert.doesNotMatch(cli(root, "init").stdout, /gitignore/, "idempotent");
+  assert.doesNotMatch(cli(root, "init").stdout, /to \.gitignore/, "idempotent");
 
   const tracked = fs.mkdtempSync(path.join(os.tmpdir(), "apm-init-"));
   git(tracked, "init", "-q");
@@ -80,6 +80,6 @@ test("init: new memory is git-ignored; an already tracked one is left tracked", 
   fs.writeFileSync(path.join(tracked, REL), MEMORY_TEMPLATE);
   git(tracked, "add", "-A");
   git(tracked, "commit", "-qm", "memory");
-  assert.doesNotMatch(cli(tracked, "init", "--maintainer", "alice").stdout, /gitignore/);
-  assert.ok(!fs.existsSync(path.join(tracked, ".gitignore")));
+  assert.doesNotMatch(cli(tracked, "init", "--maintainer", "alice").stdout, /verifier-memory\.md to \.gitignore/);
+  assert.doesNotMatch(fs.readFileSync(path.join(tracked, ".gitignore"), "utf8"), /verifier-memory/);
 });

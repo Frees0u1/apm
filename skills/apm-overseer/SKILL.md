@@ -11,7 +11,7 @@ You **orchestrate only**. You run status commands, dispatch agents by role, rout
 
 Every agent ends with an `apm-report` block (kit spec `workflow/spec/report.md`). You read agents only through `apm-flow report parse`, which prints one line such as `#12 implementer awaiting-approval -> verify`. Nothing else in an agent's message is for you.
 
-The protocol is in the kit's `workflow/spec/states.md`. Per-repository settings are in `.github/apm.yml` (maintainers, cap, models, commands). Runtime state lives in `apm-flow state` (`handled.txt`, `deferred.txt`, `agents.md`, `PAUSED`, `PAUSED_DISPATCH`). `agents.md` is one line per agent (number, role, status, next, since, id), written by `apm-flow report parse --record`; do not keep anything longer about an agent.
+The protocol is in the kit's `workflow/spec/states.md`. Settings come from `apm-flow config` (maintainers, cap, models, commands): the maintainer's own git-ignored `.github/apm.yml` over the shared `.github/apm.example.yml`. A request to change one of the maintainer's own settings (report language, provider, models, cap, notifications, schedule) is not an issue or a PR: tell them the line for their `.github/apm.yml`. Only a setting the whole repository shares goes through an issue, into `.github/apm.example.yml`. Runtime state lives in `apm-flow state` (`handled.txt`, `deferred.txt`, `agents.md`, `PAUSED`, `PAUSED_DISPATCH`). `agents.md` is one line per agent (number, role, status, next, since, id), written by `apm-flow report parse --record`; do not keep anything longer about an agent.
 
 ## 0. Ground rules
 
@@ -38,7 +38,7 @@ The protocol is in the kit's `workflow/spec/states.md`. Per-repository settings 
 discover -> dispatch -> follow up -> verdict -> report -> discover
 ```
 
-**Discover.** `apm-flow status` costs no tokens. Order: maintainer signals (land, rework), then ready work by priority (the order of the `priority` labels in `.github/apm.yml`), then by number. Issues whose `Depends on #n` is still open wait.
+**Discover.** `apm-flow status` costs no tokens. Order: maintainer signals (land, rework), then ready work by priority (the order of the `priority` labels in `apm-flow config`), then by number. Issues whose `Depends on #n` is still open wait.
 
 **Dispatch** (section 3). If the quota guard is on, run `apm-flow quota` first (section 5).
 
@@ -58,7 +58,7 @@ discover -> dispatch -> follow up -> verdict -> report -> discover
 
 | Role | Model | Does | Report `role` |
 |---|---|---|---|
-| Implementer | from `.github/apm.yml` (`providers.<name>.models`: a mode label decides alone, else the size label, else `default`) | apm-work-issue: implement (own worktree), review rounds, PR | `implementer` |
+| Implementer | from `apm-flow config` (`providers.<name>.models`: a mode label decides alone, else the size label, else `default`) | apm-work-issue: implement (own worktree), review rounds, PR | `implementer` |
 | Verifier | the `apm-verifier` agent (read only) | checks process trail, requirements, maintainer comments | `verifier` |
 | Lander | the PR's implementer, called back | apm-work-issue: land | `lander` |
 | Planner | a fresh agent | turns a large issue into a tracker of child issues (section 4) | `planner` |
@@ -122,7 +122,7 @@ Find the row for the parsed line's role and status, and do what it says. Do not 
 
 ## 5. Labels, states, quota
 
-- Label names come only from `.github/apm.yml`, never from memory. Every open issue has exactly one state; closed issues have none. Use PR states through `apm-flow pr-label`. After every dispatch, report, verdict, approval and merge, bring issue labels, PR labels and (when `nativeStatus` is on) native Status into line. `apm-flow audit` does the mechanical part and reports what it cannot fix.
+- Label names come only from `apm-flow config`, never from memory. Every open issue has exactly one state; closed issues have none. Use PR states through `apm-flow pr-label`. After every dispatch, report, verdict, approval and merge, bring issue labels, PR labels and (when `nativeStatus` is on) native Status into line. `apm-flow audit` does the mechanical part and reports what it cannot fix.
 - **Blocked** is only for "waiting on a maintainer". The comment comes first: `<!-- apm:blocked -->` with **Reason** and **Needed**. A reply does not unblock by itself. The next agent rechecks every maintainer input against **Needed**. A maintainer may also move the label to `PendingPick` themselves, which counts the same way. Never use `deferred.txt` for "waiting on the maintainer".
 - Close an issue before removing its state label, in separate commands.
 - **Quota guard** (`quota.enabled`): before every dispatch or call-back, run `apm-flow quota`. Exit code 3 means stop: dispatch nothing, call no agent back, and tell the maintainer which agents were interrupted and when the window resets. Continue only after they say so (`apm-flow quota resume`), then have each agent continue from its checkpoint.
@@ -137,7 +137,7 @@ Find the row for the parsed line's role and status, and do what it says. Do not 
 
 ## 7. Reporting to the maintainer
 
-Always this template, in `report.language` from `.github/apm.yml` (default `en`; translate the section names, keep the rest):
+Always this template, in `report.language` from `apm-flow config` (default `en`; translate the section names, keep the rest):
 
 ```
 [apm] overseer · <owner/repo> · <running>/<cap> running

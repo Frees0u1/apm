@@ -16,7 +16,7 @@ Requires the GitHub CLI on the daemon machine (`gh auth login`). Open the board 
 - **Account**: which logged-in `gh` account to act as; empty means the active one.
 - **gh path**: the `gh` command or its full path.
 
-Everything about the workflow comes from each repository's own `.github/apm.yml` on its default branch (see the [workflow kit](workflow/spec/config.md)), read through the GitHub API and cached for a minute:
+Everything about the workflow comes from each repository's shared `.github/apm.example.yml` on its default branch (a committed `.github/apm.yml` in older repositories) (see the [workflow kit](workflow/spec/config.md)), read through the GitHub API and cached for a minute:
 
 - the columns are the labels with `group: state`, in order (default `Backlog`, `Triage`, `PendingPick`, `Working`, `PendingDesign`, `PendingReview`, `Blocked`);
 - `Blocked` means "waiting on me". Blocking a card posts `board.blockedTemplate` (default: an `<!-- apm:blocked -->` comment with **Reason** and **Needed**), and the newest `apm:blocked` or `apm:needs-user` comment shows on the card;

@@ -1,6 +1,19 @@
-# `.github/apm.yml`
+# Configuration: `.github/apm.example.yml` and `.github/apm.yml`
 
-One file per repository, committed with it. Every workflow setting lives here, including what the APM board in Paseo shows for this repository: the board reads the file from the default branch, so all clients agree. `apm-flow init` writes it from [the template](../templates/apm.yml), and `apm-flow doctor` validates it. Every key is optional except `maintainers` and `labels`.
+Two files, one config:
+
+| File | Committed | Holds | Read by |
+|---|---|---|---|
+| `.github/apm.example.yml` | yes | the repository's shared baseline: maintainers, labels, commands, branch and worktree rules, issue types, review domains, approve command, board keys | everyone; CI and the APM board in Paseo (from the default branch), and fresh clones as is |
+| `.github/apm.yml` | **no**, git-ignored | one developer's own choices, only what differs: provider, models, cap, schedule, quota, notifications, report language, identity | `apm-flow` and the agents on that developer's machine |
+
+The effective config is the personal file layered over the example: mappings merge key by key, and a list or a value in the personal file replaces the example's. Either file may be missing (then the other alone counts; with neither, the defaults below do not suffice and `apm-flow` asks for `init`). Agents work in linked worktrees, which have no copy of the git-ignored file, so `apm-flow` reads the primary checkout's. `apm-flow config` prints the effective config and the files behind it; agents read settings from it rather than from either file.
+
+`apm-flow init` writes the example from [the template](../templates/apm.example.yml) and your own file from [this one](../templates/apm.personal.yml), and adds yours to `.gitignore`. It never replaces your file. `apm-flow doctor` validates both together and warns when `.github/apm.yml` is committed next to an example. Nothing stops a developer from overriding a shared key in their own file; it then holds only on their machine.
+
+A repository from before the split commits `.github/apm.yml` and has no example. It keeps working; `git mv .github/apm.yml .github/apm.example.yml` in a PR converts it, after which `apm-flow init` writes each developer's own file.
+
+Every key is optional except `maintainers` and `labels`.
 
 | Key | Default | Meaning |
 |---|---|---|

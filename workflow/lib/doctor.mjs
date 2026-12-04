@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { CONFIG_PATH, loadConfig, memoryFile, repoRoot } from "./config.mjs";
+import { CONFIG_PATH, EXAMPLE_PATH, isTracked, loadConfig, memoryFile, repoRoot } from "./config.mjs";
 import { WRAPPER_DIR, appDir } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
@@ -70,7 +70,13 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   let config;
   try {
     config = loadConfig(repoRoot(cwd));
-    add(check("config", true, `${CONFIG_PATH} valid`));
+    const { example, personal } = config.files;
+    const names = [example && EXAMPLE_PATH, personal && CONFIG_PATH].filter(Boolean).join(" + ");
+    add(check("config", true, `${names} valid${personal ? "" : ` (no ${CONFIG_PATH} of your own; apm-flow init writes one)`}`));
+    // The personal file holds one developer's choices; committed, it would impose them on everyone.
+    if (example && personal && personal.startsWith(config.root + path.sep) && (p.tracked || isTracked)(config.root, CONFIG_PATH)) {
+      add(check("config.personal", false, `${CONFIG_PATH} is committed, but it is your own file`, `move shared settings to ${EXAMPLE_PATH}, then \`git rm --cached ${CONFIG_PATH}\` and add it to .gitignore`, "warn"));
+    }
   } catch (e) {
     add(check("config", false, e.message, `${SETUP}, or \`apm-flow init\``));
     return results;
