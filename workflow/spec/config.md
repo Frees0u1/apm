@@ -38,7 +38,7 @@ One file per repository, committed with it. Every workflow setting lives here, i
 | `review.maxReviewers` | `2` | At most this many parallel reviewers (slices). |
 | `review.domains` | frontend, backend, docs | `[{name, paths: [globs], focus}]` in priority order. Tests follow the code they test, and unmatched files go to `other`. |
 | `providers.<name>` | built-in adapters | Overrides or new providers: `command`, `models`, `review`, `skillsDir`, `agentsDir` (below). |
-| `notify` | `[]` | Desktop notification command, with `{title}` and `{message}`. Pass them as separate arguments, never inside a script string (the text can contain quotes). The template has the macOS `osascript` form. |
+| `notify` | `[]` | Desktop notification command, with `{title}` and `{message}`. Pass them as separate arguments, never inside a script string (the text can contain quotes). The template has the macOS `osascript` form. An argument that expands to an empty value is dropped and the rest shift, so read the message as the last argument (`item -1`). |
 | `labels` | — | The label list, see [labels.md](labels.md). Colors are quoted six-digit hex strings. |
 
 ## Providers

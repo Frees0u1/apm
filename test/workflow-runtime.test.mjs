@@ -1,3 +1,4 @@
+import YAML from "yaml";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -41,7 +42,9 @@ test("expandCommand: fills placeholders and drops arguments that expand to nothi
 
 test("expandCommand: the template's macOS notify example keeps title and message as data", () => {
   const line = template.split("\n").find((l) => l.startsWith("#  macOS: ["));
-  const example = JSON.parse(line.slice(line.indexOf("[")).replace(/(osascript|-e)(?=,)/g, (w) => JSON.stringify(w)));
+  assert.ok(line, "the template must keep a commented macOS notify example");
+  const example = YAML.parse(line.replace(/^#\s*macOS:\s*/, ""));
+  assert.ok(!example.some((a) => /do shell script|run script/.test(a)), "the script must not shell out");
   const evil = 'x" & (do shell script "touch /tmp/probe") & "';
   const out = expandCommand(example, { title: "APM needs you", message: evil });
   assert.deepEqual(out.slice(-2), ["APM needs you", evil]);
