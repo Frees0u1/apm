@@ -4,9 +4,21 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- The config is split: the committed `.github/apm.example.yml` is shared, and each developer's `.github/apm.yml` is git-ignored and layered over it. A repository that commits `.github/apm.yml` keeps working; to convert it, `git mv .github/apm.yml .github/apm.example.yml` in a PR, then each developer runs `apm-flow init` and moves their own choices (provider, models, cap, schedule, notifications, report language, identity) into their `.github/apm.yml`.
+- The verifier memory is now local by default. To switch an existing repository, add the file to `.gitignore` and `git rm --cached` it in a PR; keep a copy, because pulling that PR deletes it from the checkout.
+- Skills and the verifier changed: run `apm-flow skills update --provider <name>`.
+
 ### Added
 
 - `apm-flow feedback <bug|feature|feedback> --title <title> [<text>]`: files a public issue on the kit's own repository (package.json `repository`, or `APM_FEEDBACK_REPO`) through the signed-in `gh`, in `Triage`, with the apm-flow, Node and OS versions unless `--no-env`. Works outside a configured repository; `--dry-run` prints the issue instead.
+- `apm-flow config [--json]`: the effective config and the files behind it. Skills and the verifier read settings from it.
+
+### Changed
+
+- Two config files: `.github/apm.example.yml` (committed, shared; what CI, the board and fresh clones read) and `.github/apm.yml` (each developer's own, git-ignored). The personal file is layered over the example: mappings merge key by key, a list or value replaces. Linked worktrees read the primary checkout's personal file. `init` writes both and ignores yours (never replacing it, even with `--force`); `doctor` warns when `.github/apm.yml` is committed next to an example. The board reads the example, then a legacy `.github/apm.yml`. Agents never commit `.github/apm.yml`, and the overseer answers requests to change a personal setting with the line to add instead of an issue.
+- The verifier memory is git-ignored and local to the primary checkout: `apm-flow init` adds it to `.gitignore`, and the overseer no longer opens a PR for every collected lesson. In a linked worktree, `apm-flow memory`, `doctor` and the verifier (through `apm-flow memory path`) use the primary checkout's file. A repository that tracks the file keeps the old behavior, PRs included.
 
 ### Fixed
 

@@ -2,8 +2,11 @@ import YAML from "yaml";
 import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, unblockProblem, workflowSchema, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { gh } from "./gh.ts";
 
-// The workflow kit's file, read from each repository's default branch (workflow/spec/config.md).
-export const WORKFLOW_FILE = ".github/apm.yml";
+// The workflow kit's shared file, read from each repository's default branch (workflow/spec/config.md). Each
+// developer's own .github/apm.yml is git-ignored, so GitHub has only the example; a repository from before the
+// split may still have a committed .github/apm.yml, which is read when there is no example.
+export const WORKFLOW_FILES = [".github/apm.example.yml", ".github/apm.yml"];
+const WORKFLOW_FILE = "the APM config";
 // The kit's protocol fixes the blocked state's name and markers; only the comment template is configurable.
 const BLOCKED_LABEL = "Blocked";
 
@@ -76,7 +79,7 @@ export const clearWorkflowCache = () => cache.clear();
 export async function allWorkflows(repos: string[]): Promise<RepoWorkflow[]> {
   const results = await Promise.allSettled(repos.map(repoWorkflow));
   return results.map((r, i) => (r.status === "fulfilled" ? r.value : {
-    repo: repos[i], source: "defaults", url: `https://github.com/${repos[i]}`, workflow: DEFAULT_WORKFLOW,
+    repo: repos[i], source: "defaults", file: null, url: `https://github.com/${repos[i]}`, workflow: DEFAULT_WORKFLOW,
     error: `Could not read ${WORKFLOW_FILE}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`,
   }));
 }
@@ -92,14 +95,17 @@ export function repoWorkflow(repo: string): Promise<RepoWorkflow> {
 }
 
 async function fetchWorkflow(repo: string): Promise<RepoWorkflow> {
-  const url = `https://github.com/${repo}/blob/HEAD/${WORKFLOW_FILE}`;
-  let text: string | null;
-  try {
-    text = await gh(["api", `repos/${repo}/contents/${WORKFLOW_FILE}`, "-H", "Accept: application/vnd.github.raw+json"]);
-  } catch (e) {
-    if (!/^Not Found$|HTTP 404/.test((e as Error).message)) throw e;
-    text = null;
+  for (const file of WORKFLOW_FILES) {
+    let text: string;
+    try {
+      text = await gh(["api", `repos/${repo}/contents/${file}`, "-H", "Accept: application/vnd.github.raw+json"]);
+    } catch (e) {
+      if (!/^Not Found$|HTTP 404/.test((e as Error).message)) throw e;
+      continue;
+    }
+    const { workflow, error } = resolveWorkflow(text);
+    return { repo, source: "file", file, url: `https://github.com/${repo}/blob/HEAD/${file}`, error, workflow };
   }
-  const { workflow, error } = resolveWorkflow(text);
-  return { repo, source: text === null ? "defaults" : "file", url, error, workflow };
+  const { workflow, error } = resolveWorkflow(null);
+  return { repo, source: "defaults", file: null, url: `https://github.com/${repo}`, error, workflow };
 }

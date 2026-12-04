@@ -8,7 +8,7 @@ import { memoryCheck } from "../workflow/lib/doctor.mjs";
 import { cronTimes, renderCron } from "../workflow/lib/schedule.mjs";
 import { resolveWorkflow } from "../server/workflow.ts";
 
-const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.yml"), "utf8");
+const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 // The template with the given keys replaced (board keys merged into its board mapping).
 const withKeys = (yaml) => {
   const doc = YAML.parse(template);

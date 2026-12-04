@@ -17,7 +17,7 @@ Leave a test for non-trivial logic. Keep personal data out of code, docs and tes
 
 ## How work flows
 
-This repository uses its own workflow ([.github/apm.yml](.github/apm.yml), [states](workflow/spec/states.md)):
+This repository uses its own workflow ([.github/apm.example.yml](.github/apm.example.yml), [states](workflow/spec/states.md)). Run `apm-flow init` for your own git-ignored `.github/apm.yml`, and never commit it; shared settings change in the example, through a PR.
 
 - Open an issue from a form. It gets a type and `Backlog`. A maintainer triages it to `PendingPick` when it is ready.
 - Pull requests close their issue (`Closes #n`) and describe how they were verified.
