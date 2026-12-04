@@ -28,6 +28,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Board, Reviews (issue #40): **Accept** is refused on a PR that is already Ready for review ("already ready for review"), so a stale card or a direct call can no longer move an ordinary code review from `PendingReview` to `Working`. The one exception is an accepted design whose label move failed (newest agent marker still `apm:design-review`). That label move is now tried twice by the server; if both fail, the error says to move the label to `Working` on GitHub, instead of offering a Retry the refreshed card no longer has. A failed read of your own PR's comments no longer empties that repository's Reviews board: the card stays where its labels put it. A `maintainers` value that is not a non-empty list of logins is now reported in the board's Settings, as `apm-flow` reports it, instead of being read silently as an empty list.
 - Bot identity setup for private GitHub Apps: `identity guide`, `identity prompt` and `apm-setup` now ask for the App's public Client ID alongside its slug (`--client-id`), since GitHub's `GET /apps/<slug>` returns 404 for private Apps; `identity keys` explains this on 404 and reuses already-saved keys for private Apps without requiring `--client-id` again.
 
 ## [0.4.0] - 2026-12-04

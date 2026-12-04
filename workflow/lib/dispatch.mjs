@@ -60,20 +60,17 @@ export function promoteBlocked(s, promoted, budget, config) {
   return promoted >= limit ? `${limit} Backlog issue(s) promoted this run` : null;
 }
 
-// The run's report, valid only when its role matches the phase that was run.
 // The model a run starts on: the one chosen with the job (a new implementer), else the issue's, as its implementer had.
 export const jobModel = (job, issue, provider, catalog) => job.model ?? modelFor(issue || {}, provider.models, catalog, provider.tiers);
 
 export const roleFor = (job) => (job.phase === "land" ? "lander" : "implementer");
+// The run's report, valid only when its role matches the phase that was run.
 export function reportFor(job, output) {
   const out = extractReport(output);
   if (out.report && out.report.role !== roleFor(job)) return { report: null, errors: [`role ${out.report.role} does not match the ${job.phase} phase (expected ${roleFor(job)})`] };
   return out;
 }
 
-// A land run that stopped without a report after its rebase moved the head leaves the approval on an older commit, so
-// no signal would ever move the PR again (states.md §3.1). Returns the comment asking to approve the new head, or null.
-// pr: { state, headRefOid } read after the run.
 // A PR's label once it waits on the maintainer again (issue #27): PendingReview, or PendingDesign for a design draft.
 // A PR closed during the run (e.g. /reject) keeps no state. The run is already over, so a failed call is logged
 // instead of ending the tick.
@@ -86,6 +83,9 @@ function settlePr(gh, pr, log) {
   }
 }
 
+// A land run that stopped without a report after its rebase moved the head leaves the approval on an older commit, so
+// no signal would ever move the PR again (states.md §3.1). Returns the comment asking to approve the new head, or null.
+// pr: { state, headRefOid } read after the run.
 export function strandedLandNote(job, pr, prefix = "") {
   if (job.phase !== "land" || !job.headSha || pr?.state !== "OPEN" || !pr.headRefOid || pr.headRefOid === job.headSha) return null;
   return `${marker("awaiting-approval")}\n${prefix}The land run stopped before merging, after the head moved from ${job.headSha.slice(0, 7)} to ${pr.headRefOid.slice(0, 7)} (the lander's rebase). The approval covered the old head: approve the current head and it lands.`;

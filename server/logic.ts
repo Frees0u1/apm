@@ -1,4 +1,4 @@
-import type { Pr, Repo } from "../shared/contracts";
+import { type Pr, type Repo, STALE_DESIGN } from "../shared/contracts.ts";
 
 // Pure functions with no gh dependency, so they are testable.
 
@@ -161,6 +161,56 @@ export function selfApproved(
   const mine = comments.filter((c) => c.author?.login.toLowerCase() === me.toLowerCase() && c.body.trim().toLowerCase() === cmd);
   const last = mine.at(-1);
   return !!last && Date.parse(last.createdAt) > Date.parse(headDate);
+}
+
+type Comment = { author: { login: string } | null; body: string; createdAt: string };
+export type PrDetail = { comments: Comment[]; commits: { oid: string; committedDate: string }[] };
+
+// A PR's Reviews column (repoPrs). Comments and commits are read only where they can move the card: my own PRs,
+// placed by my self-approve comment, and open PRs labeled Working, which a passing verifier verdict puts in To review.
+// A failed read of either leaves the card where its labels and reviews put it, not the repository's board empty.
+export async function placePr(
+  p: { isDraft: boolean; headRefOid: string; reviews: Review[]; states: string[] },
+  { me, mine, selfApprove, trusted }: { me: string; mine: boolean; selfApprove: string | null; trusted: (login: string) => boolean },
+  read: () => Promise<PrDetail>,
+): Promise<Pr["column"]> {
+  const needSelf = mine && !!selfApprove && !p.isDraft;
+  const needVerdict = !p.isDraft && p.states.includes(WORKING_STATE) && prColumn(p, me) === "working";
+  let selfOk = false, passed = false;
+  if (needSelf || needVerdict) {
+    const d = await read().catch(() => null);
+    const head = d && (d.commits.find((c) => c.oid === p.headRefOid) ?? d.commits.at(-1));
+    if (d && head) {
+      selfOk = needSelf && selfApproved(d.comments, me, selfApprove!, head.committedDate);
+      passed = needVerdict && verdictPassed(d.comments, head.committedDate, trusted);
+    }
+  }
+  return prColumn(p, me, selfOk, passed);
+}
+
+// The agent phase markers (workflow/lib/protocol.mjs PHASES); the newest one on a PR says which phase it is in.
+const PHASE_MARKER = /^\s*<!-- apm:(plan|design-review|awaiting-approval|needs-user|done|rejected) -->/;
+export const newestPhase = (comments: { body: string }[]) =>
+  comments.map((c) => PHASE_MARKER.exec(c.body)?.[1]).filter(Boolean).at(-1) ?? null;
+
+// Why Accept on a design review is refused, or null (board.ts acceptDesign). Accepting is marking the draft Ready for
+// review, which counts only when the newest phase marker is apm:design-review (design-ok). A PR that is no longer a
+// draft is accepted already, or an ordinary code review: refused, except an accepted design whose label move failed
+// (still labeled PendingDesign or PendingReview, newest marker still apm:design-review), where only the label moves.
+// An ordinary code review's newest marker is apm:awaiting-approval, so Accept never relabels it.
+export function acceptRefusal(
+  pr: { number: number; isDraft: boolean; state: string; headRefOid: string; labels: string[]; comments: { body: string }[] },
+  headSha: string,
+): string | null {
+  const n = pr.number;
+  if (pr.state !== "OPEN") return `#${n} is no longer open.`;
+  const designed = newestPhase(pr.comments) === "design-review";
+  if (!pr.isDraft && !designed) return `#${n} is already ready for review.`;
+  const waiting = pr.labels.includes(DESIGN_STATE) || pr.labels.includes(REVIEW_STATE);
+  if (!waiting) return pr.isDraft ? `#${n} is not waiting on design review any more. Refresh the board.` : `#${n} is already ready for review.`;
+  if (pr.headRefOid !== headSha) return STALE_DESIGN;
+  if (!designed) return `#${n} has no design draft posted for review (its newest agent marker is not apm:design-review), so accepting would not start the implementation.`;
+  return null;
 }
 
 // owner/name from a GitHub remote URL (https or ssh); null for any other host.

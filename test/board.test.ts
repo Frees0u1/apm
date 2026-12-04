@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blockerOf, bodyExcerpt, changesRequested, checksOf, verdictPassed, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, issueStage, moveRefusal, importLegacy, markerRegex, settingsSchema, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema } from "../shared/contracts.ts";
+import { acceptRefusal, blockerOf, bodyExcerpt, changesRequested, checksOf, verdictPassed, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
+import { BLOCKED_TEMPLATE, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, issueStage, moveRefusal, importLegacy, markerRegex, settingsSchema, STALE_DESIGN, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema } from "../shared/contracts.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
 
@@ -286,6 +286,55 @@ test("own PR self-approve: my newest exact command comment must be newer than th
   assert.equal(selfApproved([c("Me", "  /APPROVE \n", "2026-12-04T11:00:00Z")], "me", "/approve", head), true); // case, whitespace
   assert.equal(selfApproved([c("me", "/approve please", "2026-12-04T11:00:00Z")], "me", "/approve", head), false); // not exact
   assert.equal(selfApproved([c("me", "/approve", "2026-12-04T11:00:00Z")], "me", "", head), false); // feature off
+});
+
+test("Accept: only a design draft, or an accepted design whose label move failed; never an ordinary code review", () => {
+  const head = "abc123";
+  const marker = (m: string) => ({ body: `<!-- apm:${m} -->\n[claude] text` });
+  const pr = (o: Partial<Parameters<typeof acceptRefusal>[0]> = {}) => ({
+    number: 7, isDraft: true, state: "OPEN", headRefOid: head, labels: ["PendingDesign"], comments: [marker("plan"), marker("design-review")], ...o,
+  });
+  assert.equal(acceptRefusal(pr(), head), null);
+  assert.equal(acceptRefusal(pr({ labels: ["PendingReview"] }), head), null);
+  // An accepted design whose label move failed: Ready for review, still labeled, newest marker still design-review.
+  assert.equal(acceptRefusal(pr({ isDraft: false }), head), null);
+  assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["PendingReview"] }), head), null);
+  // An ordinary code review (newest marker awaiting-approval) is refused, labeled PendingReview or PendingDesign.
+  const review = [marker("design-review"), marker("plan"), marker("awaiting-approval")];
+  assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["PendingReview"], comments: review }), head), "#7 is already ready for review.");
+  assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["PendingDesign"], comments: review }), head), "#7 is already ready for review.");
+  assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["PendingReview"], comments: [] }), head), "#7 is already ready for review.");
+  // Accepted and relabeled already.
+  assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["Working"] }), head), "#7 is already ready for review.");
+  assert.equal(acceptRefusal(pr({ state: "CLOSED" }), head), "#7 is no longer open.");
+  assert.match(acceptRefusal(pr({ labels: ["Working"] }), head)!, /not waiting on design review any more/);
+  assert.equal(acceptRefusal(pr({ headRefOid: "def456" }), head), STALE_DESIGN);
+  assert.match(acceptRefusal(pr({ comments: [marker("plan")] }), head)!, /no design draft posted for review/);
+  // A marker quoted inside a comment does not count.
+  assert.match(acceptRefusal(pr({ comments: [{ body: "see <!-- apm:design-review -->" }] }), head)!, /no design draft posted/);
+});
+
+test("Reviews placement: a failed read of a PR's comments leaves the card where its labels put it", async () => {
+  const fail = () => Promise.reject(new Error("HTTP 502"));
+  const ctx = { me: "me", mine: true, selfApprove: "/approve", trusted: (l: string) => l === "me" };
+  const p = (states: string[], isDraft = false) => ({ isDraft, headRefOid: "h1", reviews: [], states });
+  // My own PR: the self-approve read fails, both for a PR in review and one labeled Working.
+  assert.equal(await placePr(p(["PendingReview"]), ctx, fail), "review");
+  assert.equal(await placePr(p(["Working"]), ctx, fail), "working");
+  // Someone else's PR labeled Working: the verdict read fails.
+  assert.equal(await placePr(p(["Working"]), { ...ctx, mine: false }, fail), "working");
+  // The reads still place the card when they succeed.
+  const at = (createdAt: string, body: string, login = "me") => ({ author: { login }, body, createdAt });
+  const detail = (comments: ReturnType<typeof at>[]) => async () => ({ comments, commits: [{ oid: "h1", committedDate: "2026-12-04T10:00:00Z" }] });
+  assert.equal(await placePr(p(["PendingReview"]), ctx, detail([at("2026-12-04T11:00:00Z", "/approve")])), "merge");
+  const pass = "<!-- apm:report -->\n```apm-report\n{\"v\":1,\"role\":\"verifier\",\"status\":\"pass\"}\n```";
+  assert.equal(await placePr(p(["Working"]), { ...ctx, mine: false }, detail([at("2026-12-04T11:00:00Z", pass)])), "review");
+  // No read where it cannot move the card: a draft, or someone else's PR in review.
+  let reads = 0;
+  const counted = async () => { reads++; return { comments: [], commits: [] }; };
+  await placePr(p(["PendingDesign"], true), ctx, counted);
+  await placePr(p(["PendingReview"]), { ...ctx, mine: false }, counted);
+  assert.equal(reads, 0);
 });
 
 test("selfApprove config: trimmed, single line, empty allowed", () => {

@@ -35,6 +35,11 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     errors.push("board.blockedTemplate: starts with <!-- apm:blocked -->");
     delete board.blockedTemplate;
   }
+  // Unset is quiet here (the board then trusts only the signed-in user's reports); the CLI requires the key.
+  if (doc.maintainers !== undefined && !(Array.isArray(doc.maintainers) && doc.maintainers.length && doc.maintainers.every((m) => typeof m === "string"))) {
+    errors.push("maintainers: list at least one GitHub login");
+    delete doc.maintainers;
+  }
   const states = Array.isArray(doc.labels) ? doc.labels.map(obj).filter((l) => l?.group === "state").map((l) => l!.name) : [];
   // Labels: an entry without a name or with an unknown group is dropped with an error; the others still apply.
   const labels: Raw[] = [];
@@ -78,7 +83,7 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     intake,
     issueTypes: doc.issueTypes,
     labels,
-    maintainers: Array.isArray(doc.maintainers) ? doc.maintainers.filter((m): m is string => typeof m === "string") : undefined,
+    maintainers: doc.maintainers,
   };
   // The YAML keys behind each workflow field, for error messages.
   const KEY: Record<string, string> = {
