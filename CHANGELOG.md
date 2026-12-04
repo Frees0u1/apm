@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- The macOS `notify` example in the `apm.yml` template passes title and message to `osascript` as arguments. The old form broke on double quotes in the text and could run it as a shell command.
+
 ## [0.2.0] - not yet released
 
 ### Upgrade notes

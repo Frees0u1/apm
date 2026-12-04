@@ -39,6 +39,16 @@ test("expandCommand: fills placeholders and drops arguments that expand to nothi
   assert.deepEqual(expandCommand(["notify-send", "{title}", "{message}"], { title: "T", message: "a {b} c" }), ["notify-send", "T", "a {b} c"]);
 });
 
+test("expandCommand: the template's macOS notify example keeps title and message as data", () => {
+  const line = template.split("\n").find((l) => l.startsWith("#  macOS: ["));
+  const example = JSON.parse(line.slice(line.indexOf("[")).replace(/(osascript|-e)(?=,)/g, (w) => JSON.stringify(w)));
+  const evil = 'x" & (do shell script "touch /tmp/probe") & "';
+  const out = expandCommand(example, { title: "APM needs you", message: evil });
+  assert.deepEqual(out.slice(-2), ["APM needs you", evil]);
+  assert.ok(!out.slice(0, -2).some((a) => a.includes(evil)));
+  assert.deepEqual(expandCommand(example, { title: "T", message: "" }).slice(-1), ["T"]);
+});
+
 test("quota: claude stream and codex session parsing; reset windows count as zero", () => {
   const stream = `{"type":"system"}\n{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.42,"resetsAt":100},"seven_day":{"utilization":0.95,"resetsAt":200}}}}`;
   const q = parseClaudeQuota(stream);
