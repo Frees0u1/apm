@@ -28,7 +28,9 @@ export async function listIssues() {
   const flows = workflows.flatMap((w) => (w.status === "fulfilled" ? [w.value.workflow] : []));
   const states = [...new Set(flows.flatMap((w) => w.stateLabels))];
   const blocked = flows.map(blockedLabel).find(Boolean) ?? null;
-  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, blocked };
+  // Each repository's own states, so the board folds columns and checks moves per issue.
+  const repoStates = Object.fromEntries(workflows.flatMap((w) => (w.status === "fulfilled" ? [[w.value.repo, w.value.workflow.stateLabels]] : [])));
+  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked };
 }
 
 async function repoIssues(repo: string, config: Workflow): Promise<Issue[]> {
@@ -78,9 +80,11 @@ export async function moveIssue(repo: string, number: number, to: string, note?:
   if (!stateLabels.includes(to)) throw new Error(`"${to}" is not a state in ${repo}'s workflow.`);
   const view = () => ghJson<RawIssue>(["issue", "view", String(number), "-R", repo, "--json", ISSUE_FIELDS]);
   const have = (await view()).labels.map((l) => l.name);
-  // Read from the fresh labels, so a board that is behind cannot skip a step of the state machine.
-  const from = stateOf(stateLabels, have.map((name) => ({ name })));
-  if (from !== to && !canMove(from, to)) throw new Error(`#${number} can't move from ${from ?? "No state"} to ${to}: the workflow does not allow that step. Refresh the board.`);
+  // Read from the fresh labels, so a board that is behind cannot skip a step of the state machine. An issue with
+  // two state labels is not checked: which one it is in is unclear, and the move repairs it to one.
+  const current = stateLabels.filter((st) => have.includes(st));
+  const from = current[0] ?? null;
+  if (current.length <= 1 && from !== to && !canMove(from, to, stateLabels)) throw new Error(`#${number} can't move from ${from ?? "No state"} to ${to}: the workflow does not allow that step. Refresh the board.`);
   if (to === blockedLabel(config) && !have.includes(to)) {
     const reason = note?.reason?.trim(), needed = note?.needed?.trim();
     if (!reason || !needed) throw new Error("Reason and Needed are both required to block an issue.");

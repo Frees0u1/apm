@@ -11,7 +11,7 @@ export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i
 // Markers follow the workflow kit's protocol (workflow/spec/states.md): `<!-- apm:blocked -->` from people,
 // `<!-- apm:needs-user -->` from an agent that got stuck.
 export const BLOCKED_TEMPLATE = "<!-- apm:blocked -->\n**Reason**\n\n{reason}\n\n**Needed**\n\n{needed}\n";
-// The kit's default states, in column order.
+// The kit's default states, in catalog order (the board shows them in BOARD_ORDER).
 export const DEFAULT_STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"];
 
 /* ---------- Tasks board: column order and the moves the state machine allows (workflow/spec/states.md) ---------- */
@@ -21,19 +21,22 @@ export const DEFAULT_STATES = ["Backlog", "Triage", "PendingPick", "Working", "P
 export const BOARD_ORDER = ["PendingPick", "Working", "Blocked", "PendingReview", "Backlog", "Triage"];
 // A design waiting on review is still the agent's work in progress: shown in Working, chipped Design.
 const FOLDED: Record<string, string> = { PendingDesign: "Working" };
-// The column a state shows in, among a board's states.
+// The column a state shows in, given its repository's states (the fold needs that repository to have Working).
 export const columnOf = (state: string, states: string[]) => (FOLDED[state] && states.includes(FOLDED[state]) ? FOLDED[state] : state);
-export function boardColumns(states: string[]): string[] {
-  const cols = [...new Set(states.map((s) => columnOf(s, states)))];
+// The board's columns for one repository's states, or for several repositories' (each folded by its own states).
+export function boardColumns(...repos: string[][]): string[] {
+  const cols = [...new Set(repos.flatMap((states) => states.map((s) => columnOf(s, states))))];
   const rank = (s: string) => (BOARD_ORDER.includes(s) ? BOARD_ORDER.indexOf(s) : BOARD_ORDER.length + cols.indexOf(s));
-  return cols.sort((a, b) => rank(a) - rank(b));
+  return [...cols].sort((a, b) => rank(a) - rank(b));
 }
-// The issue card's chip in Working: what the agent is on.
-export const issueStage = (state: string | null) => (state === "PendingDesign" ? "Design" : state === "Working" ? "Coding" : null);
+// The issue card's chip in the Working column: what the agent is on.
+export const issueStage = (state: string | null, states: string[]) =>
+  state === null || columnOf(state, states) !== "Working" ? null : state === "PendingDesign" ? "Design" : state === "Working" ? "Coding" : null;
 
-// Edges of the state diagram in states.md section 1, plus "any -> Blocked" from its table. null is an open issue with
-// no state, which enters the workflow like a new one. Moves to or from a state outside the kit are not restricted.
-const KIT_STATES = new Set(DEFAULT_STATES);
+// Edges of the state diagram in states.md section 1, plus two steps from its table: any state to Blocked, and
+// PendingReview to Triage (/reject). null is an open issue with no state, which enters the workflow like a new one.
+// Only a repository with all of the kit's states is held to it: a workflow of its own (fewer or renamed states)
+// would have cards it cannot move, so it moves freely, as do states outside the kit.
 const TRANSITIONS: Record<string, string[]> = {
   "": ["Backlog", "Triage"],
   Backlog: ["PendingPick"],
@@ -41,17 +44,20 @@ const TRANSITIONS: Record<string, string[]> = {
   PendingPick: ["Working"],
   Working: ["PendingDesign", "PendingReview"],
   PendingDesign: ["Working"],
-  PendingReview: ["Working"],
+  PendingReview: ["Working", "Triage"],
   Blocked: ["Working", "PendingPick"],
 };
-export function canMove(from: string | null, to: string): boolean {
+const isKit = (s: string) => DEFAULT_STATES.includes(s);
+// states: the issue's repository's state labels.
+export function canMove(from: string | null, to: string, states: string[]): boolean {
   if (from === to) return false;
-  if (!KIT_STATES.has(to) || (from !== null && !KIT_STATES.has(from))) return true;
+  if (!DEFAULT_STATES.every((s) => states.includes(s))) return true;
+  if (!isKit(to) || (from !== null && !isKit(from))) return true;
   return to === "Blocked" || TRANSITIONS[from ?? ""].includes(to);
 }
 // A drop or Move onto a column: the card's own column is no move, and the target must be allowed from its state.
 export const canMoveTo = (from: string | null, column: string, states: string[]) =>
-  (from === null || columnOf(from, states) !== column) && canMove(from, column);
+  states.includes(column) && (from === null || columnOf(from, states) !== column) && canMove(from, column, states);
 const blockedSchema = z
   .object({
     // The state label that means "waiting on me". The feature is off when it is not one of stateLabels.
@@ -108,7 +114,7 @@ export const apmSettings = defineSettings({ id: "apm", scope: "host", version: 1
 
 // One repository's workflow, resolved from its .github/apm.yml (server/workflow.ts). Defaults are the kit's.
 export const workflowSchema = z.object({
-  // Board columns = issue state labels, at most one per open issue; order is column order.
+  // Board columns = issue state labels, at most one per open issue; the board orders them (BOARD_ORDER).
   stateLabels: z.array(z.string().min(1)).min(1, "Add at least one state label").default(DEFAULT_STATES),
   // The newest PR comment whose start matches this regex is shown as the verdict in the summary.
   verdictPattern: z.string().refine((p) => { try { new RegExp(p); return true; } catch { return false; } }, "Not a valid regular expression").default("verdict|review"),
@@ -223,11 +229,15 @@ export const repoWorkflowSchema = z.object({
 });
 export type RepoWorkflow = z.infer<typeof repoWorkflowSchema>;
 export const repoWorkflows = defineRpc({ name: "apm.workflows", input: z.object({}), output: z.object({ workflows: z.array(repoWorkflowSchema) }) });
-// states: every repository's state labels in order; blocked: the blocked label when any repository has one.
+// states: every repository's state labels in order; repoStates: each repository's own (a repository whose workflow
+// file could not be read is missing); blocked: the blocked label when any repository has one.
 export const boardIssues = defineRpc({
   name: "apm.issues",
   input: z.object({}),
-  output: z.object({ issues: z.array(issueSchema), errors: repoErrors, states: z.array(z.string()), blocked: z.string().nullable() }),
+  output: z.object({
+    issues: z.array(issueSchema), errors: repoErrors, states: z.array(z.string()),
+    repoStates: z.record(z.string(), z.array(z.string())).default({}), blocked: z.string().nullable(),
+  }),
 });
 // reason and needed are required when `to` is the blocked label; the server posts the blocker comment before moving.
 export const moveIssue = defineRpc({
