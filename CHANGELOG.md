@@ -12,7 +12,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
-- `apm-flow feedback <bug|feature|feedback> --title <title> [<text>]`: files a public issue on the kit's own repository (package.json `repository`, or `APM_FEEDBACK_REPO`) through the signed-in `gh`, in `Triage`, with the apm-flow, Node and OS versions unless `--no-env`. Works outside a configured repository; `--dry-run` prints the issue instead.
+- `apm-flow feedback <bug|feature|feedback> --title <title> [<text>]`: files a public issue on the kit's own repository (package.json `repository`, or `APM_FEEDBACK_REPO`) through the signed-in `gh`, in `Triage` (typed `Bug` or `Feature` where the repository has issue types), with the apm-flow, Node and OS versions unless `--no-env`. Works outside a configured repository; `--dry-run` prints the issue instead.
 - `apm-flow config [--json]`: the effective config and the files behind it. Skills and the verifier read settings from it.
 
 ### Changed

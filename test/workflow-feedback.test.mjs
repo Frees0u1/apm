@@ -39,7 +39,7 @@ test("feedback: the issue has the form's heading, versions only, and lands in Tr
 
 test("feedback: filed through the REST API on the kit repository", () => {
   let seen;
-  const url = fileFeedback("acme/widgets", { title: "t", body: "@not-a-file", labels: ["Triage"] }, (args) => {
+  const url = fileFeedback("acme/widgets", { title: "t", body: "@not-a-file", labels: ["Triage"], type: null }, (args) => {
     seen = args;
     return "https://github.com/acme/widgets/issues/7";
   });
@@ -132,4 +132,30 @@ test("cli feedback: a gh failure prints gh's own error, never the command line w
   assert.equal(quiet.status, 1);
   assert.match(quiet.stderr, /gh exited with status 4/);
   for (const r of [loud, quiet]) assert.ok(!r.stderr.includes("SECRETBODY") && !r.stderr.includes("body="), r.stderr);
+});
+
+test("feedback: bug and feature ask for their issue type, and file without it when the repository refuses", () => {
+  assert.equal(feedbackIssue({ kind: "bug", title: "t", text: "x" }).type, "Bug");
+  assert.equal(feedbackIssue({ kind: "feature", title: "t", text: "x" }).type, "Feature");
+  assert.equal(feedbackIssue({ kind: "feedback", title: "t", text: "x" }).type, null);
+  const calls = [];
+  const url = fileFeedback("acme/widgets", { title: "t", body: "b", labels: ["Triage"], type: "Bug" }, (args) => {
+    calls.push(args);
+    if (args.includes("type=Bug")) throw new Error("HTTP 422");
+    return "https://github.com/acme/widgets/issues/8";
+  });
+  assert.equal(url, "https://github.com/acme/widgets/issues/8");
+  assert.equal(calls.length, 2);
+  assert.ok(!calls[1].includes("type=Bug"));
+  const once = [];
+  fileFeedback("acme/widgets", { title: "t", body: "b", labels: [], type: "Feature" }, (args) => (once.push(args), "u"));
+  assert.equal(once.length, 1);
+  assert.ok(once[0].includes("type=Feature"));
+  // Any other failure is not retried: the first call may have filed it.
+  let tries = 0;
+  assert.throws(() => fileFeedback("acme/widgets", { title: "t", body: "b", labels: [], type: "Bug" }, () => {
+    tries++;
+    throw new Error("HTTP 502");
+  }), /HTTP 502/);
+  assert.equal(tries, 1);
 });

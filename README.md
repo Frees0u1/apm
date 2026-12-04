@@ -130,7 +130,7 @@ apm-flow feedback feature --title "Size:XL" --body-file notes.md
 apm-flow feedback feedback --title "Three review rounds feel slow" --dry-run "..."
 ```
 
-It opens a **public** issue on this kit's repository (never on the repository you run it in) through your `gh` login, in `Triage`. It adds the apm-flow, Node and OS versions unless you pass `--no-env`, and nothing else about your machine or repository. `--dry-run` prints the issue without filing it. Forks point it elsewhere with `APM_FEEDBACK_REPO=owner/repo`.
+It opens a **public** issue on this kit's repository (never on the repository you run it in) through your `gh` login, in `Triage`, typed `Bug` or `Feature` when the repository uses issue types. It adds the apm-flow, Node and OS versions unless you pass `--no-env`, and nothing else about your machine or repository. `--dry-run` prints the issue without filing it. Forks point it elsewhere with `APM_FEEDBACK_REPO=owner/repo`.
 
 ## Develop
 

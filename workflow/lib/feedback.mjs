@@ -10,6 +10,10 @@ export const KINDS = {
   feedback: "Feedback",
 };
 
+// The native issue type each kind asks for. A repository that requires types (issueTypes) would otherwise fail its
+// labels check on every issue filed here; feedback has no natural type and is typed in triage.
+export const KIND_TYPES = { bug: "Bug", feature: "Feature" };
+
 // Feedback lands where a maintainer must decide first (states.md: issue forms file into Triage). GitHub silently
 // drops labels from people without push access, so the issue may arrive without one; the maintainer triages it.
 export const FEEDBACK_LABELS = ["Triage"];
@@ -43,19 +47,31 @@ export function feedbackIssue({ kind, title, text, env }) {
   const parts = [`### ${KINDS[kind]}`, body];
   if (env?.length) parts.push("### Environment", env.map((l) => `- ${l}`).join("\n"));
   parts.push(`<sub>Filed with \`apm-flow feedback ${kind}\`.</sub>`);
-  return { title: t, body: parts.join("\n\n"), labels: FEEDBACK_LABELS };
+  return { title: t, body: parts.join("\n\n"), labels: FEEDBACK_LABELS, type: KIND_TYPES[kind] ?? null };
 }
 
 export function formatPreview(repo, issue) {
-  return `repository: ${repo}\ntitle: ${issue.title}\nlabels: ${issue.labels.join(", ")}\n\n${issue.body}`;
+  return `repository: ${repo}\ntitle: ${issue.title}\nlabels: ${issue.labels.join(", ")}${issue.type ? `\ntype: ${issue.type}` : ""}\n\n${issue.body}`;
 }
 
 // Files the issue with the signed-in gh and returns its URL. REST rather than `gh issue create`, so a label the
-// filer may not set is dropped instead of failing the call.
+// filer may not set is dropped instead of failing the call. A repository without that issue type (or a filer who may
+// not set it) rejects the type with HTTP 422, so only that failure is retried once without it; any other failure is
+// final, because the first call may have filed the issue already.
 export function fileFeedback(repo, issue, run = (args) => execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()) {
-  const args = ["api", "-X", "POST", `repos/${repo}/issues`, "-f", `title=${issue.title}`, "-f", `body=${issue.body}`];
-  for (const l of issue.labels) args.push("-f", `labels[]=${l}`);
-  return run([...args, "--jq", ".html_url"]);
+  const args = (type) => {
+    const a = ["api", "-X", "POST", `repos/${repo}/issues`, "-f", `title=${issue.title}`, "-f", `body=${issue.body}`];
+    for (const l of issue.labels) a.push("-f", `labels[]=${l}`);
+    if (type) a.push("-f", `type=${type}`);
+    return [...a, "--jq", ".html_url"];
+  };
+  if (!issue.type) return run(args(null));
+  try {
+    return run(args(issue.type));
+  } catch (e) {
+    if (!/HTTP 422/.test(String(e.stderr || e.message))) throw e;
+    return run(args(null));
+  }
 }
 
 export function readPackage(root) {
