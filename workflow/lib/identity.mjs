@@ -158,8 +158,8 @@ export function gitUsesGh(cwd) {
 // The one thing to do now in the bot-identity setup, as a command or a link, so nobody has to work out the order.
 export function nextIdentityStep({ slug, keys, facts, perms, config, ghFirst, gitViaGh, provider = "claude" }) {
   const appSlug = facts?.app?.slug || config.appSlug || "<the App's slug>";
-  if (!keys) return `open the link in step 1 and click "Create GitHub App"; on the App's settings page click "Generate a private key", then click "Install App" and choose only ${slug}; then run: apm-flow identity keys --slug <the App's slug>`;
-  if (facts.error === "keys") return `${facts.detail}. Generate a new private key on the App's settings page, then run: apm-flow identity keys --slug ${appSlug}`;
+  if (!keys) return `open the link in step 1 and click "Create GitHub App"; on the App's settings page copy its Client ID, click "Generate a private key", then click "Install App" and choose only ${slug}; then run: apm-flow identity keys --slug <the App's slug> --client-id <Client ID>`;
+  if (facts.error === "keys") return `${facts.detail}. Generate a new private key on the App's settings page, then run: apm-flow identity keys --slug ${appSlug} --client-id <Client ID>`;
   if (!facts.app || (facts.error && facts.installed !== false)) return `GitHub could not be asked (${facts.detail}); check the network and run apm-flow identity guide again`;
   if (!facts.installed) return `install the App on ${slug} (choose "Only select repositories"): ${facts.installUrl}`;
   if (perms?.length) return `give the App the missing permissions (step 4): ${facts.app.url} → Permissions & events, then accept them on ${facts.installation.settings}`;
@@ -185,10 +185,10 @@ export function browserPrompt(slug, { name = defaultAppName(slug), org = null, h
    The form is filled in. Check it before creating: name "${name}" (if it is taken, add a short suffix), and under "Repository permissions":
 ${perms}
    and ${PERMISSIONS_REST}. Click "Create GitHub App".
-2. On the new App's page, note the App's slug: the last part of its public URL, github.com/apps/<slug> (shown as "Public link").
+2. On the new App's page, note two public fields: the App's slug (the last part of its public URL, github.com/apps/<slug>, shown as "Public link") and its "Client ID" (near the top of the settings page; private Apps cannot be looked up by slug alone).
 3. Under "Private keys", click "Generate a private key". The browser downloads a .pem file. Never open it, print it, upload it or paste its content anywhere: only tell me the file's path in Downloads.
 4. Click "Install App", choose ${org || slug.split("/")[0]}, select "Only select repositories", pick ${slug}, and install.
-5. Report back: the App's slug and the .pem file's path. Nothing else.
+5. Report back: the App's slug, its Client ID, and the .pem file's path. Nothing else.
 
-Then I run on my machine: apm-flow identity keys --slug <slug> (add --pem <path> if the file is not in Downloads), and apm-flow identity guide for what is left.`;
+Then I run on my machine: apm-flow identity keys --slug <slug> --client-id <client-id> (add --pem <path> if the file is not in Downloads), and apm-flow identity guide for what is left.`;
 }

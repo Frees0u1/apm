@@ -14,7 +14,7 @@ Every step is idempotent: check first, change only what is missing, and never ov
 The mechanical part is a script; run it before anything else and let it lead:
 
 1. If `apm-flow` is not found, install it: `npm install -g github:Frees0u1/paseo-apm` (Node.js 22+ and git needed; see step 2 if they are missing). A fork uses its own owner; pin a release with `#v<version>`.
-2. In the repository's primary checkout, run `apm-flow setup`. In order, it:
+2. In the repository's primary checkout, run `apm-flow setup` (add `--prune-labels` if the maintainer wants unused unlisted GitHub labels removed). In order, it:
    - checks the tools, the `gh` sign-in and push access;
    - runs `apm-flow init`, `apm-flow labels sync` and `apm-flow skills install` for the agent CLIs it finds;
    - runs doctor.
@@ -77,7 +77,7 @@ If the file already has entries, leave them; the overseer maintains it from here
 
 ## 5. Labels
 
-`apm-flow labels sync --dry-run` shows the plan. Old labels with the same meaning become `aliases` on the new label, so issues keep them through a rename. Apply with `apm-flow labels sync`. Use `--prune` only if the maintainer agrees to delete unused labels that are not in the list. Then run `apm-flow labels check` and fix or report each issue it lists. When an existing open issue has no state, ask the maintainer which state it should have. Do not assume `PendingPick`.
+`apm-flow labels sync --dry-run` shows the plan. Old labels with the same meaning become `aliases` on the new label, so issues keep them through a rename. Apply with `apm-flow labels sync`. If `setup` or `labels check` reports unlisted GitHub labels (such as default `bug`, `enhancement`, `wontfix`), show the list to the maintainer and offer to delete unused ones with `apm-flow labels sync --prune` (never prune without their agreement). Then run `apm-flow labels check` and fix or report each issue it lists. When an existing open issue has no state, ask the maintainer which state it should have. Do not assume `PendingPick`.
 
 ## 6. Skills for each provider in use
 
@@ -111,10 +111,10 @@ Agents work without it, as the maintainer's own login, but then nobody can tell 
 1. Run `apm-flow identity guide`. It lists the steps with what is already done, ends with a **Next** line (the one command or link to do now), and has a link that opens GitHub's "new App" form with every field filled in (name, no webhook, private, the permissions this repository needs), and the permissions as the form labels them, to check or to set by hand on an App the maintainer reuses. For an organization's App, add `--org <org>`; for another name, `--name <name>`.
 2. Offer the maintainer two ways:
    - **By hand**: walk them through the guide one step at a time, rerunning it after each.
-   - **By a browser agent**: if they have an agent that can use their signed-in browser (Claude in Chrome, a computer-use agent), give them `apm-flow identity prompt` to paste. It creates and installs the App and reports only the App's slug and the downloaded key's path, never the key itself. If you can use the browser yourself and the maintainer agrees, follow that prompt yourself.
+   - **By a browser agent**: if they have an agent that can use their signed-in browser (Claude in Chrome, a computer-use agent), give them `apm-flow identity prompt` to paste. It creates and installs the App and reports only the App's slug, Client ID and the downloaded key's path, never the key itself. If you can use the browser yourself and the maintainer agrees, follow that prompt yourself.
    Creating the App, generating its key and installing it are the maintainer's actions on GitHub; never do them without their go-ahead.
    Go step by step: after each one, run `apm-flow identity guide` again and do its Next line.
-3. `apm-flow identity keys --slug <slug>` finds the Client ID on GitHub and the newest `<slug>.*.private-key.pem` in Downloads (pass `--client-id` or `--pem` when they are elsewhere), checks the key with GitHub, saves it for this repository (mode 600; a rejected key or another App's key replaces nothing), and sets `identity: app` and `appSlug` in the maintainer's own `.github/apm.yml`. Then the downloaded .pem can be deleted.
+3. `apm-flow identity keys --slug <slug> --client-id <Client ID>` saves the App's key for this repository (mode 600; a rejected key or another App's key replaces nothing) and sets `identity: app` and `appSlug` in the maintainer's own `.github/apm.yml`. Private Apps created by `identity guide` cannot be looked up via `GET /apps/<slug>` (GitHub returns 404), so copy the public **Client ID** from the App's settings page; the newest `<slug>.*.private-key.pem` in Downloads is found automatically (pass `--pem` when it is elsewhere). Public Apps and already-saved keys can omit `--client-id`. Then the downloaded .pem can be deleted.
 4. `apm-flow identity session --provider claude` puts the gh wrapper first on PATH for Claude Code sessions started in the primary checkout (`.claude/settings.local.json`, git-ignored), which is where the overseer starts agents. It copies the current PATH, so rerun it after changing PATH. The headless dispatcher puts the wrapper first on PATH itself for the agents it starts in worktrees. For other providers it prints what to set in the environment that launches them, not in the maintainer's own shell. git must use gh's credentials: `gh auth setup-git`.
 5. Run `apm-flow doctor`: it checks the keys, the App, that it is installed on this repository, and its permissions, with a fix for each. When the App was given new permissions later, the owner accepts them on the installation's page.
 

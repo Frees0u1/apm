@@ -33,10 +33,11 @@ import { backlogBudget, currentQuota, quotaGate, report, watch } from "../workfl
 const HELP = `apm-flow ${skills.VERSION}: the APM agent workflow kit
 
 Setup
-  setup [--provider <a,b>] [--dry-run]      set up this machine and repository in one go: checks the tools and the
-                                            GitHub sign-in, then init, labels sync, skills install (for the given or
-                                            installed agent CLIs) and doctor; stops with the exact command at anything
-                                            that needs you, and ends with what is left
+  setup [--provider <a,b>] [--prune-labels] [--dry-run]
+                                            set up this machine and repository in one go: checks the tools and the
+                                            GitHub sign-in, then init, labels sync (--prune with --prune-labels),
+                                            skills install (for the given or installed agent CLIs) and doctor; stops
+                                            with the exact command at anything that needs you, and ends with what is left
   init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), your git-ignored ${CONFIG_PATH},
                                             issue forms and PR template
   config [--json]                           the effective config: your ${CONFIG_PATH} over ${EXAMPLE_PATH}
@@ -59,8 +60,9 @@ Setup
                                             the same steps as a prompt for an agent that can use your browser
   identity keys --slug <app> [--client-id <id>] [--pem <file>]
                                             check the App's key with GitHub, save it for this repository (mode
-                                            600) and set identity: app in your .github/apm.yml; the Client ID and
-                                            the newest <app>.*.private-key.pem in Downloads are found by default
+                                            600) and set identity: app in your .github/apm.yml; pass --client-id for
+                                            private Apps (GitHub only serves public Apps at GET /apps/<slug>), and
+                                            the newest <app>.*.private-key.pem in Downloads is found by default
   identity session --provider <name>        put the gh wrapper first on PATH for that provider's agent sessions
   identity path|token                       the GitHub App wrapper dir, or a token (identity: app)
   memory path|check                         the verifier memory file, and its size and sections
@@ -166,7 +168,7 @@ const FLAGS = {
   "identity guide": { "--name": true, "--org": true },
   "identity prompt": { "--name": true, "--org": true },
   "identity keys": { "--client-id": true, "--pem": true, "--slug": true },
-  setup: { "--provider": true, "--dry-run": false },
+  setup: { "--provider": true, "--prune-labels": false, "--dry-run": false },
   "identity session": { "--provider": true },
   audit: { "--dry-run": false },
   ci: { "--timeout": true, "--head": true, "--json": false },
@@ -229,6 +231,7 @@ const doctorGate = () => failures(runDoctor({ cwd: process.cwd(), offline: true 
 // skill, the bot identity). Each step runs the same apm-flow command a person would.
 async function setupCommand() {
   const dryRun = flag("--dry-run");
+  const pruneLabels = flag("--prune-labels");
   const wanted = option("--provider", null);
   const self = (args) => spawnSync(process.execPath, [process.argv[1], ...args], { encoding: "utf8" });
   const indent = (t) => (t || "").trim().split("\n").filter(Boolean).map((l) => `       ${l}`).join("\n");
@@ -305,14 +308,16 @@ async function setupCommand() {
   }
 
   // 5. Labels (a dry run cannot preview them before init wrote the label list).
+  let keptLabels = [];
   if (!dryRun || !freshExample) {
-    const r = self(["labels", "sync", ...(dryRun ? ["--dry-run"] : [])]);
+    const syncArgs = ["labels", "sync", ...(pruneLabels ? ["--prune"] : []), ...(dryRun ? ["--dry-run"] : [])];
+    const r = self(syncArgs);
     if (r.status !== 0) stop("apm-flow labels sync failed", r.stderr || r.stdout);
-    // Labels the kit does not list are kept; one line for them instead of one each.
+    // Labels the kit does not list are kept unless --prune-labels is given; one line for them instead of one each.
     const lines = r.stdout.split("\n");
-    const kept = lines.filter((l) => /is not in the list/.test(l)).map((l) => l.match(/label "([^"]+)"/)?.[1]).filter(Boolean);
+    keptLabels = lines.filter((l) => /is not in the list/.test(l)).map((l) => l.match(/label "([^"]+)"/)?.[1]).filter(Boolean);
     const rest = lines.filter((l) => !/is not in the list/.test(l)).join("\n");
-    ok(`labels (apm-flow labels sync${dryRun ? " --dry-run" : ""})`, `${rest}${kept.length ? `\nkept ${kept.length} labels of your own: ${kept.join(", ")}` : ""}`);
+    ok(`labels (apm-flow ${syncArgs.join(" ")})`, `${rest}${keptLabels.length ? `\nkept ${keptLabels.length} unlisted label(s): ${keptLabels.join(", ")} (prune unused ones with: apm-flow labels sync --prune)` : ""}`);
   }
 
   // 6. Skills for each agent CLI.
@@ -342,6 +347,8 @@ async function setupCommand() {
   if (freshExample || (fs.existsSync(memory) && fs.readFileSync(memory, "utf8") === MEMORY_TEMPLATE))
     left.push(`In a new agent session, in this folder, say: "Run the apm-setup skill." It confirms this repository's settings with you (maintainers, test and setup commands) and fills the verifier memory from your AGENTS.md.`);
   if (changed) left.push(`Commit the new and changed files (${changed.split("\n").map((l) => l.slice(3)).join(", ")}) on a branch and open a pull request; the apm-setup skill does this for you. Never commit ${CONFIG_PATH}: it is yours and git-ignored.`);
+  if (keptLabels.length)
+    left.push(`Optional: ${keptLabels.length} unlisted GitHub label(s) were kept (${keptLabels.join(", ")}). Remove unused ones with: apm-flow labels sync --prune (or rerun apm-flow setup --prune-labels).`);
   if (config.identity !== "app") left.push("Strongly recommended: give your agents their own GitHub identity (a GitHub App), so their work is told apart from yours. Run apm-flow identity guide and do its Next line, again after each step (about five minutes).");
   else if (warns.some((r) => r.id.startsWith("identity."))) left.push("Finish the bot identity: apm-flow identity guide, then do its Next line.");
   console.log(`\nWhat is left:\n${left.map((l, i) => `${i + 1}. ${l}`).join("\n")}`);
@@ -382,8 +389,8 @@ async function identityCommand(sub) {
         `      Under "Repository permissions" it must show (set these by hand if you reuse an App or the link did not fill them):`,
         ...ident.permissionLines(ident.requiredPermissions({ hasWorkflows })).map((l) => `        - ${l}`),
         `      and ${ident.PERMISSIONS_REST}.`,
-        `${done(keys && facts?.app)} 2. On the App's settings page, under "Private keys", click "Generate a private key" (a .pem download), then run the line below. The slug is the last part of the App's public link, github.com/apps/<slug>.${keyNote}`,
-        `      apm-flow identity keys --slug <the App's slug>`,
+        `${done(keys && facts?.app)} 2. On the App's settings page, copy its "Client ID" (private Apps cannot be looked up by slug alone), click "Generate a private key" under "Private keys" (a .pem download), then run the line below. The slug is the last part of the App's public link, github.com/apps/<slug>.${keyNote}`,
+        `      apm-flow identity keys --slug <the App's slug> --client-id <Client ID>`,
         `${done(facts?.installed)} 3. Install the App on ${slug} only (before or after step 2)${facts?.installUrl ? `: ${facts.installUrl}` : " (\"Install App\" on the App's page)"}.`,
         `${done(perms && !perms.length)} 4. The installation has accepted those permissions${perms?.length ? ` (missing: ${ident.permissionLines(Object.fromEntries(perms.map((m) => [m.name, m.want]))).join(", ")}; when you change an App's permissions later, its owner accepts them on the installation's page)` : ""}.`,
         `${done(config.identity === "app")} 5. identity: app and appSlug in your .github/apm.yml (automatic: step 2 sets them).`,
@@ -402,24 +409,25 @@ async function identityCommand(sub) {
     // Both are found from the slug when not given: the Client ID is public (GET /apps/<slug>), and GitHub names the
     // downloaded key <slug>.<date>.private-key.pem.
     let clientId = option("--client-id", null);
-    if (!clientId) {
-      try {
-        clientId = execFileSync("gh", ["api", `apps/${appSlug}`, "--jq", ".client_id"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-      } catch {}
-      if (!clientId) fail(`could not look up App ${appSlug} on GitHub. Check the slug: the last part of the App's public link, github.com/apps/<slug>. If it is right, copy the "Client ID" from the App's settings page (github.com/settings/apps/${appSlug}, or under your organization's Developer settings) and run again with --client-id <it>.`);
-    }
     let pem = option("--pem", null);
     const saved = ident.appDir(slug);
     if (!pem) pem = ident.findDownloadedKey(appSlug);
-    if (pem) console.log(`using ${pem}`);
-    else if (fs.existsSync(path.join(saved, "app.pem"))) {
-      // The downloaded key was deleted after an earlier run: check the saved one and set the config again.
+    // Reuse already-saved keys for the same App (including private Apps, where GET /apps/<slug> returns 404).
+    if (!pem && fs.existsSync(path.join(saved, "app.pem")) && fs.existsSync(path.join(saved, "client-id"))) {
       const facts = await ident.appFacts(slug);
       if (facts.error === "keys") fail(`${facts.detail}. Generate a new private key on github.com/settings/apps/${appSlug}, then run this again.`);
       if (facts.app && facts.app.slug !== appSlug) fail(`the saved key belongs to App ${facts.app.slug}, not ${appSlug}; generate a key for ${appSlug}, then run this again`);
       setPersonal(root, { identity: "app", appSlug });
       return console.log(`using the key already saved in ${saved}; your .github/apm.yml now has identity: app, appSlug: ${appSlug}`);
-    } else fail(`no ${appSlug}.*.private-key.pem in ${ident.downloadsDir()}. Generate a private key on the App's settings page (github.com/settings/apps/${appSlug}, "Private keys"), or pass --pem <file>.`);
+    }
+    if (!clientId) {
+      try {
+        clientId = execFileSync("gh", ["api", `apps/${appSlug}`, "--jq", ".client_id"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+      } catch {}
+      if (!clientId) fail(`could not look up Client ID for App ${appSlug} via GET /apps/${appSlug} (GitHub returns 404 for private Apps, which is the default from \`apm-flow identity guide\`). Copy the "Client ID" from the App's settings page (github.com/settings/apps/${appSlug}, or under your organization's Developer settings) and run again with --client-id <Client ID>.`);
+    }
+    if (pem) console.log(`using ${pem}`);
+    else fail(`no ${appSlug}.*.private-key.pem in ${ident.downloadsDir()}. Generate a private key on the App's settings page (github.com/settings/apps/${appSlug}, "Private keys"), or pass --pem <file>.`);
     let key;
     try {
       key = fs.readFileSync(pem, "utf8");
