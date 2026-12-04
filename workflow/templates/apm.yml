@@ -91,7 +91,7 @@ providers: {}
 
 # Desktop notifications from the dispatcher and the report job. Placeholders: {title} {message}.
 notify: []
-#  macOS: title and message go in as arguments, not into the AppleScript source, so quotes in the text neither break the command nor run code.
+#  Pass title and message as arguments, never inside a script string: quotes in the text would break the command or run code.
 #  macOS: [osascript, -e, "on run argv", -e, "display notification (item -1 of argv) with title (item 1 of argv)", -e, "end run", "{title}", "{message}"]
 #  Linux: [notify-send, "{title}", "{message}"]
 
