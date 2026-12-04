@@ -406,12 +406,13 @@ Frames (`?view=request&step=compose|filing|filed|notified|change`, `?view=reques
 | --- | --- | --- |
 | Start an agent with a prompt from the plugin, on the host | Server RPC handlers get `context.paseo` (`PluginHandlerContext`); `paseo.agents.create({ config: { provider, modeId }, cwd, prompt, outputSchema, background, title, labels, metadata, idempotencyKey })` | The drafting agent, started by the board's server, so it keeps going when the phone sleeps or the app closes |
 | Wait for it and read its answer | `handle.waitForFinish(timeoutMs)` returning `status` and `lastMessage`; `handle.timeline.refetch(...)` | The draft JSON |
-| A structured answer | `outputSchema` on `create` | `{ type, title, body, labels, state, questions, action }` (6.5) |
+| A structured answer | `outputSchema` on `create` | `{ type, title, body, labels, questions, action }` (6.5) |
 | Tell the maintainer when it is done | `server.notifications.send({ title, body, key, open: { type: "screen", screenId: "apm", params } })`, and `client.onNotificationOpen` | `Filed #241 in Triage`, tap opens the board on the issue |
 | Let the maintainer talk to the agent | `navigation.openAgent({ agentId })`; background agents stay out of the tabs until opened | **Change**: the follow-up happens in Paseo's chat, with its voice input, images and history |
 | Show the issue inside that chat | `addTimelineTransformer` / `addTimelineRenderer` (a plugin item kind in the agent's timeline) | The agent's JSON answer renders as an issue card, `Filed #241` / `Updated #241` with what changed |
 | More ways in | `addCommandCenterItem`, `addSlashCommand` | Command center **New request**, `/request <words>` |
-| Find the repository's checkout | `paseo.workspaces.list()` gives each workspace's `directory`; the board's server reads its `origin` remote | The agent's `cwd` (6.4) |
+| Follow the agent's later turns, from Paseo's chat | `server.addHook("agent.turn.after", …)` with `agent.metadata` and `turnId`; the turn read with `timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true })` | Applying a change to the issue (6.6), and spotting tool calls (6.4 step 4) |
+| Put the issue card into that chat | `handle.timeline.append(item)` from the server, drawn by `client.addTimelineRenderer` | `Filed #241` / `Updated #241` with what changed (6.6) |
 | The provider's restricted mode | `paseo.providers.listModes(provider)` with `colorTier` | Plan Mode for Claude (6.4) |
 | Live state on the board | Plugin subscriptions (`server.handle(subscription)`, `client.subscribe`) | The Requests indicator and list |
 
@@ -433,30 +434,31 @@ A host `Modal`: a bottom sheet on compact, a 560-wide dialog on wide.
 The server RPC `submitRequest({ repo, text, requestId })` returns as soon as the agent is started; the sheet closes. Everything below runs in the board's server, not on the phone.
 
 1. **Context:** the repository's issue formats (6.8), its labels in the allowed groups with their descriptions, the start states, `intake.language`, `intake.guidance`. A pure, tested `draftPrompt()` in `shared/` builds the prompt.
-2. **Where it runs:** the checkout of the repository among Paseo's workspaces, matched by its `origin` remote; else a scratch directory `~/.cache/apm/requests/<owner>/<name>`. The agent reads nothing there (it has no tools); the directory decides which Paseo project the agent appears under when it is opened.
-3. **Start:** `context.paseo.agents.create({ idempotencyKey: requestId, config: { provider, modeId }, cwd, prompt, outputSchema, background: true, title: "Request: <first line>", labels: { "apm.request": "<owner/name>" }, metadata: { "apm.request": { id, repo, text, startedAt, turn: 1 } } })`.
+2. **Where it runs:** an empty scratch directory per request, `~/.cache/apm/requests/<request id>`, never the repository's checkout. A planning mode still allows read-only tools (6.11); an empty directory leaves nothing to read.
+3. **Start:** `context.paseo.agents.create({ idempotencyKey: `${requestId}:${attempt}`, config: { provider, modeId }, cwd, prompt, outputSchema, background: true, title: "Request: <first line>", labels: { "apm.request": "<owner/name>" }, metadata: { "apm.request": { id, repo, text, startedAt, attempt } } })`.
    - `provider` and model: the plugin setting **Drafting agent** (6.9).
    - `modeId`: the provider's most restricted mode from `listModes`: `colorTier: planning` (Claude's and OpenCode's `plan`), else `safe` (asks before every tool). Providers with neither are not offered (decision 5).
-   - The request id is made by the client when Send is pressed, so a double tap or a retried RPC starts one agent.
-4. **Wait:** `handle.waitForFinish(5 min)`. `idle`: parse the answer with zod. `timeout`, `error`, an unusable answer, or a `permission` stop (the agent tried a tool): stop or archive the agent, record `failed` with the reason on its metadata, and notify (6.7).
-5. **File:** in one GitHub request, `gh api -X POST repos/<owner/name>/issues` with the title, the body (6.10), the labels (start state plus the suggested labels that exist), and the native type when `issueTypes` lists it. Before creating, the server looks for the hidden request marker among the maintainer's issues since `startedAt` (REST list, not the search index), so a retry after a lost response never files twice. Then it stores `filed: <number>` on the agent's metadata.
+   - The request id is made by the client when Send is pressed, so a double tap or a retried RPC starts one agent. `attempt` starts at 1 and goes up on Retry, so a retry gets a new agent while the request id, and with it the issue marker, stays the same.
+   - With a `safe` mode, a tool request stops the run as `permission`: the server denies it (`respondToPermission`), then archives the agent.
+4. **Wait:** `handle.waitForFinish(5 min)`. `idle`: read the finished turn (`timeline.refetch`, whole turns). If it holds any tool call, the run failed ("The agent used a tool; nothing was filed"), because the agent is meant to answer from the prompt alone; otherwise parse the answer with zod. `timeout`, `error`, an unusable answer, or a `permission` stop: stop or archive the agent, record `failed` with the reason on its metadata, and notify (6.7).
+5. **File:** in one GitHub request, `gh api -X POST repos/<owner/name>/issues` with the title, the body (6.10), the labels (start state plus the suggested labels that exist), and the native type when `issueTypes` is not empty: the agent's type if the list has it, else the matching issue form's `type:`, else the list's first entry, because a non-empty `issueTypes` means every issue has a type (`workflow/spec/config.md`). Before creating, the server looks for the hidden request marker among the maintainer's issues since `startedAt` (REST list, not the search index), so a retry after a lost response never files twice. Then it stores `filed: <number>` on the agent's metadata.
 6. **Similar issues:** after filing, the server searches open issues by the title's words (`in:title`, top three, the new issue excluded). The result is shown only to the maintainer, in the Requests list ("similar: #209"); it is never put in a prompt or in the issue.
-7. **Tell:** if the board is open, the subscription delivers the result and the board shows the toast and the outlined card (section 3's insert motion; the outline clears after 2s, at once with reduced motion). Otherwise `notifications.send({ title: "Filed #241 in Triage", body: "<title> · <owner/name>", key: requestId, open: { type: "screen", screenId: "apm", params: { repo, issue: "241" } } })`.
-8. **Reload safety:** the server keeps nothing in memory that matters. On start, and when the Requests list opens, it lists `paseo.agents.list({ filter: { labels: { "apm.request": … }, includeBackground: true } })` and settles each agent from its metadata: still running past 5 minutes, a timeout; idle with no `filed` for its current turn, parse the last message and file (step 5, idempotent through the marker).
+7. **Tell:** if the board is open, the subscription delivers the result and the board shows the toast and the outlined card (section 3's insert motion; the outline clears after 2s, at once with reduced motion). Otherwise `notifications.send({ title: "Filed #241 in Triage", body: "<title> · <owner/name>", key: `${requestId}:${turnId}`, open: { type: "screen", screenId: "apm", params: { repo, issue: "241" } } })`. A `rate_limited` or `deduplicated` result is dropped; the Requests list still shows the outcome.
+8. **One worker per request, and reload safety:** the normal path and the reconcile share one in-flight map keyed by request id in the server process, so they never file the same request at the same time; the marker guards only against restarts and lost responses. Nothing else is kept in memory. On start, and when the Requests list opens, the server lists `paseo.agents.list({ filter: { labels: { "apm.request": … }, includeBackground: true } })` and settles each agent from its metadata: still running past 5 minutes, a timeout; idle with no `filed`, read its last turn and file (step 5, idempotent through the marker).
 
-**Requests indicator.** While a request is filing or has failed, the toolbar shows a chip left of New request: `Filing 1` with a spinner, or `1 failed` with `AlertCircle` in `statusDanger` (icon and words, never color alone). On compact it is a 40px `Inbox` icon button with the count. It opens a host Modal list: the first line of the request, then `Filing · 0:42`, `Filed #241 · Triage · similar: #209` with **Change**, or the failure with **Retry**. Filed rows stay for a day.
+**Requests indicator.** While a request is filing or has failed, the toolbar shows a chip left of New request: `Filing 1` with a spinner, or `1 failed` with `AlertCircle` in `statusDanger` (icon and words, never color alone). On compact it is a 40px `Inbox` icon button with the count. It opens a host Modal list: the first line of the request, then `Filing · 0:42`, `Filed #241 · Triage · similar: #209` with **Change** and **Close** (the same as Undo, for as long as the row stays), or the failure with **Retry**. Filed rows stay for a day.
 
 ### 6.5 The agent's answer
 
 The output schema:
 
 ```
-{ type: string, title: string, body: string, labels: string[], state: "Backlog" | "Triage" | "PendingPick" | null,
-  questions: string[] (max 3), action: "file" | "update" | "close" }
+{ type: string, title: string, body: string, labels: string[], questions: string[] (max 3),
+  action: "file" | "update" | "close" }
 ```
 
 - The agent never asks before filing. What it is unsure about goes into the body as an `### Open questions` section (and the issue lands in the start state, `Triage` by default, where a maintainer looks), not into a dialog.
-- `state` is `null` unless the maintainer's words ask for it ("an agent can pick this up now" gives `PendingPick`); only the three states an issue may be opened in are accepted (`workflow/spec/states.md` section 1).
+- There is no state in the answer. Every request lands in `intake.state` (`Triage` by default), and only a maintainer moves it on, on the board or on GitHub; whatever the request says, the agent cannot make an issue eligible for automatic picking (`workflow/spec/states.md` section 1.1).
 - Labels outside the allowed groups and types outside the repository's formats are dropped by the board.
 - `action` is `file` on the first turn. On later turns (6.6) it is `update`, or `close` when the maintainer says to drop it or calls it a duplicate.
 
@@ -465,8 +467,8 @@ The output schema:
 **Change** (in the toast, the Requests list, or the notification's follow-up) calls `navigation.openAgent({ agentId })`. That is Paseo's own agent screen; the board draws nothing there except the issue card (below).
 
 - The maintainer types or dictates what to change, in any words. The agent answers with a new draft (the same schema), keeping its context from the first turn.
-- The board's server follows the agent: when a turn ends with an answer whose `turn` is newer than the last applied one, it applies it to the issue with `PATCH repos/<owner/name>/issues/<n>` (title, body, labels, type; the state label only between the three opening states, and only while the issue is still in one of them), or closes it as not planned for `close`. Then `Updated #241` / `Closed #241` as a notification when the app is in the background.
-- **Issue card in the chat:** a timeline transformer turns the agent's JSON answer into a plugin item, rendered as a card: a `CircleCheck` line `Filed #241 in acme/widgets` or `Updated #241`, the title (14/600), the type, state and label tags, and one muted line of what changed (`Priority:P2 → P1 · added "Also happens in landscape" to What happened`). The raw JSON is never shown.
+- The board's server follows the agent with the `agent.turn.after` hook, for agents whose metadata carries `apm.request`. For each finished turn whose `turnId` it has not applied (it stores `appliedTurnId` on the agent), it reads that turn, checks it for tool calls as in 6.4 step 4, and applies the answer with `PATCH repos/<owner/name>/issues/<n>` (title, body, labels, type; never the state), or closes the issue as not planned for `close`. Then `Updated #241` / `Closed #241` as a notification when the app is in the background, keyed by request and turn.
+- **Issue card in the chat:** after filing or applying, the server appends a plugin item to the agent's timeline (`timeline.append`) with what it actually did, since only the server knows the issue's previous values; the client draws it with `addTimelineRenderer` as a card: a `CircleCheck` line `Filed #241 in acme/widgets` or `Updated #241`, the title (14/600), the type, state and label tags, and one muted line of what changed (`Priority:P2 → P1 · added "Also happens in landscape" to What happened`). The agent's own JSON answer stays in the timeline above it; a timeline transformer may fold it to one line (6.14).
 - If the maintainer edits the issue on GitHub in between, the next applied answer overwrites the fields it sets; the card says what changed, so this is visible. Edits made on GitHub are not fed back to the agent (6.12).
 - The agent is archived 24 hours after its last turn, or when the issue leaves the opening states (an agent has picked it up). After that, Change is no longer offered; the issue is edited on GitHub.
 
@@ -476,12 +478,12 @@ The output schema:
 | --- | --- |
 | Filing | Toast `Filing your request…` (`LoaderCircle`, "in acme/widgets · we'll notify you"); the indicator `Filing 1`. With reduced motion the spinner is static. |
 | Filed | Toast `Filed #241 in Triage`, the title as a second line, actions **Open** (GitHub), **Change**, **Undo**; 8 s, or until dismissed. Push notification when in the background. |
-| Undo | Within the toast's life: closes the issue as not planned (`state_reason: not_planned`) and archives the agent; toast `Closed #241 as not planned` with **Reopen**. After the toast, the same is done by telling the agent "drop it", or on GitHub. |
-| Agent stopped, timed out (5 min), tried a tool, or answered unusably | Nothing is filed. Indicator `1 failed`; notification `Couldn't file your request` with the reason and "Your words are kept."; tapping it opens the Requests list. **Retry** archives the failed agent and starts a new one with the same words; **Edit** reopens the sheet with them. |
+| Undo | Within the toast's life: closes the issue as not planned (`state_reason: not_planned`) and archives the agent; toast `Closed #241 as not planned` with **Reopen**. Afterwards the same is **Close** on the request's row in the Requests list (for a day), a sentence to the agent, or GitHub, so nobody depends on catching an 8-second toast. |
+| Agent stopped, timed out (5 min), used a tool, or answered unusably | Nothing is filed. Indicator `1 failed`; notification `Couldn't file your request` with the reason and "Your words are kept."; tapping it opens the Requests list. **Retry** archives the failed agent and starts a new one (next `attempt`) with the same words; **Edit** reopens the sheet with them. |
 | Filing failed on GitHub | The same failure row, with GitHub's message (a missing label, for example). Retry files the stored draft again without a new agent. |
 | No provider with a restricted mode on the host | Banner in the sheet: "No agent on this host can draft without tools. Choose one under Settings, Requests." Send disabled. |
 | gh not signed in | The existing gh banner (2.5); Send disabled, the words are kept. |
-| No checkout of the repository on this host | Works the same (6.4 step 2); not shown. |
+| The repository has no checkout on this host | Works the same: the agent never uses a checkout (6.4 step 2); not shown. |
 
 ### 6.8 Issue format: the issue forms, plus `intake` in the shared config
 
@@ -501,7 +503,7 @@ Unchanged from the first version, except that `intake.state` defaults to `Triage
 ```yaml
 # In .github/apm.example.yml (shared, committed).
 intake:
-  # Where new issues from the board start: Backlog, Triage or PendingPick. Default: Triage.
+  # Where new issues from the board start: Triage or Backlog. Default: Triage.
   state: Triage
   # Language of the issue, a BCP 47 tag. Default: empty, the language of the request.
   language: en
@@ -509,11 +511,11 @@ intake:
   guidance: "Name the screen or command affected. Keep titles under 80 characters."
 ```
 
-The agent may suggest labels from the `priority` and `area` groups of `labels:`. The board's resolver (`server/workflow.ts`) and the CLI's validator (`workflow/lib/config.mjs`) check the same rules: `state` is one of the three and a state label of the repository; `language` is empty or a BCP 47 tag; `guidance` is a string. A bad key falls back to its default with an error shown in Settings. `test/workflow-align.test.mjs` is extended to `intake`, `issueTypes` and the label groups (6.13).
+The agent may suggest labels from the `priority` and `area` groups of `labels:`. The board's resolver (`server/workflow.ts`) and the CLI's validator (`workflow/lib/config.mjs`) check the same rules: `state` is `Triage` or `Backlog` (the states an issue may be opened in, `workflow/spec/states.md` section 1) and a state label of the repository; `language` is empty or a BCP 47 tag; `guidance` is a string. A bad key falls back to its default with an error shown in Settings. `test/workflow-align.test.mjs` is extended to `intake`, `issueTypes` and the label groups (6.13).
 
 ### 6.9 Settings
 
-- Plugin section **Requests** (host scope, stored by Paseo): **Drafting agent**, a `PickRow` list of the host's providers; providers without a `planning` or `safe` mode are listed disabled with "No restricted mode". Default: the first available. **Model** (provider default unless chosen). Hint: "Runs on this host in Plan Mode, with no tools. It sees your request and the repository's forms and labels; the board files the issue as you."
+- Plugin section **Requests** (host scope, stored by Paseo): **Drafting agent**, a `PickRow` list of the host's providers; providers without a `planning` or `safe` mode are listed disabled with "No restricted mode". Default: the first available. **Model** (provider default unless chosen). Hint: "Runs on this host in Plan Mode, in an empty folder. It sees only your request and the repository's forms and labels; the board files the issue as you."
 - Each repository's read-only **Workflow** card adds **Issue formats** (with their source), **New requests land in**, **Issue language** ("Same as the request" when unset). They change through a PR to the forms or `.github/apm.example.yml`.
 
 ### 6.10 What gets filed
@@ -527,21 +529,21 @@ The agent may suggest labels from the `priority` and `area` groups of `labels:`.
   </details>
   ```
   then the hidden marker `<!-- apm:request <request id> -->` as the last line (not a comment marker; `states.md` section 2 reads markers only on comments' first lines).
-- **Labels:** the start state (`state` from the answer, else `intake.state`, default `Triage`) plus the suggested labels that exist. A state label preset by an issue form is replaced by it.
+- **Labels:** the start state (`intake.state`, default `Triage`) plus the suggested labels that exist. A state label preset by an issue form is replaced by it.
 - **Native type**, in the same create request, only when `issueTypes` (default `[]`) lists the type.
 - **Author:** the maintainer's gh login, through the board's gh identity rules (`GH_TOKEN` ignored). No `[<agent>]` prefix (decision 2, accepted): the words and the command to file are the maintainer's, the original words are attached, and the maintainer is told the moment it is filed. `workflow/spec/states.md` section 7 gets that exception in the implementation PR.
 
 ### 6.11 Safety
 
-- **The agent writes nothing.** It has no tools (Plan Mode, or a mode that asks before any tool, in which case a tool request stops the run); the board's server does the one write, with the maintainer's own gh login, as every write on the board does.
+- **The agent writes nothing and reads nothing that matters.** It runs in the provider's planning mode (or one that asks before every tool, where a tool request stops the run). A planning mode still allows read-only tools such as reading files or fetching a page, so the agent works in an empty directory, and a finished turn that used any tool is discarded before anything is filed (6.4 step 4). The board's server does the one write, with the maintainer's own gh login, as every write on the board does.
 - **Only trusted text reaches the prompt:** the maintainer's words and the repository's forms, labels and guidance, which only people with write or triage access change. Open issues (written by anyone) never go into a prompt; similar issues are found by the server and shown only to the maintainer.
-- **Undo is one tap** for eight seconds, and later a sentence to the agent. Filing without a review is safe because the start state is `Triage` by default: nothing filed this way is picked by an agent until a maintainer moves it, unless the request itself asked for `PendingPick`.
+- **Undo is one tap** in the toast, then **Close** in the Requests list for a day, or a sentence to the agent. Filing without a review is safe because every request starts in `intake.state`, `Triage` by default: nothing filed this way is picked by an agent until a maintainer moves it.
 
 ### 6.12 Open decisions
 
 Decided on PR #14: 1. compact entry point **B**, floating button; 2. **no prefix** on filed issues; 3. issue language is **the request's own** by default, and this repository sets `intake.language: en`.
 
-4. **Default start state (`intake.state` unset):** `Triage` (recommended now that nothing is reviewed before filing) or `Backlog` (agents may pick it up on their own once `PendingPick` is empty).
+4. **Default start state (`intake.state` unset):** `Triage` (recommended now that nothing is reviewed before filing) or `Backlog` (states.md section 1.1 lets agents pick a maintainer's `Backlog` issue on their own once `PendingPick` is empty, so an unreviewed request could start an implementer).
 5. **Providers without a restricted mode** (Codex today): not offered for drafting (recommended), or offered with a warning.
 
 ### 6.13 Follow-ups, not in this design
@@ -555,7 +557,8 @@ Decided on PR #14: 1. compact entry point **B**, floating button; 2. **no prefix
 ### 6.14 Not verified
 
 - `outputSchema` per provider, and whether it applies to later turns sent from Paseo's chat. If not, the prompt (and Claude's `systemPrompt`) asks for a fenced JSON block at the end of every answer, which the board parses.
-- Whether the plugin server can follow an agent's later turns cheaply (agent update subscription or `waitForFinish` after each `running`), and whether a timeline transformer sees assistant messages of background agents.
+- Whether a timeline transformer can fold the agent's JSON answer in the chat, and whether `timeline.append` from the plugin server shows in the agent's chat on a phone.
+- Whether any provider has a mode with no tools at all; until one does, the design relies on the empty directory and the tool-call check (6.11).
 - Whether `providers.listModes` reports `colorTier` for every provider (fallback: Claude and OpenCode `plan`).
 - Whether a plugin's push notification reaches a phone connected to a remote daemon, and whether its `open: screen` target works there.
 - The `type` field on GitHub's create-issue request: documented by GitHub, not run here.
@@ -563,7 +566,7 @@ Decided on PR #14: 1. compact entry point **B**, floating button; 2. **no prefix
 ### 6.15 Implementation checklist (after the design is accepted)
 
 1. `shared/contracts.ts`: `intake`, `issueTypes`, labels with groups in `workflowSchema`; RPC `submitRequest`, `retryRequest`, `undoRequest`; subscription `requests`; the answer schema; `draftPrompt()` and the original-words quoting, with tests (no open-issue text in the prompt).
-2. `server/intake.ts`: format resolution with fixtures; checkout matching; the agent start, wait, file (marker lookup, one create), follow-up `PATCH`/close, reconcile, notifications; tests with a fake `PaseoApi` and a fake `gh`.
+2. `server/intake.ts`: format resolution with fixtures; the agent start (scratch directory, attempts), wait, file (marker lookup, one create), the tool-call check, the `agent.turn.after` follow-up (`PATCH`/close, `appliedTurnId`), the in-flight map and reconcile, timeline items, notifications; tests with a fake `PaseoApi` and a fake `gh`.
 3. `workflow/lib/config.mjs`, `workflow/spec/config.md`, `workflow/templates/apm.example.yml`: the `intake` keys; extend `test/workflow-align.test.mjs`.
 4. `client/`: Request button and sheet, the toast, the Requests indicator and list, command center item and `/request` slash command, the timeline renderer for the issue card, `onNotificationOpen`, Settings rows.
 5. README, OVERVIEW and CHANGELOG: the feature, the setting, and what it touches (the agent sees only the prompt; the server files one issue and may update or close it on the maintainer's word).

@@ -517,7 +517,7 @@ function requestStates() {
     ${fig('Toolbar after a failure: icon and words, never color alone', `<div style="display:flex;gap:8px">${CHIP('failed')}${NEW_BTN}</div>`)}
     ${fig('Requests list (host Modal), from the chip; filed rows stay a day', `<div class="card" style="padding:4px 0;gap:0">
       ${row('能不能在 Working 的卡片上显示是哪个 agent…', `${I('loader','i14')}Filing · 0:42`)}
-      ${row('Move sheet: the last state row is hidden…', `Filed #241 · ${LAND} · similar: #209`, '', `<button class="btn quiet">Change</button>`)}
+      ${row('Move sheet: the last state row is hidden…', `Filed #241 · ${LAND} · similar: #209`, '', `<span style="display:flex;gap:4px"><button class="btn quiet">Change</button><button class="btn quiet">Close</button></span>`)}
       ${row('导出看板为 CSV，每周例会用', `${I('alert','i14')}The agent stopped: usage limit reached`, 'fail', `<button class="btn">${I('redo','i14')}Retry</button>`)}</div>`)}
     ${fig('Push notification when the app is in the background', inline(notif(`Filed #241 in ${LAND}`, 'Move sheet: the last state row is hidden behind the iPhone home indicator · acme/widgets')))}
     ${fig('Failure notification; tap opens the Requests list with Retry', inline(notif(`Couldn't file your request`, 'The agent stopped: usage limit reached. Your words are kept.')))}
@@ -534,7 +534,7 @@ function requestSettings() {
   const val = (t) => `<div class="mono" style="padding-top:8px;font-size:13px">${t}</div>`;
   return host(bar('none').replace('class="ib" aria-label="Settings"','class="ib" aria-label="Settings" aria-pressed="true" style="background:var(--surface2);color:var(--foreground)"') + `<div class="form">
     <section class="sec"><h3>Requests</h3><div class="sc">
-      ${row('Drafting agent', `<div class="pickf"><span class="grow">claude</span>${I('down','i14')}</div>`, 'Runs on this host in Plan Mode, with no tools. It sees your request and the repository\'s forms and labels; the board files the issue as you.')}
+      ${row('Drafting agent', `<div class="pickf"><span class="grow">claude</span>${I('down','i14')}</div>`, 'Runs on this host in Plan Mode, in an empty folder. It sees only your request and the repository\'s forms and labels; the board files the issue as you.')}
       ${row('Model', `<div class="pickf"><span class="grow muted">Provider default</span>${I('down','i14')}</div>`)}
     </div></section>
     <section class="sec"><h3>Workflow</h3><div class="sc">
