@@ -1,3 +1,4 @@
+import YAML from "yaml";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -37,6 +38,18 @@ test("expandCommand: fills placeholders and drops arguments that expand to nothi
   assert.deepEqual(expandCommand(["claude", "-p", "{prompt}", "--model={model}"], { prompt: "do it", model: "" }), ["claude", "-p", "do it"]);
   assert.deepEqual(expandCommand(["codex", "exec", "-C", "{cwd}", "--model={model}", "{prompt}"], { prompt: "x", model: "m", cwd: "/w" }), ["codex", "exec", "-C", "/w", "--model=m", "x"]);
   assert.deepEqual(expandCommand(["notify-send", "{title}", "{message}"], { title: "T", message: "a {b} c" }), ["notify-send", "T", "a {b} c"]);
+});
+
+test("expandCommand: the template's macOS notify example keeps title and message as data", () => {
+  const line = template.split("\n").find((l) => l.startsWith("#  macOS: ["));
+  assert.ok(line, "the template must keep a commented macOS notify example");
+  const example = YAML.parse(line.replace(/^#\s*macOS:\s*/, ""));
+  assert.ok(!example.some((a) => /do shell script|run script/.test(a)), "the script must not shell out");
+  const evil = 'x" & (do shell script "touch /tmp/probe") & "';
+  const out = expandCommand(example, { title: "APM needs you", message: evil });
+  assert.deepEqual(out.slice(-2), ["APM needs you", evil]);
+  assert.ok(!out.slice(0, -2).some((a) => a.includes(evil)));
+  assert.deepEqual(expandCommand(example, { title: "T", message: "" }).slice(-1), ["T"]);
 });
 
 test("quota: claude stream and codex session parsing; reset windows count as zero", () => {

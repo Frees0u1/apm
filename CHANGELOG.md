@@ -12,6 +12,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - The verifier memory is git-ignored and local to the primary checkout: `apm-flow init` adds it to `.gitignore`, and the overseer no longer opens a PR for every collected lesson. In a linked worktree, `apm-flow memory`, `doctor` and the verifier (through `apm-flow memory path`) use the primary checkout's file. A repository that tracks the file keeps the old behavior, PRs included.
 
+### Fixed
+
+- The macOS `notify` example in the `apm.yml` template passes title and message to `osascript` as arguments. The old form broke on double quotes in the text and could run it as a shell command. If you copied the old line into your own `.github/apm.yml`, replace it with the new one.
+
 ## [0.2.0] - not yet released
 
 ### Upgrade notes
