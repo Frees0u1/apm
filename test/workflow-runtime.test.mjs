@@ -288,7 +288,7 @@ test("acks: recorded on disk, skipped by every watch, deleted once the signal le
   a.addAcks(dir, ["420:land", "7:comment@2026-12-04T22:50:00Z", "9:revise"], { id: "aaaa" });
   assert.deepEqual(freshSignals(sum, [...a.readAcks(dir)]), []);
   // A signal no longer on GitHub loses its ack, so the same signal returning later wakes again.
-  assert.deepEqual(a.pruneAcks(dir, new Set(signalKeys(sum).map((k) => k.key))), ["9:revise"]);
+  assert.deepEqual(a.pruneAcks(dir, new Set(signalKeys(sum).map((k) => k.key)), Date.now() + 1000), ["9:revise"]);
   assert.deepEqual([...a.readAcks(dir)].sort(), ["420:land", "7:comment@2026-12-04T22:50:00Z"]);
   // A new overseer starts from its own records: the acks move aside with agents.md and handled.txt.
   const o = await import("../workflow/lib/overseer.mjs");
