@@ -36,6 +36,8 @@ const DEFAULTS = {
   worktreeDir: ".worktrees",
   dependsPattern: "Depends on #(\\d+)",
   issueTypes: [],
+  // New requests filed from the board (docs/design.md section 6): start state, issue language, drafting guidance.
+  intake: { state: "Triage", language: "", guidance: "" },
   nativeStatus: false,
   commands: { test: "npm test", setup: "", deploy: "" },
   postMerge: "",
@@ -90,7 +92,7 @@ export function parseConfig(text) {
 
 export function validateConfig(raw) {
   const c = { ...DEFAULTS, ...raw };
-  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
+  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "intake"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
   c.dispatch.backlog = { ...DEFAULTS.dispatch.backlog, ...(isObj(raw.dispatch?.backlog) ? raw.dispatch.backlog : {}) };
   const errors = [];
   if (!strList(c.maintainers) || !c.maintainers.length) errors.push("maintainers: list at least one GitHub login");
@@ -152,6 +154,14 @@ export function validateConfig(raw) {
     new RegExp(c.board.verdictPattern);
   } catch {
     errors.push("board.verdictPattern: a regular expression");
+  }
+  // The board checks intake with the same rules and messages (server/workflow.ts); a test keeps them aligned.
+  if (raw.intake !== undefined && raw.intake !== null && !isObj(raw.intake)) errors.push("intake: a mapping of state, language and guidance");
+  else {
+    const known = states.length ? states : STATES;
+    if (!["Triage", "Backlog"].includes(c.intake.state) || !known.includes(c.intake.state)) errors.push("intake.state: Triage or Backlog, and one of the state labels");
+    if (typeof c.intake.language !== "string" || (c.intake.language !== "" && !/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(c.intake.language))) errors.push("intake.language: empty, or a language tag such as en or zh-CN");
+    if (typeof c.intake.guidance !== "string") errors.push("intake.guidance: a string");
   }
   if (c.board.blockedTemplate !== "" && (typeof c.board.blockedTemplate !== "string" || !c.board.blockedTemplate.startsWith("<!-- apm:blocked -->") || !/\{reason\}/.test(c.board.blockedTemplate) || !/\{needed\}/.test(c.board.blockedTemplate))) errors.push("board.blockedTemplate: starts with <!-- apm:blocked --> and contains {reason} and {needed}");
   if (!Array.isArray(c.labels)) errors.push("labels: a list");

@@ -1,0 +1,612 @@
+// New request (docs/design.md section 6): the drafting agent, filing, follow-up changes from the agent's chat, the
+// reconcile and the Requests list. Everything runs in the board's server, not on the phone. The pure parts live in
+// shared/request.ts; this file only orders the calls. Dependencies are injected so test/intake.test.ts can drive it
+// with a fake PaseoApi and a fake gh.
+import type { PaseoAgent, PaseoAgentHandle, PaseoApi } from "@getpaseo/client";
+import {
+  buildBody, changeLine, createLabels, draftPrompt, FILING_TIMEOUT_MS, firstLineOf, ISSUE_CARD_KIND, issueTypeOf, markerOf, parseAnswer,
+  patchLabels, REQUEST_TTL_MS, stripMarkers, SUGGESTED_GROUPS, answerJsonSchema,
+  type Answer, type IssueCard, type RequestRow, type Settings, type Workflow,
+} from "../shared/contracts.ts";
+import type { RepoFormats } from "./formats.ts";
+
+type Api = Pick<PaseoApi, "agents" | "providers">;
+type Entry = Awaited<ReturnType<PaseoAgentHandle["timeline"]["refetch"]>>["entries"][number];
+type Outcome = { kind: "completed" } | { kind: "failed"; error: { message: string } } | { kind: "canceled"; reason: string };
+type Notice = { title: string; body: string; key?: string; open?: { type: "screen"; screenId: string; params?: Record<string, string> }; data?: Record<string, string> };
+
+export type IntakeDeps = {
+  gh(args: string[], input?: string): Promise<string>;
+  login(): Promise<string>;
+  settings(): Promise<Settings>;
+  workflow(repo: string): Promise<Workflow>;
+  formats(repo: string): Promise<RepoFormats>;
+  notify(n: Notice): Promise<unknown>;
+  // Makes the empty scratch directory for a request and returns its path (~/.cache/apm/requests/<id>).
+  scratch(id: string): Promise<string>;
+  // Removes that directory once the request has left the list.
+  discard?(id: string): Promise<void>;
+  // The owner/name of a checkout's origin remote, for /request typed in an agent's composer; null when none.
+  remoteOf(cwd: string): Promise<string | null>;
+  now(): number;
+  log?(message: string): void;
+};
+
+// What the board keeps on the agent ("apm.request" in its metadata); the only state that survives a restart.
+export type RequestMeta = {
+  id: string; repo: string; text: string; startedAt: string; attempt: number;
+  failed?: string; fileError?: string; draft?: Answer; draftTurnId?: string | null;
+  filed?: number; url?: string; title?: string; state?: string; appliedTurnId?: string | null; similar?: number[]; closed?: boolean;
+};
+export const META_KEY = "apm.request";
+export const metaOf = (metadata: unknown): RequestMeta | null => {
+  const m = (metadata as Record<string, unknown> | null | undefined)?.[META_KEY] as RequestMeta | undefined;
+  return m && typeof m === "object" && typeof m.id === "string" && typeof m.repo === "string" ? m : null;
+};
+
+const isPlanExit = (name: string) => /exit_?plan_?mode/i.test(name);
+const PLANNING = "planning";
+const SAFE = "safe";
+
+export const USED_TOOL = "The agent used a tool; nothing was filed";
+export const NOT_APPLIED = "Not applied, please say it again.";
+
+export function createIntake(deps: IntakeDeps) {
+  // One worker per request: the filing path, the hook and the reconcile chain on this map; the reconcile skips held ids.
+  const inflight = new Map<string, Promise<void>>();
+  // The Requests list, a view rebuilt from the agents' metadata by every reconcile.
+  const rows = new Map<string, RequestRow>();
+  const subscribers = new Set<(rows: RequestRow[]) => void>();
+  let lastApi: Api | null = null;
+  let reconciling: Promise<void> | null = null;
+  const log = (m: string) => deps.log?.(`[apm requests] ${m}`);
+  const iso = () => new Date(deps.now()).toISOString();
+
+  function hold(id: string, work: () => Promise<void>): Promise<void> {
+    const prev = inflight.get(id) ?? Promise.resolve();
+    const next: Promise<void> = prev.then(work).catch((e) => log(`${id}: ${(e as Error).message}`)).finally(() => {
+      if (inflight.get(id) === next) inflight.delete(id);
+    });
+    inflight.set(id, next);
+    return next;
+  }
+
+  const list = () => [...rows.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  const publish = () => { const r = list(); for (const s of subscribers) s(r); };
+  function setRow(meta: RequestMeta, agentId: string | null, extra: Partial<RequestRow> = {}) {
+    const prev = rows.get(meta.id);
+    rows.set(meta.id, {
+      id: meta.id, repo: meta.repo, text: meta.text, startedAt: meta.startedAt, agentId,
+      status: meta.closed ? "closed" : meta.filed ? "filed" : meta.failed || meta.fileError ? "failed" : "filing",
+      archived: extra.archived ?? prev?.archived ?? false,
+      number: meta.filed ?? null, url: meta.url ?? null, title: meta.title ?? null, state: meta.state ?? null, similar: meta.similar ?? [],
+      error: meta.failed ?? meta.fileError ?? null, retry: meta.failed ? "agent" : meta.fileError ? "github" : null,
+      updatedAt: extra.updatedAt ?? iso(),
+    });
+    publish();
+  }
+
+  async function save(h: PaseoAgentHandle, meta: RequestMeta) {
+    await h.setMetadata({ [META_KEY]: JSON.parse(JSON.stringify(meta)) });
+  }
+
+  // Tell: the open board hears it through the subscription; otherwise a notification. A dropped one is fine.
+  async function tell(n: Notice) {
+    if (subscribers.size) return;
+    try {
+      await deps.notify(n);
+    } catch (e) {
+      log(`notification: ${(e as Error).message}`);
+    }
+  }
+
+  async function card(h: PaseoAgentHandle, data: IssueCard) {
+    try {
+      await h.timeline.append({ type: "plugin", id: `${ISSUE_CARD_KIND}:${deps.now()}:${Math.random().toString(36).slice(2, 8)}`, kind: ISSUE_CARD_KIND, version: 1, data });
+    } catch (e) {
+      log(`timeline: ${(e as Error).message}`);
+    }
+  }
+  const note = (h: PaseoAgentHandle, meta: RequestMeta, text: string) =>
+    card(h, { verb: "note", repo: meta.repo, number: meta.filed ?? null, url: meta.url ?? null, title: "", type: null, state: null, labels: [], text });
+
+  /* ---------- Provider: the most restricted mode (decision 5: providers with neither mode are not offered) ---------- */
+
+  async function modeOf(api: Api, provider: string): Promise<string | null> {
+    try {
+      const modes = (await api.providers.listModes(provider)).modes ?? [];
+      const tier = (t: string) => modes.find((m) => m.colorTier === t)?.id;
+      // Without colorTier, Claude's and OpenCode's `plan` is their planning mode.
+      return tier(PLANNING) ?? tier(SAFE) ?? modes.find((m) => !m.colorTier && m.id === "plan")?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function providers(api: Api, chosen?: string) {
+    const available = (await api.providers.listAvailable()).providers ?? [];
+    const options = await Promise.all(available.map(async (p) => ({
+      id: p.provider, label: p.provider.charAt(0).toUpperCase() + p.provider.slice(1), available: p.available,
+      mode: p.available ? await modeOf(api, p.provider) : null,
+    })));
+    const usable = (id: string) => options.some((o) => o.id === id && o.available && o.mode);
+    const current = chosen && usable(chosen) ? chosen : options.find((o) => o.available && o.mode)?.id ?? null;
+    return { options, current };
+  }
+
+  async function models(api: Api, provider: string) {
+    try {
+      return ((await api.providers.listModels(provider)).models ?? []).filter((m) => m.isSelectable !== false);
+    } catch {
+      return [];
+    }
+  }
+
+  /* ---------- Filing ---------- */
+
+  async function start(api: Api, meta: RequestMeta): Promise<PaseoAgentHandle> {
+    const settings = await deps.settings();
+    const { options, current } = await providers(api, settings.requests.provider || undefined);
+    const mode = options.find((o) => o.id === current)?.mode;
+    if (!current || !mode) throw new Error("No agent on this host can draft without tools. Choose one under Settings, Requests.");
+    // The SDK takes one "provider/model" string, so a model is always named: the chosen one, else the default.
+    const listed = await models(api, current);
+    const model = (settings.requests.provider === current && settings.requests.model) || listed.find((m) => m.isDefault)?.id || listed[0]?.id;
+    if (!model) throw new Error(`${current} lists no models on this host`);
+    const [workflow, formats] = await Promise.all([deps.workflow(meta.repo), deps.formats(meta.repo)]);
+    const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group));
+    const prompt = draftPrompt({ repo: meta.repo, text: meta.text, formats: formats.formats, labels: workflow.labels, intake: workflow.intake });
+    const cwd = await deps.scratch(meta.id);
+    const handle = await api.agents.create({
+      idempotencyKey: `${meta.id}:${meta.attempt}`,
+      config: { provider: `${current}/${model}`, modeId: mode },
+      cwd, prompt, background: true,
+      outputSchema: answerJsonSchema(formats.formats.map((f) => f.name), allowed.map((l) => l.name)),
+      title: `Request: ${firstLineOf(meta.text, 60)}`,
+      labels: { [META_KEY]: meta.repo },
+      metadata: { [META_KEY]: JSON.parse(JSON.stringify(meta)) },
+    });
+    setRow(meta, handle.id);
+    return handle;
+  }
+
+  // The finished turn: its entries, and its id. With turnId, only that turn's entries (empty when a newer turn started).
+  async function readTurn(h: PaseoAgentHandle, turnId: string | null): Promise<{ turnId: string | null; entries: Entry[] }> {
+    const page = await h.timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
+    const all = page.entries ?? [];
+    const id = turnId ?? [...all].reverse().find((e) => e.turnId)?.turnId ?? null;
+    return { turnId: id, entries: id ? all.filter((e) => e.turnId === id) : all };
+  }
+  const usedTool = (entries: Entry[]) => entries.some((e) => e.item.type === "tool_call" && !isPlanExit(String((e.item as { name?: unknown }).name ?? "")));
+  const textOf = (entries: Entry[]) => entries.filter((e) => e.item.type === "assistant_message").map((e) => (e.item as { text: string }).text).join("\n\n");
+
+  async function fail(h: PaseoAgentHandle | null, meta: RequestMeta, reason: string) {
+    if (h) {
+      // Interrupt the turn if it still runs; the handle has no cancel.
+      try { if (h.status !== "idle") await h.reload(); } catch (e) { log(`interrupt: ${(e as Error).message}`); }
+    }
+    meta.failed = reason;
+    if (h) {
+      try { await save(h, meta); } catch (e) { log(`metadata: ${(e as Error).message}`); }
+      try { await h.archive(); } catch (e) { log(`archive: ${(e as Error).message}`); }
+    }
+    setRow(meta, h?.id ?? null, { archived: true });
+    await tell({
+      title: "Couldn't file your request", body: `${reason}. Your words are kept.`, key: `${meta.id}:${meta.attempt}:failed`,
+      open: { type: "screen", screenId: "apm", params: { requests: "1" } }, data: { requestId: meta.id, requests: "1" },
+    });
+  }
+
+  // Steps 4 and 5 of 6.4: wait, check the turn, file. budget: what is left of the five minutes.
+  async function follow(h: PaseoAgentHandle, meta: RequestMeta, budget: number) {
+    const deadline = deps.now() + budget;
+    let plan = "";
+    let res = await h.waitForFinish(Math.max(1, budget));
+    if (res.status === "permission") {
+      const perms = res.final?.pendingPermissions ?? h.pendingPermissions ?? [];
+      const exitOnly = perms.length > 0 && perms.every((p) => isPlanExit(p.name) || p.kind === "plan");
+      for (const p of perms) {
+        if (exitOnly && typeof p.input?.plan === "string") plan = p.input.plan;
+        await h.respondToPermission({
+          requestId: p.id,
+          response: { behavior: "deny", message: exitOnly ? "Stay in plan mode: answer with the JSON in your message." : "No tools: answer from the prompt alone.", interrupt: !exitOnly },
+        });
+      }
+      if (!exitOnly) return fail(h, meta, USED_TOOL);
+      res = await h.waitForFinish(Math.max(1, deadline - deps.now()));
+      if (res.status === "permission") return fail(h, meta, USED_TOOL);
+    }
+    if (res.status === "timeout") return fail(h, meta, "The agent didn't answer within 5 minutes");
+    if (res.status === "error") return fail(h, meta, `The agent stopped${res.error ? `: ${res.error}` : ""}`);
+    const turn = await readTurn(h, null);
+    await settle(h, meta, turn, res.lastMessage ?? "", plan);
+  }
+
+  async function settle(h: PaseoAgentHandle, meta: RequestMeta, turn: { turnId: string | null; entries: Entry[] }, lastMessage = "", plan = "") {
+    if (usedTool(turn.entries)) return fail(h, meta, USED_TOOL);
+    const [workflow, formats] = await Promise.all([deps.workflow(meta.repo), deps.formats(meta.repo)]);
+    const types = formats.formats.map((f) => f.name);
+    const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group)).map((l) => l.name);
+    const answer = [textOf(turn.entries), lastMessage, plan].map((t) => (t ? parseAnswer(t, types, allowed) : null)).find(Boolean) ?? null;
+    if (!answer) return fail(h, meta, "The agent's answer was not an issue");
+    if (answer.action === "close") return fail(h, meta, "The agent answered to close it; nothing was filed");
+    await file(h, meta, answer, turn.turnId);
+  }
+
+  // The marker lookup: the maintainer's issues since startedAt, closed ones included, from the REST list (not search).
+  async function findFiled(meta: RequestMeta): Promise<{ number: number; html_url: string; title: string } | null> {
+    const login = await deps.login();
+    // `since` compares GitHub's clock with this host's: a margin keeps a fast local clock from hiding the issue.
+    const since = new Date(Date.parse(meta.startedAt) - 15 * 60_000).toISOString();
+    const out = await deps.gh(["api", `repos/${meta.repo}/issues?creator=${encodeURIComponent(login)}&since=${encodeURIComponent(since)}&state=all&per_page=100`]);
+    const issues = JSON.parse(out) as { number: number; html_url: string; title: string; body: string | null; pull_request?: unknown }[];
+    return issues.find((i) => !i.pull_request && markerOf(i.body) === meta.id) ?? null;
+  }
+
+  async function file(h: PaseoAgentHandle, meta: RequestMeta, answer: Answer, turnId: string | null) {
+    const [workflow, formats] = await Promise.all([deps.workflow(meta.repo), deps.formats(meta.repo)]);
+    const state = workflow.intake.state;
+    const title = stripMarkers(answer.title).trim();
+    // Stored before the create, so a failed create can be retried without a new agent.
+    meta.draft = answer;
+    meta.draftTurnId = turnId;
+    delete meta.fileError;
+    await save(h, meta);
+    let issue: { number: number; html_url: string; title: string } | null;
+    try {
+      issue = await findFiled(meta);
+      if (!issue) {
+        const type = issueTypeOf(workflow.issueTypes, answer.type, formats.formats.find((f) => f.name === answer.type)?.type ?? null);
+        const payload = { title, body: buildBody(answer.body, meta.text, meta.id), labels: createLabels(state, answer.labels), ...(type ? { type } : {}) };
+        issue = JSON.parse(await deps.gh(["api", "-X", "POST", `repos/${meta.repo}/issues`, "--input", "-"], JSON.stringify(payload)));
+      }
+    } catch (e) {
+      meta.fileError = `GitHub: ${(e as Error).message.split("\n")[0]}`;
+      await save(h, meta);
+      setRow(meta, h.id);
+      return tell({
+        title: "Couldn't file your request", body: `${meta.fileError}. Your words are kept.`, key: `${meta.id}:${meta.attempt}:github`,
+        open: { type: "screen", screenId: "apm", params: { requests: "1" } }, data: { requestId: meta.id, requests: "1" },
+      });
+    }
+    const n = issue!;
+    Object.assign(meta, { filed: n.number, url: n.html_url, title: n.title, state, appliedTurnId: turnId });
+    await save(h, meta);
+    setRow(meta, h.id);
+    meta.similar = await similar(meta.repo, n.title, n.number);
+    if (meta.similar.length) {
+      await save(h, meta);
+      setRow(meta, h.id);
+    }
+    await card(h, { verb: "filed", repo: meta.repo, number: n.number, url: n.html_url, title: n.title, type: answer.type, state, labels: createLabels(state, answer.labels), text: "" });
+    await tell({
+      title: `Filed #${n.number} in ${state}`, body: `${n.title} · ${meta.repo}`, key: `${meta.id}:${turnId}`,
+      open: { type: "screen", screenId: "apm", params: { repo: meta.repo, issue: String(n.number) } }, data: { requestId: meta.id, repo: meta.repo, issue: String(n.number) },
+    });
+  }
+
+  // Shown only to the maintainer in the Requests list; never put in a prompt or in the issue.
+  async function similar(repo: string, title: string, self: number): Promise<number[]> {
+    const words = [...new Set(title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3))].sort((a, b) => b.length - a.length).slice(0, 5);
+    if (!words.length) return [];
+    try {
+      const out = await deps.gh(["api", "-X", "GET", "search/issues", "-f", `q=repo:${repo} is:issue is:open in:title ${words.join(" OR ")}`, "-f", "per_page=4", "--jq", "[.items[].number]"]);
+      return (JSON.parse(out) as number[]).filter((x) => x !== self).slice(0, 3);
+    } catch {
+      return [];
+    }
+  }
+
+  /* ---------- Issue writes ---------- */
+
+  type GhIssue = { number: number; state: string; title: string; body: string | null; html_url: string; labels: { name: string }[]; type?: { name: string } | null };
+  const getIssue = async (repo: string, n: number): Promise<GhIssue> => JSON.parse(await deps.gh(["api", `repos/${repo}/issues/${n}`]));
+  const patch = (repo: string, n: number, body: Record<string, unknown>) => deps.gh(["api", "-X", "PATCH", `repos/${repo}/issues/${n}`, "--input", "-"], JSON.stringify(body));
+
+  // Close as not planned and remove the state label (closed issues carry none, states.md section 1).
+  async function closeIssue(repo: string, n: number) {
+    const [issue, workflow] = await Promise.all([getIssue(repo, n), deps.workflow(repo)]);
+    const labels = issue.labels.map((l) => l.name).filter((l) => !workflow.stateLabels.includes(l));
+    await patch(repo, n, { state: "closed", state_reason: "not_planned", labels });
+  }
+
+  /* ---------- Changes from the agent's chat (6.6) ---------- */
+
+  async function apply(h: PaseoAgentHandle, meta: RequestMeta, turnId: string | null, outcome: Outcome) {
+    if (!meta.filed || (turnId && turnId === meta.appliedTurnId)) return;
+    // A turn that cannot be applied is still marked handled, so the reconcile does not try it (and say so) again.
+    const skip = async (text: string) => {
+      if (turnId) {
+        meta.appliedTurnId = turnId;
+        await save(h, meta);
+      }
+      await note(h, meta, text);
+    };
+    if (outcome.kind !== "completed" || !turnId) return skip(NOT_APPLIED);
+    const [issue, workflow, formats] = await Promise.all([getIssue(meta.repo, meta.filed), deps.workflow(meta.repo), deps.formats(meta.repo)]);
+    const current = issue.labels.map((l) => l.name);
+    const state = current.find((l) => workflow.stateLabels.includes(l)) ?? null;
+    if (issue.state === "closed" || state !== meta.state) {
+      await note(h, meta, `#${meta.filed} is ${issue.state === "closed" ? "closed" : state ? `in ${state}` : "out of its start state"} now; change it on GitHub.`);
+      try { await h.archive(); } catch (e) { log(`archive: ${(e as Error).message}`); }
+      setRow(meta, h.id, { archived: true });
+      return;
+    }
+    const turn = await readTurn(h, turnId);
+    // A newer turn already started: skip without moving appliedTurnId; the next turn or the reconcile applies it.
+    if (!turn.entries.length) return;
+    if (usedTool(turn.entries)) return skip(`Not applied: ${USED_TOOL.split(";")[0].toLowerCase()}. Please say it again.`);
+    const types = formats.formats.map((f) => f.name);
+    const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group)).map((l) => l.name);
+    const answer = parseAnswer(textOf(turn.entries), types, allowed);
+    if (!answer) return skip(NOT_APPLIED);
+    if (answer.action === "close") {
+      await closeIssue(meta.repo, meta.filed);
+      Object.assign(meta, { closed: true, appliedTurnId: turnId });
+      await save(h, meta);
+      setRow(meta, h.id);
+      await card(h, { verb: "closed", repo: meta.repo, number: meta.filed, url: meta.url ?? null, title: meta.title ?? "", type: null, state: null, labels: [], text: "Closed as not planned" });
+      return tell({ title: `Closed #${meta.filed}`, body: `${meta.title ?? ""} · ${meta.repo}`, key: `${meta.id}:${turnId}`, open: { type: "screen", screenId: "apm", params: { repo: meta.repo, issue: String(meta.filed) } }, data: { requestId: meta.id, repo: meta.repo, issue: String(meta.filed) } });
+    }
+    const title = stripMarkers(answer.title).trim();
+    const body = buildBody(answer.body, meta.text, meta.id);
+    const labels = patchLabels(current, workflow.stateLabels, allowed, answer.labels);
+    const type = issueTypeOf(workflow.issueTypes, answer.type, formats.formats.find((f) => f.name === answer.type)?.type ?? issue.type?.name ?? null);
+    await patch(meta.repo, meta.filed, { title, body, labels, ...(type ? { type } : {}) });
+    const diff = changeLine({ title: issue.title, body: issue.body ?? "", labels: current, type: issue.type?.name ?? null }, { title, body, labels, type: type ?? issue.type?.name ?? null });
+    Object.assign(meta, { title, appliedTurnId: turnId, draft: answer, draftTurnId: turnId });
+    await save(h, meta);
+    setRow(meta, h.id);
+    await card(h, { verb: "updated", repo: meta.repo, number: meta.filed, url: meta.url ?? null, title, type: type ?? answer.type, state, labels, text: diff });
+    await tell({ title: `Updated #${meta.filed}`, body: `${title} · ${meta.repo}`, key: `${meta.id}:${turnId}`, open: { type: "screen", screenId: "apm", params: { repo: meta.repo, issue: String(meta.filed) } }, data: { requestId: meta.id, repo: meta.repo, issue: String(meta.filed) } });
+  }
+
+  // A filing worker that throws (a metadata write, a timeline read) must not leave the row on "Filing": the request
+  // fails with the reason, unless the issue was already filed, which the marker then keeps from being filed twice.
+  const guarded = (h: PaseoAgentHandle, meta: RequestMeta, work: () => Promise<void>) => async () => {
+    try {
+      await work();
+    } catch (e) {
+      log(`${meta.id}: ${(e as Error).message}`);
+      if (!meta.filed && !meta.failed && !meta.fileError) await fail(h, meta, `The board stopped: ${(e as Error).message.split("\n")[0]}`);
+    }
+  };
+
+  async function fresh(api: Api, agentId: string): Promise<{ h: PaseoAgentHandle; meta: RequestMeta | null }> {
+    const h = api.agents.ref(agentId);
+    await h.refresh();
+    return { h, meta: metaOf(h.metadata) };
+  }
+
+  /* ---------- Reconcile (6.4 step 8) ---------- */
+
+  async function agentsOf(api: Api, repo: string): Promise<PaseoAgent[]> {
+    const out: PaseoAgent[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 50; page++) {
+      const res = await api.agents.list({ includeBackground: true, filter: { labels: { [META_KEY]: repo }, includeBackground: true, includeArchived: true }, page: { limit: 100, ...(cursor ? { cursor } : {}) } });
+      out.push(...res.entries.map((e) => e.agent));
+      if (!res.pageInfo.hasMore || !res.pageInfo.nextCursor) break;
+      cursor = res.pageInfo.nextCursor;
+    }
+    return out;
+  }
+
+  async function reconcileOnce(api: Api) {
+    const { repos } = await deps.settings();
+    const now = deps.now();
+    const seen = new Set<string>();
+    for (const repo of repos) {
+      let agents: PaseoAgent[];
+      try {
+        agents = await agentsOf(api, repo);
+      } catch (e) {
+        log(`list ${repo}: ${(e as Error).message}`);
+        // Keep what the list showed for this repository until a listing works again.
+        for (const r of rows.values()) if (r.repo.toLowerCase() === repo.toLowerCase()) seen.add(r.id);
+        continue;
+      }
+      // The newest attempt of each request speaks for it.
+      const latest = new Map<string, { agent: PaseoAgent; meta: RequestMeta }>();
+      for (const agent of agents) {
+        const meta = metaOf(agent.metadata);
+        if (!meta || meta.repo.toLowerCase() !== repo.toLowerCase()) continue;
+        const prev = latest.get(meta.id);
+        if (!prev || meta.attempt > prev.meta.attempt) latest.set(meta.id, { agent, meta });
+      }
+      for (const { agent, meta } of latest.values()) {
+        const last = Date.parse(agent.updatedAt) || Date.parse(meta.startedAt);
+        const active = !meta.failed && !meta.fileError && !meta.filed && !agent.archivedAt;
+        if (!active && now - last > REQUEST_TTL_MS) {
+          // Filed rows go after a day, and the agent with them.
+          if (!agent.archivedAt) await api.agents.ref(agent).archive().catch(() => {});
+          await deps.discard?.(meta.id).catch(() => {});
+          continue;
+        }
+        seen.add(meta.id);
+        if (!inflight.has(meta.id)) setRow(meta, agent.id, { archived: !!agent.archivedAt, updatedAt: agent.updatedAt });
+        if (inflight.has(meta.id) || meta.failed || agent.archivedAt) continue;
+        const h = api.agents.ref(agent);
+        if (!meta.filed) {
+          // A request with a failed create waits for Retry, which files the stored draft.
+          if (meta.fileError) continue;
+          const elapsed = now - Date.parse(meta.startedAt);
+          if (agent.status === "idle") void hold(meta.id, guarded(h, meta, async () => settle(h, meta, await readTurn(h, null))));
+          else if (agent.status === "error" || agent.status === "closed") void hold(meta.id, () => fail(h, meta, `The agent stopped${agent.lastError ? `: ${agent.lastError}` : ""}`));
+          else if (elapsed > FILING_TIMEOUT_MS) void hold(meta.id, () => fail(h, meta, "The agent didn't answer within 5 minutes"));
+          else void hold(meta.id, guarded(h, meta, () => follow(h, meta, FILING_TIMEOUT_MS - elapsed)));
+        } else if (!meta.closed && agent.status === "idle") {
+          // A change turn that ended while the server was down. shortcut: its outcome is not kept after a restart, so
+          // it is taken as completed; a cancelled turn rarely holds a whole answer, and parseAnswer refuses partial JSON.
+          const turn = await readTurn(h, null).catch(() => null);
+          if (turn?.turnId && turn.turnId !== meta.appliedTurnId) void hold(meta.id, () => apply(h, meta, turn.turnId, { kind: "completed" }));
+        }
+      }
+    }
+    for (const id of [...rows.keys()]) if (!seen.has(id) && !inflight.has(id)) rows.delete(id);
+    publish();
+  }
+
+  function reconcile(api: Api): Promise<void> {
+    lastApi = api;
+    reconciling ??= reconcileOnce(api).catch((e) => log(`reconcile: ${(e as Error).message}`)).finally(() => { reconciling = null; });
+    return reconciling;
+  }
+
+  // The first contact after start (an RPC, a subscriber, a hook) brings a PaseoApi; reconcile then.
+  const touch = (api: Api) => { if (!lastApi) void reconcile(api); lastApi = api; };
+
+  const rowOf = (id: string) => {
+    const row = rows.get(id);
+    if (!row) throw new Error("This request is no longer listed. Open the Requests list to refresh it.");
+    return row;
+  };
+
+  async function repoOf(input: { repo?: string; cwd?: string }): Promise<string> {
+    const { repos } = await deps.settings();
+    const want = input.repo ?? (input.cwd ? await deps.remoteOf(input.cwd) : null);
+    const repo = want ? repos.find((r) => r.toLowerCase() === want.toLowerCase()) : undefined;
+    if (!repo) throw new Error(input.repo || !input.cwd ? `${want ?? "That repository"} is not on the board` : "This workspace is not a checkout of a repository on the APM board");
+    return repo;
+  }
+
+  return {
+    rows: list,
+    inflight,
+    reconcile,
+
+    // Returns once the agent is started; waiting and filing go on in the background.
+    async submit(api: Api, input: { repo?: string; cwd?: string; text: string; requestId: string }): Promise<{ repo: string }> {
+      touch(api);
+      const repo = await repoOf(input);
+      const known = rows.get(input.requestId);
+      if (known) return { repo: known.repo };
+      const meta: RequestMeta = { id: input.requestId, repo, text: input.text.trim(), startedAt: iso(), attempt: 1 };
+      let started!: () => void;
+      let refused!: (e: unknown) => void;
+      const ready = new Promise<void>((res, rej) => { started = res; refused = rej; });
+      void hold(meta.id, async () => {
+        // A second Send with the same id that arrived before the first agent started.
+        if (rows.has(meta.id)) return started();
+        let h: PaseoAgentHandle;
+        try {
+          h = await start(api, meta);
+        } catch (e) {
+          return refused(e);
+        }
+        started();
+        await guarded(h, meta, () => follow(h, meta, FILING_TIMEOUT_MS))();
+      });
+      await ready;
+      return { repo };
+    },
+
+    async retry(api: Api, id: string) {
+      touch(api);
+      const row = rowOf(id);
+      if (row.status !== "failed") return;
+      await hold(id, async () => {
+        const got = row.agentId ? await fresh(api, row.agentId) : null;
+        const meta = got?.meta ?? null;
+        if (row.retry === "github" && got && meta?.draft) return guarded(got.h, meta, () => file(got.h, meta, meta.draft!, meta.draftTurnId ?? null))();
+        if (got && !got.h.archivedAt) await got.h.archive().catch(() => {});
+        const next: RequestMeta = { id, repo: row.repo, text: row.text, startedAt: iso(), attempt: (meta?.attempt ?? 1) + 1 };
+        let h: PaseoAgentHandle;
+        try {
+          h = await start(api, next);
+        } catch (e) {
+          // No new agent stores this attempt: keep its reason on the previous one, so the reconcile shows it.
+          if (got && meta) {
+            meta.failed = (e as Error).message;
+            await save(got.h, meta).catch(() => {});
+          }
+          return fail(null, next, (e as Error).message);
+        }
+        void hold(id, guarded(h, next, () => follow(h, next, FILING_TIMEOUT_MS)));
+      });
+    },
+
+    // Undo in the toast, Close in the Requests list.
+    async undo(api: Api, id: string): Promise<{ number: number }> {
+      touch(api);
+      const row = rowOf(id);
+      if (!row.number || !row.agentId) throw new Error("Nothing was filed for this request");
+      let number = row.number;
+      let refused: string | null = null;
+      await hold(id, async () => {
+        const { h, meta } = await fresh(api, row.agentId!);
+        if (!meta?.filed) throw new Error("Nothing was filed for this request");
+        number = meta.filed;
+        // Only while the issue is still where the board filed it: an issue an agent picked up is changed on GitHub.
+        const [issue, workflow] = await Promise.all([getIssue(meta.repo, meta.filed), deps.workflow(meta.repo)]);
+        const state = issue.labels.map((l) => l.name).find((l) => workflow.stateLabels.includes(l)) ?? null;
+        if (issue.state === "closed" || state !== meta.state) {
+          refused = `#${meta.filed} is ${issue.state === "closed" ? "closed" : state ? `in ${state}` : "out of its start state"} now; change it on GitHub.`;
+          return;
+        }
+        await closeIssue(meta.repo, meta.filed);
+        meta.closed = true;
+        await save(h, meta);
+        await h.archive().catch((e) => log(`archive: ${(e as Error).message}`));
+        setRow(meta, h.id, { archived: true });
+      });
+      if (refused) throw new Error(refused);
+      const after = rows.get(id);
+      if (after?.status !== "closed") throw new Error(`Couldn't close #${number}. Try again, or close it on GitHub.`);
+      return { number };
+    },
+
+    // Reopen after Undo: intake.state goes back; the agent stays archived.
+    async reopen(api: Api, id: string): Promise<{ number: number }> {
+      touch(api);
+      const row = rowOf(id);
+      if (!row.number || !row.agentId) throw new Error("Nothing was filed for this request");
+      const number = row.number;
+      // Only a request the board closed; a late tap must not push an issue that moved on back to its start state.
+      if (row.status !== "closed") return { number };
+      await hold(id, async () => {
+        const [issue, workflow] = await Promise.all([getIssue(row.repo, number), deps.workflow(row.repo)]);
+        if (issue.state !== "closed") return;
+        const labels = [...issue.labels.map((l) => l.name).filter((l) => !workflow.stateLabels.includes(l)), workflow.intake.state];
+        await patch(row.repo, number, { state: "open", labels });
+        const { h, meta } = await fresh(api, row.agentId!);
+        if (meta) {
+          Object.assign(meta, { closed: false, state: workflow.intake.state });
+          await save(h, meta).catch(() => {});
+          setRow(meta, h.id, { archived: true });
+        }
+      });
+      if (rows.get(id)?.status === "closed") throw new Error(`Couldn't reopen #${number}. Try again, or reopen it on GitHub.`);
+      return { number };
+    },
+
+    // agent.turn.after: only agents of filed requests; the first turn belongs to the filing worker.
+    async onTurn(api: Api, payload: { agent: { id: string; metadata: Record<string, unknown> }; turnId: string | null; outcome: Outcome }) {
+      touch(api);
+      const seen = metaOf(payload.agent.metadata);
+      if (!seen) return;
+      await hold(seen.id, async () => {
+        const { h, meta } = await fresh(api, payload.agent.id);
+        if (!meta?.filed || h.archivedAt) return;
+        await apply(h, meta, payload.turnId, payload.outcome);
+      });
+    },
+
+    providers: async (api: Api, provider?: string) => {
+      touch(api);
+      const settings = await deps.settings();
+      const { options, current } = await providers(api, provider ?? (settings.requests.provider || undefined));
+      const shown = provider ?? current;
+      return { providers: options, current, models: shown ? (await models(api, shown)).map((m) => ({ id: m.id, label: m.label })) : [] };
+    },
+
+    subscribe(api: Api, push: (rows: RequestRow[]) => void, signal: AbortSignal) {
+      if (signal.aborted) return;
+      subscribers.add(push);
+      signal.addEventListener("abort", () => subscribers.delete(push));
+      push(list());
+      void reconcile(api);
+    },
+  };
+}
+export type Intake = ReturnType<typeof createIntake>;
