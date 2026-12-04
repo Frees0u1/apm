@@ -317,7 +317,7 @@ test("watch lock: one per repository; a dead, stale or replaced watch is taken o
   assert.equal(w.takeWatch(dir, opts({ pid: 200, now: t0 + 40 * min, token: "tb" })).ok, false);
   assert.equal(w.refreshWatch(dir, "tb", t0 + 41 * min).other.token, "ta", "a refused watch learns it holds nothing");
   // Stale: not refreshed within the window (at least 30 min, or 3 intervals).
-  assert.equal(w.lockGone(dir, { pid: 100, host: "h", seen: new Date(t0).toISOString(), intervalMs: 20 * min }, opts({ now: t0 + 50 * min })), null);
+  assert.equal(w.lockGone(dir, { pid: 100, id: "aaaa", host: "h", seen: new Date(t0).toISOString(), intervalMs: 20 * min }, opts({ now: t0 + 50 * min })), null);
   const stale = w.takeWatch(dir, opts({ pid: 200, now: t0 + 51 * min, token: "tb" }));
   assert.equal(stale.ok, true);
   assert.match(stale.replaced.why, /last refreshed at 2026-12-04T10:20:00/);
@@ -332,7 +332,9 @@ test("watch lock: one per repository; a dead, stale or replaced watch is taken o
   const crashed = w.takeWatch(dir, opts({ pid: 100, now: t0 + 61 * min, token: "td" }));
   assert.equal(crashed.ok, true);
   assert.match(crashed.replaced.why, /pid 300 is not running/);
-  assert.equal(w.lockGone(dir, { pid: 300, host: "other", seen: new Date(t0 + 61 * min).toISOString() }, opts({ now: t0 + 62 * min })), null, "another host's pid is not checked");
+  assert.equal(w.lockGone(dir, { pid: 300, id: "aaaa", host: "other", seen: new Date(t0 + 61 * min).toISOString() }, opts({ now: t0 + 62 * min })), null, "another host's pid is not checked");
+  // A watch without an overseer id gives way once an overseer is online.
+  assert.match(w.lockGone(dir, { pid: 100, id: null, host: "h", seen: new Date(t0 + 55 * min).toISOString() }, opts({ now: t0 + 56 * min })), /no overseer id, and an overseer is online/);
   // Replaced overseer: a watch whose overseer id no longer holds the claim is taken over at once.
   w.releaseWatch(dir, "td");
   w.takeWatch(dir, opts({ pid: 100, id: "aaaa", now: t0 + 70 * min, token: "te" }));

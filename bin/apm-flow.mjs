@@ -82,7 +82,8 @@ Work
                                             form of an ack, for this watch only
   ack <number:signal|number:comment@time>... [--id <overseer id>]
                                             record handled signals in the state directory: every watch skips
-                                            them until they leave GitHub (--id must hold the overseer claim)
+                                            them until they leave GitHub. --id must hold the overseer claim, and
+                                            is required while an overseer is online (exit 5)
   overseer claim [--id <yours>] [--force] | release <id> | status
                                             one overseer per repository: claim before the loop (refused while
                                             another is online; --force takes over), release at the end
@@ -772,7 +773,12 @@ async function main() {
       // The watch belongs to the overseer: without its id, a watch would hold the lock its own watch needs.
       const online = !id && overseer.activeOverseer(dir);
       if (online) stop(watchlock.EXIT_NOT_CLAIM, `${overseer.describe(online)} owns the watch; run apm-flow watch --id <its id>.`);
-      const t = watchlock.takeWatch(dir, { id, intervalMs: interval });
+      // A running watch holds the lock's mutex for a moment on each pass: retry briefly before calling it busy.
+      let t = watchlock.takeWatch(dir, { id, intervalMs: interval });
+      for (let i = 0; t.busy && i < 20; i++) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+        t = watchlock.takeWatch(dir, { id, intervalMs: interval });
+      }
       if (t.busy) stop(watchlock.EXIT_WATCHING, "already watching: another watch is starting right now. Wait for it to return; do not start another.");
       if (!t.ok) stop(watchlock.EXIT_WATCHING, `already watching: ${watchlock.describeWatch(t.other)}. Wait for it to return; do not start another.`);
       if (t.replaced) console.error(`took over the watch lock from ${watchlock.describeWatch(t.replaced.lock)}: ${t.replaced.why}`);
@@ -799,9 +805,15 @@ async function main() {
       const bad = entries.filter((e) => !acks.parseAck(e));
       if (bad.length) fail(`not number:signal or number:comment@time: ${bad.join(", ")}\n${usageLine}`);
       const dir = stateDir(repoRoot());
-      if (id && overseer.currentClaim(dir)?.id !== id) {
-        const c = overseer.currentClaim(dir);
+      const c = overseer.currentClaim(dir);
+      if (id && c?.id !== id) {
         console.error(`overseer ${id} does not hold the claim (${c ? `overseer ${c.id} does` : "no overseer is online"}); nothing acked.`);
+        return process.exit(watchlock.EXIT_NOT_CLAIM);
+      }
+      // The acks steer the overseer's watch: while one is online, only it acks.
+      const online = !id && overseer.activeOverseer(dir);
+      if (online) {
+        console.error(`${overseer.describe(online)} is online; ack with its --id. Nothing acked.`);
         return process.exit(watchlock.EXIT_NOT_CLAIM);
       }
       const keys = acks.addAcks(dir, [...new Set(entries.map(acks.parseAck))], { id });

@@ -1,13 +1,14 @@
 // One watch per repository. `apm-flow watch` holds watch.json in the state directory (pid, overseer id, host, a token,
 // start time, last pass). It is taken and changed only under the watch.claiming mutex, so two watches starting at
 // once cannot both win. While a live watch holds it, a new watch is refused. It can be taken over when its pid is not
-// running, when it was not refreshed within the staleness window, or when its overseer id no longer holds the claim.
+// running, when it was not refreshed within the staleness window, when its overseer id no longer holds the claim, or
+// when it has no overseer id while an overseer is online.
 // The watch checks on every pass that it still holds the lock, and releases it (only its own) when it ends.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { currentClaim, withMutex } from "./overseer.mjs";
+import { activeOverseer, currentClaim, withMutex } from "./overseer.mjs";
 import { readJson, writeJson } from "./state.mjs";
 
 export const WATCH_LOCK = "watch.json";
@@ -42,6 +43,7 @@ export function lockGone(dir, lock, { now = Date.now(), host = os.hostname(), al
   if (lock.host === host && !alive(lock.pid)) return `its pid ${lock.pid} is not running`;
   if (now - Date.parse(lock.seen) > Math.max(WATCH_STALE_MS, 3 * (Number(lock.intervalMs) || 0))) return `it was last refreshed at ${lock.seen}`;
   if (lock.id && currentClaim(dir)?.id !== lock.id) return `its overseer ${lock.id} no longer holds the claim`;
+  if (!lock.id && activeOverseer(dir, now)) return "it has no overseer id, and an overseer is online";
   return null;
 }
 

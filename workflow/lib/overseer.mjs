@@ -30,20 +30,35 @@ export function activeOverseer(dir, now = Date.now()) {
 export const currentClaim = (dir) => readJson(lockFile(dir), null);
 
 // Runs fn while holding the mutex file `name` (created exclusively), or returns {ok: false, busy: true} while another
-// holds it. A mutex older than MUTEX_STALE_MS was left by an interrupted process and is taken over.
+// holds it. A mutex older than MUTEX_STALE_MS was left by an interrupted process and is taken over. The file holds
+// "<time> <pid> <random>", so a holder removes only its own mutex.
 export function withMutex(dir, now, fn, name = MUTEX) {
   const m = path.join(dir, name);
-  try {
-    fs.writeFileSync(m, String(now), { flag: "wx" });
-  } catch {
-    const at = Number(fs.readFileSync(m, "utf8")) || 0;
-    if (now - at < MUTEX_STALE_MS) return { ok: false, busy: true };
-    fs.writeFileSync(m, String(now));
+  const mine = `${now} ${process.pid} ${crypto.randomBytes(4).toString("hex")}`;
+  const read = () => {
+    try {
+      return fs.readFileSync(m, "utf8");
+    } catch {
+      return null;
+    }
+  };
+  const take = (flag) => {
+    try {
+      fs.writeFileSync(m, mine, { flag });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!take("wx")) {
+    const held = read();
+    // Released between our create and our read: try once more. Fresh: busy. Stale: take it over.
+    if (held === null ? !take("wx") : now - (Number(held.split(" ")[0]) || 0) < MUTEX_STALE_MS || !take("w") || read() !== mine) return { ok: false, busy: true };
   }
   try {
     return fn();
   } finally {
-    fs.rmSync(m, { force: true });
+    if (read() === mine) fs.rmSync(m, { force: true });
   }
 }
 
@@ -79,11 +94,16 @@ export function claimOverseer(dir, { force = false, mine = null, now = Date.now(
 }
 
 // The holder's refresh while it waits (watch --id): only for the lock that still carries its id.
+// Under the claim mutex, so it never writes back a claim another overseer just took. While a claim is in progress it
+// does not refresh and answers from the lock as it stands; the next refresh decides.
 export function touchOverseer(dir, id, now = Date.now()) {
-  const lock = readJson(lockFile(dir), null);
-  if (!lock || lock.id !== id) return false;
-  writeJson(lockFile(dir), { ...lock, seen: new Date(now).toISOString() });
-  return true;
+  const r = withMutex(dir, now, () => {
+    const lock = readJson(lockFile(dir), null);
+    if (!lock || lock.id !== id) return false;
+    writeJson(lockFile(dir), { ...lock, seen: new Date(now).toISOString() });
+    return true;
+  });
+  return typeof r === "object" ? currentClaim(dir)?.id === id : r;
 }
 
 // Releases the lock only for its holder (its id), so a stale session cannot drop a newer overseer's lock.

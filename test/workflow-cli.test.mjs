@@ -116,6 +116,7 @@ test("cli: one watch per repository, acks on disk, and a watch whose overseer wa
   // ack: checked syntax, recorded on disk, refused for an id that is not the claim.
   assert.equal(run("ack", "27").status, 2);
   assert.equal(run("ack", "--id", "nope", "27:land").status, 5);
+  assert.equal(run("ack", "27:land").status, 5, "while an overseer is online, only it acks");
   const ack = run("ack", "--id", id, "#27:comment@2026-12-04T10:00:00Z 28:land");
   assert.equal(ack.status, 0, ack.stderr);
   assert.match(ack.stdout, /acked 27:comment@2026-12-04T10:00:00Z, 28:land/);

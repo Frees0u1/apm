@@ -2,6 +2,7 @@
 // Files: dispatch.json, quota.json, report.json, handled.txt, deferred.txt, agents.md, overseer.json, watch.json,
 // acks/, PAUSED, PAUSED_DISPATCH, logs/, previous/ (a former overseer's records).
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -30,9 +31,11 @@ export const readJson = (file, fallback) => {
     return fallback;
   }
 };
+// Atomic: a temp file of its own per writer, then rename, so concurrent writers never collide on the temp file.
 export const writeJson = (file, value) => {
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2));
-  fs.renameSync(`${file}.tmp`, file);
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2));
+  fs.renameSync(tmp, file);
 };
 
 // handled.txt / deferred.txt: one issue number per line, `# reason` comments allowed.

@@ -53,11 +53,13 @@ export const sendNotify = (config, title, message) => {
   } catch {}
 };
 
-// Every signal GitHub shows now, keyed as `number:signal` or `number:comment@time` (the form `ack` takes).
-export const signalKeys = (sum) => [
-  ...sum.toAct.map((x) => ({ key: `${x.number}:${x.signal}`, text: `${x.kind === "pr" ? "PR" : "issue"} #${x.number} ${x.signal}` })),
-  ...sum.unanswered.map((u) => ({ key: `${u.number}:comment@${u.at}`, text: `issue #${u.number} unanswered maintainer comment (comment@${u.at})` })),
-];
+// Every signal GitHub shows now, keyed as `number:signal` or `number:comment@time` (the form `ack` takes); the text
+// names the key to ack.
+export const signalKeys = (sum) =>
+  [
+    ...sum.toAct.map((x) => ({ key: `${x.number}:${x.signal}`, text: `${x.kind === "pr" ? "PR" : "issue"} #${x.number} ${x.signal}` })),
+    ...sum.unanswered.map((u) => ({ key: `${u.number}:comment@${u.at}`, text: `issue #${u.number} unanswered maintainer comment` })),
+  ].map((s) => ({ ...s, text: `${s.text} (ack ${s.key})` }));
 
 // Entries to skip, written `number:signal` or `number:comment@time`: only that signal, so a newer one still wakes.
 export function freshSignals(sum, exclude) {
