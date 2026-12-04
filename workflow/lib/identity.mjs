@@ -158,7 +158,7 @@ export function gitUsesGh(cwd) {
 // The one thing to do now in the bot-identity setup, as a command or a link, so nobody has to work out the order.
 export function nextIdentityStep({ slug, keys, facts, perms, config, ghFirst, gitViaGh, provider = "claude" }) {
   const appSlug = facts?.app?.slug || config.appSlug || "<the App's slug>";
-  if (!keys) return `open the link in step 1 and click "Create GitHub App"; on the App's settings page click "Generate a private key", then run: apm-flow identity keys --slug <the App's slug>`;
+  if (!keys) return `open the link in step 1 and click "Create GitHub App"; on the App's settings page click "Generate a private key", then click "Install App" and choose only ${slug}; then run: apm-flow identity keys --slug <the App's slug>`;
   if (facts.error === "keys") return `${facts.detail}. Generate a new private key on the App's settings page, then run: apm-flow identity keys --slug ${appSlug}`;
   if (!facts.app || (facts.error && facts.installed !== false)) return `GitHub could not be asked (${facts.detail}); check the network and run apm-flow identity guide again`;
   if (!facts.installed) return `install the App on ${slug} (choose "Only select repositories"): ${facts.installUrl}`;
