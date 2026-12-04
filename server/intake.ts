@@ -227,6 +227,7 @@ export function createIntake(deps: IntakeDeps) {
     const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group)).map((l) => l.name);
     const answer = [textOf(turn.entries), lastMessage, plan].map((t) => (t ? parseAnswer(t, types, allowed) : null)).find(Boolean) ?? null;
     if (!answer) return fail(h, meta, "The agent's answer was not an issue");
+    if (answer.action === "close") return fail(h, meta, "The agent answered to close it; nothing was filed");
     await file(h, meta, answer, turn.turnId);
   }
 
@@ -356,6 +357,17 @@ export function createIntake(deps: IntakeDeps) {
     await tell({ title: `Updated #${meta.filed}`, body: `${title} · ${meta.repo}`, key: `${meta.id}:${turnId}`, open: { type: "screen", screenId: "apm", params: { repo: meta.repo, issue: String(meta.filed) } }, data: { requestId: meta.id, repo: meta.repo, issue: String(meta.filed) } });
   }
 
+  // A filing worker that throws (a metadata write, a timeline read) must not leave the row on "Filing": the request
+  // fails with the reason, unless the issue was already filed, which the marker then keeps from being filed twice.
+  const guarded = (h: PaseoAgentHandle, meta: RequestMeta, work: () => Promise<void>) => async () => {
+    try {
+      await work();
+    } catch (e) {
+      log(`${meta.id}: ${(e as Error).message}`);
+      if (!meta.filed && !meta.failed && !meta.fileError) await fail(h, meta, `The board stopped: ${(e as Error).message.split("\n")[0]}`);
+    }
+  };
+
   async function fresh(api: Api, agentId: string): Promise<{ h: PaseoAgentHandle; meta: RequestMeta | null }> {
     const h = api.agents.ref(agentId);
     await h.refresh();
@@ -412,10 +424,10 @@ export function createIntake(deps: IntakeDeps) {
           // A request with a failed create waits for Retry, which files the stored draft.
           if (meta.fileError) continue;
           const elapsed = now - Date.parse(meta.startedAt);
-          if (agent.status === "idle") void hold(meta.id, async () => settle(h, meta, await readTurn(h, null)));
+          if (agent.status === "idle") void hold(meta.id, guarded(h, meta, async () => settle(h, meta, await readTurn(h, null))));
           else if (agent.status === "error" || agent.status === "closed") void hold(meta.id, () => fail(h, meta, `The agent stopped${agent.lastError ? `: ${agent.lastError}` : ""}`));
           else if (elapsed > FILING_TIMEOUT_MS) void hold(meta.id, () => fail(h, meta, "The agent didn't answer within 5 minutes"));
-          else void hold(meta.id, () => follow(h, meta, FILING_TIMEOUT_MS - elapsed));
+          else void hold(meta.id, guarded(h, meta, () => follow(h, meta, FILING_TIMEOUT_MS - elapsed)));
         } else if (!meta.closed && agent.status === "idle") {
           // A change turn that ended while the server was down. shortcut: its outcome is not kept after a restart, so
           // it is taken as completed; a cancelled turn rarely holds a whole answer, and parseAnswer refuses partial JSON.
@@ -476,7 +488,7 @@ export function createIntake(deps: IntakeDeps) {
           return refused(e);
         }
         started();
-        await follow(h, meta, FILING_TIMEOUT_MS);
+        await guarded(h, meta, () => follow(h, meta, FILING_TIMEOUT_MS))();
       });
       await ready;
       return { repo };
@@ -489,7 +501,7 @@ export function createIntake(deps: IntakeDeps) {
       await hold(id, async () => {
         const got = row.agentId ? await fresh(api, row.agentId) : null;
         const meta = got?.meta ?? null;
-        if (row.retry === "github" && got && meta?.draft) return file(got.h, meta, meta.draft, meta.draftTurnId ?? null);
+        if (row.retry === "github" && got && meta?.draft) return guarded(got.h, meta, () => file(got.h, meta, meta.draft!, meta.draftTurnId ?? null))();
         if (got && !got.h.archivedAt) await got.h.archive().catch(() => {});
         const next: RequestMeta = { id, repo: row.repo, text: row.text, startedAt: iso(), attempt: (meta?.attempt ?? 1) + 1 };
         let h: PaseoAgentHandle;
@@ -503,7 +515,7 @@ export function createIntake(deps: IntakeDeps) {
           }
           return fail(null, next, (e as Error).message);
         }
-        void hold(id, () => follow(h, next, FILING_TIMEOUT_MS));
+        void hold(id, guarded(h, next, () => follow(h, next, FILING_TIMEOUT_MS)));
       });
     },
 
@@ -513,16 +525,25 @@ export function createIntake(deps: IntakeDeps) {
       const row = rowOf(id);
       if (!row.number || !row.agentId) throw new Error("Nothing was filed for this request");
       let number = row.number;
+      let refused: string | null = null;
       await hold(id, async () => {
         const { h, meta } = await fresh(api, row.agentId!);
         if (!meta?.filed) throw new Error("Nothing was filed for this request");
         number = meta.filed;
+        // Only while the issue is still where the board filed it: an issue an agent picked up is changed on GitHub.
+        const [issue, workflow] = await Promise.all([getIssue(meta.repo, meta.filed), deps.workflow(meta.repo)]);
+        const state = issue.labels.map((l) => l.name).find((l) => workflow.stateLabels.includes(l)) ?? null;
+        if (issue.state === "closed" || state !== meta.state) {
+          refused = `#${meta.filed} is ${issue.state === "closed" ? "closed" : state ? `in ${state}` : "out of its start state"} now; change it on GitHub.`;
+          return;
+        }
         await closeIssue(meta.repo, meta.filed);
         meta.closed = true;
         await save(h, meta);
         await h.archive().catch((e) => log(`archive: ${(e as Error).message}`));
         setRow(meta, h.id, { archived: true });
       });
+      if (refused) throw new Error(refused);
       const after = rows.get(id);
       if (after?.status !== "closed") throw new Error(`Couldn't close #${number}. Try again, or close it on GitHub.`);
       return { number };

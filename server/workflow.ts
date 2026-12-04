@@ -128,7 +128,8 @@ export function repoWorkflow(repo: string): Promise<RepoWorkflow> {
   if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
   const value = fetchWorkflow(repo);
   cache.set(repo, { at: Date.now(), value });
-  value.catch(() => cache.delete(repo));
+  // A failed fetch evicts only itself, not a newer entry made after a cache clear.
+  value.catch(() => { if (cache.get(repo)?.value === value) cache.delete(repo); });
   return value;
 }
 

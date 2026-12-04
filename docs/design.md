@@ -5,14 +5,14 @@
 The file has three pages, because the Starter plan allows no more:
 
 - **Components & tokens:** Lucide icons and all components.
-- **Screens:** one Section per surface (Tasks, Reviews, Settings, First run, States), holding the 13 frames below as editable layers.
+- **Screens:** one Section per surface (Tasks, Reviews, Settings, First run, States), holding the 13 frames below as editable layers, plus the New request (#6) Sections described in section 6.
 - **Open decision:** Settings as a gear versus Settings as a third tab.
 
 Colors are bound to the variable collections `Paseo theme / Light` and `Paseo theme / Dark`. Starter allows one mode per collection, so dark frames bind to the Dark collection instead of switching modes. On a Professional plan the two collections can be merged into one collection with Light/Dark modes.
 
 APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by my latest review), and **Settings**.
 
-This document is the visual and interaction spec. A static prototype that renders every frame described here is at `docs/design/prototype.html`, using real Paseo token values. Open it with query params: `?theme=light|dark&view=tasks|reviews|settings|onboard|states&compact=1&drag=1&sheet=1`. The screenshots in `docs/design/` were taken from it.
+This document is the visual and interaction spec. A static prototype that renders every frame described here is at `docs/design/prototype.html`, using real Paseo token values. Open it with query params: `?theme=light|dark&view=tasks|reviews|settings|onboard|states&compact=1&drag=1&sheet=1`; the New request views and their params are listed in section 6. The screenshots in `docs/design/` were taken from it.
 
 The sidebar and screen header in the mockups approximate the host chrome; only the area under the header is ours.
 
@@ -531,20 +531,22 @@ The agent may suggest labels from the `priority` and `area` groups of `labels:`.
   then the hidden marker `<!-- apm:request <request id> -->` as the last line (not a comment marker; `states.md` section 2 reads markers only on comments' first lines).
 - **Labels:** the start state (`intake.state`, default `Triage`) plus the suggested labels that exist. A state label preset by an issue form is replaced by it.
 - **Native type**, in the same create request, only when `issueTypes` (default `[]`) lists the type.
-- **Author:** the maintainer's gh login, through the board's gh identity rules (`GH_TOKEN` ignored). No `[<agent>]` prefix (decision 2, accepted): the words and the command to file are the maintainer's, the original words are attached, and the maintainer is told the moment it is filed. `workflow/spec/states.md` section 7 gets that exception in the implementation PR.
+- **Author:** the maintainer's gh login, through the board's gh identity rules (`GH_TOKEN` ignored). No `[<agent>]` prefix (decision 2, accepted): the words and the command to file are the maintainer's, the original words are attached, and the maintainer is told the moment it is filed. `workflow/spec/states.md` section 7 states that exception (added in PR #14).
 
 ### 6.11 Safety
 
 - **The agent writes nothing, and what it reads never reaches the issue.** It runs in the provider's planning mode (or one that asks before every tool, where a tool request stops the run and is denied). A planning mode still allows read-only tools such as reading files or fetching a page, and the check after the turn cannot undo a read that already happened. So the agent works in an empty directory, the prompt holds only trusted text, and a finished turn that used any tool is discarded before anything is filed (6.4 step 4): a fetched page can only waste a run, never shape a filed issue. A mode with no tools at all would close this fully (6.14). The board's server does the one write, with the maintainer's own gh login, as every write on the board does.
 - **Only trusted text reaches the prompt:** the maintainer's words and the repository's forms, labels and guidance, which only people with write or triage access change. Open issues (written by anyone) never go into a prompt; similar issues are found by the server and shown only to the maintainer.
-- **Undo is one tap** in the toast, then **Close** in the Requests list for a day, or a sentence to the agent. Filing without a review is safe with the default start state `Triage`: nothing filed this way is picked by an agent until a maintainer moves it. A repository that sets `intake.state: Backlog` opts into agents picking unreviewed requests on their own (states.md section 1.1); Settings says so next to **New requests land in** (6.9), and decision 4 asks which default the kit uses.
+- **Undo is one tap** in the toast, then **Close** in the Requests list for a day, or a sentence to the agent. Filing without a review is safe with the default start state `Triage`: nothing filed this way is picked by an agent until a maintainer moves it. A repository that sets `intake.state: Backlog` opts into agents picking unreviewed requests on their own (states.md section 1.1); Settings says so next to **New requests land in** (6.9), and the kit's default is `Triage` (decision 4).
 
-### 6.12 Open decisions
+### 6.12 Decisions
 
 Decided on PR #14: 1. compact entry point **B**, floating button; 2. **no prefix** on filed issues; 3. issue language is **the request's own** by default, and this repository sets `intake.language: en`.
 
 4. **Default start state (`intake.state` unset):** `Triage` (recommended now that nothing is reviewed before filing) or `Backlog` (states.md section 1.1 lets agents pick a maintainer's `Backlog` issue on their own once `PendingPick` is empty, so an unreviewed request could start an implementer).
 5. **Providers without a restricted mode** (Codex today): not offered for drafting (recommended), or offered with a warning.
+
+Decisions 4 and 5 had no answer when the implementation started; it takes the recommended option of each (`Triage`; not offered, listed disabled with "No restricted mode"). Either can still be changed on PR #14.
 
 ### 6.13 Follow-ups, not in this design
 
@@ -566,16 +568,16 @@ Checked during the implementation, against a separate Paseo 0.18.2 daemon on the
 
 Still open:
 
-- `outputSchema` per provider, and whether it applies to later turns sent from Paseo's chat. If not, the prompt (and Claude's `systemPrompt`) asks for a fenced JSON block at the end of every answer, which the board parses.
+- Whether `outputSchema` is enforced by each provider. The prompt asks for the fenced JSON block anyway, and the board parses that, which is what Claude's answers above contained, on both turns.
 - Whether a timeline transformer can fold the agent's JSON answer in the chat, and whether `timeline.append` from the plugin server shows in the agent's chat on a phone.
-- How Claude's plan mode ends a turn when told to answer only with JSON: if it still calls `ExitPlanMode`, the design denies that one request and reads the text (6.4 step 4); this is checked first in the implementation, since it decides whether the default provider works at all.
+- Whether Claude ever ends such a turn with an `ExitPlanMode` request after all (not seen above); the board denies that one request, then reads the text or the plan's own text (6.4 step 4).
 - Whether `openAgent` shows a background agent on a phone (the SDK says background agents stay addressable by id), which **Change** depends on.
 - Whether any provider has a mode with no tools at all; until one does, the design relies on the empty directory and the tool-call check (6.11). `toolPolicy` in the SDK only pre-approves MCP tools and cannot deny the rest, so it is not that mode.
-- Whether `providers.listModes` reports `colorTier` for every provider (fallback: Claude and OpenCode `plan`).
+- `colorTier` for providers other than Claude and Codex (fallback: a mode named `plan`).
 - Whether a plugin's push notification reaches a phone connected to a remote daemon, and whether its `open: screen` target works there.
 - The `type` field on GitHub's create-issue request: documented by GitHub, not run here.
 
-### 6.15 Implementation checklist (after the design is accepted)
+### 6.15 Implementation checklist (done in PR #14)
 
 1. `shared/contracts.ts`: `intake`, `issueTypes`, labels with groups in `workflowSchema`; RPC `submitRequest`, `retryRequest`, `undoRequest`; subscription `requests`; the answer schema; `draftPrompt()` and the original-words quoting, with tests (no open-issue text in the prompt).
 2. `server/intake.ts`: format resolution with fixtures; the agent start (scratch directory, attempts), wait, file (marker lookup, one create), the tool-call check, the `agent.turn.after` follow-up (`PATCH`/close, `appliedTurnId`), the in-flight map and reconcile, timeline items, notifications; tests with a fake `PaseoApi` and a fake `gh`.

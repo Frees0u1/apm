@@ -108,6 +108,6 @@ export function selfApproved(
 
 // owner/name from a GitHub remote URL (https or ssh); null for any other host.
 export function remoteRepo(url: string): string | null {
-  const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url.trim());
+  const m = /^(?:[\w+.-]+:\/\/)?(?:[^@/\s]+@)?github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url.trim());
   return m ? `${m[1]}/${m[2]}` : null;
 }

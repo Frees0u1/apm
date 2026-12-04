@@ -31,7 +31,7 @@ Every key is optional except `maintainers` and `labels`.
 | `worktreeDir` | `.worktrees` | Agent worktrees: `<worktreeDir>/issue-<n>` in the primary checkout. Add it to `.gitignore`. |
 | `dependsPattern` | `Depends on #(\d+)` | Regex with one group capturing an issue number. Ready issues with an open dependency wait. |
 | `issueTypes` | `[]` | Native issue types every issue must have; `[]` turns the check off. |
-| `intake.state` | `Triage` | The APM board's **New request**: the state a filed issue starts in, `Triage` or `Backlog` (the states an issue may be opened in, [states.md](states.md) §1), and a state label of the repository. `Backlog` lets agents pick unreviewed requests on their own once `PendingPick` is empty (§1.1). Shared: set it in `.github/apm.example.yml`, since the board reads only that file. |
+| `intake.state` | `Triage` | The APM board's **New request**: the state a filed issue starts in, `Triage` or `Backlog` (the states an issue may be opened in, [states.md](states.md) §1), and a state label of the repository. `Backlog` lets agents pick unreviewed requests on their own once `PendingPick` is empty (§1.1). Shared: set it in `.github/apm.example.yml`, since the board reads only that file; a value in a personal `.github/apm.yml` has no effect on the board. |
 | `intake.language` | `""` | The language of filed issues, a BCP 47 tag such as `en` or `zh-CN`; empty means the language of the request. |
 | `intake.guidance` | `""` | Extra instructions for the drafting agent, e.g. "Name the screen or command affected." |
 | `nativeStatus` | `false` | `apm-flow audit` mirrors states into GitHub's native issue Status (Backlog, Todo, In progress, In review). |

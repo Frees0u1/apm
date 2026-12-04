@@ -430,3 +430,27 @@ test("round 1: an aborted subscriber is never kept, so notifications still go ou
   await s.drain();
   assert.equal(s.notes.length, 1);
 });
+
+test("round 2: Close refuses an issue that left its start state", async () => {
+  const s = await filed();
+  s.issues.get(240)!.labels = [{ name: "Working" }];
+  await assert.rejects(s.intake.undo(s.paseo, ID), /#240 is in Working now; change it on GitHub/);
+  assert.equal(s.issues.get(240)!.state, "open");
+  assert.ok(!s.agent.archivedAt);
+});
+
+test("round 2: a worker that throws fails the request instead of leaving it filing", async () => {
+  const s = setup({ script: (a) => { a.entries = [say("t1", answer())]; a.timeline.refetch = async () => { throw new Error("socket closed"); }; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  assert.equal(s.intake.rows()[0].status, "failed");
+  assert.match(s.intake.rows()[0].error ?? "", /The board stopped: socket closed/);
+});
+
+test("round 2: a first answer that says close is not filed", async () => {
+  const s = setup({ script: (a) => { a.entries = [say("t1", answer({ action: "close" }))]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  assert.equal(posts(s.calls).length, 0);
+  assert.match(String(s.created[0].meta.failed), /close/);
+});
