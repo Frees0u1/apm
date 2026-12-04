@@ -11,7 +11,6 @@ APM (Agent Program Manager) is two things that share one spec, for GitHub reposi
 stateDiagram-v2
   [*] --> Backlog: maintainer or agent files work
   [*] --> Triage: issue forms, or scope needs a decision
-  Triage --> Backlog: maintainer defers it
   Triage --> PendingPick: maintainer hands it to an agent
   Backlog --> PendingPick: scheduled, or picked when the queue is empty
   PendingPick --> Working: agent claims
@@ -19,7 +18,6 @@ stateDiagram-v2
   PendingDesign --> Working: draft marked ready, or feedback
   Working --> PendingReview: 3 review rounds, PR, CI green
   PendingReview --> Working: maintainer asks for changes
-  PendingReview --> Triage: maintainer rejects
   Working --> Blocked: needs a maintainer
   Blocked --> Working: reply, the agent resumes
   Blocked --> PendingPick: reply to a manual block
@@ -33,7 +31,7 @@ stateDiagram-v2
   class Triage,PendingDesign,PendingReview,Blocked maintainer
 ```
 
-Colors say who has the ball: **blue** waits in the queue for an agent, **green** an agent is working, **orange** waits for a maintainer. Any state can also go to `Blocked` when input is missing; the full diagram and every rule are in [states.md](workflow/spec/states.md).
+Colors say who has the ball: **blue** waits in the queue for an agent, **green** an agent is working, **orange** waits for a maintainer. Not drawn, to keep the entry states on top: a maintainer may defer a `Triage` issue to `Backlog`, and `/reject` on a PR sends its issue back to `Triage`. Any state can also go to `Blocked` when input is missing. The full diagram and every rule are in [states.md](workflow/spec/states.md).
 
 Before asking for review, an implementer reviews its work in three rounds (a self-review, independent reviewers in parallel, whom it waits for, and a final self-review), then passes the CI gate: `apm-flow ci <pr>` waits until GitHub shows the commit just pushed as the PR's head and its checks are green. Red CI is the implementer's to fix.
 
