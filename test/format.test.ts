@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { age, enterChoice, firstLine, matchesRepo, neededPreview } from "../client/format.ts";
+import { bodyExcerpt } from "../server/logic.ts";
 
 test("card age is compact and rounds down", () => {
   const now = Date.parse("2026-12-04T12:00:00Z");
@@ -38,4 +39,9 @@ test("first line of an issue body, as plain text", () => {
   assert.equal(firstLine("\n## Goal\nRest"), "Goal");
   assert.equal(firstLine("---\n**Make** the `board` fast\n"), "Make the board fast");
   assert.equal(firstLine(""), "");
+});
+
+test("card first line, from the server's cleaned excerpt, skips images and HTML", () => {
+  assert.equal(firstLine(bodyExcerpt("![](https://x/y.png)\n<details><summary>Why</summary>\nBecause</details>")!), "Why");
+  assert.equal(firstLine(bodyExcerpt('<img src="a.png">\n\n## Goal\nShip it')!), "Goal");
 });

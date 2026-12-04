@@ -1,5 +1,5 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { approvePr, boardIssues, boardPrs, configSchema, commentIssue, getConfig, GH_SIGNED_OUT, listRepos, moveIssue, prSummary, saveConfig } from "./shared/contracts";
+import { approvePr, boardIssues, boardPrs, configSchema, commentIssue, getConfig, GH_SIGNED_OUT, listRepos, moveIssue, prSummary, saveConfig, unblockProblem } from "./shared/contracts";
 import * as board from "./server/board";
 import { configPath, readConfig, writeConfig } from "./server/config";
 import { gh, whoami } from "./server/gh";
@@ -20,6 +20,8 @@ export default function contribute(server: PluginServerContext) {
     }
   });
   server.handle(saveConfig, async (config) => {
+    const problem = unblockProblem(config);
+    if (problem) throw new Error(`Unblock to: ${problem}`);
     // Every repository must exist and be readable with this gh login before anything is written.
     const failed = await Promise.all(config.repos.map((repo) =>
       gh(["repo", "view", repo, "--json", "name"], undefined, config).then(() => null, (e: Error) => {

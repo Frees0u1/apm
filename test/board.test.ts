@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blockerOf, bodyExcerpt, checksOf, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, configSchema, markerRegex, unblockTarget, uniqRepos, upgradeConfig } from "../shared/contracts.ts";
+import { BLOCKED_TEMPLATE, configSchema, markerRegex, unblockProblem, unblockTarget, uniqRepos, upgradeConfig } from "../shared/contracts.ts";
 
 const S = ["Backlog", "Todo", "Doing"];
 
@@ -103,8 +103,12 @@ test("unblock target: explicit, else the first non-blocked state; must be a diff
   assert.equal(unblockTarget(configSchema.parse({ stateLabels: states })), "Todo");
   assert.equal(unblockTarget(configSchema.parse({ stateLabels: states, blocked: { unblockTo: "Doing" } })), "Doing");
   assert.equal(unblockTarget(configSchema.parse({ stateLabels: ["Blocked"] })), null);
-  assert.ok(!configSchema.safeParse({ stateLabels: states, blocked: { unblockTo: "Blocked" } }).success);
-  assert.ok(!configSchema.safeParse({ stateLabels: states, blocked: { unblockTo: "Nope" } }).success);
+  // A stale unblockTo still parses (boards keep working) and falls back; saving reports it.
+  const stale = configSchema.parse({ stateLabels: states, blocked: { unblockTo: "Gone" } });
+  assert.equal(unblockTarget(stale), "Todo");
+  assert.ok(unblockProblem(stale));
+  assert.ok(unblockProblem(configSchema.parse({ stateLabels: states, blocked: { unblockTo: "Blocked" } })));
+  assert.equal(unblockProblem(configSchema.parse({ stateLabels: states, blocked: { unblockTo: "Doing" } })), null);
 });
 
 test("issue body excerpt: HTML comments dropped, whole paragraphs up to the limit", () => {
@@ -113,4 +117,11 @@ test("issue body excerpt: HTML comments dropped, whole paragraphs up to the limi
   const long = ["A".repeat(300), "B".repeat(250), "C".repeat(200)].join("\n\n");
   assert.equal(bodyExcerpt(long), ["A".repeat(300), "B".repeat(250)].join("\n\n"));
   assert.equal(bodyExcerpt("X".repeat(700)), "X".repeat(600) + "…");
+});
+
+test("issue body excerpt: HTML tags and images removed, alt text kept", () => {
+  assert.equal(bodyExcerpt('<img width="400" alt="Board screenshot" src="https://x/y.png">\nCards overflow on phones.'), "Board screenshot\nCards overflow on phones.");
+  assert.equal(bodyExcerpt("![](https://x/y.png)\n\nFix the crash."), "Fix the crash.");
+  assert.equal(bodyExcerpt("![trace](https://x/t.png) Crash on open"), "trace Crash on open");
+  assert.equal(bodyExcerpt("<details><summary>Logs</summary>\n\nstack\n</details>\nReal text"), "Logs\n\nstack\n\nReal text");
 });

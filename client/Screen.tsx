@@ -4,14 +4,14 @@ import {
   copyText, FlatList, Icon, Loading, Markdown, Modal, ScrollView, SettingsCard, SettingsInput, SettingsRow, SettingsSection,
   TextInput, useToast, type ToastApi,
 } from "@getpaseo/plugin/client/ui";
-import { useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo, ActivityIndicator, Platform, Pressable, RefreshControl, Text, View,
-  type ScrollView as NativeScrollView, type ViewStyle,
+  type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  approvePr, blockedLabel, keyOf, repoName, unblockTarget, boardIssues, boardPrs, commentIssue, configSchema, getConfig, GH_SIGNED_OUT, listRepos, moveIssue, prSummary, saveConfig, STALE_HEAD,
+  approvePr, blockedLabel, keyOf, repoName, unblockProblem, unblockTarget, boardIssues, boardPrs, commentIssue, configSchema, getConfig, GH_SIGNED_OUT, listRepos, moveIssue, prSummary, saveConfig, STALE_HEAD,
   type Config, type Issue, type Pr,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
@@ -163,7 +163,7 @@ function TaskBoard({ states, blocked, unblockTo, picked, onPick }: {
   const setState = (v: { repo: string; number: number }, state: string | null) =>
     qc.setQueryData<IssueList>(key, (d) => d && { ...d, issues: d.issues.map((i) => (keyOf(i) === keyOf(v) ? { ...i, state } : i)) });
   const mut = useMutation({
-    mutationKey: ["apm", "move"],
+    mutationKey: ISSUE_MOVE,
     mutationFn: (v: MoveVars) => move({ repo: v.repo, number: v.number, to: v.to, reason: v.reason, needed: v.needed }),
     onMutate: async (v) => {
       await qc.cancelQueries({ queryKey: key });
@@ -175,10 +175,10 @@ function TaskBoard({ states, blocked, unblockTo, picked, onPick }: {
       if (!v.inDialog) toast.error(`Couldn't move #${v.number}. Moved back to ${v.from ?? "No state"}. ${msg(e)}`);
     },
     // Refetch only when the last move settles; an earlier refetch would overwrite cards still moving optimistically.
-    onSettled: () => (qc.isMutating({ mutationKey: ["apm", "move"] }) <= 1 ? qc.invalidateQueries({ queryKey: key }) : undefined),
+    onSettled: () => refetchAfterLastWrite(qc),
   });
   const moving = useMutationState({
-    filters: { mutationKey: ["apm", "move"], status: "pending" },
+    filters: { mutationKey: ISSUE_MOVE, status: "pending" },
     select: (m) => keyOf(m.state.variables as MoveVars),
   });
   const columns = useMemo(() => {
@@ -225,6 +225,13 @@ function TaskBoard({ states, blocked, unblockTo, picked, onPick }: {
     </>
   );
 }
+
+// Moves and replies both change cards optimistically. Refetch only when the last of them settles; an earlier
+// refetch would overwrite cards still moving. Keys share the ["apm", "issue-write"] prefix for that count.
+const ISSUE_MOVE = ["apm", "issue-write", "move"];
+const ISSUE_REPLY = ["apm", "issue-write", "reply"];
+const refetchAfterLastWrite = (qc: QueryClient) =>
+  qc.isMutating({ mutationKey: ["apm", "issue-write"] }) <= 1 ? qc.invalidateQueries({ queryKey: ["apm", "issues"] }) : undefined;
 
 type IssueList = { issues: Issue[]; errors: RepoError[] };
 type RepoError = { repo: string; message: string };
@@ -372,6 +379,7 @@ function BlockedSheet({ issue, unblockTo, onClose, setState }: {
   }
   type Vars = { repo: string; number: number; body: string; unblock: boolean; from: string | null };
   const mut = useMutation({
+    mutationKey: ISSUE_REPLY,
     mutationFn: (v: Vars) => comment({ repo: v.repo, number: v.number, body: v.body, unblock: v.unblock }),
     onMutate: async (v) => {
       if (!v.unblock || !unblockTo) return;
@@ -386,7 +394,7 @@ function BlockedSheet({ issue, unblockTo, onClose, setState }: {
       setResets((n) => n + 1);
       onClose();
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: ["apm", "issues"] }),
+    onSettled: () => refetchAfterLastWrite(qc),
   });
   const send = (unblock: boolean) => issue && mut.mutate({ repo: issue.repo, number: issue.number, body: draft.current, unblock, from: issue.state });
   const b = issue?.blocker;
@@ -420,7 +428,7 @@ function BlockedSheet({ issue, unblockTo, onClose, setState }: {
             <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
           </Pressable>
           <Multiline key={`${forKey}-${resets}`} label="Reply" initial={draft.current} minHeight={128} autoFocus={Platform.OS === "web"}
-            onChange={(v) => { draft.current = v; if (!!v.trim() !== hasText) setHasText(!!v.trim()); }} />
+            onChange={(v) => { draft.current = v; setHasText(!!v.trim()); }} />
           {mut.error ? <InlineError text={msg(mut.error)} /> : null}
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
             <Btn kind="secondary" label={mut.isPending && !mut.variables?.unblock ? "Sending…" : "Reply"} a11y={`Reply on #${issue.number}`}
@@ -645,7 +653,11 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
     "blocked.label": blocked.label, "blocked.markerPattern": blocked.markerPattern, "blocked.template": blocked.template, "blocked.unblockTo": blocked.unblockTo,
   });
   const [repos, setRepos] = useState(data.config.repos);
-  const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>({});
+  // A stale "Unblock to" from a hand edit is shown up front; reads fall back to the default target meanwhile.
+  const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>(() => {
+    const problem = unblockProblem(data.config);
+    return problem ? { "blocked.unblockTo": problem } : {};
+  });
   const mut = useMutation({
     mutationFn: (config: Config) => save(config),
     onSuccess: async (_, saved) => {
@@ -675,6 +687,8 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
       return setErrors(next);
     }
     if (!parsed.data.repos.length) return setErrors({ repos: "Choose at least one repository" });
+    const unblock = unblockProblem(parsed.data);
+    if (unblock) return setErrors({ "blocked.unblockTo": unblock });
     setErrors({});
     mut.mutate(parsed.data);
   };
@@ -766,7 +780,8 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
   const q = useQuery({ queryKey: ["apm", "repos"], queryFn: () => list({}), enabled: open, staleTime: 5 * 60_000 });
   // Uncontrolled like Multiline (see there): `search` only filters the list and never feeds back into the input.
   const [search, setSearch] = useState("");
-  const [searchKey, setSearchKey] = useState(0); // bumped to remount the input empty
+  const [searchKey, setSearchKey] = useState(0); // bumped on close only; while open, clear() keeps focus
+  const searchRef = useRef<NativeTextInput>(null);
   const [sel, setSel] = useState<string[]>(selected);
   useEffect(() => {
     if (open) setSel(selected);
@@ -784,7 +799,7 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
   const add = (name: string) => {
     setSel((s) => (s.includes(name) ? s : [...s, name]));
     setSearch("");
-    setSearchKey((n) => n + 1);
+    searchRef.current?.clear();
   };
   const submit = () => {
     const name = enterChoice([...extra, ...hits.map((r) => r.name)], typed, manual);
@@ -793,7 +808,7 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
   return (
     <Sheet title="Choose repositories" open={open} onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ padding: 8, gap: 0 }}>
       <View style={{ padding: 8, gap: 8 }}>
-        <TextInput key={searchKey} defaultValue="" onChangeText={setSearch} onSubmitEditing={submit} placeholder="Search or type owner/name" accessibilityLabel="Search repositories"
+        <TextInput key={searchKey} ref={searchRef} defaultValue="" onChangeText={setSearch} onSubmitEditing={submit} placeholder="Search or type owner/name" accessibilityLabel="Search repositories"
           placeholderTextColor={c.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus={!touch} returnKeyType="done"
           style={{ height: 44, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? 16 : 14 }} />
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

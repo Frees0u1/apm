@@ -53,14 +53,16 @@ export const configSchema = z.preprocess(upgradeConfig, z.object({
   // The newest PR comment whose start matches this regex is shown as the verdict in the summary.
   verdictPattern: z.string().default("verdict|review"),
   blocked: blockedSchema.prefault({}),
-}).superRefine((c, ctx) => {
-  const to = c.blocked.unblockTo;
-  if (to && (!c.stateLabels.includes(to) || to === c.blocked.label)) {
-    ctx.addIssue({ code: "custom", path: ["blocked", "unblockTo"], message: "Use a state label other than the blocked one" });
-  }
 }));
 export type Config = z.infer<typeof configSchema>;
-export const unblockTarget = (c: Config) => c.blocked.unblockTo || c.stateLabels.find((s) => s !== c.blocked.label) || null;
+
+// Checked on save, not on read: a hand-edited stateLabels must not take the boards down, so reads fall back.
+export const unblockProblem = (c: Config) => {
+  const to = c.blocked.unblockTo;
+  return to && (!c.stateLabels.includes(to) || to === c.blocked.label) ? "Use a state label other than the blocked one" : null;
+};
+export const unblockTarget = (c: Config) =>
+  (!unblockProblem(c) && c.blocked.unblockTo) || c.stateLabels.find((s) => s !== c.blocked.label) || null;
 export const blockedLabel = (c: Config) => (c.stateLabels.includes(c.blocked.label) ? c.blocked.label : null);
 
 // Fixed server messages the client recognises to pick a dedicated state.

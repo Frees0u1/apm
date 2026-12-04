@@ -53,9 +53,16 @@ export function mergeRepos<T>(repos: string[], results: PromiseSettledResult<T[]
   return { items, errors };
 }
 
-// The opening of an issue body for context: HTML comments removed, whole paragraphs up to `max` characters.
+// The opening of an issue body for context: HTML comments, tags and images removed (image alt text kept),
+// whole paragraphs up to `max` characters. The card's first-line preview is taken from this, already clean.
 export function bodyExcerpt(body: string, max = 600): string | null {
-  const text = body.replace(/<!--[\s\S]*?-->/g, "").trim();
+  const text = body
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<img\b[^>]*\balt="([^"]*)"[^>]*>/gi, "$1")
+    .replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
   if (text.length <= max) return text || null;
   let out = "";
   for (const p of text.split(/\n\s*\n/)) {
