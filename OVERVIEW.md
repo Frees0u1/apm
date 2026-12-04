@@ -31,6 +31,7 @@ Requires the GitHub CLI on the daemon machine (`gh auth login`). Open the board 
 - `stateLabels`: the columns, in order. They must exist as labels in the repo.
 - `ghUser`: which logged-in `gh` account to act as; empty means the active one.
 - `verdictPattern`: the newest PR comment whose start matches this regex is shown as the verdict in the summary.
+- `selfApprove`: GitHub does not let you approve your own pull request, so **Approve** on your own PR posts this comment instead (default `/approve`; empty turns it off). The PR counts as approved while that comment is newer than its latest commit.
 - `blocked.label`: the state label that means "waiting on me". The feature is off when it is not one of `stateLabels`.
 - `blocked.markerPattern`: a regex that the first line of a blocker comment must start with. Widen it to also match comments other tools write, for example `<!-- (blocked|agent:needs-user)`.
 - `blocked.unblockTo`: where **Reply & unblock** moves a blocked card. It must be a state label other than the blocked one; when empty, the first other column is used.

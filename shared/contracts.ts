@@ -53,6 +53,8 @@ export const configSchema = z.preprocess(upgradeConfig, z.object({
   // The newest PR comment whose start matches this regex is shown as the verdict in the summary.
   verdictPattern: z.string().default("verdict|review"),
   blocked: blockedSchema.prefault({}),
+  // GitHub forbids approving your own PR; this comment stands in for it. Empty turns the feature off.
+  selfApprove: z.string().trim().refine((s) => !/[\r\n]/.test(s), "Use a single line").default("/approve"),
 }));
 export type Config = z.infer<typeof configSchema>;
 
@@ -133,6 +135,12 @@ export const commentIssue = defineRpc({
 export const boardPrs = defineRpc({ name: "apm.prs", input: z.object({}), output: z.object({ prs: z.array(prSchema), errors: repoErrors }) });
 export const approvePr = defineRpc({
   name: "apm.approve",
+  input: z.object({ ...ref, headSha: z.string() }),
+  output: z.object({ ok: z.literal(true) }),
+});
+// Posts config.selfApprove on the user's own open PR, pinned to the head they saw like approvePr.
+export const selfApprovePr = defineRpc({
+  name: "apm.pr.self-approve",
   input: z.object({ ...ref, headSha: z.string() }),
   output: z.object({ ok: z.literal(true) }),
 });

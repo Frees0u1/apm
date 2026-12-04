@@ -11,7 +11,7 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  approvePr, blockedLabel, keyOf, repoName, unblockProblem, unblockTarget, boardIssues, boardPrs, commentIssue, configSchema, getConfig, GH_SIGNED_OUT, listRepos, moveIssue, prSummary, saveConfig, STALE_HEAD,
+  approvePr, blockedLabel, selfApprovePr, keyOf, repoName, unblockProblem, unblockTarget, boardIssues, boardPrs, commentIssue, configSchema, getConfig, GH_SIGNED_OUT, listRepos, moveIssue, prSummary, saveConfig, STALE_HEAD,
   type Config, type Issue, type Pr,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
@@ -75,7 +75,9 @@ export function ApmScreen({ theme, layout }: PluginScreenProps) {
   const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined });
   const prs = usePrs(configured);
   // Your own PRs wait on others, not on you.
-  const toReview = prs.data?.prs.filter((p) => p.column === "review" && !p.mine).length ?? 0;
+  // Your own PRs wait on you only when you approve them with a comment (selfApprove).
+  const selfApprove = cfg.data?.config.selfApprove ?? "";
+  const toReview = prs.data?.prs.filter((p) => p.column === "review" && (!p.mine || !!selfApprove)).length ?? 0;
 
   let body: ReactNode;
   if (cfg.isLoading) body = <Loading />;
@@ -89,7 +91,7 @@ export function ApmScreen({ theme, layout }: PluginScreenProps) {
           onView={(v) => { setView(v); setSettings(false); }} onSettings={() => setSettings(!settings)} />
         {settings ? <Settings data={cfg.data} onRetry={() => void cfg.refetch()} onDone={() => setSettings(false)} />
           : view === "tasks" ? <TaskBoard states={cfg.data.config.stateLabels} blocked={blockedLabel(cfg.data.config)} unblockTo={unblockTarget(cfg.data.config)} picked={picked.tasks} onPick={pick} />
-          : <ReviewBoard picked={picked.reviews} onPick={pick} />}
+          : <ReviewBoard selfApprove={selfApprove} picked={picked.reviews} onPick={pick} />}
       </>
     );
   }
@@ -449,29 +451,32 @@ function BlockedSheet({ issue, unblockTo, onClose, setState }: {
 
 const PR_TITLES: Record<Pr["column"], string> = { review: "To review", changes: "Changes requested", approved: "Approved", draft: "Draft" };
 
-function ReviewBoard({ picked, onPick }: { picked?: string; onPick(k: string): void }) {
+function ReviewBoard({ selfApprove, picked, onPick }: { selfApprove: string; picked?: string; onPick(k: string): void }) {
   const q = usePrs();
   const prs = q.data?.prs ?? [];
   return (
     <Board noun="pull requests" width={304} query={q} picked={picked} onPick={onPick}
       cols={(Object.keys(PR_TITLES) as Pr["column"][]).map((col) => ({ key: col, title: PR_TITLES[col], items: prs.filter((p) => p.column === col) }))}
-      render={(p: Pr) => <PrCard pr={p} />} />
+      render={(p: Pr) => <PrCard pr={p} selfApprove={selfApprove} />} />
   );
 }
 
-function PrCard({ pr }: { pr: Pr }) {
+// On your own PRs (GitHub forbids self-approval) the same two-step button posts the selfApprove comment instead.
+function PrCard({ pr, selfApprove }: { pr: Pr; selfApprove: string }) {
   const { c, multi } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
   const summarize = useRpc(prSummary);
   const approve = useRpc(approvePr);
+  const approveOwn = useRpc(selfApprovePr);
+  const own = pr.mine;
   const [expanded, setExpanded] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), enabled: expanded });
   const sha = sum.data?.headSha ?? pr.headSha;
   const mut = useMutation({
-    mutationFn: () => approve({ repo: pr.repo, number: pr.number, headSha: sha }),
-    onSuccess: () => toast.show(`Approved #${pr.number}`, { variant: "success" }),
+    mutationFn: () => (own ? approveOwn : approve)({ repo: pr.repo, number: pr.number, headSha: sha }),
+    onSuccess: () => toast.show(own ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`, { variant: "success" }),
     onError: (e) => { if (msg(e).includes(STALE_HEAD)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] }); },
     onSettled: () => { setConfirming(false); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
   });
@@ -480,7 +485,7 @@ function PrCard({ pr }: { pr: Pr }) {
     const t = setTimeout(() => setConfirming(false), 5000);
     return () => clearTimeout(t);
   }, [confirming, mut.isPending]);
-  const canApprove = !pr.mine && (pr.column === "review" || pr.column === "changes");
+  const canApprove = (!own || !!selfApprove) && (pr.column === "review" || pr.column === "changes");
   const check = CHECKS[pr.checks];
   const stale = mut.error && msg(mut.error).includes(STALE_HEAD);
   const sha7 = sha.slice(0, 7);
@@ -510,9 +515,11 @@ function PrCard({ pr }: { pr: Pr }) {
         {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y="Cancel approval" onPress={() => setConfirming(false)} />
           : <Btn kind="quiet" label="Summary" a11y={`Summary of PR #${pr.number}`} iconRight={expanded ? "ChevronUp" : "ChevronDown"} expanded={expanded} onPress={() => setExpanded(!expanded)} />}
         {canApprove ? (
-          <Btn kind={confirming || mut.isPending ? "accent" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
-            a11y={confirming ? `Approve PR #${pr.number} at commit ${sha7}` : `Approve PR #${pr.number}`}
-            label={mut.isPending ? "Approving…" : confirming ? <>Approve <Text style={{ fontFamily: MONO }}>{sha7}</Text></> : "Approve"}
+          <Btn kind={confirming || mut.isPending ? "accent" : own ? "primary" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
+            a11y={confirming ? (own ? `Comment ${selfApprove} on your PR #${pr.number} at commit ${sha7}` : `Approve PR #${pr.number} at commit ${sha7}`) : `Approve PR #${pr.number}`}
+            label={mut.isPending ? (own ? "Commenting…" : "Approving…")
+              : confirming ? (own ? <>Comment <Text style={{ fontFamily: MONO }}>{selfApprove}</Text></> : <>Approve <Text style={{ fontFamily: MONO }}>{sha7}</Text></>)
+              : "Approve"}
             onPress={() => { if (confirming) mut.mutate(); else { mut.reset(); setConfirming(true); } }} />
         ) : null}
       </View>
@@ -640,7 +647,7 @@ function Identity({ user }: { user: string }) {
 }
 
 // Form field per config path; the blocked settings are nested in the config but flat in the form.
-const FIELDS = ["repos", "ghUser", "ghPath", "stateLabels", "verdictPattern", "blocked.label", "blocked.markerPattern", "blocked.template", "blocked.unblockTo"] as const;
+const FIELDS = ["repos", "ghUser", "ghPath", "stateLabels", "verdictPattern", "blocked.label", "blocked.markerPattern", "blocked.template", "blocked.unblockTo", "selfApprove"] as const;
 type Field = (typeof FIELDS)[number];
 
 function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void; onDone(): void }) {
@@ -653,6 +660,7 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
     ghUser: data.config.ghUser, ghPath: data.config.ghPath, verdictPattern: data.config.verdictPattern,
     stateLabels: data.config.stateLabels.join(", "),
     "blocked.label": blocked.label, "blocked.markerPattern": blocked.markerPattern, "blocked.template": blocked.template, "blocked.unblockTo": blocked.unblockTo,
+    selfApprove: data.config.selfApprove,
   });
   const [repos, setRepos] = useState(data.config.repos);
   // A stale "Unblock to" from a hand edit is shown up front; reads fall back to the default target meanwhile.
@@ -676,7 +684,7 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
   const submit = () => {
     const f = form.current;
     const parsed = configSchema.safeParse({
-      repos, ghUser: f.ghUser, ghPath: f.ghPath, verdictPattern: f.verdictPattern,
+      repos, ghUser: f.ghUser, ghPath: f.ghPath, verdictPattern: f.verdictPattern, selfApprove: f.selfApprove,
       stateLabels: f.stateLabels.split(",").map((s) => s.trim()).filter(Boolean),
       blocked: { label: f["blocked.label"].trim(), markerPattern: f["blocked.markerPattern"], template: f["blocked.template"], unblockTo: f["blocked.unblockTo"].trim() },
     });
@@ -725,6 +733,7 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
             {input("verdictPattern", "Verdict pattern")}
             {input("blocked.label", "Blocked label", { hint: "One of the state labels; cards there wait on you" })}
             {input("blocked.markerPattern", "Blocker marker", { hint: "Regex for the comment's first line" })}
+            {input("selfApprove", "Approve own PRs with comment", { placeholder: "Off", hint: "Posted on your own PRs instead of an approval" })}
             {input("blocked.unblockTo", "Unblock to", { placeholder: "First other column", hint: "Where Reply & unblock moves the card" })}
             <SettingsRow label="Blocker comment" hint="{reason} and {needed} are filled in" error={errors["blocked.template"]}>
               <View style={{ width: 320, maxWidth: "100%", flexShrink: 1 }}>

@@ -88,3 +88,16 @@ export function ghErrorText(stderr: string, stdout = ""): string {
   if (typeof body?.message === "string" && body.message) return body.message;
   return stderr.trim();
 }
+
+// An own PR counts as approved when my newest comment that is exactly the command (trimmed, any case) is newer
+// than the head commit; new commits after it put the PR back to review, like a review pinned to a commit.
+export function selfApproved(
+  comments: { author: { login: string } | null; body: string; createdAt: string }[],
+  me: string, command: string, headDate: string,
+): boolean {
+  const cmd = command.trim().toLowerCase();
+  if (!cmd) return false;
+  const mine = comments.filter((c) => c.author?.login.toLowerCase() === me.toLowerCase() && c.body.trim().toLowerCase() === cmd);
+  const last = mine.at(-1);
+  return !!last && Date.parse(last.createdAt) > Date.parse(headDate);
+}

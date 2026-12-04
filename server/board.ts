@@ -1,5 +1,5 @@
 import { blockedLabel, markerRegex, STALE_HEAD, unblockTarget, type Config, type Issue, type Pr, type Repo } from "../shared/contracts";
-import { blockerOf, bodyExcerpt, type Check, checksOf, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, result } from "./logic";
+import { blockerOf, bodyExcerpt, type Check, checksOf, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, result, selfApproved } from "./logic";
 import { readConfig } from "./config";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 
@@ -81,20 +81,43 @@ type RawPr = {
 
 // Columns follow my latest verdict: draft / changes requested / approved / everything else awaits my review.
 export async function listPrs() {
-  const [repos, { stateLabels }, me] = await Promise.all([reposOf(), readConfig(), whoami()]);
-  return mergeRepos(repos, await Promise.allSettled(repos.map((repo) => repoPrs(repo, stateLabels, me))));
+  const [repos, config, me] = await Promise.all([reposOf(), readConfig(), whoami()]);
+  return mergeRepos(repos, await Promise.allSettled(repos.map((repo) => repoPrs(repo, config, me))));
 }
 
-async function repoPrs(repo: string, stateLabels: string[], me: string): Promise<Pr[]> {
+type OwnDetail = { comments: { author: { login: string } | null; body: string; createdAt: string }[]; commits: { oid: string; committedDate: string }[] };
+
+async function repoPrs(repo: string, { stateLabels, selfApprove }: Config, me: string): Promise<Pr[]> {
   const raw = await ghJson<RawPr[]>(["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json",
     "number,title,url,isDraft,updatedAt,headRefOid,author,labels,statusCheckRollup,reviews"]);
-  return raw.map((p) => {
+  return Promise.all(raw.map(async (p): Promise<Pr> => {
+    const mine = p.author.login.toLowerCase() === me.toLowerCase();
+    let column = prColumn(p, me);
+    // My own PRs: comments and commits are fetched for these only, to place them by my self-approve comment.
+    if (mine && selfApprove && !p.isDraft) {
+      const d = await ghJson<OwnDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]);
+      const head = d.commits.find((c) => c.oid === p.headRefOid) ?? d.commits.at(-1);
+      column = head && selfApproved(d.comments, me, selfApprove, head.committedDate) ? "approved" : "review";
+    }
     return {
-      repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column: prColumn(p, me),
-      checks: checksOf(p.statusCheckRollup), state: stateOf(stateLabels, p.labels), headSha: p.headRefOid, updatedAt: p.updatedAt,
-      mine: p.author.login.toLowerCase() === me.toLowerCase(),
+      repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
+      checks: checksOf(p.statusCheckRollup), state: stateOf(stateLabels, p.labels), headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
     };
-  });
+  }));
+}
+
+// Stands in for approval on my own PR: posts the configured comment, refusing others' PRs, closed PRs and a moved head.
+export async function selfApprovePr(repo: string, number: number, headSha: string): Promise<void> {
+  const [{ selfApprove }] = await Promise.all([readConfig(), checkRepo(repo)]);
+  if (!selfApprove) throw new Error("Approving your own pull requests with a comment is turned off in Settings.");
+  const [pr, me] = await Promise.all([
+    ghJson<{ headRefOid: string; author: { login: string }; state: string }>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,author,state"]),
+    whoami(),
+  ]);
+  if (pr.author.login.toLowerCase() !== me.toLowerCase()) throw new Error("Only your own pull requests are approved with a comment.");
+  if (pr.state !== "OPEN") throw new Error(`#${number} is no longer open.`);
+  if (pr.headRefOid !== headSha) throw new Error(STALE_HEAD);
+  await gh(["pr", "comment", String(number), "-R", repo, "--body-file", "-"], selfApprove);
 }
 
 // Approval is pinned to the commit the user saw: refuse if the head moved, so unseen code is never approved.

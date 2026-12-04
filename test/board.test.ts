@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blockerOf, bodyExcerpt, checksOf, ghErrorText, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
+import { blockerOf, bodyExcerpt, checksOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
 import { BLOCKED_TEMPLATE, configSchema, markerRegex, unblockProblem, unblockTarget, uniqRepos, upgradeConfig } from "../shared/contracts.ts";
 
 const S = ["Backlog", "Todo", "Doing"];
@@ -138,4 +138,23 @@ test("gh errors: GitHub's specific reason beats the HTTP summary", () => {
   for (const [stdout, want] of cases) assert.equal(ghErrorText(summary, stdout), want, stdout);
   // the signed-out text still reaches signedOut() unchanged when there is no body
   assert.ok(signedOut(ghErrorText("To get started with GitHub CLI, please run:  gh auth login")));
+});
+
+test("own PR self-approve: my newest exact command comment must be newer than the head commit", () => {
+  const head = "2026-12-04T10:00:00Z";
+  const c = (login: string, body: string, createdAt: string) => ({ author: { login }, body, createdAt });
+  assert.equal(selfApproved([], "me", "/approve", head), false);
+  assert.equal(selfApproved([c("me", "/approve", "2026-12-04T09:00:00Z")], "me", "/approve", head), false); // older than head
+  assert.equal(selfApproved([c("me", "/approve", "2026-12-04T11:00:00Z")], "me", "/approve", head), true);
+  assert.equal(selfApproved([c("bot", "/approve", "2026-12-04T11:00:00Z")], "me", "/approve", head), false); // others ignored
+  assert.equal(selfApproved([c("Me", "  /APPROVE \n", "2026-12-04T11:00:00Z")], "me", "/approve", head), true); // case, whitespace
+  assert.equal(selfApproved([c("me", "/approve please", "2026-12-04T11:00:00Z")], "me", "/approve", head), false); // not exact
+  assert.equal(selfApproved([c("me", "/approve", "2026-12-04T11:00:00Z")], "me", "", head), false); // feature off
+});
+
+test("selfApprove config: trimmed, single line, empty allowed", () => {
+  assert.equal(configSchema.parse({}).selfApprove, "/approve");
+  assert.equal(configSchema.parse({ selfApprove: "  /lgtm " }).selfApprove, "/lgtm");
+  assert.equal(configSchema.parse({ selfApprove: "" }).selfApprove, "");
+  assert.ok(!configSchema.safeParse({ selfApprove: "/approve\nnow" }).success);
 });
