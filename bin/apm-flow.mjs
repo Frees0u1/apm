@@ -327,6 +327,8 @@ async function main() {
       const json = flag("--json");
       const p = resolveProvider(config, name);
       const what = sub || "";
+      const usage = `model [<issue> | ${MODEL_ROLES.join(" | ")}] [--provider <name>] [--json]`;
+      if (rest.length) fail(usage);
       if (!what) {
         const rows = [`provider ${name}`, `tiers: ${Object.entries(p.tiers).map(([t, m]) => `${t}=${m}`).join(", ") || "none"}`, `labels: ${Object.entries(p.models).map(([l, v]) => `${l}=${resolveTier(v, p.tiers) || "default"}`).join(", ") || "none"}`, `roles: ${MODEL_ROLES.map((r) => `${r}=${modelForRole(p, r) || "default"}`).join(", ")}`];
         return console.log(json ? JSON.stringify({ provider: name, tiers: p.tiers, models: p.models, roles: Object.fromEntries(MODEL_ROLES.map((r) => [r, modelForRole(p, r)])) }, null, 2) : rows.join("\n"));
@@ -334,9 +336,16 @@ async function main() {
       let model;
       if (/^\d+$/.test(what)) {
         const { gh } = ctx();
-        model = modelFor(gh.json("api", `repos/{owner}/{repo}/issues/${what}`) || {}, p.models, config.labels, p.tiers);
+        let issue;
+        try {
+          issue = gh.json("api", `repos/{owner}/{repo}/issues/${what}`);
+        } catch {
+          console.error(`issue #${what} not found, or GitHub could not be read (gh auth status)`);
+          process.exit(1);
+        }
+        model = modelFor(issue || {}, p.models, config.labels, p.tiers);
       } else if (MODEL_ROLES.includes(what)) model = modelForRole(p, what);
-      else fail(`model [<issue> | ${MODEL_ROLES.join(" | ")}] [--provider <name>] [--json]`);
+      else fail(usage);
       return console.log(json ? JSON.stringify({ provider: name, for: what, model }) : model || "(default)");
     }
     case "doctor": {
