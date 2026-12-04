@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-04
+
 ### Upgrade notes
 
 - Skills and the verifier changed: run `apm-flow skills update --provider <name>` and restart agent sessions.
@@ -38,7 +40,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `apm-flow doctor` warns when more than one apm-flow is on PATH: agents with another PATH (a tool's own Node first) ran an older copy that misread the config. apm-setup now says to keep one copy.
 - The macOS `notify` example in the `apm.yml` template passes title and message to `osascript` as arguments. The old form broke on double quotes in the text and could run it as a shell command. If you copied the old line into your own `.github/apm.yml`, replace it with the new one.
 
-## [0.2.0] - not yet released
+## [0.2.0] - never tagged; its changes first ship in 0.3.0
 
 ### Upgrade notes
 
