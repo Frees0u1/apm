@@ -225,7 +225,9 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
   const move = useRpc(moveIssue);
   const [drag, setDrag] = useState<{ key: string; from: string | null; states: string[] } | null>(null);
   const [hover, setHover] = useState<string | null>(null);
-  const [picking, setPicking] = useState<Issue | null>(null);
+  // The Move sheet reads the issue from the latest data, so its rows follow a refresh while it is open.
+  const [pickingKey, setPicking] = useState<string | null>(null);
+  const picking = q.data?.issues.find((i) => keyOf(i) === pickingKey) ?? null;
   const [detail, setDetail] = useState<string | null>(null); // key of the blocked issue whose sheet is open
   const [blocking, setBlocking] = useState<{ repo: string; number: number; from: string | null } | null>(null);
   const setState = (v: { repo: string; number: number }, state: string | null) =>
@@ -286,7 +288,7 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
           ),
         }))}
         render={(i: Issue) => (
-          <IssueCard issue={i} stage={issueStage(i.state, statesOf(i))} blocked={!!blocked && i.state === blocked} moving={moving.includes(keyOf(i))} onMove={() => setPicking(i)} onOpenBlocked={() => setDetail(keyOf(i))}
+          <IssueCard issue={i} stage={issueStage(i.state, statesOf(i))} blocked={!!blocked && i.state === blocked} moving={moving.includes(keyOf(i))} onMove={() => setPicking(keyOf(i))} onOpenBlocked={() => setDetail(keyOf(i))}
             onDragStart={() => setDrag({ key: keyOf(i), from: i.state, states: statesOf(i) })} onDragEnd={() => { setDrag(null); setHover(null); }} />
         )}
       />

@@ -245,7 +245,7 @@ export const boardIssues = defineRpc({
   input: z.object({}),
   output: z.object({
     issues: z.array(issueSchema), errors: repoErrors, states: z.array(z.string()),
-    repoStates: z.record(z.string(), z.array(z.string())).default({}), blocked: z.string().nullable(),
+    repoStates: z.record(z.string(), z.array(z.string())), blocked: z.string().nullable(),
   }),
 });
 // reason and needed are required when `to` is the blocked label; the server posts the blocker comment before moving.
