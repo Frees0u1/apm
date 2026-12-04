@@ -18,7 +18,7 @@ Every key is optional except `maintainers` and `labels`.
 | Key | Default | Meaning |
 |---|---|---|
 | `maintainers` | — | GitHub logins whose comments and reviews are signals ([states.md](states.md) §3). `"@owner"` means the repository owner, from the origin remote. The first entry is requested as reviewer on agent PRs and assigned to agent issues. |
-| `identity` | `human` | `human`: agents use the maintainer's `gh` login. `app`: agents write as a GitHub App through the wrappers in `apm-flow identity path`. |
+| `identity` | `human` | `human`: agents use the maintainer's `gh` login; `apm-flow doctor` warns `identity.bot` (a bot identity is strongly recommended). `app`: agents write as the maintainer's own GitHub App through the wrappers in `apm-flow identity path`; `apm-flow identity guide` walks through creating it, `identity keys` saves its key and sets this. |
 | `appSlug` | `""` | With `identity: app`, required: the App's slug (the part of `github.com/apps/<slug>`). Only its bot login `<appSlug>[bot]` and the maintainers are trusted: their `apm:report` comments count, and they may make `Backlog` work dispatchable. Other bots are not trusted. |
 | `agentPrefix` | `true` | Agents start titles, bodies and comments with `[<agent>]`. |
 | `report.language` | `en` | Language of the overseer's reports to the maintainer ([report.md](report.md)). |

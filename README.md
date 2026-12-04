@@ -107,7 +107,7 @@ Headless runs (`apm-flow dispatch`, scheduled jobs) use each provider's safe def
 
 `apm-flow doctor` warns while push or `gh` is not allowed for the dispatch provider. Interactive sessions ask as usual, so this matters only for unattended runs. Turning all checks off (`--dangerously-…` flags in `providers.<name>.command`) is possible but unsafe: see [SECURITY.md](SECURITY.md).
 
-Agents act as your `gh` login by default. `identity: app` makes them write as a GitHub App instead ([config.md](workflow/spec/config.md)).
+Agents act as your `gh` login by default. **Give them a bot identity**: with `identity: app` they write as your own GitHub App, so their work is told apart from yours ([Identity](#usage-by-environment), [config.md](workflow/spec/config.md)).
 
 ## Usage by environment
 
@@ -152,7 +152,8 @@ Subagents do the work, and approvals happen on GitHub.
 
 **Identity.**
 - `identity: human` (the default): agents act as the signed-in `gh` user, mark their comments, and you approve your own agent PRs with `/approve`.
-- `identity: app` with `appSlug`: agents act as a GitHub App, so you can use the Approve button. Only that App's bot (`<appSlug>[bot]`) is trusted besides the maintainers. Set it up with the apm-setup skill, step 9.
+- `identity: app` with `appSlug` (strongly recommended): agents act as a GitHub App you create or reuse, so their issues, PRs and comments are told apart from yours and you can use the Approve button. Only that App's bot (`<appSlug>[bot]`) is trusted besides the maintainers. `apm-flow doctor` warns `identity.bot` while it is not set, and the overseer recommends it once per session.
+- Setting it up (the apm-setup skill, step 9, guides you): `apm-flow identity guide` lists what is left, with a link that opens GitHub's new-App form already filled in (name, no webhook, private, the permissions this repository needs; `--org <org>` for an organization). `apm-flow identity prompt` prints the same steps for an agent that can use your signed-in browser; it reports the slug, Client ID and the key's path, never the key. Then `apm-flow identity keys --client-id <id> --pem <file> --slug <slug>` saves the key (mode 600) and sets `identity: app`, and `apm-flow identity session --provider claude` puts the gh wrapper first on PATH for Claude Code sessions (other providers: it prints what to set). Doctor then checks the keys, the App, its installation on this repository, its permissions and git's credential helper, each with a fix.
 
 **A repository that already has labels.** Its labels stay: unlisted labels only cause warnings and are never deleted without `--prune`. List the ones you want to keep in group `area` or `custom`, or rename them into the scheme with `aliases`. Do not reuse the kit's keys (`Priority:`, `Size:`, `Source:`) for your own labels; the config check rejects that. Details and an example: [labels.md](workflow/spec/labels.md).
 

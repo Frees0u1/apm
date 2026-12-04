@@ -1,6 +1,6 @@
 ---
 name: apm-setup
-description: Sets up or repairs the APM agent workflow on a machine and repository. It covers required tools, GitHub sign-in, the config (.github/apm.example.yml shared, .github/apm.yml personal), the verifier memory, labels, skills per provider, and the optional scheduler and bot identity, finishing when `apm-flow doctor` passes. Use the first time, when any apm skill or the dispatcher says "run apm-setup", after upgrading apm-flow, or when asked to "set up APM" or "fix the APM setup".
+description: Sets up or repairs the APM agent workflow on a machine and repository. It covers required tools, GitHub sign-in, the config (.github/apm.example.yml shared, .github/apm.yml personal), the verifier memory, labels, skills per provider, and the optional scheduler and the recommended bot identity, finishing when `apm-flow doctor` passes. Use the first time, when any apm skill or the dispatcher says "run apm-setup", after upgrading apm-flow, or when asked to "set up APM" or "fix the APM setup".
 license: MIT
 compatibility: Requires a shell with git; installs or checks Node.js 22+, GitHub CLI 2.48+ and the apm-flow CLI.
 ---
@@ -94,13 +94,20 @@ Only if the maintainer wants unattended runs:
 
 Never schedule `dispatch` for a repository where an interactive overseer also runs.
 
-## 9. Bot identity (optional, `identity: app`)
+## 9. Bot identity (strongly recommended, `identity: app`)
 
-1. The maintainer creates a GitHub App (repository permissions: contents, issues and pull requests read and write; metadata read), installs it on the repository, and saves the client id and a private key to the directory that `apm-flow doctor` names (`client-id`, `app.pem`, mode 600).
-2. Agent sessions need `apm-flow identity path` first on PATH. Set it in the provider's session environment, not in the maintainer's own shell. git's credential helper must be `gh auth git-credential` (`gh auth setup-git`).
-3. Set `identity: app` and `appSlug: <the App's slug>` (from `github.com/apps/<slug>`) in the maintainer's own `.github/apm.yml`; only `<slug>[bot]` is trusted besides the maintainers. Maintainers then approve with the Approve button.
+Agents work without it, as the maintainer's own login, but then nobody can tell their issues, PRs and comments from the maintainer's, and a maintainer cannot approve a PR they "wrote". Recommend it every time doctor warns `identity.bot`, and guide the maintainer through it unless they decline. Never assume a particular App: each maintainer creates or reuses their own.
 
-This gives attribution, not isolation: agents could still reach the maintainer's own gh login.
+1. Run `apm-flow identity guide`. It lists the six steps with what is already done, and a link that opens GitHub's "new App" form with every field filled in (name, no webhook, private, the permissions this repository needs). For an organization's App, add `--org <org>`; for another name, `--name <name>`.
+2. Offer the maintainer two ways:
+   - **By hand**: walk them through the guide one step at a time, rerunning it after each.
+   - **By a browser agent**: if they have an agent that can use their signed-in browser (Claude in Chrome, a computer-use agent), give them `apm-flow identity prompt` to paste. It creates and installs the App and reports only the slug, Client ID and the downloaded key's path, never the key itself. If you can use the browser yourself and the maintainer agrees, follow that prompt yourself.
+   Creating the App, generating its key and installing it are the maintainer's actions on GitHub; never do them without their go-ahead.
+3. `apm-flow identity keys --client-id <id> --pem <path> --slug <slug>` saves the key for this repository (mode 600), checks it with GitHub, and sets `identity: app` and `appSlug` in the maintainer's own `.github/apm.yml`. Then the downloaded .pem can be deleted.
+4. `apm-flow identity session --provider claude` puts the gh wrapper first on PATH for Claude Code sessions in this repository (`.claude/settings.local.json`, git-ignored). For other providers it prints what to set in the environment that launches them, not in the maintainer's own shell. git must use gh's credentials: `gh auth setup-git`.
+5. Run `apm-flow doctor`: it checks the keys, the App, that it is installed on this repository, and its permissions, with a fix for each. When the App was given new permissions later, the owner accepts them on the installation's page.
+
+Only `<appSlug>[bot]` is trusted besides the maintainers, who then approve with the Approve button. This gives attribution, not isolation: agents could still reach the maintainer's own gh login.
 
 ## 10. Finish
 
