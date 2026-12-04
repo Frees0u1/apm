@@ -11,7 +11,7 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, apmSettings, approvePr, boardColumns, boardIssues, boardPrs, canMoveTo, checkRepos, columnOf, commentIssue, importLegacy, issueStage, keyOf, legacyConfig, listRepos, moveIssue, prSummary, repoName,
+  acceptDesign, apmSettings, approvePr, boardColumns, boardIssues, boardPrs, canMoveTo, checkRepos, columnOf, commentIssue, dropTarget, importLegacy, issueStage, keyOf, legacyConfig, listRepos, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, unblockTarget, whoami, type Issue, type Pr, type Settings,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
@@ -277,9 +277,9 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
         noun="issues" width={272} query={q} picked={picked} onPick={onPick}
         cols={columns.map(([state, items]) => ({
           key: state, title: state === NONE ? "No state" : state, items,
-          target: !!drag && hover === state && canMoveTo(drag.from, state, drag.states),
+          target: !!drag && hover === state && dropTarget(drag.from, state, drag.states),
           zone: state === NONE ? undefined : (children: ReactNode) => (
-            <DropZone accept={!!drag && canMoveTo(drag.from, state, drag.states)} onDrop={(n) => moveTo(n, state)}
+            <DropZone accept={!!drag && dropTarget(drag.from, state, drag.states)} onDrop={(n) => moveTo(n, state)}
               onHover={(on) => setHover((h) => (on ? state : h === state ? null : h))}>
               {children}
             </DropZone>
@@ -291,9 +291,9 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
         )}
       />
       <Sheet title={picking ? `Move #${picking.number}` : "Move"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: 8, gap: 0 }}>
-          {/* Every column in board order; the card's own is checked, and steps the state machine forbids are disabled. */}
+          {/* Every column in board order; the card's state is checked, and steps the state machine forbids are disabled. */}
           {picking ? cols.map((s) => (
-            <PickRow key={s} label={s} current={picking.state !== null && columnOf(picking.state, statesOf(picking)) === s} disabled={!canMoveTo(picking.state, s, statesOf(picking))}
+            <PickRow key={s} label={s} current={picking.state === s} disabled={!canMoveTo(picking.state, s, statesOf(picking))}
               onPress={() => { const k = keyOf(picking); setPicking(null); moveTo(k, s); }} />
           )) : null}
       </Sheet>

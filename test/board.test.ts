@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blockerOf, bodyExcerpt, changesRequested, checksOf, verdictPassed, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, issueStage, importLegacy, markerRegex, settingsSchema, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema } from "../shared/contracts.ts";
+import { BLOCKED_TEMPLATE, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, issueStage, moveRefusal, importLegacy, markerRegex, settingsSchema, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema } from "../shared/contracts.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
 
@@ -319,11 +319,19 @@ test("Tasks moves follow the state machine in workflow/spec/states.md", () => {
   assert.deepEqual(to("Triage"), ["PendingPick", "Blocked", "Backlog"]);
   assert.deepEqual(to("PendingPick"), ["Working", "Blocked"]);
   assert.deepEqual(to("Working"), ["Blocked", "PendingReview"]);
-  assert.deepEqual(to("PendingDesign"), ["Blocked"]); // Working is its own column, so not a move
+  assert.deepEqual(to("PendingDesign"), ["Working", "Blocked"]); // Move to Working: the design accepted, or feedback
+  assert.equal(dropTarget("PendingDesign", "Working", K), false); // but a drop on its own column is no move
+  assert.equal(dropTarget("PendingDesign", "Blocked", K), true);
+  assert.equal(dropTarget("Working", "Working", K), false);
   assert.deepEqual(to("PendingReview"), ["Working", "Blocked", "Triage"]); // Triage: /reject
   assert.deepEqual(to("Blocked"), ["PendingPick", "Working"]);
   assert.deepEqual(to(null), ["Blocked", "Backlog", "Triage"]);
-  // The server checks the step on the labels themselves.
+  // The server checks the step on the issue's fresh labels.
+  assert.equal(moveRefusal(K, ["bug", "Backlog"], "Working"), "it can't move from Backlog to Working: the workflow does not allow that step");
+  assert.equal(moveRefusal(K, ["Backlog"], "PendingPick"), null);
+  assert.equal(moveRefusal(K, ["Backlog"], "Backlog"), null); // already there: nothing to refuse
+  assert.equal(moveRefusal(K, [], "Working"), "it can't move from No state to Working: the workflow does not allow that step");
+  assert.equal(moveRefusal(K, ["Backlog", "Working"], "PendingReview"), null); // two states: the move repairs it
   assert.equal(canMove("PendingDesign", "Working", K), true);
   assert.equal(canMove("Working", "PendingDesign", K), true);
   assert.equal(canMove("Backlog", "Working", K), false);

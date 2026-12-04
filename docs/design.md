@@ -148,7 +148,7 @@ Frames: `tasks-wide-light-drag.png`, `tasks-wide-dark.png`, `tasks-compact-light
 - Width 272, gap 16, board padding 16, scrolling horizontally.
 - Each column scrolls vertically on its own, and the header stays visible.
 - Header: 28px tall. Label name 13/600 `foreground`, then count 12/500 `foregroundMuted` 8px to the right, tabular. No background, no box.
-- Columns follow the board order (issue #29; `shared/contracts.ts` `boardColumns`): `PendingPick`, `Working`, `Blocked`, `PendingReview`, `Backlog`, `Triage`, then any other state labels in config order. `PendingDesign` has no column of its own: those issues show in `Working` (when their repository has it, judged per repository), chipped **Design**. A leading **No state** column appears only when such issues exist. It is not a drop target, because removing the state label is not a move.
+- Columns follow the board order (issue #29; `shared/contracts.ts` `boardColumns`): `PendingPick`, `Working`, `Blocked`, `PendingReview`, `Backlog`, `Triage`, then any other state labels in config order (first appearance across repositories). `PendingDesign` has no column of its own: those issues show in `Working` (when their repository has it, judged per repository), chipped **Design**. A leading **No state** column appears only when such issues exist. It is not a drop target, because removing the state label is not a move.
 - Cards stack with 8px gaps.
 
 #### 2.2.2 Issue card
@@ -168,7 +168,7 @@ There is no state pill on issue cards because the column already says the state;
 
 1. Press Move. A host `Modal` opens titled `Move #214`. On compact it presents as a bottom sheet (assumed; see section 5).
 2. The body lists every column in board order as full-width rows, min height 44 (48 on compact), 14/500 `foreground`.
-3. The current column's row is `foregroundMuted`, has a trailing `Check` icon, `accessibilityState={{ selected: true, disabled: true }}`, and does nothing on press. A row the state machine does not allow from the card's state (`canMoveTo`, [states.md](../workflow/spec/states.md) section 1) is `foregroundMuted` and disabled the same way, without the check.
+3. The row of the card's state is `foregroundMuted`, has a trailing `Check` icon, `accessibilityState={{ selected: true, disabled: true }}`, and does nothing on press. A row the state machine does not allow from the card's state (`canMoveTo`, [states.md](../workflow/spec/states.md) section 1) is `foregroundMuted` and disabled the same way, without the check. A `PendingDesign` card has no checked row: it can move to `Working`, the column it shows in (the design accepted, or feedback), though a drop on that column is no move.
 4. Choosing a row closes the modal at once and runs the same optimistic move as a drop.
 5. Escape, the scrim, and the host close button dismiss it. Focus returns to the Move control.
 

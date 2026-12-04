@@ -55,9 +55,18 @@ export function canMove(from: string | null, to: string, states: string[]): bool
   if (!isKit(to) || (from !== null && !isKit(from))) return true;
   return to === "Blocked" || TRANSITIONS[from ?? ""].includes(to);
 }
-// A drop or Move onto a column: the card's own column is no move, and the target must be allowed from its state.
-export const canMoveTo = (from: string | null, column: string, states: string[]) =>
-  states.includes(column) && (from === null || columnOf(from, states) !== column) && canMove(from, column, states);
+// A Move onto a column: one the repository has, allowed from the card's state. A PendingDesign card may move to
+// Working, its own column (the design accepted, or feedback); a drop needs another column (dropTarget).
+export const canMoveTo = (from: string | null, column: string, states: string[]) => states.includes(column) && canMove(from, column, states);
+export const dropTarget = (from: string | null, column: string, states: string[]) =>
+  (from === null || columnOf(from, states) !== column) && canMoveTo(from, column, states);
+// The server's check on the issue's fresh labels: null when the move may go ahead, else why not. An issue with two
+// state labels is not checked: which one it is in is unclear, and the move repairs it to one.
+export function moveRefusal(states: string[], labels: string[], to: string): string | null {
+  const current = states.filter((s) => labels.includes(s));
+  const from = current[0] ?? null;
+  return current.length > 1 || from === to || canMove(from, to, states) ? null : `it can't move from ${from ?? "No state"} to ${to}: the workflow does not allow that step`;
+}
 const blockedSchema = z
   .object({
     // The state label that means "waiting on me". The feature is off when it is not one of stateLabels.

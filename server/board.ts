@@ -1,4 +1,4 @@
-import { blockedLabel, canMove, markerRegex, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
+import { blockedLabel, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
 import { blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, DESIGN_STATE, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, prColumn, WORKING_STATE, renderTemplate, result, selfApproved, verdictPassed } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
@@ -16,7 +16,8 @@ const toIssue = (repo: string, states: string[], i: RawIssue): Issue => ({
 const configErrors = (workflows: PromiseSettledResult<RepoWorkflow>[]) =>
   workflows.flatMap((w) => (w.status === "fulfilled" && w.value.error ? [{ repo: w.value.repo, message: w.value.error }] : []));
 
-// Columns are every repository's states, in order of first appearance.
+// Every repository's states in order of first appearance, and each one's own; the board orders the columns
+// (shared/contracts.ts boardColumns).
 export async function listIssues() {
   const repos = await reposOf();
   const workflows = await Promise.allSettled(repos.map(repoWorkflow));
@@ -80,11 +81,9 @@ export async function moveIssue(repo: string, number: number, to: string, note?:
   if (!stateLabels.includes(to)) throw new Error(`"${to}" is not a state in ${repo}'s workflow.`);
   const view = () => ghJson<RawIssue>(["issue", "view", String(number), "-R", repo, "--json", ISSUE_FIELDS]);
   const have = (await view()).labels.map((l) => l.name);
-  // Read from the fresh labels, so a board that is behind cannot skip a step of the state machine. An issue with
-  // two state labels is not checked: which one it is in is unclear, and the move repairs it to one.
-  const current = stateLabels.filter((st) => have.includes(st));
-  const from = current[0] ?? null;
-  if (current.length <= 1 && from !== to && !canMove(from, to, stateLabels)) throw new Error(`#${number} can't move from ${from ?? "No state"} to ${to}: the workflow does not allow that step. Refresh the board.`);
+  // Checked on the fresh labels, so a board that is behind cannot skip a step of the state machine.
+  const refusal = moveRefusal(stateLabels, have, to);
+  if (refusal) throw new Error(`#${number}: ${refusal}. Refresh the board.`);
   if (to === blockedLabel(config) && !have.includes(to)) {
     const reason = note?.reason?.trim(), needed = note?.needed?.trim();
     if (!reason || !needed) throw new Error("Reason and Needed are both required to block an issue.");
