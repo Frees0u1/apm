@@ -62,13 +62,19 @@ export async function token(slug) {
 export function requiredPermissions({ hasWorkflows = false } = {}) {
   return { contents: "write", issues: "write", pull_requests: "write", metadata: "read", checks: "read", statuses: "read", ...(hasWorkflows ? { workflows: "write" } : {}) };
 }
-const LEVEL = { read: 1, write: 2, admin: 3 };
+export const LEVEL = { read: 1, write: 2, admin: 3 };
 // Permissions in want that have misses at a lower level (or not at all): [{name, want, have}].
 export const missingPermissions = (have = {}, want) =>
   Object.entries(want).filter(([k, v]) => (LEVEL[have[k]] || 0) < LEVEL[v]).map(([name, w]) => ({ name, want: w, have: have[name] || "none" }));
 
 // A unique-enough default App name (GitHub App names are global, at most 34 characters).
-export const defaultAppName = (slug) => `${slug.split("/")[1]}-agents-${slug.split("/")[0]}`.toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 34).replace(/-+$/, "");
+// GitHub App names are unique and at most 34 characters: shorten the repository part, keep the owner.
+export const defaultAppName = (slug) => {
+  const clean = (v) => v.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+  const [owner, repo] = slug.split("/").map(clean);
+  const tail = `-agents-${owner}`.slice(0, 26);
+  return `${repo.slice(0, 34 - tail.length).replace(/-+$/, "")}${tail}`.replace(/-+$/, "");
+};
 
 // The "register a GitHub App" page with everything filled in (GitHub's URL parameters for App creation): the
 // maintainer only confirms the name and clicks Create. org: create it in an organization instead of the account.
@@ -107,12 +113,13 @@ export async function appFacts(slug, { fetchImpl = fetch, dir = appDir(slug) } =
   };
   try {
     const app = await get("/app");
-    if (app.status === 401) return { error: "keys", detail: "GitHub rejected the key: client-id and app.pem do not belong together, or the key was revoked" };
-    if (!app.body) return { error: "network", detail: `GET /app: ${app.status}` };
+    if (app.status === 401) return { error: "keys", detail: "GitHub rejected the App's token: client-id and app.pem do not belong together, the key was revoked, or this computer's clock is off by minutes" };
+    if (!app.body) return { error: "http", detail: `GET /app: HTTP ${app.status}` };
     const facts = { app: { slug: app.body.slug, permissions: app.body.permissions || {}, url: app.body.html_url }, installUrl: `${app.body.html_url}/installations/new` };
     const inst = await get(`/repos/${slug}/installation`);
+    // 404: not installed, or installed on the owner without this repository selected.
     if (inst.status === 404) return { ...facts, installed: false };
-    if (!inst.body) return { ...facts, error: "network", detail: `GET /repos/${slug}/installation: ${inst.status}` };
+    if (!inst.body) return { ...facts, error: "http", detail: `GET /repos/${slug}/installation: HTTP ${inst.status}` };
     const settings = inst.body.account?.type === "Organization" ? `https://github.com/organizations/${inst.body.account.login}/settings/installations/${inst.body.id}` : `https://github.com/settings/installations/${inst.body.id}`;
     return { ...facts, installed: true, installation: { id: inst.body.id, permissions: inst.body.permissions || {}, settings } };
   } catch (e) {

@@ -220,8 +220,14 @@ async function identityCommand(sub) {
     const dir = ident.appDir(slug);
     const keys = ["client-id", "app.pem"].every((f) => fs.existsSync(path.join(dir, f)));
     const facts = keys ? await ident.appFacts(slug) : null;
-    const ghFirst = (process.env.PATH || "").split(path.delimiter)[0] === WRAPPER_DIR;
+    const first = (p) => (p || "").split(path.delimiter)[0] === WRAPPER_DIR;
+    let claudePath = null;
+    try {
+      claudePath = JSON.parse(fs.readFileSync(path.join(root, ".claude", "settings.local.json"), "utf8")).env?.PATH;
+    } catch {}
+    const ghFirst = first(process.env.PATH) || first(claudePath);
     const done = (b) => (b ? "[x]" : "[ ]");
+    const keyNote = !keys ? "" : facts.error === "keys" ? ` (keys saved, but ${facts.detail})` : !facts.app ? ` (keys saved, not checked: ${facts.detail})` : "";
     const perms = facts?.installation ? ident.missingPermissions(facts.installation.permissions, ident.requiredPermissions({ hasWorkflows })) : null;
     return console.log(
       [
@@ -229,7 +235,7 @@ async function identityCommand(sub) {
         "",
         `${done(keys && facts?.app)} 1. Create a GitHub App (or reuse one you have). This link fills in every field; check the name and click Create:`,
         `      ${ident.newAppUrl(slug, o)}`,
-        `${done(keys && facts?.app)} 2. On the App's page, generate a private key (a .pem download), then run:`,
+        `${done(keys && facts?.app)} 2. On the App's page, generate a private key (a .pem download), then run:${keyNote}`,
         `      apm-flow identity keys --client-id <the App's Client ID> --pem <the .pem> --slug <the App's slug>`,
         `${done(facts?.installed)} 3. Install the App on ${slug} only${facts?.installUrl ? `: ${facts.installUrl}` : " (\"Install App\" on the App's page)"}.`,
         `${done(perms && !perms.length)} 4. Permissions on the installation: ${Object.entries(ident.requiredPermissions({ hasWorkflows })).map(([k, v]) => `${k} ${v}`).join(", ")}${perms?.length ? ` (missing: ${perms.map((m) => m.name).join(", ")})` : ""}.`,
@@ -252,18 +258,26 @@ async function identityCommand(sub) {
       fail(`cannot read ${pem}: ${e.code || e.message}`);
     }
     if (!/-----BEGIN (RSA )?PRIVATE KEY-----/.test(key)) fail(`${pem} is not a private key (.pem)`);
+    // Check the new key in a scratch directory first, so a wrong key or slug never replaces keys that work.
     const dir = ident.appDir(slug);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(path.join(dir, "client-id"), `${clientId.trim()}\n`, { mode: 0o600 });
-    fs.writeFileSync(path.join(dir, "app.pem"), key, { mode: 0o600 });
-    for (const f of ["client-id", "app.pem"]) fs.chmodSync(path.join(dir, f), 0o600);
-    const facts = await ident.appFacts(slug);
-    if (facts.error === "keys") fail(`saved, but ${facts.detail}`);
-    if (facts.app && facts.app.slug !== appSlug) fail(`saved, but these keys belong to App ${facts.app.slug}, not ${appSlug}`);
+    fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
+    const scratch = fs.mkdtempSync(`${dir}.new-`);
+    fs.writeFileSync(path.join(scratch, "client-id"), `${clientId.trim()}\n`, { mode: 0o600 });
+    fs.writeFileSync(path.join(scratch, "app.pem"), key, { mode: 0o600 });
+    const facts = await ident.appFacts(slug, { dir: scratch });
+    const reject = (msg) => {
+      fs.rmSync(scratch, { recursive: true, force: true });
+      fail(`${msg}; nothing was saved`);
+    };
+    if (facts.error === "keys") reject(facts.detail);
+    if (facts.app && facts.app.slug !== appSlug) reject(`these keys belong to App ${facts.app.slug}, not ${appSlug}`);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.renameSync(scratch, dir);
+    fs.chmodSync(dir, 0o700);
     setPersonal(root, { identity: "app", appSlug });
     console.log(`saved the App's key in ${dir} (mode 600); your .github/apm.yml now has identity: app, appSlug: ${appSlug}`);
     console.log(`delete the downloaded key: rm ${JSON.stringify(pem)}`);
-    if (facts.error === "network") console.log(`could not reach GitHub to check the key (${facts.detail}); run apm-flow doctor later`);
+    if (facts.error) console.log(`could not check the key with GitHub (${facts.detail}); run apm-flow doctor later`);
     else if (facts.installed === false) console.log(`next: install the App on ${slug}: ${facts.installUrl}`);
     return;
   }
@@ -272,13 +286,25 @@ async function identityCommand(sub) {
     if (provider === "claude") {
       const file = path.join(root, ".claude", "settings.local.json");
       if (isTracked(root, ".claude/settings.local.json")) fail(".claude/settings.local.json is committed in this repository; a local PATH does not belong there. Start Claude Code with the wrapper first on PATH instead.");
-      const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+      let settings = {};
+      if (fs.existsSync(file)) {
+        try {
+          settings = JSON.parse(fs.readFileSync(file, "utf8"));
+        } catch (e) {
+          fail(`${file} is not valid JSON (${e.message}); fix it, then run this again`);
+        }
+      }
+      // Claude Code does not expand variables in env, so without an env.PATH already there this is a copy of the
+      // current PATH: rerun after changing it.
+      const snapshot = !settings.env?.PATH;
       const rest = (settings.env?.PATH || process.env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR);
       settings.env = { ...(settings.env || {}), PATH: [WRAPPER_DIR, ...rest].join(path.delimiter) };
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
       ensureIgnored(root, ".claude/settings.local.json");
-      return console.log(`Claude Code sessions in this repository now find the gh wrapper first (${file}, env.PATH). Start new sessions to use it.`);
+      console.log(`Claude Code sessions in this repository now find the gh wrapper first (${file}, env.PATH). Start new sessions to use it.`);
+      if (snapshot) console.log("env.PATH is a copy of your current PATH (Claude Code does not expand $PATH there): run this again after you change PATH.");
+      return;
     }
     if (provider) return console.log(`Start ${provider} with ${WRAPPER_DIR} first on PATH, for example: PATH="${WRAPPER_DIR}:$PATH" ${provider}. Put it in the environment that launches ${provider} for this repository (a wrapper script, launchd unit or terminal profile), not in your own shell for everything.`);
     fail("identity session --provider <claude|codex|…>");

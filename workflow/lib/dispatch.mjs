@@ -5,6 +5,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { primaryRoot } from "./config.mjs";
+import { WRAPPER_DIR } from "./identity.mjs";
 import { makeGh } from "./github.mjs";
 import { branchFor, isBlockerNote, isRateLimited, marker, modelFor, parseRetryAt, phaseOf, STATES, stateAfter } from "./protocol.mjs";
 import { extractReport, reportComment, reportText, trustedReport } from "./report.mjs";
@@ -142,12 +143,15 @@ function removeWorktree(config, root, issue) {
   } catch {}
 }
 
-export function runAgent(provider, args, cwd, logFile, timeoutMs) {
+export function runAgent(provider, args, cwd, logFile, timeoutMs, { bot = false } = {}) {
   const out = fs.openSync(logFile, "a");
   return new Promise((resolve) => {
     // Agents the dispatcher starts are workers, never the overseer, so the overseer guard must not apply to them.
     const env = { ...process.env };
     delete env.APM_ROLE;
+    // identity: app: the agent runs in a worktree, where the primary checkout's session settings do not apply,
+    // so the gh wrapper goes first on its PATH here.
+    if (bot) env.PATH = [WRAPPER_DIR, ...(env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR)].join(path.delimiter);
     const child = spawn(args[0], args.slice(1), { cwd, env, stdio: ["ignore", out, out] });
     const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
     const done = (code, extra = "") => {
@@ -268,7 +272,7 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   const logFile = path.join(dir, "logs", `issue-${job.issue}-${job.phase}-${stamp}.log`);
   const args = expandCommand(provider.command, { prompt: prompt(job, config, cwd), model: job.model || "", cwd });
   const started = new Date().toISOString().replace(/\.\d+Z$/, "Z"); // GitHub timestamps have whole seconds
-  const { code, output } = await runAgent(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000);
+  const { code, output } = await runAgent(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000, { bot: config.identity === "app" });
   const { report: result, errors } = reportFor(job, output);
   // A land run may have merged, and so closed the issue, before it stopped: a closed issue never gets a state back.
   const closed = job.phase === "land" && gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`)?.state === "closed";
