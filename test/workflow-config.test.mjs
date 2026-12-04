@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import YAML from "yaml";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { postMergeCheck } from "../workflow/lib/doctor.mjs";
 import { checkIssues, planSync } from "../workflow/lib/labels.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -23,6 +24,21 @@ test("config: every problem is listed, including protocol states and unquoted co
   for (const want of ["maintainers", "identity", "dependsPattern", "schedule.jobs", "quoted six-digit", "duplicate name", "group must be", "PendingPick, Working"]) assert.match(text, new RegExp(want));
   assert.match(parseConfig("[1, 2]").errors[0], /mapping/);
   assert.match(parseConfig("a: [").errors[0], /YAML/);
+});
+
+test("config: postMerge is empty or a path inside the repository", () => {
+  assert.equal(parseConfig(template).config.postMerge, "");
+  const errorsFor = (value) => parseConfig(template.replace('postMerge: ""', `postMerge: ${value}`)).errors;
+  assert.deepEqual(errorsFor(".github/apm/post-merge.md"), []);
+  for (const bad of ["/etc/post-merge.md", "../post-merge.md", ".", '"  "', "scripts/deploy.sh", "[a]", "42"]) assert.match(errorsFor(bad).join(), /postMerge/, bad);
+  // Doctor: a missing or empty file warns (only landing needs it), a present one passes.
+  assert.equal(postMergeCheck("p.md", null).level, "warn");
+  assert.equal(postMergeCheck("p.md", null).ok, false);
+  assert.match(postMergeCheck("p.md", " \n").detail, /empty/);
+  assert.equal(postMergeCheck("p.md", "1. Deploy\n").ok, true);
+  assert.equal(postMergeCheck("p.md", "1. Deploy\n", true).ok, true);
+  // Present locally but not on the default branch, where the lander reads it.
+  assert.match(postMergeCheck("p.md", "1. Deploy\n", false).detail, /not on the default branch/);
 });
 
 test("config: an unknown dispatch provider needs a command", () => {

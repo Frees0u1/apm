@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { parseConfig, resolveMaintainers } from "../workflow/lib/config.mjs";
-import { nextJob, prompt } from "../workflow/lib/dispatch.mjs";
+import { afterNoReport, nextJob, prompt, strandedLandNote } from "../workflow/lib/dispatch.mjs";
 import { atLeast, evaluateSkills, parseVersion } from "../workflow/lib/doctor.mjs";
 import { CLI_COMMANDS, lintAll, lintText } from "../workflow/lib/lint.mjs";
 import { nativeStatusFor } from "../workflow/lib/ops.mjs";
@@ -141,6 +141,35 @@ test("status: design accepted, buried replies, unanswered comments", () => {
 });
 
 const scanOf = (over = {}) => ({ prs: [], blocked: [], ready: [], waiting: [], unanswered: [], ...over });
+
+test("dispatch: a land run that stopped after pushing its rebase asks for approval of the new head", () => {
+  const s = scanOf({ prs: [{ number: 11, issue: 2, headSha: "aaaaaaa1", signal: { action: "land", at: "c" } }, { number: 12, issue: 3, headSha: "ccc", signal: { action: "revise", at: "d" } }] });
+  const job = nextJob(s, {}, config);
+  assert.equal(job.headSha, "aaaaaaa1");
+  assert.equal(nextJob(s, { pr11: "c" }, config).headSha, undefined); // only land jobs carry it
+  const note = strandedLandNote(job, { state: "OPEN", headRefOid: "bbbbbbb2" }, "[claude] ");
+  assert.match(note, /^<!-- apm:awaiting-approval -->\n\[claude\] .*aaaaaaa to bbbbbbb.*approve the current head/);
+  assert.equal(strandedLandNote(job, { state: "OPEN", headRefOid: "aaaaaaa1" }), null); // stopped before pushing: the approval still holds
+  assert.equal(strandedLandNote(job, { state: "MERGED", headRefOid: "bbbbbbb2" }), null);
+  assert.equal(strandedLandNote({ ...job, phase: "revise" }, { state: "OPEN", headRefOid: "bbbbbbb2" }), null);
+  assert.equal(strandedLandNote({ ...job, headSha: undefined }, { state: "OPEN", headRefOid: "bbbbbbb2" }), null);
+});
+
+test("dispatch: a run without a report: retry after a limit, approval for a moved head, no state on a merged issue", () => {
+  const land = { phase: "land", issue: 2, pr: 11, headSha: "aaa" };
+  const open = (headRefOid) => ({ state: "OPEN", headRefOid });
+  // Stopped before pushing: a limit retries the same approval later; anything else blocks with the log.
+  assert.deepEqual(afterNoReport(land, { limited: true, closed: false, pr: open("aaa") }), { state: "PendingReview", stranded: false, blocker: false, removeWorktree: false });
+  assert.deepEqual(afterNoReport(land, { limited: false, closed: false, pr: open("aaa") }), { state: "Blocked", stranded: false, blocker: true, removeWorktree: false });
+  // Stopped after pushing the rebase (limit or timeout): the old approval is stale, so ask for a new one.
+  for (const limited of [true, false]) assert.deepEqual(afterNoReport(land, { limited, closed: false, pr: open("bbb") }), { state: "PendingReview", stranded: true, blocker: false, removeWorktree: false });
+  // Stopped after the merge closed the issue: nothing retries it, so it gets no state, always the comment, and the worktree goes.
+  for (const limited of [true, false]) assert.deepEqual(afterNoReport(land, { limited, closed: true, pr: null }), { state: null, stranded: false, blocker: true, removeWorktree: true });
+  // Other phases keep their old outcomes.
+  assert.equal(afterNoReport({ phase: "implement", issue: 3 }, { limited: true, closed: false, pr: null }).state, "PendingPick");
+  assert.equal(afterNoReport({ phase: "revise", issue: 3, pr: 12 }, { limited: true, closed: false, pr: null }).state, "PendingReview");
+  assert.equal(afterNoReport({ phase: "revise", issue: 3, pr: 12 }, { limited: false, closed: false, pr: null }).state, "Blocked");
+});
 
 test("dispatch: approvals first, then other PR signals, answered blocks, new work", () => {
   const s = scanOf({

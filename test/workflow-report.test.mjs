@@ -56,6 +56,8 @@ test("routing: the overseer skill and the spec carry the exact table from code",
   assert.deepEqual(Object.keys(ROUTES), ["implementer", "verifier", "lander", "planner", "setup"]);
   assert.equal(ROUTES.verifier.fail.next, "implementer");
   assert.equal(ROUTES.implementer["awaiting-approval"].next, "verify");
+  // A lander that changed the PR after approval sends it back through verification and approval.
+  assert.equal(ROUTES.lander["awaiting-approval"].next, "verify");
 });
 
 test("agents.md: one line per agent; invalid twice becomes stuck; the agent id is kept", () => {
@@ -134,6 +136,16 @@ test("dispatcher: a report must come from the role of the phase that ran", async
   assert.equal(r.report, null);
   assert.match(r.errors[0], /role implementer does not match the land phase \(expected lander\)/);
   assert.ok(reportFor({ phase: "land" }, msg({ ...base, role: "lander", status: "done", next: "none" })).report);
+});
+
+test("dispatcher: a lander that changed the PR after approval hands it back for approval", async () => {
+  const { reportFor } = await import("../workflow/lib/dispatch.mjs");
+  const { stateAfter } = await import("../workflow/lib/protocol.mjs");
+  const back = reportFor({ phase: "land" }, msg({ ...base, role: "lander", status: "awaiting-approval", next: "verify" })).report;
+  assert.ok(back);
+  assert.equal(stateAfter(back.status), "PendingReview");
+  assert.equal(formatLine(back), "#12 lander awaiting-approval -> verify");
+  assert.match(reportTemplate("lander", "awaiting-approval", { pr: 34 }), /"next": "verify"/);
 });
 
 test("rate limits: only real limit lines at the end of the run count", async () => {

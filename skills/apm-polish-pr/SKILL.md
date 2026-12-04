@@ -7,7 +7,7 @@ compatibility: Requires git, GitHub CLI 2.48+, the apm-flow CLI, the public pony
 
 # Polish a PR
 
-Asking for a polish authorizes the whole sequence: commit, push, open the PR, fix review findings, merge, delete the branch, deploy. The only exceptions are the stop conditions at the end. Inside apm-work-issue, run rounds 1-3 only and stop before merging.
+Asking for a polish authorizes the whole sequence: commit, push, open the PR, fix review findings, rebase, merge, delete the branch, deploy, run the repository's post-merge steps. The only exceptions are the stop conditions at the end. Inside apm-work-issue, run rounds 1-3 only and stop before merging.
 
 Preflight: `apm-flow doctor --offline` must pass. If it does not, stop and point to the apm-setup skill.
 
@@ -65,22 +65,26 @@ After everything is pushed and **before** merging, run ponytail-review again on 
 
 ## 4. Merge and clean up (stand-alone use only)
 
-1. Update the PR body to its final state with `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -f body=…`.
-2. `gh pr merge <n> --squash --delete-branch` as its own command. Merge only after all three rounds really ran and `apm-flow ci <n>` exits 0 on the final head.
-3. Put the primary checkout back on the default branch and pull. Delete the local branch and any worktree.
-4. If `commands.deploy` is set and production is not on the merged code, deploy from the primary checkout and confirm the new version is live.
-5. Delete screenshots, temp scripts and temp instances.
+The full rules are in the kit's `workflow/spec/landing.md`. In short:
+
+1. **Rebase** right before merging, the only time a pushed branch is rewritten: `git fetch origin`, `git status --porcelain` prints nothing, `git rebase origin/<default>`, resolving conflicts only where both sides' changes can be kept, then the full test command. Push with `git push --force-with-lease=<branch>:<origin head before the rebase> origin HEAD:<branch>`.
+2. If the PR was approved, the approval covers only that commit plus this rebase. Any other change after it, including a fix for a test the rebase broke, needs a green CI gate (`apm-flow ci <pr>`) and then a new approval before merging. If you stop after pushing the rebase without merging, ask for approval of the rebased head.
+3. Update the PR body to its final state with `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -f body=…`.
+4. Wait until `apm-flow ci <n>` exits 0 on the rebased head (a failed check is a failing test: fix it, and with an approval it needs a new one). Then `gh pr merge <n> --squash --match-head-commit <rebased head>` as its own command; on a non-zero exit, `gh pr view <n> --json state` says whether it merged. Merge only after all three rounds really ran.
+5. Post-merge, in this order: delete the remote branch if `git ls-remote --heads origin <branch>` still shows it; if `commands.deploy` is set and production is not on the merged code, deploy from the primary checkout and confirm the new version is live; if `postMerge` is set, `git fetch origin` and follow that file's steps from `origin/<default>`.
+6. Clean up: put the primary checkout back on the default branch and pull; delete the local branch and any worktree; delete screenshots, temp scripts, temp directories, stashes and test instances this work created.
 
 ## Stop and ask
 
 - Must fix items remain after the final round's second repeat.
 - A finding's fix would change behavior or design the maintainer confirmed.
-- Tests or CI cannot be made to pass, or a merge conflict is not mechanical.
+- Tests or CI cannot be made to pass, or a merge or rebase conflict is not mechanical.
+- A post-merge step fails (the merge stays; never revert it on your own).
 - The fix needs something the repository reserves for people (secrets, deleting data, infrastructure).
 
 ## Report
 
-The findings and fixes per round, what was not fixed and why, the PR link and merge result, whether production runs the new version, and what remains unverified. Then exactly one `apm-report` block, nothing after it (kit spec `workflow/spec/report.md`):
+The findings and fixes per round, what was not fixed and why, the PR link and merge result, whether production runs the new version, each post-merge step and its outcome, and what remains unverified. Then exactly one `apm-report` block, nothing after it (kit spec `workflow/spec/report.md`):
 
 - inside apm-work-issue, these details go into that skill's report, which carries the block;
 - stand-alone and stopped before merging: role `implementer`, status `awaiting-approval` (next `verify`) only once `apm-flow ci <n>` exits 0, or `needs-user` (next `maintainer`) on a stop condition, with the question in `needs`;

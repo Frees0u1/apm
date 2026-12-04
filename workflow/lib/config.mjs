@@ -38,6 +38,7 @@ const DEFAULTS = {
   issueTypes: [],
   nativeStatus: false,
   commands: { test: "npm test", setup: "", deploy: "" },
+  postMerge: "",
   schedule: { jobs: [], intervalMinutes: 10 },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS },
   approveCommand: "/approve",
@@ -52,6 +53,7 @@ const DEFAULTS = {
 };
 
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
+const insideRepo = (p) => Boolean(p) && !path.isAbsolute(p) && !p.split(/[\\/]/).includes("..");
 const strList = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
 
 // The personal file over the example: mappings merge key by key, anything else (a list, a value) replaces.
@@ -123,7 +125,8 @@ export function validateConfig(raw) {
   if (!Array.isArray(r.domains) || r.domains.some((d) => !isObj(d) || typeof d.name !== "string" || !strList(d.paths) || !d.paths.length)) errors.push("review.domains: a list of {name, paths: [globs], focus}");
   if (typeof c.report.language !== "string" || !/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(c.report.language)) errors.push("report.language: a language tag such as en or zh-CN");
   if (typeof c.approveCommand !== "string" || !/^\S+$/.test(c.approveCommand)) errors.push("approveCommand: one word, e.g. /approve");
-  if (typeof c.verifierMemory !== "string" || !c.verifierMemory || path.isAbsolute(c.verifierMemory) || c.verifierMemory.split(/[\\/]/).includes("..")) errors.push("verifierMemory: a path inside the repository");
+  if (typeof c.verifierMemory !== "string" || !insideRepo(c.verifierMemory)) errors.push("verifierMemory: a path inside the repository");
+  if (typeof c.postMerge !== "string" || (c.postMerge && !(insideRepo(c.postMerge) && /\.md$/i.test(c.postMerge)))) errors.push("postMerge: a Markdown file inside the repository, or \"\" for none");
   // The board applies the same rules to approveCommand and board.* (server/workflow.ts); a test keeps them aligned.
   const states = Array.isArray(c.labels) ? c.labels.filter((l) => isObj(l) && l.group === "state").map((l) => l.name) : [];
   if (typeof c.board.unblockTo !== "string" || (states.length && !states.includes(c.board.unblockTo)) || c.board.unblockTo === "Blocked") errors.push("board.unblockTo: a state label other than Blocked");
