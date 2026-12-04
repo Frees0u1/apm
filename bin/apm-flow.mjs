@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // apm-flow: the APM workflow kit's CLI. `apm-flow help` lists the commands.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import * as ci from "../workflow/lib/ci.mjs";
@@ -8,8 +9,10 @@ import { CONFIG_PATH, ensureIgnored, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConf
 import YAML from "yaml";
 import { dispatch } from "../workflow/lib/dispatch.mjs";
 import { failures, formatDoctor, runDoctor } from "../workflow/lib/doctor.mjs";
+import * as acks from "../workflow/lib/acks.mjs";
 import * as feedback from "../workflow/lib/feedback.mjs";
 import * as overseer from "../workflow/lib/overseer.mjs";
+import * as watchlock from "../workflow/lib/watchlock.mjs";
 import { makeGh } from "../workflow/lib/github.mjs";
 import { hooks } from "../workflow/lib/hooks.mjs";
 import * as ident from "../workflow/lib/identity.mjs";
@@ -70,9 +73,15 @@ Work
                                             Backlog candidates when capacity and quota allow
   promote <issue> [--provider <name>]       move a Backlog candidate to PendingPick with an apm:promoted
                                             comment (--provider picks the comment prefix)
-  watch [<number:signal>...] [--id <overseer id>]
-                                            block until something needs the overseer, then print why; --id
-                                            keeps that overseer's claim fresh meanwhile
+  watch [--id <overseer id>] [<number:signal>...]
+                                            block until something needs the overseer, then print why. One watch
+                                            per repository: exit 4 "already watching" while another runs. --id
+                                            keeps that overseer's claim fresh and must hold it (exit 5 if not,
+                                            also when it is replaced). Acked signals are skipped; the positional
+                                            entries are the older form of an ack, for this watch only
+  ack <number:signal|number:comment@time>... [--id <overseer id>]
+                                            record handled signals in the state directory: every watch skips
+                                            them until they leave GitHub (--id must hold the overseer claim)
   overseer claim [--id <yours>] [--force] | release <id> | status
                                             one overseer per repository: claim before the loop (refused while
                                             another is online; --force takes over), release at the end
@@ -149,6 +158,7 @@ const FLAGS = {
   status: { "--json": false, "--fast": false },
   promote: { "--provider": true },
   watch: { "--interval": true, "--id": true },
+  ack: { "--id": true },
   overseer: { "--force": false, "--id": true },
   "identity facts": { "--slug": true },
   "identity guide": { "--name": true, "--org": true },
@@ -746,14 +756,52 @@ async function main() {
     case "watch": {
       const { config, gh } = ctx();
       const interval = Number(option("--interval", "120")) * 1000;
-      // A long watch is the overseer waiting, not gone: --id keeps its claim fresh meanwhile.
       const id = option("--id", null);
-      if (id) {
-        const dir = stateDir(config.root);
-        overseer.touchOverseer(dir, id);
-        setInterval(() => overseer.touchOverseer(dir, id), 5 * 60_000).unref();
+      const dir = stateDir(config.root);
+      const stop = (code, line) => {
+        console.error(line);
+        process.exit(code);
+      };
+      const notClaim = () => {
+        const c = overseer.currentClaim(dir);
+        return `overseer ${id} does not hold the claim (${c ? `overseer ${c.id} does` : "no overseer is online"}); this watch ends. See apm-flow overseer status.`;
+      };
+      // A long watch is the overseer waiting, not gone: --id keeps its claim fresh meanwhile, and only its holder's.
+      if (id && !overseer.touchOverseer(dir, id)) stop(watchlock.EXIT_NOT_CLAIM, notClaim());
+      const t = watchlock.takeWatch(dir, { id, intervalMs: interval });
+      if (t.busy) stop(watchlock.EXIT_WATCHING, "already watching: another watch is starting right now. Wait for it to return; do not start another.");
+      if (!t.ok) stop(watchlock.EXIT_WATCHING, `already watching: ${watchlock.describeWatch(t.other)}. Wait for it to return; do not start another.`);
+      if (t.replaced) console.error(`took over the watch lock from ${watchlock.describeWatch(t.replaced.lock)}: ${t.replaced.why}`);
+      process.on("exit", () => watchlock.releaseWatch(dir, t.lock.token));
+      for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => process.exit(128 + (os.constants.signals[sig] || 0)));
+      if (id) setInterval(() => overseer.touchOverseer(dir, id), 5 * 60_000).unref();
+      const guard = () => {
+        if (id && !overseer.touchOverseer(dir, id)) throw new watchlock.WatchStop(watchlock.EXIT_NOT_CLAIM, notClaim());
+        const r = watchlock.refreshWatch(dir, t.lock.token);
+        if (typeof r === "object") throw new watchlock.WatchStop(watchlock.EXIT_WATCHING, r.other ? `another watch took over: ${watchlock.describeWatch(r.other)}; this watch ends.` : "the watch lock was removed; this watch ends.");
+      };
+      try {
+        return console.log(`${envelope.OVERSEER_REMINDER}\n\n${await watch(config, gh, positional(1), { intervalMs: interval, guard })}`);
+      } catch (e) {
+        if (e instanceof watchlock.WatchStop) stop(e.code, e.message);
+        throw e;
       }
-      return console.log(`${envelope.OVERSEER_REMINDER}\n\n${await watch(config, gh, positional(1), { intervalMs: interval })}`);
+    }
+    case "ack": {
+      const id = option("--id", null);
+      const entries = positional(1).flatMap((e) => e.split(/\s+/)).filter(Boolean);
+      const usageLine = "ack <number:signal|number:comment@time>... [--id <overseer id>]";
+      if (!entries.length) fail(usageLine);
+      const bad = entries.filter((e) => !acks.parseAck(e));
+      if (bad.length) fail(`not number:signal or number:comment@time: ${bad.join(", ")}\n${usageLine}`);
+      const dir = stateDir(repoRoot());
+      if (id && overseer.currentClaim(dir)?.id !== id) {
+        const c = overseer.currentClaim(dir);
+        console.error(`overseer ${id} does not hold the claim (${c ? `overseer ${c.id} does` : "no overseer is online"}); nothing acked.`);
+        return process.exit(watchlock.EXIT_NOT_CLAIM);
+      }
+      const keys = acks.addAcks(dir, [...new Set(entries.map(acks.parseAck))], { id });
+      return console.log(`acked ${keys.join(", ")}: every watch skips them until they leave GitHub`);
     }
     case "pr-label": {
       const { gh } = ctx();

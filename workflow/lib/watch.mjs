@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { pruneAcks, readAcks } from "./acks.mjs";
 import { audit, pool } from "./ops.mjs";
 import { expandCommand, quotaExceeded, resolveProvider } from "./providers.mjs";
 import { numbersIn, readJson, stateDir, writeJson } from "./state.mjs";
@@ -52,25 +53,35 @@ export const sendNotify = (config, title, message) => {
   } catch {}
 };
 
+// Every signal GitHub shows now, keyed as `number:signal` or `number:comment@time` (the form `ack` takes).
+export const signalKeys = (sum) => [
+  ...sum.toAct.map((x) => ({ key: `${x.number}:${x.signal}`, text: `${x.kind === "pr" ? "PR" : "issue"} #${x.number} ${x.signal}` })),
+  ...sum.unanswered.map((u) => ({ key: `${u.number}:comment@${u.at}`, text: `issue #${u.number} unanswered maintainer comment (comment@${u.at})` })),
+];
+
 // Entries to skip, written `number:signal` or `number:comment@time`: only that signal, so a newer one still wakes.
 export function freshSignals(sum, exclude) {
   // Accept "420:land 421:revise" as one quoted argument as well as separate arguments.
-  const skip = new Set(exclude.flatMap((e) => String(e).split(/\s+/)).filter(Boolean));
-  return [
-    ...sum.toAct.filter((x) => !skip.has(`${x.number}:${x.signal}`)).map((x) => `${x.kind === "pr" ? "PR" : "issue"} #${x.number} ${x.signal}`),
-    ...sum.unanswered.filter((u) => !skip.has(`${u.number}:comment@${u.at}`)).map((u) => `issue #${u.number} unanswered maintainer comment (comment@${u.at})`),
-  ];
+  const skip = new Set([...exclude].flatMap((e) => String(e).split(/\s+/)).filter(Boolean));
+  return signalKeys(sum)
+    .filter((s) => !skip.has(s.key))
+    .map((s) => s.text);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Returns the reason to wake the overseer. Restart it after every wake-up.
-export async function watch(config, gh, exclude, { intervalMs = 120_000 } = {}) {
+// Returns the reason to wake the overseer. Restart it after every wake-up. `guard` runs before every pass and throws
+// (a WatchStop) to end the watch, e.g. when it lost its lock or its overseer claim. Acked signals (acks.mjs) are
+// reread on every pass; `exclude` (the positional entries) is the older, fixed form of the same thing.
+export async function watch(config, gh, exclude, { intervalMs = 120_000, guard = () => {} } = {}) {
   const dir = stateDir(config.root);
   let lastBeat = Date.now();
   for (;;) {
+    guard();
     const s = scan(config, gh, { withUnanswered: true });
-    const news = freshSignals(summarize(s), exclude);
+    const sum = summarize(s);
+    pruneAcks(dir, new Set(signalKeys(sum).map((k) => k.key)));
+    const news = freshSignals(sum, [...exclude, ...readAcks(dir)]);
     if (news.length) return `new signal: ${news.join(", ")}`;
     const q = quotaGate(config, dir);
     if (q !== "ok") return `quota guard: ${q}`;

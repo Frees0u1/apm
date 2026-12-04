@@ -69,3 +69,68 @@ test("cli: every flag the commands read is in FLAGS", () => {
   assert.ok(used.size > 10);
   for (const name of used) assert.ok(table.includes(`"${name}":`), `${name} is read but not in FLAGS`);
 });
+
+test("cli: one watch per repository, acks on disk, and a watch whose overseer was replaced ends", async () => {
+  const { spawn } = await import("node:child_process");
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
+  spawnSync("git", ["init", "-q"], { cwd: repo });
+  fs.mkdirSync(path.join(repo, ".github"));
+  const template = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
+  fs.writeFileSync(path.join(repo, ".github", "apm.yml"), template.replace("[octocat]", "[alice]"));
+  // A temporary state directory: never the live one of an overseer running on this machine.
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-state-"));
+  const env = { ...process.env, XDG_STATE_HOME: state, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  const run = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env });
+  const start = (...args) => {
+    const p = spawn(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, env });
+    const out = { stdout: "", stderr: "", code: null };
+    p.stdout.on("data", (d) => (out.stdout += d));
+    p.stderr.on("data", (d) => (out.stderr += d));
+    out.done = new Promise((r) => p.on("exit", (code) => r((out.code = code))));
+    return { p, out };
+  };
+  const dir = run("state").stdout.trim();
+  assert.ok(dir.startsWith(state));
+  const lock = path.join(dir, "watch.json");
+  const until = async (cond, what) => {
+    for (let i = 0; i < 100 && !cond(); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.ok(cond(), what);
+  };
+
+  const id = /overseer (\w+) online/.exec(run("overseer", "claim").stdout)[1];
+  const first = start("watch", "--id", id, "--interval", "1");
+  await until(() => fs.existsSync(lock), "the first watch takes the lock");
+  // The second exits at once with "already watching" and its own exit code; the first keeps running.
+  const second = run("watch", "--id", id);
+  assert.equal(second.status, 4, second.stderr);
+  assert.match(second.stderr, /already watching: pid \d+ on .* since .*\(overseer \w+\)/);
+  assert.equal(first.out.code, null);
+  // A watch for an id that is not the claim is refused before it touches the lock.
+  const wrong = run("watch", "--id", "nope");
+  assert.equal(wrong.status, 5);
+  assert.match(wrong.stderr, new RegExp(`overseer nope does not hold the claim \\(overseer ${id} does\\)`));
+  // ack: checked syntax, recorded on disk, refused for an id that is not the claim.
+  assert.equal(run("ack", "27").status, 2);
+  assert.equal(run("ack", "--id", "nope", "27:land").status, 5);
+  const ack = run("ack", "--id", id, "#27:comment@2026-12-04T10:00:00Z 28:land");
+  assert.equal(ack.status, 0, ack.stderr);
+  assert.match(ack.stdout, /acked 27:comment@2026-12-04T10:00:00Z, 28:land/);
+  // Another overseer takes over: the old watch ends at its next pass, without removing anything but its own lock.
+  const other = /overseer (\w+) online/.exec(run("overseer", "claim", "--force").stdout)[1];
+  await first.out.done;
+  assert.equal(first.out.code, 5, first.out.stderr);
+  assert.match(first.out.stderr, new RegExp(`overseer ${id} does not hold the claim \\(overseer ${other} does\\)`));
+  assert.ok(!fs.existsSync(lock), "the ended watch released its lock");
+  // An interrupted watch releases its lock; a lock left by a dead pid does not block the next watch.
+  const third = start("watch", "--id", other, "--interval", "1");
+  await until(() => fs.existsSync(lock), "the new overseer's watch takes the lock");
+  third.p.kill("SIGTERM");
+  await third.out.done;
+  assert.ok(!fs.existsSync(lock), "released on SIGTERM");
+  fs.writeFileSync(lock, JSON.stringify({ pid: 999999, id: other, host: os.hostname(), token: "x", since: new Date().toISOString(), seen: new Date().toISOString(), intervalMs: 1000 }));
+  const fourth = start("watch", "--id", other, "--interval", "1");
+  await until(() => /took over the watch lock from pid 999999/.test(fourth.out.stderr), "takes over a dead pid's lock");
+  fourth.p.kill("SIGINT");
+  await fourth.out.done;
+  assert.ok(!fs.existsSync(lock));
+});

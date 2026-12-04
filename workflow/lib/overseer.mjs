@@ -11,8 +11,9 @@ import { readJson, writeJson } from "./state.mjs";
 
 export const LOCK = "overseer.json";
 export const STALE_MS = 60 * 60_000;
-// An overseer's own records; dispatch.json (the dispatcher's), deferred.txt (deferral decisions) and PAUSED* stay.
-export const OWN_RECORDS = ["agents.md", "handled.txt"];
+// An overseer's own records (acks/ is the signals it handled, see acks.mjs); dispatch.json (the dispatcher's),
+// deferred.txt (deferral decisions) and PAUSED* stay.
+export const OWN_RECORDS = ["agents.md", "handled.txt", "acks"];
 // A claim in progress, so two claims at the same moment cannot both win; an older one was interrupted.
 const MUTEX = "overseer.claiming";
 const MUTEX_STALE_MS = 30_000;
@@ -25,8 +26,13 @@ export function activeOverseer(dir, now = Date.now()) {
   return lock && now - Date.parse(lock.seen) < STALE_MS ? lock : null;
 }
 
-function withMutex(dir, now, fn) {
-  const m = path.join(dir, MUTEX);
+// The current claim as written, fresh or stale, or null: the id a holder's refresh (and watch --id) must match.
+export const currentClaim = (dir) => readJson(lockFile(dir), null);
+
+// Runs fn while holding the mutex file `name` (created exclusively), or returns {ok: false, busy: true} while another
+// holds it. A mutex older than MUTEX_STALE_MS was left by an interrupted process and is taken over.
+export function withMutex(dir, now, fn, name = MUTEX) {
+  const m = path.join(dir, name);
   try {
     fs.writeFileSync(m, String(now), { flag: "wx" });
   } catch {

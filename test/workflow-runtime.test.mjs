@@ -275,3 +275,73 @@ test("overseer: one at a time; only the holder refreshes or releases; a fresh cl
   assert.equal(o.claimOverseer(dir, { now: t0 + 301 * min, id: "dddd" }).ok, true);
   assert.ok(!fs.existsSync(path.join(dir, "overseer.claiming")), "the mutex is removed after a claim");
 });
+
+test("acks: recorded on disk, skipped by every watch, deleted once the signal leaves GitHub", async () => {
+  const a = await import("../workflow/lib/acks.mjs");
+  const { signalKeys } = await import("../workflow/lib/watch.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-acks-"));
+  assert.equal(a.parseAck("#27:comment@2026-12-04T10:00:00Z"), "27:comment@2026-12-04T10:00:00Z");
+  assert.equal(a.parseAck("420:land"), "420:land");
+  for (const bad of ["27", "27:", "x:land", "27:Land", "27:comment@"]) assert.equal(a.parseAck(bad), null, bad);
+  const sum = summarize(scanOf({ prs: [{ number: 420, issue: 1, signal: { action: "land", at: "t" } }], unanswered: [{ number: 7, title: "x", at: "2026-12-04T22:50:00Z" }] }));
+  assert.equal(freshSignals(sum, a.readAcks(dir)).length, 2, "no acks yet");
+  a.addAcks(dir, ["420:land", "7:comment@2026-12-04T22:50:00Z", "9:revise"], { id: "aaaa" });
+  assert.deepEqual(freshSignals(sum, a.readAcks(dir)), []);
+  // A signal no longer on GitHub loses its ack, so the same signal returning later wakes again.
+  assert.deepEqual(a.pruneAcks(dir, new Set(signalKeys(sum).map((k) => k.key))), ["9:revise"]);
+  assert.deepEqual([...a.readAcks(dir)].sort(), ["420:land", "7:comment@2026-12-04T22:50:00Z"]);
+  // A new overseer starts from its own records: the acks move aside with agents.md and handled.txt.
+  const o = await import("../workflow/lib/overseer.mjs");
+  const c = o.claimOverseer(dir, { id: "bbbb" });
+  assert.ok(c.archived.some((f) => f.endsWith("acks")));
+  assert.equal(a.readAcks(dir).size, 0);
+});
+
+test("watch lock: one per repository; a dead, stale or replaced watch is taken over; only its holder refreshes or releases", async () => {
+  const w = await import("../workflow/lib/watchlock.mjs");
+  const o = await import("../workflow/lib/overseer.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-watch-"));
+  const t0 = Date.parse("2026-12-04T10:00:00Z");
+  const min = 60_000;
+  const alive = new Set([100, 200]);
+  const opts = (extra) => ({ host: "h", alive: (pid) => alive.has(pid), ...extra });
+  o.claimOverseer(dir, { now: t0, id: "aaaa", host: "h" });
+  const a = w.takeWatch(dir, opts({ pid: 100, id: "aaaa", now: t0, token: "ta" }));
+  assert.equal(a.ok, true);
+  // A second watch is refused while the first is live, whoever starts it.
+  const b = w.takeWatch(dir, opts({ pid: 200, id: "aaaa", now: t0 + min, token: "tb" }));
+  assert.equal(b.ok, false);
+  assert.match(w.describeWatch(b.other), /pid 100 on h since 2026-12-04T10:00:00.000Z \(overseer aaaa\)/);
+  // Only the holder's token refreshes; a refresh keeps it live past the window.
+  assert.equal(w.refreshWatch(dir, "ta", t0 + 20 * min), "ok");
+  assert.equal(w.takeWatch(dir, opts({ pid: 200, now: t0 + 40 * min, token: "tb" })).ok, false);
+  assert.equal(w.refreshWatch(dir, "tb", t0 + 41 * min).other.token, "ta", "a refused watch learns it holds nothing");
+  // Stale: not refreshed within the window (at least 30 min, or 3 intervals).
+  assert.equal(w.lockGone(dir, { pid: 100, host: "h", seen: new Date(t0).toISOString(), intervalMs: 20 * min }, opts({ now: t0 + 50 * min })), null);
+  const stale = w.takeWatch(dir, opts({ pid: 200, now: t0 + 51 * min, token: "tb" }));
+  assert.equal(stale.ok, true);
+  assert.match(stale.replaced.why, /last refreshed at 2026-12-04T10:20:00/);
+  // The replaced watch sees it lost the lock on its next pass, and its release leaves the new lock alone.
+  assert.equal(w.refreshWatch(dir, "ta", t0 + 52 * min).other.token, "tb");
+  w.releaseWatch(dir, "ta");
+  assert.ok(fs.existsSync(path.join(dir, w.WATCH_LOCK)));
+  w.releaseWatch(dir, "tb");
+  assert.ok(!fs.existsSync(path.join(dir, w.WATCH_LOCK)));
+  // Dead pid: a crashed watch does not block a new one (checked on the same host only).
+  w.takeWatch(dir, opts({ pid: 300, now: t0 + 60 * min, token: "tc" }));
+  const crashed = w.takeWatch(dir, opts({ pid: 100, now: t0 + 61 * min, token: "td" }));
+  assert.equal(crashed.ok, true);
+  assert.match(crashed.replaced.why, /pid 300 is not running/);
+  assert.equal(w.lockGone(dir, { pid: 300, host: "other", seen: new Date(t0 + 61 * min).toISOString() }, opts({ now: t0 + 62 * min })), null, "another host's pid is not checked");
+  // Replaced overseer: a watch whose overseer id no longer holds the claim is taken over at once.
+  w.releaseWatch(dir, "td");
+  w.takeWatch(dir, opts({ pid: 100, id: "aaaa", now: t0 + 70 * min, token: "te" }));
+  o.claimOverseer(dir, { now: t0 + 70 * min, id: "cccc", force: true });
+  const next = w.takeWatch(dir, opts({ pid: 200, id: "cccc", now: t0 + 71 * min, token: "tf" }));
+  assert.equal(next.ok, true);
+  assert.match(next.replaced.why, /overseer aaaa no longer holds the claim/);
+  // A watch starting while another is taking the lock is refused as busy.
+  fs.writeFileSync(path.join(dir, "watch.claiming"), String(t0 + 80 * min));
+  assert.equal(w.takeWatch(dir, opts({ pid: 300, now: t0 + 80 * min + 1000 })).busy, true);
+  assert.equal(w.refreshWatch(dir, "tf", t0 + 80 * min + 1000), "busy");
+});

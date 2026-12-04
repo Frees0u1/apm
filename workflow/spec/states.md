@@ -119,6 +119,14 @@ Only two changes keep an approval, and only the lander makes them, right before 
 
 Any other change after an approval needs a new one. That includes a fix for a test the rebase broke, a review finding, and a conflict whose resolution changes behavior. The agent pushes the change, lists it in an `<!-- apm:awaiting-approval -->` comment (a phase marker, so the old approval no longer counts either way), and the PR goes back through verification and approval. A conflict it cannot resolve without a decision ends in `needs-user`.
 
+### 3.2 Waking the overseer: one watch, handled signals acked
+
+`apm-flow watch` polls GitHub and returns the signals above (plus unanswered maintainer comments, ready issues, the pool, audit findings and the quota guard) to the overseer. Code: [`watch.mjs`](../lib/watch.mjs), [`watchlock.mjs`](../lib/watchlock.mjs), [`acks.mjs`](../lib/acks.mjs).
+
+- **One watch per repository.** A watch holds `watch.json` in the state directory (pid, overseer id, host, start time, last pass). While a live watch holds it, a new one prints `already watching: pid <pid> on <host> since <time>` and exits with code 4. The lock can be taken over when its pid is not running (same host), when it was not refreshed within max(30 minutes, 3 intervals), or when its overseer id no longer holds the claim. On every pass the watch checks that it still holds the lock and ends (code 4) when another took it over. It releases its own lock when it returns or is interrupted.
+- **Owned by the overseer.** `watch --id <id>` refreshes that overseer's claim and requires it: when the id does not hold the claim (`apm-flow overseer`), it exits with code 5, at start or at the next pass after another overseer's `claim --force` or a release.
+- **Handled signals are acked on disk.** `apm-flow ack <number:signal|number:comment@time>... [--id <id>]` writes one file per ack to `acks/` in the state directory (with `--id`, only for the current claim; code 5 otherwise). Every watch rereads the acks on each pass and skips those signals, so handling an event needs an ack, not a new watch. A watch deletes an ack once GitHub no longer shows its signal, so the same signal returning later wakes the overseer again. Acks are an overseer's own records: a new claim moves `acks/` to `previous/` with `agents.md` and `handled.txt`. The positional `watch <number:signal>...` entries still work, for that watch only.
+
 ## 4. Blocker comment
 
 Entering `Blocked` needs a comment posted **before** the label changes:
