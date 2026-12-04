@@ -4,6 +4,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-04
+
+### Upgrade notes
+
+- Reinstall the CLI (`npm install -g github:Frees0u1/paseo-apm#v0.4.0`), then run `apm-flow setup` in each repository: it updates the skills for your agent CLIs and runs doctor. Restart agent sessions afterwards.
+- Skills changed (apm-setup, apm-overseer, apm-work-issue, apm-polish-pr): agents now run one command per shell call, and landers are told who approved which commit.
+- With `identity: human`, doctor now warns `identity.bot`: a bot identity is strongly recommended. Run `apm-flow identity guide`.
+
 ### Added
 
 - `apm-flow setup [--provider <a,b>] [--dry-run]`: sets up a machine and repository in one command. It checks Node.js, git, gh 2.48+, the `gh` sign-in and push access, then runs `init`, `labels sync`, `skills install` (for the given or installed agent CLIs) and `doctor`; when the configured `dispatch.provider` is not installed, it sets an installed one in `.github/apm.yml`. It checks every tool before writing anything, stops at anything that needs a person with the exact command, and ends with "What is left", in order: restart the agent sessions, run the apm-setup skill, commit the new `.github` files in a PR, set up the bot identity. It can be run again at any time. The README's install section is now three copyable commands, a fix for npm's EACCES, a prompt to paste into an agent, and a step-by-step Bot identity section, and the apm-setup skill starts with it.
