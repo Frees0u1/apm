@@ -23,7 +23,11 @@ type BoardView = "tasks" | "reviews";
 type ConfigData = { config: Config; path: string; user: string | null; error: string | null };
 
 const UiContext = createContext<Ui | null>(null);
-const useUi = () => useContext(UiContext)!;
+function useUi(): Ui {
+  const ui = useContext(UiContext);
+  if (!ui) throw new Error("APM: useUi() called outside UiContext. Render host Modal content through <Sheet>.");
+  return ui;
+}
 const REFRESH_MS = 60_000;
 const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 const TABULAR = ["tabular-nums"] as ["tabular-nums"];
@@ -204,11 +208,9 @@ function TaskBoard({ states, blocked, picked, onPick }: { states: string[]; bloc
             onDragStart={() => setDrag({ number: i.number, from: i.state })} onDragEnd={() => { setDrag(null); setHover(null); }} />
         )}
       />
-      <Modal title={picking ? `Move #${picking.number}` : "Move"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }}>
-        <Modal.Content contentContainerStyle={{ padding: 8, gap: 0 }}>
+      <Sheet title={picking ? `Move #${picking.number}` : "Move"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: 8, gap: 0 }}>
           {states.map((s) => <PickRow key={s} label={s} current={picking?.state === s} onPress={() => { const n = picking!.number; setPicking(null); moveTo(n, s); }} />)}
-        </Modal.Content>
-      </Modal>
+      </Sheet>
       <BlockDialog number={blocking?.number ?? null} onClose={() => setBlocking(null)}
         submit={(reason, needed) => mut.mutateAsync({ ...blocking!, to: blocked!, reason, needed, inDialog: true })} />
     </>
@@ -234,8 +236,7 @@ function BlockDialog({ number, onClose, submit }: { number: number | null; onClo
     submit(reason, needed).then(onClose, (e) => { setBusy(false); setError(msg(e)); });
   };
   return (
-    <Modal title={number ? `Block #${number}` : "Block"} open={number !== null} onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
-      <Modal.Content contentContainerStyle={{ gap: 16 }}>
+    <Sheet title={number ? `Block #${number}` : "Block"} open={number !== null} onOpenChange={(o) => { if (!o && !busy) onClose(); }} contentContainerStyle={{ gap: 16 }}>
         <Multiline label="Reason" value={reason} onChange={setReason} />
         <Multiline label="Needed" value={needed} onChange={setNeeded} />
         {error ? <InlineError text={error} /> : null}
@@ -243,8 +244,7 @@ function BlockDialog({ number, onClose, submit }: { number: number | null; onClo
           <Btn kind="secondary" label="Cancel" a11y="Cancel" disabled={busy} onPress={onClose} />
           <Btn kind="accent" label={busy ? "Blocking…" : "Block"} a11y={`Block issue #${number}`} disabled={busy} onPress={go} />
         </View>
-      </Modal.Content>
-    </Modal>
+    </Sheet>
   );
 }
 
@@ -696,8 +696,7 @@ function RepoPicker({ open, current, onClose, onPick }: { open: boolean; current
     if (name) onPick(name);
   };
   return (
-    <Modal title="Choose a repository" open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <Modal.Content contentContainerStyle={{ padding: 8, gap: 0 }}>
+    <Sheet title="Choose a repository" open={open} onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ padding: 8, gap: 0 }}>
         <View style={{ padding: 8 }}>
           <TextInput value={search} onChangeText={setSearch} onSubmitEditing={submit} placeholder="Search or type owner/name" accessibilityLabel="Search repositories"
             placeholderTextColor={c.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus={!touch} returnKeyType="go"
@@ -724,8 +723,7 @@ function RepoPicker({ open, current, onClose, onPick }: { open: boolean; current
         {hits.length > shown.length ? (
           <Text style={{ padding: 16, fontSize: 12, color: c.foregroundMuted }}>{hits.length - shown.length} more. Type to narrow the list.</Text>
         ) : null}
-      </Modal.Content>
-    </Modal>
+    </Sheet>
   );
 }
 
@@ -832,6 +830,19 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
 }
 
 /* ---------- Small components ---------- */
+
+// Host Modal content renders outside the plugin's React tree on native, so context does not reach it: re-provide it.
+// Every host Modal in this plugin goes through Sheet.
+function Sheet(p: { title: string; open: boolean; onOpenChange(open: boolean): void; contentContainerStyle?: ViewStyle; children: ReactNode }) {
+  const ui = useUi();
+  return (
+    <Modal title={p.title} open={p.open} onOpenChange={p.onOpenChange}>
+      <Modal.Content contentContainerStyle={p.contentContainerStyle}>
+        <UiContext.Provider value={ui}>{p.children}</UiContext.Provider>
+      </Modal.Content>
+    </Modal>
+  );
+}
 
 function Card({ children }: { children: ReactNode }) {
   const { c } = useUi();
