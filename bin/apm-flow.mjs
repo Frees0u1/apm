@@ -492,6 +492,17 @@ function setPersonal(root, values) {
 
 const readStdin = () => fs.readFileSync(0, "utf8");
 
+// A state-file mutex is held only for a moment (a running watch takes it on every pass): retry for up to 2 seconds
+// before reporting busy.
+function retryBusy(fn) {
+  let r = fn();
+  for (let i = 0; r?.busy && i < 20; i++) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    r = fn();
+  }
+  return r;
+}
+
 // Exit codes for parse: 0 valid, 1 invalid (ask the agent once to resend), 3 invalid again (stuck).
 function reportCommand(sub) {
   const pr = option("--pr");
@@ -711,7 +722,9 @@ async function main() {
     case "overseer": {
       const dir = stateDir(repoRoot());
       if (sub === "claim") {
-        const r = overseer.claimOverseer(dir, { force: flag("--force"), mine: option("--id", null) });
+        const force = flag("--force");
+        const mine = option("--id", null);
+        const r = retryBusy(() => overseer.claimOverseer(dir, { force, mine }));
         if (r.busy) {
           console.error("another overseer is claiming right now; run apm-flow overseer status");
           return process.exit(1);
@@ -773,12 +786,7 @@ async function main() {
       // The watch belongs to the overseer: without its id, a watch would hold the lock its own watch needs.
       const online = !id && overseer.activeOverseer(dir);
       if (online) stop(watchlock.EXIT_NOT_CLAIM, `${overseer.describe(online)} owns the watch; run apm-flow watch --id <its id>.`);
-      // A running watch holds the lock's mutex for a moment on each pass: retry briefly before calling it busy.
-      let t = watchlock.takeWatch(dir, { id, intervalMs: interval });
-      for (let i = 0; t.busy && i < 20; i++) {
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-        t = watchlock.takeWatch(dir, { id, intervalMs: interval });
-      }
+      const t = retryBusy(() => watchlock.takeWatch(dir, { id, intervalMs: interval }));
       if (t.busy) stop(watchlock.EXIT_WATCHING, "already watching: another watch is starting right now. Wait for it to return; do not start another.");
       if (!t.ok) stop(watchlock.EXIT_WATCHING, `already watching: ${watchlock.describeWatch(t.other)}. Wait for it to return; do not start another.`);
       if (t.replaced) console.error(`took over the watch lock from ${watchlock.describeWatch(t.replaced.lock)}: ${t.replaced.why}`);
