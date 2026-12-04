@@ -51,7 +51,8 @@ Work
   watch [<number:signal>...]                block until something needs the overseer, then print why
   pr-label <pr> <Working|PendingDesign|PendingReview|none>
   ci <pr> [--timeout <minutes>] [--json]    wait for CI on the PR's head commit (default 30 min); exit 0 pass or
-                                            no CI, 1 failed, 3 still running. The gate before review and merge
+                                            no CI (seen after 3 min), 1 failed, 3 still running. The gate before
+                                            review and merge
   audit [--dry-run]                         tick tracker checklists, report label problems, sync Status
   dispatch [--dry-run]                      run agents headless through the configured provider
   report [--force] [--dry-run]              notify when what needs the maintainer changed

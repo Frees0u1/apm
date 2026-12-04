@@ -47,7 +47,7 @@ stateDiagram-v2
 | `Backlog` → `PendingPick` on their own | overseer, dispatcher | `apm-flow promote <n>`, which posts `apm:promoted` (section 1.1) |
 | → `Working` | dispatcher or implementer | add `Working`, remove every other state |
 | `Working` → `PendingDesign` | design agent | after posting `apm:design-review` |
-| `Working` → `PendingReview` | implementer | after `apm-flow ci <pr>` passes on the PR head, then posting `apm:awaiting-approval`; never with red CI |
+| `Working` → `PendingReview` | implementer | after `apm-flow ci <pr>` passes on the PR head, then posting `apm:awaiting-approval`; never with red CI. Until then the PR is labeled `Working` and is not listed for the maintainer's review; if its agent dies there, the issue stays `Working` and the dispatcher's timeout recovers it like any stalled run |
 | any → `Blocked` | anyone | **first** post a blocker comment, then swap the label |
 | `Blocked` → `PendingPick` | dispatcher | a maintainer replied after the newest `apm:blocked` |
 | `Blocked` → resume | dispatcher | a maintainer replied after the newest `apm:needs-user` (an agent's phase marker) |

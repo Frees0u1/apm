@@ -28,14 +28,14 @@ test("ci: fetches the PR's current head and its checks", () => {
       calls.push(args[1]);
       if (args[1].endsWith("/pulls/9")) return { head: { sha: "abc1234def" } };
       if (args[1].includes("/check-runs")) return [{ check_runs: [run(1, "check", "completed", "success")] }, { check_runs: [run(2, "lint", "completed", "success")] }];
-      return { statuses: [] };
+      return [{ statuses: [{ context: "ci/legacy", state: "success" }] }, { statuses: [] }];
     },
   };
   const v = fetchCi(gh, 9);
   assert.equal(v.sha, "abc1234def");
   assert.equal(v.state, "pass");
-  assert.equal(v.checks.length, 2, "every page is read");
-  assert.deepEqual(calls, ["repos/{owner}/{repo}/pulls/9", "repos/{owner}/{repo}/commits/abc1234def/check-runs?per_page=100", "repos/{owner}/{repo}/commits/abc1234def/status"]);
+  assert.equal(v.checks.length, 3, "every page of check runs and statuses is read");
+  assert.deepEqual(calls, ["repos/{owner}/{repo}/pulls/9", "repos/{owner}/{repo}/commits/abc1234def/check-runs?per_page=100", "repos/{owner}/{repo}/commits/abc1234def/status?per_page=100"]);
 });
 
 // A fake clock: sleep advances it, so no test waits for real.
@@ -76,4 +76,15 @@ test("ci: exit codes and the summary line", () => {
   assert.match(out, /^fail    check {2}https:\/\/github\.com\/acme\/widgets\/actions\/runs\/7\/job\/1$/m);
   assert.match(out, /^ci fail on abc1234: 1 failed, 1 passed, 0 still running\. Read a failed run with `gh run view <run id> --log-failed`/m);
   assert.match(formatCi({ sha: "abc1234", ...ciVerdict([]) }), /ci none on abc1234: no checks reported/);
+});
+
+test("ci: a failed poll is retried; three in a row end the wait", async () => {
+  const c = clock();
+  let n = 0;
+  const flaky = () => {
+    if (++n <= 2) throw new Error("HTTP 502");
+    return { sha: "abc1234", checks: [], state: "pass" };
+  };
+  assert.equal((await waitCi(flaky, { ...c, intervalMs: 10_000 })).state, "pass");
+  await assert.rejects(waitCi(() => { throw new Error("HTTP 502"); }, { ...clock(), intervalMs: 10_000 }), /HTTP 502/);
 });

@@ -31,16 +31,26 @@ export function fetchCi(gh, pr) {
   const sha = gh.json("api", `repos/{owner}/{repo}/pulls/${pr}`).head.sha;
   const pages = gh.json("api", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`, "--paginate", "--slurp") || [];
   const runs = pages.flatMap((p) => p.check_runs || []);
-  const statuses = gh.json("api", `repos/{owner}/{repo}/commits/${sha}/status`)?.statuses || [];
+  const statusPages = gh.json("api", `repos/{owner}/{repo}/commits/${sha}/status?per_page=100`, "--paginate", "--slurp") || [];
+  const statuses = statusPages.flatMap((p) => p.statuses || []);
   return { sha, ...ciVerdict(runs, statuses) };
 }
 
 // Polls until pass or fail, or until timeoutMs. Checks register a few seconds after a push, so "none" is only
-// believed after graceMs; a repository without CI then passes the gate.
-export async function waitCi(fetch, { timeoutMs = 30 * 60_000, graceMs = 3 * 60_000, intervalMs = 20_000, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+// believed after graceMs; a repository without CI then passes the gate (a timeout shorter than graceMs cannot see
+// that and ends in timeout). A failed poll (a network or API hiccup) is retried; three in a row end the wait.
+export async function waitCi(fetch, { timeoutMs = 30 * 60_000, graceMs = 3 * 60_000, intervalMs = 20_000, maxErrors = 3, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const start = now();
-  for (;;) {
-    const v = fetch();
+  for (let errors = 0; ; ) {
+    let v;
+    try {
+      v = fetch();
+      errors = 0;
+    } catch (e) {
+      if (++errors >= maxErrors || now() - start >= timeoutMs) throw e;
+      await sleep(intervalMs);
+      continue;
+    }
     const waited = now() - start;
     if (v.state === "pass" || v.state === "fail") return v;
     if (v.state === "none" && waited >= graceMs) return v;
