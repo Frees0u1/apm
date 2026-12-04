@@ -150,21 +150,61 @@ export function claudeRuns(entries, base, prices = {}, since = 0) {
   return runs.filter((r) => r.times.length && r.messages).map((r) => finishRun(r, prices));
 }
 
-const readLines = (file) => {
+const parse = (line) => {
   try {
-    return fs
-      .readFileSync(file, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .flatMap((l) => {
-        try {
-          return [JSON.parse(l)];
-        } catch {
-          return [];
-        }
-      });
+    return JSON.parse(line);
   } catch {
-    return [];
+    return null; // a line being written, or not JSON
+  }
+};
+// A JSONL file's lines; entries() parses them one at a time, so a long transcript is never held parsed in memory.
+const jsonl = (file) => {
+  let lines = [];
+  try {
+    lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
+  } catch {}
+  return {
+    lines,
+    *entries() {
+      for (const l of lines) {
+        const e = parse(l);
+        if (e) yield e;
+      }
+    },
+  };
+};
+const readLines = (file) => [...jsonl(file).entries()];
+
+// The first line of a file, read in chunks, or "" (a Codex session starts with its session_meta).
+export function firstLine(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, "r");
+    const chunks = [];
+    const buf = Buffer.alloc(64 * 1024);
+    for (let pos = 0; ; ) {
+      const n = fs.readSync(fd, buf, 0, buf.length, pos);
+      if (!n) break;
+      const nl = buf.subarray(0, n).indexOf(10);
+      chunks.push(Buffer.from(buf.subarray(0, nl < 0 ? n : nl)));
+      if (nl >= 0) break;
+      pos += n;
+    }
+    return Buffer.concat(chunks).toString("utf8");
+  } catch {
+    return "";
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+// Whether a Codex session ran in this repository, from its first line only, so other repositories' logs are not parsed.
+const codexInRepo = (file, root) => {
+  try {
+    const cwd = JSON.parse(firstLine(file))?.payload?.cwd;
+    return typeof cwd === "string" && (cwd === root || cwd.startsWith(`${root}${path.sep}`));
+  } catch {
+    return true; // an unexpected first line: let codexRun decide from the whole file
   }
 };
 
@@ -210,11 +250,11 @@ export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects
       const file = path.join(dir, f);
       const session = f.replace(/\.jsonl$/, "");
       if (recent(file, since)) {
-        const entries = readLines(file);
+        const t = jsonl(file);
         // The overseer is a long session in the primary checkout: one run for all of it, whatever it was asked.
-        const isOverseer = entries.some(ranOverseer);
+        const isOverseer = t.lines.some((l) => /apm-flow overseer claim|apm-overseer/.test(l) && ranOverseer(parse(l) || {}));
         const base = { id: session, role: isOverseer ? "overseer" : "other", issue: dirIssue, pr: null, label: isOverseer ? "overseer session" : "" };
-        runs.push(...claudeRuns(entries, base, prices, since));
+        runs.push(...claudeRuns(t.entries(), base, prices, since));
       }
       const subDir = path.join(dir, session, "subagents");
       if (!fs.existsSync(subDir)) continue;
@@ -238,7 +278,7 @@ export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects
         // A subagent of a subagent is a reviewer, or a helper of one (code-review fans out).
         const role = x.fromMeta?.role || ((x.meta.spawnDepth || 1) >= 2 ? "reviewer" : "other");
         const base = { id: x.id, role, issue: issueOf(x) ?? dirIssue, pr: x.fromMeta?.pr ?? null, label: x.meta.description || "" };
-        runs.push(...claudeRuns(readLines(x.file), base, prices, since));
+        runs.push(...claudeRuns(jsonl(x.file).entries(), base, prices, since));
       }
     }
   }
@@ -286,7 +326,7 @@ export function readCodex(root, { since = 0, prices = {}, sessions = path.join(p
   // Every day directory: a session started long ago may still be written to. Files are then picked by mtime.
   walk(sessions, 0);
   for (const f of files) {
-    if (!recent(f, since)) continue;
+    if (!recent(f, since) || !codexInRepo(f, root)) continue;
     const run = codexRun(readLines(f), root, prices, since);
     if (run) runs.push(run);
   }
