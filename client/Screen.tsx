@@ -11,7 +11,7 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, apmSettings, approvePr, boardIssues, boardPrs, checkRepos, commentIssue, importLegacy, keyOf, legacyConfig, listRepos, moveIssue, prSummary, repoName,
+  acceptDesign, apmSettings, approvePr, boardColumns, boardIssues, boardPrs, canMoveTo, checkRepos, columnOf, commentIssue, importLegacy, issueStage, keyOf, legacyConfig, listRepos, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, unblockTarget, whoami, type Issue, type Pr, type Settings,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
@@ -247,16 +247,20 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
     filters: { mutationKey: ISSUE_MOVE, status: "pending" },
     select: (m) => keyOf(m.state.variables as MoveVars),
   });
+  // Columns in board order (shared/contracts.ts boardColumns), PendingDesign shown in Working.
+  const cols = useMemo(() => boardColumns(states), [states]);
   const columns = useMemo(() => {
-    const by = new Map<string, Issue[]>([[NONE, []], ...states.map((s) => [s, []] as [string, Issue[]])]);
-    for (const i of q.data?.issues ?? []) by.get(i.state ?? NONE)?.push(i);
+    const by = new Map<string, Issue[]>([[NONE, []], ...cols.map((s) => [s, []] as [string, Issue[]])]);
+    for (const i of q.data?.issues ?? []) by.get(i.state === null ? NONE : columnOf(i.state, states))?.push(i);
     return [...by].filter(([s, items]) => s !== NONE || items.length > 0);
-  }, [q.data, states]);
+  }, [q.data, states, cols]);
+  // Drag and Move offer only the steps the workflow's state machine allows from the card's state.
+  const allowed = (from: string | null, to: string) => canMoveTo(from, to, states);
   const moveTo = (k: string, to: string) => {
     setDrag(null);
     setHover(null);
     const cur = q.data?.issues.find((i) => keyOf(i) === k);
-    if (!cur || cur.state === to || moving.includes(k)) return;
+    if (!cur || !allowed(cur.state, to) || moving.includes(k)) return;
     const v = { repo: cur.repo, number: cur.number, from: cur.state };
     // Entering the blocked state needs a reason and what is needed, posted as a comment before the move.
     if (to === blocked) setBlocking(v);
@@ -269,9 +273,9 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
         noun="issues" width={272} query={q} picked={picked} onPick={onPick}
         cols={columns.map(([state, items]) => ({
           key: state, title: state === NONE ? "No state" : state, items,
-          target: !!drag && hover === state && drag.from !== state,
+          target: !!drag && hover === state && allowed(drag.from, state),
           zone: state === NONE ? undefined : (children: ReactNode) => (
-            <DropZone accept={!!drag && drag.from !== state} onDrop={(n) => moveTo(n, state)}
+            <DropZone accept={!!drag && allowed(drag.from, state)} onDrop={(n) => moveTo(n, state)}
               onHover={(on) => setHover((h) => (on ? state : h === state ? null : h))}>
               {children}
             </DropZone>
@@ -283,7 +287,11 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
         )}
       />
       <Sheet title={picking ? `Move #${picking.number}` : "Move"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: 8, gap: 0 }}>
-          {states.map((s) => <PickRow key={s} label={s} current={picking?.state === s} onPress={() => { const k = keyOf(picking!); setPicking(null); moveTo(k, s); }} />)}
+          {/* Every column in board order; the card's own is checked, and steps the state machine forbids are disabled. */}
+          {picking ? cols.map((s) => (
+            <PickRow key={s} label={s} current={picking.state !== null && columnOf(picking.state, states) === s} disabled={!allowed(picking.state, s)}
+              onPress={() => { const k = keyOf(picking); setPicking(null); moveTo(k, s); }} />
+          )) : null}
       </Sheet>
       <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} setState={setState} onClose={() => setDetail(null)} />
       <BlockDialog target={blocking} onClose={() => setBlocking(null)}
@@ -359,12 +367,14 @@ function IssueCard(p: { issue: Issue; blocked: boolean; moving: boolean; onMove(
   const { c, compact, reduceMotion, multi } = useUi();
   const { issue } = p;
   const highlight = useContext(HighlightContext);
+  const stage = issueStage(issue.state);
   return (
     <Draggable id={keyOf(issue)} reduceMotion={reduceMotion} onStart={p.onDragStart} onEnd={p.onDragEnd}>
       <Card outlined={highlight === keyOf(issue)}>
         <TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} />
         {p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
-        <View style={{ flexDirection: "row", alignItems: "center", minHeight: 24 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 24 }}>
+          {stage ? <StageChip label={stage} /> : null}
           <Meta label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>{tagOf(issue, multi)}#{issue.number} · {age(issue.updatedAt)}</Meta>
           <View style={{ flex: 1 }} />
           {p.moving ? <Meta>Moving…</Meta> : (
@@ -565,11 +575,7 @@ function PrCard({ pr }: { pr: Pr }) {
       <Meta label={`${refOf(pr, multi)} by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>{tagOf(pr, multi)}#{pr.number} · {pr.author} · {age(pr.updatedAt)}</Meta>
       {stage || pr.mine || pill || check ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          {stage ? (
-            <View style={{ borderWidth: 1, borderColor: c.border, borderRadius: 4, paddingHorizontal: 6 }}>
-              <Text style={{ fontSize: 12, fontWeight: "600", lineHeight: 18, color: c.foreground }}>{stage}</Text>
-            </View>
-          ) : null}
+          {stage ? <StageChip label={stage} /> : null}
           {pr.mine ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
           {pr.column === "review" && pr.changes ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
           {pill ? (
@@ -1123,6 +1129,16 @@ function TitleLink({ title, url, label }: { title: string; url: string; label: s
     <Pressable accessibilityRole="link" accessibilityLabel={label} onPress={() => open(url)} style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}>
       <Text numberOfLines={3} style={{ fontSize: 14, fontWeight: "500", lineHeight: 20, color: c.foreground }}>{title}</Text>
     </Pressable>
+  );
+}
+
+// What a card's work is at: outlined, so it reads before the muted text beside it.
+function StageChip({ label }: { label: string }) {
+  const { c } = useUi();
+  return (
+    <View style={{ borderWidth: 1, borderColor: c.border, borderRadius: 4, paddingHorizontal: 6 }}>
+      <Text style={{ fontSize: 12, fontWeight: "600", lineHeight: 18, color: c.foreground }}>{label}</Text>
+    </View>
   );
 }
 

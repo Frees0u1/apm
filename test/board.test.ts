@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blockerOf, bodyExcerpt, changesRequested, checksOf, verdictPassed, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, importLegacy, markerRegex, settingsSchema, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema } from "../shared/contracts.ts";
+import { BLOCKED_TEMPLATE, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, issueStage, importLegacy, markerRegex, settingsSchema, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema } from "../shared/contracts.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
 
@@ -293,4 +293,38 @@ test("selfApprove config: trimmed, single line, empty allowed", () => {
   assert.equal(workflowSchema.parse({ selfApprove: "  /lgtm " }).selfApprove, "/lgtm");
   assert.equal(workflowSchema.parse({ selfApprove: "" }).selfApprove, "");
   assert.ok(!workflowSchema.safeParse({ selfApprove: "/approve\nnow" }).success);
+});
+
+test("Tasks columns: kit states in board order, PendingDesign folded into Working, other states after in config order", () => {
+  assert.deepEqual(boardColumns(DEFAULT_STATES), ["PendingPick", "Working", "Blocked", "PendingReview", "Backlog", "Triage"]);
+  assert.deepEqual(boardColumns(["Done", "Triage", "PendingPick", "Later"]), ["PendingPick", "Triage", "Done", "Later"]);
+  // Without Working, PendingDesign keeps its own column (after the kit's ordered ones).
+  assert.deepEqual(boardColumns(["PendingDesign", "PendingPick"]), ["PendingPick", "PendingDesign"]);
+  assert.equal(columnOf("PendingDesign", DEFAULT_STATES), "Working");
+  assert.equal(columnOf("Blocked", DEFAULT_STATES), "Blocked");
+  assert.equal(issueStage("PendingDesign"), "Design");
+  assert.equal(issueStage("Working"), "Coding");
+  assert.equal(issueStage("Blocked"), null);
+});
+
+test("Tasks moves follow the state machine in workflow/spec/states.md", () => {
+  const to = (from: string | null) => boardColumns(DEFAULT_STATES).filter((s) => canMoveTo(from, s, DEFAULT_STATES));
+  assert.deepEqual(to("Backlog"), ["PendingPick", "Blocked"]);
+  assert.deepEqual(to("Triage"), ["PendingPick", "Blocked", "Backlog"]);
+  assert.deepEqual(to("PendingPick"), ["Working", "Blocked"]);
+  assert.deepEqual(to("Working"), ["Blocked", "PendingReview"]);
+  assert.deepEqual(to("PendingDesign"), ["Blocked"]); // Working is its own column, so not a move
+  assert.deepEqual(to("PendingReview"), ["Working", "Blocked"]);
+  assert.deepEqual(to("Blocked"), ["PendingPick", "Working"]);
+  assert.deepEqual(to(null), ["Blocked", "Backlog", "Triage"]);
+  // The server checks the step on the labels themselves.
+  assert.equal(canMove("PendingDesign", "Working"), true);
+  assert.equal(canMove("Working", "PendingDesign"), true);
+  assert.equal(canMove("Backlog", "Working"), false);
+  assert.equal(canMove("PendingReview", "Backlog"), false);
+  assert.equal(canMove("Working", "Working"), false);
+  // States outside the kit are not restricted.
+  assert.equal(canMove("Done", "Backlog"), true);
+  assert.equal(canMove("PendingReview", "Done"), true);
+  assert.equal(canMove(null, "Done"), true);
 });

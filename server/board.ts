@@ -1,4 +1,4 @@
-import { blockedLabel, markerRegex, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
+import { blockedLabel, canMove, markerRegex, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
 import { blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, DESIGN_STATE, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, prColumn, WORKING_STATE, renderTemplate, result, selfApproved, verdictPassed } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
@@ -78,6 +78,9 @@ export async function moveIssue(repo: string, number: number, to: string, note?:
   if (!stateLabels.includes(to)) throw new Error(`"${to}" is not a state in ${repo}'s workflow.`);
   const view = () => ghJson<RawIssue>(["issue", "view", String(number), "-R", repo, "--json", ISSUE_FIELDS]);
   const have = (await view()).labels.map((l) => l.name);
+  // Read from the fresh labels, so a board that is behind cannot skip a step of the state machine.
+  const from = stateOf(stateLabels, have.map((name) => ({ name })));
+  if (from !== to && !canMove(from, to)) throw new Error(`#${number} can't move from ${from ?? "No state"} to ${to}: the workflow does not allow that step. Refresh the board.`);
   if (to === blockedLabel(config) && !have.includes(to)) {
     const reason = note?.reason?.trim(), needed = note?.needed?.trim();
     if (!reason || !needed) throw new Error("Reason and Needed are both required to block an issue.");

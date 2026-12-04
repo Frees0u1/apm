@@ -13,6 +13,45 @@ export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i
 export const BLOCKED_TEMPLATE = "<!-- apm:blocked -->\n**Reason**\n\n{reason}\n\n**Needed**\n\n{needed}\n";
 // The kit's default states, in column order.
 export const DEFAULT_STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"];
+
+/* ---------- Tasks board: column order and the moves the state machine allows (workflow/spec/states.md) ---------- */
+
+// The kit's states in board order: what agents pick up, what they work on, what waits on me, then the queues.
+// Other state labels follow in config order.
+export const BOARD_ORDER = ["PendingPick", "Working", "Blocked", "PendingReview", "Backlog", "Triage"];
+// A design waiting on review is still the agent's work in progress: shown in Working, chipped Design.
+const FOLDED: Record<string, string> = { PendingDesign: "Working" };
+// The column a state shows in, among a board's states.
+export const columnOf = (state: string, states: string[]) => (FOLDED[state] && states.includes(FOLDED[state]) ? FOLDED[state] : state);
+export function boardColumns(states: string[]): string[] {
+  const cols = [...new Set(states.map((s) => columnOf(s, states)))];
+  const rank = (s: string) => (BOARD_ORDER.includes(s) ? BOARD_ORDER.indexOf(s) : BOARD_ORDER.length + cols.indexOf(s));
+  return cols.sort((a, b) => rank(a) - rank(b));
+}
+// The issue card's chip in Working: what the agent is on.
+export const issueStage = (state: string | null) => (state === "PendingDesign" ? "Design" : state === "Working" ? "Coding" : null);
+
+// Edges of the state diagram in states.md section 1, plus "any -> Blocked" from its table. null is an open issue with
+// no state, which enters the workflow like a new one. Moves to or from a state outside the kit are not restricted.
+const KIT_STATES = new Set(DEFAULT_STATES);
+const TRANSITIONS: Record<string, string[]> = {
+  "": ["Backlog", "Triage"],
+  Backlog: ["PendingPick"],
+  Triage: ["PendingPick", "Backlog"],
+  PendingPick: ["Working"],
+  Working: ["PendingDesign", "PendingReview"],
+  PendingDesign: ["Working"],
+  PendingReview: ["Working"],
+  Blocked: ["Working", "PendingPick"],
+};
+export function canMove(from: string | null, to: string): boolean {
+  if (from === to) return false;
+  if (!KIT_STATES.has(to) || (from !== null && !KIT_STATES.has(from))) return true;
+  return to === "Blocked" || TRANSITIONS[from ?? ""].includes(to);
+}
+// A drop or Move onto a column: the card's own column is no move, and the target must be allowed from its state.
+export const canMoveTo = (from: string | null, column: string, states: string[]) =>
+  (from === null || columnOf(from, states) !== column) && canMove(from, column);
 const blockedSchema = z
   .object({
     // The state label that means "waiting on me". The feature is off when it is not one of stateLabels.
