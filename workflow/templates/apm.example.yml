@@ -95,12 +95,21 @@ review:
 # can comment can influence, and these flags turn off every permission check (claude) or the sandbox (codex). Use
 # them only on a machine and repository you trust, never with secrets the agent can reach. Without them, allow the
 # tools headless runs need in each provider's own settings (README, "Headless permissions").
+# Model tiers (suggested): name a few models once, then say per label (implementers) and per role (verifier,
+# reviewer, planner, setup) how much model a job needs; any value may also be a model id. `apm-flow model <issue|role>`
+# prints the model an agent starts with; an implementer called back to revise or land keeps its own. Built in for
+# claude: these tiers, models {S: standard, default: deep}, roles {verifier: standard}. Tiers are usually a personal
+# choice: copy what you want into your .github/apm.yml.
 providers: {}
 #  claude:
-#    models: { S: sonnet, default: opus }
-#    review: {skill: code-review, command: [claude, -p, "Review {base}...{head}, files {files}, focus {focus}"]}
+#    tiers: {light: haiku, standard: sonnet, deep: opus}
+#    models: {S: standard, M: deep, Explore: standard, Design: deep, default: deep}
+#    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
+#    review: {skill: code-review, command: [claude, -p, "--model={model}", "Review {base}...{head}, files {files}, focus {focus}"]}
 #    command: [claude, -p, "{prompt}", "--model={model}", --dangerously-skip-permissions]
-#  codex:            # list a provider here to make it a reviewer too
+#  codex:            # list a provider here to make it a reviewer too; tiers name the model ids your account offers
+#    tiers: {standard: <a model id>, deep: <a larger model id>}   # replace both with real model ids
+#    models: {S: standard, default: deep}
 #    command: [codex, exec, --dangerously-bypass-approvals-and-sandbox, -C, "{cwd}", "--model={model}", "{prompt}"]
 
 # Desktop notifications from the dispatcher and the report job. Placeholders: {title} {message}.

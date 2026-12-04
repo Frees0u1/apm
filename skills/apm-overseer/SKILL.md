@@ -58,13 +58,13 @@ discover -> dispatch -> follow up -> verdict -> report -> discover
 
 | Role | Model | Does | Report `role` |
 |---|---|---|---|
-| Implementer | from `apm-flow config` (`providers.<name>.models`: a mode label decides alone, else the size label, else `default`) | apm-work-issue: implement (own worktree), review rounds, PR | `implementer` |
-| Verifier | the `apm-verifier` agent (read only) | checks process trail, requirements, maintainer comments | `verifier` |
-| Lander | the PR's implementer, called back | apm-work-issue: land | `lander` |
-| Planner | a fresh agent | turns a large issue into a tracker of child issues (section 4) | `planner` |
-| Setup | a fresh agent | the apm-setup skill, when doctor fails | `setup` |
+| Implementer | `apm-flow model <issue>` (by the issue's labels, through the provider's tiers) | apm-work-issue: implement (own worktree), review rounds, PR | `implementer` |
+| Verifier | the `apm-verifier` agent (read only), on `apm-flow model verifier` | checks process trail, requirements, maintainer comments | `verifier` |
+| Lander | the PR's implementer, called back (keeps its model; a fresh one gets `apm-flow model <issue>`) | apm-work-issue: land | `lander` |
+| Planner | a fresh agent on `apm-flow model planner` | turns a large issue into a tracker of child issues (section 4) | `planner` |
+| Setup | a fresh agent on `apm-flow model setup` | the apm-setup skill, when doctor fails | `setup` |
 
-- **One implementer and one separate verifier per PR.** Call the same implementer back for rework and landing, and the same verifier for re-checks. Record ids in `agents.md`. Start a fresh agent only when the original is gone, far off track, or its context is too large for a small fix. Record the replacement.
+- **One implementer and one separate verifier per PR.** Call the same implementer back for rework and landing, and the same verifier for re-checks. Record ids in `agents.md`. Before you create any agent, choose its model with `apm-flow model` as the table says, and pass it when you start the agent ("(default)" means pass none). Start a fresh agent only when the original is gone, far off track, or its context is too large for a small fix. Record the replacement.
 - **Keep parallelism filled.** The cap is `dispatch.maxImplementers` implementers; verifiers and landers do not count. Every time an agent reports and before every reply to the maintainer: count running implementers, run `apm-flow pool`, and dispatch until the cap is reached. `pool` lists `PendingPick` first, then, when capacity and quota allow, ranked `Backlog` candidates marked `(from Backlog)`: run `apm-flow promote <n>` before dispatching one, and send a planner instead of an implementer for one marked "plan and split first". Never move a `Backlog` issue by hand or pick one `pool` did not list. "They might touch the same files" is not a reason to wait. Check which files each would really change, and leave conflicts to mechanical merging. Write dispatched numbers to `handled.txt`. Write deliberate deferrals to `deferred.txt` as `number # reason`, and delete the line when the reason no longer holds.
 - An agent stopped by limits or errors is told to continue from where it stopped (check `git status` and `git log` first). Do not start a new one.
 

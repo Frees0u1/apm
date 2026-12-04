@@ -124,10 +124,25 @@ export function backlogCandidates(issues, { open, skip = new Set(), linked = new
     });
 }
 
+// Agents other than implementers get their model by role. The lander is the implementer called back, so it keeps the
+// implementer's model (a fresh land or revise run uses the issue's model, as the implementer did).
+export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
+
+// A tier name (providers.<name>.tiers) stands for its model; any other value is already a model id. "" means the
+// provider's (or the agent definition's) own default.
+export const resolveTier = (value, tiers = {}) => (value && Object.hasOwn(tiers || {}, value) ? tiers[value] : value || "");
+
+// The model for a role, from providers.<name>.roles; "" when the role has none.
+export const modelForRole = (provider, role) => resolveTier(provider.roles?.[role] ?? "", provider.tiers);
+
 // The model for an issue. A mode label decides alone: its model, else `default` (size is not consulted). Without a
 // mode label, the size label's model, else `default`. Labels are looked up in `models` by full name or by the part
-// after `Key:` (so `Size:S` matches `S`). An empty string means the provider's default.
-export function modelFor(issue, models, catalog) {
+// after `Key:` (so `Size:S` matches `S`). A value may name a tier. An empty string means the provider's default.
+export function modelFor(issue, models, catalog, tiers = {}) {
+  return resolveTier(pickModel(issue, models, catalog), tiers);
+}
+
+function pickModel(issue, models, catalog) {
   if (!Array.isArray(catalog)) throw new Error("modelFor needs the label catalog (config.labels)");
   models ||= {};
   const lookup = (name) => models[name] ?? models[name.slice(name.indexOf(":") + 1)];

@@ -28,7 +28,7 @@ test("maintainers: @owner is the repository owner", () => {
 test("providers: adapter table, config overrides, future providers by command only", () => {
   const claude = resolveProvider(config, "claude");
   assert.equal(claude.prefix, "[claude]");
-  assert.equal(claude.models.S, "sonnet");
+  assert.equal(claude.tiers[claude.models.S], "sonnet");
   assert.equal(resolveProvider({ providers: { codex: { models: { S: "mini" } } } }, "codex").models.S, "mini");
   assert.deepEqual(resolveProvider({ providers: { other: { command: ["o", "{prompt}"] } } }, "other").command, ["o", "{prompt}"]);
   assert.throws(() => resolveProvider({ providers: {} }, "nobody"), /Unknown provider/);

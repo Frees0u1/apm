@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
-import { STATES } from "./protocol.mjs";
+import { MODEL_ROLES, STATES } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
 
@@ -106,6 +106,18 @@ export function validateConfig(raw) {
   if (!strList(c.issueTypes)) errors.push("issueTypes: a list of type names");
   if (!strList(c.notify)) errors.push("notify: a command as a list of strings");
   if (!isObj(c.providers)) errors.push("providers: a mapping of provider name to overrides");
+  else
+    for (const [name, pv] of Object.entries(c.providers)) {
+      if (!isObj(pv)) continue;
+      // A key whose body is commented out (null) counts as unset.
+      const strMap = (v) => v == null || (isObj(v) && Object.values(v).every((x) => typeof x === "string"));
+      const tiers = isObj(pv.tiers) ? pv.tiers : {};
+      if (!strMap(pv.tiers) || Object.values(tiers).some((x) => !x)) errors.push(`providers.${name}.tiers: tier names to model ids, e.g. {light: haiku, standard: sonnet, deep: opus}`);
+      else for (const [t, x] of Object.entries(tiers).filter(([, x]) => Object.hasOwn(tiers, x))) errors.push(`providers.${name}.tiers.${t}: "${x}" is another tier; a tier names a model id`);
+      if (!strMap(pv.models)) errors.push(`providers.${name}.models: labels to a tier or model id`);
+      if (!strMap(pv.roles)) errors.push(`providers.${name}.roles: roles to a tier or model id`);
+      else for (const r of Object.keys(pv.roles || {}).filter((r) => !MODEL_ROLES.includes(r))) errors.push(`providers.${name}.roles: "${r}" is not one of ${MODEL_ROLES.join(", ")}`);
+    }
   const n = c.dispatch.maxImplementers;
   if (!Number.isInteger(n) || n < 1) errors.push("dispatch.maxImplementers: a whole number of at least 1");
   for (const k of ["timeoutMinutes", "cooldownMinutes"]) if (typeof c.dispatch[k] !== "number" || !(c.dispatch[k] > 0)) errors.push(`dispatch.${k}: a positive number of minutes`);

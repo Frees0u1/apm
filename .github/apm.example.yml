@@ -81,11 +81,15 @@ review:
 
 # Overrides for the built-in provider adapters (claude, codex). Placeholders: {prompt} {model} {cwd}.
 # An argument whose placeholder expands to an empty value is dropped.
+# Model tiers (suggested; copy what you want into your .github/apm.yml): `apm-flow model <issue|role>` prints the
+# model an agent starts with. Built in for claude: tiers light/standard/deep = haiku/sonnet/opus, models
+# {S: standard, default: deep}, roles {verifier: standard}.
 providers: {}
 #  claude:
-#    models: { S: sonnet, default: opus }
-#    command: [claude, -p, "{prompt}", "--model={model}", --dangerously-skip-permissions]
-#    review: {skill: code-review, command: [claude, -p, "Review {base}...{head}, files {files}, focus {focus}"]}
+#    tiers: {light: haiku, standard: sonnet, deep: opus}
+#    models: {S: standard, M: deep, Explore: standard, Design: deep, default: deep}
+#    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
+#    review: {skill: code-review, command: [claude, -p, "--model={model}", "Review {base}...{head}, files {files}, focus {focus}"]}
 #  codex: {}        # list a provider here to make it a reviewer too
 
 # Desktop notifications from the dispatcher and the report job. Placeholders: {title} {message}.

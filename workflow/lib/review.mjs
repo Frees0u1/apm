@@ -3,6 +3,7 @@
 // and always looks at the whole diff.
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { modelForRole } from "./protocol.mjs";
 import { expandCommand, resolveProvider } from "./providers.mjs";
 
 // Order matters: a file belongs to the first domain whose globs match. Tests follow their code (see testsFollow).
@@ -68,7 +69,9 @@ export const reviewProviders = (config) =>
 export function reviewTool(config, providerName, vars) {
   const p = resolveProvider(config, providerName);
   const r = p.review || {};
-  return { skill: r.skill || null, command: r.command ? expandCommand(r.command, vars) : null };
+  // The reviewer's model (providers.<name>.roles.reviewer): passed to a subagent, and to a command with {model}.
+  const model = modelForRole(p, "reviewer");
+  return { skill: r.skill || null, model, command: r.command ? expandCommand(r.command, { ...vars, model }) : null };
 }
 
 export function plan(config, files, { base, head = "HEAD" }) {
@@ -94,6 +97,6 @@ export function defaultBase(root) {
 export function formatPlan(slices) {
   if (!slices.length) return "No changed files.";
   return slices
-    .map((s, i) => `${i + 1}. ${s.domain} -> ${s.provider}\n   tool: ${s.skill ? `skill ${s.skill}` : ""}${s.skill && s.command ? " | " : ""}${s.command ? s.command.join(" ") : ""}\n   focus: ${s.focus}\n   files: ${s.files.join(", ")}`)
+    .map((s, i) => `${i + 1}. ${s.domain} -> ${s.provider}\n   tool: ${s.skill ? `skill ${s.skill}` : ""}${s.skill && s.command ? " | " : ""}${s.command ? s.command.join(" ") : ""}${s.model ? `\n   model: ${s.model}` : ""}\n   focus: ${s.focus}\n   files: ${s.files.join(", ")}`)
     .join("\n");
 }

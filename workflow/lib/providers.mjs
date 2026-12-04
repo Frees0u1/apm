@@ -13,11 +13,14 @@ export const PROVIDERS = {
     // Edits are allowed; other tools follow the user's Claude Code permission settings. Skipping all permission
     // checks is an explicit opt-in in .github/apm.yml (see the template), never a default.
     command: ["claude", "-p", "{prompt}", "--model={model}", "--permission-mode", "acceptEdits"],
-    models: { S: "sonnet", default: "opus" },
+    // Tiers name models, so models and roles can say how much model a job needs; any value may also be a model id.
+    tiers: { light: "haiku", standard: "sonnet", deep: "opus" },
+    models: { S: "standard", default: "deep" },
+    roles: { verifier: "standard" },
     // Read-only review: the code-review skill inside a session, or headless through the CLI.
     review: {
       skill: "code-review",
-      command: ["claude", "-p", "Run the code-review skill (/code-review) on the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done."],
+      command: ["claude", "-p", "--model={model}", "Run the code-review skill (/code-review) on the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done."],
     },
     skillsDir: { user: () => path.join(home(), ".claude", "skills"), project: ".claude/skills" },
     agentsDir: { user: () => path.join(home(), ".claude", "agents"), project: ".claude/agents", format: "md" },
@@ -51,7 +54,7 @@ export function resolveProvider(config, name) {
   const over = config.providers?.[name] || {};
   const command = over.command || base.command;
   if (!command) throw new Error(`Unknown provider "${name}". Define providers.${name}.command in .github/apm.yml.`);
-  return { name, ...base, ...over, command, models: { ...(base.models || {}), ...(over.models || {}) }, review: { ...(base.review || {}), ...(over.review || {}) }, prefix: `[${name}]` };
+  return { name, ...base, ...over, command, models: { ...(base.models || {}), ...(over.models || {}) }, tiers: { ...(base.tiers || {}), ...(over.tiers ?? {}) }, roles: { ...(base.roles || {}), ...(over.roles ?? {}) }, review: { ...(base.review || {}), ...(over.review || {}) }, prefix: `[${name}]` };
 }
 
 // Fills {placeholders}; an argument whose placeholder expands to an empty value is dropped (e.g. "--model={model}").
