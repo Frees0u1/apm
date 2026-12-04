@@ -287,11 +287,15 @@ export function parseSince(value, now = Date.now()) {
   return t;
 }
 
-export function collect(config, { since = 0, projects, sessions, now } = {}) {
+// root: the primary checkout. Run from a linked worktree, config.root is that worktree, whose transcripts are a subset.
+export function collect(config, { root = config.root, since = 0, projects, sessions, now } = {}) {
   const prices = config.stats?.prices || {};
-  const runs = [...readClaude(config.root, config.worktreeDir, { since, prices, projects }), ...readCodex(config.root, { since, prices, sessions, now })];
+  const runs = [...readClaude(root, config.worktreeDir, { since, prices, projects }), ...readCodex(root, { since, prices, sessions, now })];
   return runs.filter((r) => !since || Date.parse(r.end) >= since).sort((a, b) => String(a.start).localeCompare(String(b.start)));
 }
+
+// One agent can make several runs (an implementer called back to land), so the role and issue are part of the key.
+const runKey = (r) => `${r.provider}:${r.id.slice(0, 12)} ${r.role}${r.phase ? `/${r.phase}` : ""}${r.issue ? ` #${r.issue}` : ""}`;
 
 // Totals per group. by: role, issue, provider, model (a run that used several models counts in each) or run.
 export function group(runs, by = "role") {
@@ -309,7 +313,7 @@ export function group(runs, by = "role") {
   for (const r of runs) {
     if (by === "model") for (const [m, x] of Object.entries(r.models)) add(m, r, x.tokens, x.costUsd, x.costUsd === null);
     else {
-      const key = by === "issue" ? (r.issue ? `#${r.issue}` : "-") : by === "run" ? `${r.provider}:${r.id.slice(0, 12)}` : r[by] || "-";
+      const key = by === "issue" ? (r.issue ? `#${r.issue}` : "-") : by === "run" ? runKey(r) : r[by] || "-";
       add(key, r, r.tokens, r.costUsd, r.unpriced.length > 0);
     }
   }
@@ -323,7 +327,6 @@ const minutes = (ms) => (ms >= 3600_000 ? `${Math.floor(ms / 3600_000)}h${String
 export function format(rows, by, { runs = [], since = 0 } = {}) {
   const head = [by, "runs", "time", "input", "output", "cache read", "cache write", "est. cost"];
   const body = rows.map((r) => [r.key, String(r.runs), minutes(r.activeMs), human(r.tokens.input), human(r.tokens.output), human(r.tokens.cacheRead), human(r.tokens.cacheWrite + r.tokens.cacheWrite1h), `$${r.costUsd.toFixed(2)}${r.unpriced ? "*" : ""}`]);
-  if (by === "run") for (const [i, r] of rows.entries()) body[i][0] = `${r.key} ${runs.find((x) => `${x.provider}:${x.id.slice(0, 12)}` === r.key)?.role || ""}`.trim();
   const w = head.map((h, i) => Math.max(h.length, ...body.map((b) => b[i].length)));
   const line = (cells) => cells.map((c, i) => (i ? c.padStart(w[i]) : c.padEnd(w[i]))).join("  ");
   const total = rows.reduce((s, r) => s + r.costUsd, 0);

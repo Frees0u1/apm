@@ -61,6 +61,7 @@ What this already shows: cache reads dominate the token count, and implementers 
 - The transcripts are the CLIs' own files, not a documented API. A format change shows up as runs with zero tokens, and the tests pin the fields used.
 - Claude Code may prune old transcripts (its `cleanupPeriodDays` setting), so "all time" means as long as they are kept.
 - Classification is by prompt text. A run whose prompt does not follow the kit's wording counts as `other`, and a reviewer whose parent is unknown has no issue.
+- Fast mode (`usage.speed: "fast"`, a higher price) is priced at the standard rate.
 - Codex totals are per session. A Codex session that worked on two issues counts once, under the first.
 
 ## Follow-up slices

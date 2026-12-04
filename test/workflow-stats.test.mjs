@@ -61,6 +61,8 @@ test("stats: one Claude message counts once, and a call-back to land starts a la
   assert.equal(land.activeMs, 60_000); // the three idle hours count for neither
   assert.ok(Math.abs(revise.costUsd - (0.00339 + priceSonnet())) < 1e-12);
   assert.deepEqual(revise.unpriced, []);
+  // Grouped by run, the two runs of one agent stay apart.
+  assert.deepEqual(group(runs, "run").map((r) => r.key).sort(), ["claude:agent1 implementer/revise #6", "claude:agent1 lander/land #6"]);
 });
 const priceSonnet = () => costOf({ input: 10, output: 100, cacheRead: 1000, cacheWrite: 150, cacheWrite1h: 50 }, priceFor("claude-sonnet-5-5"));
 
@@ -123,8 +125,11 @@ test("stats: reads the primary checkout, its worktrees and their subagents, and 
   assert.deepEqual([by.ver.role, by.ver.issue, by.ver.pr], ["verifier", 27, 32]);
   assert.deepEqual([by.d1.role, by.d1.issue], ["implementer", 9]);
   assert.equal(runs.length, 5);
-  const config = { root, worktreeDir: ".worktrees", stats: { prices: {} } };
-  assert.equal(collect(config, { projects, sessions: path.join(tmp, "none"), since: Date.parse("2026-12-04T10:04:00Z") }).length, 2); // runs ending since then: the verifier and #9
+  const config = { root: `${root}/.worktrees/issue-9`, worktreeDir: ".worktrees", stats: { prices: {} } };
+  // Run from a worktree, the caller passes the primary checkout as root.
+  assert.equal(collect(config, { projects, sessions: path.join(tmp, "none") }).length, 1);
+  assert.equal(collect(config, { root, projects, sessions: path.join(tmp, "none") }).length, 5);
+  assert.equal(collect(config, { root, projects, sessions: path.join(tmp, "none"), since: Date.parse("2026-12-04T10:04:00Z") }).length, 2); // runs ending since then: the verifier and #9
   assert.deepEqual(group(runs, "role").map((r) => r.key), ["overseer", "implementer", "verifier", "reviewer"]);
   assert.deepEqual(group(runs, "issue").map((r) => r.key).sort(), ["#27", "#9", "-"].sort());
   fs.rmSync(tmp, { recursive: true, force: true });

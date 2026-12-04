@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import * as ci from "../workflow/lib/ci.mjs";
-import { CONFIG_PATH, ensureIgnored, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
+import { CONFIG_PATH, ensureIgnored, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
 import YAML from "yaml";
 import { dispatch } from "../workflow/lib/dispatch.mjs";
 import { failures, formatDoctor, runDoctor } from "../workflow/lib/doctor.mjs";
@@ -1023,7 +1023,7 @@ async function main() {
       } catch (e) {
         fail(`apm-flow stats: ${e.message}`);
       }
-      const runs = stats.collect(config, { since });
+      const runs = stats.collect(config, { root: primaryRoot(config.root), since });
       const rows = stats.group(runs, by);
       if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs }, null, 2));
       return console.log(stats.format(rows, by, { runs, since }));
