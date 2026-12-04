@@ -32,7 +32,7 @@ The overseer skill runs the loop: it dispatches implementers, sends an independe
 ## Adopt the kit
 
 ```sh
-npm install -g github:<owner>/paseo-apm#v0.3.0   # a release tag (see Releases), or #main; Node 22+, GitHub CLI 2.48+
+npm install -g github:<owner>/paseo-apm#v<version>   # a release tag (see Releases), or #main; Node 22+, GitHub CLI 2.48+
 cd your-repo
 apm-flow init                                 # shared .github/apm.example.yml, your own .github/apm.yml, issue forms, PR template
 apm-flow labels sync
