@@ -46,6 +46,10 @@ test("identity: the new-App link is prefilled for a user or an organization, and
   assert.equal(new URL(newAppUrl("acme/web", { org: "acme" })).pathname, "/organizations/acme/settings/apps/new");
   const prompt = browserPrompt("acme/web", { keysDir: "/k" });
   assert.match(prompt, /Never open it, print it, upload it/);
+  assert.match(prompt, /- Pull requests: Read and write\n/);
+  assert.match(prompt, /- Metadata: Read-only\n/);
+  assert.doesNotMatch(prompt, /Workflows/);
+  assert.match(browserPrompt("acme/web", { hasWorkflows: true }), /- Workflows: Read and write/);
   assert.match(prompt, /apm-flow identity keys --client-id/);
 });
 

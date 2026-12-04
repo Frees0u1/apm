@@ -127,14 +127,22 @@ export async function appFacts(slug, { fetchImpl = fetch, dir = appDir(slug) } =
   }
 }
 
+// The permissions as GitHub's App form shows them, under "Repository permissions": one line each.
+const LABEL = { contents: "Contents", issues: "Issues", pull_requests: "Pull requests", metadata: "Metadata", checks: "Checks", statuses: "Commit statuses", workflows: "Workflows" };
+const ACCESS = { read: "Read-only", write: "Read and write", admin: "Admin" };
+export const permissionLines = (want) => Object.entries(want).map(([k, v]) => `${LABEL[k] || k}: ${ACCESS[v] || v}`);
+export const PERMISSIONS_REST = 'everything else under Repository, Organization and Account permissions stays "No access"; Webhook: Active unticked; Where can this GitHub App be installed: Only on this account';
+
 // The prompt for an agent that can drive the maintainer's browser: it does the GitHub pages, the maintainer keeps
 // the key, and apm-setup finishes on this machine.
 export function browserPrompt(slug, { name = defaultAppName(slug), org = null, hasWorkflows = false, keysDir = appDir(slug) } = {}) {
-  const perms = Object.entries(requiredPermissions({ hasWorkflows })).map(([k, v]) => `${k}: ${v}`).join(", ");
+  const perms = permissionLines(requiredPermissions({ hasWorkflows })).map((l) => `     - ${l}`).join("\n");
   return `Set up a GitHub App so the coding agents of the repository ${slug} write to GitHub as a bot. You can use my browser; I am signed in to GitHub. Do only what is listed, and stop and ask me before anything else.
 
 1. Open ${newAppUrl(slug, { name, org, hasWorkflows })}
-   The form is filled in: name "${name}", no webhook, private, repository permissions ${perms}. If the name is taken, add a short suffix. Click "Create GitHub App".
+   The form is filled in. Check it before creating: name "${name}" (if it is taken, add a short suffix), and under "Repository permissions":
+${perms}
+   and ${PERMISSIONS_REST}. Click "Create GitHub App".
 2. On the new App's page, note the App's slug (the last part of its URL, github.com/apps/<slug>) and its Client ID.
 3. Under "Private keys", click "Generate a private key". The browser downloads a .pem file. Never open it, print it, upload it or paste its content anywhere: only tell me the file's path in Downloads.
 4. Click "Install App", choose ${org || slug.split("/")[0]}, select "Only select repositories", pick ${slug}, and install.

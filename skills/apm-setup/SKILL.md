@@ -98,7 +98,7 @@ Never schedule `dispatch` for a repository where an interactive overseer also ru
 
 Agents work without it, as the maintainer's own login, but then nobody can tell their issues, PRs and comments from the maintainer's, and a maintainer cannot approve a PR they "wrote". Recommend it every time doctor warns `identity.bot`, and guide the maintainer through it unless they decline. Never assume a particular App: each maintainer creates or reuses their own.
 
-1. Run `apm-flow identity guide`. It lists the six steps with what is already done, and a link that opens GitHub's "new App" form with every field filled in (name, no webhook, private, the permissions this repository needs). For an organization's App, add `--org <org>`; for another name, `--name <name>`.
+1. Run `apm-flow identity guide`. It lists the six steps with what is already done, and a link that opens GitHub's "new App" form with every field filled in (name, no webhook, private, the permissions this repository needs), and the permissions as the form labels them, to check or to set by hand on an App the maintainer reuses. For an organization's App, add `--org <org>`; for another name, `--name <name>`.
 2. Offer the maintainer two ways:
    - **By hand**: walk them through the guide one step at a time, rerunning it after each.
    - **By a browser agent**: if they have an agent that can use their signed-in browser (Claude in Chrome, a computer-use agent), give them `apm-flow identity prompt` to paste. It creates and installs the App and reports only the slug, Client ID and the downloaded key's path, never the key itself. If you can use the browser yourself and the maintainer agrees, follow that prompt yourself.
