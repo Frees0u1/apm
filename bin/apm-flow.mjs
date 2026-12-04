@@ -263,19 +263,21 @@ async function identityCommand(sub) {
     setPersonal(root, { identity: "app", appSlug });
     console.log(`saved the App's key in ${dir} (mode 600); your .github/apm.yml now has identity: app, appSlug: ${appSlug}`);
     console.log(`delete the downloaded key: rm ${JSON.stringify(pem)}`);
-    if (facts.installed === false) console.log(`next: install the App on ${slug}: ${facts.installUrl}`);
+    if (facts.error === "network") console.log(`could not reach GitHub to check the key (${facts.detail}); run apm-flow doctor later`);
+    else if (facts.installed === false) console.log(`next: install the App on ${slug}: ${facts.installUrl}`);
     return;
   }
   if (sub === "session") {
     const provider = option("--provider", null);
     if (provider === "claude") {
       const file = path.join(root, ".claude", "settings.local.json");
+      if (isTracked(root, ".claude/settings.local.json")) fail(".claude/settings.local.json is committed in this repository; a local PATH does not belong there. Start Claude Code with the wrapper first on PATH instead.");
       const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
       const rest = (settings.env?.PATH || process.env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR);
       settings.env = { ...(settings.env || {}), PATH: [WRAPPER_DIR, ...rest].join(path.delimiter) };
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
-      if (!isTracked(root, ".claude/settings.local.json")) ensureIgnored(root, ".claude/settings.local.json");
+      ensureIgnored(root, ".claude/settings.local.json");
       return console.log(`Claude Code sessions in this repository now find the gh wrapper first (${file}, env.PATH). Start new sessions to use it.`);
     }
     if (provider) return console.log(`Start ${provider} with ${WRAPPER_DIR} first on PATH, for example: PATH="${WRAPPER_DIR}:$PATH" ${provider}. Put it in the environment that launches ${provider} for this repository (a wrapper script, launchd unit or terminal profile), not in your own shell for everything.`);
