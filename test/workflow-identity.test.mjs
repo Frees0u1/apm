@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { appChecks, botRecommendation } from "../workflow/lib/doctor.mjs";
 import { runAgent } from "../workflow/lib/dispatch.mjs";
-import { appFacts, browserPrompt, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
+import { appFacts, browserPrompt, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 
 const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" });
@@ -50,6 +50,15 @@ test("identity: the new-App link is prefilled for a user or an organization, and
   assert.match(prompt, /- Metadata: Read-only\n/);
   assert.doesNotMatch(prompt, /Workflows/);
   assert.match(browserPrompt("acme/web", { hasWorkflows: true }), /- Workflows: Read and write/);
+  assert.deepEqual(permissionLines(requiredPermissions({ hasWorkflows: true })), [
+    "Contents: Read and write",
+    "Issues: Read and write",
+    "Pull requests: Read and write",
+    "Metadata: Read-only",
+    "Checks: Read-only",
+    "Commit statuses: Read-only",
+    "Workflows: Read and write",
+  ]);
   assert.match(prompt, /apm-flow identity keys --client-id/);
 });
 

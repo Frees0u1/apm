@@ -131,7 +131,7 @@ export async function appFacts(slug, { fetchImpl = fetch, dir = appDir(slug) } =
 const LABEL = { contents: "Contents", issues: "Issues", pull_requests: "Pull requests", metadata: "Metadata", checks: "Checks", statuses: "Commit statuses", workflows: "Workflows" };
 const ACCESS = { read: "Read-only", write: "Read and write", admin: "Admin" };
 export const permissionLines = (want) => Object.entries(want).map(([k, v]) => `${LABEL[k] || k}: ${ACCESS[v] || v}`);
-export const PERMISSIONS_REST = 'everything else under Repository, Organization and Account permissions stays "No access"; Webhook: Active unticked; Where can this GitHub App be installed: Only on this account';
+export const PERMISSIONS_REST = 'everything else under Repository, Organization and Account permissions stays "No access"; under Webhook, "Active" stays unticked; "Where can this GitHub App be installed" is "Only on this account"';
 
 // The prompt for an agent that can drive the maintainer's browser: it does the GitHub pages, the maintainer keeps
 // the key, and apm-setup finishes on this machine.
