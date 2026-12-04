@@ -1,5 +1,5 @@
-import { blockedLabel, markerRegex, STALE_HEAD, type Config, type Issue, type Pr, type Repo } from "../shared/contracts";
-import { blockerOf, type Check, checksOf, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, result } from "./logic";
+import { blockedLabel, markerRegex, STALE_HEAD, unblockTarget, type Config, type Issue, type Pr, type Repo } from "../shared/contracts";
+import { blockerOf, bodyExcerpt, type Check, checksOf, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, result } from "./logic";
 import { readConfig } from "./config";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 
@@ -9,7 +9,7 @@ const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels
 type RawIssue = { number: number; title: string; url: string; labels: Label[]; updatedAt: string };
 const ISSUE_FIELDS = "number,title,url,labels,updatedAt";
 const toIssue = (repo: string, states: string[], i: RawIssue): Issue => ({
-  repo, number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt, blocker: null,
+  repo, number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt, blocker: null, context: null,
 });
 
 export async function listIssues() {
@@ -25,7 +25,8 @@ async function repoIssues(repo: string, config: Config): Promise<Issue[]> {
   const marker = markerRegex(config.blocked.markerPattern);
   await Promise.all(issues.filter((i) => blocked && i.state === blocked).map(async (i) => {
     type Comment = { body: string; author: { login: string } | null; createdAt: string; url: string };
-    const { comments } = await ghJson<{ comments: Comment[] }>(["issue", "view", String(i.number), "-R", repo, "--json", "comments"]);
+    const { comments, body } = await ghJson<{ comments: Comment[]; body: string }>(["issue", "view", String(i.number), "-R", repo, "--json", "comments,body"]);
+    i.context = bodyExcerpt(body);
     const hit = blockerOf(comments, marker);
     i.blocker = hit && { body: hit.body, author: hit.author?.login ?? "ghost", createdAt: hit.createdAt, url: hit.url };
   }));
@@ -36,12 +37,20 @@ const postComment = (repo: string, number: number, body: string) =>
   gh(["issue", "comment", String(number), "-R", repo, "--body-file", "-"], body);
 
 // The reply RPC exists for the Blocked sheet only, so it refuses issues that are not blocked right now.
-export async function replyBlocked(repo: string, number: number, body: string): Promise<void> {
+// With unblock, the comment goes first and the label moves only after it posted.
+export async function replyBlocked(repo: string, number: number, body: string, unblock: boolean): Promise<string | null> {
   const [config] = await Promise.all([readConfig(), checkRepo(repo)]);
   const blocked = blockedLabel(config);
-  const { labels } = await ghJson<{ labels: Label[] }>(["issue", "view", String(number), "-R", repo, "--json", "labels"]);
-  if (!blocked || !labels.some((l) => l.name === blocked)) throw new Error(`#${number} is not blocked any more, so the reply was not sent. Refresh the board.`);
+  const have = (await ghJson<{ labels: Label[] }>(["issue", "view", String(number), "-R", repo, "--json", "labels"])).labels.map((l) => l.name);
+  if (!blocked || !have.includes(blocked)) throw new Error(`#${number} is not blocked any more, so the reply was not sent. Refresh the board.`);
+  const to = unblock ? unblockTarget(config) : null;
+  if (unblock && !to) throw new Error("No state to unblock to. Set one in Settings.");
   await postComment(repo, number, body);
+  if (to) {
+    const edits = labelEdits(config.stateLabels, have, to);
+    if (edits.length) await gh(["issue", "edit", String(number), "-R", repo, ...edits]);
+  }
+  return to;
 }
 
 // Dropping on a column swaps the state label: read fresh labels and remove only other state labels, so an issue keeps at most one state.

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blockerOf, checksOf, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, configSchema, markerRegex, uniqRepos, upgradeConfig } from "../shared/contracts.ts";
+import { blockerOf, bodyExcerpt, checksOf, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
+import { BLOCKED_TEMPLATE, configSchema, markerRegex, unblockTarget, uniqRepos, upgradeConfig } from "../shared/contracts.ts";
 
 const S = ["Backlog", "Todo", "Doing"];
 
@@ -96,4 +96,21 @@ test("merge per repository: partial failure is reported, total failure throws th
 test("config: duplicate repositories are dropped, case-insensitively, first spelling kept", () => {
   assert.deepEqual(uniqRepos(["Acme/Widgets", "acme/widgets", "acme/docs", "acme/docs"]), ["Acme/Widgets", "acme/docs"]);
   assert.deepEqual(configSchema.parse({ repos: ["acme/a", "ACME/A", "acme/b"] }).repos, ["acme/a", "acme/b"]);
+});
+
+test("unblock target: explicit, else the first non-blocked state; must be a different state label", () => {
+  const states = ["Blocked", "Todo", "Doing"];
+  assert.equal(unblockTarget(configSchema.parse({ stateLabels: states })), "Todo");
+  assert.equal(unblockTarget(configSchema.parse({ stateLabels: states, blocked: { unblockTo: "Doing" } })), "Doing");
+  assert.equal(unblockTarget(configSchema.parse({ stateLabels: ["Blocked"] })), null);
+  assert.ok(!configSchema.safeParse({ stateLabels: states, blocked: { unblockTo: "Blocked" } }).success);
+  assert.ok(!configSchema.safeParse({ stateLabels: states, blocked: { unblockTo: "Nope" } }).success);
+});
+
+test("issue body excerpt: HTML comments dropped, whole paragraphs up to the limit", () => {
+  assert.equal(bodyExcerpt("<!-- template -->\nShort body."), "Short body.");
+  assert.equal(bodyExcerpt("  <!-- only a comment -->  "), null);
+  const long = ["A".repeat(300), "B".repeat(250), "C".repeat(200)].join("\n\n");
+  assert.equal(bodyExcerpt(long), ["A".repeat(300), "B".repeat(250)].join("\n\n"));
+  assert.equal(bodyExcerpt("X".repeat(700)), "X".repeat(600) + "…");
 });

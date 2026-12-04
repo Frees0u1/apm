@@ -13,6 +13,8 @@ const blockedSchema = z
     // Regex for the first line of the comment that explains a block; the newest match is shown on the card.
     markerPattern: z.string().default("<!-- blocked"),
     template: z.string().default(BLOCKED_TEMPLATE),
+    // Where "Reply & unblock" moves the card; empty means the first state label that is not the blocked one.
+    unblockTo: z.string().default(""),
   })
   .superRefine((b, ctx) => {
     let re: RegExp;
@@ -51,8 +53,14 @@ export const configSchema = z.preprocess(upgradeConfig, z.object({
   // The newest PR comment whose start matches this regex is shown as the verdict in the summary.
   verdictPattern: z.string().default("verdict|review"),
   blocked: blockedSchema.prefault({}),
+}).superRefine((c, ctx) => {
+  const to = c.blocked.unblockTo;
+  if (to && (!c.stateLabels.includes(to) || to === c.blocked.label)) {
+    ctx.addIssue({ code: "custom", path: ["blocked", "unblockTo"], message: "Use a state label other than the blocked one" });
+  }
 }));
 export type Config = z.infer<typeof configSchema>;
+export const unblockTarget = (c: Config) => c.blocked.unblockTo || c.stateLabels.find((s) => s !== c.blocked.label) || null;
 export const blockedLabel = (c: Config) => (c.stateLabels.includes(c.blocked.label) ? c.blocked.label : null);
 
 // Fixed server messages the client recognises to pick a dedicated state.
@@ -75,6 +83,8 @@ export const issueSchema = z.object({
   updatedAt: z.string(),
   // Blocked issues only: the newest blocker comment, body without its marker line; null when none (or not blocked).
   blocker: z.object({ body: z.string(), author: z.string(), createdAt: z.string(), url: z.string() }).nullable(),
+  // Blocked issues only: the opening of the issue body, so the reason can be read in context.
+  context: z.string().nullable(),
 });
 export type Issue = z.infer<typeof issueSchema>;
 
@@ -112,8 +122,9 @@ export const moveIssue = defineRpc({
 });
 export const commentIssue = defineRpc({
   name: "apm.issue.comment",
-  input: z.object({ ...ref, body: z.string().trim().min(1) }),
-  output: z.object({ ok: z.literal(true) }),
+  // unblock: after the comment, move the card from the blocked label to unblockTarget().
+  input: z.object({ ...ref, body: z.string().trim().min(1), unblock: z.boolean().optional() }),
+  output: z.object({ movedTo: z.string().nullable() }),
 });
 export const boardPrs = defineRpc({ name: "apm.prs", input: z.object({}), output: z.object({ prs: z.array(prSchema), errors: repoErrors }) });
 export const approvePr = defineRpc({

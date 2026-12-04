@@ -11,11 +11,11 @@ import {
   type ScrollView as NativeScrollView, type ViewStyle,
 } from "react-native";
 import {
-  approvePr, blockedLabel, keyOf, repoName, boardIssues, boardPrs, commentIssue, configSchema, getConfig, GH_SIGNED_OUT, listRepos, moveIssue, prSummary, saveConfig, STALE_HEAD,
+  approvePr, blockedLabel, keyOf, repoName, unblockTarget, boardIssues, boardPrs, commentIssue, configSchema, getConfig, GH_SIGNED_OUT, listRepos, moveIssue, prSummary, saveConfig, STALE_HEAD,
   type Config, type Issue, type Pr,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
-import { age, enterChoice, matchesRepo, neededPreview } from "./format";
+import { age, enterChoice, firstLine, matchesRepo, neededPreview } from "./format";
 
 type C = PluginScreenProps["theme"]["colors"];
 // multi: several repositories are on the boards, so cards name their repository.
@@ -87,7 +87,7 @@ export function ApmScreen({ theme, layout }: PluginScreenProps) {
         <Toolbar view={settings ? null : view} repos={repos} toReview={toReview} settings={settings}
           onView={(v) => { setView(v); setSettings(false); }} onSettings={() => setSettings(!settings)} />
         {settings ? <Settings data={cfg.data} onRetry={() => void cfg.refetch()} onDone={() => setSettings(false)} />
-          : view === "tasks" ? <TaskBoard states={cfg.data.config.stateLabels} blocked={blockedLabel(cfg.data.config)} picked={picked.tasks} onPick={pick} />
+          : view === "tasks" ? <TaskBoard states={cfg.data.config.stateLabels} blocked={blockedLabel(cfg.data.config)} unblockTo={unblockTarget(cfg.data.config)} picked={picked.tasks} onPick={pick} />
           : <ReviewBoard picked={picked.reviews} onPick={pick} />}
       </>
     );
@@ -146,7 +146,9 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
 
 const NONE = "__none__";
 
-function TaskBoard({ states, blocked, picked, onPick }: { states: string[]; blocked: string | null; picked?: string; onPick(k: string): void }) {
+function TaskBoard({ states, blocked, unblockTo, picked, onPick }: {
+  states: string[]; blocked: string | null; unblockTo: string | null; picked?: string; onPick(k: string): void;
+}) {
   const { c } = useUi();
   const toast = useToast();
   const qc = useQueryClient();
@@ -217,7 +219,7 @@ function TaskBoard({ states, blocked, picked, onPick }: { states: string[]; bloc
       <Sheet title={picking ? `Move #${picking.number}` : "Move"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: 8, gap: 0 }}>
           {states.map((s) => <PickRow key={s} label={s} current={picking?.state === s} onPress={() => { const k = keyOf(picking!); setPicking(null); moveTo(k, s); }} />)}
       </Sheet>
-      <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} onClose={() => setDetail(null)} />
+      <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} unblockTo={unblockTo} setState={setState} onClose={() => setDetail(null)} />
       <BlockDialog target={blocking} onClose={() => setBlocking(null)}
         submit={(reason, needed) => mut.mutateAsync({ ...blocking!, to: blocked!, reason, needed, inDialog: true })} />
     </>
@@ -238,9 +240,11 @@ function BlockDialog({ target, onClose, submit }: {
   const [needed, setNeeded] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [resets, setResets] = useState(0);
   useEffect(() => {
     if (number !== null) return;
     setReason(""); setNeeded(""); setBusy(false); setError(null);
+    setResets((n) => n + 1); // remount the uncontrolled fields empty for the next open
   }, [number]);
   const go = () => {
     if (!reason.trim() || !needed.trim()) return setError("Fill in both fields");
@@ -250,8 +254,8 @@ function BlockDialog({ target, onClose, submit }: {
   };
   return (
     <Sheet title={target ? `Block ${refOf(target, multi)}` : "Block"} open={number !== null} onOpenChange={(o) => { if (!o && !busy) onClose(); }} contentContainerStyle={{ gap: 16 }}>
-        <Multiline label="Reason" value={reason} onChange={setReason} />
-        <Multiline label="Needed" value={needed} onChange={setNeeded} />
+        <Multiline key={`reason-${resets}`} label="Reason" onChange={setReason} />
+        <Multiline key={`needed-${resets}`} label="Needed" onChange={setNeeded} />
         {error ? <InlineError text={error} /> : null}
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
           <Btn kind="secondary" label="Cancel" a11y="Cancel" disabled={busy} onPress={onClose} />
@@ -261,14 +265,17 @@ function BlockDialog({ target, onClose, submit }: {
   );
 }
 
-function Multiline({ label, value, onChange, hideLabel, mono, minHeight = 88, autoFocus }: {
-  label: string; value: string; onChange(v: string): void; hideLabel?: boolean; mono?: boolean; minHeight?: number; autoFocus?: boolean;
+// Uncontrolled on purpose: inside a host Modal on native the content lives in a portal host that receives updates a
+// render late, so a controlled `value` could overwrite newer typing (dropped characters, cursor jumps). Remount with
+// a new `key` to reset it.
+function Multiline({ label, initial, onChange, hideLabel, mono, minHeight = 88, autoFocus }: {
+  label: string; initial?: string; onChange(v: string): void; hideLabel?: boolean; mono?: boolean; minHeight?: number; autoFocus?: boolean;
 }) {
   const { c, compact } = useUi();
   return (
     <View style={{ gap: 6, alignSelf: "stretch" }}>
       {hideLabel ? null : <Text style={{ fontSize: 13, fontWeight: "500", color: c.foreground }}>{label}</Text>}
-      <TextInput multiline value={value} onChangeText={onChange} accessibilityLabel={label} textAlignVertical="top" autoFocus={autoFocus}
+      <TextInput multiline defaultValue={initial} onChangeText={onChange} scrollEnabled accessibilityLabel={label} textAlignVertical="top" autoFocus={autoFocus}
         style={{ minHeight, padding: 12, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground,
           fontSize: mono ? 12 : compact ? 16 : 14, fontFamily: mono ? MONO : undefined }} />
     </View>
@@ -319,69 +326,109 @@ function IssueCard(p: { issue: Issue; blocked: boolean; moving: boolean; onMove(
   );
 }
 
-// The 2-line "needed" preview on a blocked card; it opens the Blocked sheet.
+// Blocked card preview: what the issue is (first line of its body, muted), then what is needed. Opens the sheet.
 function BlockedPreview({ issue, onOpen }: { issue: Issue; onOpen(): void }) {
   const { c, touch, multi } = useUi();
+  const about = issue.context ? firstLine(issue.context) : "";
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`Blocked ${refOf(issue, multi)}: read and reply`} onPress={onOpen}
       style={(s) => ({
         minHeight: touch ? 44 : 36, paddingLeft: 10, paddingRight: 4, borderLeftWidth: 2, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
         backgroundColor: (s as PressState).pressed || (s as PressState).hovered ? c.surface2 : "transparent",
       })}>
-      <Text numberOfLines={2} style={{ flex: 1, fontSize: 13, lineHeight: 18, color: issue.blocker ? c.foreground : c.foregroundMuted }}>
-        {issue.blocker ? neededPreview(issue.blocker.body) : "No reason given"}
-      </Text>
+      <View style={{ flex: 1, gap: 2 }}>
+        {about ? <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted }}>{about}</Text> : null}
+        <Text numberOfLines={2} style={{ fontSize: 13, lineHeight: 18, color: issue.blocker ? c.foreground : c.foregroundMuted }}>
+          {issue.blocker ? neededPreview(issue.blocker.body) : "No reason given"}
+        </Text>
+      </View>
       <Icon name="ChevronRight" size={14} color={c.foregroundMuted} />
     </Pressable>
   );
 }
 
-// The full blocker comment and a reply box. Hooks stay out here: on native the Modal content renders outside
-// the plugin's tree, where only UiContext is re-provided (by Sheet). Replying leaves the label alone; the
-// repository's own automation decides when a reply unblocks.
-function BlockedSheet({ issue, onClose }: { issue: Issue | null; onClose(): void }) {
+// The issue's opening for context, the full blocker comment, and two replies: "Reply" leaves the label to the
+// repository's own automation, "Reply & unblock" also moves the card to the configured unblock state.
+// Hooks stay out here: on native the Modal content renders in a portal host, where only UiContext is re-provided
+// (by Sheet). The reply input is uncontrolled, so re-renders from background refreshes never write into it.
+function BlockedSheet({ issue, unblockTo, onClose, setState }: {
+  issue: Issue | null; unblockTo: string | null; onClose(): void; setState(v: { repo: string; number: number }, state: string | null): void;
+}) {
   const { c, multi } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
   const comment = useRpc(commentIssue);
-  const [body, setBody] = useState("");
+  const draft = useRef("");
+  const [hasText, setHasText] = useState(false);
   const [forKey, setForKey] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
+  const [resets, setResets] = useState(0); // bumped after a send, to remount the input empty
   // A draft survives an accidental dismiss of the same issue, not a switch to another.
   if (issue && keyOf(issue) !== forKey) {
     setForKey(keyOf(issue));
-    setBody("");
+    draft.current = "";
+    setHasText(false);
+    setMore(false);
   }
+  type Vars = { repo: string; number: number; body: string; unblock: boolean; from: string | null };
   const mut = useMutation({
-    mutationFn: (v: { repo: string; number: number; body: string }) => comment(v),
-    onSuccess: (_, v) => {
-      toast.show(`Replied on #${v.number}`, { variant: "success" });
-      setBody("");
-      void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
+    mutationFn: (v: Vars) => comment({ repo: v.repo, number: v.number, body: v.body, unblock: v.unblock }),
+    onMutate: async (v) => {
+      if (!v.unblock || !unblockTo) return;
+      await qc.cancelQueries({ queryKey: ["apm", "issues"] });
+      setState(v, unblockTo);
+    },
+    onError: (_e, v) => { if (v.unblock) setState(v, v.from); },
+    onSuccess: ({ movedTo }) => {
+      toast.show(movedTo ? `Replied and moved to ${movedTo}` : "Replied", { variant: "success" });
+      draft.current = "";
+      setHasText(false);
+      setResets((n) => n + 1);
       onClose();
     },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["apm", "issues"] }),
   });
+  const send = (unblock: boolean) => issue && mut.mutate({ repo: issue.repo, number: issue.number, body: draft.current, unblock, from: issue.state });
   const b = issue?.blocker;
+  const long = !!issue?.context && (issue.context.length > 320 || issue.context.split("\n").length > 6);
   return (
     <Sheet title={issue ? `${issue.title} ${refOf(issue, multi)}` : "Blocked"} open={!!issue} contentContainerStyle={{ gap: 16 }}
       onOpenChange={(o) => { if (!o && !mut.isPending) { mut.reset(); onClose(); } }}>
       {issue ? (
         <>
-          {b ? (
-            <View style={{ gap: 8 }}>
-              <Meta label={`Comment by ${b.author}, ${age(b.createdAt)} ago`}>{b.author} · {age(b.createdAt)}</Meta>
-              <Markdown>{b.body}</Markdown>
+          {issue.context ? (
+            <View style={{ gap: 4 }}>
+              <View style={{ maxHeight: long && !more ? 120 : undefined, overflow: "hidden" }}><Markdown>{issue.context}</Markdown></View>
+              {long ? (
+                <Pressable accessibilityRole="button" aria-expanded={more} onPress={() => setMore(!more)} hitSlop={10} style={{ alignSelf: "flex-start", minHeight: 24, justifyContent: "center" }}>
+                  <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>{more ? "Show less" : "Show more"}</Text>
+                </Pressable>
+              ) : null}
             </View>
-          ) : <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No reason given</Text>}
+          ) : null}
+          <View style={{ gap: 8, borderTopWidth: issue.context ? 1 : 0, borderColor: c.border, paddingTop: issue.context ? 16 : 0 }}>
+            {b ? (
+              <>
+                <Meta label={`Blocked by ${b.author}, ${age(b.createdAt)} ago`}>Blocked by {b.author} · {age(b.createdAt)}</Meta>
+                <Markdown>{b.body}</Markdown>
+              </>
+            ) : <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No reason given</Text>}
+          </View>
           <Pressable accessibilityRole="link" onPress={() => open(b?.url ?? issue.url)} hitSlop={8}
             style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: 24 }}>
             <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Open on GitHub</Text>
             <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
           </Pressable>
-          <Multiline label="Reply" value={body} onChange={setBody} minHeight={128} autoFocus={Platform.OS === "web"} />
+          <Multiline key={`${forKey}-${resets}`} label="Reply" initial={draft.current} minHeight={128} autoFocus={Platform.OS === "web"}
+            onChange={(v) => { draft.current = v; if (!!v.trim() !== hasText) setHasText(!!v.trim()); }} />
           {mut.error ? <InlineError text={msg(mut.error)} /> : null}
-          <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
-            <Btn kind="primary" label={mut.isPending ? "Sending…" : "Send"} a11y={`Send reply on #${issue.number}`} disabled={mut.isPending || !body.trim()}
-              onPress={() => mut.mutate({ repo: issue.repo, number: issue.number, body })} />
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
+            <Btn kind="secondary" label={mut.isPending && !mut.variables?.unblock ? "Sending…" : "Reply"} a11y={`Reply on #${issue.number}`}
+              disabled={mut.isPending || !hasText} onPress={() => send(false)} />
+            {unblockTo ? (
+              <Btn kind="primary" label={mut.isPending && mut.variables?.unblock ? "Sending…" : "Reply & unblock"} a11y={`Reply on #${issue.number} and move it to ${unblockTo}`}
+                disabled={mut.isPending || !hasText} onPress={() => send(true)} />
+            ) : null}
           </View>
         </>
       ) : null}
@@ -583,7 +630,7 @@ function Identity({ user }: { user: string }) {
 }
 
 // Form field per config path; the blocked settings are nested in the config but flat in the form.
-const FIELDS = ["repos", "ghUser", "ghPath", "stateLabels", "verdictPattern", "blocked.label", "blocked.markerPattern", "blocked.template"] as const;
+const FIELDS = ["repos", "ghUser", "ghPath", "stateLabels", "verdictPattern", "blocked.label", "blocked.markerPattern", "blocked.template", "blocked.unblockTo"] as const;
 type Field = (typeof FIELDS)[number];
 
 function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void; onDone(): void }) {
@@ -595,9 +642,8 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
   const form = useRef<Record<Exclude<Field, "repos">, string>>({
     ghUser: data.config.ghUser, ghPath: data.config.ghPath, verdictPattern: data.config.verdictPattern,
     stateLabels: data.config.stateLabels.join(", "),
-    "blocked.label": blocked.label, "blocked.markerPattern": blocked.markerPattern, "blocked.template": blocked.template,
+    "blocked.label": blocked.label, "blocked.markerPattern": blocked.markerPattern, "blocked.template": blocked.template, "blocked.unblockTo": blocked.unblockTo,
   });
-  const [template, setTemplate] = useState(blocked.template);
   const [repos, setRepos] = useState(data.config.repos);
   const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>({});
   const mut = useMutation({
@@ -618,7 +664,7 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
     const parsed = configSchema.safeParse({
       repos, ghUser: f.ghUser, ghPath: f.ghPath, verdictPattern: f.verdictPattern,
       stateLabels: f.stateLabels.split(",").map((s) => s.trim()).filter(Boolean),
-      blocked: { label: f["blocked.label"].trim(), markerPattern: f["blocked.markerPattern"], template: f["blocked.template"] },
+      blocked: { label: f["blocked.label"].trim(), markerPattern: f["blocked.markerPattern"], template: f["blocked.template"], unblockTo: f["blocked.unblockTo"].trim() },
     });
     if (!parsed.success) {
       const next: typeof errors = {};
@@ -663,10 +709,11 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
             {input("verdictPattern", "Verdict pattern")}
             {input("blocked.label", "Blocked label", { hint: "One of the state labels; cards there wait on you" })}
             {input("blocked.markerPattern", "Blocker marker", { hint: "Regex for the comment's first line" })}
+            {input("blocked.unblockTo", "Unblock to", { placeholder: "First other column", hint: "Where Reply & unblock moves the card" })}
             <SettingsRow label="Blocker comment" hint="{reason} and {needed} are filled in" error={errors["blocked.template"]}>
               <View style={{ width: 320, maxWidth: "100%", flexShrink: 1 }}>
-                <Multiline label="Blocker comment" hideLabel mono value={template}
-                  onChange={(v) => { form.current = { ...form.current, "blocked.template": v }; setTemplate(v); }} />
+                <Multiline label="Blocker comment" hideLabel mono initial={blocked.template}
+                  onChange={(v) => { form.current = { ...form.current, "blocked.template": v }; }} />
               </View>
             </SettingsRow>
           </SettingsCard>
@@ -717,11 +764,13 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
   const toast = useToast();
   const list = useRpc(listRepos);
   const q = useQuery({ queryKey: ["apm", "repos"], queryFn: () => list({}), enabled: open, staleTime: 5 * 60_000 });
+  // Uncontrolled like Multiline (see there): `search` only filters the list and never feeds back into the input.
   const [search, setSearch] = useState("");
+  const [searchKey, setSearchKey] = useState(0); // bumped to remount the input empty
   const [sel, setSel] = useState<string[]>(selected);
   useEffect(() => {
     if (open) setSel(selected);
-    else setSearch("");
+    else { setSearch(""); setSearchKey((n) => n + 1); }
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- reset only when the sheet opens or closes
   const typed = search.trim();
   const repos = q.data?.repos ?? [];
@@ -735,6 +784,7 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
   const add = (name: string) => {
     setSel((s) => (s.includes(name) ? s : [...s, name]));
     setSearch("");
+    setSearchKey((n) => n + 1);
   };
   const submit = () => {
     const name = enterChoice([...extra, ...hits.map((r) => r.name)], typed, manual);
@@ -743,7 +793,7 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
   return (
     <Sheet title="Choose repositories" open={open} onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ padding: 8, gap: 0 }}>
       <View style={{ padding: 8, gap: 8 }}>
-        <TextInput value={search} onChangeText={setSearch} onSubmitEditing={submit} placeholder="Search or type owner/name" accessibilityLabel="Search repositories"
+        <TextInput key={searchKey} defaultValue="" onChangeText={setSearch} onSubmitEditing={submit} placeholder="Search or type owner/name" accessibilityLabel="Search repositories"
           placeholderTextColor={c.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus={!touch} returnKeyType="done"
           style={{ height: 44, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? 16 : 14 }} />
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

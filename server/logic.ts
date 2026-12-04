@@ -52,3 +52,15 @@ export function mergeRepos<T>(repos: string[], results: PromiseSettledResult<T[]
   if (repos.length && errors.length === repos.length) throw (results[0] as PromiseRejectedResult).reason;
   return { items, errors };
 }
+
+// The opening of an issue body for context: HTML comments removed, whole paragraphs up to `max` characters.
+export function bodyExcerpt(body: string, max = 600): string | null {
+  const text = body.replace(/<!--[\s\S]*?-->/g, "").trim();
+  if (text.length <= max) return text || null;
+  let out = "";
+  for (const p of text.split(/\n\s*\n/)) {
+    if (out.length + p.length + 2 > max) break;
+    out = out ? `${out}\n\n${p}` : p;
+  }
+  return out || `${text.slice(0, max).trimEnd()}…`;
+}

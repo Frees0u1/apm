@@ -37,10 +37,9 @@ export default function contribute(server: PluginServerContext) {
     return { issues: items, errors };
   });
   server.handle(moveIssue, ({ repo, number, to, reason, needed }) => board.moveIssue(repo, number, to, { reason, needed }));
-  server.handle(commentIssue, async ({ repo, number, body }) => {
-    await board.replyBlocked(repo, number, body);
-    return { ok: true as const };
-  });
+  server.handle(commentIssue, async ({ repo, number, body, unblock }) => ({
+    movedTo: await board.replyBlocked(repo, number, body, !!unblock),
+  }));
   server.handle(boardPrs, async () => {
     const { items, errors } = await board.listPrs();
     return { prs: items, errors };

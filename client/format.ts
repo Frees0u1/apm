@@ -30,3 +30,9 @@ export function neededPreview(body: string): string {
   const end = rest.findIndex(isHeading);
   return plain(end < 0 ? rest : rest.slice(0, end)) || plain(lines);
 }
+
+// The first non-empty line of Markdown as plain text: what an issue is about, at a glance.
+export function firstLine(md: string): string {
+  const line = md.split("\n").find((l) => l.replace(/[*_`#>\s-]/g, "") !== "") ?? "";
+  return line.replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
+}

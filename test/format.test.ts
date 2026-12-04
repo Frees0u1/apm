@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { age, enterChoice, matchesRepo, neededPreview } from "../client/format.ts";
+import { age, enterChoice, firstLine, matchesRepo, neededPreview } from "../client/format.ts";
 
 test("card age is compact and rounds down", () => {
   const now = Date.parse("2026-12-04T12:00:00Z");
@@ -32,4 +32,10 @@ test("blocked card preview shows the Needed section as plain text", () => {
   assert.equal(neededPreview("## Reason\nx\n## Needed\nA decision\n## Notes\nignore me"), "A decision");
   assert.equal(neededPreview("Just *one* paragraph"), "Just one paragraph");
   assert.equal(neededPreview("**Needed**\n"), "Needed");
+});
+
+test("first line of an issue body, as plain text", () => {
+  assert.equal(firstLine("\n## Goal\nRest"), "Goal");
+  assert.equal(firstLine("---\n**Make** the `board` fast\n"), "Make the board fast");
+  assert.equal(firstLine(""), "");
 });
