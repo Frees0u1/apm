@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- Release workflow: a version bump merged to main tags `v<version>` and publishes a GitHub Release with that version's CHANGELOG section.
+
 ## [0.3.0] - 2026-12-04
 
 ### Upgrade notes

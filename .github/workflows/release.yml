@@ -1,0 +1,46 @@
+name: Release
+
+# A version bump merged to main is the release: this tags v<version> on that commit and publishes a GitHub Release
+# with the version's CHANGELOG section. Already released versions are left alone, so reruns are harmless.
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag and publish v<version> if it is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          v=$(node -p 'require("./package.json").version')
+          tag="v$v"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag is already released"
+            exit 0
+          fi
+          # The notes are the version's own CHANGELOG section; a bump without one is a mistake, not a release.
+          awk -v h="## [$v]" 'index($0, h) == 1 {found = 1; next} found && /^## \[/ {exit} found' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no '## [$v]' section; move the entries under it before releasing"
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "$tag exists; publishing its release"
+          else
+            git tag "$tag" "$GITHUB_SHA"
+            git push origin "refs/tags/$tag"
+          fi
+          gh release create "$tag" --verify-tag --title "$tag" --notes-file notes.md

@@ -38,4 +38,4 @@ Skills and the verifier agent are installed into other people's agents, so a cha
 
 ## Release
 
-Bump `version` in `package.json` (SemVer), move the CHANGELOG entries under the new version, tag `v<version>`. There is no npm publish; users install with `npm i -g github:<owner>/paseo-apm#v<version>`.
+In one PR, bump `version` in `package.json` (SemVer, `npm version <x.y.z> --no-git-tag-version`) and move the CHANGELOG entries under a new `## [<version>] - <date>` heading. When it merges, the Release workflow tags `v<version>` on that commit and publishes a GitHub Release with that CHANGELOG section; it fails if the section is missing, and skips a version already released (run it by hand from the Actions tab to retry). Never tag by hand. There is no npm publish; users install with `npm i -g github:<owner>/paseo-apm#v<version>`.
