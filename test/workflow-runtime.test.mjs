@@ -16,7 +16,7 @@ import * as skills from "../workflow/lib/skills.mjs";
 import { isBuried, isUnanswered, prSignal, summarize } from "../workflow/lib/status.mjs";
 import { freshSignals } from "../workflow/lib/watch.mjs";
 
-const template = fs.readFileSync(path.join(skills.PACKAGE_ROOT, "workflow", "templates", "apm.yml"), "utf8");
+const template = fs.readFileSync(path.join(skills.PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
 const config = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const opts = { maintainers: ["alice"], agents: ["claude", "codex"] };
 const c = (at, body, login = "alice", extra = {}) => ({ at: `2026-12-01T00:00:${String(at).padStart(2, "0")}Z`, body, login, ...extra });

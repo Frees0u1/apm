@@ -4,7 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import * as ci from "../workflow/lib/ci.mjs";
-import { CONFIG_PATH, KIT_ROOT, loadConfig, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
+import { CONFIG_PATH, ensureIgnored, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
+import YAML from "yaml";
 import { dispatch } from "../workflow/lib/dispatch.mjs";
 import { failures, formatDoctor, runDoctor } from "../workflow/lib/doctor.mjs";
 import { makeGh } from "../workflow/lib/github.mjs";
@@ -25,10 +26,12 @@ import { backlogBudget, currentQuota, quotaGate, report, watch } from "../workfl
 const HELP = `apm-flow ${skills.VERSION}: the APM agent workflow kit
 
 Setup
-  init [--maintainer <login>] [--force]     write ${CONFIG_PATH}, issue forms and PR template
+  init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), your git-ignored ${CONFIG_PATH},
+                                            issue forms and PR template
+  config [--json]                           the effective config: your ${CONFIG_PATH} over ${EXAMPLE_PATH}
   doctor [--json] [--offline]               check every requirement; exits 1 with a fix per failure
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
-  labels sync [--prune] [--dry-run]         make GitHub labels match ${CONFIG_PATH}
+  labels sync [--prune] [--dry-run]         make GitHub labels match the config
   labels check [--json]                     labels and every issue against the rules
   schedule install|uninstall <job...>       ${SCHEDULE_JOBS.join(", ")} (launchd on macOS, systemd on Linux)
   schedule print <job> [--format launchd|systemd|cron]
@@ -105,6 +108,7 @@ const fail = (msg) => {
 const FLAGS = {
   init: { "--maintainer": true, "--force": false },
   doctor: { "--json": false, "--offline": false },
+  config: { "--json": false },
   skills: { "--provider": true, "--scope": true, "--force": false },
   "labels sync": { "--prune": false, "--dry-run": false },
   "labels check": { "--json": false },
@@ -240,9 +244,13 @@ async function main() {
     case "init": {
       const root = repoRoot();
       const force = flag("--force");
-      const file = path.join(root, CONFIG_PATH);
+      const example = path.join(root, EXAMPLE_PATH);
+      const personal = path.join(root, CONFIG_PATH);
       let maintainer = option("--maintainer");
-      if (fs.existsSync(file) && !force) console.log(`${CONFIG_PATH} exists, kept (use --force to replace)`);
+      // Before the split a repository committed .github/apm.yml itself; it keeps working until it is moved.
+      const legacy = !fs.existsSync(example) && isTracked(root, CONFIG_PATH);
+      if (legacy) console.log(`${CONFIG_PATH} is committed. Share it as the example with \`git mv ${CONFIG_PATH} ${EXAMPLE_PATH}\` in a PR, then run init again for your own file.`);
+      else if (fs.existsSync(example) && !force) console.log(`${EXAMPLE_PATH} exists, kept (use --force to replace)`);
       else {
         if (!maintainer) {
           try {
@@ -251,10 +259,18 @@ async function main() {
             fail("Could not read your GitHub login. Pass --maintainer <login>.");
           }
         }
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        const tpl = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.yml"), "utf8");
-        fs.writeFileSync(file, tpl.replace("maintainers: [octocat]", `maintainers: [${maintainer}]`));
-        console.log(`wrote ${CONFIG_PATH}`);
+        fs.mkdirSync(path.dirname(example), { recursive: true });
+        const tpl = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
+        fs.writeFileSync(example, tpl.replace("maintainers: [octocat]", `maintainers: [${maintainer}]`));
+        console.log(`wrote ${EXAMPLE_PATH} (shared: commit it)`);
+      }
+      if (!legacy) {
+        // Your own choices; never replaced, not even with --force.
+        if (!fs.existsSync(personal)) {
+          fs.copyFileSync(path.join(KIT_ROOT, "templates", "apm.personal.yml"), personal);
+          console.log(`wrote ${CONFIG_PATH} (yours: git-ignored, layered over the example)`);
+        }
+        if (ensureIgnored(root, CONFIG_PATH)) console.log(`added ${CONFIG_PATH} to .gitignore`);
       }
       const gh = path.join(KIT_ROOT, "templates", "github");
       for (const rel of walk(gh)) {
@@ -264,13 +280,24 @@ async function main() {
         fs.copyFileSync(path.join(gh, rel), to);
         console.log(`wrote .github/${rel}`);
       }
-      const memory = path.join(root, loadConfig(root).verifierMemory);
+      const memoryRel = loadConfig(root).verifierMemory;
+      const memory = path.join(root, memoryRel);
       if (!fs.existsSync(memory)) {
         fs.mkdirSync(path.dirname(memory), { recursive: true });
         fs.writeFileSync(memory, MEMORY_TEMPLATE);
-        console.log(`wrote ${path.relative(root, memory)} (empty; the apm-setup skill fills it in)`);
+        console.log(`wrote ${memoryRel} (empty; the apm-setup skill fills it in)`);
       }
+      // Local to this checkout: lessons are collected without a PR. A repository that already tracks it keeps that.
+      if (!isTracked(root, memoryRel) && ensureIgnored(root, memoryRel)) console.log(`added ${memoryRel} to .gitignore (local verifier memory)`);
       return console.log("Next: review the files, then `apm-flow labels sync` and `apm-flow skills install --provider <name>`.");
+    }
+
+    case "config": {
+      const config = loadConfig(repoRoot());
+      const { root, files, ...effective } = config;
+      const rel = (f) => (f ? path.relative(root, f) || f : "none");
+      if (flag("--json")) return console.log(JSON.stringify({ files: { example: files.example, personal: files.personal }, config: effective }, null, 2));
+      return console.log(`# example:  ${rel(files.example)}\n# personal: ${files.personal?.startsWith(root + path.sep) ? rel(files.personal) : files.personal ?? "none"}\n${YAML.stringify(effective)}`);
     }
 
     case "doctor": {
@@ -449,8 +476,9 @@ async function main() {
     case "memory": {
       const root = repoRoot();
       const rel = loadConfig(root).verifierMemory;
-      const file = path.join(root, rel);
-      if (sub === "path") return console.log(rel);
+      // In a linked worktree a git-ignored memory is the primary checkout's file.
+      const file = memoryFile(root, rel);
+      if (sub === "path") return console.log(file === path.join(root, rel) ? rel : file);
       if (!fs.existsSync(file)) fail(`${rel} is missing. Run \`apm-flow init\` or the apm-setup skill.`);
       const text = fs.readFileSync(file, "utf8");
       if (sub === "check") {
@@ -470,7 +498,7 @@ async function main() {
           return out.added;
         });
         if (added.length) fs.writeFileSync(file, next);
-        console.log(added.length ? `added ${added.length} to ${rel}; land it in a PR` : "nothing new to add");
+        console.log(added.length ? `added ${added.length} to ${rel}${isTracked(root, rel) ? "; land it in a PR" : ""}` : "nothing new to add");
         return process.exit(checkMemory(next).length ? 1 : 0);
       }
       if (sub !== "add") fail("memory path|check|add|collect");

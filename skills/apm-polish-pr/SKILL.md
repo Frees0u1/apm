@@ -11,7 +11,7 @@ Asking for a polish authorizes the whole sequence: commit, push, open the PR, fi
 
 Preflight: `apm-flow doctor --offline` must pass. If it does not, stop and point to the apm-setup skill.
 
-With `agentPrefix: true` in `.github/apm.yml`, every title, body and comment on GitHub starts with `[<agent>]`.
+With `agentPrefix: true` in `apm-flow config`, every title, body and comment on GitHub starts with `[<agent>]`.
 
 ## 0. Commit and open the PR
 
@@ -26,7 +26,7 @@ You (the implementing agent) run the ponytail-review skill on the whole PR (`<de
 
 ## 2. Round two: independent reviewers in parallel
 
-This round is never a self-review. Plan it with `apm-flow review plan --json`. The planner splits the change into slices by domain from `review.domains` in `.github/apm.yml` (e.g. frontend, backend, docs; tests follow their code). A single-domain change is split by module, and there are at most `review.maxReviewers` slices. Each slice gets a provider from `review.providers` in round-robin order, cross-provider when more than one is configured, together with that provider's review tool:
+This round is never a self-review. Plan it with `apm-flow review plan --json`. The planner splits the change into slices by domain from `review.domains` in `apm-flow config` (e.g. frontend, backend, docs; tests follow their code). A single-domain change is split by module, and there are at most `review.maxReviewers` slices. Each slice gets a provider from `review.providers` in round-robin order, cross-provider when more than one is configured, together with that provider's review tool:
 
 - **`skill`:** the review skill to invoke inside a session of that provider (e.g. Claude Code's `code-review`).
 - **`command`:** a headless command that already contains the base, files and focus (e.g. `codex exec review --base … "Review only these files: …"`).
