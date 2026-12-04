@@ -12,6 +12,7 @@ import * as feedback from "../workflow/lib/feedback.mjs";
 import * as overseer from "../workflow/lib/overseer.mjs";
 import { makeGh } from "../workflow/lib/github.mjs";
 import { hooks } from "../workflow/lib/hooks.mjs";
+import * as ident from "../workflow/lib/identity.mjs";
 import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
 import { audit, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
@@ -44,6 +45,15 @@ Setup
   schedule print <job> [--format launchd|systemd|cron]
   hooks install|uninstall|status --provider claude [--scope user|project]
                                             the optional overseer guard (providers with PreToolUse hooks)
+  identity guide [--name <app>] [--org <org>]
+                                            what is left to give agents a bot identity (a GitHub App), with
+                                            a link that creates the App with every field filled in
+  identity prompt [--name <app>] [--org <org>]
+                                            the same steps as a prompt for an agent that can use your browser
+  identity keys --client-id <id> --pem <file> --slug <app>
+                                            save the App's key for this repository (mode 600), check it with
+                                            GitHub, and set identity: app in your .github/apm.yml
+  identity session --provider <name>        put the gh wrapper first on PATH for that provider's agent sessions
   identity path|token                       the GitHub App wrapper dir, or a token (identity: app)
   memory path|check                         the verifier memory file, and its size and sections
   memory add --section <${Object.keys(SECTIONS).join("|")}> [--] "<entry>"
@@ -135,6 +145,11 @@ const FLAGS = {
   promote: { "--provider": true },
   watch: { "--interval": true, "--id": true },
   overseer: { "--force": false, "--id": true },
+  "identity facts": { "--slug": true },
+  "identity guide": { "--name": true, "--org": true },
+  "identity prompt": { "--name": true, "--org": true },
+  "identity keys": { "--client-id": true, "--pem": true, "--slug": true },
+  "identity session": { "--provider": true },
   audit: { "--dry-run": false },
   ci: { "--timeout": true, "--head": true, "--json": false },
   dispatch: { "--dry-run": false },
@@ -190,6 +205,125 @@ const ctx = () => {
   return { config, gh: makeGh(config.root) };
 };
 const doctorGate = () => failures(runDoctor({ cwd: process.cwd(), offline: true })).map((r) => `${r.id}: ${r.detail}`);
+
+// Guided bot-identity setup (apm-setup step 9). Writes only this repository's key directory, the maintainer's own
+// .github/apm.yml and the provider's local session settings; everything on GitHub stays with the maintainer.
+async function identityCommand(sub) {
+  const root = repoRoot();
+  const slug = repoSlug(root);
+  const hasWorkflows = fs.existsSync(path.join(root, ".github", "workflows"));
+  const opts = () => ({ name: option("--name", undefined) || ident.defaultAppName(slug), org: option("--org", null), hasWorkflows });
+  if (sub === "prompt") return console.log(ident.browserPrompt(slug, opts()));
+  if (sub === "guide") {
+    const o = opts();
+    const config = loadConfig(root);
+    const dir = ident.appDir(slug);
+    const keys = ["client-id", "app.pem"].every((f) => fs.existsSync(path.join(dir, f)));
+    const facts = keys ? await ident.appFacts(slug) : null;
+    const first = (p) => (p || "").split(path.delimiter)[0] === WRAPPER_DIR;
+    let claudePath = null;
+    try {
+      claudePath = JSON.parse(fs.readFileSync(path.join(root, ".claude", "settings.local.json"), "utf8")).env?.PATH;
+    } catch {}
+    const ghFirst = first(process.env.PATH) || first(claudePath);
+    const done = (b) => (b ? "[x]" : "[ ]");
+    const keyNote = !keys ? "" : facts.error === "keys" ? ` (keys saved, but ${facts.detail})` : !facts.app ? ` (keys saved, not checked: ${facts.detail})` : "";
+    const perms = facts?.installation ? ident.missingPermissions(facts.installation.permissions, ident.requiredPermissions({ hasWorkflows })) : null;
+    return console.log(
+      [
+        `Bot identity for ${slug}: agents write to GitHub as a GitHub App, so their issues, PRs and comments are told apart from yours and you approve their PRs with the Approve button. Recommended. It gives attribution, not isolation: agents can still reach your own gh login.`,
+        "",
+        `${done(keys && facts?.app)} 1. Create a GitHub App (or reuse one you have). This link fills in every field; check the name and click Create:`,
+        `      ${ident.newAppUrl(slug, o)}`,
+        `${done(keys && facts?.app)} 2. On the App's page, generate a private key (a .pem download), then run:${keyNote}`,
+        `      apm-flow identity keys --client-id <the App's Client ID> --pem <the .pem> --slug <the App's slug>`,
+        `${done(facts?.installed)} 3. Install the App on ${slug} only${facts?.installUrl ? `: ${facts.installUrl}` : " (\"Install App\" on the App's page)"}.`,
+        `${done(perms && !perms.length)} 4. Permissions on the installation: ${Object.entries(ident.requiredPermissions({ hasWorkflows })).map(([k, v]) => `${k} ${v}`).join(", ")}${perms?.length ? ` (missing: ${perms.map((m) => m.name).join(", ")})` : ""}.`,
+        `${done(config.identity === "app")} 5. identity: app and appSlug in your .github/apm.yml (step 2 sets them).`,
+        `${done(ghFirst)} 6. Agent sessions run the gh wrapper first: apm-flow identity session --provider <claude|codex>.`,
+        "",
+        "Then run apm-flow doctor. An agent that can use your browser can do steps 1, 3 and 4 for you: apm-flow identity prompt.",
+      ].join("\n"),
+    );
+  }
+  if (sub === "keys") {
+    const clientId = option("--client-id", null);
+    const pem = option("--pem", null);
+    const appSlug = option("--slug", null);
+    if (!clientId || !pem || !appSlug || !/^[a-z0-9][a-z0-9-]*$/i.test(appSlug)) fail("identity keys --client-id <id> --pem <file> --slug <app slug>");
+    let key;
+    try {
+      key = fs.readFileSync(pem, "utf8");
+    } catch (e) {
+      fail(`cannot read ${pem}: ${e.code || e.message}`);
+    }
+    if (!/-----BEGIN (RSA )?PRIVATE KEY-----/.test(key)) fail(`${pem} is not a private key (.pem)`);
+    // Check the new key in a scratch directory first, so a wrong key or slug never replaces keys that work.
+    const dir = ident.appDir(slug);
+    fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
+    const scratch = fs.mkdtempSync(`${dir}.new-`);
+    fs.writeFileSync(path.join(scratch, "client-id"), `${clientId.trim()}\n`, { mode: 0o600 });
+    fs.writeFileSync(path.join(scratch, "app.pem"), key, { mode: 0o600 });
+    const facts = await ident.appFacts(slug, { dir: scratch });
+    const reject = (msg) => {
+      fs.rmSync(scratch, { recursive: true, force: true });
+      fail(`${msg}; nothing was saved`);
+    };
+    if (facts.error === "keys") reject(facts.detail);
+    if (facts.app && facts.app.slug !== appSlug) reject(`these keys belong to App ${facts.app.slug}, not ${appSlug}`);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.renameSync(scratch, dir);
+    fs.chmodSync(dir, 0o700);
+    setPersonal(root, { identity: "app", appSlug });
+    console.log(`saved the App's key in ${dir} (mode 600); your .github/apm.yml now has identity: app, appSlug: ${appSlug}`);
+    console.log(`delete the downloaded key: rm ${JSON.stringify(pem)}`);
+    if (facts.error) console.log(`could not check the key with GitHub (${facts.detail}); run apm-flow doctor later`);
+    else if (facts.installed === false) console.log(`next: install the App on ${slug}: ${facts.installUrl}`);
+    return;
+  }
+  if (sub === "session") {
+    const provider = option("--provider", null);
+    if (provider === "claude") {
+      const file = path.join(root, ".claude", "settings.local.json");
+      if (isTracked(root, ".claude/settings.local.json")) fail(".claude/settings.local.json is committed in this repository; a local PATH does not belong there. Start Claude Code with the wrapper first on PATH instead.");
+      let settings = {};
+      if (fs.existsSync(file)) {
+        try {
+          settings = JSON.parse(fs.readFileSync(file, "utf8"));
+        } catch (e) {
+          fail(`${file} is not valid JSON (${e.message}); fix it, then run this again`);
+        }
+      }
+      // Claude Code does not expand variables in env, so without an env.PATH already there this is a copy of the
+      // current PATH: rerun after changing it.
+      const snapshot = !settings.env?.PATH;
+      const rest = (settings.env?.PATH || process.env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR);
+      settings.env = { ...(settings.env || {}), PATH: [WRAPPER_DIR, ...rest].join(path.delimiter) };
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
+      ensureIgnored(root, ".claude/settings.local.json");
+      console.log(`Claude Code sessions in this repository now find the gh wrapper first (${file}, env.PATH). Start new sessions to use it.`);
+      if (snapshot) console.log("env.PATH is a copy of your current PATH (Claude Code does not expand $PATH there): run this again after you change PATH.");
+      return;
+    }
+    if (provider) return console.log(`Start ${provider} with ${WRAPPER_DIR} first on PATH, for example: PATH="${WRAPPER_DIR}:$PATH" ${provider}. Put it in the environment that launches ${provider} for this repository (a wrapper script, launchd unit or terminal profile), not in your own shell for everything.`);
+    fail("identity session --provider <claude|codex|…>");
+  }
+  fail("identity guide|prompt|keys|session|path|token");
+}
+
+// Sets top-level keys in the maintainer's own .github/apm.yml, keeping its comments and the rest.
+function setPersonal(root, values) {
+  const file = path.join(root, CONFIG_PATH);
+  let text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  for (const [k, v] of Object.entries(values)) {
+    const line = `${k}: ${v}`;
+    const re = new RegExp(`^${k}:.*$`, "m");
+    text = re.test(text) ? text.replace(re, line) : `${text}${text && !text.endsWith("\n") ? "\n" : ""}${line}\n`;
+  }
+  fs.writeFileSync(file, text);
+  ensureIgnored(root, CONFIG_PATH);
+}
 
 const readStdin = () => fs.readFileSync(0, "utf8");
 
@@ -568,7 +702,8 @@ async function main() {
     case "identity": {
       if (sub === "path") return console.log(WRAPPER_DIR);
       if (sub === "token") return process.stdout.write(await token(repoSlug(repoRoot())));
-      return fail("identity path|token");
+      if (sub === "facts") return console.log(JSON.stringify(await ident.appFacts(option("--slug", null) || repoSlug(repoRoot()))));
+      return identityCommand(sub);
     }
 
     case "hooks": {

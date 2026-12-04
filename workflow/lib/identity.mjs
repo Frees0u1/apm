@@ -53,3 +53,92 @@ export async function token(slug) {
   }
   return cached.token;
 }
+
+// ---- Setting up and checking a bot identity (apm-setup step 9, apm-flow doctor) ----
+
+// What agents need on the App's installation. workflows only when the repository has GitHub Actions workflows:
+// without it GitHub refuses a push that changes .github/workflows. checks and statuses let `apm-flow ci` read CI on
+// a private repository (public ones are readable anyway).
+export function requiredPermissions({ hasWorkflows = false } = {}) {
+  return { contents: "write", issues: "write", pull_requests: "write", metadata: "read", checks: "read", statuses: "read", ...(hasWorkflows ? { workflows: "write" } : {}) };
+}
+export const LEVEL = { read: 1, write: 2, admin: 3 };
+// Permissions in want that have misses at a lower level (or not at all): [{name, want, have}].
+export const missingPermissions = (have = {}, want) =>
+  Object.entries(want).filter(([k, v]) => (LEVEL[have[k]] || 0) < LEVEL[v]).map(([name, w]) => ({ name, want: w, have: have[name] || "none" }));
+
+// A unique-enough default App name (GitHub App names are global, at most 34 characters).
+// GitHub App names are unique and at most 34 characters: shorten the repository part, keep the owner.
+export const defaultAppName = (slug) => {
+  const clean = (v) => v.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+  const [owner, repo] = slug.split("/").map(clean);
+  const tail = `-agents-${owner}`.slice(0, 26);
+  return `${repo.slice(0, 34 - tail.length).replace(/-+$/, "")}${tail}`.replace(/-+$/, "");
+};
+
+// The "register a GitHub App" page with everything filled in (GitHub's URL parameters for App creation): the
+// maintainer only confirms the name and clicks Create. org: create it in an organization instead of the account.
+export function newAppUrl(slug, { name = defaultAppName(slug), org = null, hasWorkflows = false } = {}) {
+  const base = org ? `https://github.com/organizations/${encodeURIComponent(org)}/settings/apps/new` : "https://github.com/settings/apps/new";
+  const q = new URLSearchParams({
+    name,
+    description: `Agents of the APM workflow on ${slug} write to GitHub as this App.`,
+    url: `https://github.com/${slug}`,
+    public: "false",
+    webhook_active: "false",
+    ...requiredPermissions({ hasWorkflows }),
+  });
+  return `${base}?${q}`;
+}
+
+// Facts from GitHub for the App in appDir(slug): who it is, what it may do, and whether it is installed on the
+// repository with which permissions. Never throws: problems come back as {error}.
+export async function appFacts(slug, { fetchImpl = fetch, dir = appDir(slug) } = {}) {
+  let clientId, privateKey;
+  try {
+    clientId = fs.readFileSync(path.join(dir, "client-id"), "utf8").trim();
+    privateKey = fs.readFileSync(path.join(dir, "app.pem"), "utf8");
+  } catch (e) {
+    return { error: "keys", detail: `missing ${dir}/{client-id,app.pem}` };
+  }
+  let jwt;
+  try {
+    jwt = appJwt(clientId, privateKey);
+  } catch {
+    return { error: "keys", detail: `${dir}/app.pem is not a private key` };
+  }
+  const get = async (p) => {
+    const res = await fetchImpl(`https://api.github.com${p}`, { headers: { accept: "application/vnd.github+json", authorization: `Bearer ${jwt}`, "user-agent": "apm-flow", "x-github-api-version": "2022-11-28" }, signal: AbortSignal.timeout(15_000) });
+    return { status: res.status, body: res.ok ? await res.json() : null };
+  };
+  try {
+    const app = await get("/app");
+    if (app.status === 401) return { error: "keys", detail: "GitHub rejected the App's token: client-id and app.pem do not belong together, the key was revoked, or this computer's clock is off by minutes" };
+    if (!app.body) return { error: "http", detail: `GET /app: HTTP ${app.status}` };
+    const facts = { app: { slug: app.body.slug, permissions: app.body.permissions || {}, url: app.body.html_url }, installUrl: `${app.body.html_url}/installations/new` };
+    const inst = await get(`/repos/${slug}/installation`);
+    // 404: not installed, or installed on the owner without this repository selected.
+    if (inst.status === 404) return { ...facts, installed: false };
+    if (!inst.body) return { ...facts, error: "http", detail: `GET /repos/${slug}/installation: HTTP ${inst.status}` };
+    const settings = inst.body.account?.type === "Organization" ? `https://github.com/organizations/${inst.body.account.login}/settings/installations/${inst.body.id}` : `https://github.com/settings/installations/${inst.body.id}`;
+    return { ...facts, installed: true, installation: { id: inst.body.id, permissions: inst.body.permissions || {}, settings } };
+  } catch (e) {
+    return { error: "network", detail: e.message };
+  }
+}
+
+// The prompt for an agent that can drive the maintainer's browser: it does the GitHub pages, the maintainer keeps
+// the key, and apm-setup finishes on this machine.
+export function browserPrompt(slug, { name = defaultAppName(slug), org = null, hasWorkflows = false, keysDir = appDir(slug) } = {}) {
+  const perms = Object.entries(requiredPermissions({ hasWorkflows })).map(([k, v]) => `${k}: ${v}`).join(", ");
+  return `Set up a GitHub App so the coding agents of the repository ${slug} write to GitHub as a bot. You can use my browser; I am signed in to GitHub. Do only what is listed, and stop and ask me before anything else.
+
+1. Open ${newAppUrl(slug, { name, org, hasWorkflows })}
+   The form is filled in: name "${name}", no webhook, private, repository permissions ${perms}. If the name is taken, add a short suffix. Click "Create GitHub App".
+2. On the new App's page, note the App's slug (the last part of its URL, github.com/apps/<slug>) and its Client ID.
+3. Under "Private keys", click "Generate a private key". The browser downloads a .pem file. Never open it, print it, upload it or paste its content anywhere: only tell me the file's path in Downloads.
+4. Click "Install App", choose ${org || slug.split("/")[0]}, select "Only select repositories", pick ${slug}, and install.
+5. Report back: the slug, the Client ID and the .pem path. Nothing else.
+
+Then I run on my machine: apm-flow identity keys --client-id <Client ID> --pem <path> --slug <slug>, and apm-flow doctor.`;
+}
