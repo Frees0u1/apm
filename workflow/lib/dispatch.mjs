@@ -72,6 +72,16 @@ export function strandedLandNote(job, pr, prefix = "") {
   return `${marker("awaiting-approval")}\n${prefix}The land run stopped before merging, after the head moved from ${job.headSha.slice(0, 7)} to ${pr.headRefOid.slice(0, 7)} (the lander's rebase). The approval covered the old head: approve the current head and it lands.`;
 }
 
+// What happens after a run that ended without a valid report. limited: the provider hit its usage limit (the job is
+// retried after the cooldown); closed: the land run's merge closed the issue; pr: { state, headRefOid } after a land run.
+// Returns the issue state (null: none), whether to ask for approval of a moved head, to post the needs-user comment
+// with the log, and to remove the worktree.
+export function afterNoReport(job, { limited, closed, pr }) {
+  const stranded = !closed && Boolean(strandedLandNote(job, pr));
+  const state = closed ? null : stranded ? "PendingReview" : !limited ? "Blocked" : job.phase === "implement" && !job.pr ? "PendingPick" : "PendingReview";
+  return { state, stranded, blocker: !limited && !stranded, removeWorktree: closed };
+}
+
 // A run that ends in Blocked needs a blocker comment, or a maintainer's reply would never resume it (states.md §4).
 export function blockerFor(result, prefix = "") {
   const needed = result.needs || "Reply here when the cause is fixed, and the phase runs again.";
@@ -244,22 +254,31 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   const { report: result, errors } = reportFor(job, output);
   // A land run may have merged, and so closed the issue, before it stopped: a closed issue never gets a state back.
   const closed = job.phase === "land" && gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`)?.state === "closed";
-  if (!result && isRateLimited(output)) {
-    state.cooldownUntil = parseRetryAt(output) || Date.now() + config.dispatch.cooldownMinutes * 60_000;
-    const note = strandedLandNote(job, gh.json("pr", "view", String(job.pr), "--json", "state,headRefOid"), prefix);
-    if (note) gh.comment(job.pr, note);
-    gh.setState(job.issue, STATES, closed ? null : job.phase === "implement" && !job.pr ? "PendingPick" : "PendingReview");
-    log(`${provider.name} hit its limit; cooling down until ${new Date(state.cooldownUntil).toISOString()}`);
-    return "cooldown";
-  }
-  if (job.key) state.handled[job.key] = job.at;
   if (!result) {
-    const snippet = output.split("\n").slice(-30).join("\n");
-    gh.comment(job.issue, `${marker("needs-user")}\n${prefix}The ${job.phase} run ended without a valid report (exit code ${code}: ${errors.join("; ")}).\n\n**Reason**\n\n\`\`\`\n${snippet}\n\`\`\`\nFull log on the dispatcher machine: \`${logFile}\`.\n\n**Needed**\n\nLook at the log, fix the cause, then reply here and the phase starts again.`);
-    gh.setState(job.issue, STATES, "Blocked");
-    notify(`issue${job.issue}`, "APM run failed", `issue #${job.issue} ${job.phase} needs a look`);
+    const limited = isRateLimited(output);
+    const pr = job.phase === "land" && !closed ? gh.json("pr", "view", String(job.pr), "--json", "state,headRefOid") : null;
+    const next = afterNoReport(job, { limited, closed, pr });
+    if (next.stranded) {
+      gh.comment(job.pr, strandedLandNote(job, pr, prefix));
+      notify(`reapprove${job.pr}`, "APM needs approval again", `PR #${job.pr} was rebased but not merged`);
+    }
+    if (next.removeWorktree) removeWorktree(config, root, job.issue);
+    if (limited) {
+      state.cooldownUntil = parseRetryAt(output) || Date.now() + config.dispatch.cooldownMinutes * 60_000;
+      gh.setState(job.issue, STATES, next.state);
+      log(`${provider.name} hit its limit; cooling down until ${new Date(state.cooldownUntil).toISOString()}`);
+      return "cooldown";
+    }
+    if (job.key) state.handled[job.key] = job.at;
+    if (next.blocker) {
+      const snippet = output.split("\n").slice(-30).join("\n");
+      gh.comment(job.issue, `${marker("needs-user")}\n${prefix}The ${job.phase} run ended without a valid report (exit code ${code}: ${errors.join("; ")}).\n\n**Reason**\n\n\`\`\`\n${snippet}\n\`\`\`\nFull log on the dispatcher machine: \`${logFile}\`.\n\n**Needed**\n\nLook at the log, fix the cause, then reply here and the phase starts again.`);
+      notify(`issue${job.issue}`, "APM run failed", `issue #${job.issue} ${job.phase} needs a look`);
+    }
+    gh.setState(job.issue, STATES, next.state);
     return "ok";
   }
+  if (job.key) state.handled[job.key] = job.at;
   log(`report issue #${job.issue}: ${JSON.stringify(result)}`);
   // The GitHub trail carries every report, whatever the agent posted itself.
   const where = result.pr || job.issue;
