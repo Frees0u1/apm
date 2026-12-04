@@ -68,6 +68,7 @@ The overseer follows this table. It is generated from `ROUTES` in `workflow/lib/
 | verifier | `needs-user` | maintainer | Put the issue in Blocked if it is not, then pass `needs` to the maintainer verbatim (the verdict needs a decision). |
 | verifier | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
 | lander | `done` | none | Run `apm-flow audit`; the issue is done. |
+| lander | `awaiting-approval` | verify | The lander changed the PR after approval, so the approval no longer counts. Dispatch the PR's verifier again; the maintainer approves anew. |
 | lander | `needs-user` | maintainer | Put the issue in Blocked if it is not, then pass `needs` to the maintainer verbatim (landing needs approval or a decision). |
 | lander | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
 | planner | `planned` | dispatch | Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first. |

@@ -56,6 +56,8 @@ test("routing: the overseer skill and the spec carry the exact table from code",
   assert.deepEqual(Object.keys(ROUTES), ["implementer", "verifier", "lander", "planner", "setup"]);
   assert.equal(ROUTES.verifier.fail.next, "implementer");
   assert.equal(ROUTES.implementer["awaiting-approval"].next, "verify");
+  // A lander that changed the PR after approval sends it back through verification and approval.
+  assert.equal(ROUTES.lander["awaiting-approval"].next, "verify");
 });
 
 test("agents.md: one line per agent; invalid twice becomes stuck; the agent id is kept", () => {

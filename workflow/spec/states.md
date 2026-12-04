@@ -76,9 +76,9 @@ An agent comment starts with a marker: an HTML comment on the first line. The ma
 |---|---|---|---|
 | `<!-- apm:plan -->` | implementer | yes | The plan before implementation |
 | `<!-- apm:design-review -->` | design agent | yes | The draft PR is ready for design review |
-| `<!-- apm:awaiting-approval -->` | implementer | yes | The PR is ready; approve, comment or `/reject` |
+| `<!-- apm:awaiting-approval -->` | implementer, or a lander that changed the PR after approval | yes | The PR is ready; approve, comment or `/reject` |
 | `<!-- apm:needs-user -->` | implementer, dispatcher | yes | Stuck mid-phase; the next reply resumes that phase |
-| `<!-- apm:done -->` | lander | yes | Merged, deployed, verified |
+| `<!-- apm:done -->` | lander | yes | Merged, post-merge flow run ([landing.md](landing.md)), verified |
 | `<!-- apm:rejected -->` | dispatcher | yes | Closed after `/reject` |
 | `<!-- apm:blocked -->` | people, overseer, planner, the board | no | Manual block before work started |
 | `<!-- apm:promoted -->` | overseer, dispatcher (`apm-flow promote`) | no | Picked from `Backlog` on its own; the line gives the rank inputs |
@@ -101,12 +101,23 @@ Comments by anyone else (bots, strangers on a public repository, agents) are nev
 | Signal (newest maintainer input after the newest phase marker) | Action |
 |---|---|
 | `/reject` anywhere in a comment | `reject` |
-| an **Approve** review | `land` |
+| an **Approve** review on the head commit (section 3.1) | `land` |
 | on a PR whose author is a maintainer (GitHub forbids self-approval): a comment that is exactly `/approve`, newer than the head commit | `land` |
 | a draft PR whose newest phase marker is `apm:design-review` is no longer a draft | `design-ok`, implement on the same PR |
 | any other text, a Request changes review, an inline comment | `revise` |
 
 A `/approve` older than the head commit is stale. It is ignored, and a new `/approve` is needed. Agents never convert their own draft PRs to Ready for review, and they never approve.
+
+### 3.1 What an approval covers
+
+An approval covers the commit it was given on: an Approve review the commit GitHub records for it, a `/approve` the head commit it is newer than. An Approve review on an older commit than the head is stale like an old `/approve`: neither approval nor feedback. Code: `userSignal` in [`protocol.mjs`](../lib/protocol.mjs), and the board's Approved column.
+
+Only two changes keep an approval, and only the lander makes them, right before merging ([landing.md](landing.md)):
+
+- rebasing the approved commits onto the default branch;
+- resolving the conflicts of that rebase without changing behavior: both sides' changes kept, nothing else edited.
+
+Any other change after an approval needs a new one. That includes a fix for a test the rebase broke, a review finding, and a conflict whose resolution changes behavior. The agent pushes the change, lists it in an `<!-- apm:awaiting-approval -->` comment (a phase marker, so the old approval no longer counts either way), and the PR goes back through verification and approval. A conflict it cannot resolve without a decision ends in `needs-user`.
 
 ## 4. Blocker comment
 
@@ -140,7 +151,9 @@ Every agent run ends with the report envelope defined in [report.md](report.md):
 
 ## 6. Branches and worktrees
 
-An implementer works in `<worktreeDir>/issue-<n>` on branch `<branchPrefix><n>` (defaults `.worktrees` and `agent/issue-`). The branch name is how a PR maps back to its issue, so agents never rename it. Pushed branches are never rebased or force-pushed. To catch up with the default branch, merge it.
+An implementer works in `<worktreeDir>/issue-<n>` on branch `<branchPrefix><n>` (defaults `.worktrees` and `agent/issue-`). The branch name is how a PR maps back to its issue, so agents never rename it. While a PR is worked on and reviewed, its pushed branch is never rebased or force-pushed: reviewers and the verifier refer to its commits. To catch up with the default branch, merge it.
+
+The one exception is landing. Every PR is rebased onto the default branch right before it merges, and pushed with `--force-with-lease` against the approved commit, so the push fails if anything else arrived. The rebased head is what the tests ran on and what is merged ([landing.md](landing.md)).
 
 ## 7. Agent prefix
 

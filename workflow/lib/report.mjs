@@ -27,6 +27,7 @@ export const ROUTES = {
   },
   lander: {
     done: { next: "none", action: "Run `apm-flow audit`; the issue is done." },
+    "awaiting-approval": { next: "verify", action: "The lander changed the PR after approval, so the approval no longer counts. Dispatch the PR's verifier again; the maintainer approves anew." },
     "needs-user": MAINTAINER("landing needs approval or a decision"),
     failed: RETRY,
   },

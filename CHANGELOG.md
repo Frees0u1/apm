@@ -4,6 +4,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+
+- **Every PR is rebased right before it merges.** The lander rebases onto the default branch, reruns the tests, pushes with `--force-with-lease` against the approved commit and merges with `--match-head-commit`. Everywhere else the rule stays: never rebase or force-push a pushed branch, merge to catch up ([landing.md](workflow/spec/landing.md)).
+- **An approval covers the commit it was given on.** An Approve review on an older commit than the head no longer lands the PR (`apm-flow status`, `watch`, the dispatcher), and the board shows such a PR under To review again. Rebasing and conflict resolution that changes no behavior keep the approval; any other change after it, including a lander's fix, goes back for approval. New report route `lander awaiting-approval -> verify` ([states.md](workflow/spec/states.md) §3.1).
+
+### Added
+
+- **Post-merge flow.** The merging agent runs one documented flow: remote branch deleted, deploy, the repository's own steps, verification, and cleanup of the worktree, local branch, temp and test files, then `apm:done` ([landing.md](workflow/spec/landing.md)).
+- `postMerge` in `.github/apm.yml`: a Markdown file with the repository's own post-merge steps (deploy, smoke tests, release notes), followed by the merging agent after `commands.deploy`. `apm-flow doctor` warns when the file is missing, and the apm-setup skill asks for it.
+
 ## [0.2.0] - not yet released
 
 ### Upgrade notes

@@ -34,6 +34,13 @@ export function memoryCheck(rel, text) {
   return check("memory", !problems.length, problems.length ? `${rel}: ${problems.join("; ")}` : `${rel} within limits`, `prune or fix ${rel} (rules: the kit's workflow/spec/memory.md)`, oversize ? "warn" : "error");
 }
 
+// The repository's post-merge steps (workflow/spec/landing.md). text is null when the file is missing. A missing or
+// empty file stops only landing (the lander blocks on it), so it warns instead of stopping every other run.
+export function postMergeCheck(rel, text) {
+  const ok = Boolean(text?.trim());
+  return check("postMerge", ok, ok ? `${rel} present` : `${rel} is ${text === null ? "missing" : "empty"}`, `write the repository's post-merge steps there, or set postMerge: "" in ${CONFIG_PATH}`, "warn");
+}
+
 // Skills of one provider: every unit present in some scope, and every present unit stamped with this CLI's version.
 export function evaluateSkills(provider, scopes, version, required) {
   const present = scopes.flatMap(({ scope, units }) => units.filter((u) => u.version).map((u) => ({ ...u, scope })));
@@ -79,6 +86,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   const slug = repoSlug(root);
   const read = p.read || ((f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null));
   add(memoryCheck(config.verifierMemory, read(path.join(root, config.verifierMemory))));
+  if (config.postMerge) add(postMergeCheck(config.postMerge, read(path.join(root, config.postMerge))));
 
   if (config.identity === "app") {
     const ghPath = p.which("gh");

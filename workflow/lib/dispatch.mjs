@@ -252,7 +252,10 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
     gh.comment(where, reportComment(text.slice(text.lastIndexOf("```apm-report"))));
   }
   if (result.status === "needs-user") notify(`issue${job.issue}`, "APM needs you", `issue #${job.issue}: ${result.needs}`);
-  if (result.status === "awaiting-approval") notify(`pr${result.pr}`, "APM opened a PR", `PR #${result.pr} waits for review: ${result.summary}`);
+  if (result.status === "awaiting-approval") {
+    if (result.role === "lander") notify(`pr${result.pr}`, "APM needs approval again", `PR #${result.pr} changed after your approval: ${result.summary}`);
+    else notify(`pr${result.pr}`, "APM opened a PR", `PR #${result.pr} waits for review: ${result.summary}`);
+  }
   if (result.status === "done") removeWorktree(config, root, job.issue);
   if (needsBlocker(result, gh.issueItems(job.issue).filter((i) => i.at >= started))) gh.comment(job.issue, blockerFor(result, prefix));
   // Safety net when the agent forgot its label: the issue never stays in Working.

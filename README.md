@@ -23,9 +23,9 @@ stateDiagram-v2
   Blocked --> PendingPick: maintainer replied
 ```
 
-Only maintainers give signals: an Approve review, `/approve` on their own PR after the newest commit, `/reject`, or any other review comment (rework). Agents mark their comments with `<!-- apm:… -->` and prefix them with `[<agent>]`, so they never count as signals. The full protocol is in [workflow/spec/states.md](workflow/spec/states.md).
+Only maintainers give signals: an Approve review on the newest commit, `/approve` on their own PR after the newest commit, `/reject`, or any other review comment (rework). An approval covers the commit it was given on: any change after it, other than the lander's rebase and conflict resolution that changes no behavior, needs a new one. Agents mark their comments with `<!-- apm:… -->` and prefix them with `[<agent>]`, so they never count as signals. The full protocol is in [workflow/spec/states.md](workflow/spec/states.md).
 
-The overseer skill runs the loop: it dispatches implementers, sends an independent read-only verifier, and lands work after approval. It routes every agent by a one-line report envelope and a fixed table ([report.md](workflow/spec/report.md)), and never reads diffs or transcripts itself. Without an interactive session, `apm-flow dispatch` runs the same work headless on a schedule.
+The overseer skill runs the loop: it dispatches implementers, sends an independent read-only verifier, and lands work after approval. Landing rebases the PR onto the default branch, merges it, and runs the post-merge flow: deploy, the repository's own `postMerge` steps, verification and cleanup ([landing.md](workflow/spec/landing.md)). It routes every agent by a one-line report envelope and a fixed table ([report.md](workflow/spec/report.md)), and never reads diffs or transcripts itself. Without an interactive session, `apm-flow dispatch` runs the same work headless on a schedule.
 
 ## Adopt the kit
 

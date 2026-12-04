@@ -40,6 +40,7 @@ In the repository's primary checkout:
    - **commands.test:** from `package.json` scripts, `Makefile`, CI workflows.
    - **commands.setup:** what a fresh worktree needs, e.g. `npm ci`.
    - **commands.deploy:** ask; empty is fine.
+   - **postMerge:** ask what else must happen after every merge (smoke tests, cache purges, release notes). If anything, write those steps as numbered, provider-neutral Markdown to `.github/apm/post-merge.md` and set `postMerge` to that path; otherwise keep `""`. Rules: the kit's `workflow/spec/landing.md`.
    - **branchPrefix:** keep the default unless existing agent branches use another prefix.
    - **dispatch.provider and models:** which agent CLI runs headless work.
    - **issueTypes:** `[]` if the repository has no native issue types.

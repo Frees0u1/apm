@@ -92,7 +92,7 @@ export async function moveIssue(repo: string, number: number, to: string, note?:
 type RawPr = {
   number: number; title: string; url: string; isDraft: boolean; updatedAt: string; headRefOid: string;
   author: { login: string }; labels: Label[]; statusCheckRollup: Check[];
-  reviews: { author: { login: string } | null; state: string }[];
+  reviews: { author: { login: string } | null; state: string; commit?: { oid: string } | null }[];
 };
 
 // Columns follow my latest verdict: draft / changes requested / approved / everything else awaits my review.

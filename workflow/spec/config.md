@@ -22,6 +22,7 @@ One file per repository, committed with it. Every workflow setting lives here, i
 | `commands.test` | `npm test` | The full test command agents must pass. |
 | `commands.setup` | `""` | Run once in a new agent worktree (e.g. `npm ci`). |
 | `commands.deploy` | `""` | Run in the primary checkout after a merge. Empty means no deploy step. |
+| `postMerge` | `""` | A Markdown file in the repository with its own post-merge steps (deploy, smoke tests, release notes), which the merging agent follows after the common flow's deploy step ([landing.md](landing.md)). Empty means none. Doctor warns when the file is missing. |
 | `dispatch.provider` | `claude` | Provider for headless runs (`apm-flow dispatch`) and the default reviewer. |
 | `dispatch.maxImplementers` | `5` | The overseer's cap on implementers running in parallel. `apm-flow dispatch` runs one job at a time and uses it only as the default `dispatch.backlog.maxPerRun`. |
 | `dispatch.backlog.enabled` | `true` | Let the overseer and the dispatcher promote `Backlog` issues when `PendingPick` has nothing ready ([states.md](states.md) section 1.1). |

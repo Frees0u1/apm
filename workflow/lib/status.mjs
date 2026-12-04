@@ -14,7 +14,7 @@ export function prSignal(items, pr, opts) {
   const phased = byTime(items).filter((i) => phaseOf(i.body));
   const last = phased.at(-1);
   if (!pr.isDraft && last && phaseOf(last.body) === "design-review") return { action: "design-ok", at: last.at };
-  return userSignal(items, { ...opts, prAuthor: pr.author, headAt: pr.headAt });
+  return userSignal(items, { ...opts, prAuthor: pr.author, headAt: pr.headAt, headSha: pr.headSha });
 }
 
 // A maintainer spoke, then an agent posted a phase marker without answering: the reply may be buried.
@@ -46,7 +46,7 @@ export function scan(config, gh, { withUnanswered = false, withBacklog = false }
   const open = new Set(issues.map((i) => i.number));
   const prs = gh
     .openPrs()
-    .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", issue: issueFromBranch(config.branchPrefix, pr.headRefName) }))
+    .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, issue: issueFromBranch(config.branchPrefix, pr.headRefName) }))
     .filter((pr) => pr.issue)
     .map((pr) => {
       const items = gh.prItems(pr.number);
