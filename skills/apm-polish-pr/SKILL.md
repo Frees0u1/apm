@@ -17,6 +17,7 @@ With `agentPrefix: true` in `apm-flow config`, every title, body and comment on 
 
 - On the default branch? Create a branch first, using a worktree if the primary checkout has someone else's changes.
 - Run the repository's test command (`commands.test`) and get it fully passing before committing. Follow the repository's own release steps (e.g. asset version bumps) from its `AGENTS.md`.
+- After every push, CI runs on the PR. `apm-flow ci <n>` waits for it on the head commit: exit 0 is green (or no CI), 1 a failed check to fix like a review finding (`gh run view <run id> --log-failed`), 3 still running. Never weaken or skip a check to make it pass.
 - The PR body has four parts: what users will notice, how it works, how far it is verified (tests only vs. real environment), and known limits. Reuse the existing PR if there is one.
 
 ## 1. Round one: self-review with ponytail-review
@@ -63,7 +64,7 @@ After everything is pushed and **before** merging, run ponytail-review again on 
 ## 4. Merge and clean up (stand-alone use only)
 
 1. Update the PR body to its final state with `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -f body=…`.
-2. `gh pr merge <n> --squash --delete-branch` as its own command. Merge only after all three rounds really ran.
+2. `gh pr merge <n> --squash --delete-branch` as its own command. Merge only after all three rounds really ran and `apm-flow ci <n>` exits 0 on the final head.
 3. Put the primary checkout back on the default branch and pull. Delete the local branch and any worktree.
 4. If `commands.deploy` is set and production is not on the merged code, deploy from the primary checkout and confirm the new version is live.
 5. Delete screenshots, temp scripts and temp instances.
@@ -72,7 +73,7 @@ After everything is pushed and **before** merging, run ponytail-review again on 
 
 - Must fix items remain after the final round's second repeat.
 - A finding's fix would change behavior or design the maintainer confirmed.
-- Tests cannot be made to pass, or a merge conflict is not mechanical.
+- Tests or CI cannot be made to pass, or a merge conflict is not mechanical.
 - The fix needs something the repository reserves for people (secrets, deleting data, infrastructure).
 
 ## Report
@@ -80,7 +81,7 @@ After everything is pushed and **before** merging, run ponytail-review again on 
 The findings and fixes per round, what was not fixed and why, the PR link and merge result, whether production runs the new version, and what remains unverified. Then exactly one `apm-report` block, nothing after it (kit spec `workflow/spec/report.md`):
 
 - inside apm-work-issue, these details go into that skill's report, which carries the block;
-- stand-alone and stopped before merging: role `implementer`, status `awaiting-approval` (next `verify`), or `needs-user` (next `maintainer`) on a stop condition, with the question in `needs`;
+- stand-alone and stopped before merging: role `implementer`, status `awaiting-approval` (next `verify`) only once `apm-flow ci <n>` exits 0, or `needs-user` (next `maintainer`) on a stop condition, with the question in `needs`;
 - stand-alone and merged: role `lander`, status `done`, next `none`.
 
 `apm-flow report template --role <role> --status <status> --issue <n>` prints a valid block to fill in.

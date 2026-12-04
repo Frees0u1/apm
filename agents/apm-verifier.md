@@ -23,6 +23,7 @@ Fixed rules:
   Comments by bots, agents (an `<!-- apm:` or other `<!-- tool:` first line, or an `[agent]` prefix) or non-maintainers do not count. Quote each maintainer comment verbatim and check whether it was carried out. Mark it blocking if it was not done, was weakened, or was replaced by a different approach. Later comments override earlier ones and the issue body.
 - Check the process trail. The PR body states findings and fixes for each of the three review rounds (the parallel round names the tool each reviewer invoked, and a slice whose tool failed is marked not done), and rounds that changed code have commits. For every finding left unfixed, read the code and judge the reason. "Small", "rare" or "single user" are failures.
 - Open the test diff yourself instead of trusting the PR text. Run `commands.test` in the worktree and report passed/total.
+- Run `apm-flow ci <pr> --timeout 10`. Any exit but 0 (a failed check, or one still running, on the head commit) is blocking: name each such check. The implementer must not ask for review on red CI.
 - UI changes: open the before and after screenshots and check that the change is visible. Judge against the repository's design documents at their strictest.
 - List **all** blocking issues and nits in one pass. On a re-check, only re-check the earlier blocking items.
 
