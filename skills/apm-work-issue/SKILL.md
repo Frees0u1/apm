@@ -2,7 +2,7 @@
 name: apm-work-issue
 description: Carries one GitHub issue through the APM workflow without supervision. Phases are implement (claim, confirm the problem, plan, build, three review rounds, open a PR), revise (apply the maintainer's feedback) and land (merge, deploy, verify, clean up). Use when the dispatcher or overseer starts a phase, or when asked to "work issue #123", "revise PR #130" or "land PR #130".
 license: MIT
-compatibility: Requires Node.js 22+, git, GitHub CLI 2.48+, the apm-flow CLI and a repository with .github/apm.yml.
+compatibility: Requires Node.js 22+, git, GitHub CLI 2.48+, the apm-flow CLI and a repository configured for APM (apm-flow init).
 ---
 
 # Work an issue
@@ -17,7 +17,7 @@ One issue runs in three phases. Each phase is one agent run. The dispatcher (`ap
 
 ## 0. Preflight
 
-Run `apm-flow doctor --offline`. If it exits non-zero, stop and end with a `needs-user` report whose `needs` is "apm-flow doctor failed; run the apm-setup skill". Do nothing else. Read `.github/apm.yml` for `maintainers`, `branchPrefix`, `worktreeDir`, `commands` and `agentPrefix`.
+Run `apm-flow doctor --offline`. If it exits non-zero, stop and end with a `needs-user` report whose `needs` is "apm-flow doctor failed; run the apm-setup skill". Do nothing else. Run `apm-flow config` for `maintainers`, `branchPrefix`, `worktreeDir`, `commands` and `agentPrefix` (it prints the effective config: your own git-ignored `.github/apm.yml` over the shared `.github/apm.example.yml`).
 
 ## Rules for every phase
 
@@ -26,6 +26,7 @@ Run `apm-flow doctor --offline`. If it exits non-zero, stop and end with a `need
 - **Maintainer comments outrank the issue body.** Read them all with `gh api repos/{owner}/{repo}/issues/<n>/comments --paginate`, plus PR reviews and inline comments. When they conflict with the body, follow the comments and say so in your plan.
 - Work only in the worktree `<worktreeDir>/issue-<n>` on branch `<branchPrefix><n>`. Never rename the branch: it is how the PR maps back to the issue. Never switch the primary checkout's branch, and never commit there.
 - Pushed branches are never rebased or force-pushed. Catch up with `git merge origin/<default branch>`.
+- Never commit `.github/apm.yml`: it is the maintainer's own git-ignored file. A setting the whole repository shares goes in `.github/apm.example.yml`; a personal one is not an issue for a PR.
 - Follow the repository's own `AGENTS.md` (or equivalent): code style, tests, release steps, and what only people may do.
 - Keep issue state labels exact: add the new state and remove the old one in the same step. For PRs use `apm-flow pr-label <pr> <state|none>`.
 - When the work turns out more than twice as large as the issue suggests, open a PR for the part that can merge on its own. File the rest as new issues with `PendingPick`, the same `Priority:*`, and dependencies written as `Depends on #<n>`. Set each new issue's native type with `gh api -X PATCH repos/{owner}/{repo}/issues/<new> -f type=<Bug|Feature|Task>` when the repository uses types, then hand back `split`.

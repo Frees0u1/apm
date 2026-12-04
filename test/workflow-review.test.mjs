@@ -6,7 +6,7 @@ import YAML from "yaml";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { assignDomains, DEFAULT_DOMAINS, plan, planSlices, reviewProviders, splitByModule } from "../workflow/lib/review.mjs";
 
-const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.yml"), "utf8");
+const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 // Template values overridden as objects (not text), validated like a real file.
 const parsed = (over = {}) => parseConfig(YAML.stringify({ ...YAML.parse(template), ...over }));
 const configWith = (over) => parsed(over).config;

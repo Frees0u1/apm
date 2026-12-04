@@ -32,24 +32,31 @@ The overseer skill runs the loop: it dispatches implementers, sends an independe
 ```sh
 npm install -g github:<owner>/paseo-apm       # Node 22+, GitHub CLI 2.48+
 cd your-repo
-apm-flow init                                 # .github/apm.yml, verifier memory, issue forms, PR template
+apm-flow init                                 # shared .github/apm.example.yml, your own .github/apm.yml, issue forms, PR template
 apm-flow labels sync
 apm-flow skills install --provider claude     # and/or --provider codex
 apm-flow doctor                               # every check green
 ```
 
-Or ask your agent to run the **apm-setup** skill once it is installed: it does all of the above idempotently, fills in the verifier memory from your `AGENTS.md`, and finishes when `apm-flow doctor` passes. Settings are documented in [workflow/spec/config.md](workflow/spec/config.md). A minimal `.github/apm.yml`:
+Or ask your agent to run the **apm-setup** skill once it is installed: it does all of the above idempotently, fills in the verifier memory from your `AGENTS.md`, and finishes when `apm-flow doctor` passes. Settings are documented in [workflow/spec/config.md](workflow/spec/config.md).
+
+The config is two files. **`.github/apm.example.yml` is committed**: the repository's shared settings, which CI, the board and every clone read. **`.github/apm.yml` is yours and git-ignored**: only what you choose differently (provider, models, cap, schedule, notifications, report language, identity), layered over the example. `apm-flow config` prints the result. Never commit `.github/apm.yml`; agents don't either.
 
 ```yaml
+# .github/apm.example.yml (committed)
 maintainers: ["@owner"]           # "@owner" is the repository owner
 commands:
   test: npm test
   setup: npm ci
-dispatch:
-  provider: claude
 labels:                           # apm-flow init writes the full default list
   - {name: PendingPick, group: state, color: "0E8A16", description: Ready for an agent}
   # ...
+```
+
+```yaml
+# .github/apm.yml (yours, git-ignored)
+report: {language: zh-CN}
+dispatch: {provider: codex, maxImplementers: 3}
 ```
 
 | Provider | Headless run | Review tool | Skills | Verifier |
@@ -84,7 +91,7 @@ Agents act as your `gh` login by default. `identity: app` makes them write as a 
 | Codex | the same CLI | `apm-flow skills install --provider codex`; Codex runs work-issue, polish-pr and the verifier |
 | Unattended runs | the same CLI | `schedule.jobs: [dispatch]` in `.github/apm.yml`, then `apm-flow schedule install` |
 
-**The board only.** It reads each repository's `.github/apm.yml` if present and uses the defaults otherwise, so a repository needs nothing else. Its own settings (repositories, gh account) live in Paseo ([OVERVIEW.md](OVERVIEW.md)).
+**The board only.** It reads each repository's `.github/apm.example.yml` (or, in a repository from before the split, a committed `.github/apm.yml`) and uses the defaults otherwise, so a repository needs nothing else. Its own settings (repositories, gh account) live in Paseo ([OVERVIEW.md](OVERVIEW.md)).
 
 **Claude Code, interactive.**
 1. Run `apm-flow init` and `apm-flow labels sync` in the repository.

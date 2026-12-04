@@ -48,7 +48,7 @@ test("cli: after `--` everything is positional, so an entry may start with a das
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
   spawnSync("git", ["init", "-q"], { cwd: repo });
   fs.mkdirSync(path.join(repo, ".github"));
-  const template = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.yml"), "utf8");
+  const template = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
   fs.writeFileSync(path.join(repo, ".github", "apm.yml"), template.replace("[octocat]", "[alice]"));
   fs.mkdirSync(path.join(repo, ".github", "apm"));
   fs.writeFileSync(path.join(repo, ".github", "apm", "verifier-memory.md"), MEMORY_TEMPLATE);

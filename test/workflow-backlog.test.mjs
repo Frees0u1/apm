@@ -11,7 +11,7 @@ import { backlogCandidates } from "../workflow/lib/protocol.mjs";
 import { stateDir } from "../workflow/lib/state.mjs";
 import { backlogBudget } from "../workflow/lib/watch.mjs";
 
-const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.yml"), "utf8");
+const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const withArea = template.replace(/^labels:\n/m, 'labels:\n  - {name: "Area:design", group: area, color: "FFFFFF"}\n');
 // A non-git root, so the state directory is local/<name> under a temporary XDG_STATE_HOME.
 process.env.XDG_STATE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "apm-state-"));
