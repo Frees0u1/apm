@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { CONFIG_PATH, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
-import { LEVEL, WRAPPER_DIR, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
+import { GH_HELPER_RE, LEVEL, WRAPPER_DIR, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
 import { isMaintainer } from "./protocol.mjs";
@@ -150,7 +150,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
     add(check("identity.keys", keys, keys ? `App keys in ${appDir(slug)}` : `missing ${appDir(slug)}/{client-id,app.pem}`, `apm-flow identity keys --slug <app slug> (${SETUP}, step 9)`));
     // git pushes take the token from gh only through gh's credential helper.
     const helper = p.run("git", ["config", "--get-all", "credential.https://github.com.helper"]);
-    const viaGh = /gh(\s|")+auth(\s)+git-credential/.test(helper.out) || /gh auth git-credential/.test(p.run("git", ["config", "--get-all", "credential.helper"]).out);
+    const viaGh = GH_HELPER_RE.test(helper.out) || GH_HELPER_RE.test(p.run("git", ["config", "--get-all", "credential.helper"]).out);
     add(check("identity.git", viaGh, viaGh ? "git uses gh's credentials" : "git does not use gh's credentials, so pushes may not be the App's", "gh auth setup-git", "warn"));
     if (keys && !offline) {
       const mode = p.mode ? p.mode(path.join(appDir(slug), "app.pem")) : (() => { try { return fs.statSync(path.join(appDir(slug), "app.pem")).mode; } catch { return null; } })();

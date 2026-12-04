@@ -13,13 +13,13 @@ Every step is idempotent: check first, change only what is missing, and never ov
 
 The mechanical part is a script; run it before anything else and let it lead:
 
-1. If `apm-flow` is not found, install it: `npm install -g github:Frees0u1/paseo-apm` (Node.js 22+ and git needed; see step 2 if they are missing).
+1. If `apm-flow` is not found, install it: `npm install -g github:Frees0u1/paseo-apm` (Node.js 22+ and git needed; see step 2 if they are missing). A fork uses its own owner; pin a release with `#v<version>`.
 2. In the repository's primary checkout, run `apm-flow setup`. In order, it:
    - checks the tools, the `gh` sign-in and push access;
    - runs `apm-flow init`, `apm-flow labels sync` and `apm-flow skills install` for the agent CLIs it finds;
    - runs doctor.
-3. If it prints `STOP`, do what its fix line says when you can (a command in this repository). When it needs the maintainer's hands, such as installing software or `gh auth login`, tell them the exact command and wait. Then run `apm-flow setup` again.
-4. When it passes, it prints "What is left". Do those items with the steps below: the repository's settings (step 4), the verifier memory, the bot identity (step 9).
+3. If it prints `STOP`, do what the lines under it say when you can (a command in this repository). When it needs the maintainer's hands, such as installing software or `gh auth login`, tell them the exact command and wait. Then run `apm-flow setup` again.
+4. When it passes, it prints "What is left". If it says to restart agent sessions and this session started before the skills were installed, tell the maintainer to restart and to ask a new session for this skill. Otherwise do the items with the steps below: the repository's settings (step 4), the verifier memory, committing the new files (step 10), and the bot identity (step 9).
 
 The steps below say what the script does and what it cannot: judgment and the maintainer's choices.
 

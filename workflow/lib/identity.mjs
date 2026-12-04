@@ -129,7 +129,7 @@ export async function appFacts(slug, { fetchImpl = fetch, dir = appDir(slug) } =
 }
 
 // GitHub saves a generated key as <slug>.<date>.private-key.pem in the browser's download folder: the newest one.
-export const downloadsDir = () => path.join(home(), "Downloads");
+export const downloadsDir = () => process.env.XDG_DOWNLOAD_DIR || path.join(home(), "Downloads");
 export function findDownloadedKey(appSlug, dir = downloadsDir()) {
   let names = [];
   try {
@@ -137,17 +137,36 @@ export function findDownloadedKey(appSlug, dir = downloadsDir()) {
   } catch {
     return null;
   }
-  const keys = names
-    .filter((n) => n.toLowerCase().startsWith(`${appSlug.toLowerCase()}.`) && n.endsWith(".private-key.pem"))
-    .map((n) => path.join(dir, n))
-    .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
-  return keys[0] || null;
+  const keys = [];
+  for (const n of names) {
+    if (!n.toLowerCase().startsWith(`${appSlug.toLowerCase()}.`) || !n.endsWith(".private-key.pem")) continue;
+    try {
+      const st = fs.statSync(path.join(dir, n));
+      if (st.isFile()) keys.push({ file: path.join(dir, n), mtime: st.mtimeMs });
+    } catch {}
+  }
+  return keys.sort((a, b) => b.mtime - a.mtime)[0]?.file || null;
 }
 
 // Whether git pushes to GitHub with gh's credentials (gh auth setup-git), in any credential.helper setting.
+export const GH_HELPER_RE = /gh(\.exe)?['"]?\s+auth\s+git-credential/;
 export function gitUsesGh(cwd) {
   const r = spawnSync("git", ["config", "--get-regexp", "^credential\\..*helper$"], { cwd, encoding: "utf8" });
-  return /gh(\.exe)?['"]? auth git-credential/.test(r.stdout || "");
+  return GH_HELPER_RE.test(r.stdout || "");
+}
+
+// The one thing to do now in the bot-identity setup, as a command or a link, so nobody has to work out the order.
+export function nextIdentityStep({ slug, keys, facts, perms, config, ghFirst, gitViaGh, provider = "claude" }) {
+  const appSlug = facts?.app?.slug || config.appSlug || "<the App's slug>";
+  if (!keys) return `open the link in step 1 and click "Create GitHub App"; on the App's settings page click "Generate a private key", then run: apm-flow identity keys --slug <the App's slug>`;
+  if (facts.error === "keys") return `${facts.detail}. Generate a new private key on the App's settings page, then run: apm-flow identity keys --slug ${appSlug}`;
+  if (!facts.app || (facts.error && facts.installed !== false)) return `GitHub could not be asked (${facts.detail}); check the network and run apm-flow identity guide again`;
+  if (!facts.installed) return `install the App on ${slug} (choose "Only select repositories"): ${facts.installUrl}`;
+  if (perms?.length) return `give the App the missing permissions (step 4): ${facts.app.url} → Permissions & events, then accept them on ${facts.installation.settings}`;
+  if (config.identity !== "app" || config.appSlug !== facts.app.slug) return `apm-flow identity keys --slug ${facts.app.slug}`;
+  if (!ghFirst) return `apm-flow identity session --provider ${provider}`;
+  if (!gitViaGh) return "gh auth setup-git";
+  return "nothing: run apm-flow doctor, then start new agent sessions";
 }
 
 // The permissions as GitHub's App form shows them, under "Repository permissions": one line each.

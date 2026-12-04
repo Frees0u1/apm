@@ -221,13 +221,16 @@ async function setupCommand() {
   const self = (args) => spawnSync(process.execPath, [process.argv[1], ...args], { encoding: "utf8" });
   const indent = (t) => (t || "").trim().split("\n").filter(Boolean).map((l) => `       ${l}`).join("\n");
   const ok = (title, detail) => console.log(`ok   ${title}${detail ? `\n${indent(detail)}` : ""}`);
-  const stop = (title, fix) => {
-    console.log(`STOP ${title}\n${indent(fix)}\n\nFix that, then run apm-flow setup again: every step it already did is kept.`);
+  const stop = (title, todo) => {
+    console.log(`STOP ${title}\n${indent(todo)}\n\nDo that, then run apm-flow setup again: what it already did is kept.`);
     process.exit(1);
   };
+  // A version only from a command that ran and succeeded: a stub that fails (macOS's git without developer tools)
+  // counts as missing.
   const version = (cmd, args) => {
     const r = spawnSync(cmd, args, { encoding: "utf8" });
-    return r.error ? null : ((r.stdout || "") + (r.stderr || "")).match(/(\d+\.\d+(\.\d+)?)/)?.[1] || "0";
+    if (r.error || r.status !== 0) return null;
+    return ((r.stdout || "") + (r.stderr || "")).match(/(\d+\.\d+(\.\d+)?)/)?.[1] || null;
   };
   const atLeast = (v, min) => {
     const [a, b] = [v, min].map((x) => x.split(".").map(Number));
@@ -235,44 +238,61 @@ async function setupCommand() {
     return true;
   };
 
-  // 1. Tools.
-  if (!atLeast(process.versions.node, "22.0.0")) stop(`Node.js ${process.versions.node} is too old`, "install Node.js 22 or newer: https://nodejs.org (or your package manager), then reinstall apm-flow");
+  // 1. Tools, all checked before anything is written.
+  if (!atLeast(process.versions.node, "22.0.0")) stop(`Node.js ${process.versions.node} is too old`, "install Node.js 22 or newer: https://nodejs.org (or your package manager), then install apm-flow again");
   ok(`Node.js ${process.versions.node}`);
   const git = version("git", ["--version"]);
-  if (!git) stop("git is not installed", "install git: https://git-scm.com/downloads");
+  if (!git) stop("git is missing or does not run", "install git: https://git-scm.com/downloads (macOS: xcode-select --install)");
   ok(`git ${git}`);
   const gh = version("gh", ["--version"]);
-  if (!gh) stop("the GitHub CLI (gh) is not installed", "install it: https://cli.github.com (macOS: brew install gh)");
+  if (!gh) stop("the GitHub CLI (gh) is missing or does not run", "install it: https://cli.github.com (macOS: brew install gh)");
   if (!atLeast(gh, "2.48.0")) stop(`gh ${gh} is too old`, "update it to 2.48 or newer: https://cli.github.com (macOS: brew upgrade gh)");
   ok(`gh ${gh}`);
+  const providers = wanted ? wanted.split(",").map((x) => x.trim()).filter(Boolean) : ["claude", "codex"].filter((c) => version(c, ["--version"]));
+  if (!providers.length) stop("no agent CLI found", "install Claude Code (https://claude.com/claude-code) or Codex (https://github.com/openai/codex); or name yours with --provider <name>");
+  ok(`agent CLI: ${providers.join(", ")}`);
 
   // 2. GitHub sign-in.
   const login = spawnSync("gh", ["api", "user", "--jq", ".login"], { encoding: "utf8" });
   if (login.status !== 0) stop("gh is not signed in to GitHub", "run: gh auth login   (choose GitHub.com, HTTPS, and sign in with a browser)");
-  ok(`signed in to GitHub as ${login.stdout.trim()}`);
+  const me = login.stdout.trim();
+  ok(`signed in to GitHub as ${me}`);
 
-  // 3. The repository.
-  let root, slug;
+  // 3. The repository: a clone of a GitHub repository this login can push to.
+  let root;
   try {
     root = repoRoot();
-    slug = repoSlug(root);
   } catch {
-    stop("this is not a git repository with a GitHub remote", "cd into your repository's folder (a clone of a GitHub repository), then run apm-flow setup there");
+    stop("this folder is not a git repository", "cd into your repository's folder (a clone of your GitHub repository), then run apm-flow setup there");
   }
-  const perm = spawnSync("gh", ["api", `repos/${slug}`, "--jq", ".permissions.push"], { encoding: "utf8" });
-  if (perm.stdout.trim() !== "true") stop(`${login.stdout.trim()} cannot push to ${slug}`, "ask an owner of the repository for write access, or sign in with another account: gh auth login");
-  ok(`repository ${slug} (${root})`);
+  const slug = repoSlug(root);
+  if (slug.startsWith("local/")) stop("this repository has no GitHub remote", "its origin must be a GitHub repository. Check with: git remote -v. To add one: git remote add origin https://github.com/<owner>/<repo>.git");
+  const repo = spawnSync("gh", ["api", `repos/${slug}`, "--jq", ".permissions.push"], { encoding: "utf8" });
+  if (repo.status !== 0) stop(`GitHub does not show ${slug} to ${me}`, `${(repo.stderr || "").trim().split("\n")[0]}\nCheck the remote (git remote -v), or sign in with the account that has access: gh auth login`);
+  if (repo.stdout.trim() !== "true") stop(`${me} cannot push to ${slug}`, "ask an owner of the repository for write access, or sign in with another account: gh auth login");
+  ok(`repository ${slug}`);
 
   // 4. Config and repository files.
   const freshExample = !fs.existsSync(path.join(root, EXAMPLE_PATH));
-  if (dryRun) ok("config", freshExample ? `would run apm-flow init (writes ${EXAMPLE_PATH}, ${CONFIG_PATH}, issue forms, PR template)` : `${EXAMPLE_PATH} exists; would run apm-flow init for anything missing`);
+  if (dryRun) ok("config", freshExample ? `would run apm-flow init: writes ${EXAMPLE_PATH}, ${CONFIG_PATH}, issue forms and a PR template` : `${EXAMPLE_PATH} exists; would run apm-flow init for anything missing`);
   else {
     const r = self(["init"]);
     if (r.status !== 0) stop("apm-flow init failed", r.stderr || r.stdout);
     ok("config (apm-flow init)", r.stdout.replace(/^Next:.*$/m, ""));
   }
+  // The headless agent CLI must be one this machine has: otherwise doctor fails on every run.
+  if (!freshExample || !dryRun) {
+    const config = loadConfig(root);
+    if (!providers.includes(config.dispatch.provider)) {
+      if (dryRun) ok("agent CLI for unattended work", `would set dispatch.provider: ${providers[0]} in ${CONFIG_PATH} (now ${config.dispatch.provider}, not installed)`);
+      else {
+        setPersonal(root, { "dispatch.provider": providers[0] });
+        ok("agent CLI for unattended work", `set dispatch.provider: ${providers[0]} in ${CONFIG_PATH} (${config.dispatch.provider} is not installed)`);
+      }
+    }
+  }
 
-  // 5. Labels.
+  // 5. Labels (a dry run cannot preview them before init wrote the label list).
   if (!dryRun || !freshExample) {
     const r = self(["labels", "sync", ...(dryRun ? ["--dry-run"] : [])]);
     if (r.status !== 0) stop("apm-flow labels sync failed", r.stderr || r.stdout);
@@ -284,8 +304,6 @@ async function setupCommand() {
   }
 
   // 6. Skills for each agent CLI.
-  const providers = wanted ? wanted.split(",").map((x) => x.trim()).filter(Boolean) : ["claude", "codex"].filter((c) => version(c, ["--version"]));
-  if (!providers.length) stop("no agent CLI found", "install one: Claude Code (https://claude.com/claude-code) or Codex (https://github.com/openai/codex), then run apm-flow setup again; or name yours with --provider <name>");
   for (const name of providers) {
     if (dryRun) {
       ok(`skills for ${name}`, `would run apm-flow skills install --provider ${name}`);
@@ -295,7 +313,7 @@ async function setupCommand() {
     if (r.status !== 0) stop(`installing the skills for ${name} failed`, `${(r.stderr || r.stdout).trim()}\nIf it names folders that are not apm's, look at them; replace them only if they are old copies: apm-flow skills install --provider ${name} --force`);
     ok(`skills for ${name} (apm-flow skills install --provider ${name})`);
   }
-  if (dryRun) return console.log("\nDry run: nothing was written. Run apm-flow setup to do it.");
+  if (dryRun) return console.log("\nDry run: nothing was written. The checks and \"What is left\" come with the real run: apm-flow setup.");
 
   // 7. Doctor.
   const results = runDoctor({ cwd: root });
@@ -304,15 +322,16 @@ async function setupCommand() {
   if (bad.length) stop(`apm-flow doctor: ${bad.length} check(s) failed`, bad.map((r) => `${r.id}: ${r.detail}\nfix: ${r.fix}`).join("\n"));
   ok("apm-flow doctor: every required check passes", warns.map((r) => `warn ${r.id}: ${r.detail}`).join("\n"));
 
-  // 8. What is left.
+  // 8. What is left, in the order to do it.
   const config = loadConfig(root);
   const memory = path.join(root, config.verifierMemory);
-  const left = [];
+  const changed = spawnSync("git", ["status", "--porcelain", "--", ".github", ".gitignore"], { cwd: root, encoding: "utf8" }).stdout.trim();
+  const left = [`Restart your agent sessions (${providers.join(", ")}), so they load the skills just installed.`];
   if (freshExample || (fs.existsSync(memory) && fs.readFileSync(memory, "utf8") === MEMORY_TEMPLATE))
-    left.push(`Ask your agent: "Run the apm-setup skill." It confirms the repository's settings in ${EXAMPLE_PATH} (maintainers, test and setup commands) and fills the verifier memory from your AGENTS.md. Then commit the new .github files in a pull request.`);
-  if (config.identity !== "app") left.push("Strongly recommended: give your agents their own GitHub identity (a GitHub App). Run apm-flow identity guide and follow its Next line, or ask your agent to run the apm-setup skill, step 9.");
-  else if (warns.some((r) => r.id.startsWith("identity."))) left.push("Finish the bot identity: apm-flow identity guide (its Next line says what to do).");
-  left.push(`Restart your agent sessions (${providers.join(", ")}) so they load the skills.`);
+    left.push(`In a new agent session, in this folder, say: "Run the apm-setup skill." It confirms this repository's settings with you (maintainers, test and setup commands) and fills the verifier memory from your AGENTS.md.`);
+  if (changed) left.push(`Commit the new and changed files (${changed.split("\n").map((l) => l.slice(3)).join(", ")}) on a branch and open a pull request; the apm-setup skill does this for you. Never commit ${CONFIG_PATH}: it is yours and git-ignored.`);
+  if (config.identity !== "app") left.push("Strongly recommended: give your agents their own GitHub identity (a GitHub App), so their work is told apart from yours. Run apm-flow identity guide and do its Next line, again after each step (about five minutes).");
+  else if (warns.some((r) => r.id.startsWith("identity."))) left.push("Finish the bot identity: apm-flow identity guide, then do its Next line.");
   console.log(`\nWhat is left:\n${left.map((l, i) => `${i + 1}. ${l}`).join("\n")}`);
 }
 
@@ -341,26 +360,7 @@ async function identityCommand(sub) {
     const perms = facts?.installation ? ident.missingPermissions(facts.installation.permissions, ident.requiredPermissions({ hasWorkflows })) : null;
     const gitViaGh = ident.gitUsesGh(root);
     const provider = config.dispatch?.provider || "claude";
-    // The one thing to do now, as a command or a link, so nobody has to work out the order.
-    const next = !keys
-      ? `open the link in step 1 and click "Create GitHub App"; on the App's page click "Generate a private key", then run: apm-flow identity keys --slug <the App's slug>`
-      : facts.error === "keys"
-        ? `${facts.detail}. Generate a new private key on the App's page, then run: apm-flow identity keys --slug ${config.appSlug || "<the App's slug>"}`
-        : !facts.app
-          ? `GitHub could not be asked (${facts.detail}); check the network and run this again`
-          : !facts.installed
-            ? `install the App on ${slug} (choose "Only select repositories"): ${facts.installUrl}`
-            : facts.error
-              ? `GitHub could not be asked (${facts.detail}); run this again`
-              : perms.length
-                ? `give the App the missing permissions (step 4): ${facts.app.url} → Permissions & events, then accept them on ${facts.installation.settings}`
-                : config.identity !== "app" || config.appSlug !== facts.app.slug
-                  ? `apm-flow identity keys --slug ${facts.app.slug}`
-                  : !ghFirst
-                    ? `apm-flow identity session --provider ${provider}`
-                    : !gitViaGh
-                      ? "gh auth setup-git"
-                      : "nothing: run apm-flow doctor, then start new agent sessions";
+    const next = ident.nextIdentityStep({ slug, keys, facts, perms, config, ghFirst, gitViaGh, provider });
     return console.log(
       [
         `Bot identity for ${slug}: agents write to GitHub as a GitHub App, so their issues, PRs and comments are told apart from yours and you approve their PRs with the Approve button. Recommended. It gives attribution, not isolation: agents can still reach your own gh login.`,
@@ -370,11 +370,11 @@ async function identityCommand(sub) {
         `      Under "Repository permissions" it must show (set these by hand if you reuse an App or the link did not fill them):`,
         ...ident.permissionLines(ident.requiredPermissions({ hasWorkflows })).map((l) => `        - ${l}`),
         `      and ${ident.PERMISSIONS_REST}.`,
-        `${done(keys && facts?.app)} 2. On the App's page, generate a private key (a .pem download), then run:${keyNote}`,
+        `${done(keys && facts?.app)} 2. On the App's settings page, under "Private keys", click "Generate a private key" (a .pem download), then run the line below. The slug is the last part of the App's public link, github.com/apps/<slug>.${keyNote}`,
         `      apm-flow identity keys --slug <the App's slug>`,
-        `${done(facts?.installed)} 3. Install the App on ${slug} only${facts?.installUrl ? `: ${facts.installUrl}` : " (\"Install App\" on the App's page)"}.`,
+        `${done(facts?.installed)} 3. Install the App on ${slug} only (before or after step 2)${facts?.installUrl ? `: ${facts.installUrl}` : " (\"Install App\" on the App's page)"}.`,
         `${done(perms && !perms.length)} 4. The installation has accepted those permissions${perms?.length ? ` (missing: ${ident.permissionLines(Object.fromEntries(perms.map((m) => [m.name, m.want]))).join(", ")}; when you change an App's permissions later, its owner accepts them on the installation's page)` : ""}.`,
-        `${done(config.identity === "app")} 5. identity: app and appSlug in your .github/apm.yml (step 2 sets them).`,
+        `${done(config.identity === "app")} 5. identity: app and appSlug in your .github/apm.yml (automatic: step 2 sets them).`,
         `${done(ghFirst)} 6. Agent sessions run the gh wrapper first: apm-flow identity session --provider <claude|codex>.`,
         `${done(gitViaGh)} 7. git pushes with gh's credentials: gh auth setup-git.`,
         "",
@@ -394,14 +394,20 @@ async function identityCommand(sub) {
       try {
         clientId = execFileSync("gh", ["api", `apps/${appSlug}`, "--jq", ".client_id"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
       } catch {}
-      if (!clientId) fail(`could not look up App ${appSlug} on GitHub (is the slug right? the last part of github.com/apps/<slug>). Or pass --client-id <the App's Client ID>.`);
+      if (!clientId) fail(`could not look up App ${appSlug} on GitHub. Check the slug: the last part of the App's public link, github.com/apps/<slug>. If it is right, copy the "Client ID" from the App's settings page (github.com/settings/apps/${appSlug}, or under your organization's Developer settings) and run again with --client-id <it>.`);
     }
     let pem = option("--pem", null);
-    if (!pem) {
-      pem = ident.findDownloadedKey(appSlug);
-      if (!pem) fail(`no ${appSlug}.*.private-key.pem in ${ident.downloadsDir()}. Generate a private key on the App's page (github.com/settings/apps/${appSlug}), or pass --pem <file>.`);
-      console.log(`using ${pem}`);
-    }
+    const saved = ident.appDir(slug);
+    if (!pem) pem = ident.findDownloadedKey(appSlug);
+    if (pem) console.log(`using ${pem}`);
+    else if (fs.existsSync(path.join(saved, "app.pem"))) {
+      // The downloaded key was deleted after an earlier run: check the saved one and set the config again.
+      const facts = await ident.appFacts(slug);
+      if (facts.error === "keys") fail(`${facts.detail}. Generate a new private key on github.com/settings/apps/${appSlug}, then run this again.`);
+      if (facts.app && facts.app.slug !== appSlug) fail(`the saved key belongs to App ${facts.app.slug}, not ${appSlug}; generate a key for ${appSlug}, then run this again`);
+      setPersonal(root, { identity: "app", appSlug });
+      return console.log(`using the key already saved in ${saved}; your .github/apm.yml now has identity: app, appSlug: ${appSlug}`);
+    } else fail(`no ${appSlug}.*.private-key.pem in ${ident.downloadsDir()}. Generate a private key on the App's settings page (github.com/settings/apps/${appSlug}, "Private keys"), or pass --pem <file>.`);
     let key;
     try {
       key = fs.readFileSync(pem, "utf8");
@@ -463,16 +469,12 @@ async function identityCommand(sub) {
   fail("identity guide|prompt|keys|session|path|token");
 }
 
-// Sets top-level keys in the maintainer's own .github/apm.yml, keeping its comments and the rest.
+// Sets keys ("a.b" for nested ones) in the maintainer's own .github/apm.yml, keeping its comments and the rest.
 function setPersonal(root, values) {
   const file = path.join(root, CONFIG_PATH);
-  let text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-  for (const [k, v] of Object.entries(values)) {
-    const line = `${k}: ${v}`;
-    const re = new RegExp(`^${k}:.*$`, "m");
-    text = re.test(text) ? text.replace(re, line) : `${text}${text && !text.endsWith("\n") ? "\n" : ""}${line}\n`;
-  }
-  fs.writeFileSync(file, text);
+  const doc = YAML.parseDocument(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
+  for (const [k, v] of Object.entries(values)) doc.setIn(k.split("."), v);
+  fs.writeFileSync(file, String(doc));
   ensureIgnored(root, CONFIG_PATH);
 }
 
