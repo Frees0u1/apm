@@ -51,6 +51,8 @@ const DEFAULTS = {
   board: { unblockTo: "PendingPick", verdictPattern: "verdict|review", blockedTemplate: "" },
   dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxImplementers: 5, timeoutMinutes: 240, cooldownMinutes: 30, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
   quota: { enabled: false, pausePercent: 90, providers: {} },
+  // apm-flow stats: model id -> USD per million tokens, over the built-in Claude list (workflow/lib/stats.mjs).
+  stats: { prices: {} },
   providers: {},
   notify: [],
   labels: [],
@@ -93,7 +95,7 @@ export function parseConfig(text) {
 
 export function validateConfig(raw) {
   const c = { ...DEFAULTS, ...raw };
-  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "intake"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
+  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "intake", "stats"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
   c.dispatch.backlog = { ...DEFAULTS.dispatch.backlog, ...(isObj(raw.dispatch?.backlog) ? raw.dispatch.backlog : {}) };
   c.dispatch.roles = isObj(raw.dispatch?.roles) ? { ...raw.dispatch.roles } : {};
   c.quota.providers = isObj(raw.quota?.providers) ? { ...raw.quota.providers } : {};
@@ -187,6 +189,14 @@ export function validateConfig(raw) {
   else for (const p of r.providers) if (!knownTarget(p)) errors.push(`review.providers: "${p}" needs providers.${p}`);
   if (!Number.isInteger(r.maxReviewers) || r.maxReviewers < 1) errors.push("review.maxReviewers: a whole number of at least 1");
   if (!Array.isArray(r.domains) || r.domains.some((d) => !isObj(d) || typeof d.name !== "string" || !strList(d.paths) || !d.paths.length)) errors.push("review.domains: a list of {name, paths: [globs], focus}");
+  if (raw.stats !== undefined && raw.stats !== null && !isObj(raw.stats)) errors.push("stats: a mapping with prices");
+  else if (!isObj(c.stats.prices)) errors.push("stats.prices: a mapping of model id to {input, output, cacheRead, cacheWrite, cacheWrite1h} in USD per million tokens");
+  else
+    for (const [model, p] of Object.entries(c.stats.prices)) {
+      const num = (v) => typeof v === "number" && v >= 0;
+      if (!isObj(p) || !num(p.input) || !num(p.output) || ["cacheRead", "cacheWrite", "cacheWrite1h"].some((k) => p[k] !== undefined && !num(p[k])) || Object.keys(p).some((k) => !["input", "output", "cacheRead", "cacheWrite", "cacheWrite1h"].includes(k)))
+        errors.push(`stats.prices.${model}: {input, output} and optionally cacheRead, cacheWrite, cacheWrite1h, each a number of USD per million tokens`);
+    }
   if (typeof c.report.language !== "string" || !/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(c.report.language)) errors.push("report.language: a language tag such as en or zh-CN");
   if (typeof c.approveCommand !== "string" || !/^\S+$/.test(c.approveCommand)) errors.push("approveCommand: one word, e.g. /approve");
   if (typeof c.verifierMemory !== "string" || !insideRepo(c.verifierMemory)) errors.push("verifierMemory: a path inside the repository");

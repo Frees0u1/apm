@@ -57,6 +57,7 @@ Every key is optional except `maintainers` and `labels`.
 | `quota.enabled` | `false` | Pause new work (or fall back to the next participating provider) when usage reaches `quota.pausePercent`. May be updated directly via `apm-flow quota set`. |
 | `quota.pausePercent` | `90` | Global threshold for any usage window (1–100). |
 | `quota.providers` | `{}` | Optional per-provider overrides (`<name>: {enabled, pausePercent}`), allowing independent thresholds per provider. |
+| `stats.prices` | `{}` | Prices for `apm-flow stats`, over its built-in Claude API list: `<model id>: {input, output, cacheRead, cacheWrite, cacheWrite1h}` in USD per million tokens. `input` and `output` are required; a missing cache price is 0.1x (read), 1.25x (write) or 2x (1-hour write) the input price. A model id matches exactly, without a `-YYYYMMDD` suffix, or by the longest listed prefix. |
 | `review.providers` | `[]` | Reviewers for the parallel review round, assigned round-robin in this order. `[]` means `dispatch.roles.reviewer`, else `dispatch.providers`, else `dispatch.provider` then every provider under `providers`. |
 | `review.maxReviewers` | `2` | At most this many parallel reviewers (slices). |
 | `review.domains` | frontend, backend, docs | `[{name, paths: [globs], focus}]` in priority order. Tests follow the code they test, and unmatched files go to `other`. |
