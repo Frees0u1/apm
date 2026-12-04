@@ -158,7 +158,6 @@
   .reqchip.fail{color:var(--statusDanger)}
   .ib.cnt{position:relative}
   .ib.cnt .n{position:absolute;top:4px;right:3px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--surface2);color:var(--foreground);font-size:11px;font-weight:600;line-height:16px;text-align:center}
-  .spin{animation:none}
   /* compose: a message composer, not a form */
   .scrim.mid{align-items:center}
   .dlg{background:var(--surface0);border:1px solid var(--border);border-radius:12px;width:560px;max-width:calc(100vw - 48px);max-height:calc(100vh - 80px);display:flex;flex-direction:column;overflow:hidden}
@@ -187,7 +186,9 @@
   .toast{max-width:calc(100vw - 32px)}
   .toast .msg{display:flex;flex-direction:column;gap:2px;min-width:0}
   .toast .msg small{font-size:12px;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .toast .act{text-decoration:underline;text-underline-offset:2px;font-weight:600;margin-left:8px;white-space:nowrap}
+  .toast .act{text-decoration:underline;text-underline-offset:2px;font-weight:600;white-space:nowrap;color:inherit;background:none;font-size:13px;min-height:32px;padding:0 6px}
+  .compact .toast .act{min-height:44px}
+  .toast{padding-top:4px;padding-bottom:4px}
   .card.fresh{border-color:var(--accent)}
   .notif{position:fixed;left:8px;right:8px;top:8px;background:var(--surface1);border:1px solid var(--border);border-radius:14px;padding:10px 12px;display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:18px}
   .notif .ico{width:28px;height:28px;border-radius:7px;background:var(--foreground);color:var(--surface0);display:grid;place-items:center;flex:none}
@@ -385,14 +386,9 @@ function states() {
 Object.assign(P, {
   plus:'<path d="M5 12h14M12 5v14"/>',
   loader:'<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
-  pencil:'<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
-  right:'<path d="m9 18 6-6-6-6"/>',
   inbox:'<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
-  help:'<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/>',
   redo:'<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
-  sqcheck:'<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/>',
   arrowup:'<path d="m5 12 7-7 7 7M12 19V5"/>',
-  search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
 });
 const step = q.get('step') || 'compose';
 const NEW_BTN = `<button class="btn newreq" aria-label="New request">${I('plus','i14')}New request</button>`;
@@ -425,8 +421,8 @@ function kitStates() { // the request views show the kit's state names (Blocked,
   if (i >= 0) { STATES[i] = 'Blocked'; ISSUES.Blocked = ISSUES.PendingUser; delete ISSUES.PendingUser; }
 }
 const INBOX = (n, what) => `<button class="ib cnt" aria-label="Requests, ${n} ${what}">${I('inbox')}<span class="n">${n}</span></button>`;
-const CHIP = (what) => what === 'filing' ? `<span class="reqchip" role="button" aria-label="Requests, 1 filing">${I('loader','i14')}Filing 1</span>`
-  : what === 'failed' ? `<span class="reqchip fail" role="button" aria-label="Requests, 1 failed">${I('alert','i14')}1 failed</span>` : '';
+const CHIP = (what) => what === 'filing' ? `<button class="reqchip" aria-label="Requests: Filing 1">${I('loader','i14')}Filing 1</button>`
+  : what === 'failed' ? `<button class="reqchip fail" aria-label="Requests: 1 failed">${I('alert','i14')}1 failed</button>` : '';
 function compactBoard(cur, fresh=null) {
   const list = fresh ? [[fresh.n, fresh.title, 'now'], ...ISSUES[cur]] : ISSUES[cur];
   return `<header class="host-head">APM</header>${bar('tasks')}<div class="pills" role="tablist">${STATES.map(s=>`<button class="${s===cur?'on':''}" role="tab">${s}<span class="n">${ISSUES[s].length + (fresh&&s===cur?1:0)}</span></button>`).join('')}</div>
@@ -436,7 +432,7 @@ const sheetWrap = (title, sub, body) => `<div class="scrim"><div class="sheet" r
   <h4 style="padding:4px 16px 12px">${title}${sub?`<span class="sub">${sub}</span>`:''}</h4><div class="sb">${body}</div></div></div>`;
 const dialogWrap = (title, sub, body) => `<div class="scrim mid"><div class="dlg" role="dialog" aria-label="${title}">
   <div class="hd"><h4>${title}${sub?`<span class="sub">${sub}</span>`:''}</h4><button class="ib" aria-label="Close">${I('x')}</button></div><div class="bd">${body}</div></div></div>`;
-const toast = (icon, msg, sub, acts, style='') => `<div class="toast" role="status" style="${style}">${I(icon,'i14')}<span class="msg"><span>${msg}</span>${sub?`<small>${sub}</small>`:''}</span>${acts.map(a=>`<span class="act">${a}</span>`).join('')}</div>`;
+const toast = (icon, msg, sub, acts, style='') => `<div class="toast" role="status" style="${style}">${I(icon,'i14')}<span class="msg"><span>${msg}</span>${sub?`<small>${sub}</small>`:''}</span>${acts.map(a=>`<button class="act">${a}</button>`).join('')}</div>`;
 const notif = (title, body, when='now') => `<div class="notif" role="status"><span class="ico">${I('kanban','i14')}</span><span class="tx"><span style="display:flex"><b>${title}</b><span class="when">${when}</span></span><span>${body}</span></span></div>`;
 
 // Paseo's own agent chat, roughly (host UI, not drawn by the plugin). The issue card is the plugin's timeline renderer.
@@ -460,8 +456,9 @@ function request() {
   const multi = !compact; // the wide frames show a host with two repositories
   if (step === 'compose') {
     barExtra = compact ? '' : NEW_BTN;
-    if (compact) return host(compactBoard('Triage').replace(/^<header[^>]*>APM<\/header>/,''), 'APM') + sheetWrap('New request', repoSub(false), composer(d));
-    return tasks() + dialogWrap('New request', repoSub(multi), composer(d));
+    const empty = q.get('empty') === '1';
+    if (compact) return host(compactBoard('Triage').replace(/^<header[^>]*>APM<\/header>/,''), 'APM') + sheetWrap('New request', repoSub(false), composer(d, {empty}));
+    return tasks() + dialogWrap('New request', repoSub(multi), composer(d, {empty}));
   }
   if (step === 'filing') { // the sheet is gone the moment Send is pressed
     barExtra = compact ? INBOX(1, 'filing') : CHIP('filing') + NEW_BTN;
@@ -473,16 +470,16 @@ function request() {
     const t = toast('cc', `Filed #${d.n} in ${LAND}`, d.title, ['Open', 'Change', 'Undo'], compact ? 'bottom:88px;width:calc(100vw - 32px)' : '');
     if (compact) return host(compactBoard(LAND, d).replace(/^<header[^>]*>APM<\/header>/,''), 'APM') + t;
     ISSUES[LAND].unshift([d.n, d.title, 'now']);
-    return tasks().replace('class="card "', 'class="card fresh"') + t;
+    return tasks().replace(`class="card " aria-label="#${d.n} `, `class="card fresh" aria-label="#${d.n} `) + t;
   }
   if (step === 'notified') { // the app was in the background: Paseo's push notification, tap opens the board on the issue
     barExtra = '';
     return host(compactBoard('Triage').replace(/^<header[^>]*>APM<\/header>/,''), 'APM') + notif(`Filed #${d.n} in ${LAND}`, `${d.title} · acme/widgets`);
   }
   if (step === 'change') {
-    return `<div class="app" style="grid-template-columns:1fr"><section class="screen" style="position:relative">${chat(d)}</section></div>`;
+    return `<div class="app" style="grid-template-columns:1fr"><section class="screen" style="position:relative">${chat(BUG)}</section></div>`; // the example conversation belongs to the bug request
   }
-  return '';
+  location.search = location.search.replace(/step=[^&]*/, 'step=compose'); return '';
 }
 
 // The whole flow on one sheet, as phones (compact).
