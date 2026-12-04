@@ -32,6 +32,7 @@ test("signals: only maintainers count; strangers, bots and agents never do", () 
 test("signals: only input after the newest phase marker; note markers do not move the line", () => {
   const items = [c(1, "old feedback"), c(2, `${marker("awaiting-approval")}\nready`), c(3, "", "alice", { approved: true }), c(4, `${marker("note")}\nverdict: pass`)];
   assert.equal(userSignal(items, opts).action, "land");
+  assert.equal(userSignal(items, opts).by, "alice"); // the dispatcher tells the lander who approved
   assert.equal(userSignal(items.slice(0, 2), opts), null);
 });
 

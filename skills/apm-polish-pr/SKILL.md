@@ -69,7 +69,6 @@ After everything is pushed and **before** merging, run ponytail-review again on 
 
 ## 4. Merge and clean up (stand-alone use only)
 
-
 The full rules are in the kit's `workflow/spec/landing.md`. In short:
 
 1. **Rebase** right before merging, the only time a pushed branch is rewritten: `git fetch origin`, `git status --porcelain` prints nothing, `git rebase origin/<default>`, resolving conflicts only where both sides' changes can be kept, then the full test command. Push with `git push --force-with-lease=<branch>:<origin head before the rebase> origin HEAD:<branch>`.
