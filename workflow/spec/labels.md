@@ -1,6 +1,6 @@
 # Labels
 
-A repository's labels are listed once, in `.github/apm.yml` under `labels:`. Agents and scripts never invent a label outside that list. `apm-flow labels sync` makes GitHub match it, and `apm-flow labels check` verifies both the labels and every issue.
+A repository's labels are listed once, in the shared `.github/apm.example.yml` under `labels:`. Agents and scripts never invent a label outside that list. `apm-flow labels sync` makes GitHub match it, and `apm-flow labels check` verifies both the labels and every issue.
 
 ## Naming
 
@@ -69,7 +69,7 @@ Run `apm-flow labels sync --dry-run` first: it shows every create, rename and up
 
 ## Issue types
 
-When the repository has GitHub's native issue types, every issue (open and closed) has one. List them under `issueTypes` in `.github/apm.yml` and `labels check` enforces it. The usual set:
+When the repository has GitHub's native issue types, every issue (open and closed) has one. List them under `issueTypes` in the shared `.github/apm.example.yml` and `labels check` enforces it (this repository's CI runs it on main, daily and on demand, not on pull requests, since issue state is not the PR's code). The usual set:
 
 | Type | For |
 |---|---|
