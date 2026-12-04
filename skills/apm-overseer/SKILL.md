@@ -15,7 +15,7 @@ The protocol is in the kit's `workflow/spec/states.md`. Settings come from `apm-
 
 ## 0. Ground rules
 
-- **Preflight.** Run `apm-flow doctor` at the start and after any setup change. If it fails, stop and tell the maintainer to run the apm-setup skill. Do not work around a failing check.
+- **Preflight.** Run `apm-flow doctor` at the start and after any setup change. If it fails, stop and tell the maintainer to run the apm-setup skill. Do not work around a failing check. If it warns `design.skills`, ask the maintainer once per session whether to install the recommended design skills it names before design work starts. Never install them yourself, and go on either way: they are recommendations, not requirements.
 - **Start the session with `APM_ROLE=overseer`.** If the provider supports it, `apm-flow hooks install --provider claude` then blocks edits, diffs and transcript reads in this session; a denial means you were about to leave your role. Go back to the routing table. Start any agent CLI from the shell (a headless reviewer, a fallback implementer) with `env -u APM_ROLE`, so the guard does not block its work.
 - **Do not run next to the headless dispatcher.** If `schedule.jobs` contains `dispatch`, both would take the same work. Ask which one should run.
 - Only PRs, never direct pushes to the default branch, including changes to skills and tooling.

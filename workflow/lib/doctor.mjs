@@ -43,6 +43,23 @@ export function postMergeCheck(rel, text, onDefault = null) {
   return check("postMerge", ok, detail, `write the repository's post-merge steps there and commit them to the default branch (the lander reads them from there), or set postMerge: "" in ${CONFIG_PATH}`, "warn");
 }
 
+// Recommended design skills (designSkills): never required, so a missing one is a warning the overseer turns into a
+// question for the maintainer. names: the configured skills; find(name) -> true, false, or null when it cannot tell
+// (a plugin skill such as plugin:skill).
+export function designSkillsCheck(provider, names, find) {
+  if (!names.length) return null;
+  const missing = names.filter((n) => find(n) === false);
+  const unknown = names.filter((n) => find(n) === null);
+  const note = unknown.length ? `; not checked: ${unknown.join(", ")}` : "";
+  return check(
+    "design.skills",
+    !missing.length,
+    missing.length ? `recommended design skills not installed for ${provider}: ${missing.join(", ")}${note}` : `design skills installed for ${provider}: ${names.filter((n) => !unknown.includes(n)).join(", ") || "none checked"}${note}`,
+    `optional: install them for ${provider} (user or repository skills), or change designSkills in your ${CONFIG_PATH}; design work runs without them`,
+    "warn",
+  );
+}
+
 // Skills of one provider: every unit present in some scope, and every present unit stamped with this CLI's version.
 export function evaluateSkills(provider, scopes, version, required) {
   const present = scopes.flatMap(({ scope, units }) => units.filter((u) => u.version).map((u) => ({ ...u, scope })));
@@ -160,8 +177,20 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
     }
   }
 
-  // Headless runs with the default, checked command need push and gh allowed in the provider's own settings.
   const dispatcher = config.dispatch.provider;
+  // Design skills are looked up for the dispatch provider, the one that runs design agents.
+  const ds = config.designSkills;
+  const dirs = (() => {
+    try {
+      const sd = resolveProvider(config, dispatcher).skillsDir;
+      return sd ? [typeof sd.user === "function" ? sd.user() : sd.user, sd.project && path.join(root, sd.project)].filter(Boolean) : [];
+    } catch {
+      return [];
+    }
+  })();
+  add(designSkillsCheck(dispatcher, [ds.primary, ...ds.secondary].filter(Boolean), (n) => (n.includes(":") || !dirs.length ? null : dirs.some((d) => p.exists(path.join(d, n, "SKILL.md"))))));
+
+  // Headless runs with the default, checked command need push and gh allowed in the provider's own settings.
   const access = HEADLESS_ACCESS[dispatcher];
   if (access && !isUnsandboxed(resolveProvider(config, dispatcher).command)) {
     const gaps = access(read, root);

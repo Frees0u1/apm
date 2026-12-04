@@ -12,6 +12,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `designSkills` (one primary, up to two secondary): design skills recommended for `Design` work, never required. The design agent uses those installed, `apm-flow doctor` warns (`design.skills`) about missing ones, and the overseer asks the maintainer at its preflight whether to install them. The kit recommends only `oil-ui`; this repository sets it in `.github/apm.example.yml`.
 - **Post-merge flow.** The merging agent runs one documented flow: remote branch deleted, deploy, the repository's own steps, verification, and cleanup of the worktree, local branch, temp and test files, then `apm:done` ([landing.md](workflow/spec/landing.md)).
 - `postMerge` in the shared `.github/apm.example.yml`: a Markdown file with the repository's own post-merge steps (deploy, smoke tests, release notes), followed by the merging agent after `commands.deploy`. `apm-flow doctor` warns when the file is missing, and the apm-setup skill asks for it.
 - `apm-flow feedback <bug|feature|feedback> --title <title> [<text>]`: files a public issue on the kit's own repository (package.json `repository`, or `APM_FEEDBACK_REPO`) through the signed-in `gh`, in `Triage` (typed `Bug` or `Feature` where the repository has issue types), with the apm-flow, Node and OS versions unless `--no-env`. Works outside a configured repository; `--dry-run` prints the issue instead.
