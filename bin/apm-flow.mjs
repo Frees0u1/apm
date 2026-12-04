@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { CONFIG_PATH, KIT_ROOT, loadConfig, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
 import { dispatch } from "../workflow/lib/dispatch.mjs";
 import { failures, formatDoctor, runDoctor } from "../workflow/lib/doctor.mjs";
+import * as feedback from "../workflow/lib/feedback.mjs";
 import { makeGh } from "../workflow/lib/github.mjs";
 import { hooks } from "../workflow/lib/hooks.mjs";
 import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
@@ -61,6 +62,9 @@ Work
   state                                     print this repository's state directory
 
 Maintenance
+  feedback <bug|feature|feedback> --title <title> [--body-file <path|->] [--no-env] [--dry-run] [--] [<text>...]
+                                            file a public issue on apm-flow's own repository (not this one),
+                                            in Triage, with versions unless --no-env; --dry-run only prints it
   lint                                      lint the kit's own skills and agents
   version`;
 
@@ -119,6 +123,7 @@ const FLAGS = {
   schedule: { "--format": true },
   hooks: { "--provider": true, "--scope": true },
   memory: { "--section": true, "--pr": true, "--issue": true },
+  feedback: { "--title": true, "--body-file": true, "--no-env": false, "--dry-run": false },
 };
 
 // The HELP lines for one command, with their continuation lines.
@@ -469,6 +474,33 @@ async function main() {
       const problems = checkMemory(out.text);
       console.log(`added to ${rel}${problems.length ? `\nnow over the limit, prune it: ${problems.join("; ")}` : ""}`);
       return process.exit(problems.length ? 1 : 0);
+    }
+
+    case "feedback": {
+      // Options first: they may come before the kind, and what is left after the kind is the text.
+      const title = option("--title");
+      const bodyFile = option("--body-file");
+      const noEnv = flag("--no-env");
+      const dryRun = flag("--dry-run");
+      const kind = argv[1];
+      const usageLine = "feedback <bug|feature|feedback> --title <title> [--body-file <path|->] [--] [<text>...]";
+      if (!Object.hasOwn(feedback.KINDS, kind ?? "")) fail(`${usageLine}\nkind is one of ${Object.keys(feedback.KINDS).join(", ")}`);
+      let text = positional(2).join(" ");
+      if (bodyFile) text = [text, bodyFile === "-" ? readStdin() : fs.readFileSync(bodyFile, "utf8")].filter((t) => t.trim()).join("\n\n");
+      let issue, repo;
+      try {
+        issue = feedback.feedbackIssue({ kind, title, text, env: noEnv ? null : feedback.environment(skills.VERSION) });
+        repo = feedback.kitRepo(feedback.readPackage(skills.PACKAGE_ROOT));
+      } catch (e) {
+        fail(`${usageLine}\n${e.message}`);
+      }
+      if (dryRun) return console.log(`${feedback.formatPreview(repo, issue)}\n\n(dry run: nothing was filed)`);
+      try {
+        return console.log(`filed ${feedback.fileFeedback(repo, issue)}`);
+      } catch (e) {
+        console.error(`could not file the issue on ${repo}: ${(e.stderr || e.message).toString().trim()}\nCheck \`gh auth status\`, or retry with --dry-run and file it by hand.`);
+        return process.exit(1);
+      }
     }
 
     case "lint": {

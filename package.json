@@ -36,6 +36,10 @@
   },
   "description": "APM (Agent Program Manager): a workflow board plugin for Paseo and a provider-neutral agent workflow kit (apm-flow CLI, skills, label-driven state machine) for GitHub repositories.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Frees0u1/paseo-apm.git"
+  },
   "type": "module",
   "dependencies": {
     "yaml": "^2.9.1"

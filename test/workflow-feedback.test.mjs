@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { environment, FEEDBACK_LABELS, feedbackIssue, fileFeedback, kitRepo } from "../workflow/lib/feedback.mjs";
+import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
+
+test("feedback: the kit repository comes from package.json, or APM_FEEDBACK_REPO", () => {
+  for (const repository of ["github:acme/widgets", "acme/widgets", "https://github.com/acme/widgets", "git+https://github.com/acme/widgets.git", { type: "git", url: "git@github.com:acme/widgets.git" }]) {
+    assert.equal(kitRepo({ repository }, {}), "acme/widgets", JSON.stringify(repository));
+  }
+  assert.equal(kitRepo({ repository: "github:acme/widgets" }, { APM_FEEDBACK_REPO: "octocat/fork" }), "octocat/fork");
+  assert.throws(() => kitRepo({}, {}), /repository is unknown/);
+  assert.throws(() => kitRepo({}, { APM_FEEDBACK_REPO: "not a slug" }), /owner\/repo/);
+  // The shipped package.json names a repository, so an installed CLI always knows where to file.
+  assert.match(kitRepo(JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, "package.json"), "utf8")), {}), /^[\w.-]+\/[\w.-]+$/);
+});
+
+test("feedback: the issue has the form's heading, versions only, and lands in Triage", () => {
+  const env = environment("9.9.9");
+  assert.equal(env[0], "apm-flow 9.9.9");
+  const issue = feedbackIssue({ kind: "bug", title: "  doctor hangs ", text: "it hangs\n", env });
+  assert.equal(issue.title, "doctor hangs");
+  assert.deepEqual(issue.labels, FEEDBACK_LABELS);
+  assert.match(issue.body, /^### What happened\n\nit hangs\n\n### Environment\n\n- apm-flow 9\.9\.9\n- Node v/);
+  assert.match(issue.body, /Filed with `apm-flow feedback bug`/);
+  // No path or user name of the machine it runs on.
+  assert.ok(!issue.body.includes(os.homedir()), "home directory leaked");
+  assert.ok(!issue.body.includes(process.cwd()), "working directory leaked");
+  const bare = feedbackIssue({ kind: "feature", title: "t", text: "x", env: null });
+  assert.match(bare.body, /^### What you want\n\nx\n\n<sub>/);
+  assert.ok(!bare.body.includes("Environment"));
+  assert.throws(() => feedbackIssue({ kind: "praise", title: "t", text: "x" }), /kind is one of/);
+  assert.throws(() => feedbackIssue({ kind: "bug", title: " ", text: "x" }), /--title/);
+  assert.throws(() => feedbackIssue({ kind: "bug", title: "t", text: "\n" }), /what happened/);
+});
+
+test("feedback: filed through the REST API on the kit repository", () => {
+  let seen;
+  const url = fileFeedback("acme/widgets", { title: "t", body: "@not-a-file", labels: ["Triage"] }, (args) => {
+    seen = args;
+    return "https://github.com/acme/widgets/issues/7";
+  });
+  assert.equal(url, "https://github.com/acme/widgets/issues/7");
+  assert.deepEqual(seen, ["api", "-X", "POST", "repos/acme/widgets/issues", "-f", "title=t", "-f", "body=@not-a-file", "-f", "labels[]=Triage", "--jq", ".html_url"]);
+});
+
+// A stub gh that records its arguments, one per line, and answers with an issue URL.
+const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-feedback-"));
+const log = path.join(bin, "calls.txt");
+fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a" >> ${JSON.stringify(log)}; done\necho https://github.com/acme/widgets/issues/7\n`, { mode: 0o755 });
+// Runs outside any git repository: feedback needs no .github/apm.yml.
+const outside = fs.mkdtempSync(path.join(os.tmpdir(), "apm-feedback-cwd-"));
+const cli = (args, input) => {
+  fs.rmSync(log, { force: true });
+  const r = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "feedback", ...args], {
+    cwd: outside,
+    input,
+    encoding: "utf8",
+    env: { ...process.env, APM_FEEDBACK_REPO: "acme/widgets", PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+  });
+  return { ...r, calls: fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean) : [] };
+};
+
+test("cli feedback: files on the kit repository from any directory", () => {
+  const r = cli(["bug", "--title", "doctor hangs", "it", "hangs"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), "filed https://github.com/acme/widgets/issues/7");
+  assert.equal(r.calls[3], "repos/acme/widgets/issues");
+  assert.ok(r.calls.includes("title=doctor hangs"));
+  assert.ok(r.calls.includes("labels[]=Triage"));
+  assert.match(r.calls.find((a) => a.startsWith("body=")), /^body=### What happened/);
+});
+
+test("cli feedback: options before the kind, body from stdin, --no-env", () => {
+  const r = cli(["--title", "more rounds", "--no-env", "feature", "--body-file", "-"], "three is too few\n");
+  assert.equal(r.status, 0, r.stderr);
+  // The stub's log drops blank lines, so lines follow each other here.
+  const body = r.calls.slice(r.calls.findIndex((a) => a.startsWith("body="))).join("\n");
+  assert.match(body, /^body=### What you want\nthree is too few\n<sub>/);
+  assert.ok(!body.includes("Environment"));
+});
+
+test("cli feedback: --dry-run prints the issue and calls nothing", () => {
+  const r = cli(["feedback", "--title", "nice", "--dry-run", "--", "-- works well"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.calls, []);
+  assert.match(r.stdout, /^repository: acme\/widgets\ntitle: nice\nlabels: Triage\n\n### Feedback\n\n-- works well/);
+  assert.match(r.stdout, /dry run: nothing was filed/);
+});
+
+test("cli feedback: usage errors exit 2 and send nothing", () => {
+  for (const args of [["praise", "--title", "t", "x"], ["toString", "--title", "t", "x"], ["bug", "x"], ["bug", "--title", "t"], ["bug", "--title", "t", "--label", "x", "y"]]) {
+    const r = cli(args);
+    assert.equal(r.status, 2, args.join(" "));
+    assert.deepEqual(r.calls, [], args.join(" "));
+  }
+});

@@ -113,6 +113,18 @@ Never schedule `dispatch` where an interactive overseer also runs.
 
 **A repository that already has labels.** Its labels stay: unlisted labels only cause warnings and are never deleted without `--prune`. List the ones you want to keep in group `area` or `custom`, or rename them into the scheme with `aliases`. Do not reuse the kit's keys (`Priority:`, `Size:`, `Source:`) for your own labels; the config check rejects that. Details and an example: [labels.md](workflow/spec/labels.md).
 
+## Feedback
+
+Found a bug in `apm-flow` or a skill, or want something new? File it from any directory, no setup needed:
+
+```sh
+apm-flow feedback bug --title "doctor hangs on labels" "What I ran, what I saw, what I expected."
+apm-flow feedback feature --title "Size:XL" --body-file notes.md
+apm-flow feedback feedback --title "Three review rounds feel slow" --dry-run "..."
+```
+
+It opens a **public** issue on this kit's repository (never on the repository you run it in) through your `gh` login, in `Triage`. It adds the apm-flow, Node and OS versions unless you pass `--no-env`, and nothing else about your machine or repository. `--dry-run` prints the issue without filing it. Forks point it elsewhere with `APM_FEEDBACK_REPO=owner/repo`.
+
 ## Develop
 
 ```sh
