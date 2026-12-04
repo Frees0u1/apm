@@ -610,7 +610,7 @@ function PrCard({ pr }: { pr: Pr }) {
           <Btn kind={confirming || mut.isPending ? "accent" : own ? "primary" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
             a11y={design ? (confirming ? `Accept design PR #${pr.number} at commit ${sha7}` : `Accept design PR #${pr.number}`)
               : confirming ? (own ? `Comment ${selfApprove} on your PR #${pr.number} at commit ${sha7}` : `Approve PR #${pr.number} at commit ${sha7}`) : `Approve PR #${pr.number}`}
-            label={mut.isPending ? (design ? "Accepting…" : own ? "Commenting…" : "Approving…")
+            label={mut.isPending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[mut.variables!.kind]
               : confirming ? (own && !design ? <>Comment <Text style={{ fontFamily: MONO }}>{selfApprove}</Text></> : <>{verb} <Text style={{ fontFamily: MONO }}>{sha7}</Text></>)
               : verb}
             onPress={() => { if (confirming) mut.mutate({ kind: design ? "accept" : own ? "own" : "approve", headSha: sha }); else { mut.reset(); setConfirming(true); } }} />
