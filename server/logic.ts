@@ -1,4 +1,4 @@
-import type { Pr } from "../shared/contracts";
+import type { Pr, Repo } from "../shared/contracts";
 
 // Pure functions with no gh dependency, so they are testable.
 
@@ -22,3 +22,9 @@ export function prColumn(p: { isDraft: boolean; reviews: { author: { login: stri
 
 // gh's stderr when there is no usable login: no account at all, or the configured ghUser is not logged in.
 export const signedOut = (stderr: string) => /gh auth login|no oauth token found/i.test(stderr);
+
+// gh --paginate --jq prints one JSON object per line. Most recently pushed first, never-pushed last, capped.
+export function parseRepos(stdout: string, cap = 1000): Repo[] {
+  const repos = stdout.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as Repo);
+  return repos.sort((a, b) => (b.pushedAt ?? "").localeCompare(a.pushedAt ?? "")).slice(0, cap);
+}

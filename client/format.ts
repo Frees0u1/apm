@@ -6,3 +6,9 @@ export function age(iso: string, now = Date.now()): string {
   if (m < 14 * 1440) return `${Math.floor(m / 1440)}d`;
   return `${Math.floor(m / 10080)}w`;
 }
+
+// Picker search: every space-separated term must appear in owner/name, case-insensitive.
+export function matchesRepo(name: string, query: string): boolean {
+  const n = name.toLowerCase();
+  return query.toLowerCase().split(/\s+/).filter(Boolean).every((t) => n.includes(t));
+}

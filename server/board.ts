@@ -1,5 +1,5 @@
-import { STALE_HEAD, type Issue, type Pr } from "../shared/contracts";
-import { type Check, checksOf, labelEdits, prColumn, result } from "./logic";
+import { STALE_HEAD, type Issue, type Pr, type Repo } from "../shared/contracts";
+import { type Check, checksOf, labelEdits, parseRepos, prColumn, result } from "./logic";
 import { readConfig } from "./config";
 import { gh, ghJson, repoOf, whoami } from "./gh";
 
@@ -80,4 +80,10 @@ export async function summarize(number: number) {
     verdict: d.comments.filter((c) => re.test(c.body.slice(0, 80))).at(-1)?.body ?? null,
     body: d.body.slice(0, 1500),
   };
+}
+
+// Repositories the signed-in gh user can open: own, collaborator and organisation repos.
+export async function listRepos(): Promise<Repo[]> {
+  return parseRepos(await gh(["api", "--paginate", "user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member",
+    "--jq", ".[] | {name: .full_name, private: .private, pushedAt: .pushed_at}"]));
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checksOf, labelEdits, prColumn, signedOut } from "../server/logic.ts";
+import { checksOf, labelEdits, parseRepos, prColumn, signedOut } from "../server/logic.ts";
 
 const S = ["Backlog", "Todo", "Doing"];
 
@@ -39,4 +39,12 @@ test("gh signed-out stderr is recognised, other failures are not", () => {
     ["failed to run git: fatal: not a git repository", false],
   ];
   for (const [stderr, want] of cases) assert.equal(signedOut(stderr), want, stderr);
+});
+
+test("repos: recently pushed first, never-pushed last, capped", () => {
+  const line = (name: string, pushedAt: string | null) => JSON.stringify({ name, private: false, pushedAt });
+  const out = [line("o/old", "2025-01-01T00:00:00Z"), line("o/empty", null), line("o/new", "2026-11-30T00:00:00Z"), ""].join("\n");
+  assert.deepEqual(parseRepos(out).map((r) => r.name), ["o/new", "o/old", "o/empty"]);
+  assert.deepEqual(parseRepos(out, 1).map((r) => r.name), ["o/new"]);
+  assert.deepEqual(parseRepos(""), []);
 });

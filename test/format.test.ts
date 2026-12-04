@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { age } from "../client/format.ts";
+import { age, matchesRepo } from "../client/format.ts";
 
 test("card age is compact and rounds down", () => {
   const now = Date.parse("2026-12-04T12:00:00Z");
@@ -11,4 +11,11 @@ test("card age is compact and rounds down", () => {
   assert.equal(age(ago(6 * 1440), now), "6d");
   assert.equal(age(ago(15 * 1440), now), "2w");
   assert.equal(age(new Date(now + 60_000).toISOString(), now), "0m"); // clock skew
+});
+
+test("repo search matches every term in owner/name, case-insensitive", () => {
+  assert.ok(matchesRepo("acme/Widgets", ""));
+  assert.ok(matchesRepo("acme/Widgets", "widg"));
+  assert.ok(matchesRepo("acme/Widgets", "ACME wid"));
+  assert.ok(!matchesRepo("acme/Widgets", "acme docs"));
 });

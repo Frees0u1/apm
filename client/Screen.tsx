@@ -11,11 +11,11 @@ import {
   type ScrollView as NativeScrollView, type ViewStyle,
 } from "react-native";
 import {
-  approvePr, boardIssues, boardPrs, configSchema, getConfig, GH_SIGNED_OUT, moveIssue, prSummary, saveConfig, STALE_HEAD,
+  approvePr, boardIssues, boardPrs, configSchema, getConfig, GH_SIGNED_OUT, listRepos, moveIssue, prSummary, saveConfig, STALE_HEAD,
   type Config, type Issue, type Pr,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
-import { age } from "./format";
+import { age, matchesRepo } from "./format";
 
 type C = PluginScreenProps["theme"]["colors"];
 type Ui = { c: C; compact: boolean; touch: boolean; reduceMotion: boolean };
@@ -202,22 +202,24 @@ function TaskBoard({ states, picked, onPick }: { states: string[]; picked?: stri
       />
       <Modal title={picking ? `Move #${picking.number}` : "Move"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }}>
         <Modal.Content contentContainerStyle={{ padding: 8, gap: 0 }}>
-          {states.map((s) => <MoveRow key={s} state={s} current={picking?.state === s} onPress={() => { const n = picking!.number; setPicking(null); moveTo(n, s); }} />)}
+          {states.map((s) => <PickRow key={s} label={s} current={picking?.state === s} onPress={() => { const n = picking!.number; setPicking(null); moveTo(n, s); }} />)}
         </Modal.Content>
       </Modal>
     </>
   );
 }
 
-function MoveRow({ state, current, onPress }: { state: string; current: boolean; onPress(): void }) {
+// One choice in a host Modal list (Move sheet, repository picker). The current choice is checked and inert.
+function PickRow({ label, current, onPress, detail }: { label: string; current: boolean; onPress(): void; detail?: ReactNode }) {
   const { c, compact } = useUi();
   return (
     <Pressable accessibilityRole="button" accessibilityState={{ selected: current, disabled: current }} disabled={current} onPress={onPress}
       style={(s) => ({
-        minHeight: compact ? 48 : 44, paddingHorizontal: 16, borderRadius: 6, flexDirection: "row", alignItems: "center",
+        minHeight: compact ? 48 : 44, paddingHorizontal: 16, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 8,
         backgroundColor: !current && ((s as PressState).pressed || (s as PressState).hovered) ? c.surface2 : "transparent",
       })}>
-      <Text style={{ flex: 1, fontSize: 14, fontWeight: "500", color: current ? c.foregroundMuted : c.foreground }}>{state}</Text>
+      <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, fontWeight: "500", color: current ? c.foregroundMuted : c.foreground }}>{label}</Text>
+      {detail}
       {current ? <Icon name="Check" size={16} color={c.foregroundMuted} /> : null}
     </Pressable>
   );
@@ -409,8 +411,9 @@ function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
     onError: (e) => setError(msg(e)),
   });
   const connect = () => {
-    const parsed = configSchema.safeParse({ ...data.config, repo: repo.trim() });
-    if (!repo.trim() || !parsed.success) return setError("Use owner/name");
+    if (!repo) return setError("Choose a repository");
+    const parsed = configSchema.safeParse({ ...data.config, repo });
+    if (!parsed.success) return setError("Use owner/name");
     setError(null);
     mut.mutate(parsed.data);
   };
@@ -419,9 +422,7 @@ function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
       <View style={{ width: "100%", maxWidth: 420, alignSelf: "center", gap: 16 }}>
         <Text accessibilityRole="header" style={{ fontSize: 20, fontWeight: "600", color: c.foreground }}>Choose a repository</Text>
         <View style={{ gap: 8 }}>
-          <TextInput value={repo} onChangeText={setRepo} onSubmitEditing={connect} placeholder="owner/name" accessibilityLabel="Repository"
-            placeholderTextColor={c.foregroundMuted} autoCapitalize="none" autoCorrect={false} returnKeyType="go"
-            style={{ height: 44, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, borderColor: error ? c.statusDanger : c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? 16 : 14 }} />
+          <RepoField value={repo} invalid={!!error} tall onPick={(r) => { setRepo(r); setError(null); }} />
           {error ? <InlineError text={error} /> : null}
         </View>
         <Btn kind="accent" label={mut.isPending ? "Connecting…" : "Connect"} a11y="Connect repository" full disabled={!data.user || mut.isPending} onPress={connect} />
@@ -451,10 +452,15 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
   const toast = useToast();
   const save = useRpc(saveConfig);
   const form = useRef({ ...data.config, stateLabels: data.config.stateLabels.join(", ") });
+  const [repo, setRepo] = useState(data.config.repo);
   const [errors, setErrors] = useState<Partial<Record<(typeof FIELDS)[number] | "other", string>>>({});
   const mut = useMutation({
     mutationFn: (config: Config) => save(config),
-    onSuccess: async () => {
+    onSuccess: async (_, saved) => {
+      // A new repository must not show the old one's cards while it loads: reset boards to their loading state.
+      if (saved.repo !== data.config.repo) {
+        await Promise.all(["issues", "prs", "summary"].map((k) => qc.resetQueries({ queryKey: ["apm", k] })));
+      }
       await qc.invalidateQueries({ queryKey: ["apm"] });
       toast.show("Settings saved", { variant: "success" });
       onDone();
@@ -485,7 +491,9 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
         {data.error ? <Banner text={data.error} onRetry={onRetry} /> : !data.user ? <GhBanner /> : null}
         <SettingsSection title="GitHub">
           <SettingsCard>
-            {input("repo", "Repository", { placeholder: "owner/name" })}
+            <SettingsRow label="Repository" error={errors.repo}>
+              <RepoField value={repo} invalid={!!errors.repo} onPick={(r) => { form.current = { ...form.current, repo: r }; setRepo(r); }} />
+            </SettingsRow>
             <SettingsRow label="Signed in as">
               {data.user ? (
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -514,6 +522,78 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
         </View>
       </View>
     </ScrollView>
+  );
+}
+
+/* ---------- Repository picker: a field that opens a searchable host Modal list ---------- */
+
+function RepoField({ value, invalid, tall, onPick }: { value: string; invalid?: boolean; tall?: boolean; onPick(name: string): void }) {
+  const { c, touch } = useUi();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Pressable accessibilityRole="button" accessibilityLabel={value ? `Repository ${value}. Change repository` : "Choose a repository"} onPress={() => setOpen(true)}
+        style={({ pressed }) => ({
+          minHeight: tall || touch ? 44 : 36, minWidth: 200, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 8,
+          borderColor: invalid ? c.statusDanger : c.border, backgroundColor: c.surface0, opacity: pressed ? 0.85 : 1,
+        })}>
+        <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, color: value ? c.foreground : c.foregroundMuted }}>{value || "owner/name"}</Text>
+        <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+      </Pressable>
+      <RepoPicker open={open} current={value} onClose={() => setOpen(false)} onPick={(name) => { setOpen(false); onPick(name); }} />
+    </>
+  );
+}
+
+const PICKER_ROWS = 50;
+
+function RepoPicker({ open, current, onClose, onPick }: { open: boolean; current: string; onClose(): void; onPick(name: string): void }) {
+  const { c, compact, touch } = useUi();
+  const list = useRpc(listRepos);
+  const q = useQuery({ queryKey: ["apm", "repos"], queryFn: () => list({}), enabled: open, staleTime: 5 * 60_000 });
+  const [search, setSearch] = useState("");
+  useEffect(() => { if (!open) setSearch(""); }, [open]);
+  const typed = search.trim();
+  const repos = q.data?.repos ?? [];
+  const hits = repos.filter((r) => matchesRepo(r.name, typed));
+  const shown = hits.slice(0, PICKER_ROWS);
+  // Manual entry stays possible: any valid owner/name not in the list (the server still checks it exists on save).
+  const manual = typed !== "" && configSchema.shape.repo.safeParse(typed).success && !repos.some((r) => r.name.toLowerCase() === typed.toLowerCase());
+  const submit = () => {
+    if (manual) onPick(typed);
+    else if (shown.length === 1) onPick(shown[0].name);
+  };
+  return (
+    <Modal title="Choose a repository" open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <Modal.Content contentContainerStyle={{ padding: 8, gap: 0 }}>
+        <View style={{ padding: 8 }}>
+          <TextInput value={search} onChangeText={setSearch} onSubmitEditing={submit} placeholder="Search or type owner/name" accessibilityLabel="Search repositories"
+            placeholderTextColor={c.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus={!touch} returnKeyType="go"
+            style={{ height: 44, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? 16 : 14 }} />
+        </View>
+        {manual ? <PickRow label={`Use ${typed}`} current={false} onPress={() => onPick(typed)} /> : null}
+        {q.isLoading ? (
+          <View style={{ padding: 16, gap: 12 }}><Bar width="60%" /><Bar width="85%" /><Bar width="70%" /></View>
+        ) : q.error ? (
+          <View style={{ padding: 8 }}>
+            {signedOut(q.error) ? <GhBanner /> : <InlineError text="Couldn't load repositories" onRetry={() => void q.refetch()} />}
+          </View>
+        ) : !hits.length && !manual ? (
+          <Text style={{ padding: 16, textAlign: "center", fontSize: 13, color: c.foregroundMuted }}>{repos.length ? "No matching repositories" : "No repositories"}</Text>
+        ) : shown.map((r) => (
+          <PickRow key={r.name} label={r.name} current={r.name === current} onPress={() => onPick(r.name)}
+            detail={r.private ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <Icon name="Lock" size={12} color={c.foregroundMuted} />
+                <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Private</Text>
+              </View>
+            ) : null} />
+        ))}
+        {hits.length > shown.length ? (
+          <Text style={{ padding: 16, fontSize: 12, color: c.foregroundMuted }}>{hits.length - shown.length} more. Type to narrow the list.</Text>
+        ) : null}
+      </Modal.Content>
+    </Modal>
   );
 }
 

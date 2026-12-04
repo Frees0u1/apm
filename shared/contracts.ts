@@ -42,6 +42,10 @@ export const prSchema = z.object({
 });
 export type Pr = z.infer<typeof prSchema>;
 
+export const repoSchema = z.object({ name: z.string(), private: z.boolean(), pushedAt: z.string().nullable() });
+export type Repo = z.infer<typeof repoSchema>;
+export const listRepos = defineRpc({ name: "apm.repos", input: z.object({}), output: z.object({ repos: z.array(repoSchema) }) });
+
 export const getConfig = defineRpc({
   name: "apm.config.get",
   input: z.object({}),
