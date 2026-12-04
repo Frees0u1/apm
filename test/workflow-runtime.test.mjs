@@ -190,6 +190,9 @@ test("dispatch: approvals first, then other PR signals, answered blocks, new wor
   assert.deepEqual(nextJob({ ...noPrs, blocked: [] }, {}, config), { phase: "implement", issue: 6, model: "sonnet" });
   assert.equal(nextJob(scanOf(), {}, config), null);
   assert.match(prompt({ phase: "revise", issue: 5, pr: 13 }, config, "/w"), /apm-work-issue.*"revise".*PR #13 \(issue #5\)[\s\S]*agent\/issue-5/);
+  assert.match(prompt({ phase: "revise", issue: 5, pr: 13 }, config, "/w"), /one shell call|its own shell call/);
+  assert.doesNotMatch(prompt({ phase: "revise", issue: 5, pr: 13 }, config, "/w"), /authorizes/);
+  assert.match(prompt({ phase: "land", issue: 5, pr: 13, approvedBy: "octo", headSha: "0123456789abcdef" }, config, "/w"), /octo approved PR #13 at 0123456789ab; that approval authorizes you to merge it/);
 });
 
 test("watch: excludes exactly number:signal, so a newer signal on the same PR still wakes", () => {

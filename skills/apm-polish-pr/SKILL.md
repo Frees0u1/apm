@@ -13,6 +13,10 @@ Preflight: `apm-flow doctor --offline` must pass. If it does not, stop and point
 
 With `agentPrefix: true` in `apm-flow config`, every title, body and comment on GitHub starts with `[<agent>]`.
 
+## Every round
+
+**One command per shell call.** Run every `git`, `gh` and `apm-flow` command as its own call: never chain commands with `&&`, `;`, `||` or `|`, and never put a merge, a push or a deletion in a chain. A provider's permission rules (for example `Bash(gh:*)`) allow a call only when every command in it is allowed; a chain with anything else goes to the provider's approval check, which may refuse an irreversible step because it cannot see that the maintainer authorized it. **When a command is refused** by the permission system, do not retry it in another form or work around it: say so, with the exact command, in the report or comment you post next. Before the merge, a refused push or merge stops the run: if the rebase was already pushed, follow landing step 7 (post `apm:awaiting-approval`, hand back `awaiting-approval`); otherwise hand back `needs-user` with the command in `needs`. After the merge, a refused command is a failed post-merge step (landing section 2, "When a step fails") or, for a cleanup step such as removing a worktree or branch, a leftover listed in the close-out.
+
 ## 0. Commit and open the PR
 
 - On the default branch? Create a branch first, using a worktree if the primary checkout has someone else's changes.
@@ -65,7 +69,6 @@ After everything is pushed and **before** merging, run ponytail-review again on 
 
 ## 4. Merge and clean up (stand-alone use only)
 
-**One command per shell call.** Run every `git`, `gh` and `apm-flow` command as its own call: never chain commands with `&&`, `;`, `||` or `|`, and never put a merge, a push or a deletion in a chain. A provider's permission rules (for example `Bash(gh:*)`) allow a call only when every command in it is allowed; a chain with anything else goes to the provider's approval check, which may refuse an irreversible step because it cannot see that the maintainer authorized it. **When a command is refused** by the permission system, do not retry it in another form or work around it. A refused merge or push: stop and hand back `needs-user` with the exact command in `needs`. A refused cleanup step (removing a worktree or branch): finish the rest and list the command as left for the maintainer in your close-out.
 
 The full rules are in the kit's `workflow/spec/landing.md`. In short:
 

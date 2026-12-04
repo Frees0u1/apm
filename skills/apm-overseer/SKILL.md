@@ -20,7 +20,7 @@ The protocol is in the kit's `workflow/spec/states.md`. Settings come from `apm-
 - **One overseer at a time.** Right after preflight, run `apm-flow overseer claim` and keep the id it prints: from then on, always the id the newest claim printed. If it refuses, another overseer is online: tell the maintainer who and since when, and stop. Take over (`--force`) only when the maintainer says so. A new claim moves the previous overseer's `agents.md` and `handled.txt` aside, so you start from your own records and from GitHub, which is the shared truth. Refresh your claim at every loop pass with `apm-flow overseer claim --id <id>` (also after a context reset: it keeps your records), and run `apm-flow watch --id <id> …` while you wait. A claim not refreshed for an hour counts as gone. Release it (`apm-flow overseer release <id>`) only when the maintainer ends the session, or when no PR awaits review and no agent runs.
 - **Do not run next to the headless dispatcher.** If `schedule.jobs` contains `dispatch`, both would take the same work. Ask which one should run. While your claim is fresh, `apm-flow dispatch` does nothing.
 - Only PRs, never direct pushes to the default branch, including changes to skills and tooling.
-- Agents run one command per shell call (apm-work-issue, "Rules for every phase"): chained commands are what the permission check refuses. When an agent hands back `needs-user` because a merge or push was refused, tell the maintainer the exact command and why it was refused; never retry it through another agent. Put that rule in every brief you write for an agent.
+- Agents run one command per shell call (apm-work-issue, "Rules for every phase"): chained commands are what the permission check refuses. When an agent's report says a merge or push was refused, tell the maintainer the exact command and why it was refused; never retry it through another agent. Put that rule in every brief you write for an agent.
 - "Done" means merged, deployed, post-merge steps run, and verified. An open PR only means "waiting for review".
 - **Maintainer comments outrank issue bodies.** Read them with `gh api repos/{owner}/{repo}/issues/<n>/comments --paginate`.
 - Refer to `PR #N` and `issue #N`, never a bare `#N`.
@@ -78,7 +78,7 @@ Work issue #<n> in <repository path> with the apm-work-issue skill, phase implem
 - Create the worktree <worktreeDir>/issue-<n> on branch <branchPrefix><n>; do not touch the primary checkout.
 - Three review rounds (apm-polish-pr): self-review, independent parallel reviewers planned by `apm-flow review plan` (never the implementer itself), final self-review; tests passing and one pushed commit per round.
 - Never rebase or force-push a pushed branch; merge the default branch to catch up (only the lander rebases, right before merging).
-- One command per shell call: never chain git or gh commands with &&, ; or |. If the permission system refuses a merge or push, stop and hand back needs-user with the exact command.
+- One command per shell call: never chain git or gh commands with &&, ; or |. Never retry a refused command in another form; name it in your report.
 - Before posting needs-user or writing "waiting for you", reread every comment on the issue.
 - <repository rules that apply: design process for UI, domain rules from AGENTS.md>
 - Open the PR (reviewer: <first maintainer>), do not merge; post <!-- apm:awaiting-approval --> and move the issue to PendingReview.

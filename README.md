@@ -97,8 +97,6 @@ providers:
 Headless runs (`apm-flow dispatch`, scheduled jobs) use each provider's safe default: Claude Code with `--permission-mode acceptEdits`, Codex with `--sandbox workspace-write`. Edits work, but `git push` and `gh` (opening PRs, comments) are blocked until you allow them in the provider's own settings:
 
 - **Claude Code:** add to `permissions.allow` in `~/.claude/settings.json` (or the repository's `.claude/settings.json`): `"Bash(git push:*)"`, `"Bash(gh:*)"`, and your test command, e.g. `"Bash(npm test:*)"`.
-
-These rules allow a shell call only when every command in it is allowed, so agents run one command per call. A chain such as `gh pr merge … && git branch -D …` goes to the provider's approval check instead, which in Claude Code's auto mode may refuse a merge it cannot see you authorized. When an agent's merge or push is refused, it stops and hands back `needs-user` with the exact command; it never retries it in another form.
 - **Codex:** in `~/.codex/config.toml`, give the sandbox network access, and let it write the primary checkout's `.git` (agent worktrees keep their git data there):
 
   ```toml
@@ -106,6 +104,8 @@ These rules allow a shell call only when every command in it is allowed, so agen
   network_access = true
   writable_roots = ["/path/to/repo/.git"]
   ```
+
+These rules allow a shell call only when every command in it is allowed, so agents run one command per call. A chained call (the pattern to avoid: a merge joined to a branch deletion with `&&`) goes to the provider's approval check instead, which in Claude Code's auto mode may refuse a merge it cannot see you authorized. An agent never retries a refused command in another form: it names the command in its report (a refused merge stops the run and comes back to you), and the lander's brief states who approved which commit, so the check can see the merge is authorized.
 
 `apm-flow doctor` warns while push or `gh` is not allowed for the dispatch provider. Interactive sessions ask as usual, so this matters only for unattended runs. Turning all checks off (`--dangerously-…` flags in `providers.<name>.command`) is possible but unsafe: see [SECURITY.md](SECURITY.md).
 
