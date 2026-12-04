@@ -1,0 +1,71 @@
+// Label sync and check. Rules: workflow/spec/labels.md.
+import { isBlockerNote, phaseOf } from "./protocol.mjs";
+
+const norm = (s) => (s || "").toLowerCase();
+
+// live: [{name,color,description}] on GitHub; catalog: config.labels; usage: Map name(lowercase) -> issue count (for prune).
+// Returns ordered steps: {op:"rename"|"create"|"update"|"delete", ...} and warnings for unknown labels kept.
+export function planSync(live, catalog, { prune = false, usage = new Map() } = {}) {
+  const steps = [];
+  const byName = new Map(live.map((l) => [norm(l.name), l]));
+  const claimed = new Set();
+  for (const want of catalog) {
+    let have = byName.get(norm(want.name));
+    if (!have) {
+      const alias = (want.aliases || []).map((a) => byName.get(norm(a))).find((l) => l && !claimed.has(norm(l.name)));
+      if (alias) {
+        steps.push({ op: "rename", from: alias.name, name: want.name, color: want.color, description: want.description || "" });
+        claimed.add(norm(alias.name));
+        claimed.add(norm(want.name));
+        continue;
+      }
+      steps.push({ op: "create", name: want.name, color: want.color, description: want.description || "" });
+      continue;
+    }
+    claimed.add(norm(have.name));
+    if (have.name !== want.name || norm(have.color) !== norm(want.color) || (have.description || "") !== (want.description || "")) {
+      steps.push({ op: "update", from: have.name, name: want.name, color: want.color, description: want.description || "" });
+    }
+  }
+  const warnings = [];
+  for (const l of live.filter((l) => !claimed.has(norm(l.name)))) {
+    const used = usage.get(norm(l.name)) || 0;
+    if (prune && !used) steps.push({ op: "delete", name: l.name });
+    else warnings.push(`label "${l.name}" is not in the list${used ? ` (on ${used} issue(s), kept)` : " (run sync --prune to delete)"}`);
+  }
+  return { steps, warnings };
+}
+
+export const describeStep = (s) =>
+  ({ create: `create ${s.name}`, update: `update ${s.from === s.name ? s.name : `${s.from} -> ${s.name}`}`, rename: `rename ${s.from} -> ${s.name}`, delete: `delete ${s.name}` })[s.op];
+
+// issues: [{number, state:"open"|"closed", labels:[name], type, pr?:bool, comments?:[{body}]}]
+// comments are needed only for open Blocked issues. Returns problem strings; empty means compliant.
+export function checkIssues(issues, config) {
+  const groups = new Map(config.labels.map((l) => [l.name, l.group]));
+  const types = config.issueTypes || [];
+  const problems = [];
+  for (const i of issues) {
+    const ref = `${i.pr ? "PR" : "issue"} #${i.number}`;
+    const count = (g) => i.labels.filter((l) => groups.get(l) === g);
+    const states = count("state");
+    const unknown = i.labels.filter((l) => !groups.has(l));
+    if (unknown.length) problems.push(`${ref}: labels not in the list: ${unknown.join(", ")}`);
+    for (const g of ["priority", "size", "mode"]) if (count(g).length > 1) problems.push(`${ref}: more than one ${g}: ${count(g).join(", ")}`);
+    if (i.pr) {
+      if (i.state === "open" && states.length > 1) problems.push(`${ref}: more than one state: ${states.join(", ")}`);
+      continue;
+    }
+    if (i.state === "open" && states.length !== 1) problems.push(`${ref}: needs exactly one state label, has ${states.length ? states.join(", ") : "none"}`);
+    if (i.state === "closed" && states.length) problems.push(`${ref}: closed but still has state ${states.join(", ")}`);
+    if (types.length && !types.includes(i.type)) problems.push(`${ref}: issue type ${i.type ? `"${i.type}" is not one of ${types.join(", ")}` : "missing"}`);
+    if (i.state === "open" && states.includes("Blocked") && !(i.comments || []).some((c) => isBlockerNote(c.body) || phaseOf(c.body) === "needs-user")) {
+      problems.push(`${ref}: Blocked without a blocker comment (<!-- apm:blocked --> or <!-- apm:needs-user -->)`);
+    }
+  }
+  return problems;
+}
+
+// Live labels that differ from the catalog (missing or changed): these fail a check, unknown extras only warn.
+export const labelDrift = (live, catalog) =>
+  planSync(live, catalog).steps.map((s) => `label out of sync: ${describeStep(s)} (run apm-flow labels sync)`);

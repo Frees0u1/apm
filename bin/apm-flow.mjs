@@ -1,0 +1,275 @@
+#!/usr/bin/env node
+// apm-flow: the APM workflow kit's CLI. `apm-flow help` lists the commands.
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { CONFIG_PATH, KIT_ROOT, loadConfig, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
+import { dispatch } from "../workflow/lib/dispatch.mjs";
+import { failures, formatDoctor, runDoctor } from "../workflow/lib/doctor.mjs";
+import { makeGh } from "../workflow/lib/github.mjs";
+import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
+import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
+import { audit, labelsCheck, labelsSync, pool, prLabel } from "../workflow/lib/ops.mjs";
+import { providerNames } from "../workflow/lib/providers.mjs";
+import * as review from "../workflow/lib/review.mjs";
+import * as schedule from "../workflow/lib/schedule.mjs";
+import * as skills from "../workflow/lib/skills.mjs";
+import { repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
+import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
+import { currentQuota, quotaGate, report, watch } from "../workflow/lib/watch.mjs";
+
+const HELP = `apm-flow ${skills.VERSION}: the APM agent workflow kit
+
+Setup
+  init [--maintainer <login>] [--force]     write ${CONFIG_PATH}, issue forms and PR template
+  doctor [--json] [--offline]               check every requirement; exits 1 with a fix per failure
+  skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
+  labels sync [--prune] [--dry-run]         make GitHub labels match ${CONFIG_PATH}
+  labels check [--json]                     labels and every issue against the rules
+  schedule install|uninstall <job...>       ${SCHEDULE_JOBS.join(", ")} (launchd on macOS, systemd on Linux)
+  schedule print <job> [--format launchd|systemd|cron]
+  identity path|token                       the GitHub App wrapper dir, or a token (identity: app)
+
+Work
+  status [--json] [--fast]                  what needs whom; exit 1 when the maintainer is needed
+  pool                                      ready issues not yet dispatched or deferred
+  watch [<number:signal>...]                block until something needs the overseer, then print why
+  pr-label <pr> <Working|PendingDesign|PendingReview|none>
+  audit [--dry-run]                         tick tracker checklists, report label problems, sync Status
+  dispatch [--dry-run]                      run agents headless through the configured provider
+  report [--force] [--dry-run]              notify when what needs the maintainer changed
+  quota [check|resume [--hours <n>]]        the optional quota guard
+  review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
+  state                                     print this repository's state directory
+
+Maintenance
+  lint                                      lint the kit's own skills and agents
+  version`;
+
+const argv = process.argv.slice(2);
+const flag = (name) => {
+  const i = argv.indexOf(name);
+  if (i < 0) return false;
+  argv.splice(i, 1);
+  return true;
+};
+const option = (name, fallback) => {
+  const i = argv.indexOf(name);
+  if (i < 0) return fallback;
+  const v = argv[i + 1];
+  argv.splice(i, 2);
+  return v;
+};
+const fail = (msg) => {
+  console.error(msg);
+  process.exit(2);
+};
+
+const ctx = () => {
+  const config = loadConfig(repoRoot());
+  return { config, gh: makeGh(config.root) };
+};
+const doctorGate = () => failures(runDoctor({ cwd: process.cwd(), offline: true })).map((r) => `${r.id}: ${r.detail}`);
+
+async function main() {
+  const [cmd, sub, ...rest] = argv;
+  switch (cmd) {
+    case undefined:
+    case "help":
+    case "--help":
+      return console.log(HELP);
+    case "version":
+    case "--version":
+      return console.log(skills.VERSION);
+
+    case "init": {
+      const root = repoRoot();
+      const force = flag("--force");
+      const file = path.join(root, CONFIG_PATH);
+      let maintainer = option("--maintainer");
+      if (fs.existsSync(file) && !force) console.log(`${CONFIG_PATH} exists, kept (use --force to replace)`);
+      else {
+        if (!maintainer) {
+          try {
+            maintainer = execFileSync("gh", ["api", "user", "--jq", ".login"], { encoding: "utf8" }).trim();
+          } catch {
+            fail("Could not read your GitHub login. Pass --maintainer <login>.");
+          }
+        }
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const tpl = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.yml"), "utf8");
+        fs.writeFileSync(file, tpl.replace("maintainers: [octocat]", `maintainers: [${maintainer}]`));
+        console.log(`wrote ${CONFIG_PATH}`);
+      }
+      const gh = path.join(KIT_ROOT, "templates", "github");
+      for (const rel of walk(gh)) {
+        const to = path.join(root, ".github", rel);
+        if (fs.existsSync(to) && !force) continue;
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.copyFileSync(path.join(gh, rel), to);
+        console.log(`wrote .github/${rel}`);
+      }
+      return console.log("Next: review the file, then `apm-flow labels sync` and `apm-flow skills install --provider <name>`.");
+    }
+
+    case "doctor": {
+      const results = runDoctor({ offline: flag("--offline") });
+      console.log(argv.includes("--json") ? JSON.stringify({ ok: !failures(results).length, version: skills.VERSION, checks: results }, null, 2) : formatDoctor(results));
+      return process.exit(failures(results).length ? 1 : 0);
+    }
+
+    case "skills": {
+      const provider = option("--provider");
+      const scope = option("--scope", "user");
+      const force = flag("--force");
+      if (!["user", "project"].includes(scope)) fail("--scope is user or project");
+      let config, root;
+      try {
+        root = repoRoot();
+        config = loadConfig(root);
+      } catch {
+        // Installing at user scope works outside a configured repository.
+        if (scope === "project") throw new Error(`Project scope needs ${CONFIG_PATH}; run apm-flow init first.`);
+        config = { providers: {} };
+        root = process.cwd();
+      }
+      if (!provider) fail(`--provider is required: ${providerNames(config).join(", ")}`);
+      if (sub === "install" || sub === "update") return skills.install(config, provider, scope, root, { force }).forEach((e) => console.log(`installed ${e}`));
+      if (sub === "uninstall") return skills.uninstall(config, provider, scope, root).forEach((e) => console.log(`removed ${e}`));
+      if (sub === "list") return skills.installed(config, provider, scope, root).forEach((u) => console.log(`${u.version ?? "missing"}\t${u.entry}`));
+      return fail("skills install|update|uninstall|list --provider <name> [--scope user|project]");
+    }
+
+    case "labels": {
+      const { config, gh } = ctx();
+      if (sub === "sync") {
+        const r = labelsSync(config, gh, { prune: flag("--prune"), dryRun: flag("--dry-run") });
+        r.steps.forEach((s) => console.log(s));
+        r.warnings.forEach((w) => console.log(`warning: ${w}`));
+        return console.log(r.steps.length ? "" : "labels already in sync");
+      }
+      if (sub === "check") {
+        const r = labelsCheck(config, gh);
+        if (flag("--json")) console.log(JSON.stringify(r, null, 2));
+        else [...r.problems, ...r.warnings.map((w) => `warning: ${w}`)].forEach((l) => console.log(l));
+        return process.exit(r.problems.length ? 1 : 0);
+      }
+      return fail("labels sync|check");
+    }
+
+    case "status": {
+      const { config, gh } = ctx();
+      const sum = summarize(scan(config, gh, { withUnanswered: !flag("--fast") }));
+      console.log(flag("--json") ? JSON.stringify({ ...sum, needsUser: needsUser(sum) }, null, 2) : formatSummary(sum));
+      return process.exit(needsUser(sum) ? 1 : 0);
+    }
+    case "pool": {
+      const { config, gh } = ctx();
+      return pool(config, gh).forEach((l) => console.log(l));
+    }
+    case "watch": {
+      const { config, gh } = ctx();
+      const interval = Number(option("--interval", "120")) * 1000;
+      return console.log(await watch(config, gh, argv.slice(1), { intervalMs: interval }));
+    }
+    case "pr-label": {
+      const { gh } = ctx();
+      if (!/^\d+$/.test(sub || "") || !rest[0]) fail("pr-label <pr> <state|none>");
+      return console.log(`PR #${sub}: ${prLabel(gh, Number(sub), rest[0])}`);
+    }
+    case "audit": {
+      const { config, gh } = ctx();
+      return audit(config, gh, { dryRun: flag("--dry-run") }).forEach((l) => console.log(l));
+    }
+    case "dispatch": {
+      const { config } = ctx();
+      return dispatch(config, { dryRun: flag("--dry-run"), doctor: doctorGate });
+    }
+    case "report": {
+      const { config, gh } = ctx();
+      const msg = report(config, gh, { force: flag("--force"), dryRun: flag("--dry-run") });
+      return msg && console.log(msg);
+    }
+    case "quota": {
+      const { config } = ctx();
+      const dir = stateDir(config.root);
+      if (sub === "resume") {
+        const hours = Number(option("--hours", "5"));
+        fs.rmSync(path.join(dir, "PAUSED"), { force: true });
+        writeJson(path.join(dir, "override.json"), { until: Date.now() + hours * 3600_000 });
+        return console.log(`resumed; the guard ignores usage for ${hours} h unless the provider refuses work`);
+      }
+      if (!config.quota.enabled) return console.log("quota guard is off (quota.enabled in .github/apm.yml)");
+      const gate = quotaGate(config, dir);
+      console.log(JSON.stringify(currentQuota(config, dir)));
+      console.log(gate);
+      return process.exit(gate === "ok" ? 0 : 3);
+    }
+    case "review": {
+      if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
+      const config = loadConfig(repoRoot());
+      const base = option("--base", review.defaultBase(config.root));
+      const slices = review.plan(config, review.changedFiles(config.root, base), { base });
+      return console.log(flag("--json") ? JSON.stringify({ base, slices }, null, 2) : review.formatPlan(slices));
+    }
+    case "state": {
+      return console.log(stateDir(repoRoot()));
+    }
+
+    case "schedule": {
+      const { config } = ctx();
+      const slug = repoSlug(config.root);
+      const kind = option("--format", schedule.platformKind());
+      const named = argv.slice(2);
+      const jobs = sub === "print" ? named.slice(0, 1) : named.length ? named : config.schedule.jobs;
+      if (!jobs.length || jobs.some((j) => !SCHEDULE_JOBS.includes(j))) fail(`jobs: ${SCHEDULE_JOBS.join(", ")}`);
+      const bin = fs.realpathSync(process.argv[1]);
+      const tools = ["git", "gh", "node", ...providerNames(config).map((p) => (config.providers[p]?.command || [p])[0])];
+      const spec = (job) => ({
+        name: schedule.unitName(slug, job),
+        program: [process.execPath, bin, ...schedule.JOBS[job]],
+        cwd: config.root,
+        pathEnv: schedule.jobPath(tools),
+        intervalMinutes: config.schedule.intervalMinutes,
+        logFile: path.join(stateDir(config.root), "logs", `${job}.log`),
+      });
+      if (sub === "print") {
+        const s = spec(jobs[0]);
+        if (kind === "launchd") return console.log(schedule.renderLaunchd(s));
+        if (kind === "systemd") {
+          const u = schedule.renderSystemd(s);
+          return console.log(`# ${s.name}.service\n${u.service}\n# ${s.name}.timer\n${u.timer}`);
+        }
+        return console.log(schedule.renderCron(s));
+      }
+      if (kind === "cron") fail(`No launchd or systemd here. Add this to your crontab:\n${jobs.map((j) => schedule.renderCron(spec(j))).join("\n")}`);
+      if (sub === "install") return jobs.forEach((j) => console.log(`installed ${schedule.install(kind, spec(j)).join(", ")}`));
+      if (sub === "uninstall") return jobs.forEach((j) => console.log(`removed ${schedule.uninstall(kind, schedule.unitName(slug, j)).join(", ")}`));
+      return fail("schedule install|uninstall|print <job...>");
+    }
+
+    case "identity": {
+      if (sub === "path") return console.log(WRAPPER_DIR);
+      if (sub === "token") return process.stdout.write(await token(repoSlug(repoRoot())));
+      return fail("identity path|token");
+    }
+
+    case "lint": {
+      const problems = lintAll(skills.SKILLS_SRC, skills.AGENTS_SRC, CLI_COMMANDS);
+      problems.forEach((p) => console.log(p));
+      console.log(problems.length ? `${problems.length} problem(s)` : "skills and agents pass");
+      return process.exit(problems.length ? 1 : 0);
+    }
+    default:
+      fail(`Unknown command "${cmd}". Run apm-flow help.`);
+  }
+}
+
+function walk(dir, rel = "") {
+  return fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(dir, path.join(rel, e.name)) : [path.join(rel, e.name)]));
+}
+
+main().catch((e) => {
+  console.error(e.message);
+  process.exit(1);
+});

@@ -1,0 +1,31 @@
+import { execFileSync } from "node:child_process";
+
+// Every GitHub call goes through the gh CLI from PATH, run inside the repository so {owner}/{repo} resolve.
+// Identity is whatever gh is signed in as (or GH_TOKEN, e.g. from the app-identity wrappers).
+export function makeGh(root) {
+  const gh = (...args) => execFileSync("gh", args, { cwd: root, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const json = (...args) => JSON.parse(gh(...args) || "null");
+  // REST lists across pages; --slurp wraps each page in an outer array.
+  const list = (path) => (json("api", path, "--paginate", "--slurp") || []).flat();
+  const item = (c, at = c.created_at) => ({ body: c.body || "", at, login: c.user?.login || "", bot: c.user?.type === "Bot" });
+  const issueItems = (n) => list(`repos/{owner}/{repo}/issues/${n}/comments?per_page=100`).map((c) => item(c));
+  const prItems = (n) => [
+    ...issueItems(n),
+    ...list(`repos/{owner}/{repo}/pulls/${n}/reviews?per_page=100`)
+      .filter((r) => r.submitted_at && r.state !== "PENDING")
+      .map((r) => ({ ...item(r, r.submitted_at), approved: r.state === "APPROVED", changes: r.state === "CHANGES_REQUESTED" })),
+    ...list(`repos/{owner}/{repo}/pulls/${n}/comments?per_page=100`).map((c) => item(c)),
+  ];
+  const headAt = (n) => list(`repos/{owner}/{repo}/pulls/${n}/commits?per_page=100`).at(-1)?.commit?.committer?.date ?? null;
+  // Leaves exactly `to` (or none) of `states` on issue or PR n; other labels are kept. Adds before removing,
+  // so a failure halfway never leaves an open issue without a state.
+  const setState = (n, states, to) => {
+    const have = json("api", `repos/{owner}/{repo}/issues/${n}`).labels.map((l) => l.name);
+    if (to && !have.includes(to)) gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${n}/labels`, "-f", `labels[]=${to}`);
+    for (const l of have.filter((l) => states.includes(l) && l !== to)) gh("api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${n}/labels/${encodeURIComponent(l)}`);
+  };
+  const comment = (n, body) => gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${n}/comments`, "-f", `body=${body}`);
+  const openIssues = () => list("repos/{owner}/{repo}/issues?state=open&per_page=100").filter((i) => !i.pull_request);
+  const openPrs = () => json("pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,headRefName,isDraft,author,labels") || [];
+  return { gh, json, list, issueItems, prItems, headAt, setState, comment, openIssues, openPrs };
+}

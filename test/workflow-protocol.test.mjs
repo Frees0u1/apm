@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  blockedReply, branchFor, isAgentItem, issueFromBranch, marker, modelFor, parseResult, parseRetryAt, pickIssue, resumeSignal, stateAfter, tickChecklist, userSignal,
+} from "../workflow/lib/protocol.mjs";
+
+const opts = { maintainers: ["alice"], agents: ["claude", "codex"] };
+const c = (at, body, login = "alice", extra = {}) => ({ at: `2026-12-01T00:00:${String(at).padStart(2, "0")}Z`, body, login, bot: false, ...extra });
+
+test("markers: one definition, apm namespace", () => {
+  assert.equal(marker("blocked"), "<!-- apm:blocked -->");
+  assert.equal(marker("needs-user"), "<!-- apm:needs-user -->");
+});
+
+test("agent comments: bots, any tool marker, provider prefixes; a maintainer's plain text is not", () => {
+  assert.ok(isAgentItem({ body: "x", bot: true }, opts.agents));
+  assert.ok(isAgentItem({ body: "<!-- apm:note -->\nverdict" }, opts.agents));
+  assert.ok(isAgentItem({ body: "<!-- ops:report -->\nfrom the repo's own tool" }, opts.agents));
+  assert.ok(isAgentItem({ body: "  [Claude] done" }, opts.agents));
+  assert.ok(!isAgentItem({ body: "[WIP] my own note" }, opts.agents));
+  assert.ok(!isAgentItem({ body: "looks good <!-- apm:plan --> later" }, opts.agents));
+});
+
+test("signals: only maintainers count; strangers, bots and agents never do", () => {
+  const base = [c(1, `${marker("awaiting-approval")}\n[claude] ready`)];
+  assert.equal(userSignal([...base, c(2, "please change X", "stranger")], opts), null);
+  assert.equal(userSignal([...base, c(2, "approve", "bot-app", { bot: true, approved: true })], opts), null);
+  assert.equal(userSignal([...base, c(2, "[claude] fixed")], opts), null);
+  assert.deepEqual(userSignal([...base, c(2, "please change X")], opts), { action: "revise", at: c(2).at });
+});
+
+test("signals: only input after the newest phase marker; note markers do not move the line", () => {
+  const items = [c(1, "old feedback"), c(2, `${marker("awaiting-approval")}\nready`), c(3, "", "alice", { approved: true }), c(4, `${marker("note")}\nverdict: pass`)];
+  assert.equal(userSignal(items, opts).action, "land");
+  assert.equal(userSignal(items.slice(0, 2), opts), null);
+});
+
+test("signals: reject wins, Approve beats feedback, Request changes without text is feedback", () => {
+  const m = c(1, marker("awaiting-approval"));
+  assert.equal(userSignal([m, c(2, "", "alice", { approved: true }), c(3, "/reject")], opts).action, "reject");
+  assert.equal(userSignal([m, c(2, "nit: rename"), c(3, "", "alice", { approved: true })], opts).action, "land");
+  assert.equal(userSignal([m, c(2, "", "alice", { changes: true })], opts).action, "revise");
+});
+
+test("signals: /approve counts only on a maintainer's own PR and only after the head commit", () => {
+  const m = c(1, marker("awaiting-approval"));
+  const own = { ...opts, prAuthor: "alice", headAt: c(3).at };
+  assert.equal(userSignal([m, c(5, " /approve ")], own).action, "land");
+  // Stale: older than the head commit; neither approval nor feedback.
+  assert.equal(userSignal([m, c(2, "/approve")], own), null);
+  // Not exactly /approve: feedback.
+  assert.equal(userSignal([m, c(5, "/approve but fix the typo")], own).action, "revise");
+  // A bot-authored PR has a real Approve button; a bare /approve comment there is ignored, not feedback.
+  assert.equal(userSignal([m, c(5, "/approve")], { ...opts, prAuthor: "agent-app[bot]", headAt: c(3).at }), null);
+});
+
+test("blocked: agent-stuck issues resume, manual blocks return the reply time", () => {
+  const stuck = [c(1, `${marker("needs-user")}\n**Reason**`), c(2, "use option A")];
+  assert.equal(resumeSignal(stuck, opts).action, "revise");
+  assert.equal(blockedReply(stuck, opts), null);
+  const manual = [c(1, `${marker("plan")}\nplan`), c(2, `${marker("blocked")}\n**Needed** pick one`), c(3, "B", "stranger"), c(4, "B")];
+  assert.equal(resumeSignal(manual, opts), null);
+  assert.equal(blockedReply(manual, opts), c(4).at);
+  assert.equal(blockedReply(manual.slice(0, 3), opts), null);
+});
+
+test("pickIssue: priority, then number; open dependencies wait; pattern is configurable", () => {
+  const issues = [
+    { number: 5, labels: [{ name: "Priority:P2" }] },
+    { number: 9, labels: [{ name: "Priority:P0" }], body: "Depends on #3" },
+    { number: 7, labels: [{ name: "Priority:P1" }] },
+    { number: 2, labels: [] },
+  ];
+  assert.equal(pickIssue(issues, new Set([3]), "Depends on #(\\d+)").number, 7);
+  assert.equal(pickIssue(issues, new Set(), "Depends on #(\\d+)").number, 9);
+  assert.equal(pickIssue([{ number: 1, body: "needs #4 first", labels: [] }], new Set([4]), "needs #(\\d+)"), null);
+});
+
+test("modelFor: Explore, then size, then default; empty means the provider default", () => {
+  const models = { S: "small", default: "big" };
+  assert.equal(modelFor({ labels: ["Size:S"] }, models), "small");
+  assert.equal(modelFor({ labels: ["Size:S", "Explore"] }, models), "big");
+  assert.equal(modelFor({ labels: ["Size:M"] }, models), "big");
+  assert.equal(modelFor({ labels: [] }, {}), "");
+});
+
+test("results and branches", () => {
+  assert.equal(stateAfter("done"), null);
+  assert.equal(stateAfter("awaiting-approval"), "PendingReview");
+  assert.equal(stateAfter("design-review"), "PendingDesign");
+  assert.equal(stateAfter("whatever"), "Blocked");
+  assert.equal(branchFor("agent/issue-", 12), "agent/issue-12");
+  assert.equal(issueFromBranch("agent/issue-", "agent/issue-12"), 12);
+  assert.equal(issueFromBranch("agent/issue-", "agent/issue-12x"), null);
+  assert.equal(issueFromBranch("agent/issue-", "feature/12"), null);
+  assert.deepEqual(parseResult('log\n```json\n{"result":"done","issue":3}\n```\ntrailing'), { result: "done", issue: 3 });
+  assert.deepEqual(parseResult('a\n{"result":"needs-user"}\n'), { result: "needs-user" });
+  assert.equal(parseResult("no json [1,2]"), null);
+});
+
+test("parseRetryAt: dated and time-only, local time, rolls to tomorrow", () => {
+  const now = new Date(2026, 11, 4, 22, 0);
+  assert.equal(parseRetryAt("try again at Dec 6th, 2026 1:05 AM.", now), new Date(2026, 11, 6, 1, 5).getTime());
+  assert.equal(parseRetryAt("try again at 11:18 PM.", now), new Date(2026, 11, 4, 23, 18).getTime());
+  assert.equal(parseRetryAt("try again at 9:00 PM.", now), new Date(2026, 11, 5, 21, 0).getTime());
+  assert.equal(parseRetryAt("try again at 12:00 AM.", now), new Date(2026, 11, 5, 0, 0).getTime());
+  assert.equal(parseRetryAt("nothing here", now), null);
+});
+
+test("tickChecklist: ticks closed children only", () => {
+  const { body, children } = tickChecklist("- [ ] #1 a\n- [x] #2 b\n* [ ] #3 c\n", (n) => n !== 3);
+  assert.deepEqual(children, [1, 2, 3]);
+  assert.equal(body, "- [x] #1 a\n- [x] #2 b\n* [ ] #3 c\n");
+});

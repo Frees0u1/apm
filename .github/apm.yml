@@ -1,0 +1,85 @@
+# APM workflow configuration for this repository (it uses its own kit). Reference: workflow/spec/config.md.
+
+# Only these GitHub logins give signals (approve, reject, feedback, unblock replies).
+# The first one is requested as reviewer on agent PRs and assigned to agent issues.
+maintainers: ["@owner"]
+
+# human: agents write through the maintainer's own gh login (comments are told apart by markers and prefixes).
+# app: agents write as a GitHub App; see the identity section of the README.
+identity: human
+
+# Agents start every title, body and comment with [<agent>], e.g. [claude].
+agentPrefix: true
+
+branchPrefix: agent/issue-
+worktreeDir: .worktrees
+# How issue bodies declare dependencies; the dispatcher skips issues whose dependencies are still open.
+dependsPattern: 'Depends on #(\d+)'
+# Native GitHub issue types; [] when the repository has none.
+issueTypes: [Bug, Feature, Task]
+# Mirror state labels into GitHub's native issue Status field.
+nativeStatus: false
+
+commands:
+  test: npm test
+  # Run once in a new agent worktree, e.g. npm ci; empty means nothing.
+  setup: npm ci
+  # Run in the primary checkout after a merge; empty means no deploy step.
+  deploy: ""
+
+dispatch:
+  provider: claude
+  maxImplementers: 5
+  timeoutMinutes: 240
+  cooldownMinutes: 30
+
+# Jobs `apm-flow schedule install` sets up (launchd on macOS, systemd user timers on Linux): dispatch, report, audit.
+# Do not schedule dispatch while an interactive overseer works the same repository.
+schedule:
+  jobs: []
+  intervalMinutes: 10
+
+quota:
+  enabled: false
+  pausePercent: 90
+
+# Round two of apm-polish-pr: independent reviewers in parallel, planned by `apm-flow review plan`.
+# providers: who reviews, round-robin in this order ([] = dispatch.provider, then every provider configured below).
+# domains: [{name, paths: [globs], focus}] replaces the built-in frontend/backend/docs split.
+review:
+  providers: []
+  maxReviewers: 2
+
+# Overrides for the built-in provider adapters (claude, codex). Placeholders: {prompt} {model} {cwd}.
+# An argument whose placeholder expands to an empty value is dropped.
+providers: {}
+#  claude:
+#    models: { S: sonnet, default: opus }
+#    command: [claude, -p, "{prompt}", "--model={model}", --dangerously-skip-permissions]
+#    review: {skill: code-review, command: [claude, -p, "Review {base}...{head}, files {files}, focus {focus}"]}
+#  codex: {}        # list a provider here to make it a reviewer too
+
+# Desktop notifications from the dispatcher and the report job. Placeholders: {title} {message}.
+notify: []
+#  macOS: [osascript, -e, 'display notification "{message}" with title "{title}"']
+#  Linux: [notify-send, "{title}", "{message}"]
+
+labels:
+  - {name: Backlog, group: state, color: "cfd3d7", description: "Recorded, not yet scheduled"}
+  - {name: Triage, group: state, color: "F9D0C4", description: "Found by an automation; a maintainer decides"}
+  - {name: PendingPick, group: state, color: "0E8A16", description: "Ready for an agent to pick up"}
+  - {name: Working, group: state, color: "FBCA04", description: "An agent is working on it"}
+  - {name: PendingDesign, group: state, color: "C5DEF5", description: "Design draft on a draft PR; convert to Ready for review to accept"}
+  - {name: PendingReview, group: state, color: "1D76DB", description: "PR waits for approval, or a merged change is being verified"}
+  - {name: Blocked, group: state, color: "B60205", description: "Waiting on a maintainer; see the blocker comment"}
+  - {name: "Priority:P0", group: priority, color: "B60205", description: "Broken or losing data"}
+  - {name: "Priority:P1", group: priority, color: "D93F0B", description: "Clear pain"}
+  - {name: "Priority:P2", group: priority, color: "C5DEF5", description: "Nice to have"}
+  - {name: "Priority:P3", group: priority, color: "BFD4F2", description: "Low priority"}
+  - {name: "Size:S", group: size, color: "EDEDED", description: "About an hour"}
+  - {name: "Size:M", group: size, color: "BFBFBF", description: "One to three hours"}
+  - {name: "Size:L", group: size, color: "CD7BDE", description: "Larger; split it first"}
+  - {name: Explore, group: mode, color: "C2E0C6", description: "Delivers a research report"}
+  - {name: Design, group: mode, color: "7057FF", description: "Design draft first, on a draft PR"}
+  - {name: "Area:Board", group: area, color: "5319E7", description: "The Paseo board plugin"}
+  - {name: "Area:Kit", group: area, color: "5319E7", description: "The workflow kit: spec, CLI, skills"}

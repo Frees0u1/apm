@@ -16,7 +16,8 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test test/*.test.ts"
+    "test": "node --experimental-strip-types --test test/*.test.ts test/*.test.mjs",
+    "lint:skills": "node bin/apm-flow.mjs lint"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.18.2",

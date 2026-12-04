@@ -1,0 +1,59 @@
+# `.github/apm.yml`
+
+One file per repository, committed with it. `apm-flow init` writes it from [the template](../templates/apm.yml), and `apm-flow doctor` validates it. Every key is optional except `maintainers` and `labels`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `maintainers` | — | GitHub logins whose comments and reviews are signals ([states.md](states.md) §3). `"@owner"` means the repository owner, from the origin remote. The first entry is requested as reviewer on agent PRs and assigned to agent issues. |
+| `identity` | `human` | `human`: agents use the maintainer's `gh` login. `app`: agents write as a GitHub App through the wrappers in `apm-flow identity path`. |
+| `agentPrefix` | `true` | Agents start titles, bodies and comments with `[<agent>]`. |
+| `branchPrefix` | `agent/issue-` | Agent branches are `<branchPrefix><issue>`. This is how PRs map to issues. |
+| `worktreeDir` | `.worktrees` | Agent worktrees: `<worktreeDir>/issue-<n>` in the primary checkout. Add it to `.gitignore`. |
+| `dependsPattern` | `Depends on #(\d+)` | Regex with one group capturing an issue number. Ready issues with an open dependency wait. |
+| `issueTypes` | `[]` | Native issue types every issue must have; `[]` turns the check off. |
+| `nativeStatus` | `false` | `apm-flow audit` mirrors states into GitHub's native issue Status (Backlog, Todo, In progress, In review). |
+| `commands.test` | `npm test` | The full test command agents must pass. |
+| `commands.setup` | `""` | Run once in a new agent worktree (e.g. `npm ci`). |
+| `commands.deploy` | `""` | Run in the primary checkout after a merge. Empty means no deploy step. |
+| `dispatch.provider` | `claude` | Provider for headless runs (`apm-flow dispatch`) and the default reviewer. |
+| `dispatch.maxImplementers` | `5` | Parallel implementer cap for the overseer. |
+| `dispatch.timeoutMinutes` | `240` | A headless run is stopped after this long. |
+| `dispatch.cooldownMinutes` | `30` | Wait after a provider limit when its message has no reset time. |
+| `schedule.jobs` | `[]` | Any of `dispatch`, `report`, `audit`. `apm-flow schedule install` sets them up, and doctor checks they are installed. |
+| `schedule.intervalMinutes` | `10` | How often scheduled jobs run. |
+| `quota.enabled` | `false` | Pause new work when the dispatch provider's usage reaches `quota.pausePercent`. |
+| `quota.pausePercent` | `90` | Threshold for any usage window. |
+| `review.providers` | `[]` | Reviewers for the parallel review round, assigned round-robin in this order. `[]` means `dispatch.provider`, then every provider under `providers`. |
+| `review.maxReviewers` | `2` | At most this many parallel reviewers (slices). |
+| `review.domains` | frontend, backend, docs | `[{name, paths: [globs], focus}]` in priority order. Tests follow the code they test, and unmatched files go to `other`. |
+| `providers.<name>` | built-in adapters | Overrides or new providers: `command`, `models`, `review`, `skillsDir`, `agentsDir` (below). |
+| `notify` | `[]` | Desktop notification command, with `{title}` and `{message}`. |
+| `labels` | — | The label list, see [labels.md](labels.md). Colors are quoted six-digit hex strings. |
+
+## Providers
+
+The adapter table in [`workflow/lib/providers.mjs`](../lib/providers.mjs) knows these providers:
+
+| | Claude Code (`claude`) | Codex (`codex`) |
+|---|---|---|
+| headless run | `claude -p {prompt} --model={model} --dangerously-skip-permissions` | `codex exec --dangerously-bypass-approvals-and-sandbox -C {cwd} --model={model} {prompt}` |
+| models by size | `S: sonnet`, `default: opus` | provider default |
+| review tool | skill `code-review`; headless `claude -p "Run the code-review skill …"` | `codex exec review --base {base} "Review only these files: {files}. Focus: {focus} …"` |
+| skills (user / project) | `~/.claude/skills` / `.claude/skills` | `~/.agents/skills` / `.agents/skills` |
+| agents (user / project) | `~/.claude/agents/*.md` / `.claude/agents` | `~/.codex/agents/*.toml` / `.codex/agents` |
+| quota reader | one cheap `claude -p` call, which reports its usage windows | the newest Codex session logs |
+
+Command templates are lists of arguments with the placeholders `{prompt}`, `{model}`, `{cwd}` for runs, and `{base}`, `{head}`, `{files}`, `{focus}` for reviews. An argument whose placeholder expands to an empty value is dropped, so `--model={model}` disappears when no model is set.
+
+A future provider needs only config:
+
+```yaml
+providers:
+  acme-agent:
+    command: [acme, run, --yes, "{prompt}"]
+    models: {default: acme-large}
+    review: {command: [acme, review, --since, "{base}", "{files}"]}
+    skillsDir: {user: ~/.acme/skills, project: .acme/skills}
+```
+
+Without `agentsDir`, the verifier agent is installed as a skill and run in a separate session.

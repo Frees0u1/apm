@@ -1,0 +1,200 @@
+// Headless dispatcher: picks the next job from GitHub state and runs one agent session for it through the
+// configured provider, until the queue is empty. Started by the scheduler (`apm-flow schedule install dispatch`).
+// Do not run it next to an interactive overseer on the same repository: both would pick the same work.
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { primaryRoot } from "./config.mjs";
+import { makeGh } from "./github.mjs";
+import { branchFor, isRateLimited, marker, modelFor, parseResult, parseRetryAt, STATES, stateAfter } from "./protocol.mjs";
+import { expandCommand, resolveProvider } from "./providers.mjs";
+import { appendLog, readJson, stateDir, writeJson } from "./state.mjs";
+import { scan } from "./status.mjs";
+import { quotaGate, sendNotify } from "./watch.mjs";
+
+// The next job, or null. handled: { key: signal time already acted on }.
+// Order: approved PRs first (fast, unblocks the maintainer), other PR signals, blocked issues answered, new work.
+export function nextJob(s, handled, config) {
+  const fresh = (key, at) => (handled[key] || "") < at;
+  const prJobs = s.prs
+    .filter((p) => p.signal && fresh(`pr${p.number}`, p.signal.at))
+    .map((p) => ({ phase: p.signal.action === "design-ok" ? "implement" : p.signal.action, issue: p.issue, pr: p.number, key: `pr${p.number}`, at: p.signal.at }));
+  const land = prJobs.find((j) => j.phase === "land");
+  if (land || prJobs.length) return land || prJobs[0];
+  for (const b of s.blocked) {
+    if (b.signal && fresh(`issue${b.number}`, b.signal.at)) {
+      const phase = !b.pr ? "implement" : b.signal.action === "revise" ? "revise" : b.signal.action;
+      return { phase, issue: b.number, pr: b.pr, key: `issue${b.number}`, at: b.signal.at };
+    }
+    if (!b.signal && b.reply && fresh(`issue${b.number}`, b.reply)) {
+      // A manual block answered: with a PR the reply is feedback on it, without one the issue goes back to the queue.
+      return b.pr ? { phase: "revise", issue: b.number, pr: b.pr, key: `issue${b.number}`, at: b.reply } : { phase: "requeue", issue: b.number, key: `issue${b.number}`, at: b.reply };
+    }
+  }
+  const next = s.ready[0];
+  if (!next) return null;
+  return { phase: "implement", issue: next.number, model: modelFor(next, resolveProvider(config, config.dispatch.provider).models) };
+}
+
+export function prompt(job, config, cwd) {
+  const target = job.pr ? `PR #${job.pr} (issue #${job.issue})` : `issue #${job.issue}`;
+  return [
+    `Use the apm-work-issue skill and run its "${job.phase}" phase for ${target}.`,
+    `You are in the worktree ${cwd} on branch ${branchFor(config.branchPrefix, job.issue)}.`,
+    "Do not switch the branch of the primary checkout. The dispatcher removes the worktree after a done result.",
+    "Your last message must be exactly the one-line JSON the skill describes.",
+  ].join("\n");
+}
+
+const sh = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+function defaultBranch(root) {
+  try {
+    return sh("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], root).replace(/^origin\//, "");
+  } catch {
+    return "main";
+  }
+}
+
+export function ensureWorktree(config, root, issue) {
+  const dir = path.join(root, config.worktreeDir, `issue-${issue}`);
+  if (!fs.existsSync(dir)) {
+    const branch = branchFor(config.branchPrefix, issue);
+    sh("git", ["fetch", "origin", "--quiet"], root);
+    if (sh("git", ["branch", "--list", branch], root)) sh("git", ["worktree", "add", dir, branch], root);
+    else if (sh("git", ["ls-remote", "--heads", "origin", branch], root)) sh("git", ["worktree", "add", "-b", branch, dir, `origin/${branch}`], root);
+    else sh("git", ["worktree", "add", "-b", branch, dir, `origin/${defaultBranch(root)}`], root);
+    if (config.commands.setup) execFileSync("sh", ["-c", config.commands.setup], { cwd: dir, stdio: "ignore" });
+  }
+  return dir;
+}
+
+function removeWorktree(config, root, issue) {
+  const dir = path.join(root, config.worktreeDir, `issue-${issue}`);
+  try {
+    if (fs.existsSync(dir)) sh("git", ["worktree", "remove", "--force", dir], root);
+    sh("git", ["branch", "-D", branchFor(config.branchPrefix, issue)], root);
+  } catch {}
+}
+
+export function runAgent(provider, args, cwd, logFile, timeoutMs) {
+  const out = fs.openSync(logFile, "a");
+  return new Promise((resolve) => {
+    const child = spawn(args[0], args.slice(1), { cwd, stdio: ["ignore", out, out] });
+    const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
+    const done = (code, extra = "") => {
+      clearTimeout(timer);
+      fs.closeSync(out);
+      resolve({ code, output: fs.readFileSync(logFile, "utf8").slice(-40000) + extra });
+    };
+    child.on("close", (code) => done(code));
+    child.on("error", (e) => done(-1, `\n${provider.name} failed to start: ${e.message}`)); // close never fires then
+  });
+}
+
+// Desktop notification through config.notify, at most once an hour per key.
+export function notifier(config, state, log) {
+  return (key, title, message) => {
+    state.notified ||= {};
+    if (Date.now() - (state.notified[key] || 0) < 3600_000) return;
+    state.notified[key] = Date.now();
+    log(`notify: ${title}: ${message}`);
+    sendNotify(config, title, message);
+  };
+}
+
+export async function dispatch(config, { dryRun = false, doctor } = {}) {
+  const root = primaryRoot(config.root);
+  const dir = stateDir(root);
+  const log = (line) => process.stdout.write(appendLog(dir, "dispatch", line));
+  if (fs.existsSync(path.join(dir, "PAUSED_DISPATCH"))) return log(`paused (${path.join(dir, "PAUSED_DISPATCH")} exists)`);
+  const lock = path.join(dir, "dispatch.lock");
+  try {
+    const pid = Number(fs.readFileSync(lock, "utf8"));
+    process.kill(pid, 0);
+    return log(`previous run (pid ${pid}) is still going`);
+  } catch {}
+  const statePath = path.join(dir, "dispatch.json");
+  const state = readJson(statePath, { handled: {}, cooldownUntil: 0, notified: {} });
+  const notify = notifier(config, state, log);
+  if (!dryRun) fs.writeFileSync(lock, String(process.pid));
+  try {
+    state.lastRunAt = Date.now();
+    if (Date.now() < state.cooldownUntil) return log(`cooling down until ${new Date(state.cooldownUntil).toISOString()}`);
+    const problems = doctor ? doctor() : [];
+    if (problems.length) {
+      notify("doctor", "APM dispatcher cannot run", problems[0]);
+      return log(`doctor failed, run the apm-setup skill: ${problems.join("; ")}`);
+    }
+    const provider = resolveProvider(config, config.dispatch.provider);
+    const gh = makeGh(root);
+    for (;;) {
+      const job = nextJob(scan(config, gh), state.handled, config);
+      if (!job) return log("nothing to do");
+      if (dryRun) return log(`[dry-run] would run ${JSON.stringify(job)}`);
+      // The quota guard stops new work only; landing and rejecting finish what the maintainer already decided.
+      if (!["land", "reject", "requeue"].includes(job.phase)) {
+        const q = quotaGate(config, dir);
+        if (q !== "ok") {
+          notify("quota", "APM dispatcher paused", q);
+          return log(`quota guard: ${q}`);
+        }
+      }
+      const outcome = await handle(job, { config, root, dir, gh, provider, state, log, notify });
+      writeJson(statePath, state);
+      if (outcome === "cooldown" || fs.existsSync(path.join(dir, "PAUSED_DISPATCH"))) return;
+    }
+  } catch (e) {
+    log(`dispatcher error: ${e.stack || e.message}`);
+    notify("crash", "APM dispatcher error", e.message.split("\n")[0]);
+    process.exitCode = 1;
+  } finally {
+    writeJson(statePath, state);
+    if (!dryRun) fs.rmSync(lock, { force: true });
+  }
+}
+
+async function handle(job, { config, root, dir, gh, provider, state, log, notify }) {
+  const prefix = config.agentPrefix ? `${provider.prefix} ` : "";
+  log(`start ${job.phase} issue #${job.issue}${job.pr ? ` PR #${job.pr}` : ""}`);
+  if (job.phase === "requeue") {
+    gh.setState(job.issue, STATES, "PendingPick");
+    state.handled[job.key] = job.at;
+    return "ok";
+  }
+  if (job.phase === "reject") {
+    gh.gh("pr", "close", String(job.pr), "--delete-branch", "--comment", `${marker("rejected")}\n${prefix}Closed after /reject; the branch is deleted.`);
+    gh.setState(job.issue, STATES, "Backlog");
+    removeWorktree(config, root, job.issue);
+    state.handled[job.key] = job.at;
+    return "ok";
+  }
+  const cwd = ensureWorktree(config, root, job.issue);
+  gh.setState(job.issue, STATES, "Working");
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const logFile = path.join(dir, "logs", `issue-${job.issue}-${job.phase}-${stamp}.log`);
+  const args = expandCommand(provider.command, { prompt: prompt(job, config, cwd), model: job.model || "", cwd });
+  const { code, output } = await runAgent(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000);
+  const result = parseResult(output);
+  if (!result && isRateLimited(output)) {
+    state.cooldownUntil = parseRetryAt(output) || Date.now() + config.dispatch.cooldownMinutes * 60_000;
+    gh.setState(job.issue, STATES, job.phase === "implement" && !job.pr ? "PendingPick" : "PendingReview");
+    log(`${provider.name} hit its limit; cooling down until ${new Date(state.cooldownUntil).toISOString()}`);
+    return "cooldown";
+  }
+  if (job.key) state.handled[job.key] = job.at;
+  if (!result) {
+    const snippet = output.split("\n").slice(-30).join("\n");
+    gh.comment(job.issue, `${marker("needs-user")}\n${prefix}The ${job.phase} run ended without a result (exit code ${code}).\n\n**Reason**\n\n\`\`\`\n${snippet}\n\`\`\`\nFull log on the dispatcher machine: \`${logFile}\`.\n\n**Needed**\n\nLook at the log, fix the cause, then reply here and the phase starts again.`);
+    gh.setState(job.issue, STATES, "Blocked");
+    notify(`issue${job.issue}`, "APM run failed", `issue #${job.issue} ${job.phase} needs a look`);
+    return "ok";
+  }
+  log(`result issue #${job.issue}: ${JSON.stringify(result)}`);
+  if (result.result === "needs-user") notify(`issue${job.issue}`, "APM needs you", `issue #${job.issue}: ${result.note || ""}`);
+  if (result.result === "awaiting-approval") notify(`pr${result.pr}`, "APM opened a PR", `PR #${result.pr} waits for review: ${result.note || ""}`);
+  if (result.result === "done") removeWorktree(config, root, job.issue);
+  // Safety net when the agent forgot its label: the issue never stays in Working.
+  gh.setState(job.issue, STATES, stateAfter(result.result));
+  return "ok";
+}

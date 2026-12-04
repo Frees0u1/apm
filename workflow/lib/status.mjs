@@ -1,0 +1,96 @@
+// One scan of the repository's workflow state, shared by `status`, `watch` and the dispatcher. Zero LLM tokens.
+import { blockedReply, isMaintainer, isSignalItem, issueFromBranch, phaseOf, pickIssue, resumeSignal, userSignal } from "./protocol.mjs";
+import { providerNames } from "./providers.mjs";
+
+const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
+const byTime = (items) => [...items].sort((a, b) => a.at.localeCompare(b.at));
+
+export const signalOpts = (config) => ({ maintainers: config.maintainers, agents: providerNames(config) });
+
+// A PR's signal. A design draft that a maintainer converted to Ready for review is accepted ("design-ok").
+export function prSignal(items, pr, opts) {
+  const phased = byTime(items).filter((i) => phaseOf(i.body));
+  const last = phased.at(-1);
+  if (!pr.isDraft && last && phaseOf(last.body) === "design-review") return { action: "design-ok", at: last.at };
+  return userSignal(items, { ...opts, prAuthor: pr.author, headAt: pr.headAt });
+}
+
+// A maintainer spoke, then an agent posted a phase marker without answering: the reply may be buried.
+export function isBuried(items, opts) {
+  const all = byTime(items);
+  const lastUser = all.findLastIndex((i) => isSignalItem(i, opts));
+  return lastUser >= 0 && all.slice(lastUser + 1).some((i) => phaseOf(i.body));
+}
+
+// The newest comment is a maintainer's and nobody answered it.
+export const isUnanswered = (items, opts) => {
+  const last = byTime(items).at(-1);
+  return Boolean(last && isSignalItem(last, opts));
+};
+
+// gh: makeGh(root). withUnanswered reads comments of every open issue (slower).
+export function scan(config, gh, { withUnanswered = false } = {}) {
+  const opts = signalOpts(config);
+  const issues = gh.openIssues();
+  const open = new Set(issues.map((i) => i.number));
+  const prs = gh
+    .openPrs()
+    .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", issue: issueFromBranch(config.branchPrefix, pr.headRefName) }))
+    .filter((pr) => pr.issue)
+    .map((pr) => {
+      const items = gh.prItems(pr.number);
+      // The head commit time matters only where `/approve` can apply: PRs a maintainer authored.
+      const headAt = isMaintainer(pr.author, config.maintainers) ? gh.headAt(pr.number) : null;
+      return { ...pr, signal: prSignal(items, { ...pr, headAt }, opts) };
+    });
+  const prByIssue = new Map(prs.map((p) => [p.issue, p]));
+  const blocked = issues
+    .filter((i) => names(i).includes("Blocked"))
+    .map((i) => {
+      const items = gh.issueItems(i.number);
+      return { number: i.number, title: i.title, pr: prByIssue.get(i.number)?.number ?? null, signal: resumeSignal(items, opts), reply: blockedReply(items, opts), buried: isBuried(items, opts) };
+    });
+  const pending = issues.filter((i) => names(i).includes("PendingPick") && !prByIssue.has(i.number));
+  const ready = [];
+  for (let rest = pending, next; (next = pickIssue(rest, open, config.dependsPattern)); rest = rest.filter((i) => i !== next)) ready.push(next);
+  const waiting = pending.filter((i) => !ready.includes(i)).map((i) => i.number);
+  const unanswered = withUnanswered
+    ? issues
+        .map((i) => ({ i, items: gh.issueItems(i.number) }))
+        .filter(({ items }) => isUnanswered(items, opts))
+        .map(({ i, items }) => ({ number: i.number, title: i.title, at: byTime(items).at(-1).at }))
+    : [];
+  return { prs, blocked, ready, waiting, open, unanswered };
+}
+
+// The overseer's summary: what needs whom.
+export function summarize(s) {
+  const toAct = [
+    ...s.prs.filter((p) => p.signal).map((p) => ({ kind: "pr", number: p.number, issue: p.issue, signal: p.signal.action, at: p.signal.at })),
+    ...s.blocked.filter((b) => b.signal || b.reply).map((b) => ({ kind: "issue", number: b.number, issue: b.number, signal: b.signal?.action || "unblock", at: b.signal?.at || b.reply })),
+  ];
+  return {
+    toAct,
+    awaitingReview: s.prs.filter((p) => !p.signal).map((p) => ({ number: p.number, issue: p.issue, title: p.title, draft: p.isDraft })),
+    blocked: s.blocked.filter((b) => !b.signal && !b.reply).map((b) => ({ number: b.number, title: b.title, buried: b.buried })),
+    unanswered: s.unanswered,
+    readyQueue: s.ready.length,
+    nextUp: s.ready.slice(0, 5).map((i) => ({ number: i.number, title: i.title, labels: names(i) })),
+    dependencyWait: s.waiting,
+  };
+}
+
+export const needsUser = (sum) => sum.awaitingReview.length > 0 || sum.blocked.length > 0 || sum.unanswered.length > 0;
+
+export function formatSummary(sum) {
+  const list = (xs, f) => (xs.length ? xs.map(f).join(", ") : "none");
+  const lines = [
+    `To act       ${list(sum.toAct, (x) => `${x.kind === "pr" ? "PR" : "issue"} #${x.number} ${x.signal}`)}`,
+    `Your review  ${list(sum.awaitingReview, (p) => `PR #${p.number}${p.draft ? " (draft)" : ""}`)}`,
+    `Blocked      ${list(sum.blocked, (b) => `issue #${b.number}${b.buried ? " (reply may be buried, reread the comments)" : ""}`)}`,
+  ];
+  if (sum.unanswered.length) lines.push(`Unanswered   ${list(sum.unanswered, (u) => `issue #${u.number} (${u.at.slice(0, 16)})`)}`);
+  lines.push(`Ready        ${sum.readyQueue}${sum.nextUp[0] ? ` (next: issue #${sum.nextUp[0].number} ${sum.nextUp[0].title})` : ""}`);
+  if (sum.dependencyWait.length) lines.push(`Waiting on dependencies  ${sum.dependencyWait.map((n) => `#${n}`).join(", ")}`);
+  return lines.join("\n");
+}
