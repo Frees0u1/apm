@@ -70,14 +70,16 @@ review:
 # A partial override merges with the built-in adapter: keys set here win, the rest (command, review) stay built in.
 providers:
   claude:
+    # Pins the current built-in default, so it stays even if the built-in mapping changes.
     models: { S: sonnet, default: opus }   # Size:S runs on Sonnet; everything else, and any Explore or Design issue, on Opus
 #    command: [claude, -p, "{prompt}", "--model={model}", --dangerously-skip-permissions]
 #    review: {skill: code-review, command: [claude, -p, "Review {base}...{head}, files {files}, focus {focus}"]}
 #  codex: {}        # list a provider here to make it a reviewer too
 
 # Desktop notifications from the dispatcher and the report job. Placeholders: {title} {message}.
-# macOS. Title and message go in as arguments, not into the AppleScript source, so a quote in a message
-# neither breaks the notification nor runs as code. item -1 still works if an empty message is dropped.
+# macOS only; elsewhere osascript fails silently, so use the Linux line below there. Title and message go in as
+# arguments, not into the AppleScript source, so a quote in a message neither breaks the notification nor runs as
+# code. An empty message is dropped from the arguments, and the title then also shows as the body.
 notify: [osascript, -e, "on run argv", -e, "display notification (item -1 of argv) with title (item 1 of argv)", -e, "end run", "{title}", "{message}"]
 #  Linux: [notify-send, "{title}", "{message}"]
 
