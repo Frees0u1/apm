@@ -1,6 +1,6 @@
 ---
 name: apm-setup
-description: Sets up or repairs the APM agent workflow on a machine and repository. It covers required tools, GitHub sign-in, .github/apm.yml, the verifier memory, labels, skills per provider, and the optional scheduler and bot identity, finishing when `apm-flow doctor` passes. Use the first time, when any apm skill or the dispatcher says "run apm-setup", after upgrading apm-flow, or when asked to "set up APM" or "fix the APM setup".
+description: Sets up or repairs the APM agent workflow on a machine and repository. It covers required tools, GitHub sign-in, the config (.github/apm.example.yml shared, .github/apm.yml personal), the verifier memory, labels, skills per provider, and the optional scheduler and bot identity, finishing when `apm-flow doctor` passes. Use the first time, when any apm skill or the dispatcher says "run apm-setup", after upgrading apm-flow, or when asked to "set up APM" or "fix the APM setup".
 license: MIT
 compatibility: Requires a shell with git; installs or checks Node.js 22+, GitHub CLI 2.48+ and the apm-flow CLI.
 ---
@@ -34,23 +34,25 @@ After upgrading apm-flow, always do step 6 again, because installed skills carry
 
 In the repository's primary checkout:
 
-1. If `.github/apm.yml` is missing, run `apm-flow init`. It fills `maintainers` from the signed-in login, and adds issue forms and a PR template where none exist.
+1. Run `apm-flow init`. It writes what is missing: the shared `.github/apm.example.yml` (with `maintainers` from the signed-in login), the maintainer's own git-ignored `.github/apm.yml`, the verifier memory, issue forms and a PR template. A repository that commits `.github/apm.yml` and has no example is from before the split: propose `git mv .github/apm.yml .github/apm.example.yml` in a PR, then run init again.
+   - **Shared** settings (everything below except the provider choices) go in `.github/apm.example.yml` and are committed.
+   - **The maintainer's own** choices go in `.github/apm.yml`, only where they differ: provider, models, cap, schedule, quota, notifications, report language, identity. Never commit it.
 2. Infer what you can, then confirm or ask:
    - **maintainers:** the logins whose comments count as decisions; `gh api repos/{owner}/{repo}/collaborators --jq '.[].login'` gives candidates.
    - **commands.test:** from `package.json` scripts, `Makefile`, CI workflows.
    - **commands.setup:** what a fresh worktree needs, e.g. `npm ci`.
    - **commands.deploy:** ask; empty is fine.
-   - **postMerge:** ask what else must happen after every merge (smoke tests, cache purges, release notes). If anything, write those steps as numbered, provider-neutral Markdown to `.github/apm/post-merge.md` and set `postMerge` to that path; otherwise keep `""`. Rules: the kit's `workflow/spec/landing.md`.
+   - **postMerge:** ask what else must happen after every merge (smoke tests, cache purges, release notes). If anything, write those steps as numbered, provider-neutral Markdown to `.github/apm/post-merge.md` and set `postMerge` to that path in the shared `.github/apm.example.yml` (both committed); otherwise keep `""`. Rules: the kit's `workflow/spec/landing.md`.
    - **branchPrefix:** keep the default unless existing agent branches use another prefix.
    - **dispatch.provider and models:** which agent CLI runs headless work.
    - **issueTypes:** `[]` if the repository has no native issue types.
    - **area labels:** `Area:*` entries for the repository's main domains.
    - **approveCommand** and **board** keys: keep the defaults unless the maintainer uses other words.
-3. Run `apm-flow doctor --offline` to validate the file.
+3. Run `apm-flow doctor --offline` to validate both files together; `apm-flow config` shows the result.
 
 ### Verifier memory
 
-The verifier reads `verifierMemory` (default `.github/apm/verifier-memory.md`) before every verdict; the rules are in the kit's `workflow/spec/memory.md`. `apm-flow init` writes an empty skeleton. If its sections are still empty, fill them once by distilling the repository's own rules:
+The verifier reads `verifierMemory` (default `.github/apm/verifier-memory.md`) before every verdict; the rules are in the kit's `workflow/spec/memory.md`. `apm-flow init` writes an empty skeleton and adds it to `.gitignore`: the memory is local to the primary checkout (worktrees read that copy), so the overseer's lessons need no PRs. A repository that already tracks the file keeps it tracked; to make it local, add it to `.gitignore` and `git rm --cached` it in a PR, keeping a copy, because pulling that PR deletes the file from the checkout. If its sections are still empty, fill them once by distilling the repository's own rules:
 
 1. Read `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, any known-issues document, the test, build and deploy commands (scripts, CI workflows) and release rules.
 2. Keep only what a reviewer can check on a diff. Write one line per rule with its source, under:
@@ -85,7 +87,7 @@ Only if the maintainer wants unattended runs:
   - Codex: in `~/.codex/config.toml`, `[sandbox_workspace_write]` with `network_access = true` and the primary checkout's `.git` in `writable_roots`.
   Then `apm-flow doctor` shows `headless.<provider>` as ok. Never switch to the `--dangerously-…` flags on your own; that is the maintainer's explicit choice (SECURITY.md);
 
-- set `schedule.jobs` in `.github/apm.yml` (`dispatch`, `report`, `audit`) and `schedule.intervalMinutes`;
+- set `schedule.jobs` in the maintainer's own `.github/apm.yml` (`dispatch`, `report`, `audit`) and `schedule.intervalMinutes`;
 - run `apm-flow schedule install`. It writes launchd agents on macOS and systemd user timers on Linux, with PATH set explicitly. Elsewhere it prints a crontab line for the maintainer;
 - for desktop notifications, set `notify` (see the comments in the config file).
 
@@ -95,13 +97,13 @@ Never schedule `dispatch` for a repository where an interactive overseer also ru
 
 1. The maintainer creates a GitHub App (repository permissions: contents, issues and pull requests read and write; metadata read), installs it on the repository, and saves the client id and a private key to the directory that `apm-flow doctor` names (`client-id`, `app.pem`, mode 600).
 2. Agent sessions need `apm-flow identity path` first on PATH. Set it in the provider's session environment, not in the maintainer's own shell. git's credential helper must be `gh auth git-credential` (`gh auth setup-git`).
-3. Set `identity: app` and `appSlug: <the App's slug>` (from `github.com/apps/<slug>`) in `.github/apm.yml`; only `<slug>[bot]` is trusted besides the maintainers. Maintainers then approve with the Approve button.
+3. Set `identity: app` and `appSlug: <the App's slug>` (from `github.com/apps/<slug>`) in the maintainer's own `.github/apm.yml`; only `<slug>[bot]` is trusted besides the maintainers. Maintainers then approve with the Approve button.
 
 This gives attribution, not isolation: agents could still reach the maintainer's own gh login.
 
 ## 10. Finish
 
-Run `apm-flow doctor` until every required check passes; warnings may stay if the maintainer accepts them. Report the final doctor output and anything left for the maintainer. If you changed `.github/apm.yml`, the verifier memory, the issue forms or the PR template, commit them on a branch and open a PR. Do not push to the default branch.
+Run `apm-flow doctor` until every required check passes; warnings may stay if the maintainer accepts them. Report the final doctor output and anything left for the maintainer. If you changed `.github/apm.example.yml`, `.gitignore`, the issue forms or the PR template, commit them on a branch and open a PR. The maintainer's `.github/apm.yml` and the verifier memory stay local. Do not push to the default branch.
 
 End with exactly one `apm-report` block, nothing after it (kit spec `workflow/spec/report.md`): status `ready` (next `none`) when doctor passes, `needs-user` (next `maintainer`, the step that needs their hands in `needs`), or `failed` (next `maintainer`). `apm-flow report template --role setup --status <status>` prints a valid block to fill in.
 

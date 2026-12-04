@@ -16,12 +16,14 @@ stateDiagram-v2
   PendingPick --> Working: agent claims
   Working --> PendingDesign: design draft
   PendingDesign --> Working: draft marked ready
-  Working --> PendingReview: PR opened
+  Working --> PendingReview: PR opened, CI green
   PendingReview --> Working: maintainer asks for changes
   PendingReview --> [*]: approved, merged, verified
   Working --> Blocked: needs a maintainer
   Blocked --> PendingPick: maintainer replied
 ```
+
+An implementer asks for review only once CI is green on the PR's head commit (`apm-flow ci <pr>`), and fixes red CI itself first.
 
 Only maintainers give signals: an Approve review on the newest commit, `/approve` on their own PR after the newest commit, `/reject`, or any other review comment (rework). An approval covers the commit it was given on: any change after it, other than the lander's rebase and conflict resolution that changes no behavior, needs a new one. Agents mark their comments with `<!-- apm:… -->` and prefix them with `[<agent>]`, so they never count as signals. The full protocol is in [workflow/spec/states.md](workflow/spec/states.md).
 
@@ -32,24 +34,31 @@ The overseer skill runs the loop: it dispatches implementers, sends an independe
 ```sh
 npm install -g github:<owner>/paseo-apm       # Node 22+, GitHub CLI 2.48+
 cd your-repo
-apm-flow init                                 # .github/apm.yml, verifier memory, issue forms, PR template
+apm-flow init                                 # shared .github/apm.example.yml, your own .github/apm.yml, issue forms, PR template
 apm-flow labels sync
 apm-flow skills install --provider claude     # and/or --provider codex
 apm-flow doctor                               # every check green
 ```
 
-Or ask your agent to run the **apm-setup** skill once it is installed: it does all of the above idempotently, fills in the verifier memory from your `AGENTS.md`, and finishes when `apm-flow doctor` passes. Settings are documented in [workflow/spec/config.md](workflow/spec/config.md). A minimal `.github/apm.yml`:
+Or ask your agent to run the **apm-setup** skill once it is installed: it does all of the above idempotently, fills in the verifier memory from your `AGENTS.md`, and finishes when `apm-flow doctor` passes. Settings are documented in [workflow/spec/config.md](workflow/spec/config.md).
+
+The config is two files. **`.github/apm.example.yml` is committed**: the repository's shared settings, which CI, the board and every clone read. **`.github/apm.yml` is yours and git-ignored**: only what you choose differently (provider, models, cap, schedule, notifications, report language, identity), layered over the example. `apm-flow config` prints the result. Never commit `.github/apm.yml`; agents don't either.
 
 ```yaml
+# .github/apm.example.yml (committed)
 maintainers: ["@owner"]           # "@owner" is the repository owner
 commands:
   test: npm test
   setup: npm ci
-dispatch:
-  provider: claude
 labels:                           # apm-flow init writes the full default list
   - {name: PendingPick, group: state, color: "0E8A16", description: Ready for an agent}
   # ...
+```
+
+```yaml
+# .github/apm.yml (yours, git-ignored)
+report: {language: zh-CN}
+dispatch: {provider: codex, maxImplementers: 3}
 ```
 
 | Provider | Headless run | Review tool | Skills | Verifier |
@@ -84,7 +93,7 @@ Agents act as your `gh` login by default. `identity: app` makes them write as a 
 | Codex | the same CLI | `apm-flow skills install --provider codex`; Codex runs work-issue, polish-pr and the verifier |
 | Unattended runs | the same CLI | `schedule.jobs: [dispatch]` in `.github/apm.yml`, then `apm-flow schedule install` |
 
-**The board only.** It reads each repository's `.github/apm.yml` if present and uses the defaults otherwise, so a repository needs nothing else. Its own settings (repositories, gh account) live in Paseo ([OVERVIEW.md](OVERVIEW.md)).
+**The board only.** It reads each repository's `.github/apm.example.yml` (or, in a repository from before the split, a committed `.github/apm.yml`) and uses the defaults otherwise, so a repository needs nothing else. Its own settings (repositories, gh account) live in Paseo ([OVERVIEW.md](OVERVIEW.md)).
 
 **Claude Code, interactive.**
 1. Run `apm-flow init` and `apm-flow labels sync` in the repository.
@@ -112,6 +121,18 @@ Never schedule `dispatch` where an interactive overseer also runs.
 - `identity: app` with `appSlug`: agents act as a GitHub App, so you can use the Approve button. Only that App's bot (`<appSlug>[bot]`) is trusted besides the maintainers. Set it up with the apm-setup skill, step 9.
 
 **A repository that already has labels.** Its labels stay: unlisted labels only cause warnings and are never deleted without `--prune`. List the ones you want to keep in group `area` or `custom`, or rename them into the scheme with `aliases`. Do not reuse the kit's keys (`Priority:`, `Size:`, `Source:`) for your own labels; the config check rejects that. Details and an example: [labels.md](workflow/spec/labels.md).
+
+## Feedback
+
+Found a bug in `apm-flow` or a skill, or want something new? File it from any directory, no setup needed:
+
+```sh
+apm-flow feedback bug --title "doctor hangs on labels" "What I ran, what I saw, what I expected."
+apm-flow feedback feature --title "Size:XL" --body-file notes.md
+apm-flow feedback feedback --title "Three review rounds feel slow" --dry-run "..."
+```
+
+It opens a **public** issue on this kit's repository (never on the repository you run it in) through your `gh` login, in `Triage`, typed `Bug` or `Feature` when the repository uses issue types. It adds the apm-flow, Node and OS versions unless you pass `--no-env`, and nothing else about your machine or repository. `--dry-run` prints the issue without filing it. Forks point it elsewhere with `APM_FEEDBACK_REPO=owner/repo`.
 
 ## Develop
 

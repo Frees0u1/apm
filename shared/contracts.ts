@@ -151,8 +151,10 @@ export const legacyConfig = defineRpc({
 });
 export const repoWorkflowSchema = z.object({
   repo: z.string(),
-  // file: read from the repository; defaults: there is no .github/apm.yml on its default branch.
+  // file: read from the repository; defaults: neither .github/apm.example.yml nor .github/apm.yml on its default branch.
   source: z.enum(["file", "defaults"]),
+  // The file read, e.g. ".github/apm.example.yml"; null with defaults.
+  file: z.string().nullable(),
   url: z.string(),
   // Problems in the file; the values in effect fall back to defaults for the keys named here.
   error: z.string().nullable(),

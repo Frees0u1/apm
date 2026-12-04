@@ -11,12 +11,13 @@ Asking for a polish authorizes the whole sequence: commit, push, open the PR, fi
 
 Preflight: `apm-flow doctor --offline` must pass. If it does not, stop and point to the apm-setup skill.
 
-With `agentPrefix: true` in `.github/apm.yml`, every title, body and comment on GitHub starts with `[<agent>]`.
+With `agentPrefix: true` in `apm-flow config`, every title, body and comment on GitHub starts with `[<agent>]`.
 
 ## 0. Commit and open the PR
 
 - On the default branch? Create a branch first, using a worktree if the primary checkout has someone else's changes.
 - Run the repository's test command (`commands.test`) and get it fully passing before committing. Follow the repository's own release steps (e.g. asset version bumps) from its `AGENTS.md`.
+- After every push, CI runs on the PR. `apm-flow ci <n>` waits for it on the head commit: exit 0 is green (or no CI), 1 a failed check to fix like a review finding (`gh run view <run id> --log-failed`), 3 still running. Never weaken or skip a check to make it pass.
 - The PR body has four parts: what users will notice, how it works, how far it is verified (tests only vs. real environment), and known limits. Reuse the existing PR if there is one.
 
 ## 1. Round one: self-review with ponytail-review
@@ -25,7 +26,7 @@ You (the implementing agent) run the ponytail-review skill on the whole PR (`<de
 
 ## 2. Round two: independent reviewers in parallel
 
-This round is never a self-review. Plan it with `apm-flow review plan --json`. The planner splits the change into slices by domain from `review.domains` in `.github/apm.yml` (e.g. frontend, backend, docs; tests follow their code). A single-domain change is split by module, and there are at most `review.maxReviewers` slices. Each slice gets a provider from `review.providers` in round-robin order, cross-provider when more than one is configured, together with that provider's review tool:
+This round is never a self-review. Plan it with `apm-flow review plan --json`. The planner splits the change into slices by domain from `review.domains` in `apm-flow config` (e.g. frontend, backend, docs; tests follow their code). A single-domain change is split by module, and there are at most `review.maxReviewers` slices. Each slice gets a provider from `review.providers` in round-robin order, cross-provider when more than one is configured, together with that provider's review tool:
 
 - **`skill`:** the review skill to invoke inside a session of that provider (e.g. Claude Code's `code-review`).
 - **`command`:** a headless command that already contains the base, files and focus (e.g. `codex exec review --base … "Review only these files: …"`).
@@ -67,7 +68,7 @@ The full rules are in the kit's `workflow/spec/landing.md`. In short:
 1. **Rebase** right before merging, the only time a pushed branch is rewritten: `git fetch origin`, `git status --porcelain` prints nothing, `git rebase origin/<default>`, resolving conflicts only where both sides' changes can be kept, then the full test command. Push with `git push --force-with-lease=<branch>:<origin head before the rebase> origin HEAD:<branch>`.
 2. If the PR was approved, the approval covers only that commit plus this rebase. Any other change after it, including a fix for a test the rebase broke, needs a new approval before merging. If you stop after pushing the rebase without merging, ask for approval of the rebased head.
 3. Update the PR body to its final state with `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -f body=…`.
-4. If the repository has required checks, wait for them on the rebased head (`gh pr checks <n> --watch --required`). Then `gh pr merge <n> --squash --match-head-commit <rebased head>` as its own command; on a non-zero exit, `gh pr view <n> --json state` says whether it merged. Merge only after all three rounds really ran.
+4. Wait until `apm-flow ci <n>` exits 0 on the rebased head (a failed check is a failing test: fix it, and with an approval it needs a new one). Then `gh pr merge <n> --squash --match-head-commit <rebased head>` as its own command; on a non-zero exit, `gh pr view <n> --json state` says whether it merged. Merge only after all three rounds really ran.
 5. Post-merge, in this order: delete the remote branch if `git ls-remote --heads origin <branch>` still shows it; if `commands.deploy` is set and production is not on the merged code, deploy from the primary checkout and confirm the new version is live; if `postMerge` is set, `git fetch origin` and follow that file's steps from `origin/<default>`.
 6. Clean up: put the primary checkout back on the default branch and pull; delete the local branch and any worktree; delete screenshots, temp scripts, temp directories, stashes and test instances this work created.
 
@@ -75,7 +76,7 @@ The full rules are in the kit's `workflow/spec/landing.md`. In short:
 
 - Must fix items remain after the final round's second repeat.
 - A finding's fix would change behavior or design the maintainer confirmed.
-- Tests cannot be made to pass, or a merge or rebase conflict is not mechanical.
+- Tests or CI cannot be made to pass, or a merge or rebase conflict is not mechanical.
 - A post-merge step fails (the merge stays; never revert it on your own).
 - The fix needs something the repository reserves for people (secrets, deleting data, infrastructure).
 
@@ -84,7 +85,7 @@ The full rules are in the kit's `workflow/spec/landing.md`. In short:
 The findings and fixes per round, what was not fixed and why, the PR link and merge result, whether production runs the new version, each post-merge step and its outcome, and what remains unverified. Then exactly one `apm-report` block, nothing after it (kit spec `workflow/spec/report.md`):
 
 - inside apm-work-issue, these details go into that skill's report, which carries the block;
-- stand-alone and stopped before merging: role `implementer`, status `awaiting-approval` (next `verify`), or `needs-user` (next `maintainer`) on a stop condition, with the question in `needs`;
+- stand-alone and stopped before merging: role `implementer`, status `awaiting-approval` (next `verify`) only once `apm-flow ci <n>` exits 0, or `needs-user` (next `maintainer`) on a stop condition, with the question in `needs`;
 - stand-alone and merged: role `lander`, status `done`, next `none`.
 
 `apm-flow report template --role <role> --status <status> --issue <n>` prints a valid block to fill in.

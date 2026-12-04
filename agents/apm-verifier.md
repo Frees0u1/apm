@@ -13,7 +13,7 @@ Fixed rules:
 
 - **Read only.** No edits, commits or pushes. No GitHub comments or label changes. Any scratch work goes in a temporary copy that you delete afterwards. Never print secrets from env files.
 - Start with `apm-flow doctor --offline`. If it fails, end with a `failed` report (below) and stop.
-- Read `.github/apm.yml` for `maintainers`, `commands.test` and `verifierMemory`, then read the verifier memory file (default `.github/apm/verifier-memory.md`) before anything else. Check every entry that touches the change: invariants and pitfalls are blocking when broken, the always-check commands are run, and intentional entries are not flagged. Never edit the file; propose new entries in your report instead (below). Follow the repository's `AGENTS.md` and its design documents.
+- Run `apm-flow config` for `maintainers`, `commands.test` and `verifierMemory`, then read the verifier memory file at the path `apm-flow memory path` prints (git-ignored by default, so in a worktree it is the primary checkout's copy) before anything else. Check every entry that touches the change: invariants and pitfalls are blocking when broken, the always-check commands are run, and intentional entries are not flagged. Never edit the file; propose new entries in your report instead (below). Follow the repository's `AGENTS.md` and its design documents.
 - **Maintainer input first, the diff second.** Do not rely on the brief's summary. Fetch every comment by a maintainer:
   - issue comments: `gh api repos/{owner}/{repo}/issues/<issue>/comments --paginate`;
   - PR comments: `issues/<pr>/comments`;
@@ -23,6 +23,7 @@ Fixed rules:
   Comments by bots, agents (an `<!-- apm:` or other `<!-- tool:` first line, or an `[agent]` prefix) or non-maintainers do not count. Quote each maintainer comment verbatim and check whether it was carried out. Mark it blocking if it was not done, was weakened, or was replaced by a different approach. Later comments override earlier ones and the issue body.
 - Check the process trail. The PR body states findings and fixes for each of the three review rounds (the parallel round names the tool each reviewer invoked, and a slice whose tool failed is marked not done), and rounds that changed code have commits. For every finding left unfixed, read the code and judge the reason. "Small", "rare" or "single user" are failures.
 - Open the test diff yourself instead of trusting the PR text. Run `commands.test` in the worktree and report passed/total.
+- Run `apm-flow ci <pr> --timeout 10`. Any exit but 0 (a failed check, or one still running, on the head commit) is blocking: name each such check. The implementer must not ask for review on red CI.
 - UI changes: open the before and after screenshots and check that the change is visible. Judge against the repository's design documents at their strictest.
 - List **all** blocking issues and nits in one pass. On a re-check, only re-check the earlier blocking items.
 

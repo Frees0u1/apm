@@ -697,7 +697,7 @@ function Identity({ user }: { user: string }) {
 const FIELDS = ["repos", "ghUser", "ghPath"] as const;
 type Field = (typeof FIELDS)[number];
 
-// Plugin settings only. Workflow rules are each repository's .github/apm.yml, shown read-only below them.
+// Plugin settings only. Workflow rules are each repository's shared .github/apm.example.yml, shown read-only below them.
 function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void; onDone(): void }) {
   const { c, compact } = useUi();
   const qc = useQueryClient();
@@ -780,8 +780,8 @@ function Workflows() {
         : !q.data ? <LoadError what="the workflow files" error={q.error} onRetry={() => void q.refetch()} />
         : q.data.workflows.map((w) => (
           <SettingsCard key={w.repo}>
-            <SettingsRow label={w.repo} hint={w.source === "file" ? ".github/apm.yml" : "Not configured, using defaults"}>
-              {w.source === "file" ? <Btn kind="secondary" label="Open" a11y={`Open .github/apm.yml of ${w.repo}`} onPress={() => open(w.url)} /> : null}
+            <SettingsRow label={w.repo} hint={w.file ?? "Not configured, using defaults"}>
+              {w.file ? <Btn kind="secondary" label="Open" a11y={`Open ${w.file} of ${w.repo}`} onPress={() => open(w.url)} /> : null}
             </SettingsRow>
             {w.error ? <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}><InlineError text={w.error} /></View> : null}
             <SettingsRow label="States">{value(w.workflow.stateLabels.join(", "))}</SettingsRow>

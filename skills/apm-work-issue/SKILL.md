@@ -2,7 +2,7 @@
 name: apm-work-issue
 description: Carries one GitHub issue through the APM workflow without supervision. Phases are implement (claim, confirm the problem, plan, build, three review rounds, open a PR), revise (apply the maintainer's feedback) and land (rebase, merge, deploy, run the repository's own post-merge steps, verify, clean up). Use when the dispatcher or overseer starts a phase, or when asked to "work issue #123", "revise PR #130" or "land PR #130".
 license: MIT
-compatibility: Requires Node.js 22+, git, GitHub CLI 2.48+, the apm-flow CLI and a repository with .github/apm.yml.
+compatibility: Requires Node.js 22+, git, GitHub CLI 2.48+, the apm-flow CLI and a repository configured for APM (apm-flow init).
 ---
 
 # Work an issue
@@ -17,7 +17,7 @@ One issue runs in three phases. Each phase is one agent run. The dispatcher (`ap
 
 ## 0. Preflight
 
-Run `apm-flow doctor --offline`. If it exits non-zero, stop and end with a `needs-user` report whose `needs` is "apm-flow doctor failed; run the apm-setup skill". Do nothing else. Read `.github/apm.yml` for `maintainers`, `branchPrefix`, `worktreeDir`, `commands`, `postMerge` and `agentPrefix`.
+Run `apm-flow doctor --offline`. If it exits non-zero, stop and end with a `needs-user` report whose `needs` is "apm-flow doctor failed; run the apm-setup skill". Do nothing else. Run `apm-flow config` for `maintainers`, `branchPrefix`, `worktreeDir`, `commands`, `postMerge` and `agentPrefix` (it prints the effective config: your own git-ignored `.github/apm.yml` over the shared `.github/apm.example.yml`).
 
 ## Rules for every phase
 
@@ -26,6 +26,8 @@ Run `apm-flow doctor --offline`. If it exits non-zero, stop and end with a `need
 - **Maintainer comments outrank the issue body.** Read them all with `gh api repos/{owner}/{repo}/issues/<n>/comments --paginate`, plus PR reviews and inline comments. When they conflict with the body, follow the comments and say so in your plan.
 - Work only in the worktree `<worktreeDir>/issue-<n>` on branch `<branchPrefix><n>`. Never rename the branch: it is how the PR maps back to the issue. Never switch the primary checkout's branch, and never commit there.
 - Pushed branches are never rebased or force-pushed. Catch up with `git merge origin/<default branch>`. The one exception is the lander's rebase right before merging (land step 2), pushed with `--force-with-lease` against the approved commit.
+- **CI is green before anyone is asked to look.** Never request review, post `apm:awaiting-approval` or merge until the CI gate (below) passes on the pushed head.
+- Never commit `.github/apm.yml`: it is the maintainer's own git-ignored file. A setting the whole repository shares goes in `.github/apm.example.yml`; a personal one is not an issue for a PR.
 - Follow the repository's own `AGENTS.md` (or equivalent): code style, tests, release steps, and what only people may do.
 - Keep issue state labels exact: add the new state and remove the old one in the same step. For PRs use `apm-flow pr-label <pr> <state|none>`.
 - When the work turns out more than twice as large as the issue suggests, open a PR for the part that can merge on its own. File the rest as new issues with `PendingPick`, the same `Priority:*`, and dependencies written as `Depends on #<n>`. Set each new issue's native type with `gh api -X PATCH repos/{owner}/{repo}/issues/<new> -f type=<Bug|Feature|Task>` when the repository uses types, then hand back `split`.
@@ -38,6 +40,7 @@ Stop when any of these is true:
 - A product decision is needed, i.e. options that change what users see.
 - Access, configuration or credentials are missing.
 - Tests fail on the default branch.
+- CI keeps failing for a reason this change cannot fix (see the CI gate).
 - A merge conflict cannot be resolved mechanically.
 
 Post the comment first, then move the label:
@@ -57,6 +60,16 @@ Post the comment first, then move the label:
 
 `gh issue edit <n> --add-label Blocked --remove-label Working`. Keep the worktree and branch for the next run, then hand back `needs-user`.
 
+## CI gate
+
+Run `apm-flow ci <pr>` after the push that comes before asking for review, replying to feedback, or merging. It waits for the checks on the PR's head commit (up to 30 minutes by default) and exits:
+
+- **0:** CI passed, or the repository reports no checks. Continue.
+- **1, a check failed:** read the failed run with `gh run view <run id> --log-failed` (the id is in the printed URL), fix the cause, run `commands.test`, commit, push, and run the gate again. Never weaken, skip or delete a check to make it pass.
+- **3, still running at the timeout:** run the gate once more. If it times out again, hand back `failed`; the call-back resumes at the gate.
+
+A failure that is not caused by this change: check whether the same check fails on the default branch (`gh run list --branch <default> --limit 3`) or reads repository state rather than code (for example a label or issue-type check). Fix it when it is this issue's own state (its labels or type). Rerun once with `gh run rerun <run id> --failed` when it looks flaky. Otherwise block. Block as well when the gate still fails after three fix rounds, naming the failing check and what you tried.
+
 ## Phase 1: implement #<issue>
 
 1. **Claim and read.** `gh issue edit <n> --add-label Working --remove-label PendingPick,Blocked,Backlog,Triage`. Read the body and every comment. If the body says `Depends on #m` and #m is open, block.
@@ -73,10 +86,12 @@ Post the comment first, then move the label:
    ```
 5. **Implement.** Make the smallest complete change and fix causes at the shared call site. Leave a test for non-trivial logic. `Explore` delivers a report in `docs/reports/<slug>.md`: conclusions first, evidence with links or commands, then follow-up slices with title, priority and size. `Design` mode: open a **draft** PR with the design, post `<!-- apm:design-review -->`, set the issue and PR to `PendingDesign`, and hand back `design-review`. The maintainer accepts by converting the draft to Ready for review. Never convert it yourself. Run `commands.test` until it passes.
 6. **Review, three rounds.** Follow the apm-polish-pr skill, rounds 1-3 (self-review, independent parallel reviewers from `apm-flow review plan`, final self-review), with one commit per round, tests passing after each, and a push. Record what each round found and fixed.
-7. **Open the PR** and request the first maintainer as reviewer: `gh pr create --base <default> --head <branch> --reviewer <first maintainer> --title "[<agent>] <issue title>" --body …`. The body has four parts: what users will notice, how it works, how far it is verified (tests only or a real environment), and known limits. Add the per-round review counts and end with `Closes #<n>`. Then:
+7. **Open the PR**, without a reviewer yet: `gh pr create --base <default> --head <branch> --title "[<agent>] <issue title>" --body …`, then `apm-flow pr-label <pr> Working`. The body has four parts: what users will notice, how it works, how far it is verified (tests only or a real environment), and known limits. Add the per-round review counts and end with `Closes #<n>`.
+8. **Pass the CI gate** (above) on the pushed head. The issue stays `Working` until it passes.
+9. **Ask for review.** `gh pr edit <pr> --add-reviewer <first maintainer>`, then:
    ```
    <!-- apm:awaiting-approval -->
-   [<agent>] Ready for review. Approve (or comment `/approve` if you opened this PR yourself) and I rebase, merge, run the post-merge steps and verify. Comment and I revise. `/reject` closes it.
+   [<agent>] Ready for review, CI green on <short sha>. Approve (or comment `/approve` if you opened this PR yourself) and I rebase, merge, run the post-merge steps and verify. Comment and I revise. `/reject` closes it.
    ```
    `gh issue edit <n> --add-label PendingReview --remove-label Working` and `apm-flow pr-label <pr> PendingReview`.
 
@@ -85,7 +100,7 @@ Post the comment first, then move the label:
 1. Read the comments, reviews and inline comments after the newest `apm:` phase marker. Those are the maintainer's new points. Coming back from `Blocked`, the reply is on the issue. Recheck the block as in implement step 2.
 2. `git fetch && git merge origin/<default>`, then handle each point. If points contradict each other or overturn a decision the maintainer already confirmed, block.
 3. Tests pass, commit, push. If the change goes beyond the feedback, run one more ponytail-review round.
-4. Reply:
+4. Pass the CI gate on the pushed head, then reply:
    ```
    <!-- apm:awaiting-approval -->
    [<agent>] Revised:
@@ -99,9 +114,9 @@ Approval is permission for everything below. Do not ask again. An approval cover
 1. **Check the approval.** `git fetch origin`. `origin/<branch>` must be a commit a maintainer approved after the newest phase marker: a maintainer's Approve review whose `commit_id` is that head (`gh api repos/{owner}/{repo}/pulls/<pr>/reviews`), or a maintainer's `/approve` newer than it. Then read the comments, reviews and inline comments after the approval. If the head moved after the approval (commits arrived, or an earlier land run pushed its rebase and stopped), or a maintainer asked for a change after it, do not merge: make the requested change (if any) and continue at step 4.
 2. **Rebase.** `git status --porcelain` prints nothing. `git reset --hard <approved commit>`, then `git rebase origin/<default>`. Resolve a conflict only when both sides' changes can be kept and nothing else is edited; a conflict already resolved in an approved catch-up merge may be resolved the same way again. If it needs a decision, `git rebase --abort` and block.
 3. **Re-verify** the rebased head with the full test command. If the default branch brought large changes next to the PR's code, run ponytail-review once more.
-4. **A change beyond the rebase** (a fix for a failing test, a review finding, a behavior-changing conflict resolution, a change requested after the approval) is not merged. Commit it and push it with the lease against the head now on `origin/<branch>` (the approved commit, or your rebase if you already pushed it): `git push --force-with-lease=<branch>:<that head> origin HEAD:<branch>`. Post `<!-- apm:awaiting-approval -->` listing every change since the approval, run `apm-flow pr-label <pr> PendingReview`, move the issue to `PendingReview`, and hand back `awaiting-approval`.
+4. **A change beyond the rebase** (a fix for a failing test, a review finding, a behavior-changing conflict resolution, a change requested after the approval) is not merged. Commit it and push it with the lease against the head now on `origin/<branch>` (the approved commit, or your rebase if you already pushed it): `git push --force-with-lease=<branch>:<that head> origin HEAD:<branch>`. Pass the CI gate on it, then post `<!-- apm:awaiting-approval -->` listing every change since the approval, run `apm-flow pr-label <pr> PendingReview`, move the issue to `PendingReview`, and hand back `awaiting-approval`.
 5. **Push** only if the rebase moved the head: `git push --force-with-lease=<branch>:<approved commit> origin HEAD:<branch>`. If the push is rejected, something else arrived: start again at step 1.
-6. **Merge.** If the repository has required checks, wait for them on the rebased head (`gh pr checks <pr> --watch --required`); a failing one is a failing test (step 4). Update the PR body to its final state with `gh api -X PATCH repos/{owner}/{repo}/pulls/<pr> -f body=…`. Then, as a separate command, `gh pr merge <pr> --squash --match-head-commit <rebased head>` (no `--delete-branch`: its local cleanup fails in a worktree, and step 7 deletes the remote branch). If it exits non-zero, check `gh pr view <pr> --json state` first; `MERGED` means it merged. Whenever you stop after pushing the rebase without a merge, the approval no longer matches the head: post `<!-- apm:awaiting-approval -->` ("rebased onto <default> at <sha>, not merged: <reason>; approve the rebased head") and hand back `awaiting-approval`.
+6. **Merge.** Pass the CI gate on the rebased head (`apm-flow ci <pr>`); a failed check is a failing test (step 4). Update the PR body to its final state with `gh api -X PATCH repos/{owner}/{repo}/pulls/<pr> -f body=…`. Then, as a separate command, `gh pr merge <pr> --squash --match-head-commit <rebased head>` (no `--delete-branch`: its local cleanup fails in a worktree, and step 7 deletes the remote branch). If it exits non-zero, check `gh pr view <pr> --json state` first; `MERGED` means it merged. Whenever you stop after pushing the rebase without a merge, the approval no longer matches the head: post `<!-- apm:awaiting-approval -->` ("rebased onto <default> at <sha>, not merged: <reason>; approve the rebased head") and hand back `awaiting-approval`.
 
 After the merge, run the common post-merge flow in this order:
 

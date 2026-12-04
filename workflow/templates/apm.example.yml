@@ -1,12 +1,15 @@
-# APM workflow configuration for this repository (it uses its own kit). Reference: workflow/spec/config.md.
+# APM workflow configuration shared by this repository: commit this file. Each developer layers their own choices
+# over it in .github/apm.yml, which is git-ignored (apm-flow init writes it). Reference: workflow/spec/config.md.
 
 # Only these GitHub logins give signals (approve, reject, feedback, unblock replies).
 # The first one is requested as reviewer on agent PRs and assigned to agent issues.
-maintainers: ["@owner"]
+maintainers: [octocat]
 
 # human: agents write through the maintainer's own gh login (comments are told apart by markers and prefixes).
 # app: agents write as a GitHub App; see the identity section of the README.
 identity: human
+# With identity: app, the App's slug (github.com/apps/<slug>); only <slug>[bot] is trusted besides maintainers.
+# appSlug: my-agent-app
 
 # Agents start every title, body and comment with [<agent>], e.g. [claude].
 agentPrefix: true
@@ -19,6 +22,7 @@ report:
 approveCommand: /approve
 
 # Read by the verifier before every verdict; created by apm-flow init, maintained with apm-flow memory add.
+# Git-ignored, so it is local to the primary checkout and lessons need no PR (worktrees read that copy).
 verifierMemory: .github/apm/verifier-memory.md
 
 # The APM board in Paseo reads these per repository.
@@ -38,7 +42,7 @@ nativeStatus: false
 commands:
   test: npm test
   # Run once in a new agent worktree, e.g. npm ci; empty means nothing.
-  setup: npm ci
+  setup: ""
   # Run in the primary checkout after a merge; empty means no deploy step.
   deploy: ""
 
@@ -51,6 +55,13 @@ dispatch:
   maxImplementers: 5
   timeoutMinutes: 240
   cooldownMinutes: 30
+  # Backlog issues the overseer and the dispatcher may pick on their own when PendingPick is empty
+  # (workflow/spec/states.md, section 1.1).
+  backlog:
+    enabled: true
+    quotaPercent: 70   # only while every quota window is below this; keep it under quota.pausePercent
+    maxPerRun: null    # null: up to dispatch.maxImplementers
+    exclude: []        # label names kept out of the pick, e.g. [Area:Design]
 
 # Jobs `apm-flow schedule install` sets up (launchd on macOS, systemd user timers on Linux): dispatch, report, audit.
 # Do not schedule dispatch while an interactive overseer works the same repository.
@@ -71,16 +82,23 @@ review:
 
 # Overrides for the built-in provider adapters (claude, codex). Placeholders: {prompt} {model} {cwd}.
 # An argument whose placeholder expands to an empty value is dropped.
+#
+# `command` lines below are an opt-in, at your own risk: headless agents act on issue and PR text, which anyone who
+# can comment can influence, and these flags turn off every permission check (claude) or the sandbox (codex). Use
+# them only on a machine and repository you trust, never with secrets the agent can reach. Without them, allow the
+# tools headless runs need in each provider's own settings (README, "Headless permissions").
 providers: {}
 #  claude:
 #    models: { S: sonnet, default: opus }
-#    command: [claude, -p, "{prompt}", "--model={model}", --dangerously-skip-permissions]
 #    review: {skill: code-review, command: [claude, -p, "Review {base}...{head}, files {files}, focus {focus}"]}
-#  codex: {}        # list a provider here to make it a reviewer too
+#    command: [claude, -p, "{prompt}", "--model={model}", --dangerously-skip-permissions]
+#  codex:            # list a provider here to make it a reviewer too
+#    command: [codex, exec, --dangerously-bypass-approvals-and-sandbox, -C, "{cwd}", "--model={model}", "{prompt}"]
 
 # Desktop notifications from the dispatcher and the report job. Placeholders: {title} {message}.
 notify: []
-#  macOS: [osascript, -e, 'display notification "{message}" with title "{title}"']
+#  Pass title and message as arguments, never inside a script string: quotes in the text would break the command or run code.
+#  macOS: [osascript, -e, "on run argv", -e, "display notification (item -1 of argv) with title (item 1 of argv)", -e, "end run", "{title}", "{message}"]
 #  Linux: [notify-send, "{title}", "{message}"]
 
 labels:
@@ -100,5 +118,10 @@ labels:
   - {name: "Size:L", group: size, color: "CD7BDE", description: "Larger; split it first"}
   - {name: Explore, group: mode, color: "C2E0C6", description: "Delivers a research report"}
   - {name: Design, group: mode, color: "7057FF", description: "Design draft first, on a draft PR"}
-  - {name: "Area:Board", group: area, color: "5319E7", description: "The Paseo board plugin"}
-  - {name: "Area:Kit", group: area, color: "5319E7", description: "The workflow kit: spec, CLI, skills"}
+# The repository's own labels: group area or custom (any number; the kit never reads them). Do not reuse a kit
+# group's key (Priority:, Size:, Source:) here. Existing labels can be renamed into the list with aliases.
+# See workflow/spec/labels.md in the kit.
+#  - {name: "Area:Billing", group: area, color: "1D76DB"}
+#  - {name: "Area:影视", group: area, color: "1D76DB"}
+#  - {name: "Platform:iOS", group: custom, color: "C5DEF5"}
+#  - {name: "Priority:P1", group: priority, color: "D93F0B", aliases: [high-priority]}   # renames an old label

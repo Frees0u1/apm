@@ -16,7 +16,7 @@ import * as skills from "../workflow/lib/skills.mjs";
 import { isBuried, isUnanswered, prSignal, summarize } from "../workflow/lib/status.mjs";
 import { freshSignals } from "../workflow/lib/watch.mjs";
 
-const template = fs.readFileSync(path.join(skills.PACKAGE_ROOT, "workflow", "templates", "apm.yml"), "utf8");
+const template = fs.readFileSync(path.join(skills.PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
 const config = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const opts = { maintainers: ["alice"], agents: ["claude", "codex"] };
 const c = (at, body, login = "alice", extra = {}) => ({ at: `2026-12-01T00:00:${String(at).padStart(2, "0")}Z`, body, login, ...extra });
@@ -196,6 +196,13 @@ test("watch: excludes exactly number:signal, so a newer signal on the same PR st
   const sum = summarize(scanOf({ prs: [{ number: 420, issue: 1, signal: { action: "land", at: "t" } }], unanswered: [{ number: 7, title: "x", at: "2026-12-04T22:50:00Z" }] }));
   assert.deepEqual(freshSignals(sum, ["420:land", "7:comment@2026-12-04T22:50:00Z"]), []);
   assert.equal(freshSignals(sum, ["420:revise"]).length, 2);
+});
+
+test("a PR still labeled Working (CI gate running) is not awaiting the maintainer's review", () => {
+  const sum = summarize(scanOf({ prs: [{ number: 30, issue: 3, signal: null, working: true }, { number: 31, issue: 4, signal: null }, { number: 32, issue: 5, signal: { action: "revise", at: "t" }, working: true }] }));
+  assert.deepEqual(sum.awaitingReview.map((p) => p.number), [31]);
+  // A maintainer signal on it still counts.
+  assert.deepEqual(sum.toAct.map((a) => a.number), [32]);
 });
 
 test("native Status from labels and agent PRs", () => {

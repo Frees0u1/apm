@@ -7,8 +7,8 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { postMergeCheck } from "../workflow/lib/doctor.mjs";
 import { checkIssues, planSync } from "../workflow/lib/labels.mjs";
 
-const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.yml"), "utf8");
-const repoConfig = fs.readFileSync(path.join(KIT_ROOT, "..", ".github", "apm.yml"), "utf8");
+const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
+const repoConfig = fs.readFileSync(path.join(KIT_ROOT, "..", ".github", "apm.example.yml"), "utf8");
 
 test("config: the template and this repository's own config are valid", () => {
   for (const text of [template, repoConfig]) assert.deepEqual(parseConfig(text).errors, []);

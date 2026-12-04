@@ -4,16 +4,30 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Skills and the verifier changed: run `apm-flow skills update --provider <name>` and restart agent sessions.
+- The config is split: the committed `.github/apm.example.yml` is shared, and each developer's `.github/apm.yml` is git-ignored and layered over it. A repository that commits `.github/apm.yml` keeps working; to convert it, `git mv .github/apm.yml .github/apm.example.yml` in a PR, then each developer runs `apm-flow init` and moves their own choices (provider, models, cap, schedule, notifications, report language, identity) into their `.github/apm.yml`.
+- The verifier memory is now local by default. To switch an existing repository, add the file to `.gitignore` and `git rm --cached` it in a PR; keep a copy, because pulling that PR deletes it from the checkout.
+
 ### Added
 
 - **Post-merge flow.** The merging agent runs one documented flow: remote branch deleted, deploy, the repository's own steps, verification, and cleanup of the worktree, local branch, temp and test files, then `apm:done` ([landing.md](workflow/spec/landing.md)).
 - `postMerge` in `.github/apm.yml`: a Markdown file with the repository's own post-merge steps (deploy, smoke tests, release notes), followed by the merging agent after `commands.deploy`. `apm-flow doctor` warns when the file is missing, and the apm-setup skill asks for it.
+- `apm-flow feedback <bug|feature|feedback> --title <title> [<text>]`: files a public issue on the kit's own repository (package.json `repository`, or `APM_FEEDBACK_REPO`) through the signed-in `gh`, in `Triage` (typed `Bug` or `Feature` where the repository has issue types), with the apm-flow, Node and OS versions unless `--no-env`. Works outside a configured repository; `--dry-run` prints the issue instead.
+- `apm-flow config [--json]`: the effective config and the files behind it. Skills and the verifier read settings from it.
+- `apm-flow ci <pr> [--timeout <minutes>] [--json]`, the CI gate: waits for the check runs and commit statuses on the PR's current head commit and exits 0 (green, or no CI after a grace period), 1 (a check failed, with links to the failed runs) or 3 (still running at the timeout). A rerun replaces the failed run of the same name. Read only.
 
 ### Changed
 
 - **Every PR is rebased right before it merges.** The lander rebases onto the default branch, reruns the tests, pushes with `--force-with-lease` against the approved commit and merges with `--match-head-commit`. Everywhere else the rule stays: never rebase or force-push a pushed branch, merge to catch up ([landing.md](workflow/spec/landing.md)).
 - **An approval covers the commit it was given on.** An Approve review on an older commit than the head no longer lands the PR (`apm-flow status`, `watch`, the dispatcher), and the board shows such a PR under To review again. Rebasing and conflict resolution that changes no behavior keep the approval; any other change after it, including a lander's fix, goes back for approval. New report route `lander awaiting-approval -> verify` ([states.md](workflow/spec/states.md) §3.1). When a headless land run stops after pushing its rebase, the dispatcher posts a note asking for approval of the new head.
 - The lander merges without `--delete-branch` (its local cleanup fails inside a worktree) and deletes the remote branch in the post-merge flow. A failed deploy or post-merge step leaves the merged issue closed with a `needs-user` comment; the dispatcher no longer labels a closed issue.
+- Implementers pass the CI gate before they ask for review: the PR opens labeled `Working` without a reviewer, and only a green `apm-flow ci` leads to the reviewer request, `apm:awaiting-approval` and `PendingReview`. The same gate runs after a revision and before a merge (apm-work-issue, apm-polish-pr). Failures outside the change are checked against the default branch, rerun once when flaky, and otherwise blocked.
+- The verifier runs `apm-flow ci` and fails a PR whose head has a failed or unfinished check.
+- `apm-flow status` (and `report`/`watch`) no longer lists a PR still labeled `Working` as waiting for the maintainer's review.
+- Two config files: `.github/apm.example.yml` (committed, shared; what CI, the board and fresh clones read) and `.github/apm.yml` (each developer's own, git-ignored). The personal file is layered over the example: mappings merge key by key, a list or value replaces. Linked worktrees read the primary checkout's personal file. `init` writes both and ignores yours (never replacing it, even with `--force`); `doctor` warns when `.github/apm.yml` is committed next to an example. The board reads the example, then a legacy `.github/apm.yml`. Agents never commit `.github/apm.yml`, and the overseer answers requests to change a personal setting with the line to add instead of an issue.
+- The verifier memory is git-ignored and local to the primary checkout: `apm-flow init` adds it to `.gitignore`, and the overseer no longer opens a PR for every collected lesson. In a linked worktree, `apm-flow memory`, `doctor` and the verifier (through `apm-flow memory path`) use the primary checkout's file. A repository that tracks the file keeps the old behavior, PRs included.
 
 ### Fixed
 
