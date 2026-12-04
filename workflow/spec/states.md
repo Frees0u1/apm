@@ -28,7 +28,7 @@ stateDiagram-v2
   PendingPick --> Working: claimed
   Working --> PendingDesign: Design mode, draft PR opened
   PendingDesign --> Working: draft converted to Ready for review, or feedback
-  Working --> PendingReview: PR opened, CI green
+  Working --> PendingReview: PR opened or revised, CI green
   PendingReview --> Working: feedback (revise)
   Working --> Blocked: stuck, needs a maintainer
   Backlog --> Blocked: scheduled but missing input
@@ -45,9 +45,9 @@ stateDiagram-v2
 | open issue | anyone | with `Triage` (the issue forms preset it); maintainers, the overseer and agents may file straight into `Backlog` unless a maintainer must decide; and a native issue type when the repo has types |
 | `Backlog`/`Triage` → `PendingPick` | maintainer, overseer, planner | `apm-flow` or `gh issue edit --add-label PendingPick --remove-label Backlog,Triage` |
 | `Backlog` → `PendingPick` on their own | overseer, dispatcher | `apm-flow promote <n>`, which posts `apm:promoted` (section 1.1) |
-| → `Working` | dispatcher or implementer | add `Working`, remove every other state |
+| → `Working` | dispatcher or implementer | add `Working`, remove every other state; a revise moves its PR to `Working` too |
 | `Working` → `PendingDesign` | design agent | after posting `apm:design-review` |
-| `Working` → `PendingReview` | implementer | after `apm-flow ci <pr>` passes on the PR head, then posting `apm:awaiting-approval`; never with red CI. Until then the PR is labeled `Working` and is not listed for the maintainer's review; if its agent dies there, the issue stays `Working` and the dispatcher's timeout recovers it like any stalled run |
+| `Working` → `PendingReview` | implementer | after `apm-flow ci <pr>` passes on the PR head, then posting `apm:awaiting-approval`; never with red CI. The same after a revise, for the issue and the PR (a revised design draft posts `apm:design-review` and goes back to `PendingDesign` instead). As safety nets, the dispatcher moves both after a run that reports `awaiting-approval` or `design-review` (a draft PR to `PendingDesign`), and the overseer after a verifier `pass`. Until then the PR is labeled `Working` and is not listed for the maintainer's review (the board lists it once a verifier `pass` is newer than its head commit); if its agent dies there, the issue stays `Working` and the dispatcher's timeout recovers it like any stalled run |
 | any → `Blocked` | anyone | **first** post a blocker comment, then swap the label |
 | `Blocked` → `PendingPick` | dispatcher | a maintainer replied after the newest `apm:blocked` |
 | `Blocked` → resume | dispatcher | a maintainer replied after the newest `apm:needs-user` (an agent's phase marker) |
@@ -106,11 +106,11 @@ Comments by anyone else (bots, strangers on a public repository, agents) are nev
 | a draft PR whose newest phase marker is `apm:design-review` is no longer a draft | `design-ok`, implement on the same PR |
 | any other text, a Request changes review, an inline comment | `revise` |
 
-A `/approve` older than the head commit is stale. It is ignored, and a new `/approve` is needed. Agents never convert their own draft PRs to Ready for review, and they never approve.
+A `/approve` older than the head commit is stale. It is ignored, and a new `/approve` is needed. Agents never convert their own draft PRs to Ready for review, and they never approve. On the board, a maintainer accepts a design with **Accept** (Reviews, To review), which marks the draft Ready for review at the head commit they saw.
 
 ### 3.1 What an approval covers
 
-An approval covers the commit it was given on: an Approve review the commit GitHub records for it, a `/approve` the head commit it is newer than. An Approve review on an older commit than the head is stale like an old `/approve`: neither approval nor feedback. Its text is not acted on either, since approval text is mostly assent; a change request on a moved head is a comment or a Request changes review. A review GitHub reports without a commit counts as stale. Code: `userSignal` in [`protocol.mjs`](../lib/protocol.mjs), and the board's Approved column.
+An approval covers the commit it was given on: an Approve review the commit GitHub records for it, a `/approve` the head commit it is newer than. An Approve review on an older commit than the head is stale like an old `/approve`: neither approval nor feedback. Its text is not acted on either, since approval text is mostly assent; a change request on a moved head is a comment or a Request changes review. A review GitHub reports without a commit counts as stale. Code: `userSignal` in [`protocol.mjs`](../lib/protocol.mjs), and the board's Pending merge column.
 
 Only two changes keep an approval, and only the lander makes them, right before merging ([landing.md](landing.md)):
 

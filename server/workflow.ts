@@ -78,6 +78,7 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     intake,
     issueTypes: doc.issueTypes,
     labels,
+    maintainers: Array.isArray(doc.maintainers) ? doc.maintainers.filter((m): m is string => typeof m === "string") : undefined,
   };
   // The YAML keys behind each workflow field, for error messages.
   const KEY: Record<string, string> = {

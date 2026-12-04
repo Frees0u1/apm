@@ -12,7 +12,7 @@ One issue runs in three phases. Each phase is one agent run. The dispatcher (`ap
 | Phase | Starts when | Ends with |
 |---|---|---|
 | `implement #<issue>` | the issue is `PendingPick`, or a design draft was accepted | a PR, issue `PendingReview` (or `PendingDesign`), or `Blocked` |
-| `revise #<pr>` | a maintainer left feedback on the PR | pushed changes, still `PendingReview` |
+| `revise #<pr>` | a maintainer left feedback on the PR | pushed changes, issue and PR back in `PendingReview` (`PendingDesign` for a design draft) |
 | `land #<pr>` | a maintainer approved the head commit: an Approve review on it, or `/approve` after it on a PR they authored | merged, post-merge flow done, issue closed without a state (with a `needs-user` comment if a post-merge step failed); or a change that needs approval again (`PendingReview`); or `Blocked` |
 
 ## 0. Preflight
@@ -98,7 +98,7 @@ A failure that is not caused by this change: check whether the same check fails 
 
 ## Phase 2: revise #<pr>
 
-1. Read the comments, reviews and inline comments after the newest `apm:` phase marker. Those are the maintainer's new points. Coming back from `Blocked`, the reply is on the issue. Recheck the block as in implement step 2.
+1. Move the PR to `Working` (`apm-flow pr-label <pr> Working`; the dispatcher already moved the issue), so it leaves the maintainer's review list while you work. Read the comments, reviews and inline comments after the newest `apm:` phase marker. Those are the maintainer's new points. Coming back from `Blocked`, the reply is on the issue. Recheck the block as in implement step 2.
 2. `git fetch origin`, then `git merge origin/<default>` (two commands), then handle each point. If points contradict each other or overturn a decision the maintainer already confirmed, block.
 3. Tests pass, commit, push. If the change goes beyond the feedback, run one more ponytail-review round.
 4. Pass the CI gate on the pushed head, then reply:
@@ -107,6 +107,7 @@ A failure that is not caused by this change: check whether the same check fails 
    [<agent>] Revised:
    - <point> -> <what changed, or why not>
    ```
+   Then move both back: `gh issue edit <n> --add-label PendingReview --remove-label Working` and `apm-flow pr-label <pr> PendingReview`. A revised PR left in `Working` is not listed for the maintainer's review until a verifier passes it. On a design draft (the PR is still a draft), post `<!-- apm:design-review -->` with the same list instead, move both to `PendingDesign` (`gh issue edit <n> --add-label PendingDesign --remove-label Working`, `apm-flow pr-label <pr> PendingDesign`) and hand back `design-review`: the maintainer accepts by converting the draft, and only that marker makes it count.
 
 ## Phase 3: land #<pr>
 

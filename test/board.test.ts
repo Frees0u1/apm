@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blockerOf, bodyExcerpt, checksOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
+import { blockerOf, bodyExcerpt, changesRequested, checksOf, verdictPassed, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
 import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, importLegacy, markerRegex, settingsSchema, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema } from "../shared/contracts.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
@@ -14,21 +14,93 @@ test("moving swaps only the state label and keeps the others", () => {
   assert.deepEqual(labelEdits(S, [], "Todo"), ["--add-label", "Todo"]);
 });
 
-test("PRs are columned by my latest verdict; comments are not verdicts", () => {
+test("Reviews columns: to review by state label and draft, working otherwise, pending merge once approved", () => {
   const r = (login: string, state: string) => ({ author: { login }, state });
-  assert.equal(prColumn({ isDraft: true, reviews: [r("me", "APPROVED")] }, "me"), "draft");
-  assert.equal(prColumn({ isDraft: false, reviews: [r("me", "CHANGES_REQUESTED"), r("me", "APPROVED"), r("me", "COMMENTED")] }, "me"), "approved");
-  assert.equal(prColumn({ isDraft: false, reviews: [r("me", "APPROVED"), r("me", "CHANGES_REQUESTED")] }, "me"), "changes");
-  assert.equal(prColumn({ isDraft: false, reviews: [r("other", "APPROVED")] }, "me"), "review");
-  assert.equal(prColumn({ isDraft: false, reviews: [{ author: null, state: "APPROVED" }] }, "me"), "review");
+  const col = (isDraft: boolean, state: string | null, reviews: { author: { login: string } | null; state: string }[] = [], selfOk = false) =>
+    prColumn({ isDraft, states: state ? [state] : [], reviews }, "me", selfOk);
+  assert.equal(col(false, "PendingReview"), "review"); // code review
+  assert.equal(col(true, "PendingDesign"), "review"); // design review
+  assert.equal(col(true, "PendingReview"), "review"); // design review, as the issue names it
+  assert.equal(col(true, "Working"), "working"); // designing
+  assert.equal(col(true, null), "working");
+  assert.equal(col(false, "Working"), "working"); // coding
+  assert.equal(col(false, "Blocked"), "working");
+  assert.equal(col(false, null), "review"); // a repository outside the workflow: open PRs wait on review, as before
+  // Changes requested is not its own column: revised and waiting again, it is to review; being revised, working.
+  assert.equal(col(false, "PendingReview", [r("me", "APPROVED"), r("me", "CHANGES_REQUESTED")]), "review");
+  assert.equal(col(false, "Working", [r("me", "CHANGES_REQUESTED")]), "working");
+  assert.equal(col(false, "PendingReview", [r("me", "CHANGES_REQUESTED"), r("me", "APPROVED"), r("me", "COMMENTED")]), "merge");
+  assert.equal(col(false, "Working", [r("me", "APPROVED")]), "merge");
+  assert.equal(col(false, "PendingReview", [r("other", "APPROVED")]), "review");
+  assert.equal(col(false, "PendingReview", [{ author: null, state: "APPROVED" }]), "review");
+  assert.equal(col(false, "PendingReview", [], true), "merge"); // my own PR, approved with the comment
+  assert.equal(col(true, "PendingDesign", [r("me", "APPROVED")], true), "review"); // a draft is never pending merge
+  // Two state labels (a half-done swap): waiting on review wins.
+  assert.equal(prColumn({ isDraft: false, states: ["Working", "PendingReview"], reviews: [] }, "me"), "review");
+});
+
+test("without a state label, a change request waits on the author until new commits arrive", () => {
+  const asked = (oid: string) => ({ author: { login: "me" }, state: "CHANGES_REQUESTED", commit: { oid } });
+  const col = (reviews: { author: { login: string }; state: string; commit?: { oid: string } }[]) =>
+    prColumn({ isDraft: false, states: [], headRefOid: "bbb", reviews }, "me");
+  assert.equal(col([asked("bbb")]), "working");
+  assert.equal(col([asked("aaa")]), "review"); // revised
+  assert.equal(col([{ author: { login: "me" }, state: "CHANGES_REQUESTED" }]), "working");
+  // With the label, the label decides even on the same head (the agent may revise by replying).
+  assert.equal(prColumn({ isDraft: false, states: ["PendingReview"], headRefOid: "bbb", reviews: [asked("bbb")] }, "me"), "review");
+});
+
+test("the latest trusted verifier verdict, newer than the head commit, says whether it passed", () => {
+  const report = (role: string, status: string) => "<!-- apm:report -->\nDetails\n\n```apm-report\n" + JSON.stringify({ v: 1, role, status }) + "\n```";
+  const c = (body: string, createdAt: string, login = "me") => ({ body, createdAt, author: { login } });
+  const trusted = (login: string) => ["me", "alice"].includes(login.toLowerCase());
+  const passed = (comments: ReturnType<typeof c>[]) => verdictPassed(comments, "2026-12-04T10:00:00Z", trusted);
+  assert.equal(passed([c(report("verifier", "pass"), "2026-12-04T11:00:00Z")]), true);
+  assert.equal(passed([c(report("verifier", "pass"), "2026-12-04T11:00:00Z", "Alice")]), true);
+  assert.equal(passed([c(report("verifier", "pass"), "2026-12-04T09:00:00Z")]), false); // before the head
+  assert.equal(passed([c(report("verifier", "pass"), "2026-12-04T11:00:00Z"), c(report("verifier", "fail"), "2026-12-04T12:00:00Z")]), false);
+  assert.equal(passed([c(report("verifier", "fail"), "2026-12-04T11:00:00Z"), c(report("verifier", "pass"), "2026-12-04T12:00:00Z")]), true);
+  // Other roles' reports and a run that could not finish are not verdicts.
+  assert.equal(passed([c(report("verifier", "pass"), "2026-12-04T11:00:00Z"), c(report("implementer", "awaiting-approval"), "2026-12-04T12:00:00Z"), c(report("verifier", "failed"), "2026-12-04T13:00:00Z")]), true);
+  assert.equal(passed([c("<!-- apm:report -->\n```apm-report\nnot json\n```", "2026-12-04T11:00:00Z"), c("pass", "2026-12-04T11:00:00Z")]), false);
+  assert.equal(passed([c(report("verifier", "pass").replace(/\n/g, "\r\n"), "2026-12-04T11:00:00Z")]), true);
+  // Forged or quoted: a stranger's report, a report without the marker, a ghost author.
+  assert.equal(passed([c(report("verifier", "pass"), "2026-12-04T11:00:00Z", "stranger")]), false);
+  assert.equal(passed([c(report("verifier", "pass").replace("<!-- apm:report -->\n", "As quoted:\n"), "2026-12-04T11:00:00Z")]), false);
+  assert.equal(verdictPassed([{ body: report("verifier", "pass"), createdAt: "2026-12-04T11:00:00Z", author: null }], "2026-12-04T10:00:00Z", trusted), false);
+});
+
+test("a passing verdict puts an open PR in to review whatever its label; never a draft, never past pending merge", () => {
+  const approved = { author: { login: "me" }, state: "APPROVED" };
+  assert.equal(prColumn({ isDraft: false, states: ["Working"], reviews: [] }, "me", false, true), "review");
+  assert.equal(prColumn({ isDraft: true, states: ["Working"], reviews: [] }, "me", false, true), "working");
+  // Only Working: PendingDesign (a design just accepted) and Blocked keep their meaning.
+  assert.equal(prColumn({ isDraft: false, states: ["PendingDesign"], reviews: [] }, "me", false, true), "working");
+  assert.equal(prColumn({ isDraft: false, states: ["Blocked"], reviews: [] }, "me", false, true), "working");
+  // Logins compare in any case.
+  assert.equal(prColumn({ isDraft: false, states: ["PendingReview"], reviews: [{ author: { login: "Me" }, state: "APPROVED" }] }, "me"), "merge");
+  assert.equal(prColumn({ isDraft: false, states: ["Working"], reviews: [approved] }, "me", false, true), "merge");
+  // My change request on the head outweighs an earlier pass; once new commits arrive, the pass counts again.
+  const asked = (oid: string) => ({ author: { login: "me" }, state: "CHANGES_REQUESTED", commit: { oid } });
+  assert.equal(prColumn({ isDraft: false, states: ["Working"], headRefOid: "bbb", reviews: [asked("bbb")] }, "me", false, true), "working");
+  assert.equal(prColumn({ isDraft: false, states: ["Working"], headRefOid: "bbb", reviews: [asked("aaa")] }, "me", false, true), "review");
+});
+
+test("changes requested follows my latest verdict; comments are not verdicts", () => {
+  const r = (login: string, state: string) => ({ author: { login }, state });
+  assert.equal(changesRequested([r("me", "APPROVED"), r("me", "CHANGES_REQUESTED"), r("me", "COMMENTED")], "me"), true);
+  assert.equal(changesRequested([r("me", "CHANGES_REQUESTED"), r("me", "APPROVED")], "me"), false);
+  assert.equal(changesRequested([r("other", "CHANGES_REQUESTED")], "me"), false);
 });
 
 test("an approval covers the commit it was given on: once the head moves, the PR is back in review", () => {
   const approved = (oid: string) => ({ author: { login: "me" }, state: "APPROVED", commit: { oid } });
-  assert.equal(prColumn({ isDraft: false, headRefOid: "bbb", reviews: [approved("bbb")] }, "me"), "approved");
-  assert.equal(prColumn({ isDraft: false, headRefOid: "bbb", reviews: [approved("aaa")] }, "me"), "review");
-  assert.equal(prColumn({ isDraft: false, headRefOid: "bbb", reviews: [{ author: { login: "me" }, state: "APPROVED" }] }, "me"), "approved");
-  assert.equal(prColumn({ isDraft: false, headRefOid: "bbb", reviews: [{ author: { login: "me" }, state: "APPROVED", commit: null }] }, "me"), "review");
+  const col = (reviews: { author: { login: string }; state: string; commit?: { oid: string } | null }[]) =>
+    prColumn({ isDraft: false, states: ["PendingReview"], headRefOid: "bbb", reviews }, "me");
+  assert.equal(col([approved("bbb")]), "merge");
+  assert.equal(col([approved("aaa")]), "review");
+  assert.equal(col([{ author: { login: "me" }, state: "APPROVED" }]), "merge");
+  assert.equal(col([{ author: { login: "me" }, state: "APPROVED", commit: null }]), "review");
 });
 
 test("check rollup", () => {
@@ -130,6 +202,7 @@ test("repository workflow: a partial file overrides only what it sets", () => {
   assert.equal(unblockTarget(workflow), "Todo");
   assert.equal(workflow.verdictPattern, DEFAULT_WORKFLOW.verdictPattern);
   assert.equal(workflow.blocked.template, BLOCKED_TEMPLATE);
+  assert.deepEqual(workflow.maintainers, ["alice"]);
 });
 
 test("repository workflow: invalid values fall back per key with a visible error; broken YAML falls back entirely", () => {

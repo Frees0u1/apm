@@ -10,7 +10,7 @@ The file has three pages, because the Starter plan allows no more:
 
 Colors are bound to the variable collections `Paseo theme / Light` and `Paseo theme / Dark`. Starter allows one mode per collection, so dark frames bind to the Dark collection instead of switching modes. On a Professional plan the two collections can be merged into one collection with Light/Dark modes.
 
-APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by my latest review), and **Settings**.
+APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by what they wait on), and **Settings**.
 
 This document is the visual and interaction spec. A static prototype that renders every frame described here is at `docs/design/prototype.html`, using real Paseo token values. Open it with query params: `?theme=light|dark&view=tasks|reviews|settings|onboard|states&compact=1&drag=1&sheet=1`; the New request views and their params are listed in section 6. The screenshots in `docs/design/` were taken from it.
 
@@ -131,7 +131,7 @@ Below the host header there is one toolbar row and then content. The toolbar is 
   - Track is `surface2`, radius 8, padding 2.
   - Segments are 28px tall (36 on compact), 13/500 `foregroundMuted`.
   - Active segment: `surface0` fill, 1px `border`, 13/600 `foreground`.
-  - The number on Reviews is the count of **To review** PRs. It is the one number worth carrying across views because it means "someone is waiting on me". It is 13/500 muted and hidden at 0.
+  - The number on Reviews is the count of **To review** PRs I can act on (all design reviews; code reviews except my own PRs in a repository with no approve comment). It is the one number worth carrying across views because it means "someone is waiting on me". It is 13/500 muted and hidden at 0.
 - **Right:**
   - `owner/name ↗`, 12 muted, wide only. It opens the repo and shows which repo this is.
   - **Refresh** (`RefreshCw` 16, icon button 32/40). While a refetch runs, the icon is replaced by a small `ActivityIndicator` in `foregroundMuted`.
@@ -201,7 +201,13 @@ During a move, that card's Move control is disabled, so a second move cannot rac
 
 Frames: `reviews-wide-light.png`, `reviews-wide-dark.png`, `reviews-compact-dark.png`.
 
-The columns are fixed: **To review / Changes requested / Approved / Draft**. They are 304 wide; the extra width over Tasks is because the summary expands inline. Headers, gaps and the compact pill switcher work as in Tasks. PR cards are not draggable.
+The columns are fixed: **To review / Working / Pending merge** (issue #27; `server/logic.ts` `prColumn`):
+
+- **To review**: what waits on me. A code review is an open PR labeled `PendingReview`, or an open PR with no state label (a repository outside the workflow). A design review is a draft labeled `PendingDesign` or `PendingReview`. A PR I requested changes on is not kept apart: once it waits on review again, it is here. With a state label, the label says so; without one, new commits since my review do. A repository whose state labels have no `PendingReview` is placed as if its PRs had no state label. A PR still labeled `Working` (a revise that did not move its label) whose latest verifier verdict passed after its head commit is here too, unless my change request is on the head. The verdict is a comment starting with `<!-- apm:report -->` whose `apm-report` block has role `verifier`, by me or a `maintainers` entry; anyone else's is ignored. This is close to, not the same as, the kit's `trustedReport`: the board always trusts the signed-in user, reads `maintainers` only from the shared file on GitHub (a personal `.github/apm.yml` is invisible to it), and does not trust an App's bot (gh shows no bot flag, so a user account named like the App could forge it). With `identity: app` the overseer's and dispatcher's relabel to `PendingReview` brings the PR to To review instead.
+- **Working**: every other open PR, i.e. an agent or the author is still on it.
+- **Pending merge**: approved at the head commit (my Approve review, or my approve comment on my own PR) and not merged. Drafts never are. Closed PRs are not shown.
+
+They are 304 wide; the extra width over Tasks is because the summary expands inline. Headers, gaps and the compact pill switcher work as in Tasks. PR cards are not draggable.
 
 #### 2.3.1 PR card
 
@@ -210,8 +216,8 @@ The columns are fixed: **To review / Changes requested / Approved / Draft**. The
 | Container | Same as the issue card. |
 | Title | 14/500, max 3 lines, link to the PR. |
 | Meta line 1 | `#231 · dev-bot · 2h`, 12/500 muted, tabular. |
-| Meta line 2 | State-label pill, then checks. The pill (only when the PR carries a configured state label) is `surface2`, radius 4, padding 0×6, 12/500 muted. Checks are an icon at 14 plus a word at 12/500 in the status color: `CircleCheck` + "Checks passed" (`statusSuccess`), `CircleX` + "Checks failed" (`statusDanger`), `CircleDashed` + "Checks running" (`statusWarning`). With no checks the element is omitted, and the line too if both parts are absent. |
-| Actions row | Right-aligned, gap 8. **Summary** is a quiet button: 13/500 muted, `ChevronDown`/`ChevronUp` 14, `aria-expanded`. **Approve** is secondary: `surface2` fill, 13/600 `foreground`, `Check` 14, height 32 (44 touch), radius 6. Approve appears only in To review and Changes requested; Approved and Draft cards show only Summary. |
+| Meta line 2 | Stage chip, then "Your PR" and "You requested changes" (To review only) as 12/500 muted text, then the state-label pill, then checks. The stage chip says what the PR waits on or what is being done: **Code review** / **Design review** in To review, **Coding** / **Designing** (draft) in Working for a PR with a state label other than `Blocked` (whose pill says it), **Draft** for an unlabeled draft and no chip for an unlabeled open PR, none in Pending merge. It is outlined (1px `border`, no fill), radius 4, padding 0×6, 12/600 `foreground`, so it reads before the muted pill. The state-label pill shows in Working, and in To review when the label is not `PendingReview` or `PendingDesign` (a revised PR still labeled `Working`); elsewhere the column already says it; it is `surface2`, radius 4, padding 0×6, 12/500 muted. Checks are an icon at 14 plus a word at 12/500 in the status color: `CircleCheck` + "Checks passed" (`statusSuccess`), `CircleX` + "Checks failed" (`statusDanger`), `CircleDashed` + "Checks running" (`statusWarning`). With no checks the element is omitted, and the line too if both parts are absent. |
+| Actions row | Right-aligned, gap 8. **Summary** is a quiet button: 13/500 muted, `ChevronDown`/`ChevronUp` 14, `aria-expanded`. **Approve** is secondary: `surface2` fill, 13/600 `foreground`, `Check` 14, height 32 (44 touch), radius 6. In To review the action is **Approve** on a code review and **Accept** on a design review, with the same style. Working and Pending merge cards show only Summary. |
 | Summary | Inline below the actions (2.3.3). |
 
 #### 2.3.2 Approve in two steps
@@ -221,9 +227,11 @@ The columns are fixed: **To review / Changes requested / Approved / Draft**. The
    - Focus stays on the button, so keyboard users press Enter twice.
 2. Within 5s, press again to submit. Cancel, or 5s without a second press, returns to step 0 with no message.
 3. **Submitting**: label `Approving…`, disabled at opacity 0.5. Cancel is hidden.
-4. **Success**: `toast.show("Approved #231", { variant: "success" })`. The card fades out and the refetch places it in Approved.
+4. **Success**: `toast.show("Approved #231", { variant: "success" })`. The card fades out and the refetch places it in Pending merge.
 5. **Head changed** (server refuses a stale SHA): the button returns to Approve. An inline error appears under meta line 2 in `statusDanger` 12 with `AlertCircle`: "New commits since you looked. Not approved." The summary query is invalidated so the next look shows the new head.
 6. **Other failure**: the same inline error with the server message, plus Retry in the same row.
+
+**Accept** on a design review works the same way: confirm label `Accept 3f9c1e2`, submitting `Accepting…`, success toast "Accepted #231, now ready for review", then the refetch moves it to Working (Coding). It marks the draft Ready for review (`gh pr ready`), refused if the PR is no longer an open draft labeled `PendingDesign` or `PendingReview`, its newest agent phase marker is not `apm:design-review` (only then does the conversion start the implementation), or its head moved ("New commits since you looked. Not accepted."). `gh pr ready` takes no commit, so the server reads the head again afterwards and puts the PR back to draft if a push slipped in. Then it moves the PR's state label to `Working`, since the accepted design is implemented next. If only that label move failed, Retry moves just the label. Accessible label: "Accept design PR #231 at commit 3f9c1e2". It is offered on my own drafts too.
 
 #### 2.3.3 Summary, expanded in place
 
