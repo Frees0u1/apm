@@ -32,8 +32,16 @@ async function repoIssues(repo: string, config: Config): Promise<Issue[]> {
   return issues;
 }
 
-export async function commentIssue(repo: string, number: number, body: string): Promise<void> {
-  await gh(["issue", "comment", String(number), "-R", await checkRepo(repo), "--body-file", "-"], body);
+const postComment = (repo: string, number: number, body: string) =>
+  gh(["issue", "comment", String(number), "-R", repo, "--body-file", "-"], body);
+
+// The reply RPC exists for the Blocked sheet only, so it refuses issues that are not blocked right now.
+export async function replyBlocked(repo: string, number: number, body: string): Promise<void> {
+  const [config] = await Promise.all([readConfig(), checkRepo(repo)]);
+  const blocked = blockedLabel(config);
+  const { labels } = await ghJson<{ labels: Label[] }>(["issue", "view", String(number), "-R", repo, "--json", "labels"]);
+  if (!blocked || !labels.some((l) => l.name === blocked)) throw new Error(`#${number} is not blocked any more, so the reply was not sent. Refresh the board.`);
+  await postComment(repo, number, body);
 }
 
 // Dropping on a column swaps the state label: read fresh labels and remove only other state labels, so an issue keeps at most one state.
@@ -48,7 +56,7 @@ export async function moveIssue(repo: string, number: number, to: string, note?:
   if (to === blockedLabel(config) && !have.includes(to)) {
     const reason = note?.reason?.trim(), needed = note?.needed?.trim();
     if (!reason || !needed) throw new Error("Reason and Needed are both required to block an issue.");
-    await commentIssue(repo, number, renderTemplate(config.blocked.template, { reason, needed }));
+    await postComment(repo, number, renderTemplate(config.blocked.template, { reason, needed }));
   }
   const edits = labelEdits(stateLabels, have, to);
   if (edits.length) await gh(["issue", "edit", String(number), "-R", repo, ...edits]);

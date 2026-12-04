@@ -27,6 +27,9 @@ const blockedSchema = z
 
 export const repoName = z.string().regex(/^[\w.-]+\/[\w.-]+$/, "Use owner/name");
 
+// Repository names are case-insensitive on GitHub: keep the first spelling of each.
+export const uniqRepos = (repos: string[]) => repos.filter((r, i) => repos.findIndex((x) => x.toLowerCase() === r.toLowerCase()) === i);
+
 // Older configs had a single `repo`; read it as `repos: [repo]`. `repos`, when present, wins.
 export function upgradeConfig(raw: unknown): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
@@ -38,7 +41,7 @@ export function upgradeConfig(raw: unknown): unknown {
 // Config file ~/.config/apm/config.json (override with APM_CONFIG). Defaults work for any GitHub repo.
 export const configSchema = z.preprocess(upgradeConfig, z.object({
   // The boards merge every repository listed here; empty means not set up yet.
-  repos: z.array(repoName).default([]),
+  repos: z.array(repoName).default([]).transform(uniqRepos),
   // Board columns = issue state labels, at most one per open issue; order is column order.
   stateLabels: z.array(z.string().min(1)).min(1, "Add at least one state label").default(["Backlog", "Todo", "In progress", "Blocked", "In review"]),
   // Which logged-in gh account to act as; empty = the active one. GH_TOKEN/GITHUB_TOKEN in the environment are

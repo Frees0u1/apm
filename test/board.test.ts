@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blockerOf, checksOf, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, configSchema, markerRegex, upgradeConfig } from "../shared/contracts.ts";
+import { BLOCKED_TEMPLATE, configSchema, markerRegex, uniqRepos, upgradeConfig } from "../shared/contracts.ts";
 
 const S = ["Backlog", "Todo", "Doing"];
 
@@ -91,4 +91,9 @@ test("merge per repository: partial failure is reported, total failure throws th
   const all = await Promise.allSettled([bad("gh is not signed in"), bad("other")]);
   assert.throws(() => mergeRepos(["a/x", "a/y"], all), /gh is not signed in/);
   assert.deepEqual(mergeRepos([], []), { items: [], errors: [] });
+});
+
+test("config: duplicate repositories are dropped, case-insensitively, first spelling kept", () => {
+  assert.deepEqual(uniqRepos(["Acme/Widgets", "acme/widgets", "acme/docs", "acme/docs"]), ["Acme/Widgets", "acme/docs"]);
+  assert.deepEqual(configSchema.parse({ repos: ["acme/a", "ACME/A", "acme/b"] }).repos, ["acme/a", "acme/b"]);
 });

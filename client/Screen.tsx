@@ -2,7 +2,7 @@ import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import {
   copyText, FlatList, Icon, Loading, Markdown, Modal, ScrollView, SettingsCard, SettingsInput, SettingsRow, SettingsSection,
-  TextInput, useToast,
+  TextInput, useToast, type ToastApi,
 } from "@getpaseo/plugin/client/ui";
 import { useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -218,7 +218,7 @@ function TaskBoard({ states, blocked, picked, onPick }: { states: string[]; bloc
           {states.map((s) => <PickRow key={s} label={s} current={picking?.state === s} onPress={() => { const k = keyOf(picking!); setPicking(null); moveTo(k, s); }} />)}
       </Sheet>
       <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} onClose={() => setDetail(null)} />
-      <BlockDialog number={blocking?.number ?? null} onClose={() => setBlocking(null)}
+      <BlockDialog target={blocking} onClose={() => setBlocking(null)}
         submit={(reason, needed) => mut.mutateAsync({ ...blocking!, to: blocked!, reason, needed, inDialog: true })} />
     </>
   );
@@ -229,7 +229,11 @@ type RepoError = { repo: string; message: string };
 type MoveVars = { repo: string; number: number; to: string; from: string | null; reason?: string; needed?: string; inDialog?: boolean };
 
 // Stays open while submitting and on failure, so typed text is never lost; errors show inline instead of a toast.
-function BlockDialog({ number, onClose, submit }: { number: number | null; onClose(): void; submit(reason: string, needed: string): Promise<unknown> }) {
+function BlockDialog({ target, onClose, submit }: {
+  target: { repo: string; number: number } | null; onClose(): void; submit(reason: string, needed: string): Promise<unknown>;
+}) {
+  const { multi } = useUi();
+  const number = target?.number ?? null;
   const [reason, setReason] = useState("");
   const [needed, setNeeded] = useState("");
   const [busy, setBusy] = useState(false);
@@ -245,13 +249,13 @@ function BlockDialog({ number, onClose, submit }: { number: number | null; onClo
     submit(reason, needed).then(onClose, (e) => { setBusy(false); setError(msg(e)); });
   };
   return (
-    <Sheet title={number ? `Block #${number}` : "Block"} open={number !== null} onOpenChange={(o) => { if (!o && !busy) onClose(); }} contentContainerStyle={{ gap: 16 }}>
+    <Sheet title={target ? `Block ${refOf(target, multi)}` : "Block"} open={number !== null} onOpenChange={(o) => { if (!o && !busy) onClose(); }} contentContainerStyle={{ gap: 16 }}>
         <Multiline label="Reason" value={reason} onChange={setReason} />
         <Multiline label="Needed" value={needed} onChange={setNeeded} />
         {error ? <InlineError text={error} /> : null}
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
           <Btn kind="secondary" label="Cancel" a11y="Cancel" disabled={busy} onPress={onClose} />
-          <Btn kind="accent" label={busy ? "Blocking…" : "Block"} a11y={`Block issue #${number}`} disabled={busy} onPress={go} />
+          <Btn kind="accent" label={busy ? "Blocking…" : "Block"} a11y={target ? `Block issue ${refOf(target, multi)}` : "Block"} disabled={busy} onPress={go} />
         </View>
     </Sheet>
   );
@@ -534,6 +538,7 @@ function MoreLink({ n, url }: { n: number; url: string }) {
 
 function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
   const { c, compact } = useUi();
+  const toast = useToast();
   const qc = useQueryClient();
   const save = useRpc(saveConfig);
   const [repos, setRepos] = useState<string[]>([]);
@@ -561,7 +566,7 @@ function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
         <Btn kind="accent" label={mut.isPending ? "Connecting…" : "Connect"} a11y="Connect repository" full disabled={!data.user || mut.isPending} onPress={connect} />
         {data.user ? <Identity user={data.user} />
           : data.error ? <Banner text={data.error} onRetry={onRetry} />
-          : <GhBanner />}
+          : <GhBanner toast={toast} />}
       </View>
     </ScrollView>
   );
@@ -634,7 +639,7 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
   return (
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: compact ? 12 : 16, paddingBottom: 24 }}>
       <View style={{ width: "100%", maxWidth: 600, alignSelf: "center", gap: 24 }}>
-        {data.error ? <Banner text={data.error} onRetry={onRetry} /> : !data.user ? <GhBanner /> : null}
+        {data.error ? <Banner text={data.error} onRetry={onRetry} /> : !data.user ? <GhBanner toast={toast} /> : null}
         <SettingsSection title="GitHub">
           <SettingsCard>
             <SettingsRow label="Repositories" error={errors.repos}>
@@ -709,6 +714,7 @@ const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 // Multi-select. Changes apply only on Done; dismissing the sheet keeps the previous selection.
 function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; selected: string[]; onClose(): void; onDone(repos: string[]): void }) {
   const { c, compact, touch } = useUi();
+  const toast = useToast();
   const list = useRpc(listRepos);
   const q = useQuery({ queryKey: ["apm", "repos"], queryFn: () => list({}), enabled: open, staleTime: 5 * 60_000 });
   const [search, setSearch] = useState("");
@@ -751,7 +757,7 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
         <View style={{ padding: 16, gap: 12 }}><Bar width="60%" /><Bar width="85%" /><Bar width="70%" /></View>
       ) : q.error ? (
         <View style={{ padding: 8 }}>
-          {signedOut(q.error) ? <GhBanner /> : <InlineError text="Couldn't load repositories" onRetry={() => void q.refetch()} />}
+          {signedOut(q.error) ? <GhBanner toast={toast} /> : <InlineError text="Couldn't load repositories" onRetry={() => void q.refetch()} />}
         </View>
       ) : !hits.length && !manual && !extra.length ? (
         <Text style={{ padding: 16, textAlign: "center", fontSize: 13, color: c.foregroundMuted }}>{repos.length ? "No matching repositories" : "No repositories"}</Text>
@@ -980,9 +986,9 @@ function Banner({ text, onRetry, children }: { text: string; onRetry?(): void; c
   );
 }
 
-function GhBanner() {
+// The toast comes from the caller: this banner also renders inside Sheet, where host hooks are not safe on native.
+function GhBanner({ toast }: { toast: ToastApi }) {
   const { c } = useUi();
-  const toast = useToast();
   const cmd = "gh auth login";
   return (
     <Banner text={GH_SIGNED_OUT}>
@@ -995,7 +1001,8 @@ function GhBanner() {
 }
 
 function LoadError({ what, error, onRetry }: { what: string; error: unknown; onRetry(): void }) {
-  return signedOut(error) ? <GhBanner /> : <Banner text={`Couldn't load ${what}: ${msg(error)}`} onRetry={onRetry} />;
+  const toast = useToast();
+  return signedOut(error) ? <GhBanner toast={toast} /> : <Banner text={`Couldn't load ${what}: ${msg(error)}`} onRetry={onRetry} />;
 }
 
 function InlineError({ text, onRetry }: { text: string; onRetry?(): void }) {
