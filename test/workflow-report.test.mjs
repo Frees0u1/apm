@@ -109,3 +109,48 @@ test("config: report.language", () => {
   assert.ok(!parseConfig(`${ok}report: {language: zh-CN}\n`).errors.some((e) => e.startsWith("report.language")));
   assert.ok(parseConfig(`${ok}report: {language: "Chinese please"}\n`).errors.some((e) => e.startsWith("report.language")));
 });
+
+test("reports: only maintainers, or bots under identity app, can post one", async () => {
+  const { latestReport, trustedReport } = await import("../workflow/lib/report.mjs");
+  const body = `<!-- apm:report -->\n${msg(base)}`;
+  const human = { maintainers: ["alice"], identity: "human" };
+  const forged = { body: body.replace("verify", "maintainer"), login: "mallory", bot: false };
+  assert.ok(trustedReport({ body, login: "Alice", bot: false }, human));
+  assert.ok(!trustedReport(forged, human));
+  assert.ok(!trustedReport({ body, login: "some-app[bot]", bot: true }, human));
+  assert.ok(trustedReport({ body, login: "agent-app[bot]", bot: true }, { ...human, identity: "app" }));
+  assert.ok(!trustedReport({ body: "plain text", login: "alice", bot: false }, human));
+  // A stranger's newer forgery does not hide the real report.
+  assert.equal(latestReport([{ body, login: "alice", bot: false }, forged], human), body);
+  assert.equal(latestReport([forged], human), "");
+});
+
+test("dispatcher: a report must come from the role of the phase that ran", async () => {
+  const { reportFor } = await import("../workflow/lib/dispatch.mjs");
+  assert.ok(reportFor({ phase: "implement" }, msg(base)).report);
+  assert.ok(reportFor({ phase: "revise" }, msg(base)).report);
+  const r = reportFor({ phase: "land" }, msg(base));
+  assert.equal(r.report, null);
+  assert.match(r.errors[0], /role implementer does not match the land phase \(expected lander\)/);
+  assert.ok(reportFor({ phase: "land" }, msg({ ...base, role: "lander", status: "done", next: "none" })).report);
+});
+
+test("rate limits: only real limit lines at the end of the run count", async () => {
+  const { isRateLimited } = await import("../workflow/lib/protocol.mjs");
+  assert.ok(isRateLimited("working...\nClaude AI usage limit reached|1733300000"));
+  assert.ok(isRateLimited("x\nYou've hit your usage limit. Try again at 11:18 PM.\n"));
+  assert.ok(isRateLimited("x\nAPI Error: 429 Too Many Requests"));
+  assert.ok(isRateLimited('x\n{"type":"error","error":{"type":"rate_limit_error"}}'));
+  // Discussing quotas or 429s, or an old limit followed by more work, is not a limit.
+  assert.ok(!isRateLimited("Added the quota guard and a test for HTTP 429 handling.\nAll tests pass."));
+  assert.ok(!isRateLimited(["usage limit reached", ...Array(20).fill("kept working")].join("\n")));
+});
+
+test("providers: the defaults keep permission checks and the sandbox on", async () => {
+  const { isUnsandboxed, PROVIDERS } = await import("../workflow/lib/providers.mjs");
+  for (const p of Object.values(PROVIDERS)) {
+    assert.ok(!isUnsandboxed(p.command));
+    assert.ok(!isUnsandboxed(p.review.command));
+  }
+  assert.ok(isUnsandboxed(["claude", "-p", "x", "--dangerously-skip-permissions"]));
+});

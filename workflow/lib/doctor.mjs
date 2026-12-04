@@ -55,7 +55,7 @@ const probeRun = (cmd, args, cwd) => {
 
 // probe is injectable for tests: { run(cmd, args) -> {ok,out}, which(cmd) -> path|"", exists(path) -> bool, read?(path) -> text|null }.
 export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) {
-  const p = probe || { run: (c, a) => probeRun(c, a, cwd), which: (c) => probeRun("sh", ["-c", `command -v "${c}"`]).out.split("\n")[0], exists: fs.existsSync };
+  const p = probe || { run: (c, a) => probeRun(c, a, cwd), which: (c) => probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out.split("\n")[0], exists: fs.existsSync };
   const results = [];
   const add = (r) => r && results.push(r);
 

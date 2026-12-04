@@ -7,7 +7,7 @@ import path from "node:path";
 import { primaryRoot } from "./config.mjs";
 import { makeGh } from "./github.mjs";
 import { branchFor, isRateLimited, marker, modelFor, parseRetryAt, STATES, stateAfter } from "./protocol.mjs";
-import { extractReport, isReportComment, reportComment } from "./report.mjs";
+import { extractReport, reportComment, trustedReport } from "./report.mjs";
 import { expandCommand, resolveProvider } from "./providers.mjs";
 import { appendLog, readJson, stateDir, writeJson } from "./state.mjs";
 import { scan } from "./status.mjs";
@@ -37,13 +37,21 @@ export function nextJob(s, handled, config) {
   return { phase: "implement", issue: next.number, model: modelFor(next, resolveProvider(config, config.dispatch.provider).models) };
 }
 
+// The run's report, valid only when its role matches the phase that was run.
+export const roleFor = (job) => (job.phase === "land" ? "lander" : "implementer");
+export function reportFor(job, output) {
+  const out = extractReport(output);
+  if (out.report && out.report.role !== roleFor(job)) return { report: null, errors: [`role ${out.report.role} does not match the ${job.phase} phase (expected ${roleFor(job)})`] };
+  return out;
+}
+
 export function prompt(job, config, cwd) {
   const target = job.pr ? `PR #${job.pr} (issue #${job.issue})` : `issue #${job.issue}`;
   return [
     `Use the apm-work-issue skill and run its "${job.phase}" phase for ${target}.`,
     `You are in the worktree ${cwd} on branch ${branchFor(config.branchPrefix, job.issue)}.`,
     "Do not switch the branch of the primary checkout. The dispatcher removes the worktree after a done result.",
-    `Your last message ends with the one \`\`\`apm-report block the skill describes (role ${job.phase === "land" ? "lander" : "implementer"}).`,
+    `Your last message ends with the one \`\`\`apm-report block the skill describes (role ${roleFor(job)}).`,
   ].join("\n");
 }
 
@@ -65,7 +73,13 @@ export function ensureWorktree(config, root, issue) {
     if (sh("git", ["branch", "--list", branch], root)) sh("git", ["worktree", "add", dir, branch], root);
     else if (sh("git", ["ls-remote", "--heads", "origin", branch], root)) sh("git", ["worktree", "add", "-b", branch, dir, `origin/${branch}`], root);
     else sh("git", ["worktree", "add", "-b", branch, dir, `origin/${defaultBranch(root)}`], root);
-    if (config.commands.setup) execFileSync("sh", ["-c", config.commands.setup], { cwd: dir, stdio: "ignore" });
+    try {
+      if (config.commands.setup) execFileSync("sh", ["-c", config.commands.setup], { cwd: dir, stdio: "ignore" });
+    } catch (e) {
+      // A half-set-up worktree would be reused as is; remove it (keeping the branch) so the next run sets it up again.
+      sh("git", ["worktree", "remove", "--force", dir], root);
+      throw new Error(`commands.setup failed in ${dir}: ${e.message}`);
+    }
   }
   return dir;
 }
@@ -177,7 +191,7 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   const args = expandCommand(provider.command, { prompt: prompt(job, config, cwd), model: job.model || "", cwd });
   const started = new Date().toISOString().replace(/\.\d+Z$/, "Z"); // GitHub timestamps have whole seconds
   const { code, output } = await runAgent(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000);
-  const { report: result, errors } = extractReport(output);
+  const { report: result, errors } = reportFor(job, output);
   if (!result && isRateLimited(output)) {
     state.cooldownUntil = parseRetryAt(output) || Date.now() + config.dispatch.cooldownMinutes * 60_000;
     gh.setState(job.issue, STATES, job.phase === "implement" && !job.pr ? "PendingPick" : "PendingReview");
@@ -195,7 +209,7 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   log(`report issue #${job.issue}: ${JSON.stringify(result)}`);
   // The GitHub trail carries every report, whatever the agent posted itself.
   const where = result.pr || job.issue;
-  if (!gh.issueItems(where).some((i) => i.at >= started && isReportComment(i.body))) gh.comment(where, reportComment(output.slice(output.lastIndexOf("```apm-report"))));
+  if (!gh.issueItems(where).some((i) => i.at >= started && trustedReport(i, config))) gh.comment(where, reportComment(output.slice(output.lastIndexOf("```apm-report"))));
   if (result.status === "needs-user") notify(`issue${job.issue}`, "APM needs you", `issue #${job.issue}: ${result.needs}`);
   if (result.status === "awaiting-approval") notify(`pr${result.pr}`, "APM opened a PR", `PR #${result.pr} waits for review: ${result.summary}`);
   if (result.status === "done") removeWorktree(config, root, job.issue);

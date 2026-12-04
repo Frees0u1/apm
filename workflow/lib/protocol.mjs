@@ -88,7 +88,9 @@ export function issueFromBranch(prefix, ref = "") {
   return /^\d+$/.test(n) ? Number(n) : null;
 }
 
-export const isRateLimited = (text) => /usage limit|rate limit|too many requests|\b429\b|quota|hit your limit/i.test(text || "");
+// Only the run's last lines count: a log that merely discusses quotas or 429s must not trigger a cooldown.
+const RATE_LIMIT_RE = /usage limit reached|hit your (?:usage )?limit|rate[_ ]limit(?:ed|_error| exceeded| reached)|429 too many requests|quota exceeded/i;
+export const isRateLimited = (text) => String(text || "").trimEnd().split("\n").slice(-15).some((l) => RATE_LIMIT_RE.test(l));
 
 // Provider messages such as "try again at 11:18 PM" or "try again at Dec 4th, 2026 11:09 PM" (local time).
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];

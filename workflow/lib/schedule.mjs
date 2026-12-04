@@ -9,7 +9,7 @@ export const JOBS = { dispatch: ["dispatch"], report: ["report"], audit: ["audit
 
 const which = (cmd) => {
   try {
-    return execFileSync("sh", ["-c", `command -v "${cmd}"`], { encoding: "utf8" }).trim();
+    return execFileSync("sh", ["-c", 'command -v "$1"', "_", cmd], { encoding: "utf8" }).trim();
   } catch {
     return "";
   }
