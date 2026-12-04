@@ -60,7 +60,7 @@ The overseer follows this table. It is generated from `ROUTES` in `workflow/lib/
 |---|---|---|---|
 | implementer | `awaiting-approval` | verify | Dispatch the verifier on the PR (the PR's own verifier if it has one). |
 | implementer | `design-review` | maintainer | Tell the maintainer the design draft PR waits for them. |
-| implementer | `split` | dispatch | Run `apm-flow pool` and dispatch the ready child issues up to the cap. |
+| implementer | `split` | dispatch | Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first. |
 | implementer | `needs-user` | maintainer | Put the issue in Blocked if it is not, then pass `needs` to the maintainer verbatim (implementation question). |
 | implementer | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
 | verifier | `pass` | maintainer | Post the report on the PR, then tell the maintainer the PR is ready for their approval. |
@@ -70,7 +70,7 @@ The overseer follows this table. It is generated from `ROUTES` in `workflow/lib/
 | lander | `done` | none | Run `apm-flow audit`; the issue is done. |
 | lander | `needs-user` | maintainer | Put the issue in Blocked if it is not, then pass `needs` to the maintainer verbatim (landing needs approval or a decision). |
 | lander | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
-| planner | `planned` | dispatch | Run `apm-flow pool` and dispatch the ready child issues up to the cap. |
+| planner | `planned` | dispatch | Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first. |
 | planner | `needs-user` | maintainer | Put the issue in Blocked if it is not, then pass `needs` to the maintainer verbatim (scope decision). |
 | planner | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
 | setup | `ready` | none | Continue the loop. |

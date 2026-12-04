@@ -31,10 +31,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   - groups `area` and `custom` hold any number of the repository's own labels, which the kit never reads;
   - reusing a kit group's key there (for example `Priority:High`) or duplicating a name is a config error;
   - labels on GitHub that are not listed are left alone.
+- Backlog pick: when `PendingPick` has nothing ready and there is capacity, the overseer (`apm-flow pool`) and the dispatcher promote `Backlog` issues.
+  - Eligibility is mechanical (state, `handled.txt`/`deferred.txt`, open dependencies, native type, `dispatch.backlog.exclude`, no linked PR); the largest size goes to a planner instead.
+  - Ranked by priority, type, size, then age; only while quota use is under `dispatch.backlog.quotaPercent` (default 70), cap only when the quota is off or unreadable.
+  - `apm-flow promote <n>` moves the issue to `PendingPick` with an `<!-- apm:promoted -->` comment.
 - CI (typecheck, tests, skill lint, label check), issue forms, a PR template, CONTRIBUTING and SECURITY.
 
 ### Changed
 
+- `Backlog` now means "acceptable to schedule" and `Triage` "a maintainer must decide". Agents file work with an open scope question in `Triage`, and `/reject` returns the issue to `Triage` instead of `Backlog`.
 - The board's defaults follow the kit: the states are `Backlog`, `Triage`, `PendingPick`, `Working`, `PendingDesign`, `PendingReview` and `Blocked`, markers are `<!-- apm:… -->`, and "Reply & unblock" moves to `PendingPick`.
 - **Board configuration moved.** Workflow settings now come from each repository's `.github/apm.yml` on its default branch: state labels, blocked template, unblock target, approve command, verdict pattern. A missing file means the defaults. The board's own settings (repositories, gh account, gh path) are Paseo plugin settings.
   - On first start, the board imports `repos`, `ghUser` and `ghPath` once from `~/.config/apm/config.json` (or `APM_CONFIG`) and then stops reading that file.

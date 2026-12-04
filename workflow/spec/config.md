@@ -22,7 +22,11 @@ One file per repository, committed with it. Every workflow setting lives here, i
 | `commands.setup` | `""` | Run once in a new agent worktree (e.g. `npm ci`). |
 | `commands.deploy` | `""` | Run in the primary checkout after a merge. Empty means no deploy step. |
 | `dispatch.provider` | `claude` | Provider for headless runs (`apm-flow dispatch`) and the default reviewer. |
-| `dispatch.maxImplementers` | `5` | The overseer's cap on implementers running in parallel. `apm-flow dispatch` does not use it: it runs one job at a time. |
+| `dispatch.maxImplementers` | `5` | The overseer's cap on implementers running in parallel. `apm-flow dispatch` runs one job at a time and uses it only as the default `dispatch.backlog.maxPerRun`. |
+| `dispatch.backlog.enabled` | `true` | Let the overseer and the dispatcher promote `Backlog` issues when `PendingPick` has nothing ready ([states.md](states.md) section 1.1). |
+| `dispatch.backlog.quotaPercent` | `70` | Promote only while every quota window is below this (1–100); keep it under `quota.pausePercent` so work in flight keeps headroom. With `quota.enabled: false` or an unreadable quota, only the cap applies. |
+| `dispatch.backlog.maxPerRun` | `null` | At most this many promotions per dispatcher run; `null` means `dispatch.maxImplementers`. |
+| `dispatch.backlog.exclude` | `[]` | Label names (from `labels`) whose issues are never auto-picked, e.g. `[Area:Design]`. |
 | `dispatch.timeoutMinutes` | `240` | A headless run is stopped after this long (a positive number). |
 | `dispatch.cooldownMinutes` | `30` | Wait after a provider limit when its message has no reset time. |
 | `schedule.jobs` | `[]` | Any of `dispatch`, `report`, `audit`. `apm-flow schedule install` sets them up, and doctor checks they are installed. |

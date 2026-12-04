@@ -10,11 +10,12 @@ const MAINTAINER = (what) => ({ next: "maintainer", action: `Put the issue in Bl
 const RETRY = { next: "retry", action: "Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer." };
 
 // role -> status -> { next, action }. `next` is fixed by the status; the action is what the overseer does, nothing more.
+const POOL = { next: "dispatch", action: "Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first." };
 export const ROUTES = {
   implementer: {
     "awaiting-approval": { next: "verify", action: "Dispatch the verifier on the PR (the PR's own verifier if it has one)." },
     "design-review": { next: "maintainer", action: "Tell the maintainer the design draft PR waits for them." },
-    split: { next: "dispatch", action: "Run `apm-flow pool` and dispatch the ready child issues up to the cap." },
+    split: POOL,
     "needs-user": MAINTAINER("implementation question"),
     failed: RETRY,
   },
@@ -30,7 +31,7 @@ export const ROUTES = {
     failed: RETRY,
   },
   planner: {
-    planned: { next: "dispatch", action: "Run `apm-flow pool` and dispatch the ready child issues up to the cap." },
+    planned: POOL,
     "needs-user": MAINTAINER("scope decision"),
     failed: RETRY,
   },

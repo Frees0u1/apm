@@ -65,7 +65,7 @@ discover -> dispatch -> follow up -> verdict -> report -> discover
 | Setup | a fresh agent | the apm-setup skill, when doctor fails | `setup` |
 
 - **One implementer and one separate verifier per PR.** Call the same implementer back for rework and landing, and the same verifier for re-checks. Record ids in `agents.md`. Start a fresh agent only when the original is gone, far off track, or its context is too large for a small fix. Record the replacement.
-- **Keep parallelism filled.** The cap is `dispatch.maxImplementers` implementers; verifiers and landers do not count. Every time an agent reports and before every reply to the maintainer: count running implementers, run `apm-flow pool`, and dispatch until the cap is reached. "They might touch the same files" is not a reason to wait. Check which files each would really change, and leave conflicts to mechanical merging. Write dispatched numbers to `handled.txt`. Write deliberate deferrals to `deferred.txt` as `number # reason`, and delete the line when the reason no longer holds.
+- **Keep parallelism filled.** The cap is `dispatch.maxImplementers` implementers; verifiers and landers do not count. Every time an agent reports and before every reply to the maintainer: count running implementers, run `apm-flow pool`, and dispatch until the cap is reached. `pool` lists `PendingPick` first, then, when capacity and quota allow, ranked `Backlog` candidates marked `(from Backlog)`: run `apm-flow promote <n>` before dispatching one, and send a planner instead of an implementer for one marked "plan and split first". Never move a `Backlog` issue by hand or pick one `pool` did not list. "They might touch the same files" is not a reason to wait. Check which files each would really change, and leave conflicts to mechanical merging. Write dispatched numbers to `handled.txt`. Write deliberate deferrals to `deferred.txt` as `number # reason`, and delete the line when the reason no longer holds.
 - An agent stopped by limits or errors is told to continue from where it stopped (check `git status` and `git log` first). Do not start a new one.
 
 **Implementer brief** (self-contained; agents cannot see this conversation):
@@ -92,7 +92,7 @@ Find the row for the parsed line's role and status, and do what it says. Do not 
 |---|---|---|---|
 | implementer | `awaiting-approval` | verify | Dispatch the verifier on the PR (the PR's own verifier if it has one). |
 | implementer | `design-review` | maintainer | Tell the maintainer the design draft PR waits for them. |
-| implementer | `split` | dispatch | Run `apm-flow pool` and dispatch the ready child issues up to the cap. |
+| implementer | `split` | dispatch | Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first. |
 | implementer | `needs-user` | maintainer | Put the issue in Blocked if it is not, then pass `needs` to the maintainer verbatim (implementation question). |
 | implementer | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
 | verifier | `pass` | maintainer | Post the report on the PR, then tell the maintainer the PR is ready for their approval. |
@@ -102,7 +102,7 @@ Find the row for the parsed line's role and status, and do what it says. Do not 
 | lander | `done` | none | Run `apm-flow audit`; the issue is done. |
 | lander | `needs-user` | maintainer | Put the issue in Blocked if it is not, then pass `needs` to the maintainer verbatim (landing needs approval or a decision). |
 | lander | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
-| planner | `planned` | dispatch | Run `apm-flow pool` and dispatch the ready child issues up to the cap. |
+| planner | `planned` | dispatch | Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first. |
 | planner | `needs-user` | maintainer | Put the issue in Blocked if it is not, then pass `needs` to the maintainer verbatim (scope decision). |
 | planner | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
 | setup | `ready` | none | Continue the loop. |
@@ -118,7 +118,7 @@ Find the row for the parsed line's role and status, and do what it says. Do not 
 
 - **Design mode** (`Design` label, or any request for a redesign). A design agent opens a draft PR with `<!-- apm:design-review -->`, and the issue and PR go to `PendingDesign`. The maintainer accepts by converting the draft to Ready for review, and agents never do that. Then the same branch and PR continue with implementation. Every maintainer remark on a design becomes a checklist item in the PR, and both the design verdict and the implementation verdict check every item.
 - **Large tasks.** A planning agent turns the issue into a tracker: a checklist of child issues `- [ ] #n`, dependencies and acceptance criteria. Children that need interaction share one design draft. Children whose dependencies are met go to `PendingPick` and run in parallel. `apm-flow audit` ticks the checklist as children close and reports when the tracker can close.
-- Follow-ups you file from approved work are dispatched by size, not left in `Backlog`. Only work whose scope the maintainer must decide waits there, and the report says what they need to decide.
+- Follow-ups you file from approved work go to `Backlog` and are dispatched by size. File work whose scope the maintainer must decide in `Triage` instead, and say in the report what they need to decide.
 
 ## 5. Labels, states, quota
 
@@ -152,4 +152,4 @@ Stuck
 - #<n> <title> — <state> — <next owner>
 ```
 
-Sections in this order, each left out when empty, one line per item, built from `apm-flow status` and `agents.md`. No verdict details, findings or diffs; those are on the PR.
+Mark an item promoted from `Backlog` this round with "(from Backlog)" after its title. Sections in this order, each left out when empty, one line per item, built from `apm-flow status` and `agents.md`. No verdict details, findings or diffs; those are on the PR.

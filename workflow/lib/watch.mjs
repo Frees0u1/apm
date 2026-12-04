@@ -32,6 +32,18 @@ export function quotaGate(config, dir) {
   return `paused: ${why}`;
 }
 
+// Whether Backlog work may start now: { ok, note }. Below dispatch.backlog.quotaPercent (under quota.pausePercent) so
+// work already in flight keeps headroom. With the quota guard off or the quota unreadable, only the cap applies.
+export function backlogBudget(config, dir) {
+  const b = config.dispatch.backlog;
+  if (!b.enabled) return { ok: false, note: "dispatch.backlog.enabled is false" };
+  if (!config.quota.enabled) return { ok: true, note: "quota guard off, cap only" };
+  const q = currentQuota(config, dir);
+  if (!q) return { ok: true, note: "quota unreadable, cap only" };
+  const usage = q.error || q.windows.map((w) => `${w.name} ${w.usedPercent}%`).join(", ");
+  return quotaExceeded(q, b.quotaPercent) ? { ok: false, note: `quota ${usage}, at or above ${b.quotaPercent}%` } : { ok: true, note: `quota ${usage}, below ${b.quotaPercent}%` };
+}
+
 export const sendNotify = (config, title, message) => {
   if (!config.notify.length) return;
   try {
@@ -64,7 +76,7 @@ export async function watch(config, gh, exclude, { intervalMs = 120_000 } = {}) 
     if (q !== "ok") return `quota guard: ${q}`;
     if (Date.now() - lastBeat >= 15 * 60_000) {
       lastBeat = Date.now();
-      const left = pool(config, gh);
+      const left = pool(config, gh, backlogBudget(config, dir)).items;
       if (left.length) return `pool not empty: ${left.join("; ")}`;
       const found = audit(config, gh).filter((l) => !l.includes("checklist ticked"));
       const last = path.join(dir, "audit-last.txt");

@@ -47,6 +47,13 @@ dispatch:
   maxImplementers: 5
   timeoutMinutes: 240
   cooldownMinutes: 30
+  # Backlog issues the overseer and the dispatcher may pick on their own when PendingPick is empty
+  # (workflow/spec/states.md, section 1.1).
+  backlog:
+    enabled: true
+    quotaPercent: 70   # only while every quota window is below this; keep it under quota.pausePercent
+    maxPerRun: null    # null: up to dispatch.maxImplementers
+    exclude: []        # label names kept out of the pick, e.g. [Area:Design]
 
 # Jobs `apm-flow schedule install` sets up (launchd on macOS, systemd user timers on Linux): dispatch, report, audit.
 # Do not schedule dispatch while an interactive overseer works the same repository.
@@ -86,8 +93,8 @@ notify: []
 #  Linux: [notify-send, "{title}", "{message}"]
 
 labels:
-  - {name: Backlog, group: state, color: "cfd3d7", description: "Recorded, not yet scheduled"}
-  - {name: Triage, group: state, color: "F9D0C4", description: "Found by an automation; a maintainer decides"}
+  - {name: Backlog, group: state, color: "cfd3d7", description: "Recorded; agents may schedule it"}
+  - {name: Triage, group: state, color: "F9D0C4", description: "A maintainer must decide first"}
   - {name: PendingPick, group: state, color: "0E8A16", description: "Ready for an agent to pick up"}
   - {name: Working, group: state, color: "FBCA04", description: "An agent is working on it"}
   - {name: PendingDesign, group: state, color: "C5DEF5", description: "Design draft on a draft PR; convert to Ready for review to accept"}

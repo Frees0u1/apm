@@ -8,9 +8,9 @@ Every **open** issue carries exactly one state label. A **closed** issue carries
 
 | State | Meaning | Set by |
 |---|---|---|
-| `Backlog` | Recorded, not yet scheduled | Whoever opens the issue (people, agents) |
-| `Triage` | Found by an automation; a maintainer decides what to do | The automation that opened it |
-| `PendingPick` | Ready for an agent to pick up | A maintainer, the overseer, a planning agent |
+| `Backlog` | Recorded and acceptable to schedule; the overseer and the dispatcher may pick it on their own (section 1.1) | Whoever opens the issue (people, agents) |
+| `Triage` | A maintainer must decide: whether, what scope, or what next | Automations, and agents filing work whose scope needs a decision |
+| `PendingPick` | Ready for an agent to pick up | A maintainer, the overseer, a planning agent, the dispatcher (from `Backlog`) |
 | `Working` | An agent claimed it and is working | The dispatcher or the implementing agent |
 | `PendingDesign` | A design draft waits on a draft PR | The design agent |
 | `PendingReview` | A PR waits for approval, or a merged change is being verified | The implementing agent |
@@ -21,8 +21,8 @@ Pull requests carry at most one of `Working`, `PendingDesign`, `PendingReview`, 
 ```mermaid
 stateDiagram-v2
   [*] --> Backlog: person or agent opens an issue
-  [*] --> Triage: automation opens an issue
-  Backlog --> PendingPick: scheduled
+  [*] --> Triage: automation opens an issue, or scope needs a decision
+  Backlog --> PendingPick: scheduled, or promoted (section 1.1)
   Triage --> PendingPick: maintainer hands it to an agent
   Triage --> Backlog: maintainer defers it
   PendingPick --> Working: claimed
@@ -42,18 +42,31 @@ stateDiagram-v2
 
 | Change | Who | How |
 |---|---|---|
-| open issue | anyone | with `Backlog` (automations: `Triage`) and a native issue type when the repo has types |
+| open issue | anyone | with `Backlog`, or `Triage` when a maintainer must decide (automations, unclear scope), and a native issue type when the repo has types |
 | `Backlog`/`Triage` → `PendingPick` | maintainer, overseer, planner | `apm-flow` or `gh issue edit --add-label PendingPick --remove-label Backlog,Triage` |
+| `Backlog` → `PendingPick` on their own | overseer, dispatcher | `apm-flow promote <n>`, which posts `apm:promoted` (section 1.1) |
 | → `Working` | dispatcher or implementer | add `Working`, remove every other state |
 | `Working` → `PendingDesign` | design agent | after posting `apm:design-review` |
 | `Working` → `PendingReview` | implementer | after posting `apm:awaiting-approval` |
 | any → `Blocked` | anyone | **first** post a blocker comment, then swap the label |
 | `Blocked` → `PendingPick` | dispatcher | a maintainer replied after the newest `apm:blocked` |
 | `Blocked` → resume | dispatcher | a maintainer replied after the newest `apm:needs-user` (an agent's phase marker) |
-| `/reject` on a PR | dispatcher | close the PR, delete the branch, issue back to `Backlog` |
+| `/reject` on a PR | dispatcher | close the PR, delete the branch, issue to `Triage` (the maintainer decides what next) |
 | close | lander | remove every state label |
 
 **A reply does not unblock by itself.** It only makes the issue eligible again. The agent that picks it up rereads every maintainer input and checks whether the newest "Needed" was answered. If not, it goes back to `Blocked` with a fresh blocker comment that says what it read and what is still missing.
+
+### 1.1 Picking from Backlog
+
+When `PendingPick` has nothing dispatchable and there is capacity, the overseer (through `apm-flow pool`) and the dispatcher pick from `Backlog`. The choice is mechanical, from labels, body and the state files only.
+
+An issue qualifies when it is open in `Backlog`, is not in `handled.txt` or `deferred.txt`, does not depend on an open issue (`dependsPattern`), has a native type when `issueTypes` is set, carries no label in `dispatch.backlog.exclude`, and no open PR is linked to it (branch `<branchPrefix><n>`). An issue with the largest size label (the last `size` label in the catalog) is not implemented: the overseer sends a planner to split it, which counts against the cap; the dispatcher leaves it alone.
+
+Candidates are ranked by priority (catalog order, none last), then type (`issueTypes` order), then size (smaller first), then age (lowest number first). Code: `backlogCandidates` in [`protocol.mjs`](../lib/protocol.mjs).
+
+Budget: at most `dispatch.maxImplementers` running, at most `dispatch.backlog.maxPerRun` promoted per run (default: the cap), and only while every quota window is below `dispatch.backlog.quotaPercent` (default 70, under `quota.pausePercent`), so work in flight keeps headroom. With the quota guard off or the quota unreadable, only the cap applies, and `apm-flow pool` says so. `dispatch.backlog.enabled: false` turns it off.
+
+`apm-flow promote <n>` moves the issue to `PendingPick` and posts `<!-- apm:promoted -->` with one line: why, and the rank inputs. Then it is dispatched as usual.
 
 ## 2. Markers
 
@@ -68,6 +81,7 @@ An agent comment starts with a marker: an HTML comment on the first line. The ma
 | `<!-- apm:done -->` | lander | yes | Merged, deployed, verified |
 | `<!-- apm:rejected -->` | dispatcher | yes | Closed after `/reject` |
 | `<!-- apm:blocked -->` | people, overseer, planner, the board | no | Manual block before work started |
+| `<!-- apm:promoted -->` | overseer, dispatcher (`apm-flow promote`) | no | Picked from `Backlog` on its own; the line gives the rank inputs |
 | `<!-- apm:report -->` | any agent, or the overseer for a read-only agent | no | An agent's final report: details, then the `apm-report` block ([report.md](report.md)) |
 | `<!-- apm:note -->` | any agent | no | Any other agent comment |
 

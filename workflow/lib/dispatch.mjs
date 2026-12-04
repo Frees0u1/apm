@@ -10,11 +10,13 @@ import { branchFor, isBlockerNote, isRateLimited, marker, modelFor, parseRetryAt
 import { extractReport, reportComment, reportText, trustedReport } from "./report.mjs";
 import { expandCommand, resolveProvider } from "./providers.mjs";
 import { appendLog, readJson, stateDir, writeJson } from "./state.mjs";
+import { promote } from "./ops.mjs";
 import { scan } from "./status.mjs";
-import { quotaGate, sendNotify } from "./watch.mjs";
+import { backlogBudget, quotaGate, sendNotify } from "./watch.mjs";
 
 // The next job, or null. handled: { key: signal time already acted on }.
-// Order: approved PRs first (fast, unblocks the maintainer), other PR signals, blocked issues answered, new work.
+// Order: approved PRs first (fast, unblocks the maintainer), other PR signals, blocked issues answered, new work,
+// and only when PendingPick has nothing ready, the best Backlog candidate (the loop checks its budget).
 export function nextJob(s, handled, config) {
   const fresh = (key, at) => (handled[key] || "") < at;
   const prJobs = s.prs
@@ -33,7 +35,11 @@ export function nextJob(s, handled, config) {
     }
   }
   const next = s.ready[0];
-  if (!next) return null;
+  if (!next) {
+    // Largest-size candidates need a planner, which only the overseer runs.
+    const c = (s.backlog || []).find((x) => !x.plan);
+    return c ? { phase: "promote", issue: c.issue.number, why: c.why } : null;
+  }
   return { phase: "implement", issue: next.number, model: modelFor(next, resolveProvider(config, config.dispatch.provider).models, config.labels) };
 }
 
@@ -154,9 +160,17 @@ export async function dispatch(config, { dryRun = false, doctor } = {}) {
     }
     const provider = resolveProvider(config, config.dispatch.provider);
     const gh = makeGh(root);
+    let promoted = 0;
     for (;;) {
       const job = nextJob(scan(config, gh), state.handled, config);
       if (!job) return log("nothing to do");
+      if (job.phase === "promote") {
+        const budget = backlogBudget(config, dir);
+        const limit = config.dispatch.backlog.maxPerRun ?? config.dispatch.maxImplementers;
+        if (!budget.ok) return log(`nothing to do; Backlog not used: ${budget.note}`);
+        if (promoted >= limit) return log(`nothing to do; ${limit} Backlog issue(s) promoted this run`);
+        promoted++;
+      }
       if (dryRun) return log(`[dry-run] would run ${JSON.stringify(job)}`);
       // The quota guard stops new work only; landing and rejecting finish what the maintainer already decided.
       if (!["land", "reject", "requeue"].includes(job.phase)) {
@@ -183,6 +197,11 @@ export async function dispatch(config, { dryRun = false, doctor } = {}) {
 async function handle(job, { config, root, dir, gh, provider, state, log, notify }) {
   const prefix = config.agentPrefix ? `${provider.prefix} ` : "";
   log(`start ${job.phase} issue #${job.issue}${job.pr ? ` PR #${job.pr}` : ""}`);
+  if (job.phase === "promote") {
+    const c = promote(config, gh, job.issue, prefix);
+    log(`promoted issue #${job.issue} from Backlog (${c.why})`);
+    return "ok";
+  }
   if (job.phase === "requeue") {
     gh.setState(job.issue, STATES, "PendingPick");
     state.handled[job.key] = job.at;
@@ -190,7 +209,7 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   }
   if (job.phase === "reject") {
     gh.gh("pr", "close", String(job.pr), "--delete-branch", "--comment", `${marker("rejected")}\n${prefix}Closed after /reject; the branch is deleted.`);
-    gh.setState(job.issue, STATES, "Backlog");
+    gh.setState(job.issue, STATES, "Triage"); // not Backlog: that would let the dispatcher pick it again
     removeWorktree(config, root, job.issue);
     state.handled[job.key] = job.at;
     return "ok";

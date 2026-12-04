@@ -66,19 +66,47 @@ const inGroup = (issue, catalog, group) => {
   return catalog.filter((l) => l.group === group && names.includes(l.name)).map((l) => l.name);
 };
 
-// The position of the issue's priority label in the catalog (listed highest first); no priority sorts last.
-const priority = (issue, catalog) => {
-  const order = catalog.filter((l) => l.group === "priority").map((l) => l.name);
-  const ranks = inGroup(issue, catalog, "priority").map((n) => order.indexOf(n));
+// The position of the issue's label of a group in the catalog (priority listed highest first, size smallest first);
+// no label of the group sorts last.
+const groupRank = (issue, catalog, group) => {
+  const order = catalog.filter((l) => l.group === group).map((l) => l.name);
+  const ranks = inGroup(issue, catalog, group).map((n) => order.indexOf(n));
   return ranks.length ? Math.min(...ranks) : Infinity;
+};
+const priority = (issue, catalog) => groupRank(issue, catalog, "priority");
+const dependsOnOpen = (dependsPattern, openNumbers) => {
+  const re = new RegExp(dependsPattern, "gi");
+  return (issue) => [...(issue.body || "").matchAll(re)].some((m) => openNumbers.has(Number(m[1])));
 };
 
 // Highest priority first, then lowest number; issues that depend on a still-open issue wait.
 export function pickIssue(issues, openNumbers, dependsPattern, catalog) {
   if (!Array.isArray(catalog)) throw new Error("pickIssue needs the label catalog (config.labels)");
-  const re = new RegExp(dependsPattern, "gi");
-  const waits = (issue) => [...(issue.body || "").matchAll(re)].some((m) => openNumbers.has(Number(m[1])));
+  const waits = dependsOnOpen(dependsPattern, openNumbers);
   return issues.filter((i) => !waits(i)).sort((a, b) => priority(a, catalog) - priority(b, catalog) || a.number - b.number)[0] || null;
+}
+
+const typeOf = (issue) => issue.type?.name ?? issue.type ?? null;
+
+// Backlog issues the overseer or dispatcher may move to PendingPick on their own, best first. Mechanical: labels,
+// body and the lists below, no judgment. Ranked by priority, then type in `issueTypes` order, then smaller size,
+// then oldest. An issue with the largest size label is kept with `plan: true`: a planner splits it, nobody implements it.
+// skip: numbers in handled.txt/deferred.txt; linked: issues an open PR already works on; exclude: label names kept out.
+export function backlogCandidates(issues, { open, skip = new Set(), linked = new Set(), dependsPattern, catalog, issueTypes = [], exclude = [] }) {
+  if (!Array.isArray(catalog)) throw new Error("backlogCandidates needs the label catalog (config.labels)");
+  const waits = dependsOnOpen(dependsPattern, open);
+  const largest = catalog.filter((l) => l.group === "size").at(-1)?.name;
+  const typeRank = (i) => (issueTypes.includes(typeOf(i)) ? issueTypes.indexOf(typeOf(i)) : Infinity);
+  const cmp = (x, y) => (x === y ? 0 : x < y ? -1 : 1); // Infinity - Infinity is NaN
+  return issues
+    .filter((i) => labelNames(i).includes("Backlog") && !skip.has(i.number) && !linked.has(i.number) && !waits(i))
+    .filter((i) => !issueTypes.length || issueTypes.includes(typeOf(i)))
+    .filter((i) => !labelNames(i).some((n) => exclude.includes(n)))
+    .sort((a, b) => cmp(priority(a, catalog), priority(b, catalog)) || cmp(typeRank(a), typeRank(b)) || cmp(groupRank(a, catalog, "size"), groupRank(b, catalog, "size")) || a.number - b.number)
+    .map((issue) => {
+      const inputs = [...inGroup(issue, catalog, "priority"), typeOf(issue), ...inGroup(issue, catalog, "size")].filter(Boolean);
+      return { issue, plan: Boolean(largest) && labelNames(issue).includes(largest), why: inputs.length ? inputs.join(", ") : "no priority, type or size" };
+    });
 }
 
 // The model for an issue. A mode label decides alone: its model, else `default` (size is not consulted). Without a

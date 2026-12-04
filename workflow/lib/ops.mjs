@@ -1,9 +1,9 @@
 // Repository operations behind the CLI: label sync/check, audit, native Status, pool, PR state.
 import path from "node:path";
 import { checkIssues, describeStep, labelDrift, planSync } from "./labels.mjs";
-import { branchFor, PR_STATES, STATES, tickChecklist } from "./protocol.mjs";
+import { branchFor, issueFromBranch, marker, pickIssue, PR_STATES, STATES, tickChecklist } from "./protocol.mjs";
 import { numbersIn, stateDir } from "./state.mjs";
-import { providerNames } from "./providers.mjs";
+import { backlogOf } from "./status.mjs";
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
@@ -94,19 +94,42 @@ export function audit(config, gh, { dryRun = false } = {}) {
   return out;
 }
 
-// Ready issues nobody took yet, plus agent-opened Backlog follow-ups for the maintainer to decide on.
-export function pool(config, gh) {
+// What the overseer may dispatch: PendingPick issues not yet dispatched or deferred, then, with capacity left over
+// and budget ({ ok, note } from backlogBudget), ranked Backlog candidates. Returns { items, notes }.
+export function pool(config, gh, budget) {
   const dir = stateDir(config.root);
   const skip = new Set([...numbersIn(path.join(dir, "handled.txt")), ...numbersIn(path.join(dir, "deferred.txt"))]);
-  const agentTitle = (t = "") => providerNames(config).some((p) => t.toLowerCase().startsWith(`[${p}]`));
-  return gh
-    .openIssues()
-    .filter((i) => !skip.has(i.number))
-    .flatMap((i) => {
-      if (names(i).includes("PendingPick")) return [`#${i.number} ${i.title}`];
-      if (names(i).includes("Backlog") && (i.user?.type === "Bot" || agentTitle(i.title))) return [`#${i.number} (Backlog, ask the maintainer first) ${i.title}`];
-      return [];
-    });
+  const issues = gh.openIssues();
+  const pending = issues.filter((i) => names(i).includes("PendingPick") && !skip.has(i.number));
+  const picks = pending.map((i) => `#${i.number} ${i.title}`);
+  // Only dispatchable PendingPick issues hold capacity; one waiting on an open issue does not keep Backlog out.
+  const open = new Set(issues.map((i) => i.number));
+  const ready = pending.filter((i) => pickIssue([i], open, config.dependsPattern, config.labels)).length;
+  const cap = config.dispatch.maxImplementers;
+  const working = issues.filter((i) => names(i).includes("Working")).length;
+  const free = Math.max(0, cap - working);
+  const notes = [`capacity: ${free} of ${cap} free (${working} Working)`];
+  const room = Math.min(config.dispatch.backlog.maxPerRun ?? cap, free - ready);
+  if (!budget.ok) notes.push(`Backlog: not used, ${budget.note}`);
+  else if (room <= 0) notes.push(`Backlog: not used, no capacity left after PendingPick (${budget.note})`);
+  else {
+    const linked = new Set(gh.openPrs().map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
+    const found = backlogOf(config, issues, linked).slice(0, room);
+    notes.push(`Backlog: up to ${room}, ${budget.note}${found.length ? "" : "; no eligible issue"}`);
+    for (const c of found) picks.push(`#${c.issue.number} (from Backlog${c.plan ? ", plan and split first" : ""}: ${c.why}) ${c.issue.title}`);
+  }
+  return { items: picks, notes };
+}
+
+// Backlog to PendingPick, for an issue that is a Backlog candidate now, with a one-line apm:promoted comment.
+export function promote(config, gh, n, prefix = "") {
+  const linked = new Set(gh.openPrs().map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
+  const c = backlogOf(config, gh.openIssues(), linked).find((x) => x.issue.number === n);
+  if (!c) throw new Error(`#${n} is not a Backlog candidate (apm-flow pool lists them; it must be open in Backlog, not deferred, handled, excluded, waiting on an open issue or linked to a PR, and typed when issueTypes is set)`);
+  if (c.plan) throw new Error(`#${n} is the largest size: have a planner split it instead of promoting it`);
+  gh.setState(n, STATES, "PendingPick");
+  gh.comment(n, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; rank inputs: ${c.why}.`);
+  return c;
 }
 
 export function prLabel(gh, pr, want) {

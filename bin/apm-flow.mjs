@@ -10,7 +10,7 @@ import { makeGh } from "../workflow/lib/github.mjs";
 import { hooks } from "../workflow/lib/hooks.mjs";
 import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
-import { audit, labelsCheck, labelsSync, pool, prLabel } from "../workflow/lib/ops.mjs";
+import { audit, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
 import { isUnsandboxed, providerNames, resolveProvider } from "../workflow/lib/providers.mjs";
 import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
@@ -19,7 +19,7 @@ import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
 import { repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
-import { currentQuota, quotaGate, report, watch } from "../workflow/lib/watch.mjs";
+import { backlogBudget, currentQuota, quotaGate, report, watch } from "../workflow/lib/watch.mjs";
 
 const HELP = `apm-flow ${skills.VERSION}: the APM agent workflow kit
 
@@ -40,7 +40,10 @@ Setup
 
 Work
   status [--json] [--fast]                  what needs whom; exit 1 when the maintainer is needed
-  pool                                      ready issues not yet dispatched or deferred
+  pool                                      PendingPick issues not yet dispatched or deferred, then ranked
+                                            Backlog candidates when capacity and quota allow
+  promote <issue> [--provider <name>]       move a Backlog candidate to PendingPick with an apm:promoted
+                                            comment (--provider picks the comment prefix)
   watch [<number:signal>...]                block until something needs the overseer, then print why
   pr-label <pr> <Working|PendingDesign|PendingReview|none>
   audit [--dry-run]                         tick tracker checklists, report label problems, sync Status
@@ -239,7 +242,15 @@ async function main() {
     }
     case "pool": {
       const { config, gh } = ctx();
-      return pool(config, gh).forEach((l) => console.log(l));
+      const { items, notes } = pool(config, gh, backlogBudget(config, stateDir(config.root)));
+      return [...items, ...notes].forEach((l) => console.log(l));
+    }
+    case "promote": {
+      const { config, gh } = ctx();
+      if (!/^\d+$/.test(sub || "")) fail("promote <issue> [--provider <name>]");
+      const prefix = config.agentPrefix ? `${resolveProvider(config, option("--provider", config.dispatch.provider)).prefix} ` : "";
+      const c = promote(config, gh, Number(sub), prefix);
+      return console.log(`#${sub} Backlog -> PendingPick (${c.why})`);
     }
     case "watch": {
       const { config, gh } = ctx();
