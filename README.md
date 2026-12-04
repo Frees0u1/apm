@@ -9,19 +9,29 @@ APM (Agent Program Manager) is two things that share one spec, for GitHub reposi
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Backlog: maintainer or agent
-  [*] --> Triage: issue forms; a maintainer must decide
-  Triage --> PendingPick: maintainer
-  Backlog --> PendingPick: maintainer, or picked when the queue is empty
+  [*] --> Backlog: maintainer or agent files work
+  [*] --> Triage: issue forms, or scope needs a decision
+  Triage --> PendingPick: maintainer hands it to an agent
+  Backlog --> PendingPick: scheduled, or picked when the queue is empty
   PendingPick --> Working: agent claims
-  Working --> PendingDesign: design draft
-  PendingDesign --> Working: draft marked ready
-  Working --> PendingReview: PR opened, CI green
+  Working --> PendingDesign: Design mode, draft PR
+  PendingDesign --> Working: draft marked ready, or feedback
+  Working --> PendingReview: 3 review rounds, PR, CI green
   PendingReview --> Working: maintainer asks for changes
-  PendingReview --> [*]: approved, merged, verified
   Working --> Blocked: needs a maintainer
-  Blocked --> PendingPick: maintainer replied
+  Blocked --> Working: reply, the agent resumes
+  Blocked --> PendingPick: reply to a manual block
+  PendingReview --> [*]: approved, rebased, CI green, merged, verified
+
+  classDef queue fill:#dbeafe,stroke:#3b82f6,color:#1e3a8a
+  classDef agent fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef maintainer fill:#ffedd5,stroke:#ea580c,color:#7c2d12
+  class Backlog,PendingPick queue
+  class Working agent
+  class Triage,PendingDesign,PendingReview,Blocked maintainer
 ```
+
+Colors say who has the ball: **blue** waits in the queue for an agent, **green** an agent is working, **orange** waits for a maintainer. Not drawn, to keep the entry states on top: a maintainer may defer a `Triage` issue to `Backlog`, and `/reject` on a PR sends its issue back to `Triage`. Any state can also go to `Blocked` when input is missing. The full diagram and every rule are in [states.md](workflow/spec/states.md).
 
 Before asking for review, an implementer reviews its work in three rounds (a self-review, independent reviewers in parallel, whom it waits for, and a final self-review), then passes the CI gate: `apm-flow ci <pr>` waits until GitHub shows the commit just pushed as the PR's head and its checks are green. Red CI is the implementer's to fix.
 

@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- README's workflow diagram: a semicolon in an edge label split it into stray states (`;`, `a`, `maintainer`, `must`). The diagram now follows states.md (resume after a block, review rounds and CI before review, landing), keeps both entry states on top, and colors states by who has the ball.
+
 ### Added
 
 - `AGENTS.md` (and `CLAUDE.md`, which imports it): agents keep README.md in step with every user-visible change, in the same pull request. The README now covers the review rounds, the CI gate, design skills, one CLI on PATH, CI's labels check and releases.
