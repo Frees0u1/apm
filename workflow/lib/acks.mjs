@@ -24,17 +24,26 @@ export function addAcks(dir, keys, { id = null, now = Date.now() } = {}) {
   return keys;
 }
 
-export function readAcks(dir) {
+// [{key, id, at}], one per ack file.
+function records(dir) {
   try {
-    return new Set(fs.readdirSync(path.join(dir, ACKS)).filter((f) => !f.endsWith(".tmp")).map((f) => readJson(path.join(dir, ACKS, f), null)?.key ?? decodeURIComponent(f)));
+    return fs
+      .readdirSync(path.join(dir, ACKS))
+      .filter((f) => !f.endsWith(".tmp"))
+      .map((f) => ({ key: decodeURIComponent(f), at: null, ...readJson(path.join(dir, ACKS, f), {}) }));
   } catch {
-    return new Set();
+    return [];
   }
 }
 
-// Deletes the acks whose signal is not in `live` (the keys GitHub shows now); returns them.
-export function pruneAcks(dir, live) {
-  const gone = [...readAcks(dir)].filter((k) => !live.has(k));
+export const readAcks = (dir) => new Set(records(dir).map((r) => r.key));
+
+// Deletes the acks whose signal is not in `live` (the keys GitHub showed in a scan started at `scannedAt`); returns
+// them. An ack written after the scan started is kept: its signal may be newer than what the scan saw.
+export function pruneAcks(dir, live, scannedAt = Date.now()) {
+  const gone = records(dir)
+    .filter((r) => !live.has(r.key) && !(Date.parse(r.at) >= scannedAt))
+    .map((r) => r.key);
   for (const key of gone) fs.rmSync(fileOf(dir, key), { force: true });
   return gone;
 }

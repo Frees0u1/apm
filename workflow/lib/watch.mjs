@@ -62,7 +62,7 @@ export const signalKeys = (sum) => [
 // Entries to skip, written `number:signal` or `number:comment@time`: only that signal, so a newer one still wakes.
 export function freshSignals(sum, exclude) {
   // Accept "420:land 421:revise" as one quoted argument as well as separate arguments.
-  const skip = new Set([...exclude].flatMap((e) => String(e).split(/\s+/)).filter(Boolean));
+  const skip = new Set(exclude.flatMap((e) => String(e).split(/\s+/)).filter(Boolean));
   return signalKeys(sum)
     .filter((s) => !skip.has(s.key))
     .map((s) => s.text);
@@ -78,9 +78,10 @@ export async function watch(config, gh, exclude, { intervalMs = 120_000, guard =
   let lastBeat = Date.now();
   for (;;) {
     guard();
+    const scannedAt = Date.now();
     const s = scan(config, gh, { withUnanswered: true });
     const sum = summarize(s);
-    pruneAcks(dir, new Set(signalKeys(sum).map((k) => k.key)));
+    pruneAcks(dir, new Set(signalKeys(sum).map((k) => k.key)), scannedAt);
     const news = freshSignals(sum, [...exclude, ...readAcks(dir)]);
     if (news.length) return `new signal: ${news.join(", ")}`;
     const q = quotaGate(config, dir);

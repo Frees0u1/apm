@@ -77,8 +77,9 @@ Work
                                             block until something needs the overseer, then print why. One watch
                                             per repository: exit 4 "already watching" while another runs. --id
                                             keeps that overseer's claim fresh and must hold it (exit 5 if not,
-                                            also when it is replaced). Acked signals are skipped; the positional
-                                            entries are the older form of an ack, for this watch only
+                                            also once it is replaced); required while an overseer is online.
+                                            Acked signals are skipped; the positional entries are the older
+                                            form of an ack, for this watch only
   ack <number:signal|number:comment@time>... [--id <overseer id>]
                                             record handled signals in the state directory: every watch skips
                                             them until they leave GitHub (--id must hold the overseer claim)
@@ -768,6 +769,9 @@ async function main() {
       };
       // A long watch is the overseer waiting, not gone: --id keeps its claim fresh meanwhile, and only its holder's.
       if (id && !overseer.touchOverseer(dir, id)) stop(watchlock.EXIT_NOT_CLAIM, notClaim());
+      // The watch belongs to the overseer: without its id, a watch would hold the lock its own watch needs.
+      const online = !id && overseer.activeOverseer(dir);
+      if (online) stop(watchlock.EXIT_NOT_CLAIM, `${overseer.describe(online)} owns the watch; run apm-flow watch --id <its id>.`);
       const t = watchlock.takeWatch(dir, { id, intervalMs: interval });
       if (t.busy) stop(watchlock.EXIT_WATCHING, "already watching: another watch is starting right now. Wait for it to return; do not start another.");
       if (!t.ok) stop(watchlock.EXIT_WATCHING, `already watching: ${watchlock.describeWatch(t.other)}. Wait for it to return; do not start another.`);

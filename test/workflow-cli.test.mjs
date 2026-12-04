@@ -109,6 +109,10 @@ test("cli: one watch per repository, acks on disk, and a watch whose overseer wa
   const wrong = run("watch", "--id", "nope");
   assert.equal(wrong.status, 5);
   assert.match(wrong.stderr, new RegExp(`overseer nope does not hold the claim \\(overseer ${id} does\\)`));
+  // While an overseer is online, a watch without its id is refused: it would hold the overseer's lock.
+  const anonymous = run("watch");
+  assert.equal(anonymous.status, 5);
+  assert.match(anonymous.stderr, /owns the watch; run apm-flow watch --id/);
   // ack: checked syntax, recorded on disk, refused for an id that is not the claim.
   assert.equal(run("ack", "27").status, 2);
   assert.equal(run("ack", "--id", "nope", "27:land").status, 5);

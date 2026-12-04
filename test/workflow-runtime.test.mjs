@@ -284,9 +284,9 @@ test("acks: recorded on disk, skipped by every watch, deleted once the signal le
   assert.equal(a.parseAck("420:land"), "420:land");
   for (const bad of ["27", "27:", "x:land", "27:Land", "27:comment@"]) assert.equal(a.parseAck(bad), null, bad);
   const sum = summarize(scanOf({ prs: [{ number: 420, issue: 1, signal: { action: "land", at: "t" } }], unanswered: [{ number: 7, title: "x", at: "2026-12-04T22:50:00Z" }] }));
-  assert.equal(freshSignals(sum, a.readAcks(dir)).length, 2, "no acks yet");
+  assert.equal(freshSignals(sum, [...a.readAcks(dir)]).length, 2, "no acks yet");
   a.addAcks(dir, ["420:land", "7:comment@2026-12-04T22:50:00Z", "9:revise"], { id: "aaaa" });
-  assert.deepEqual(freshSignals(sum, a.readAcks(dir)), []);
+  assert.deepEqual(freshSignals(sum, [...a.readAcks(dir)]), []);
   // A signal no longer on GitHub loses its ack, so the same signal returning later wakes again.
   assert.deepEqual(a.pruneAcks(dir, new Set(signalKeys(sum).map((k) => k.key))), ["9:revise"]);
   assert.deepEqual([...a.readAcks(dir)].sort(), ["420:land", "7:comment@2026-12-04T22:50:00Z"]);
@@ -344,4 +344,36 @@ test("watch lock: one per repository; a dead, stale or replaced watch is taken o
   fs.writeFileSync(path.join(dir, "watch.claiming"), String(t0 + 80 * min));
   assert.equal(w.takeWatch(dir, opts({ pid: 300, now: t0 + 80 * min + 1000 })).busy, true);
   assert.equal(w.refreshWatch(dir, "tf", t0 + 80 * min + 1000), "busy");
+});
+
+test("watch: rereads the acks on every pass; an ack written during a scan survives that scan's pruning", async () => {
+  const { KIT_ROOT, parseConfig } = await import("../workflow/lib/config.mjs");
+  const { stateDir } = await import("../workflow/lib/state.mjs");
+  const { watch } = await import("../workflow/lib/watch.mjs");
+  const a = await import("../workflow/lib/acks.mjs");
+  const saved = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "apm-state-"));
+  try {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
+    const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
+    const config = { ...parseConfig(template.replace("[octocat]", "[alice]")).config, root };
+    const at = "2026-12-04T10:00:00Z";
+    // One open issue whose newest comment is the maintainer's: an unanswered comment, signal 27:comment@<at>.
+    const gh = { openIssues: () => [{ number: 27, title: "t", labels: [] }], openPrs: () => [], issueItems: () => [{ body: "please look", at, login: "alice", bot: false }] };
+    const dir = stateDir(root);
+    a.addAcks(dir, [`27:comment@${at}`]);
+    // Pass 1 skips the acked comment; before pass 2 the ack is removed, and the running watch reports it.
+    let passes = 0;
+    const guard = () => {
+      if (++passes === 2) fs.rmSync(path.join(dir, a.ACKS), { recursive: true });
+    };
+    assert.match(await watch(config, gh, [], { intervalMs: 1, guard }), /issue #27 unanswered maintainer comment/);
+    assert.equal(passes, 2);
+    // An ack newer than the scan start is kept even though that scan did not see its signal.
+    a.addAcks(dir, ["28:land"], { now: Date.now() + 60_000 });
+    assert.deepEqual(a.pruneAcks(dir, new Set(), Date.now()), []);
+    assert.deepEqual(a.pruneAcks(dir, new Set(), Date.now() + 120_000), ["28:land"]);
+  } finally {
+    process.env.XDG_STATE_HOME = saved;
+  }
 });
