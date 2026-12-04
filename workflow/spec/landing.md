@@ -11,7 +11,8 @@ The agent that merges a PR also finishes everything after the merge. That agent 
 3. **Test** the rebased head with the full `commands.test`. Review once more if the default branch brought large changes next to the PR's code.
 4. **A change beyond the rebase needs a new approval** (states.md §3.1). That includes fixing a test the rebase broke, a review finding, a behavior-changing conflict resolution, and a change a maintainer asked for after approving. Commit it and push it (as in step 5 if you rebased, else a plain push), post `<!-- apm:awaiting-approval -->` listing every change since the approval, and hand back `awaiting-approval` without merging.
 5. **Push** only when the rebase moved the head: `git push --force-with-lease=<branch>:<approved commit> origin HEAD:<branch>`. The lease names the approved commit, so the push fails if anything else arrived. On a rejected push, start again at step 1.
-6. **Merge.** Update the PR body to its final state (`gh api -X PATCH repos/{owner}/{repo}/pulls/<pr> -f body=…`). Then, as its own command, run `gh pr merge <pr> --squash --delete-branch --match-head-commit <rebased head>`. GitHub refuses the merge if the head is not the commit that was tested.
+6. **Merge.** If the repository has required checks, wait for them on the rebased head: `gh pr checks <pr> --watch --required`. A failing check is a failing test (step 4). Update the PR body to its final state (`gh api -X PATCH repos/{owner}/{repo}/pulls/<pr> -f body=…`). Then, as its own command, run `gh pr merge <pr> --squash --delete-branch --match-head-commit <rebased head>`. GitHub refuses the merge if the head is not the commit that was tested.
+7. **A pushed rebase that did not merge.** The approval names the old head, so on the next scan it is stale and nothing would move the PR. If the merge fails after the rebase was pushed, post `<!-- apm:awaiting-approval -->` ("rebased onto <default> at <sha>, not merged: <reason>; approve the rebased head") and hand back `awaiting-approval`.
 
 Why rebase only here: during work and review, the branch's commits are what reviewers and the verifier refer to, so the branch is never rewritten and catches up by merging. Rebasing once, right before the merge, tests and merges the PR on top of the current default branch. The lease and `--match-head-commit` make sure nothing unseen gets in.
 
@@ -36,9 +37,9 @@ A repository adds its own post-merge steps (deploy, smoke tests, cache purges, r
 
 - **Source:** the file as merged on the default branch (`git show origin/<default>:<path>` after a fetch). A PR that changes the steps lands with its own new steps.
 - **When:** after the deploy step (2.2), before verification. Steps that touch the primary checkout follow the deploy rules.
-- **Limits:** the steps add to the kit's rules and never loosen them. The cleanup and the close-out always run, and a step never pushes to the default branch or approves anything.
-- **Failure:** the PR is already merged, so never revert it on your own. Stop at the failed step, keep what it printed, and hand back `needs-user` with "merged, post-merge step <n> failed: <reason>". The `apm:done` comment (or the blocker comment) lists every step and its outcome.
-- **Missing file:** with `postMerge` set and the file absent, hand back `needs-user`. `apm-flow doctor` warns about it ahead of time.
+- **Limits:** the steps add to the kit's rules and never loosen them. A step never pushes to the default branch, approves anything or skips the cleanup.
+- **Failure:** the PR is already merged, so never revert it on your own. Stop at the failed step, keep what it printed, still run the cleanup (2.5), and hand back `needs-user` with "merged, post-merge step <n> failed: <reason>". The blocker comment replaces the `apm:done` close-out, and the issue stays open in `Blocked`. Either comment lists every step and its outcome.
+- **Missing file:** with `postMerge` set and the file absent on the default branch, hand back `needs-user` the same way. `apm-flow doctor` warns ahead of time when the file is missing from the checkout it runs in.
 
 Example `.github/apm/post-merge.md`:
 

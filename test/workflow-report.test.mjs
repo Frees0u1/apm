@@ -138,6 +138,16 @@ test("dispatcher: a report must come from the role of the phase that ran", async
   assert.ok(reportFor({ phase: "land" }, msg({ ...base, role: "lander", status: "done", next: "none" })).report);
 });
 
+test("dispatcher: a lander that changed the PR after approval hands it back for approval", async () => {
+  const { reportFor } = await import("../workflow/lib/dispatch.mjs");
+  const { stateAfter } = await import("../workflow/lib/protocol.mjs");
+  const back = reportFor({ phase: "land" }, msg({ ...base, role: "lander", status: "awaiting-approval", next: "verify" })).report;
+  assert.ok(back);
+  assert.equal(stateAfter(back.status), "PendingReview");
+  assert.equal(formatLine(back), "#12 lander awaiting-approval -> verify");
+  assert.match(reportTemplate("lander", "awaiting-approval", { pr: 34 }), /"next": "verify"/);
+});
+
 test("rate limits: only real limit lines at the end of the run count", async () => {
   const { isRateLimited } = await import("../workflow/lib/protocol.mjs");
   assert.ok(isRateLimited("working...\nClaude AI usage limit reached|1733300000"));

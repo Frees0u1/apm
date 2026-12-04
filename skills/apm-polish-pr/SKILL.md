@@ -67,7 +67,7 @@ The full rules are in the kit's `workflow/spec/landing.md`. In short:
 1. **Rebase** right before merging, the only time a pushed branch is rewritten: `git fetch origin`, `git rebase origin/<default>`, resolving conflicts only where both sides' changes can be kept, then the full test command. Push with `git push --force-with-lease=<branch>:<head before the rebase> origin HEAD:<branch>`.
 2. If the PR was approved, the approval covers only that commit plus this rebase. Any other change after it, including a fix for a test the rebase broke, needs a new approval before merging.
 3. Update the PR body to its final state with `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -f body=…`.
-4. `gh pr merge <n> --squash --delete-branch --match-head-commit <rebased head>` as its own command. Merge only after all three rounds really ran.
+4. If the repository has required checks, wait for them on the rebased head (`gh pr checks <n> --watch --required`). Then `gh pr merge <n> --squash --delete-branch --match-head-commit <rebased head>` as its own command. Merge only after all three rounds really ran. If an approved PR fails to merge after the rebase was pushed, ask for approval of the rebased head.
 5. Post-merge, in this order: the remote branch is gone (`git ls-remote --heads origin <branch>` prints nothing); if `commands.deploy` is set and production is not on the merged code, deploy from the primary checkout and confirm the new version is live; if `postMerge` is set, follow that file's steps from the default branch.
 6. Clean up: put the primary checkout back on the default branch and pull; delete the local branch and any worktree; delete screenshots, temp scripts, temp directories, stashes and test instances this work created.
 

@@ -101,13 +101,13 @@ Approval is permission for everything below. Do not ask again. An approval cover
 3. **Re-verify** the rebased head with the full test command. If the default branch brought large changes next to the PR's code, run ponytail-review once more.
 4. **A change beyond the rebase** (a fix for a failing test, a review finding, a behavior-changing conflict resolution, a change requested after the approval) is not merged. Commit it and push it (as in step 5 if you rebased, else a plain push), post `<!-- apm:awaiting-approval -->` listing every change since the approval, run `apm-flow pr-label <pr> PendingReview`, move the issue to `PendingReview`, and hand back `awaiting-approval`.
 5. **Push** only if the rebase moved the head: `git push --force-with-lease=<branch>:<approved commit> origin HEAD:<branch>`. If the push is rejected, something else arrived: start again at step 1.
-6. **Merge.** Update the PR body to its final state with `gh api -X PATCH repos/{owner}/{repo}/pulls/<pr> -f body=…`. Then, as a separate command, `gh pr merge <pr> --squash --delete-branch --match-head-commit <rebased head>`.
+6. **Merge.** If the repository has required checks, wait for them on the rebased head (`gh pr checks <pr> --watch --required`); a failing one is a failing test (step 4). Update the PR body to its final state with `gh api -X PATCH repos/{owner}/{repo}/pulls/<pr> -f body=…`. Then, as a separate command, `gh pr merge <pr> --squash --delete-branch --match-head-commit <rebased head>`. If the merge fails after you pushed the rebase, the approval no longer matches the head: post `<!-- apm:awaiting-approval -->` ("rebased onto <default> at <sha>, not merged: <reason>; approve the rebased head") and hand back `awaiting-approval`.
 
 After the merge, run the common post-merge flow in this order:
 
 7. **Branch.** `git ls-remote --heads origin <branch>` prints nothing, otherwise `git push origin --delete <branch>`.
 8. **Deploy.** Only if `commands.deploy` is set, and only in the primary checkout, on the default branch, with no uncommitted changes: `git pull --ff-only`, then run the command. Otherwise do not touch the primary checkout. Say "merged, not deployed: <reason>" and block.
-9. **Repository steps.** If `postMerge` is set, read that file from the default branch (`git show origin/<default>:<path>`) and follow its steps in order, with the same limits as deploy. The steps add to these rules and never loosen them. A missing file or a failed step: never revert the merge; say "merged, post-merge step <n> failed: <reason>" and block.
+9. **Repository steps.** If `postMerge` is set, read that file from the default branch (`git show origin/<default>:<path>`) and follow its steps in order, with the same limits as deploy. The steps add to these rules and never loosen them. A missing file or a failed step: never revert the merge; still clean up (step 11), then say "merged, post-merge step <n> failed: <reason>" and block instead of closing out.
 10. **Verify** each acceptance criterion in the real environment where possible. Mark each one as seen live, covered only by tests, or not verified, with the reason.
 11. **Clean up** everything the work and this run created, and nothing the merge brought in: screenshots, temp scripts, generated fixtures, temp directories and logs outside the committed tests; stashes; dev servers, containers or instances started for testing; test data in shared environments. The dispatcher removes the worktree and local branch after `done`. In an interactive run, remove them yourself from the primary checkout: `git worktree remove <worktreeDir>/issue-<n>`, `git branch -D <branch>`, `git worktree prune`, `git fetch --prune`.
 12. **Close out** on the issue:
@@ -133,7 +133,7 @@ Every run ends with a report: details for the GitHub trail (per review round: fi
 | Phase | `role` | `status` -> `next` |
 |---|---|---|
 | implement, revise | `implementer` | `awaiting-approval` -> `verify`, `design-review` -> `maintainer`, `split` -> `dispatch`, `needs-user` -> `maintainer`, `failed` -> `retry` |
-| land | `lander` | `done` -> `none`, `awaiting-approval` -> `verify` (changed after approval, step 4), `needs-user` -> `maintainer`, `failed` -> `retry` |
+| land | `lander` | `done` -> `none`, `awaiting-approval` -> `verify` (changed after approval, or rebased but not merged; steps 4 and 6), `needs-user` -> `maintainer`, `failed` -> `retry` |
 
 `needs` is the question for the maintainer when `status` is `needs-user` (the same as **Needed** in your blocker comment), otherwise `null`. Use `failed` only when you could not finish and a call-back can continue from your checkpoint.
 

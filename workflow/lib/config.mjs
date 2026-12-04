@@ -100,7 +100,7 @@ export function parseConfig(text) {
   if (typeof c.report.language !== "string" || !/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(c.report.language)) errors.push("report.language: a language tag such as en or zh-CN");
   if (typeof c.approveCommand !== "string" || !/^\S+$/.test(c.approveCommand)) errors.push("approveCommand: one word, e.g. /approve");
   if (typeof c.verifierMemory !== "string" || !insideRepo(c.verifierMemory)) errors.push("verifierMemory: a path inside the repository");
-  if (typeof c.postMerge !== "string" || (c.postMerge && !insideRepo(c.postMerge))) errors.push("postMerge: a Markdown file inside the repository, or \"\" for none");
+  if (typeof c.postMerge !== "string" || (c.postMerge && !(insideRepo(c.postMerge) && /\.md$/i.test(c.postMerge)))) errors.push("postMerge: a Markdown file inside the repository, or \"\" for none");
   // The board applies the same rules to approveCommand and board.* (server/workflow.ts); a test keeps them aligned.
   const states = Array.isArray(c.labels) ? c.labels.filter((l) => isObj(l) && l.group === "state").map((l) => l.name) : [];
   if (typeof c.board.unblockTo !== "string" || (states.length && !states.includes(c.board.unblockTo)) || c.board.unblockTo === "Blocked") errors.push("board.unblockTo: a state label other than Blocked");

@@ -38,7 +38,7 @@ export function memoryCheck(rel, text) {
 // empty file stops only landing (the lander blocks on it), so it warns instead of stopping every other run.
 export function postMergeCheck(rel, text) {
   const ok = Boolean(text?.trim());
-  return check("postMerge", ok, ok ? `${rel} present` : `${rel} is ${text === null ? "missing" : "empty"}`, `write the repository's post-merge steps there, or set postMerge: "" in ${CONFIG_PATH}`, "warn");
+  return check("postMerge", ok, ok ? `${rel} present` : `${rel} is ${text === null ? "missing" : "empty"}`, `write the repository's post-merge steps there and commit them to the default branch (the lander reads them from there), or set postMerge: "" in ${CONFIG_PATH}`, "warn");
 }
 
 // Skills of one provider: every unit present in some scope, and every present unit stamped with this CLI's version.
