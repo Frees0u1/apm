@@ -4,31 +4,82 @@ import fs from "node:fs";
 import path from "node:path";
 import { pruneAcks, readAcks } from "./acks.mjs";
 import { audit, pool } from "./ops.mjs";
-import { expandCommand, quotaExceeded, resolveProvider } from "./providers.mjs";
+import { expandCommand, filterAgyQuota, parseTarget, quotaExceeded, resolveProvider, roleProviders } from "./providers.mjs";
 import { numbersIn, readJson, stateDir, writeJson } from "./state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "./status.mjs";
 
-// Quota from quota.json, refreshed through the provider when older than maxAgeMs.
-export function currentQuota(config, dir, maxAgeMs = 10 * 60_000) {
-  const file = path.join(dir, "quota.json");
-  const cached = readJson(file, null);
-  if (cached && Date.now() - cached.readAt < maxAgeMs) return cached;
-  const read = resolveProvider(config, config.dispatch.provider).quota;
-  const q = read ? read() : null;
-  if (q) writeJson(file, { ...q, readAt: Date.now() });
-  return q;
+const safeFile = (s) => String(s || "").replace(/[^a-z0-9._-]+/gi, "_");
+const quotaFile = (dir, baseProvider) => path.join(dir, `quota-${safeFile(baseProvider)}.json`);
+const formatUsage = (q) => (!q ? "unreadable" : q.error || q.windows.map((w) => `${w.name} ${w.usedPercent}%`).join(", ") || "empty");
+
+export function quotaSettingsFor(config, target) {
+  const { provider: base } = parseTarget(target);
+  const byBase = config.quota?.providers?.[base] || {};
+  const byTarget = target !== base ? config.quota?.providers?.[target] || {} : {};
+  return {
+    enabled: byTarget.enabled ?? byBase.enabled ?? Boolean(config.quota?.enabled),
+    pausePercent: byTarget.pausePercent ?? byBase.pausePercent ?? (config.quota?.pausePercent ?? 90),
+  };
 }
 
-// "ok" | "paused: …". Writes PAUSED when the guard trips; a maintainer's `quota resume` override wins until it ends,
-// except when the provider already refuses work.
-export function quotaGate(config, dir) {
-  if (!config.quota.enabled) return "ok";
+// Quota for one target ("claude", "agy:gemini", "agy:claude-gpt"): caches raw probe per base provider
+// (`quota-<provider>.json`, falling back to legacy `quota.json` for dispatch.provider) and filters to the pool's bucket.
+export function currentQuota(config, dir, maxAgeMs = 10 * 60_000, target = config.dispatch.provider) {
+  const { provider: base } = parseTarget(target);
+  const perFile = quotaFile(dir, base);
+  const legacyFile = path.join(dir, "quota.json");
+  const primary = base === parseTarget(config.dispatch.provider).provider;
+  const p = resolveProvider(config, target);
+  const cached = readJson(perFile, null) ?? (primary ? readJson(legacyFile, null) : null);
+  let raw = cached && Date.now() - cached.readAt < maxAgeMs ? cached : null;
+  if (!raw) {
+    const probed = p.quota ? p.quota(p) : null;
+    if (probed) {
+      raw = { ...probed, provider: base, readAt: Date.now() };
+      writeJson(perFile, raw);
+      if (primary) writeJson(legacyFile, raw);
+    }
+  }
+  if (!raw) return null;
+  return base === "agy" || p.quotaGroup ? filterAgyQuota(raw, p) : raw;
+}
+
+export function providerQuotaStatus(config, dir, target, { maxAgeMs = 10 * 60_000, now = Date.now() } = {}) {
+  const { provider: base } = parseTarget(target);
+  const { enabled, pausePercent } = quotaSettingsFor(config, target);
+  if (!enabled) return { provider: target, enabled: false, pausePercent, quota: null, exceeded: false, available: true, usage: "guard off" };
+  const q = currentQuota(config, dir, maxAgeMs, target);
+  const globalOverride = Number(readJson(path.join(dir, "override.json"), { until: 0 }).until);
+  const baseOverride = Number(readJson(path.join(dir, `override-${safeFile(base)}.json`), { until: 0 }).until);
+  const targetOverride = target !== base ? Number(readJson(path.join(dir, `override-${safeFile(target)}.json`), { until: 0 }).until) : 0;
+  const override = Math.max(globalOverride, baseOverride, targetOverride);
+  const exceeded = Boolean(q) && (Boolean(q.error) || (now >= override && quotaExceeded(q, pausePercent, now)));
+  return { provider: target, enabled: true, pausePercent, quota: q, exceeded, available: !exceeded, usage: formatUsage(q) };
+}
+
+// Picks the first participating provider for `role` that has quota headroom; falls back down the role's provider list
+// before pausing. Returns { provider, fallback, reason, checked }.
+export function selectProvider(config, dir, role = "implementer", { maxAgeMs = 10 * 60_000, now = Date.now() } = {}) {
+  const candidates = roleProviders(config, role);
+  const checked = candidates.map((name) => providerQuotaStatus(config, dir, name, { maxAgeMs, now }));
+  const chosen = checked.find((c) => c.available) || null;
+  if (!chosen) return { provider: null, fallback: false, reason: checked.map((c) => `${c.provider}: ${c.usage}`).join("; "), checked };
+  const fallback = chosen.provider !== checked[0].provider;
+  const reason = fallback ? `${checked[0].provider} exceeded (${checked[0].usage}); falling back to ${chosen.provider}` : "primary";
+  return { provider: chosen.provider, fallback, reason, checked };
+}
+
+// "ok" | "paused: …". Writes PAUSED only when every participating provider for the role is over quota; a maintainer's
+// `quota resume` override wins until it ends, except when the provider already refuses work.
+export function quotaGate(config, dir, role = "implementer") {
+  const candidates = roleProviders(config, role);
+  const anyEnabled = config.quota.enabled || candidates.some((p) => quotaSettingsFor(config, p).enabled);
+  if (!anyEnabled) return "ok";
   const paused = path.join(dir, "PAUSED");
   if (fs.existsSync(paused)) return `paused: ${fs.readFileSync(paused, "utf8").trim()} (apm-flow quota resume to continue)`;
-  const q = currentQuota(config, dir);
-  const override = Number(readJson(path.join(dir, "override.json"), { until: 0 }).until);
-  if (!q || (!q.error && Date.now() < override) || !quotaExceeded(q, config.quota.pausePercent)) return "ok";
-  const why = q.error || q.windows.map((w) => `${w.name} ${w.usedPercent}%`).join(", ");
+  const sel = selectProvider(config, dir, role);
+  if (sel.provider) return "ok";
+  const why = sel.checked.length === 1 ? sel.checked[0].usage : sel.reason;
   fs.writeFileSync(paused, `${new Date().toISOString()} ${why}`);
   return `paused: ${why}`;
 }
@@ -38,11 +89,26 @@ export function quotaGate(config, dir) {
 export function backlogBudget(config, dir) {
   const b = config.dispatch.backlog;
   if (!b.enabled) return { ok: false, note: "dispatch.backlog.enabled is false" };
-  if (!config.quota.enabled) return { ok: true, note: "quota guard off, cap only" };
-  const q = currentQuota(config, dir);
-  if (!q) return { ok: true, note: "quota unreadable, cap only" };
-  const usage = q.error || q.windows.map((w) => `${w.name} ${w.usedPercent}%`).join(", ");
-  return quotaExceeded(q, b.quotaPercent) ? { ok: false, note: `quota ${usage}, at or above ${b.quotaPercent}%` } : { ok: true, note: `quota ${usage}, below ${b.quotaPercent}%` };
+  const candidates = roleProviders(config, "implementer");
+  const anyEnabled = config.quota.enabled || candidates.some((p) => quotaSettingsFor(config, p).enabled);
+  if (!anyEnabled) return { ok: true, note: "quota guard off, cap only" };
+  if (candidates.length === 1) {
+    const q = currentQuota(config, dir, 10 * 60_000, candidates[0]);
+    if (!q) return { ok: true, note: "quota unreadable, cap only" };
+    const usage = formatUsage(q);
+    return quotaExceeded(q, b.quotaPercent) ? { ok: false, note: `quota ${usage}, at or above ${b.quotaPercent}%` } : { ok: true, note: `quota ${usage}, below ${b.quotaPercent}%` };
+  }
+  const checks = candidates.map((name) => {
+    const settings = quotaSettingsFor(config, name);
+    if (!settings.enabled) return { name, ok: true, usage: "guard off" };
+    const q = currentQuota(config, dir, 10 * 60_000, name);
+    if (!q) return { name, ok: true, usage: "unreadable" };
+    const usage = formatUsage(q);
+    return { name, ok: !quotaExceeded(q, b.quotaPercent), usage };
+  });
+  const avail = checks.find((c) => c.ok);
+  if (avail) return { ok: true, note: `${avail.name} quota ${avail.usage}, below ${b.quotaPercent}%` };
+  return { ok: false, note: `all providers at or above ${b.quotaPercent}% (${checks.map((c) => `${c.name}: ${c.usage}`).join("; ")})` };
 }
 
 export const sendNotify = (config, title, message) => {

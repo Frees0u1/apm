@@ -8,7 +8,7 @@ import { GH_HELPER_RE, LEVEL, WRAPPER_DIR, appDir, missingPermissions, requiredP
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
 import { isMaintainer } from "./protocol.mjs";
-import { HEADLESS_ACCESS, isUnsandboxed, PROVIDERS, resolveProvider } from "./providers.mjs";
+import { allParticipatingProviders, allParticipatingTargets, HEADLESS_ACCESS, isUnsandboxed, parseTarget, PROVIDERS, resolveProvider } from "./providers.mjs";
 import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
 import { installed, VERSION } from "./skills.mjs";
@@ -176,9 +176,10 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
     }
   }
 
-  // Providers in use: the dispatch provider (required) and any provider with this kit installed.
-  for (const name of [...new Set([config.dispatch.provider, ...Object.keys(PROVIDERS), ...Object.keys(config.providers)])]) {
-    const required = name === config.dispatch.provider;
+  // Providers in use: every participating provider (required) and any other provider with this kit installed.
+  const participating = allParticipatingProviders(config);
+  for (const name of [...new Set([...participating, ...Object.keys(PROVIDERS), ...Object.keys(config.providers)])]) {
+    const required = participating.includes(name);
     let scopes;
     try {
       scopes = ["user", "project"].map((scope) => ({ scope, units: installed(config, name, scope, root) }));
@@ -198,13 +199,18 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
     }
   }
 
-  const dispatcher = config.dispatch.provider;
+  const dispatcher = parseTarget(config.dispatch.provider).provider;
   // Design skills are looked up for the dispatch provider, the one that runs design agents.
   const ds = config.designSkills;
   const dirs = (() => {
     try {
-      const sd = resolveProvider(config, dispatcher).skillsDir;
-      return sd ? [typeof sd.user === "function" ? sd.user() : sd.user, sd.project && path.join(root, sd.project)].filter(Boolean) : [];
+      const prov = resolveProvider(config, dispatcher);
+      const sd = prov.skillsDir;
+      const extra = typeof prov.extraSkillsDirs === "function" ? prov.extraSkillsDirs() : Array.isArray(prov.extraSkillsDirs) ? prov.extraSkillsDirs : [];
+      return [
+        ...(sd ? [typeof sd.user === "function" ? sd.user() : sd.user, sd.project && path.join(root, sd.project)] : []),
+        ...extra,
+      ].filter(Boolean);
     } catch {
       return [];
     }
@@ -236,9 +242,36 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
     if (kind === "cron") add(check(`schedule.${job}`, false, "cron entries cannot be verified", `apm-flow schedule print ${job} and keep it in your crontab`, "warn"));
     else add(check(`schedule.${job}`, isInstalled(kind, name), `${kind} ${name}`, `apm-flow schedule install ${job}`));
   }
-  if (config.quota.enabled) {
-    const q = Boolean(resolveProvider(config, config.dispatch.provider).quota);
-    add(check("quota", q, q ? `guard at ${config.quota.pausePercent}%` : `${config.dispatch.provider} has no quota reader`, `set quota.enabled: false in ${CONFIG_PATH}`));
+  const quotaActive = config.quota.enabled || Object.values(config.quota.providers || {}).some((pq) => pq?.enabled);
+  if (quotaActive) {
+    const targets = allParticipatingTargets(config);
+    const withReader = targets.filter((t) => {
+      try {
+        return Boolean(resolveProvider(config, t).quota);
+      } catch {
+        return false;
+      }
+    });
+    const missing = targets.filter((t) => !withReader.includes(t));
+    const summary = targets
+      .map((t) => {
+        const base = parseTarget(t).provider;
+        const pq = config.quota.providers?.[t] ?? config.quota.providers?.[base];
+        const enabled = pq?.enabled ?? config.quota.enabled;
+        const pct = pq?.pausePercent ?? config.quota.pausePercent;
+        return enabled ? `${t}@${pct}%` : `${t}:off`;
+      })
+      .join(", ");
+    add(
+      check(
+        "quota",
+        withReader.length > 0,
+        withReader.length
+          ? `${targets.length > 1 ? `guard (${summary})` : `guard at ${config.quota.pausePercent}%`}${missing.length ? `; no reader for ${missing.join(", ")}` : ""}`
+          : `${targets.join(", ")} has no quota reader`,
+        `set quota.enabled: false in ${CONFIG_PATH}`,
+      ),
+    );
   }
   return results;
 }

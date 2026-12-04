@@ -3,7 +3,7 @@
 APM (Agent Program Manager) is two things that share one spec, for GitHub repositories where people and AI agents share the work:
 
 - **The board**, a [Paseo](https://paseo.sh) plugin: issues in columns by state label, a PR review board (to review, working, pending merge) with a facts-only summary, commit-pinned approve and design accept, and **New request**, which files an issue from a sentence, all through your own `gh` login. See [OVERVIEW.md](OVERVIEW.md).
-- **The workflow kit**, `apm-flow` plus agent skills: a label-driven state machine, a comment protocol, and skills that let agents pick up issues, open reviewed PRs and land them once a maintainer approves. It works with Claude Code, Codex, or any agent CLI you configure.
+- **The workflow kit**, `apm-flow` plus agent skills: a label-driven state machine, a comment protocol, and skills that let agents pick up issues, open reviewed PRs and land them once a maintainer approves. It works with Claude Code, Antigravity CLI (`agy`), Codex, or any agent CLI you configure.
 
 ## The workflow
 
@@ -99,21 +99,43 @@ designSkills: {primary: oil-ui, secondary: [oil-motion-effect]}
 
 **Design skills are recommended, never required.** `designSkills` names one primary skill that leads `Design` work and up to two secondary ones; the kit recommends only `oil-ui`, and a repository puts its recommendation in `.github/apm.example.yml` (this one: `oil-ui`). The design agent uses those that are installed and designs without them otherwise. `apm-flow doctor` warns (`design.skills`) when one is missing for the dispatch provider, and the overseer then asks you once whether to install it.
 
-**Models by tier.** Each provider names a few models as tiers (claude: `light` haiku, `standard` sonnet, `deep` opus). An implementer's model follows the issue's labels (`models`, e.g. `S: standard, default: deep`), and the verifier, reviewers, planner and setup agents get theirs by role (`roles`). Before creating an agent, the overseer runs `apm-flow model <issue>` or `apm-flow model <role>`; `apm-flow model` alone lists the tiers and what uses them. The lander is the implementer called back and keeps its model. The example config carries a suggested set; put your own in `.github/apm.yml`:
+**Models, pools, reasoning effort and multi-provider routing.** Each provider names models as tiers (`light`, `standard`, `deep`), optional reasoning `efforts` (`low`, `medium`, `high`, `xhigh`, `max`), and optional **quota pools** (`providers.<name>.pools.<pool>`) when one CLI tracks separate quota buckets (for example `agy:gemini` and `agy:claude-gpt`, each with its own `S` / `M` / `L` candidate model lists). Before creating an agent, the overseer checks `apm-flow quota --role <role>` (to pick the active provider/pool or fall back on a quota wall) and `apm-flow model <issue|role> --provider <target> --json` (which returns the candidate model list and default effort; the overseer may override `--effort` based on task complexity). The lander calls back the PR's original implementer and keeps its provider, pool and model. Set `dispatch.providers` and `dispatch.roles` in your `.github/apm.yml`, and adjust quota thresholds directly with `apm-flow quota set`:
 
 ```yaml
+dispatch:
+  provider: agy:gemini
+  providers: [agy:gemini, agy:claude-gpt, claude]
+  roles:
+    planner: [claude, agy:claude-gpt, agy:gemini]
+    implementer: [agy:gemini, agy:claude-gpt, claude]
+    reviewer: [claude]
+  permissionMode: auto   # requires the overseer session to run in auto mode or higher
+quota:
+  enabled: true
+  pausePercent: 90
+  providers: {"agy:gemini": {pausePercent: 90}, "agy:claude-gpt": {pausePercent: 90}, claude: {pausePercent: 90}}
 providers:
   claude:
     tiers: {light: haiku, standard: sonnet, deep: opus}
-    models: {S: standard, default: deep}
-    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
+    models: {S: [standard], M: [deep, standard], L: [deep], default: [deep]}
+    roles: {verifier: [standard], reviewer: [standard], planner: [deep], setup: [light]}
+    efforts: {light: low, standard: medium, deep: high, default: medium}
+  agy:
+    pools:
+      gemini:
+        quotaGroup: gemini
+        models: {S: [gemini-4-neon-medium, gemini-4-carbon-high], M: [gemini-4-neon-high, gemini-4-neon-medium], L: [gemini-4-neon-xhigh, gemini-4-neon-high], default: [gemini-4-neon-high]}
+      claude-gpt:
+        quotaGroup: claude-gpt
+        models: {S: [claude-sonnet-5-5-high, claude-sonnet-5-5-medium], M: [claude-opus-5-5-high, claude-sonnet-5-5-high], L: [claude-opus-5-5-high], default: [claude-opus-5-5-high]}
 ```
 
-| Provider | Headless run | Review tool | Skills | Verifier |
-|---|---|---|---|---|
-| Claude Code | `claude -p` | `code-review` skill | `~/.claude/skills` | `~/.claude/agents/apm-verifier.md` |
-| Codex | `codex exec` | `codex exec review` | `~/.agents/skills` | `~/.codex/agents/apm-verifier.toml` |
-| other | `providers.<name>.command` | `providers.<name>.review` | `providers.<name>.skillsDir` | installed as a skill |
+| Provider | Headless run | Review tool | Skills | Verifier | Quota reader |
+|---|---|---|---|---|---|
+| Claude Code (`claude`) | `claude -p` | `code-review` skill | `~/.claude/skills` | `~/.claude/agents/apm-verifier.md` | `claude -p` stream |
+| Antigravity CLI (`agy`) | `agy -p` | `agy -p --mode plan` | `~/.gemini/config/skills` | installed as a skill | `agy usage` |
+| Codex (`codex`) | `codex exec` | `codex exec review` | `~/.agents/skills` | `~/.codex/agents/apm-verifier.toml` | session logs |
+| other | `providers.<name>.command` | `providers.<name>.review` | `providers.<name>.skillsDir` | installed as a skill | — |
 
 ### Headless permissions
 

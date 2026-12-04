@@ -19,8 +19,8 @@ import * as ident from "../workflow/lib/identity.mjs";
 import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
 import { audit, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
-import { isUnsandboxed, providerNames, resolveProvider } from "../workflow/lib/providers.mjs";
-import { MODEL_ROLES, modelFor, modelForRole, resolveTier } from "../workflow/lib/protocol.mjs";
+import { allParticipatingProviders, isUnsandboxed, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
+import { DISPATCH_ROLES, EFFORT_LEVELS, effortForIssue, effortForRole, MODEL_ROLES, modelFor, modelForRole, modelListFor, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
 import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
 import * as review from "../workflow/lib/review.mjs";
@@ -28,7 +28,7 @@ import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
 import { repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
-import { backlogBudget, currentQuota, quotaGate, report, watch } from "../workflow/lib/watch.mjs";
+import { backlogBudget, currentQuota, providerQuotaStatus, quotaGate, quotaSettingsFor, report, selectProvider, watch } from "../workflow/lib/watch.mjs";
 
 const HELP = `apm-flow ${skills.VERSION}: the APM agent workflow kit
 
@@ -41,10 +41,11 @@ Setup
   init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), your git-ignored ${CONFIG_PATH},
                                             issue forms and PR template
   config [--json]                           the effective config: your ${CONFIG_PATH} over ${EXAMPLE_PATH}
-  model [<issue>|<role>] [--provider <name>] [--json]
+  model [<issue>|<role>] [--provider <name>] [--effort <level>] [--json]
                                             the model to start an agent with: for an issue (its implementer) or
                                             a role (verifier, reviewer, planner, setup); "(default)" when none.
-                                            Without an argument, the tiers and what uses them
+                                            Without an argument, the tiers, efforts, permissionMode and roles.
+                                            --json includes the resolved effort and permissionMode
   doctor [--json] [--offline]               check every requirement; exits 1 with a fix per failure
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
   labels sync [--prune] [--dry-run]         make GitHub labels match the config
@@ -105,7 +106,12 @@ Work
   report post --pr <n>|--issue <n>          post the message on stdin as an apm:report comment (strict)
   report template --role <r> --status <s> [--issue <n>] [--pr <n>]
                                             print a valid apm-report block to fill in
-  quota [check|resume [--hours <n>]]        the optional quota guard
+  quota [check] [--role <role>] [--provider <name>] [--json]
+                                            check quota across participating providers and print the active (or fallback) provider
+  quota set [--enabled true|false] [--pause <1-100>] [--backlog <1-100>] [--provider <name>]
+                                            update quota settings in your personal .github/apm.yml directly
+  quota resume [--hours <n>] [--provider <name>]
+                                            clear PAUSED and ignore usage temporarily (globally or for one provider)
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
   state                                     print this repository's state directory
 
@@ -155,7 +161,7 @@ const FLAGS = {
   init: { "--maintainer": true, "--force": false },
   doctor: { "--json": false, "--offline": false },
   config: { "--json": false },
-  model: { "--provider": true, "--json": false },
+  model: { "--provider": true, "--effort": true, "--json": false },
   skills: { "--provider": true, "--scope": true, "--force": false },
   "labels sync": { "--prune": false, "--dry-run": false },
   "labels check": { "--json": false },
@@ -177,7 +183,7 @@ const FLAGS = {
   "report parse": { "--pr": true, "--issue": true, "--number": true, "--record": false, "--json": false, "--role": true, "--agent": true },
   "report post": { "--pr": true, "--issue": true },
   "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true },
-  quota: { "--hours": true },
+  quota: { "--hours": true, "--role": true, "--provider": true, "--enabled": true, "--pause": true, "--backlog": true, "--json": false },
   review: { "--base": true, "--json": false },
   schedule: { "--format": true },
   hooks: { "--provider": true, "--scope": true },
@@ -263,8 +269,8 @@ async function setupCommand() {
   if (!gh) stop("the GitHub CLI (gh) is missing or does not run", "install it: https://cli.github.com (macOS: brew install gh)");
   if (!atLeast(gh, "2.48.0")) stop(`gh ${gh} is too old`, "update it to 2.48 or newer: https://cli.github.com (macOS: brew upgrade gh)");
   ok(`gh ${gh}`);
-  const providers = wanted ? wanted.split(",").map((x) => x.trim()).filter(Boolean) : ["claude", "codex"].filter((c) => version(c, ["--version"]));
-  if (!providers.length) stop("no agent CLI found", "install Claude Code (https://claude.com/claude-code) or Codex (https://github.com/openai/codex); or name yours with --provider <name>");
+  const providers = wanted ? wanted.split(",").map((x) => x.trim()).filter(Boolean) : ["claude", "codex", "agy"].filter((c) => version(c, ["--version"]));
+  if (!providers.length) stop("no agent CLI found", "install Claude Code (https://claude.com/claude-code), Antigravity CLI (agy) or Codex (https://github.com/openai/codex); or name yours with --provider <name>");
   ok(`agent CLI: ${providers.join(", ")}`);
 
   // 2. GitHub sign-in.
@@ -651,11 +657,16 @@ async function main() {
       // The model to start an agent with: by an issue's labels (an implementer, and the same model when it is called
       // back to revise or land), or by role. Printed as a model id; "" means the provider's or agent's own default.
       const config = loadConfig(repoRoot());
-      const name = option("--provider", config.dispatch.provider);
       const json = flag("--json");
-      const what = sub || "";
-      const usage = `model [<issue> | ${MODEL_ROLES.join(" | ")}] [--provider <name>] [--json]`;
-      if (rest.length || (what && !/^\d+$/.test(what) && !MODEL_ROLES.includes(what))) fail(usage);
+      const effortOver = option("--effort", "");
+      if (effortOver && !EFFORT_LEVELS.includes(effortOver)) fail(`--effort must be one of: ${EFFORT_LEVELS.join(", ")}`);
+      const provOpt = option("--provider", null);
+      const argsLeft = positional(1);
+      const what = argsLeft[0] || "";
+      const usage = `model [<issue> | ${MODEL_ROLES.join(" | ")}] [--provider <name>] [--effort <level>] [--json]`;
+      if (argsLeft.length > 1 || (what && !/^\d+$/.test(what) && !MODEL_ROLES.includes(what))) fail(usage);
+      const roleHint = /^\d+$/.test(what) ? "implementer" : MODEL_ROLES.includes(what) ? what : "implementer";
+      const name = provOpt || roleProviders(config, roleHint)[0];
       let p;
       try {
         p = resolveProvider(config, name);
@@ -663,10 +674,38 @@ async function main() {
         fail(e.message);
       }
       if (!what) {
-        const rows = [`provider ${name}`, `tiers: ${Object.entries(p.tiers).map(([t, m]) => `${t}=${m}`).join(", ") || "none"}`, `labels: ${Object.entries(p.models).map(([l, v]) => `${l}=${resolveTier(v, p.tiers) || "default"}`).join(", ") || "none"}`, `roles: ${MODEL_ROLES.map((r) => `${r}=${modelForRole(p, r) || "default"}`).join(", ")}`];
-        return console.log(json ? JSON.stringify({ provider: name, tiers: p.tiers, models: p.models, roles: Object.fromEntries(MODEL_ROLES.map((r) => [r, modelForRole(p, r)])) }, null, 2) : rows.join("\n"));
+        const fmtModel = (v) => (Array.isArray(v) ? v.map((x) => resolveTier(x, p.tiers)).join(" | ") : resolveTier(v, p.tiers) || "default");
+        const rows = [
+          `provider ${p.target || name}`,
+          `permissionMode: ${config.dispatch.permissionMode}`,
+          `tiers: ${Object.entries(p.tiers).map(([t, m]) => `${t}=${m}`).join(", ") || "none"}`,
+          `labels: ${Object.entries(p.models).map(([l, v]) => `${l}=${fmtModel(v)}`).join(", ") || "none"}`,
+          `roles: ${MODEL_ROLES.map((r) => `${r}=${modelListForRole(p, r).join(" | ") || "default"}`).join(", ")}`,
+          `efforts: ${Object.entries(p.efforts || {}).map(([k, v]) => `${k}=${v}`).join(", ") || "none"}`,
+          `roleProviders: ${DISPATCH_ROLES.map((r) => `${r}=${roleProviders(config, r).join(">")}`).join(", ")}`,
+        ];
+        return console.log(
+          json
+            ? JSON.stringify(
+                {
+                  provider: p.target || name,
+                  pool: p.pool || null,
+                  permissionMode: config.dispatch.permissionMode,
+                  tiers: p.tiers,
+                  models: p.models,
+                  roles: Object.fromEntries(MODEL_ROLES.map((r) => [r, modelListForRole(p, r)])),
+                  efforts: p.efforts || {},
+                  roleProviders: Object.fromEntries(DISPATCH_ROLES.map((r) => [r, roleProviders(config, r)])),
+                },
+                null,
+                2,
+              )
+            : rows.join("\n"),
+        );
       }
       let model;
+      let models;
+      let effort;
       if (/^\d+$/.test(what)) {
         const { gh } = ctx();
         let issue;
@@ -677,10 +716,15 @@ async function main() {
           process.exit(1);
         }
         if (issue?.pull_request) fail(`#${what} is a pull request; give its issue's number`);
-        model = modelFor(issue || {}, p.models, config.labels, p.tiers);
-      } else if (MODEL_ROLES.includes(what)) model = modelForRole(p, what);
-      else fail(usage);
-      return console.log(json ? JSON.stringify({ provider: name, for: what, model }) : model || "(default)");
+        models = modelListFor(issue || {}, p.models, config.labels, p.tiers);
+        model = models[0] || "";
+        effort = effortForIssue(issue || {}, p, config.labels, effortOver);
+      } else if (MODEL_ROLES.includes(what)) {
+        models = modelListForRole(p, what);
+        model = models[0] || "";
+        effort = effortForRole(p, what, effortOver);
+      } else fail(usage);
+      return console.log(json ? JSON.stringify({ provider: p.target || name, pool: p.pool || null, for: what, model, models, effort, permissionMode: config.dispatch.permissionMode }) : model || "(default)");
     }
     case "doctor": {
       const results = runDoctor({ offline: flag("--offline") });
@@ -876,16 +920,81 @@ async function main() {
     case "quota": {
       const { config } = ctx();
       const dir = stateDir(config.root);
+      const prov = option("--provider", null);
+      const json = flag("--json");
+      if (sub === "set") {
+        const enabledRaw = option("--enabled", null);
+        const pauseRaw = option("--pause", null);
+        const backlogRaw = option("--backlog", null);
+        if (enabledRaw === null && pauseRaw === null && backlogRaw === null) {
+          fail("quota set [--enabled true|false] [--pause <1-100>] [--backlog <1-100>] [--provider <name>]");
+        }
+        if (prov) {
+          try {
+            resolveProvider(config, prov);
+          } catch (e) {
+            fail(e.message);
+          }
+        }
+        const updates = {};
+        if (enabledRaw !== null) {
+          if (!["true", "false"].includes(enabledRaw)) fail("--enabled must be true or false");
+          updates[prov ? `quota.providers.${prov}.enabled` : "quota.enabled"] = enabledRaw === "true";
+        }
+        if (pauseRaw !== null) {
+          const pct = Number(pauseRaw);
+          if (!Number.isFinite(pct) || pct <= 0 || pct > 100) fail("--pause must be a number from 1 to 100");
+          updates[prov ? `quota.providers.${prov}.pausePercent` : "quota.pausePercent"] = pct;
+        }
+        if (backlogRaw !== null) {
+          if (prov) fail("--backlog applies to dispatch.backlog.quotaPercent globally; omit --provider");
+          const bp = Number(backlogRaw);
+          if (!Number.isFinite(bp) || bp <= 0 || bp > 100) fail("--backlog must be a number from 1 to 100");
+          updates["dispatch.backlog.quotaPercent"] = bp;
+        }
+        setPersonal(config.root, updates);
+        fs.rmSync(path.join(dir, "PAUSED"), { force: true });
+        const next = loadConfig(config.root);
+        const out = { quota: next.quota, backlogQuotaPercent: next.dispatch.backlog.quotaPercent };
+        return console.log(json ? JSON.stringify(out, null, 2) : `updated ${CONFIG_PATH}: quota.enabled=${next.quota.enabled}, pausePercent=${next.quota.pausePercent}%, backlog=${next.dispatch.backlog.quotaPercent}%${prov ? `, provider ${prov}=${JSON.stringify(quotaSettingsFor(next, prov))}` : ""}`);
+      }
       if (sub === "resume") {
         const hours = Number(option("--hours", "5"));
+        if (!Number.isFinite(hours) || hours <= 0) fail("--hours must be a positive number");
         fs.rmSync(path.join(dir, "PAUSED"), { force: true });
-        writeJson(path.join(dir, "override.json"), { until: Date.now() + hours * 3600_000 });
-        return console.log(`resumed; the guard ignores usage for ${hours} h unless the provider refuses work`);
+        const target = prov ? `override-${prov.replace(/[^a-z0-9._-]+/gi, "_")}.json` : "override.json";
+        writeJson(path.join(dir, target), { until: Date.now() + hours * 3600_000 });
+        return console.log(`resumed${prov ? ` ${prov}` : ""}; the guard ignores usage for ${hours} h unless the provider refuses work`);
       }
-      if (!config.quota.enabled) return console.log("quota guard is off (quota.enabled in .github/apm.yml)");
-      const gate = quotaGate(config, dir);
-      console.log(JSON.stringify(currentQuota(config, dir)));
-      console.log(gate);
+      const role = option("--role", "implementer");
+      const action = positional(1)[0] || "check";
+      if (action !== "check") fail("quota [check|set|resume]");
+      if (!DISPATCH_ROLES.includes(role)) fail(`--role must be one of: ${DISPATCH_ROLES.join(", ")}`);
+      const candidates = prov ? [prov] : roleProviders(config, role);
+      const anyEnabled = config.quota.enabled || candidates.some((p) => quotaSettingsFor(config, p).enabled);
+      if (!anyEnabled) {
+        const msg = "quota guard is off (quota.enabled in .github/apm.yml)";
+        return console.log(json ? JSON.stringify({ enabled: false, role, provider: candidates[0], fallback: false, checked: [] }) : msg);
+      }
+      if (prov) {
+        const st = providerQuotaStatus(config, dir, prov);
+        const gate = st.available ? "ok" : `paused: ${prov}: ${st.usage}`;
+        if (json) console.log(JSON.stringify({ role, gate, provider: st.available ? prov : null, fallback: false, checked: [st] }, null, 2));
+        else {
+          console.log(JSON.stringify(st.quota));
+          console.log(gate);
+        }
+        return process.exit(st.available ? 0 : 3);
+      }
+      const gate = quotaGate(config, dir, role);
+      const sel = selectProvider(config, dir, role);
+      if (json) {
+        console.log(JSON.stringify({ role, gate, ...sel }, null, 2));
+      } else {
+        for (const c of sel.checked) console.log(`${c.available ? "ok  " : "FULL"} ${c.provider.padEnd(10)} ${c.usage} (limit ${c.pausePercent}%${c.enabled ? "" : ", guard off"})`);
+        if (sel.provider) console.log(`selected (${role}): ${sel.provider}${sel.fallback ? ` (fallback: ${sel.reason})` : ""}`);
+        console.log(gate);
+      }
       return process.exit(gate === "ok" ? 0 : 3);
     }
     case "review": {

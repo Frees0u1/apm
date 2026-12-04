@@ -66,6 +66,13 @@ designSkills:
 
 dispatch:
   provider: claude
+  # Participating providers (ordered fallback list; [] means only dispatch.provider).
+  providers: []
+  # Optional per-role provider routing (single name or ordered quota-wall fallback list):
+  # roles: { planner: [claude, agy], implementer: [agy, claude], reviewer: [claude] }
+  roles: {}
+  # Permission mode for headless runs: accept-edits (default), auto (overseer must also run in auto or higher), plan.
+  permissionMode: accept-edits
   maxImplementers: 5
   timeoutMinutes: 240
   cooldownMinutes: 30
@@ -86,6 +93,8 @@ schedule:
 quota:
   enabled: false
   pausePercent: 90
+  # Optional per-provider quota overrides (may also be edited directly with `apm-flow quota set`):
+  # providers: { claude: { pausePercent: 85 }, agy: { pausePercent: 90 } }
 
 # Round two of apm-polish-pr: independent reviewers in parallel, planned by `apm-flow review plan`.
 # providers: who reviews, round-robin in this order ([] = dispatch.provider, then every provider configured below).
@@ -111,8 +120,14 @@ providers: {}
 #    tiers: {light: haiku, standard: sonnet, deep: opus}
 #    models: {S: standard, M: deep, Explore: standard, Design: deep, default: deep}
 #    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
-#    review: {skill: code-review, command: [claude, -p, "--model={model}", "Review {base}...{head}, files {files}, focus {focus}"]}
-#    command: [claude, -p, "{prompt}", "--model={model}", --dangerously-skip-permissions]
+#    efforts: {light: low, standard: medium, deep: high, default: medium}
+#    review: {skill: code-review, command: [claude, -p, "--model={model}", "--effort={effort}", "Review {base}...{head}, files {files}, focus {focus}"]}
+#    command: [claude, -p, "{prompt}", "--model={model}", "--effort={effort}", --dangerously-skip-permissions]
+#  agy:
+#    tiers: {light: gemini-4-carbon-low, standard: gemini-4-neon-medium, deep: gemini-4-neon-high}
+#    models: {S: standard, M: deep, Explore: standard, Design: deep, default: deep}
+#    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
+#    efforts: {light: low, standard: medium, deep: high, default: medium}
 #  codex:            # list a provider here to make it a reviewer too; tiers name the model ids your account offers
 #    tiers: {standard: <a model id>, deep: <a larger model id>}   # replace both with real model ids
 #    models: {S: standard, default: deep}

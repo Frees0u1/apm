@@ -7,14 +7,14 @@ import path from "node:path";
 import { primaryRoot } from "./config.mjs";
 import { WRAPPER_DIR } from "./identity.mjs";
 import { makeGh } from "./github.mjs";
-import { branchFor, isBlockerNote, isRateLimited, marker, modelFor, parseRetryAt, phaseOf, STATES, stateAfter } from "./protocol.mjs";
+import { branchFor, effortForIssue, isBlockerNote, isRateLimited, marker, modelFor, parseRetryAt, phaseOf, STATES, stateAfter } from "./protocol.mjs";
 import { extractReport, reportComment, reportText, trustedReport } from "./report.mjs";
-import { expandCommand, resolveProvider } from "./providers.mjs";
+import { applyPermissionMode, expandCommand, resolveProvider } from "./providers.mjs";
 import { appendLog, readJson, stateDir, writeJson } from "./state.mjs";
 import { promote } from "./ops.mjs";
 import { activeOverseer, describe as describeOverseer } from "./overseer.mjs";
 import { scan } from "./status.mjs";
-import { backlogBudget, quotaGate, sendNotify } from "./watch.mjs";
+import { backlogBudget, quotaGate, selectProvider, sendNotify } from "./watch.mjs";
 
 // The next job, or null. handled: { key: signal time already acted on }.
 // Order: approved PRs first (fast, unblocks the maintainer), other PR signals, blocked issues answered, new work,
@@ -217,7 +217,6 @@ export async function dispatch(config, { dryRun = false, doctor } = {}) {
       notify("doctor", "APM dispatcher cannot run", problems[0]);
       return log(`doctor failed, run the apm-setup skill: ${problems.join("; ")}`);
     }
-    const provider = resolveProvider(config, config.dispatch.provider);
     const gh = makeGh(root);
     let promoted = 0;
     for (;;) {
@@ -230,14 +229,19 @@ export async function dispatch(config, { dryRun = false, doctor } = {}) {
         promoted++;
       }
       if (dryRun) return log(`[dry-run] would run ${JSON.stringify(job)}`);
+      const jobRole = job.phase === "land" ? "lander" : "implementer";
       // The quota guard stops new work only; landing and rejecting finish what the maintainer already decided.
       if (!["land", "reject", "requeue"].includes(job.phase)) {
-        const q = quotaGate(config, dir);
+        const q = quotaGate(config, dir, jobRole);
         if (q !== "ok") {
           notify("quota", "APM dispatcher paused", q);
           return log(`quota guard: ${q}`);
         }
       }
+      const picked = selectProvider(config, dir, jobRole);
+      const chosenName = picked.provider || config.dispatch.provider;
+      if (picked.fallback) log(`provider fallback (${jobRole}): ${picked.reason}`);
+      const provider = resolveProvider(config, chosenName);
       const outcome = await handle(job, { config, root, dir, gh, provider, state, log, notify });
       writeJson(statePath, state);
       if (outcome === "cooldown" || fs.existsSync(path.join(dir, "PAUSED_DISPATCH"))) return;
@@ -273,14 +277,15 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
     return "ok";
   }
   // A revise, land or accepted-design run is the implementer again: the same model the issue's labels chose for it.
-  if (job.model === undefined) {
-    let issue = null;
+  let issue = null;
+  if (job.model === undefined || job.effort === undefined) {
     try {
       issue = gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`);
     } catch (e) {
       log(`could not read issue #${job.issue} for its model, using the default: ${String(e.stderr || "").trim().split("\n")[0] || "gh failed"}`);
     }
-    job.model = jobModel(job, issue, provider, config.labels);
+    if (job.model === undefined) job.model = jobModel(job, issue, provider, config.labels);
+    if (job.effort === undefined) job.effort = issue ? effortForIssue(issue, provider, config.labels) : provider.efforts?.default || "";
   }
   const cwd = ensureWorktree(config, root, job.issue);
   gh.setState(job.issue, STATES, "Working");
@@ -288,7 +293,8 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   if (job.phase === "revise" && job.pr) gh.setState(job.pr, STATES, "Working");
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const logFile = path.join(dir, "logs", `issue-${job.issue}-${job.phase}-${stamp}.log`);
-  const args = expandCommand(provider.command, { prompt: prompt(job, config, cwd), model: job.model || "", cwd });
+  const cmdTemplate = applyPermissionMode(provider.command, provider, config.dispatch.permissionMode);
+  const args = expandCommand(cmdTemplate, { prompt: prompt(job, config, cwd), model: job.model || "", effort: job.effort || "", cwd });
   const started = new Date().toISOString().replace(/\.\d+Z$/, "Z"); // GitHub timestamps have whole seconds
   const { code, output } = await runAgent(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000, { bot: config.identity === "app" });
   const { report: result, errors } = reportFor(job, output);

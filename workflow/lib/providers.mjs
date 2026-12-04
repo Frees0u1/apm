@@ -12,15 +12,17 @@ export const PROVIDERS = {
   claude: {
     // Edits are allowed; other tools follow the user's Claude Code permission settings. Skipping all permission
     // checks is an explicit opt-in in .github/apm.yml (see the template), never a default.
-    command: ["claude", "-p", "{prompt}", "--model={model}", "--permission-mode", "acceptEdits"],
+    command: ["claude", "-p", "{prompt}", "--model={model}", "--effort={effort}", "--permission-mode", "acceptEdits"],
+    permissionModes: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" },
     // Tiers name models, so models and roles can say how much model a job needs; any value may also be a model id.
     tiers: { light: "haiku", standard: "sonnet", deep: "opus" },
     models: { S: "standard", default: "deep" },
     roles: { verifier: "standard" },
+    efforts: { light: "low", standard: "medium", deep: "high", default: "medium" },
     // Read-only review: the code-review skill inside a session, or headless through the CLI.
     review: {
       skill: "code-review",
-      command: ["claude", "-p", "--model={model}", "Run the code-review skill (/code-review) on the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done."],
+      command: ["claude", "-p", "--model={model}", "--effort={effort}", "Run the code-review skill (/code-review) on the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done."],
     },
     skillsDir: { user: () => path.join(home(), ".claude", "skills"), project: ".claude/skills" },
     agentsDir: { user: () => path.join(home(), ".claude", "agents"), project: ".claude/agents", format: "md" },
@@ -33,6 +35,7 @@ export const PROVIDERS = {
     // Bypassing the sandbox is an explicit opt-in in .github/apm.yml.
     command: ["codex", "exec", "--sandbox", "workspace-write", "-C", "{cwd}", "--model={model}", "{prompt}"],
     models: {},
+    efforts: {},
     // Codex's built-in reviewer, in its default read-only sandbox.
     review: {
       skill: null,
@@ -45,16 +48,136 @@ export const PROVIDERS = {
     agentsDir: { user: () => path.join(codexHome(), "agents"), project: ".codex/agents", format: "toml" },
     quota: readCodexQuota,
   },
+  agy: {
+    // Antigravity CLI: accept-edits by default (safe); set dispatch.permissionMode: auto in .github/apm.yml for auto mode.
+    command: ["agy", "-p", "{prompt}", "--model={model}", "--effort={effort}", "--mode", "accept-edits"],
+    permissionModes: { "accept-edits": "accept-edits", auto: "auto", plan: "plan" },
+    tiers: { light: "gemini-4-carbon-low", standard: "gemini-4-neon-medium", deep: "gemini-4-neon-high" },
+    models: { S: ["standard"], M: ["deep", "standard"], L: ["gemini-4-neon-xhigh", "deep"], default: ["deep"] },
+    roles: { verifier: "standard", reviewer: "standard", planner: "deep", setup: "light" },
+    efforts: { light: "low", standard: "medium", deep: "high", default: "medium" },
+    // agy tracks Gemini and Claude/GPT quotas in separate buckets; address them as agy:gemini and agy:claude-gpt.
+    pools: {
+      gemini: {
+        quotaGroup: "gemini",
+        tiers: { light: "gemini-4-carbon-low", standard: "gemini-4-neon-medium", deep: "gemini-4-neon-high" },
+        models: {
+          S: ["gemini-4-neon-medium", "gemini-4-carbon-high"],
+          M: ["gemini-4-neon-high", "gemini-4-neon-medium"],
+          L: ["gemini-4-neon-xhigh", "gemini-4-neon-high"],
+          Explore: ["gemini-4-neon-medium"],
+          Design: ["gemini-4-neon-high"],
+          default: ["gemini-4-neon-high"],
+        },
+        roles: { verifier: ["gemini-4-neon-medium"], reviewer: ["gemini-4-neon-medium"], planner: ["gemini-4-neon-high"], setup: ["gemini-4-carbon-low"] },
+        efforts: { light: "low", standard: "medium", deep: "high", default: "medium" },
+      },
+      "claude-gpt": {
+        quotaGroup: "claude-gpt",
+        tiers: { light: "claude-sonnet-5-5-low", standard: "claude-sonnet-5-5-high", deep: "claude-opus-5-5-high" },
+        models: {
+          S: ["claude-sonnet-5-5-high", "claude-sonnet-5-5-medium"],
+          M: ["claude-opus-5-5-high", "claude-sonnet-5-5-high"],
+          L: ["claude-opus-5-5-high"],
+          Explore: ["claude-sonnet-5-5-high"],
+          Design: ["claude-opus-5-5-high"],
+          default: ["claude-opus-5-5-high"],
+        },
+        roles: { verifier: ["claude-sonnet-5-5-high"], reviewer: ["claude-sonnet-5-5-high"], planner: ["claude-opus-5-5-high"], setup: ["claude-sonnet-5-5-low"] },
+        efforts: { light: "low", standard: "medium", deep: "high", default: "medium" },
+      },
+    },
+    review: {
+      skill: null,
+      command: ["agy", "-p", "Review the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done.", "--model={model}", "--effort={effort}", "--mode", "plan"],
+    },
+    skillsDir: { user: () => path.join(home(), ".gemini", "config", "skills"), project: ".agents/skills" },
+    // Antigravity CLI also discovers shared skills under ~/.agents/skills (checked read-only for designSkills).
+    extraSkillsDirs: () => [path.join(home(), ".agents", "skills")],
+    quota: probeAgy,
+  },
 };
 
 export const providerNames = (config = { providers: {} }) => [...new Set([...Object.keys(PROVIDERS), ...Object.keys(config.providers || {})])];
 
-export function resolveProvider(config, name) {
+// Parse "<provider>" or "<provider>:<pool>" into { provider, pool, id }.
+export function parseTarget(target = "") {
+  const s = String(target || "");
+  const i = s.indexOf(":");
+  if (i < 0) return { provider: s, pool: null, id: s };
+  return { provider: s.slice(0, i), pool: s.slice(i + 1) || null, id: s };
+}
+
+// Ordered list of provider targets ("claude", "agy:gemini", ...) participating in a role (first is primary, rest are fallbacks).
+export function roleProviders(config, role = "implementer") {
+  const fromRoles = config.dispatch?.roles?.[role];
+  if (Array.isArray(fromRoles) && fromRoles.length) return [...fromRoles];
+  if (typeof fromRoles === "string" && fromRoles) return [fromRoles];
+  if (role === "reviewer" && config.review?.providers?.length) return [...config.review.providers];
+  if (role === "lander") {
+    const impl = config.dispatch?.roles?.implementer;
+    if (Array.isArray(impl) && impl.length) return [...impl];
+    if (typeof impl === "string" && impl) return [impl];
+  }
+  if (config.dispatch?.providers?.length) return [...config.dispatch.providers];
+  return [config.dispatch?.provider || "claude"];
+}
+
+// Every provider target (preserving :pool) enabled across dispatch, per-role routing and review.
+export function allParticipatingTargets(config) {
+  const roles = Object.values(config.dispatch?.roles || {}).flatMap((v) => (Array.isArray(v) ? v : v ? [v] : []));
+  return [...new Set([config.dispatch?.provider, ...(config.dispatch?.providers || []), ...roles, ...(config.review?.providers || [])].filter(Boolean))];
+}
+
+// Every unique base provider CLI enabled across dispatch, per-role routing and review.
+export const allParticipatingProviders = (config) => [...new Set(allParticipatingTargets(config).map((t) => parseTarget(t).provider))];
+
+export function resolveProvider(config, target) {
+  const { provider: name, pool, id } = parseTarget(target);
   const base = PROVIDERS[name] || {};
   const over = config.providers?.[name] || {};
-  const command = over.command || base.command;
+  const basePool = pool ? base.pools?.[pool] : null;
+  const overPool = pool ? over.pools?.[pool] : null;
+  if (pool && !basePool && !overPool) throw new Error(`Unknown pool "${pool}" on provider "${name}". Define providers.${name}.pools.${pool} in .github/apm.yml.`);
+  const command = overPool?.command || over.command || basePool?.command || base.command;
   if (!command) throw new Error(`Unknown provider "${name}". Define providers.${name}.command in .github/apm.yml.`);
-  return { name, ...base, ...over, command, models: { ...(base.models || {}), ...(over.models || {}) }, tiers: { ...(base.tiers || {}), ...(over.tiers ?? {}) }, roles: { ...(base.roles || {}), ...(over.roles ?? {}) }, review: { ...(base.review || {}), ...(over.review || {}) }, prefix: `[${name}]` };
+  const poolObj = { ...(basePool || {}), ...(overPool || {}) };
+  return {
+    name,
+    pool,
+    target: id,
+    ...base,
+    ...over,
+    ...poolObj,
+    command,
+    quotaGroup: poolObj.quotaGroup ?? over.quotaGroup ?? base.quotaGroup ?? null,
+    models: { ...(base.models || {}), ...(over.models || {}), ...(basePool?.models || {}), ...(overPool?.models || {}) },
+    tiers: { ...(base.tiers || {}), ...(over.tiers ?? {}), ...(basePool?.tiers || {}), ...(overPool?.tiers ?? {}) },
+    roles: { ...(base.roles || {}), ...(over.roles ?? {}), ...(basePool?.roles || {}), ...(overPool?.roles ?? {}) },
+    efforts: { ...(base.efforts || {}), ...(over.efforts ?? {}), ...(basePool?.efforts || {}), ...(overPool?.efforts ?? {}) },
+    review: { ...(base.review || {}), ...(over.review || {}), ...(basePool?.review || {}), ...(overPool?.review || {}) },
+    prefix: `[${name}]`,
+  };
+}
+
+// Rewrites the provider's mode flag (--permission-mode for claude, --mode for agy) to match dispatch.permissionMode.
+export function applyPermissionMode(command, provider, mode) {
+  if (!mode || !provider.permissionModes?.[mode]) return [...command];
+  const mapped = provider.permissionModes[mode];
+  const out = [...command];
+  for (const flagName of ["--permission-mode", "--mode"]) {
+    const i = out.indexOf(flagName);
+    if (i >= 0 && i + 1 < out.length) {
+      out[i + 1] = mapped;
+      return out;
+    }
+    const eq = out.findIndex((a) => a.startsWith(`${flagName}=`));
+    if (eq >= 0) {
+      out[eq] = `${flagName}=${mapped}`;
+      return out;
+    }
+  }
+  return out;
 }
 
 // Fills {placeholders}; an argument whose placeholder expands to an empty value is dropped (e.g. "--model={model}").
@@ -117,6 +240,69 @@ export function parseCodexQuota(text) {
   if (!found) return null;
   const win = (name, x) => (x && typeof x.used_percent === "number" ? [{ name, usedPercent: x.used_percent, resetsAt: x.resets_at ?? null }] : []);
   return { windows: [...win("primary", found.primary), ...win("secondary", found.secondary)], error: null };
+}
+
+// Antigravity CLI (`agy usage`) prints remaining % per model family and window:
+//   Gemini Models          Weekly Limit Remaining     98%   2026-12-11 23:02 +08
+//   Gemini Models          Five Hour Limit Remaining  95%   2026-12-05 04:02 +08
+//   Claude and GPT models  Weekly Limit Remaining     100%  1970-01-01 07:30 +0730
+function parseAgyTimestamp(ts) {
+  const s = String(ts || "").trim();
+  if (!s) return null;
+  // Piped mode outputs ISO-8601 (e.g. 2026-12-11T15:02:57Z); TTY mode outputs "YYYY-MM-DD HH:MM +08".
+  let ms = Date.parse(s);
+  if (!Number.isFinite(ms)) {
+    const m = /^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})\s+([+-])(\d{2}):?(\d{2})?$/.exec(s);
+    if (!m) return null;
+    ms = Date.parse(`${m[1]}T${m[2]}:00${m[3]}${m[4]}:${m[5] || "00"}`);
+  }
+  if (!Number.isFinite(ms) || ms <= 86400_000) return null; // ignore 1970 placeholder dates
+  return Math.floor(ms / 1000);
+}
+
+export function parseAgyQuota(text) {
+  const windows = [];
+  const clean = String(text || "").replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "");
+  for (const raw of clean.split(/[\r\n]+/)) {
+    const line = raw.trim();
+    const m = /^(.+?)(?:\t|\s{2,})(Weekly|Five Hour)\s+Limit\s+Remaining(?:\t|\s+)(\d+)%(?:(?:\t|\s+)(.+))?$/i.exec(line);
+    if (!m) continue;
+    const rawGroup = m[1].trim().toLowerCase();
+    const group = rawGroup.includes("gemini") ? "gemini" : /claude|gpt/.test(rawGroup) ? "claude-gpt" : rawGroup.replace(/[^a-z0-9]+/g, "-");
+    const period = m[2].toLowerCase().startsWith("weekly") ? "7d" : "5h";
+    const remaining = Number(m[3]);
+    windows.push({ name: `${group}:${period}`, group, usedPercent: Math.max(0, Math.min(100, 100 - remaining)), resetsAt: parseAgyTimestamp(m[4]) });
+  }
+  return windows.length ? { windows, error: null } : null;
+}
+
+// Keep only the agy quota bucket(s) matching the pool's quotaGroup (or the models configured for agy).
+export function filterAgyQuota(quota, provider) {
+  if (!quota?.windows?.length || !provider) return quota;
+  if (provider.quotaGroup) {
+    const g = String(provider.quotaGroup).toLowerCase();
+    const w = quota.windows.filter((x) => x.group === g || x.name.startsWith(`${g}:`));
+    if (w.length) return { ...quota, windows: w };
+  }
+  const vals = (m) => Object.values(m || {}).flatMap((v) => (Array.isArray(v) ? v : [v]));
+  const ids = [...vals(provider.tiers), ...vals(provider.models), ...vals(provider.roles)].map((v) => String(v || "").toLowerCase());
+  const usesGemini = ids.some((id) => id.includes("gemini"));
+  const usesClaudeGpt = ids.some((id) => id.includes("claude") || id.includes("gpt"));
+  if (usesGemini && !usesClaudeGpt) {
+    const w = quota.windows.filter((x) => x.group === "gemini" || x.name.startsWith("gemini:"));
+    if (w.length) return { ...quota, windows: w };
+  }
+  if (usesClaudeGpt && !usesGemini) {
+    const w = quota.windows.filter((x) => x.group === "claude-gpt" || x.name.startsWith("claude-gpt:"));
+    if (w.length) return { ...quota, windows: w };
+  }
+  return quota;
+}
+
+export function probeAgy() {
+  const r = spawnSync("agy", ["usage"], { cwd: os.tmpdir(), encoding: "utf8", timeout: 60_000 });
+  const out = `${r.stdout || ""}\n${r.stderr || ""}`;
+  return parseAgyQuota(out) ?? { windows: [], error: (out.match(/limit|quota|error[^\n]*/i) || [r.error?.message || "agy usage failed"])[0] };
 }
 function tail(file, bytes) {
   const size = fs.statSync(file).size;

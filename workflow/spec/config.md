@@ -41,7 +41,10 @@ Every key is optional except `maintainers` and `labels`.
 | `postMerge` | `""` | A Markdown file in the repository with its own post-merge steps (deploy, smoke tests, release notes), which the merging agent follows after the common flow's deploy step ([landing.md](landing.md)). Set it in the shared `.github/apm.example.yml`, since it is the repository's flow, not a personal choice. Empty means none. Doctor warns when the file is missing. |
 | `designSkills.primary` | `""` | The design skill that leads `Design` work, e.g. `oil-ui` (the kit's only recommendation). A recommendation, never a requirement: the design agent uses it when installed and works without it. Doctor warns (`design.skills`) when it is not installed for the dispatch provider, and the overseer then asks the maintainer whether to install it. A repository recommends one in `.github/apm.example.yml`; each developer may override it in their own `.github/apm.yml`. |
 | `designSkills.secondary` | `[]` | Up to two more design skills for a second opinion or one aspect (motion, a platform); needs a primary. Same rules as the primary. To turn the recommendation off in your own `.github/apm.yml`, set both: `designSkills: {primary: "", secondary: []}` (mappings merge, so a shared secondary list would otherwise stay). |
-| `dispatch.provider` | `claude` | Provider for headless runs (`apm-flow dispatch`) and the default reviewer. |
+| `dispatch.provider` | `claude` | Default provider for headless runs (`apm-flow dispatch`) and fallback when `dispatch.providers` / `dispatch.roles` are empty. |
+| `dispatch.providers` | `[]` | Participating providers in priority order (e.g. `[agy, claude]`). `[]` means only `[dispatch.provider]`. When a provider hits its quota wall, the next provider in the list takes over. |
+| `dispatch.roles` | `{}` | Optional per-role provider routing (`implementer`, `planner`, `verifier`, `reviewer`, `lander`, `setup`), each a provider or pool target (`claude`, `agy:gemini`, `agy:claude-gpt`) or ordered fallback list (e.g. `planner: [claude, agy:claude-gpt, agy:gemini]`, `implementer: [agy:gemini, agy:claude-gpt, claude]`, `reviewer: [claude]`). Landers still call back the PR's original implementer first. |
+| `dispatch.permissionMode` | `accept-edits` | Permission mode for headless runs: `accept-edits` (safe default), `auto` (maps to `--permission-mode auto` on Claude Code and `--mode auto` on `agy`; requires the overseer session itself to run in `auto` mode or higher), or `plan`. |
 | `dispatch.maxImplementers` | `5` | The overseer's cap on implementers running in parallel. `apm-flow dispatch` runs one job at a time and uses it only as the default `dispatch.backlog.maxPerRun`. |
 | `dispatch.backlog.enabled` | `true` | Let the overseer and the dispatcher promote `Backlog` issues when `PendingPick` has nothing ready ([states.md](states.md) section 1.1). |
 | `dispatch.backlog.quotaPercent` | `70` | Promote only while every quota window is below this (1–100); keep it under `quota.pausePercent` so work in flight keeps headroom. With `quota.enabled: false` or an unreadable quota, only the cap applies. |
@@ -51,12 +54,13 @@ Every key is optional except `maintainers` and `labels`.
 | `dispatch.cooldownMinutes` | `30` | Wait after a provider limit when its message has no reset time. |
 | `schedule.jobs` | `[]` | Any of `dispatch`, `report`, `audit`. `apm-flow schedule install` sets them up, and doctor checks they are installed. |
 | `schedule.intervalMinutes` | `10` | How often scheduled jobs run. With cron it must divide an hour (e.g. 10, 15) or be whole hours dividing a day. |
-| `quota.enabled` | `false` | Pause new work when the dispatch provider's usage reaches `quota.pausePercent`. |
-| `quota.pausePercent` | `90` | Threshold for any usage window. |
-| `review.providers` | `[]` | Reviewers for the parallel review round, assigned round-robin in this order. `[]` means `dispatch.provider`, then every provider under `providers`. |
+| `quota.enabled` | `false` | Pause new work (or fall back to the next participating provider) when usage reaches `quota.pausePercent`. May be updated directly via `apm-flow quota set`. |
+| `quota.pausePercent` | `90` | Global threshold for any usage window (1–100). |
+| `quota.providers` | `{}` | Optional per-provider overrides (`<name>: {enabled, pausePercent}`), allowing independent thresholds per provider. |
+| `review.providers` | `[]` | Reviewers for the parallel review round, assigned round-robin in this order. `[]` means `dispatch.roles.reviewer`, else `dispatch.providers`, else `dispatch.provider` then every provider under `providers`. |
 | `review.maxReviewers` | `2` | At most this many parallel reviewers (slices). |
 | `review.domains` | frontend, backend, docs | `[{name, paths: [globs], focus}]` in priority order. Tests follow the code they test, and unmatched files go to `other`. |
-| `providers.<name>` | built-in adapters | Overrides or new providers: `command`, `tiers`, `models`, `roles`, `review`, `skillsDir`, `agentsDir` (below). |
+| `providers.<name>` | built-in adapters | Overrides or new providers: `command`, `tiers`, `models` (string or list of candidate models per size/mode), `roles` (string or list), `efforts`, `pools` (named quota pools such as `agy:gemini` and `agy:claude-gpt`, each with its own `quotaGroup`, `tiers`, `models`, `roles`, `efforts`), `review`, `skillsDir`, `agentsDir` (below). |
 | `notify` | `[]` | Desktop notification command, with `{title}` and `{message}`. Pass them as separate arguments, never inside a script string (the text can contain quotes). The template has the macOS `osascript` form. An argument that expands to an empty value is dropped and the rest shift, so read the message as the last argument (`item -1`). |
 | `labels` | — | The label list, see [labels.md](labels.md). Colors are quoted six-digit hex strings. The board's drafting agent may suggest labels of the `priority` and `area` groups. |
 
@@ -66,17 +70,18 @@ The board checks `intake`, `issueTypes` and the label groups with the same rules
 
 The adapter table in [`workflow/lib/providers.mjs`](../lib/providers.mjs) knows these providers:
 
-| | Claude Code (`claude`) | Codex (`codex`) |
-|---|---|---|
-| headless run | `claude -p {prompt} --model={model} --permission-mode acceptEdits` | `codex exec --sandbox workspace-write -C {cwd} --model={model} {prompt}` (checked against Codex CLI 0.173.0) |
-| tiers (names for models) | `light: haiku`, `standard: sonnet`, `deep: opus` | none |
-| models: the implementer's model by label (a mode label decides alone, its model or `default`; otherwise the size label; by full name or the part after `Key:`); a tier or a model id | `S: standard`, `default: deep` | provider default |
-| roles: the model for `verifier`, `reviewer`, `planner`, `setup`; a tier or a model id | `verifier: standard` | provider default |
-| review tool | skill `code-review`; headless `claude -p "Run the code-review skill …"` | `codex exec review --base {base} "Review only these files: {files}. Focus: {focus} …"` (read-only sandbox) |
-| skills (user / project) | `~/.claude/skills` / `.claude/skills` | `~/.agents/skills` / `.agents/skills` |
-| agents (user / project) | `~/.claude/agents/*.md` / `.claude/agents` | `~/.codex/agents/*.toml` / `.codex/agents` |
-| overseer guard hook (optional) | PreToolUse hook in `~/.claude/settings.json` / `.claude/settings.json` | none; the report envelope and routing table apply |
-| quota reader | one cheap `claude -p` call, which reports its usage windows | the newest Codex session logs |
+| | Claude Code (`claude`) | Codex (`codex`) | Antigravity CLI (`agy`) |
+|---|---|---|---|
+| headless run | `claude -p {prompt} --model={model} --effort={effort} --permission-mode acceptEdits` | `codex exec --sandbox workspace-write -C {cwd} --model={model} {prompt}` (checked against Codex CLI 0.173.0) | `agy -p {prompt} --model={model} --effort={effort} --mode accept-edits` |
+| tiers (names for models) | `light: haiku`, `standard: sonnet`, `deep: opus` | none | `light: gemini-4-carbon-low`, `standard: gemini-4-neon-medium`, `deep: gemini-4-neon-high` |
+| models: the implementer's model by label (a mode label decides alone, its model or `default`; otherwise the size label; by full name or the part after `Key:`); a tier or a model id | `S: standard`, `default: deep` | provider default | `S: standard`, `default: deep` |
+| roles: the model for `verifier`, `reviewer`, `planner`, `setup`; a tier or a model id | `verifier: standard` | provider default | `verifier: standard`, `reviewer: standard`, `planner: deep`, `setup: light` |
+| efforts (`low`, `medium`, `high`, `xhigh`, `max`): default reasoning effort per tier, label or role; overridable by the overseer at dispatch time (`--effort`) | `light: low`, `standard: medium`, `deep: high`, `default: medium` | none | `light: low`, `standard: medium`, `deep: high`, `default: medium` |
+| review tool | skill `code-review`; headless `claude -p "Run the code-review skill …"` | `codex exec review --base {base} "Review only these files: {files}. Focus: {focus} …"` (read-only sandbox) | `agy -p "Review the changes {base}...{head} …" --model={model} --effort={effort} --mode plan` |
+| skills (user / project) | `~/.claude/skills` / `.claude/skills` | `~/.agents/skills` / `.agents/skills` | `~/.gemini/config/skills` / `.agents/skills` |
+| agents (user / project) | `~/.claude/agents/*.md` / `.claude/agents` | `~/.codex/agents/*.toml` / `.codex/agents` | installed as a skill (`apm-verifier`) |
+| overseer guard hook (optional) | PreToolUse hook in `~/.claude/settings.json` / `.claude/settings.json` | none; the report envelope and routing table apply | none; the report envelope and routing table apply |
+| quota reader | one cheap `claude -p` call, which reports its usage windows | the newest Codex session logs | `agy usage` (filtered to Gemini or Claude/GPT bucket based on configured models) |
 
 **Choosing a model.** Before an agent is created, `apm-flow model <issue>` (an implementer, by the issue's labels) or `apm-flow model <role>` gives its model; `apm-flow model` alone lists the tiers and what uses them. The lander and a reviser are the implementer called back, so they keep its model; when the dispatcher has to start a fresh run for them, it uses the issue's model too. Reviewers get `roles.reviewer`, passed to a subagent and to a review command through `{model}`; a review command without `{model}` (Codex's built-in one, or your own) runs on its provider's default. A role without a model uses the provider's or the agent definition's own default. Tiers resolve one level: a tier's value is always a model id, never another tier's name. The `.github/apm.example.yml` template carries a suggested set; tiers are usually a personal choice, in `.github/apm.yml`.
 

@@ -127,19 +127,51 @@ export function backlogCandidates(issues, { open, skip = new Set(), linked = new
 // Agents other than implementers get their model by role. The lander is the implementer called back, so it keeps the
 // implementer's model (a fresh land or revise run uses the issue's model, as the implementer did).
 export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
+export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "lander", "setup"];
+export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
 
 // A tier name (providers.<name>.tiers) stands for its model; any other value is already a model id. "" means the
 // provider's (or the agent definition's) own default.
 export const resolveTier = (value, tiers = {}) => (value && Object.hasOwn(tiers || {}, value) ? tiers[value] : value || "");
 
-// The model for a role, from providers.<name>.roles; "" when the role has none.
-export const modelForRole = (provider, role) => resolveTier(provider.roles?.[role] ?? "", provider.tiers);
+const toList = (v) => (Array.isArray(v) ? v.filter(Boolean) : v ? [v] : []);
 
-// The model for an issue. A mode label decides alone: its model, else `default` (size is not consulted). Without a
+// Ordered candidate models for a role, from providers.<name>.roles (string or list of tiers/model ids).
+export const modelListForRole = (provider, role) => toList(provider.roles?.[role]).map((v) => resolveTier(v, provider.tiers)).filter(Boolean);
+
+// The primary model for a role, from providers.<name>.roles; "" when the role has none.
+export const modelForRole = (provider, role) => modelListForRole(provider, role)[0] || "";
+
+// Reasoning effort for a role (providers.<name>.efforts): explicit role -> tier of the role's primary model -> default -> "".
+export function effortForRole(provider, role, override = "") {
+  if (override) return override;
+  const e = provider.efforts || {};
+  const rawModel = toList(provider.roles?.[role])[0] ?? "";
+  return e[role] || (rawModel && Object.hasOwn(provider.tiers || {}, rawModel) ? e[rawModel] : "") || e.default || "";
+}
+
+// Reasoning effort for an issue: override -> explicit mode/size label in efforts -> tier of picked model -> default -> "".
+export function effortForIssue(issue, provider, catalog, override = "") {
+  if (override) return override;
+  const e = provider.efforts || {};
+  const { default: def, ...byLabel } = e;
+  const labelHit = toList(pickModel(issue, byLabel, catalog))[0] || "";
+  if (labelHit && EFFORT_LEVELS.includes(labelHit)) return labelHit;
+  const rawModel = toList(pickModel(issue, provider.models, catalog))[0] ?? "";
+  return (rawModel && Object.hasOwn(provider.tiers || {}, rawModel) ? e[rawModel] : "") || def || "";
+}
+
+// Ordered candidate models for an issue (string or list in `models`); each entry may name a tier or a model id.
+export function modelListFor(issue, models, catalog, tiers = {}) {
+  return toList(pickModel(issue, models, catalog)).map((v) => resolveTier(v, tiers)).filter(Boolean);
+}
+
+// The primary model for an issue. A mode label decides alone: its model, else `default` (size is not consulted). Without a
 // mode label, the size label's model, else `default`. Labels are looked up in `models` by full name or by the part
-// after `Key:` (so `Size:S` matches `S`). A value may name a tier. An empty string means the provider's default.
+// after `Key:` (so `Size:S` matches `S`). A value may name a tier or a list of tiers/models. "" means provider default.
 export function modelFor(issue, models, catalog, tiers = {}) {
-  return resolveTier(pickModel(issue, models, catalog), tiers);
+  return modelListFor(issue, models, catalog, tiers)[0] || "";
 }
 
 function pickModel(issue, models, catalog) {
