@@ -3,7 +3,7 @@
 // and always looks at the whole diff.
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { modelForRole } from "./protocol.mjs";
+import { effortForRole, modelForRole } from "./protocol.mjs";
 import { expandCommand, resolveProvider } from "./providers.mjs";
 
 // Order matters: a file belongs to the first domain whose globs match. Tests follow their code (see testsFollow).
@@ -61,17 +61,25 @@ export function planSlices(files, domains, maxReviewers) {
     .sort((a, b) => a.domain.localeCompare(b.domain));
 }
 
-// Providers that review, in assignment order: review.providers, else the dispatch provider then any configured one.
-export const reviewProviders = (config) =>
-  config.review.providers.length ? config.review.providers : [...new Set([config.dispatch.provider, ...Object.keys(config.providers || {})])];
+// Providers that review, in assignment order: review.providers, else dispatch.roles.reviewer, else dispatch.providers,
+// else the dispatch provider then any configured one.
+export const reviewProviders = (config) => {
+  if (config.review.providers.length) return config.review.providers;
+  const role = config.dispatch?.roles?.reviewer;
+  if (Array.isArray(role) && role.length) return role;
+  if (typeof role === "string" && role) return [role];
+  if (config.dispatch?.providers?.length) return config.dispatch.providers;
+  return [...new Set([config.dispatch.provider, ...Object.keys(config.providers || {})])];
+};
 
 // How a slice is reviewed: in-session skill (preferred inside that provider) and a headless command for anyone else.
 export function reviewTool(config, providerName, vars) {
   const p = resolveProvider(config, providerName);
   const r = p.review || {};
-  // The reviewer's model (providers.<name>.roles.reviewer): passed to a subagent, and to a command with {model}.
+  // The reviewer's model and effort reach a subagent and any review command with {model}/{effort}.
   const model = modelForRole(p, "reviewer");
-  return { skill: r.skill || null, model, command: r.command ? expandCommand(r.command, { ...vars, model }) : null };
+  const effort = effortForRole(p, "reviewer");
+  return { skill: r.skill || null, model, effort, command: r.command ? expandCommand(r.command, { ...vars, model, effort }) : null };
 }
 
 export function plan(config, files, { base, head = "HEAD" }) {
@@ -97,6 +105,6 @@ export function defaultBase(root) {
 export function formatPlan(slices) {
   if (!slices.length) return "No changed files.";
   return slices
-    .map((s, i) => `${i + 1}. ${s.domain} -> ${s.provider}\n   tool: ${s.skill ? `skill ${s.skill}` : ""}${s.skill && s.command ? " | " : ""}${s.command ? s.command.join(" ") : ""}${s.model ? `\n   model: ${s.model}` : ""}\n   focus: ${s.focus}\n   files: ${s.files.join(", ")}`)
+    .map((s, i) => `${i + 1}. ${s.domain} -> ${s.provider}\n   tool: ${s.skill ? `skill ${s.skill}` : ""}${s.skill && s.command ? " | " : ""}${s.command ? s.command.join(" ") : ""}${s.model ? `\n   model: ${s.model}` : ""}${s.effort ? `\n   effort: ${s.effort}` : ""}\n   focus: ${s.focus}\n   files: ${s.files.join(", ")}`)
     .join("\n");
 }

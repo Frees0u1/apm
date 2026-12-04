@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
-import { MODEL_ROLES, STATES } from "./protocol.mjs";
+import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
 
@@ -13,7 +13,8 @@ export const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 export const EXAMPLE_PATH = ".github/apm.example.yml";
 export const CONFIG_PATH = ".github/apm.yml";
 export const SCHEDULE_JOBS = ["dispatch", "report", "audit"];
-const KNOWN_PROVIDERS = ["claude", "codex"];
+const KNOWN_PROVIDERS = ["claude", "codex", "agy"];
+const BUILTIN_POOLS = { agy: ["gemini", "claude-gpt"] };
 // Groups the kit interprets (rules in workflow/spec/labels.md); `area` and `custom` belong to the repository.
 export const KIT_GROUPS = ["state", "priority", "size", "mode", "source"];
 export const GROUPS = [...KIT_GROUPS, "area", "custom"];
@@ -48,8 +49,8 @@ const DEFAULTS = {
   report: { language: "en" },
   verifierMemory: ".github/apm/verifier-memory.md",
   board: { unblockTo: "PendingPick", verdictPattern: "verdict|review", blockedTemplate: "" },
-  dispatch: { provider: "claude", maxImplementers: 5, timeoutMinutes: 240, cooldownMinutes: 30, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
-  quota: { enabled: false, pausePercent: 90 },
+  dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxImplementers: 5, timeoutMinutes: 240, cooldownMinutes: 30, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
+  quota: { enabled: false, pausePercent: 90, providers: {} },
   providers: {},
   notify: [],
   labels: [],
@@ -94,6 +95,8 @@ export function validateConfig(raw) {
   const c = { ...DEFAULTS, ...raw };
   for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "intake"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
   c.dispatch.backlog = { ...DEFAULTS.dispatch.backlog, ...(isObj(raw.dispatch?.backlog) ? raw.dispatch.backlog : {}) };
+  c.dispatch.roles = isObj(raw.dispatch?.roles) ? { ...raw.dispatch.roles } : {};
+  c.quota.providers = isObj(raw.quota?.providers) ? { ...raw.quota.providers } : {};
   const errors = [];
   if (!strList(c.maintainers) || !c.maintainers.length) errors.push("maintainers: list at least one GitHub login");
   if (!["human", "app"].includes(c.identity)) errors.push("identity: use human or app");
@@ -108,18 +111,29 @@ export function validateConfig(raw) {
   if (!strList(c.issueTypes)) errors.push("issueTypes: a list of type names");
   if (!strList(c.notify)) errors.push("notify: a command as a list of strings");
   if (!isObj(c.providers)) errors.push("providers: a mapping of provider name to overrides");
-  else
+  else {
+    const strMap = (v) => v == null || (isObj(v) && Object.values(v).every((x) => typeof x === "string"));
+    const strOrListMap = (v) => v == null || (isObj(v) && Object.values(v).every((x) => typeof x === "string" || (Array.isArray(x) && x.length > 0 && x.every((y) => typeof y === "string" && y))));
+    const checkProviderBlock = (prefix, pv) => {
+      if (!isObj(pv)) return;
+      const tiers = isObj(pv.tiers) ? pv.tiers : {};
+      if (!strMap(pv.tiers) || Object.values(tiers).some((x) => !x)) errors.push(`${prefix}.tiers: tier names to model ids, e.g. {light: haiku, standard: sonnet, deep: opus}`);
+      else for (const [t, x] of Object.entries(tiers).filter(([, x]) => Object.hasOwn(tiers, x))) errors.push(`${prefix}.tiers.${t}: "${x}" is another tier; a tier names a model id`);
+      if (!strOrListMap(pv.models)) errors.push(`${prefix}.models: labels to a tier, model id, or non-empty list of them`);
+      if (!strOrListMap(pv.roles)) errors.push(`${prefix}.roles: roles to a tier, model id, or non-empty list of them`);
+      else for (const r of Object.keys(pv.roles || {}).filter((r) => !MODEL_ROLES.includes(r))) errors.push(`${prefix}.roles: "${r}" is not one of ${MODEL_ROLES.join(", ")}`);
+      if (!strMap(pv.efforts)) errors.push(`${prefix}.efforts: keys to an effort level (${EFFORT_LEVELS.join(", ")})`);
+      else for (const [ek, ev] of Object.entries(pv.efforts || {})) if (!EFFORT_LEVELS.includes(ev)) errors.push(`${prefix}.efforts.${ek}: "${ev}" is not one of ${EFFORT_LEVELS.join(", ")}`);
+    };
     for (const [name, pv] of Object.entries(c.providers)) {
       if (!isObj(pv)) continue;
-      // A key whose body is commented out (null) counts as unset.
-      const strMap = (v) => v == null || (isObj(v) && Object.values(v).every((x) => typeof x === "string"));
-      const tiers = isObj(pv.tiers) ? pv.tiers : {};
-      if (!strMap(pv.tiers) || Object.values(tiers).some((x) => !x)) errors.push(`providers.${name}.tiers: tier names to model ids, e.g. {light: haiku, standard: sonnet, deep: opus}`);
-      else for (const [t, x] of Object.entries(tiers).filter(([, x]) => Object.hasOwn(tiers, x))) errors.push(`providers.${name}.tiers.${t}: "${x}" is another tier; a tier names a model id`);
-      if (!strMap(pv.models)) errors.push(`providers.${name}.models: labels to a tier or model id`);
-      if (!strMap(pv.roles)) errors.push(`providers.${name}.roles: roles to a tier or model id`);
-      else for (const r of Object.keys(pv.roles || {}).filter((r) => !MODEL_ROLES.includes(r))) errors.push(`providers.${name}.roles: "${r}" is not one of ${MODEL_ROLES.join(", ")}`);
+      checkProviderBlock(`providers.${name}`, pv);
+      if (pv.pools !== undefined && pv.pools !== null) {
+        if (!isObj(pv.pools)) errors.push(`providers.${name}.pools: a mapping of pool name to {quotaGroup, tiers, models, roles, efforts}`);
+        else for (const [poolName, poolCfg] of Object.entries(pv.pools)) checkProviderBlock(`providers.${name}.pools.${poolName}`, poolCfg);
+      }
     }
+  }
   const n = c.dispatch.maxImplementers;
   if (!Number.isInteger(n) || n < 1) errors.push("dispatch.maxImplementers: a whole number of at least 1");
   for (const k of ["timeoutMinutes", "cooldownMinutes"]) if (typeof c.dispatch[k] !== "number" || !(c.dispatch[k] > 0)) errors.push(`dispatch.${k}: a positive number of minutes`);
@@ -129,13 +143,48 @@ export function validateConfig(raw) {
   if (b.maxPerRun !== null && (!Number.isInteger(b.maxPerRun) || b.maxPerRun < 1)) errors.push("dispatch.backlog.maxPerRun: a whole number of at least 1, or null for the cap");
   if (!strList(b.exclude)) errors.push("dispatch.backlog.exclude: a list of label names");
   else if (Array.isArray(c.labels)) for (const x of b.exclude.filter((x) => !c.labels.some((l) => l?.name === x))) errors.push(`dispatch.backlog.exclude: "${x}" is not in labels; list the repository's own labels there with group custom or area`);
+  const knownTarget = (t) => {
+    if (typeof t !== "string" || !t) return false;
+    const i = t.indexOf(":");
+    const p = i < 0 ? t : t.slice(0, i);
+    const pool = i < 0 ? null : t.slice(i + 1);
+    const baseOk = KNOWN_PROVIDERS.includes(p) || Boolean(c.providers?.[p]);
+    if (!baseOk) return false;
+    if (pool === null) return true;
+    return Boolean(pool) && ((BUILTIN_POOLS[p] || []).includes(pool) || Boolean(c.providers?.[p]?.pools?.[pool]));
+  };
   if (typeof c.quota.pausePercent !== "number" || c.quota.pausePercent <= 0 || c.quota.pausePercent > 100) errors.push("quota.pausePercent: 1 to 100");
+  if (raw.quota?.providers !== undefined && !isObj(raw.quota.providers)) errors.push("quota.providers: a mapping of provider name to {enabled, pausePercent}");
+  else
+    for (const [pname, pq] of Object.entries(c.quota.providers)) {
+      if (!knownTarget(pname)) errors.push(`quota.providers.${pname}: needs providers.${pname}`);
+      if (!isObj(pq)) {
+        errors.push(`quota.providers.${pname}: a mapping of {enabled, pausePercent}`);
+        continue;
+      }
+      if (pq.enabled !== undefined && typeof pq.enabled !== "boolean") errors.push(`quota.providers.${pname}.enabled: true or false`);
+      if (pq.pausePercent !== undefined && (typeof pq.pausePercent !== "number" || pq.pausePercent <= 0 || pq.pausePercent > 100)) errors.push(`quota.providers.${pname}.pausePercent: 1 to 100`);
+    }
   if (!strList(c.schedule.jobs) || c.schedule.jobs.some((j) => !SCHEDULE_JOBS.includes(j))) errors.push(`schedule.jobs: any of ${SCHEDULE_JOBS.join(", ")}`);
   if (!Number.isInteger(c.schedule.intervalMinutes) || c.schedule.intervalMinutes < 1) errors.push("schedule.intervalMinutes: a whole number of minutes");
-  if (isObj(c.providers) && !c.providers[c.dispatch.provider] && !KNOWN_PROVIDERS.includes(c.dispatch.provider)) errors.push(`dispatch.provider: "${c.dispatch.provider}" needs providers.${c.dispatch.provider}.command`);
+  if (!PERMISSION_MODES.includes(c.dispatch.permissionMode)) errors.push(`dispatch.permissionMode: one of ${PERMISSION_MODES.join(", ")}`);
+  if (isObj(c.providers) && !knownTarget(c.dispatch.provider)) errors.push(`dispatch.provider: "${c.dispatch.provider}" needs providers.${c.dispatch.provider}.command`);
+  if (!strList(c.dispatch.providers)) errors.push("dispatch.providers: a list of provider names");
+  else for (const p of c.dispatch.providers) if (!knownTarget(p)) errors.push(`dispatch.providers: "${p}" needs providers.${p}`);
+  if (raw.dispatch?.roles !== undefined && !isObj(raw.dispatch.roles)) errors.push(`dispatch.roles: a mapping of ${DISPATCH_ROLES.join(", ")} to provider name(s)`);
+  else
+    for (const [role, val] of Object.entries(c.dispatch.roles)) {
+      if (!DISPATCH_ROLES.includes(role)) errors.push(`dispatch.roles: "${role}" is not one of ${DISPATCH_ROLES.join(", ")}`);
+      const list = typeof val === "string" ? [val] : strList(val) ? val : null;
+      if (!list || !list.length) errors.push(`dispatch.roles.${role}: a provider name or non-empty list of provider names`);
+      else {
+        c.dispatch.roles[role] = list;
+        for (const p of list) if (!knownTarget(p)) errors.push(`dispatch.roles.${role}: "${p}" needs providers.${p}`);
+      }
+    }
   const r = c.review;
   if (!strList(r.providers)) errors.push("review.providers: a list of provider names");
-  else for (const p of r.providers) if (!KNOWN_PROVIDERS.includes(p) && !c.providers?.[p]) errors.push(`review.providers: "${p}" needs providers.${p}`);
+  else for (const p of r.providers) if (!knownTarget(p)) errors.push(`review.providers: "${p}" needs providers.${p}`);
   if (!Number.isInteger(r.maxReviewers) || r.maxReviewers < 1) errors.push("review.maxReviewers: a whole number of at least 1");
   if (!Array.isArray(r.domains) || r.domains.some((d) => !isObj(d) || typeof d.name !== "string" || !strList(d.paths) || !d.paths.length)) errors.push("review.domains: a list of {name, paths: [globs], focus}");
   if (typeof c.report.language !== "string" || !/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(c.report.language)) errors.push("report.language: a language tag such as en or zh-CN");

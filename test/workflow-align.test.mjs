@@ -110,7 +110,7 @@ test("template: uncommenting every provider override gives valid YAML, one block
   out[at] = "providers:";
   for (let i = at + 1; i < out.length && out[i].startsWith("#"); i++) out[i] = out[i].replace(/^#/, "");
   const doc = YAML.parse(out.join("\n"));
-  assert.deepEqual(Object.keys(doc.providers), ["claude", "codex"]);
+  assert.deepEqual(Object.keys(doc.providers), ["claude", "agy", "codex"]);
   assert.ok(doc.providers.claude.command.includes("--dangerously-skip-permissions"));
   assert.ok(doc.providers.codex.command.includes("--dangerously-bypass-approvals-and-sandbox"));
 });

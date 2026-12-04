@@ -5,13 +5,26 @@
 # report:
 #   language: zh-CN                 # the overseer's reports to you
 # dispatch:
-#   provider: codex
+#   provider: claude
+#   providers: [agy, claude]
+#   roles: { planner: [claude, agy], implementer: [agy, claude], reviewer: [claude] }
+#   permissionMode: auto
 #   maxImplementers: 3
+# quota:
+#   enabled: true
+#   pausePercent: 90
+#   providers: { claude: { pausePercent: 90 }, agy: { pausePercent: 90 } }
 # providers:
 #   claude:
 #     tiers: { light: haiku, standard: sonnet, deep: opus }
 #     models: { S: standard, default: deep }
 #     roles: { verifier: standard, reviewer: standard, planner: deep, setup: light }
+#     efforts: { light: low, standard: medium, deep: high, default: medium }
+#   agy:
+#     tiers: { light: gemini-4-carbon-low, standard: gemini-4-neon-medium, deep: gemini-4-neon-high }
+#     models: { S: standard, default: deep }
+#     roles: { verifier: standard, reviewer: standard, planner: deep, setup: light }
+#     efforts: { light: low, standard: medium, deep: high, default: medium }
 # notify: [notify-send, "{title}", "{message}"]
 # schedule:
 #   jobs: [report]
