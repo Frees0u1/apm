@@ -64,7 +64,7 @@ Every key is optional except `maintainers` and `labels`.
 | `notify` | `[]` | Desktop notification command, with `{title}` and `{message}`. Pass them as separate arguments, never inside a script string (the text can contain quotes). The template has the macOS `osascript` form. An argument that expands to an empty value is dropped and the rest shift, so read the message as the last argument (`item -1`). |
 | `labels` | — | The label list, see [labels.md](labels.md). Colors are quoted six-digit hex strings. The board's drafting agent may suggest labels of the `priority` and `area` groups. |
 
-The board checks `maintainers`, `intake`, `issueTypes` and the label groups with the same rules as `apm-flow` (`server/workflow.ts` and `workflow/lib/config.mjs`, kept aligned by `test/workflow-align.test.mjs`); a bad key falls back to its default with the error shown in the board's Settings. The board's issue formats are the repository's own issue forms (`.github/ISSUE_TEMPLATE/*.yml`, `config.yml` excepted), else the kit's (`workflow/templates/github/ISSUE_TEMPLATE`).
+The board checks `maintainers` (when set; unset is an `apm-flow` error but not a board one), `intake`, `issueTypes` and the label groups with the same rules as `apm-flow` (`server/workflow.ts` and `workflow/lib/config.mjs`, kept aligned by `test/workflow-align.test.mjs`); a bad key falls back to its default with the error shown in the board's Settings. The board's issue formats are the repository's own issue forms (`.github/ISSUE_TEMPLATE/*.yml`, `config.yml` excepted), else the kit's (`workflow/templates/github/ISSUE_TEMPLATE`).
 
 ## Providers
 
