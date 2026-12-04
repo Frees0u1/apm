@@ -1,0 +1,98 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import YAML from "yaml";
+import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { memoryCheck } from "../workflow/lib/doctor.mjs";
+import { cronTimes, renderCron } from "../workflow/lib/schedule.mjs";
+import { resolveWorkflow } from "../server/workflow.ts";
+
+const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.yml"), "utf8");
+// The template with the given keys replaced (board keys merged into its board mapping).
+const withKeys = (yaml) => {
+  const doc = YAML.parse(template);
+  const over = YAML.parse(yaml);
+  return YAML.stringify({ ...doc, ...over, board: { ...doc.board, ...(over.board || {}) }, dispatch: { ...doc.dispatch, ...(over.dispatch || {}) } });
+};
+
+test("config: the CLI and the board accept and reject the same board keys", () => {
+  const cases = [
+    ["approveCommand: \"\"", true],
+    ["approveCommand: /ship", false],
+    ["approveCommand: \"lgtm please\"", true],
+    ["board: {unblockTo: Blocked}", true],
+    ["board: {unblockTo: Nowhere}", true],
+    ["board: {unblockTo: Backlog}", false],
+    ["board: {blockedTemplate: \"<!-- apm:needs-user -->\\n{reason} {needed}\"}", true],
+    ["board: {blockedTemplate: 42}", true],
+    ["board: {blockedTemplate: \"<!-- apm:blocked -->\\n{reason} {needed}\"}", false],
+    ["board: {verdictPattern: \"(\"}", true],
+  ];
+  for (const [yaml, bad] of cases) {
+    const text = withKeys(yaml);
+    const cli = parseConfig(text).errors.some((e) => /^(approveCommand|board\.)/.test(e));
+    const board = !!resolveWorkflow(text).error;
+    assert.equal(cli, bad, `CLI on ${yaml}`);
+    assert.equal(board, bad, `board on ${yaml}`);
+  }
+});
+
+test("config: types of dispatch times, template and memory path are checked without throwing", () => {
+  const errs = (yaml) => parseConfig(withKeys(yaml)).errors;
+  assert.ok(errs("dispatch: {timeoutMinutes: \"4h\"}").some((e) => e.startsWith("dispatch.timeoutMinutes")));
+  assert.ok(errs("dispatch: {cooldownMinutes: 0}").some((e) => e.startsWith("dispatch.cooldownMinutes")));
+  assert.ok(errs("verifierMemory: ../outside.md").some((e) => e.startsWith("verifierMemory")));
+  assert.ok(errs("verifierMemory: docs/../../x.md").some((e) => e.startsWith("verifierMemory")));
+  assert.deepEqual(errs("verifierMemory: docs/verifier.md"), []);
+});
+
+test("cron: only intervals cron can express", () => {
+  assert.equal(cronTimes(10), "*/10 * * * *");
+  assert.equal(cronTimes(120), "0 */2 * * *");
+  assert.equal(cronTimes(1440), "0 0 * * *");
+  for (const n of [7, 90, 100, 300]) assert.throws(() => cronTimes(n), /cron cannot run every/);
+  assert.match(renderCron({ intervalMinutes: 15, cwd: "/r", pathEnv: "/bin", program: ["node", "x"], logFile: "/l" }), /^\*\/15 \* \* \* \* cd/);
+});
+
+test("doctor: an oversize memory file warns, a missing section fails", () => {
+  const big = `# Verifier memory\n\n## Invariants\n\n## Always check\n\n## Recurring pitfalls\n\n## Intentional (not bugs)\n${"- x\n".repeat(130)}`;
+  assert.equal(memoryCheck("m.md", big).level, "warn");
+  assert.equal(memoryCheck("m.md", "# Verifier memory\n").level, "error");
+});
+
+test("template: uncommenting every provider override gives valid YAML, one block per provider", () => {
+  const lines = template.split("\n");
+  const at = lines.findIndex((l) => l.startsWith("providers: {}"));
+  const out = [...lines];
+  out[at] = "providers:";
+  for (let i = at + 1; i < out.length && out[i].startsWith("#"); i++) out[i] = out[i].replace(/^#/, "");
+  const doc = YAML.parse(out.join("\n"));
+  assert.deepEqual(Object.keys(doc.providers), ["claude", "codex"]);
+  assert.ok(doc.providers.claude.command.includes("--dangerously-skip-permissions"));
+  assert.ok(doc.providers.codex.command.includes("--dangerously-bypass-approvals-and-sandbox"));
+});
+
+test("dispatcher: the posted report stops at the closing fence", async () => {
+  const { reportText } = await import("../workflow/lib/report.mjs");
+  const block = '```apm-report\n{"v":1}\n```';
+  assert.equal(reportText(`details\n${block}\ntokens used: 12\r\ncodex exited\n`), `details\n${block}`);
+  assert.equal(reportText(`a\r\n${block.replace(/\n/g, "\r\n")}\r\ntrailer`), `a\n${block}`);
+  assert.equal(reportText("no block"), "no block");
+});
+
+test("headless access: detected from the providers' own settings files", async () => {
+  const { HEADLESS_ACCESS, PROVIDERS } = await import("../workflow/lib/providers.mjs");
+  const files = (map) => (f) => Object.entries(map).find(([k]) => f.endsWith(k))?.[1] ?? null;
+  assert.equal(HEADLESS_ACCESS.claude(files({}), "/r").length, 2);
+  assert.deepEqual(HEADLESS_ACCESS.claude(files({ "/r/.claude/settings.json": JSON.stringify({ permissions: { allow: ["Bash(git push:*)", "Bash(gh:*)"] } }) }), "/r"), []);
+  assert.equal(HEADLESS_ACCESS.claude(files({ "settings.local.json": "{broken" }), "/r").length, 2);
+  assert.equal(HEADLESS_ACCESS.codex(files({ "config.toml": 'model = "x"\n' })).length, 1);
+  assert.deepEqual(HEADLESS_ACCESS.codex(files({ "config.toml": "[sandbox_workspace_write]\nnetwork_access = true\n" })), []);
+  // Brackets in a value before the setting, and the setting in another section, are handled.
+  assert.deepEqual(HEADLESS_ACCESS.codex(files({ "config.toml": '[sandbox_workspace_write]\nwritable_roots = ["/r/.git"]\nnetwork_access = true\n' })), []);
+  assert.deepEqual(HEADLESS_ACCESS.codex(files({ "config.toml": "[sandbox_workspace_write] # note\nnetwork_access = true\n" })), []);
+  assert.equal(HEADLESS_ACCESS.codex(files({ "config.toml": "[sandbox_workspace_write]\nwritable_roots = []\n[other]\nnetwork_access = true\n" })).length, 1);
+  // Codex CLI 0.173.0 has no `exec --full-auto`; the default uses the explicit sandbox flag.
+  assert.deepEqual(PROVIDERS.codex.command.slice(0, 4), ["codex", "exec", "--sandbox", "workspace-write"]);
+});

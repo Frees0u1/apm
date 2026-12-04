@@ -1,0 +1,168 @@
+// Preflight: every requirement the workflow needs, each with a specific fix. Operational skills and the
+// dispatcher run it first and stop when it fails. Nothing is cached, so a broken setup always shows.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { CONFIG_PATH, loadConfig, repoRoot } from "./config.mjs";
+import { WRAPPER_DIR, appDir } from "./identity.mjs";
+import { labelDrift } from "./labels.mjs";
+import { checkMemory } from "./memory.mjs";
+import { isMaintainer } from "./protocol.mjs";
+import { HEADLESS_ACCESS, isUnsandboxed, PROVIDERS, resolveProvider } from "./providers.mjs";
+import { reviewProviders } from "./review.mjs";
+import { isInstalled, platformKind, unitName } from "./schedule.mjs";
+import { installed, VERSION } from "./skills.mjs";
+import { repoSlug } from "./state.mjs";
+
+const SETUP = "run the apm-setup skill";
+
+// "gh version 2.69.0 (…)" -> [2, 69, 0]
+export const parseVersion = (text) => (/(\d+)\.(\d+)(?:\.(\d+))?/.exec(text || "") || []).slice(1, 4).map((n) => Number(n || 0));
+export const atLeast = (have, want) => {
+  for (let i = 0; i < 3; i++) if ((have[i] ?? 0) !== want[i]) return (have[i] ?? 0) > want[i];
+  return true;
+};
+
+export const check = (id, ok, detail, fix, level = "error") => ({ id, ok, level, detail, fix: ok ? null : fix });
+
+// The verifier memory: present, every section, within the size limit. text is null when the file is missing.
+export function memoryCheck(rel, text) {
+  if (text === null) return check("memory", false, `${rel} is missing`, `${SETUP} (it writes the file from the repository's rules)`);
+  const problems = checkMemory(text);
+  // Over the size limit is a warning: memory collect can push it over, and that must not stop every agent run.
+  const oversize = problems.length && problems.every((p) => p.includes("prune to"));
+  return check("memory", !problems.length, problems.length ? `${rel}: ${problems.join("; ")}` : `${rel} within limits`, `prune or fix ${rel} (rules: the kit's workflow/spec/memory.md)`, oversize ? "warn" : "error");
+}
+
+// Skills of one provider: every unit present in some scope, and every present unit stamped with this CLI's version.
+export function evaluateSkills(provider, scopes, version, required) {
+  const present = scopes.flatMap(({ scope, units }) => units.filter((u) => u.version).map((u) => ({ ...u, scope })));
+  const complete = scopes.find(({ units }) => units.every((u) => u.version));
+  const drift = present.filter((u) => u.version !== version);
+  if (drift.length) {
+    const scope = drift[0].scope;
+    return check(`skills.${provider}`, false, `${drift.length} installed unit(s) built for ${drift[0].version}, CLI is ${version}`, `apm-flow skills update --provider ${provider} --scope ${scope}`);
+  }
+  if (!complete) {
+    if (!required && !present.length) return null;
+    return check(`skills.${provider}`, false, present.length ? "partly installed" : "not installed", `apm-flow skills install --provider ${provider} --scope user`);
+  }
+  return check(`skills.${provider}`, true, `${complete.scope} scope, version ${version}`);
+}
+
+const probeRun = (cmd, args, cwd) => {
+  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: 30_000 });
+  return { ok: r.status === 0, out: `${r.stdout || ""}${r.stderr || ""}`.trim() };
+};
+
+// probe is injectable for tests: { run(cmd, args) -> {ok,out}, which(cmd) -> path|"", exists(path) -> bool, read?(path) -> text|null }.
+export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) {
+  const p = probe || { run: (c, a) => probeRun(c, a, cwd), which: (c) => probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out.split("\n")[0], exists: fs.existsSync };
+  const results = [];
+  const add = (r) => r && results.push(r);
+
+  add(check("node", atLeast(parseVersion(process.versions.node), [22, 0, 0]), `node ${process.versions.node}`, "install Node.js 22 or newer"));
+  const git = p.run("git", ["--version"]);
+  add(check("git", git.ok, git.ok ? git.out : "git not found", "install git"));
+  const ghv = p.run("gh", ["--version"]);
+  add(check("gh", ghv.ok && atLeast(parseVersion(ghv.out), [2, 48, 0]), ghv.ok ? ghv.out.split("\n")[0] : "gh not found", "install the GitHub CLI 2.48 or newer (https://cli.github.com)"));
+
+  let config;
+  try {
+    config = loadConfig(repoRoot(cwd));
+    add(check("config", true, `${CONFIG_PATH} valid`));
+  } catch (e) {
+    add(check("config", false, e.message, `${SETUP}, or \`apm-flow init\``));
+    return results;
+  }
+  const root = config.root;
+  const slug = repoSlug(root);
+  const read = p.read || ((f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null));
+  add(memoryCheck(config.verifierMemory, read(path.join(root, config.verifierMemory))));
+
+  if (config.identity === "app") {
+    const ghPath = p.which("gh");
+    add(check("identity.wrappers", path.dirname(ghPath) === WRAPPER_DIR, `gh resolves to ${ghPath || "nothing"}`, `put \`apm-flow identity path\` first on PATH for agent sessions (${SETUP})`));
+    const keys = ["client-id", "app.pem"].every((f) => p.exists(path.join(appDir(slug), f)));
+    add(check("identity.keys", keys, keys ? `App keys in ${appDir(slug)}` : `missing ${appDir(slug)}/{client-id,app.pem}`, `create the GitHub App and save its client id and private key there (${SETUP})`));
+  }
+
+  if (!offline) {
+    if (config.identity === "human") {
+      const who = p.run("gh", ["api", "user", "--jq", ".login"]);
+      add(check("gh.auth", who.ok, who.ok ? `signed in as ${who.out}` : "gh is not signed in", "gh auth login"));
+      if (who.ok && !isMaintainer(who.out, config.maintainers)) add(check("gh.maintainer", false, `${who.out} is not in maintainers`, `add it to maintainers in ${CONFIG_PATH}, or sign in as a maintainer`, "warn"));
+    }
+    const repo = p.run("gh", ["api", "repos/{owner}/{repo}", "--jq", "[.full_name, (.permissions.push // \"app\")] | @tsv"]);
+    const [name, push] = repo.out.split("\t");
+    add(check("repo.access", repo.ok && push !== "false", repo.ok ? `${name}, ${push === "app" ? "App installation" : "write access"}` : repo.out.split("\n")[0] || "cannot read the repository", "check gh auth and that the acting identity can push to the repository"));
+    if (repo.ok) {
+      const live = p.run("gh", ["api", "repos/{owner}/{repo}/labels?per_page=100", "--paginate", "--slurp"]);
+      const drift = live.ok ? labelDrift(JSON.parse(live.out).flat(), config.labels) : ["cannot list labels"];
+      add(check("labels", !drift.length, drift.length ? drift.slice(0, 3).join("; ") : `${config.labels.length} labels in sync`, "apm-flow labels sync"));
+    }
+  }
+
+  // Providers in use: the dispatch provider (required) and any provider with this kit installed.
+  for (const name of [...new Set([config.dispatch.provider, ...Object.keys(PROVIDERS), ...Object.keys(config.providers)])]) {
+    const required = name === config.dispatch.provider;
+    let scopes;
+    try {
+      scopes = ["user", "project"].map((scope) => ({ scope, units: installed(config, name, scope, root) }));
+    } catch (e) {
+      if (required) add(check(`skills.${name}`, false, e.message, `set providers.${name}.skillsDir in ${CONFIG_PATH}`));
+      continue;
+    }
+    const r = evaluateSkills(name, scopes, VERSION, required);
+    if (!r) continue;
+    add(r);
+    const cmd = resolveProvider(config, name).command[0];
+    const cli = p.run(cmd, ["--version"]);
+    add(check(`provider.${name}`, cli.ok, cli.ok ? `${cmd} ${cli.out.split("\n")[0]}` : `${cmd} is not callable`, `install the ${name} CLI or set providers.${name}.command`));
+    const legacy = PROVIDERS[name]?.legacySkillsDir?.();
+    if (legacy && ["apm-work-issue", "apm-overseer"].some((s) => p.exists(path.join(legacy, s)))) {
+      add(check(`skills.${name}.legacy`, false, `old copies in ${legacy} can show up twice`, `delete ${legacy}/apm-* (the current location is ~/.agents/skills)`, "warn"));
+    }
+  }
+
+  // Headless runs with the default, checked command need push and gh allowed in the provider's own settings.
+  const dispatcher = config.dispatch.provider;
+  const access = HEADLESS_ACCESS[dispatcher];
+  if (access && !isUnsandboxed(resolveProvider(config, dispatcher).command)) {
+    const gaps = access(read, root);
+    add(check(`headless.${dispatcher}`, !gaps.length, gaps.length ? gaps.join("; ") : "push and gh allowed for headless runs", `allow them in ${dispatcher}'s own settings (README, "Headless permissions"), or skip if agents only run interactively`, "warn"));
+  }
+
+  // Every provider that takes part in reviews needs its review tool.
+  for (const name of reviewProviders(config)) {
+    const tool = resolveProvider(config, name).review || {};
+    if (!tool.skill && !tool.command) {
+      add(check(`review.${name}`, false, "no review tool configured", `set providers.${name}.review.command (or .skill) in ${CONFIG_PATH}`));
+      continue;
+    }
+    const cmd = (tool.command || resolveProvider(config, name).command)[0];
+    const cli = p.run(cmd, ["--version"]);
+    add(check(`review.${name}`, cli.ok, cli.ok ? `${tool.skill ? `skill ${tool.skill}` : ""}${tool.skill && tool.command ? ", " : ""}${tool.command ? `${cmd} command` : ""}` : `${cmd} is not callable`, `install the ${name} CLI or change review.providers`));
+  }
+
+  const kind = platformKind();
+  for (const job of config.schedule.jobs) {
+    const name = unitName(slug, job);
+    if (kind === "cron") add(check(`schedule.${job}`, false, "cron entries cannot be verified", `apm-flow schedule print ${job} and keep it in your crontab`, "warn"));
+    else add(check(`schedule.${job}`, isInstalled(kind, name), `${kind} ${name}`, `apm-flow schedule install ${job}`));
+  }
+  if (config.quota.enabled) {
+    const q = Boolean(resolveProvider(config, config.dispatch.provider).quota);
+    add(check("quota", q, q ? `guard at ${config.quota.pausePercent}%` : `${config.dispatch.provider} has no quota reader`, `set quota.enabled: false in ${CONFIG_PATH}`));
+  }
+  return results;
+}
+
+export const failures = (results) => results.filter((r) => !r.ok && r.level === "error");
+
+export function formatDoctor(results) {
+  const lines = results.map((r) => `${r.ok ? "ok  " : r.level === "warn" ? "warn" : "FAIL"} ${r.id.padEnd(22)} ${r.detail}${r.fix ? `\n     fix: ${r.fix}` : ""}`);
+  const bad = failures(results).length;
+  lines.push(bad ? `\n${bad} check(s) failed. Fix them, or run the apm-setup skill, then run \`apm-flow doctor\` again.` : "\nAll required checks passed.");
+  return lines.join("\n");
+}

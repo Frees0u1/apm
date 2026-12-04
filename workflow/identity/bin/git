@@ -1,0 +1,21 @@
+#!/bin/sh
+# apm-flow identity wrapper: git's network commands authenticate as the GitHub App (identity: app).
+# git's credential helper is expected to be `gh auth git-credential`, which reads GH_TOKEN.
+# Local commands (including `git remote get-url`, which the token lookup itself uses) keep working without a token.
+self=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+real=$(PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$self" | paste -sd: -) command -v git) || { echo "apm-flow: git not found on PATH" >&2; exit 127; }
+sub=; skip=
+for a in "$@"; do
+  if [ -n "$skip" ]; then skip=; continue; fi
+  case "$a" in
+    -C|-c|--git-dir|--work-tree|--namespace) skip=1 ;;
+    -*) ;;
+    *) sub=$a; break ;;
+  esac
+done
+case "$sub" in
+  push|fetch|pull|clone|ls-remote)
+    GH_TOKEN=$(node "$self/../../../bin/apm-flow.mjs" identity token) || exit 1
+    export GH_TOKEN ;;
+esac
+exec "$real" "$@"

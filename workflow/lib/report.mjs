@@ -1,0 +1,196 @@
+// The report envelope every agent ends with, and the overseer's routing table. Spec: workflow/spec/report.md.
+// The overseer reads only formatLine() output and acts by ROUTES; it never opens transcripts or diffs.
+import { isTrustedActor, marker } from "./protocol.mjs";
+
+export const FENCE = "apm-report";
+export const REPORT_MARKER = marker("report");
+export const SUMMARY_MAX = 120;
+
+const MAINTAINER = (what) => ({ next: "maintainer", action: `Put the issue in Blocked if it is not, then pass \`needs\` to the maintainer verbatim (${what}).` });
+const RETRY = { next: "retry", action: "Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer." };
+
+// role -> status -> { next, action }. `next` is fixed by the status; the action is what the overseer does, nothing more.
+const POOL = { next: "dispatch", action: "Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first." };
+export const ROUTES = {
+  implementer: {
+    "awaiting-approval": { next: "verify", action: "Dispatch the verifier on the PR (the PR's own verifier if it has one)." },
+    "design-review": { next: "maintainer", action: "Tell the maintainer the design draft PR waits for them." },
+    split: POOL,
+    "needs-user": MAINTAINER("implementation question"),
+    failed: RETRY,
+  },
+  verifier: {
+    pass: { next: "maintainer", action: "Post the report on the PR, then tell the maintainer the PR is ready for their approval." },
+    fail: { next: "implementer", action: "Post the report on the PR, then call the PR's implementer back: \"Fix every blocking item and nit in the latest apm:report comment on the PR.\"" },
+    "needs-user": MAINTAINER("the verdict needs a decision"),
+    failed: RETRY,
+  },
+  lander: {
+    done: { next: "none", action: "Run `apm-flow audit`; the issue is done." },
+    "needs-user": MAINTAINER("landing needs approval or a decision"),
+    failed: RETRY,
+  },
+  planner: {
+    planned: POOL,
+    "needs-user": MAINTAINER("scope decision"),
+    failed: RETRY,
+  },
+  setup: {
+    ready: { next: "none", action: "Continue the loop." },
+    "needs-user": { next: "maintainer", action: "Stop the loop and pass `needs` to the maintainer verbatim." },
+    failed: { next: "maintainer", action: "Stop the loop and tell the maintainer setup failed, with the summary." },
+  },
+};
+export const ROLES = Object.keys(ROUTES);
+export const NEXTS = [...new Set(Object.values(ROUTES).flatMap((r) => Object.values(r).map((x) => x.next)))];
+const KEYS = ["v", "role", "issue", "pr", "status", "next", "needs", "summary"];
+
+// What the overseer does when a report is missing or invalid: `resend` once, then `stuck` (see workflow/spec/report.md).
+export const MISSING = {
+  resend: { next: "resend", action: "Ask the agent once: \"Resend only your apm-report block.\" Do not open its transcript or the diff." },
+  stuck: { next: "maintainer", action: "The agent is stuck. Tell the maintainer; do not fill the gap yourself." },
+};
+
+const isNum = (v) => v === null || (Number.isInteger(v) && v > 0);
+
+export function validateReport(r) {
+  if (!r || typeof r !== "object" || Array.isArray(r)) return ["the block is not a JSON object"];
+  const errors = [];
+  const extra = Object.keys(r).filter((k) => !KEYS.includes(k));
+  if (extra.length) errors.push(`unknown keys: ${extra.join(", ")}`);
+  const missing = KEYS.filter((k) => !(k in r));
+  if (missing.length) errors.push(`missing keys: ${missing.join(", ")}`);
+  if (r.v !== 1) errors.push("v must be 1");
+  const routes = ROUTES[r.role];
+  if (!routes) errors.push(`role must be one of ${ROLES.join(", ")}`);
+  else if (!routes[r.status]) errors.push(`status for ${r.role} must be one of ${Object.keys(routes).join(", ")}`);
+  else if (r.next !== routes[r.status].next) errors.push(`next for ${r.role} ${r.status} must be ${routes[r.status].next}`);
+  if (!isNum(r.issue) || !isNum(r.pr)) errors.push("issue and pr are positive integers or null");
+  if (r.issue === null && r.pr === null && r.role !== "setup") errors.push("issue or pr is required");
+  if (r.status === "needs-user" ? typeof r.needs !== "string" || !r.needs.trim() : r.needs !== null) errors.push("needs is the maintainer question when status is needs-user, otherwise null");
+  if (typeof r.summary !== "string" || !r.summary.trim() || r.summary.length > SUMMARY_MAX || /\n/.test(r.summary)) errors.push(`summary is one line of 1-${SUMMARY_MAX} characters`);
+  return errors;
+}
+
+// What `report parse` derives instead of rejecting: a missing `v` is 1, a missing `next` follows from role and status.
+// A `next` that is given still has to match. `report post` and the dispatcher stay strict.
+export function completeReport(r) {
+  if (!r || typeof r !== "object" || Array.isArray(r)) return r;
+  const route = ROUTES[r.role]?.[r.status];
+  return { v: 1, ...(route ? { next: route.next } : {}), ...r };
+}
+
+// A valid block to fill in, for `apm-flow report template`.
+export function reportTemplate(role, status, { issue = null, pr = null } = {}) {
+  const route = ROUTES[role]?.[status];
+  if (!route) throw new Error(ROUTES[role] ? `status for ${role} must be one of ${Object.keys(ROUTES[role]).join(", ")}` : `role must be one of ${ROLES.join(", ")}`);
+  const r = { v: 1, role, issue, pr, status, next: route.next, needs: status === "needs-user" ? "<the question for the maintainer>" : null, summary: "<one line: what happened>" };
+  const errors = validateReport(r);
+  if (errors.length) throw new Error(errors.join("; "));
+  return "```" + FENCE + "\n" + JSON.stringify(r, null, 2) + "\n```";
+}
+
+// The last ```apm-report block in the text counts. Earlier blocks (quoted examples, transcripts) and trailing
+// provider output (Codex prints usage lines after the final message) are ignored; CRLF line ends are accepted.
+export function extractReport(text, { lenient = false } = {}) {
+  const source = String(text || "").replace(/\r\n?/g, "\n");
+  const blocks = [...source.matchAll(new RegExp("```" + FENCE + "[ \\t]*\\n([\\s\\S]*?)\\n?```", "g"))];
+  if (!blocks.length) return { report: null, errors: [`no \`\`\`${FENCE} block`] };
+  let report;
+  try {
+    report = JSON.parse(blocks.at(-1)[1]);
+    if (lenient) report = completeReport(report);
+  } catch (e) {
+    return { report: null, errors: [`the block is not valid JSON: ${e.message}`] };
+  }
+  const errors = validateReport(report);
+  return { report: errors.length ? null : report, errors };
+}
+
+// The text up to and including the closing fence of the last block, without provider output after it.
+export function reportText(text) {
+  const source = String(text || "").replace(/\r\n?/g, "\n");
+  const last = [...source.matchAll(new RegExp("```" + FENCE + "[ \\t]*\\n[\\s\\S]*?\\n?```", "g"))].at(-1);
+  return last ? source.slice(0, last.index + last[0].length) : source;
+}
+
+const ref = (r) => (r.issue ? `#${r.issue}` : r.pr ? `PR #${r.pr}` : "setup");
+// One line for the overseer: `#12 implementer awaiting-approval -> verify`.
+export const formatLine = (r) => `${ref(r)} ${r.role} ${r.status} -> ${r.next}${r.needs ? ` · needs: ${r.needs.replace(/\s+/g, " ")}` : ""}`;
+export const routeOf = (r) => ROUTES[r.role][r.status];
+
+// The comment that carries the report on GitHub: the marker, then the agent's message (details first, block last).
+export const reportComment = (text) => `${REPORT_MARKER}\n${String(text).trim()}\n`;
+export const isReportComment = (body = "") => body.trimStart().startsWith(REPORT_MARKER);
+// Reports count only from a maintainer's login, or with identity: app the App's bot login; anyone else could forge one.
+export const trustedReport = (item, config) => isReportComment(item.body) && isTrustedActor(item.login, item.bot, config);
+// The newest trusted report among comment items ({ body, login, bot, at }), or "".
+// Items may come from several threads (the issue and its PR); the newest by time wins.
+export const latestReport = (items, config) =>
+  items.filter((i) => trustedReport(i, config)).sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0)).at(-1)?.body ?? "";
+
+// agents.md: one line per agent, keyed by number and role: `#12 implementer awaiting-approval -> verify · since <iso> · id:<agent>`.
+export function recordLine(text, entry, now = new Date().toISOString()) {
+  const key = `${entry.ref} ${entry.role} `;
+  const lines = String(text || "").split("\n").filter((l) => l.trim());
+  const old = lines.find((l) => l.startsWith(key));
+  const id = entry.id ?? / · id:(\S+)/.exec(old || "")?.[1];
+  const line = `${key}${entry.status} -> ${entry.next} · since ${now}${id ? ` · id:${id}` : ""}`;
+  return [...lines.filter((l) => !l.startsWith(key)), line].join("\n") + "\n";
+}
+// The ledger entry for a missing or invalid report: resend the first time, stuck from then on.
+export const missEntry = (previous, ref, role, id) =>
+  previous === "invalid" || previous === "stuck" ? { ref, role, status: "stuck", next: "maintainer", id } : { ref, role, status: "invalid", next: "resend", id };
+
+// The recorded status of an agent, or null.
+export const statusOf = (text, ref, role) => {
+  const line = String(text || "").split("\n").find((l) => l.startsWith(`${ref} ${role} `));
+  return line ? line.slice(`${ref} ${role} `.length).split(" ")[0] : null;
+};
+
+// Printed at the top of `apm-flow status` and every `apm-flow watch` return.
+export const OVERSEER_REMINDER = [
+  "[apm] You orchestrate only: dispatch, route by the table, report. Never edit, diff or re-check work yourself.",
+  "[apm] Read agents only through `apm-flow report parse`; never transcripts, logs or diffs.",
+  "[apm] Doubt about quality -> dispatch the verifier. Routing table: apm-overseer skill, \"Routing\".",
+].join("\n");
+
+// JSON Schema of the envelope, derived from ROUTES. workflow/spec/report.schema.json is this, and a test keeps it so.
+export function reportSchema() {
+  const num = { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] };
+  return {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    title: "APM agent report envelope",
+    type: "object",
+    additionalProperties: false,
+    required: KEYS,
+    properties: {
+      v: { const: 1 },
+      role: { enum: ROLES },
+      issue: num,
+      pr: num,
+      status: { type: "string" },
+      next: { enum: NEXTS },
+      needs: { anyOf: [{ type: "string", minLength: 1 }, { type: "null" }] },
+      summary: { type: "string", minLength: 1, maxLength: SUMMARY_MAX, pattern: "^[^\\n]*$" },
+    },
+    allOf: ROLES.map((role) => ({
+      if: { properties: { role: { const: role } } },
+      then: {
+        oneOf: Object.entries(ROUTES[role]).map(([status, r]) => ({
+          properties: { status: { const: status }, next: { const: r.next }, needs: status === "needs-user" ? { type: "string", minLength: 1 } : { type: "null" } },
+        })),
+      },
+    })),
+  };
+}
+
+// The routing table as Markdown. The apm-overseer skill and workflow/spec/report.md contain exactly this (tested).
+export function routingTable() {
+  const rows = ROLES.flatMap((role) => Object.entries(ROUTES[role]).map(([status, r]) => `| ${role} | \`${status}\` | ${r.next} | ${r.action} |`));
+  const missing = [
+    `| any | missing or invalid block, first time | ${MISSING.resend.next} | ${MISSING.resend.action} |`,
+    `| any | missing or invalid block, second time | ${MISSING.stuck.next} | ${MISSING.stuck.action} |`,
+  ];
+  return ["| Role | Status | Next | Overseer action |", "|---|---|---|---|", ...rows, ...missing].join("\n");
+}

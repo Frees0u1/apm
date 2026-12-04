@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { parseConfig, resolveMaintainers } from "../workflow/lib/config.mjs";
+import { nextJob, prompt } from "../workflow/lib/dispatch.mjs";
+import { atLeast, evaluateSkills, parseVersion } from "../workflow/lib/doctor.mjs";
+import { CLI_COMMANDS, lintAll, lintText } from "../workflow/lib/lint.mjs";
+import { nativeStatusFor } from "../workflow/lib/ops.mjs";
+import { marker } from "../workflow/lib/protocol.mjs";
+import { effectiveUsed, expandCommand, parseClaudeQuota, parseCodexQuota, quotaExceeded, resolveProvider } from "../workflow/lib/providers.mjs";
+import { jobPath, renderCron, renderLaunchd, renderSystemd, unitName } from "../workflow/lib/schedule.mjs";
+import * as skills from "../workflow/lib/skills.mjs";
+import { isBuried, isUnanswered, prSignal, summarize } from "../workflow/lib/status.mjs";
+import { freshSignals } from "../workflow/lib/watch.mjs";
+
+const template = fs.readFileSync(path.join(skills.PACKAGE_ROOT, "workflow", "templates", "apm.yml"), "utf8");
+const config = parseConfig(template.replace("[octocat]", "[alice]")).config;
+const opts = { maintainers: ["alice"], agents: ["claude", "codex"] };
+const c = (at, body, login = "alice", extra = {}) => ({ at: `2026-12-01T00:00:${String(at).padStart(2, "0")}Z`, body, login, ...extra });
+
+test("maintainers: @owner is the repository owner", () => {
+  assert.deepEqual(resolveMaintainers(["@owner", "bob", "acme"], "acme/widgets"), ["acme", "bob"]);
+});
+
+test("providers: adapter table, config overrides, future providers by command only", () => {
+  const claude = resolveProvider(config, "claude");
+  assert.equal(claude.prefix, "[claude]");
+  assert.equal(claude.models.S, "sonnet");
+  assert.equal(resolveProvider({ providers: { codex: { models: { S: "mini" } } } }, "codex").models.S, "mini");
+  assert.deepEqual(resolveProvider({ providers: { other: { command: ["o", "{prompt}"] } } }, "other").command, ["o", "{prompt}"]);
+  assert.throws(() => resolveProvider({ providers: {} }, "nobody"), /Unknown provider/);
+});
+
+test("expandCommand: fills placeholders and drops arguments that expand to nothing", () => {
+  assert.deepEqual(expandCommand(["claude", "-p", "{prompt}", "--model={model}"], { prompt: "do it", model: "" }), ["claude", "-p", "do it"]);
+  assert.deepEqual(expandCommand(["codex", "exec", "-C", "{cwd}", "--model={model}", "{prompt}"], { prompt: "x", model: "m", cwd: "/w" }), ["codex", "exec", "-C", "/w", "--model=m", "x"]);
+  assert.deepEqual(expandCommand(["notify-send", "{title}", "{message}"], { title: "T", message: "a {b} c" }), ["notify-send", "T", "a {b} c"]);
+});
+
+test("quota: claude stream and codex session parsing; reset windows count as zero", () => {
+  const stream = `{"type":"system"}\n{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.42,"resetsAt":100},"seven_day":{"utilization":0.95,"resetsAt":200}}}}`;
+  const q = parseClaudeQuota(stream);
+  assert.deepEqual(q.windows.map((w) => w.usedPercent), [42, 95]);
+  assert.ok(quotaExceeded(q, 90, 50_000));
+  assert.ok(!quotaExceeded(q, 90, 300_000)); // both windows already reset
+  assert.equal(effectiveUsed({ usedPercent: 50, resetsAt: null }), 50);
+  const codex = ['{"payload":{"rate_limits":{"primary":{"used_percent":12,"resets_at":9}}}}', '{"payload":{"rate_limits":{"primary":null,"secondary":null}}}'].join("\n");
+  assert.equal(parseCodexQuota(codex).windows[0].usedPercent, 12);
+  assert.ok(quotaExceeded({ windows: [], error: "hit your limit" }, 90));
+});
+
+test("schedule: units carry an explicit PATH and absolute program", () => {
+  const spec = { name: unitName("acme/widgets", "dispatch"), program: ["/opt/node", "/opt/apm/bin/apm-flow.mjs", "dispatch"], cwd: "/src/widgets", pathEnv: "/opt/bin:/usr/bin", intervalMinutes: 10, logFile: "/state/logs/dispatch.log" };
+  assert.equal(spec.name, "apm-flow.acme-widgets.dispatch");
+  const plist = renderLaunchd(spec);
+  assert.match(plist, /<key>PATH<\/key>\s*<string>\/opt\/bin:\/usr\/bin<\/string>/);
+  assert.match(plist, /<integer>600<\/integer>/);
+  const { service, timer } = renderSystemd({ ...spec, cwd: "/src/my widgets" });
+  assert.match(service, /^Environment=PATH=\/opt\/bin:\/usr\/bin$/m);
+  assert.match(service, /^ExecStart=\/opt\/node \/opt\/apm\/bin\/apm-flow.mjs dispatch$/m);
+  assert.match(timer, /OnUnitActiveSec=10min/);
+  assert.equal(renderCron(spec), "*/10 * * * * cd '/src/widgets' && PATH='/opt/bin:/usr/bin' '/opt/node' '/opt/apm/bin/apm-flow.mjs' 'dispatch' >> '/state/logs/dispatch.log' 2>&1");
+  assert.equal(jobPath(["gh", "missing", "node"], (t) => ({ gh: "/opt/homebrew/bin/gh", node: "/opt/homebrew/bin/node" })[t] || ""), "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin");
+});
+
+test("skills: install binds the agent, stamps the version, translates agents per provider; uninstall only removes ours", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-skills-"));
+  try {
+    const claude = skills.install(config, "claude", "project", root);
+    const work = fs.readFileSync(path.join(root, ".claude/skills/apm-work-issue/SKILL.md"), "utf8");
+    assert.equal(skills.stampOf(work), skills.VERSION);
+    assert.match(work, /means `\[claude\]`/);
+    assert.ok(fs.existsSync(path.join(root, ".claude/agents/apm-verifier.md")));
+    assert.equal(claude.length, skills.sourceSkills().length + 1);
+
+    skills.install(config, "codex", "project", root);
+    const toml = fs.readFileSync(path.join(root, ".codex/agents/apm-verifier.toml"), "utf8");
+    assert.match(toml, /^name = "apm-verifier"$/m);
+    assert.match(toml, /^developer_instructions = ".*\[codex\]/m);
+    assert.equal(skills.stampOf(toml), skills.VERSION);
+    assert.ok(fs.existsSync(path.join(root, ".agents/skills/apm-overseer/SKILL.md")));
+
+    // A provider without an agent format gets the agent as a skill with portable frontmatter only.
+    const other = { ...config, providers: { other: { command: ["o"], skillsDir: { project: ".other/skills" } } } };
+    skills.install(other, "other", "project", root);
+    const asSkill = fs.readFileSync(path.join(root, ".other/skills/apm-verifier/SKILL.md"), "utf8");
+    assert.doesNotMatch(asSkill, /^tools:/m);
+
+    // Someone else's folder with the same name is left alone unless forced.
+    fs.rmSync(path.join(root, ".claude/skills/apm-setup"), { recursive: true });
+    fs.mkdirSync(path.join(root, ".claude/skills/apm-setup"));
+    fs.writeFileSync(path.join(root, ".claude/skills/apm-setup/SKILL.md"), "---\nname: apm-setup\ndescription: mine\n---\n");
+    assert.throws(() => skills.install(config, "claude", "project", root), /Not installed by apm-flow/);
+    const removed = skills.uninstall(config, "claude", "project", root);
+    assert.ok(!removed.some((r) => r.endsWith("apm-setup")));
+    assert.ok(fs.existsSync(path.join(root, ".claude/skills/apm-setup/SKILL.md")));
+    assert.ok(!fs.existsSync(path.join(root, ".claude/agents/apm-verifier.md")));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("doctor: versions and skill drift evaluation", () => {
+  assert.deepEqual(parseVersion("gh version 2.69.0 (2025-03-19)"), [2, 69, 0]);
+  assert.ok(atLeast([2, 69, 0], [2, 48, 0]) && !atLeast([2, 47, 9], [2, 48, 0]) && atLeast([22, 0, 0], [22, 0, 0]));
+  const u = (version) => ({ entry: "x", version });
+  const ok = evaluateSkills("claude", [{ scope: "user", units: [u("0.2.0"), u("0.2.0")] }, { scope: "project", units: [u(null), u(null)] }], "0.2.0", true);
+  assert.ok(ok.ok);
+  const drift = evaluateSkills("claude", [{ scope: "user", units: [u("0.1.0"), u("0.1.0")] }, { scope: "project", units: [u(null), u(null)] }], "0.2.0", true);
+  assert.ok(!drift.ok && drift.fix === "apm-flow skills update --provider claude --scope user");
+  assert.equal(evaluateSkills("codex", [{ scope: "user", units: [u(null)] }, { scope: "project", units: [u(null)] }], "0.2.0", false), null);
+  const missing = evaluateSkills("claude", [{ scope: "user", units: [u(null)] }, { scope: "project", units: [u(null)] }], "0.2.0", true);
+  assert.match(missing.fix, /skills install --provider claude/);
+  const partial = evaluateSkills("codex", [{ scope: "user", units: [u("0.2.0"), u(null)] }, { scope: "project", units: [u(null), u(null)] }], "0.2.0", false);
+  assert.equal(partial.detail, "partly installed");
+});
+
+test("status: design accepted, buried replies, unanswered comments", () => {
+  const items = [c(1, `${marker("design-review")}\ndraft`)];
+  assert.equal(prSignal(items, { isDraft: true, author: "agent" }, opts), null);
+  assert.equal(prSignal(items, { isDraft: false, author: "agent" }, opts).action, "design-ok");
+  assert.ok(isBuried([c(1, "here is the answer"), c(2, `${marker("needs-user")}\nwaiting`)], opts));
+  assert.ok(!isBuried([c(1, `${marker("needs-user")}\nwaiting`), c(2, "answer")], opts));
+  assert.ok(isUnanswered([c(1, `${marker("done")}\ndone`), c(2, "no posters at all, check again")], opts));
+  assert.ok(!isUnanswered([c(1, "question"), c(2, `${marker("note")}\nanswer`)], opts));
+});
+
+const scanOf = (over = {}) => ({ prs: [], blocked: [], ready: [], waiting: [], unanswered: [], ...over });
+
+test("dispatch: approvals first, then other PR signals, answered blocks, new work", () => {
+  const s = scanOf({
+    prs: [
+      { number: 10, issue: 1, signal: { action: "revise", at: "b" } },
+      { number: 11, issue: 2, signal: { action: "land", at: "c" } },
+      { number: 12, issue: 3, signal: { action: "design-ok", at: "d" } },
+    ],
+    blocked: [{ number: 4, pr: null, signal: null, reply: "e" }, { number: 5, pr: 13, signal: null, reply: "f" }],
+    ready: [{ number: 6, labels: [{ name: "Size:S" }] }],
+  });
+  assert.deepEqual(nextJob(s, {}, config), { phase: "land", issue: 2, pr: 11, key: "pr11", at: "c" });
+  assert.equal(nextJob(s, { pr11: "c" }, config).phase, "revise");
+  assert.deepEqual(nextJob(s, { pr11: "c", pr10: "b" }, config), { phase: "implement", issue: 3, pr: 12, key: "pr12", at: "d" });
+  const noPrs = { ...s, prs: [] };
+  assert.equal(nextJob(noPrs, {}, config).phase, "requeue");
+  assert.deepEqual(nextJob(noPrs, { issue4: "e" }, config), { phase: "revise", issue: 5, pr: 13, key: "issue5", at: "f" });
+  assert.deepEqual(nextJob({ ...noPrs, blocked: [] }, {}, config), { phase: "implement", issue: 6, model: "sonnet" });
+  assert.equal(nextJob(scanOf(), {}, config), null);
+  assert.match(prompt({ phase: "revise", issue: 5, pr: 13 }, config, "/w"), /apm-work-issue.*"revise".*PR #13 \(issue #5\)[\s\S]*agent\/issue-5/);
+});
+
+test("watch: excludes exactly number:signal, so a newer signal on the same PR still wakes", () => {
+  const sum = summarize(scanOf({ prs: [{ number: 420, issue: 1, signal: { action: "land", at: "t" } }], unanswered: [{ number: 7, title: "x", at: "2026-12-04T22:50:00Z" }] }));
+  assert.deepEqual(freshSignals(sum, ["420:land", "7:comment@2026-12-04T22:50:00Z"]), []);
+  assert.equal(freshSignals(sum, ["420:revise"]).length, 2);
+});
+
+test("native Status from labels and agent PRs", () => {
+  assert.equal(nativeStatusFor(["Triage"], []), "Backlog");
+  assert.equal(nativeStatusFor(["PendingPick"], []), "Todo");
+  assert.equal(nativeStatusFor(["Blocked"], ["MERGED"]), "In progress");
+  assert.equal(nativeStatusFor(["PendingReview"], ["MERGED"]), "In review");
+  assert.equal(nativeStatusFor(["PendingReview"], ["MERGED", "OPEN"]), "In progress");
+  assert.equal(nativeStatusFor([], []), null);
+});
+
+test("lint: format rules, links and command references", () => {
+  const ok = "---\nname: my-skill\ndescription: Does a thing. Use when asked.\n---\nRun `apm-flow doctor`. See [ref](references/a.md).\n";
+  assert.deepEqual(lintText(ok, { kind: "skill", dirName: "my-skill", commands: CLI_COMMANDS }), []);
+  const bad = "---\nname: My_Skill\ndescription: ''\nmodel: opus\nmetadata: {version: '1'}\n---\nRun `apm-flow upgrade`. [x](missing.md)\n";
+  const p = lintText(bad, { kind: "skill", dirName: "other", exists: () => false, commands: CLI_COMMANDS }).join("\n");
+  for (const want of ["name:", "folder name", "description", "portable set: model", "stamped at install", "broken link: missing.md", "unknown command: apm-flow upgrade"]) assert.ok(p.includes(want), want);
+  assert.deepEqual(lintText("no frontmatter", { kind: "skill", dirName: "x" }), ["frontmatter must start on line 1 with ---"]);
+  assert.deepEqual(lintAll(skills.SKILLS_SRC, skills.AGENTS_SRC, CLI_COMMANDS), []);
+});

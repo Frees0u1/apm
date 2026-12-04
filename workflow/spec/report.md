@@ -1,0 +1,107 @@
+# Agent reports and routing
+
+Every agent the overseer starts (implementer, verifier, lander, planner, setup) ends its run with the same report envelope. The overseer reads only the envelope, through `apm-flow report parse`, and acts by the routing table below. It does not judge, and it never opens an agent's transcript, log or diff to fill a gap. Why: [docs/research/orchestrator-discipline.md](../../docs/research/orchestrator-discipline.md).
+
+## Envelope
+
+The agent's final message ends with exactly one fenced block. Readers take the **last** `apm-report` block in the text, so a block quoted earlier (an example, a transcript) is ignored, and so is provider output after it (Codex prints usage lines after the final message). CRLF line ends are accepted.
+
+````
+<details for the GitHub trail: findings, fixes, test results, blocking items>
+
+```apm-report
+{"v":1,"role":"implementer","issue":12,"pr":34,"status":"awaiting-approval","next":"verify","needs":null,"summary":"Export button on the report page"}
+```
+````
+
+| Key | Value |
+|---|---|
+| `v` | `1` |
+| `role` | `implementer`, `verifier`, `lander`, `planner`, `setup` |
+| `issue`, `pr` | positive integers or `null`; at least one is set except for `setup` |
+| `status` | closed list per role (table below) |
+| `next` | fixed by `role` and `status` (table below); a mismatch is invalid |
+| `needs` | the question for the maintainer when `status` is `needs-user`, otherwise `null` |
+| `summary` | one line, at most 120 characters |
+
+No other keys. `apm-flow report template --role <role> --status <status> --issue <n>` (or `--pr <n>`) prints a valid block to fill in. The JSON Schema is [report.schema.json](report.schema.json), generated from the table in `workflow/lib/report.mjs`. Text above the block is for the GitHub trail, not for the overseer.
+
+## The GitHub trail
+
+The same message is posted on the PR (or the issue when there is no PR) as a comment whose first line is `<!-- apm:report -->`:
+
+- agents that write to GitHub post it themselves: `apm-flow report post --pr <n> < message` (or `--issue <n>`); it refuses a message without a valid block;
+- for the read-only verifier, the overseer posts the verifier's message the same way, without editing it;
+- the headless dispatcher posts the block when the agent did not.
+
+The comment is agent text (states.md §2): it moves no phase line and is never a maintainer signal.
+
+## Parsing
+
+`apm-flow report parse` reads a message on stdin, or with `--pr <n>` / `--issue <n>` the newest `apm:report` comment there. Parsing is forgiving where the value follows from the rest: a missing `v` is `1` and a missing `next` is taken from the table below; a `next` that is given must still match. `report post` and the dispatcher accept only complete blocks. It prints one line, `#12 implementer awaiting-approval -> verify` (with ` · needs: …` when set), or `invalid report · <reasons>`, and exits 1 on an invalid report. `--json` prints the report with its routed action.
+
+With `--record`, it also updates `agents.md` in the state directory. That file holds one line per agent, keyed by number and role:
+
+```
+#12 implementer awaiting-approval -> verify · since 2026-12-04T10:20:00.000Z · id:<agent id>
+```
+
+An invalid report is recorded as `invalid -> resend` the first time and `stuck -> maintainer` the second time (exit code 3). Once stuck, further misses keep it stuck. Recording an invalid report needs `--role` and the number it belongs to: `--issue`/`--pr` (which read GitHub), or `--number <n>` for a message on stdin; otherwise the command refuses, so one agent's miss never lands on another's line. Pass `--agent <id>` once to keep the agent's id.
+
+`--issue <n>` reads the issue and its agent PR (branch `<branchPrefix><n>`), so a report posted on the PR is found either way. Reports count only from maintainers, or from bot accounts with `identity: app`.
+
+When a headless run ends in `failed` or `needs-user` and the agent posted no blocker comment, the dispatcher posts an `apm:needs-user` comment (**Reason**, **Needed**) before setting `Blocked`, so a maintainer's reply resumes the phase.
+
+## Routing
+
+The overseer follows this table. It is generated from `ROUTES` in `workflow/lib/report.mjs`, and a test checks that this copy and the one in the apm-overseer skill match it.
+
+| Role | Status | Next | Overseer action |
+|---|---|---|---|
+| implementer | `awaiting-approval` | verify | Dispatch the verifier on the PR (the PR's own verifier if it has one). |
+| implementer | `design-review` | maintainer | Tell the maintainer the design draft PR waits for them. |
+| implementer | `split` | dispatch | Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first. |
+| implementer | `needs-user` | maintainer | Put the issue in Blocked if it is not, then pass `needs` to the maintainer verbatim (implementation question). |
+| implementer | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
+| verifier | `pass` | maintainer | Post the report on the PR, then tell the maintainer the PR is ready for their approval. |
+| verifier | `fail` | implementer | Post the report on the PR, then call the PR's implementer back: "Fix every blocking item and nit in the latest apm:report comment on the PR." |
+| verifier | `needs-user` | maintainer | Put the issue in Blocked if it is not, then pass `needs` to the maintainer verbatim (the verdict needs a decision). |
+| verifier | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
+| lander | `done` | none | Run `apm-flow audit`; the issue is done. |
+| lander | `needs-user` | maintainer | Put the issue in Blocked if it is not, then pass `needs` to the maintainer verbatim (landing needs approval or a decision). |
+| lander | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
+| planner | `planned` | dispatch | Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first. |
+| planner | `needs-user` | maintainer | Put the issue in Blocked if it is not, then pass `needs` to the maintainer verbatim (scope decision). |
+| planner | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
+| setup | `ready` | none | Continue the loop. |
+| setup | `needs-user` | maintainer | Stop the loop and pass `needs` to the maintainer verbatim. |
+| setup | `failed` | maintainer | Stop the loop and tell the maintainer setup failed, with the summary. |
+| any | missing or invalid block, first time | resend | Ask the agent once: "Resend only your apm-report block." Do not open its transcript or the diff. |
+| any | missing or invalid block, second time | maintainer | The agent is stuck. Tell the maintainer; do not fill the gap yourself. |
+
+Any doubt about the quality of a result is not in the table on purpose: the overseer dispatches the verifier and routes its report.
+
+## Anchoring the overseer
+
+- `apm-flow status` and every `apm-flow watch` return start with a three-line reminder: orchestrate only; read agents only through `apm-flow report parse`; doubt goes to the verifier.
+- `agents.md` stays one line per agent, so the overseer's view of the work is a short ledger, not a history.
+- **Optional hard boundary (Claude Code only).** `apm-flow hooks install --provider claude` registers a PreToolUse hook (`workflow/hooks/overseer-guard.mjs`). In a session started with `APM_ROLE=overseer`, it denies Edit, Write, MultiEdit and NotebookEdit, Bash commands with `gh pr diff`, `git diff`, `git show` or `git log -p` (with any git global options), and reading agent transcripts, task output files or apm-flow run logs. The denial message points to this table. Tool calls made inside subagents are not affected (their hook input carries an `agent_id`). Agent CLIs the overseer starts from the shell must run with `env -u APM_ROLE`; `apm-flow dispatch` removes it for the agents it starts. Providers without such hooks rely on the envelope and the table, which are the cross-provider part.
+
+## Reports to the maintainer
+
+The overseer reports in a fixed template, in `report.language` from `.github/apm.yml` (default `en`). Only the labels are translated:
+
+```
+[apm] overseer · <owner/repo> · <running>/<cap> running
+
+Needs you
+- #12 Export button — PendingReview — maintainer
+Done
+- #9 Fix login redirect — merged and deployed — none
+Running
+- #14 Search filters — Working — implementer
+Stuck
+- #15 Upload limit — no valid report twice — maintainer
+```
+
+Sections come in this order and are left out when empty. One line per item: `#n title — state — next owner`. Verdict details stay on the PR; the report links nothing else.

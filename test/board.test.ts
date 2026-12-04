@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blockerOf, bodyExcerpt, checksOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, configSchema, markerRegex, unblockProblem, unblockTarget, uniqRepos, upgradeConfig } from "../shared/contracts.ts";
+import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, importLegacy, markerRegex, settingsSchema, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema } from "../shared/contracts.ts";
+import { parseLegacy } from "../server/config.ts";
+import { resolveWorkflow } from "../server/workflow.ts";
 
 const S = ["Backlog", "Todo", "Doing"];
 
@@ -52,7 +54,7 @@ test("repos: recently pushed first, never-pushed last, capped", () => {
 
 test("blocker comment: template rendering", () => {
   const body = renderTemplate(BLOCKED_TEMPLATE, { reason: " Needs a decision \n", needed: "Pick A or B; also {reason} stays literal" });
-  assert.equal(body.split("\n")[0], "<!-- blocked -->");
+  assert.equal(body.split("\n")[0], "<!-- apm:blocked -->");
   assert.match(body, /\*\*Reason\*\*\n\nNeeds a decision\n/);
   assert.match(body, /Pick A or B; also \{reason\} stays literal/);
 });
@@ -66,21 +68,74 @@ test("blocker comment: newest marker comment wins, marker line stripped", () => 
 });
 
 test("blocked config: defaults, and the template must start with the marker", () => {
-  const d = configSchema.parse({});
+  const d = workflowSchema.parse({});
   assert.equal(d.blocked.label, "Blocked");
+  assert.deepEqual(d.stateLabels, ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"]);
+  assert.equal(unblockTarget(d), "PendingPick");
+  assert.ok(markerRegex(d.blocked.markerPattern).test("<!-- apm:needs-user -->") && markerRegex(d.blocked.markerPattern).test("<!-- apm:blocked -->"));
   assert.ok(d.stateLabels.includes("Blocked"));
-  assert.ok(!configSchema.safeParse({ blocked: { template: "{reason} {needed}" } }).success);
-  assert.ok(!configSchema.safeParse({ blocked: { markerPattern: "(" } }).success);
-  assert.ok(configSchema.safeParse({ blocked: { label: "Waiting" } }).success);
+  assert.ok(!workflowSchema.safeParse({ blocked: { template: "{reason} {needed}" } }).success);
+  assert.ok(!workflowSchema.safeParse({ blocked: { markerPattern: "(" } }).success);
+  assert.ok(workflowSchema.safeParse({ blocked: { label: "Waiting" } }).success);
 });
 
-test("config: a legacy single repo is read as repos, repos wins, empty stays empty", () => {
-  assert.deepEqual(configSchema.parse({ repo: "acme/widgets" }).repos, ["acme/widgets"]);
-  assert.deepEqual(configSchema.parse({ repo: "acme/old", repos: ["acme/a", "acme/b"] }).repos, ["acme/a", "acme/b"]);
-  assert.deepEqual(configSchema.parse({ repo: "" }).repos, []);
-  assert.deepEqual(configSchema.parse({}).repos, []);
+test("legacy file: a single repo is read as repos, repos wins, empty stays empty", () => {
+  const legacy = (o: object) => parseLegacy(JSON.stringify(o));
+  assert.deepEqual(legacy({ repo: "acme/widgets" }).repos, ["acme/widgets"]);
+  assert.deepEqual(legacy({ repo: "acme/old", repos: ["acme/a", "acme/b"] }).repos, ["acme/a", "acme/b"]);
+  assert.deepEqual(legacy({ repo: "" }).repos, []);
+  assert.deepEqual(legacy({}).repos, []);
   assert.ok(!("repo" in (upgradeConfig({ repo: "acme/widgets" }) as object)));
-  assert.ok(!configSchema.safeParse({ repos: ["not a repo"] }).success);
+  assert.throws(() => legacy({ repos: ["not a repo"] }));
+  assert.throws(() => parseLegacy("{not json"));
+});
+
+test("legacy file: imported once, only gh and repos, never over settings already made", () => {
+  const empty = settingsSchema.parse({});
+  // Workflow keys of the old file are dropped: they now live in each repository's .github/apm.yml.
+  const found = parseLegacy(JSON.stringify({ repos: ["acme/widgets"], ghUser: "bot", ghPath: "/opt/gh", stateLabels: ["Todo"], selfApprove: "/ok" }));
+  assert.deepEqual(found, { repos: ["acme/widgets"], ghUser: "bot", ghPath: "/opt/gh" });
+  assert.deepEqual(importLegacy(empty, found), { repos: ["acme/widgets"], ghUser: "bot", ghPath: "/opt/gh", legacyImported: true });
+  // No file: nothing imported, but it is not looked for again.
+  assert.deepEqual(importLegacy(empty, null), { ...empty, legacyImported: true });
+  const mine = { ...empty, repos: ["acme/docs"] };
+  assert.deepEqual(importLegacy(mine, found), { ...mine, legacyImported: true });
+});
+
+test("repository workflow: missing file means defaults without an error", () => {
+  assert.deepEqual(resolveWorkflow(null), { workflow: DEFAULT_WORKFLOW, error: null });
+});
+
+test("repository workflow: a partial file overrides only what it sets", () => {
+  const { workflow, error } = resolveWorkflow([
+    "maintainers: [alice]",
+    "approveCommand: /ship",
+    "board: {unblockTo: Todo}",
+    "labels:",
+    "  - {name: Todo, group: state, color: '0E8A16'}",
+    "  - {name: Blocked, group: state, color: 'B60205'}",
+    "  - {name: 'Priority:P1', group: priority, color: 'D93F0B'}",
+  ].join("\n"));
+  assert.equal(error, null);
+  assert.deepEqual(workflow.stateLabels, ["Todo", "Blocked"]);
+  assert.equal(workflow.selfApprove, "/ship");
+  assert.equal(unblockTarget(workflow), "Todo");
+  assert.equal(workflow.verdictPattern, DEFAULT_WORKFLOW.verdictPattern);
+  assert.equal(workflow.blocked.template, BLOCKED_TEMPLATE);
+});
+
+test("repository workflow: invalid values fall back per key with a visible error; broken YAML falls back entirely", () => {
+  const bad = resolveWorkflow("approveCommand: \"/a\\nb\"\nboard:\n  verdictPattern: \"(\"\n  unblockTo: Nowhere\n  blockedTemplate: \"no marker\"\n");
+  assert.deepEqual(bad.workflow, DEFAULT_WORKFLOW);
+  for (const key of ["approveCommand", "board.verdictPattern", "board.unblockTo", "board.blockedTemplate"]) assert.match(bad.error!, new RegExp(key.replace(".", "\\.")), key);
+  const mixed = resolveWorkflow("approveCommand: /ship\nboard: {verdictPattern: \"[\"}\n");
+  assert.equal(mixed.workflow.selfApprove, "/ship");
+  assert.match(mixed.error!, /board\.verdictPattern/);
+  for (const text of ["labels: [", "- just\n- a list\n"]) {
+    const r = resolveWorkflow(text);
+    assert.deepEqual(r.workflow, DEFAULT_WORKFLOW);
+    assert.match(r.error!, /not valid YAML/);
+  }
 });
 
 test("merge per repository: partial failure is reported, total failure throws the real reason", async () => {
@@ -95,20 +150,20 @@ test("merge per repository: partial failure is reported, total failure throws th
 
 test("config: duplicate repositories are dropped, case-insensitively, first spelling kept", () => {
   assert.deepEqual(uniqRepos(["Acme/Widgets", "acme/widgets", "acme/docs", "acme/docs"]), ["Acme/Widgets", "acme/docs"]);
-  assert.deepEqual(configSchema.parse({ repos: ["acme/a", "ACME/A", "acme/b"] }).repos, ["acme/a", "acme/b"]);
+  assert.deepEqual(settingsSchema.parse({ repos: ["acme/a", "ACME/A", "acme/b"] }).repos, ["acme/a", "acme/b"]);
 });
 
 test("unblock target: explicit, else the first non-blocked state; must be a different state label", () => {
   const states = ["Blocked", "Todo", "Doing"];
-  assert.equal(unblockTarget(configSchema.parse({ stateLabels: states })), "Todo");
-  assert.equal(unblockTarget(configSchema.parse({ stateLabels: states, blocked: { unblockTo: "Doing" } })), "Doing");
-  assert.equal(unblockTarget(configSchema.parse({ stateLabels: ["Blocked"] })), null);
+  assert.equal(unblockTarget(workflowSchema.parse({ stateLabels: states })), "Todo");
+  assert.equal(unblockTarget(workflowSchema.parse({ stateLabels: states, blocked: { unblockTo: "Doing" } })), "Doing");
+  assert.equal(unblockTarget(workflowSchema.parse({ stateLabels: ["Blocked"] })), null);
   // A stale unblockTo still parses (boards keep working) and falls back; saving reports it.
-  const stale = configSchema.parse({ stateLabels: states, blocked: { unblockTo: "Gone" } });
+  const stale = workflowSchema.parse({ stateLabels: states, blocked: { unblockTo: "Gone" } });
   assert.equal(unblockTarget(stale), "Todo");
   assert.ok(unblockProblem(stale));
-  assert.ok(unblockProblem(configSchema.parse({ stateLabels: states, blocked: { unblockTo: "Blocked" } })));
-  assert.equal(unblockProblem(configSchema.parse({ stateLabels: states, blocked: { unblockTo: "Doing" } })), null);
+  assert.ok(unblockProblem(workflowSchema.parse({ stateLabels: states, blocked: { unblockTo: "Blocked" } })));
+  assert.equal(unblockProblem(workflowSchema.parse({ stateLabels: states, blocked: { unblockTo: "Doing" } })), null);
 });
 
 test("issue body excerpt: HTML comments dropped, whole paragraphs up to the limit", () => {
@@ -153,8 +208,8 @@ test("own PR self-approve: my newest exact command comment must be newer than th
 });
 
 test("selfApprove config: trimmed, single line, empty allowed", () => {
-  assert.equal(configSchema.parse({}).selfApprove, "/approve");
-  assert.equal(configSchema.parse({ selfApprove: "  /lgtm " }).selfApprove, "/lgtm");
-  assert.equal(configSchema.parse({ selfApprove: "" }).selfApprove, "");
-  assert.ok(!configSchema.safeParse({ selfApprove: "/approve\nnow" }).success);
+  assert.equal(workflowSchema.parse({}).selfApprove, "/approve");
+  assert.equal(workflowSchema.parse({ selfApprove: "  /lgtm " }).selfApprove, "/lgtm");
+  assert.equal(workflowSchema.parse({ selfApprove: "" }).selfApprove, "");
+  assert.ok(!workflowSchema.safeParse({ selfApprove: "/approve\nnow" }).success);
 });

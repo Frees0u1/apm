@@ -1,0 +1,66 @@
+// Skill linter (CI): the Agent Skills format rules (https://agentskills.io/specification) plus this kit's own:
+// relative links resolve, and every `apm-flow <command>` a skill mentions exists.
+import fs from "node:fs";
+import path from "node:path";
+import { splitFrontmatter } from "./skills.mjs";
+
+// Top-level apm-flow commands; skills may only mention these (bin/apm-flow.mjs dispatches on them).
+export const CLI_COMMANDS = ["init", "doctor", "skills", "labels", "schedule", "hooks", "identity", "memory", "status", "pool", "promote", "watch", "pr-label", "audit", "dispatch", "report", "quota", "review", "state", "lint", "version", "help"];
+const PORTABLE_KEYS = ["name", "description", "license", "compatibility", "metadata", "allowed-tools"];
+const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const MAX_LINES = 500;
+
+// kind: "skill" (SKILL.md in a folder named like the skill) or "agent" (agents/<name>.md).
+export function lintText(text, { kind, dirName, exists = () => true, commands = [] }) {
+  const problems = [];
+  if (!/^---\r?\n/.test(text)) return ["frontmatter must start on line 1 with ---"];
+  let data, body;
+  try {
+    ({ data, body } = splitFrontmatter(text));
+  } catch (e) {
+    return [`frontmatter is not valid YAML: ${e.message.split("\n")[0]}`];
+  }
+  if (!data) return ["frontmatter is not closed with ---"];
+  const { name, description, compatibility, metadata } = data;
+  if (typeof name !== "string" || !NAME_RE.test(name) || name.length > 64) problems.push("name: 1-64 characters of a-z, 0-9 and single hyphens");
+  if (kind === "skill" && name !== dirName) problems.push(`name "${name}" must match the folder name "${dirName}"`);
+  if (kind === "agent" && name !== dirName) problems.push(`name "${name}" must match the file name "${dirName}"`);
+  if (typeof description !== "string" || !description.trim() || description.length > 1024) problems.push("description: 1-1024 characters saying what it does and when to use it");
+  if (compatibility !== undefined && (typeof compatibility !== "string" || compatibility.length > 500)) problems.push("compatibility: a string of at most 500 characters");
+  if (metadata !== undefined && (typeof metadata !== "object" || Object.values(metadata).some((v) => typeof v !== "string"))) problems.push("metadata: a map of string values");
+  if (metadata?.version) problems.push("metadata.version is stamped at install time; do not set it in the source");
+  const allowed = kind === "agent" ? [...PORTABLE_KEYS, "tools", "model"] : PORTABLE_KEYS;
+  const extra = Object.keys(data).filter((k) => !allowed.includes(k));
+  if (extra.length) problems.push(`keys outside the portable set: ${extra.join(", ")}`);
+  const lines = text.split("\n").length;
+  if (lines > MAX_LINES) problems.push(`${lines} lines; keep it under ${MAX_LINES} and move detail into references/`);
+  for (const [, target] of body.matchAll(/\]\(([^)\s]+)\)/g)) {
+    if (/^(https?:|mailto:|#)/.test(target)) continue;
+    if (!exists(target.split("#")[0])) problems.push(`broken link: ${target}`);
+  }
+  const used = new Set([...body.matchAll(/\bapm-flow ([a-z][a-z-]*)/g)].map((m) => m[1]));
+  for (const c of used) if (commands.length && !commands.includes(c)) problems.push(`mentions unknown command: apm-flow ${c}`);
+  return problems;
+}
+
+// Lints every skill folder and agent file; returns ["path: problem"].
+export function lintAll(skillsDir, agentsDir, commands) {
+  const out = [];
+  const lintFile = (file, kind, dirName) => {
+    const base = path.dirname(file);
+    const exists = (rel) => fs.existsSync(path.resolve(base, rel));
+    for (const p of lintText(fs.readFileSync(file, "utf8"), { kind, dirName, exists, commands })) out.push(`${path.relative(path.dirname(skillsDir), file)}: ${p}`);
+  };
+  for (const d of fs.readdirSync(skillsDir)) {
+    const file = path.join(skillsDir, d, "SKILL.md");
+    if (!fs.existsSync(file)) {
+      out.push(`skills/${d}: missing SKILL.md`);
+      continue;
+    }
+    lintFile(file, "skill", d);
+    const scripts = path.join(skillsDir, d, "scripts");
+    if (fs.existsSync(scripts)) for (const s of fs.readdirSync(scripts)) if (!(fs.statSync(path.join(scripts, s)).mode & 0o111)) out.push(`skills/${d}/scripts/${s}: not executable`);
+  }
+  if (fs.existsSync(agentsDir)) for (const f of fs.readdirSync(agentsDir).filter((f) => f.endsWith(".md"))) lintFile(path.join(agentsDir, f), "agent", f.replace(/\.md$/, ""));
+  return out;
+}

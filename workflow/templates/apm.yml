@@ -1,0 +1,120 @@
+# APM workflow configuration. Reference: workflow/spec/config.md in the paseo-apm package.
+
+# Only these GitHub logins give signals (approve, reject, feedback, unblock replies).
+# The first one is requested as reviewer on agent PRs and assigned to agent issues.
+maintainers: [octocat]
+
+# human: agents write through the maintainer's own gh login (comments are told apart by markers and prefixes).
+# app: agents write as a GitHub App; see the identity section of the README.
+identity: human
+# With identity: app, the App's slug (github.com/apps/<slug>); only <slug>[bot] is trusted besides maintainers.
+# appSlug: my-agent-app
+
+# Agents start every title, body and comment with [<agent>], e.g. [claude].
+agentPrefix: true
+
+# The overseer writes its reports to the maintainer in this language (a BCP 47 tag such as en, zh-CN).
+report:
+  language: en
+
+# On a PR a maintainer opened (GitHub forbids self-approval), this exact comment after the newest commit approves it.
+approveCommand: /approve
+
+# Read by the verifier before every verdict; created by apm-flow init, maintained with apm-flow memory add.
+verifierMemory: .github/apm/verifier-memory.md
+
+# The APM board in Paseo reads these per repository.
+board:
+  unblockTo: PendingPick          # where "Reply & unblock" moves a blocked card
+  verdictPattern: "verdict|review"  # newest PR comment matching this near its start = the verdict
+
+branchPrefix: agent/issue-
+worktreeDir: .worktrees
+# How issue bodies declare dependencies; the dispatcher skips issues whose dependencies are still open.
+dependsPattern: 'Depends on #(\d+)'
+# Native GitHub issue types; [] when the repository has none.
+issueTypes: [Bug, Feature, Task]
+# Mirror state labels into GitHub's native issue Status field.
+nativeStatus: false
+
+commands:
+  test: npm test
+  # Run once in a new agent worktree, e.g. npm ci; empty means nothing.
+  setup: ""
+  # Run in the primary checkout after a merge; empty means no deploy step.
+  deploy: ""
+
+dispatch:
+  provider: claude
+  maxImplementers: 5
+  timeoutMinutes: 240
+  cooldownMinutes: 30
+  # Backlog issues the overseer and the dispatcher may pick on their own when PendingPick is empty
+  # (workflow/spec/states.md, section 1.1).
+  backlog:
+    enabled: true
+    quotaPercent: 70   # only while every quota window is below this; keep it under quota.pausePercent
+    maxPerRun: null    # null: up to dispatch.maxImplementers
+    exclude: []        # label names kept out of the pick, e.g. [Area:Design]
+
+# Jobs `apm-flow schedule install` sets up (launchd on macOS, systemd user timers on Linux): dispatch, report, audit.
+# Do not schedule dispatch while an interactive overseer works the same repository.
+schedule:
+  jobs: []
+  intervalMinutes: 10
+
+quota:
+  enabled: false
+  pausePercent: 90
+
+# Round two of apm-polish-pr: independent reviewers in parallel, planned by `apm-flow review plan`.
+# providers: who reviews, round-robin in this order ([] = dispatch.provider, then every provider configured below).
+# domains: [{name, paths: [globs], focus}] replaces the built-in frontend/backend/docs split.
+review:
+  providers: []
+  maxReviewers: 2
+
+# Overrides for the built-in provider adapters (claude, codex). Placeholders: {prompt} {model} {cwd}.
+# An argument whose placeholder expands to an empty value is dropped.
+#
+# `command` lines below are an opt-in, at your own risk: headless agents act on issue and PR text, which anyone who
+# can comment can influence, and these flags turn off every permission check (claude) or the sandbox (codex). Use
+# them only on a machine and repository you trust, never with secrets the agent can reach. Without them, allow the
+# tools headless runs need in each provider's own settings (README, "Headless permissions").
+providers: {}
+#  claude:
+#    models: { S: sonnet, default: opus }
+#    review: {skill: code-review, command: [claude, -p, "Review {base}...{head}, files {files}, focus {focus}"]}
+#    command: [claude, -p, "{prompt}", "--model={model}", --dangerously-skip-permissions]
+#  codex:            # list a provider here to make it a reviewer too
+#    command: [codex, exec, --dangerously-bypass-approvals-and-sandbox, -C, "{cwd}", "--model={model}", "{prompt}"]
+
+# Desktop notifications from the dispatcher and the report job. Placeholders: {title} {message}.
+notify: []
+#  macOS: [osascript, -e, 'display notification "{message}" with title "{title}"']
+#  Linux: [notify-send, "{title}", "{message}"]
+
+labels:
+  - {name: Backlog, group: state, color: "cfd3d7", description: "OK to schedule; maintainer- or agent-filed"}
+  - {name: Triage, group: state, color: "F9D0C4", description: "A maintainer must decide first"}
+  - {name: PendingPick, group: state, color: "0E8A16", description: "Ready for an agent to pick up"}
+  - {name: Working, group: state, color: "FBCA04", description: "An agent is working on it"}
+  - {name: PendingDesign, group: state, color: "C5DEF5", description: "Design draft on a draft PR; convert to Ready for review to accept"}
+  - {name: PendingReview, group: state, color: "1D76DB", description: "PR waits for approval, or a merged change is being verified"}
+  - {name: Blocked, group: state, color: "B60205", description: "Waiting on a maintainer; see the blocker comment"}
+  - {name: "Priority:P0", group: priority, color: "B60205", description: "Broken or losing data"}
+  - {name: "Priority:P1", group: priority, color: "D93F0B", description: "Clear pain"}
+  - {name: "Priority:P2", group: priority, color: "C5DEF5", description: "Nice to have"}
+  - {name: "Priority:P3", group: priority, color: "BFD4F2", description: "Low priority"}
+  - {name: "Size:S", group: size, color: "EDEDED", description: "About an hour"}
+  - {name: "Size:M", group: size, color: "BFBFBF", description: "One to three hours"}
+  - {name: "Size:L", group: size, color: "CD7BDE", description: "Larger; split it first"}
+  - {name: Explore, group: mode, color: "C2E0C6", description: "Delivers a research report"}
+  - {name: Design, group: mode, color: "7057FF", description: "Design draft first, on a draft PR"}
+# The repository's own labels: group area or custom (any number; the kit never reads them). Do not reuse a kit
+# group's key (Priority:, Size:, Source:) here. Existing labels can be renamed into the list with aliases.
+# See workflow/spec/labels.md in the kit.
+#  - {name: "Area:Billing", group: area, color: "1D76DB"}
+#  - {name: "Area:影视", group: area, color: "1D76DB"}
+#  - {name: "Platform:iOS", group: custom, color: "C5DEF5"}
+#  - {name: "Priority:P1", group: priority, color: "D93F0B", aliases: [high-priority]}   # renames an old label

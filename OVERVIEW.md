@@ -10,33 +10,24 @@ A board for repositories where people and AI agents share the work, driven by is
 
 ## Setup
 
-Requires the GitHub CLI on the daemon machine (`gh auth login`). Open the board and choose a repository (everything else is under the gear button), or write `~/.config/apm/config.json` (override with `APM_CONFIG`):
+Requires the GitHub CLI on the daemon machine (`gh auth login`). Open the board and choose one or more repositories. The gear button holds the board's own settings, which Paseo stores for this host:
 
-```json
-{
-  "repos": ["owner/name"],
-  "stateLabels": ["Backlog", "Todo", "In progress", "In review"],
-  "ghUser": "",
-  "ghPath": "gh",
-  "verdictPattern": "verdict|review",
-  "blocked": {
-    "label": "Blocked",
-    "markerPattern": "<!-- blocked",
-    "template": "<!-- blocked -->\n**Reason**\n\n{reason}\n\n**Needed**\n\n{needed}\n"
-  }
-}
-```
+- **Repositories**: merged on both boards; cards name their repository when there are several.
+- **Account**: which logged-in `gh` account to act as; empty means the active one.
+- **gh path**: the `gh` command or its full path.
 
-- `repos`: one or more repositories, merged on both boards; cards name their repository when there are several. An older config with a single `"repo"` still works and is saved as `repos` next time.
-- `stateLabels`: the columns, in order. They must exist as labels in the repo.
-- `ghUser`: which logged-in `gh` account to act as; empty means the active one.
-- `verdictPattern`: the newest PR comment whose start matches this regex is shown as the verdict in the summary.
-- `selfApprove`: GitHub does not let you approve your own pull request, so **Approve** on your own PR posts this comment instead (default `/approve`; empty turns it off). The PR counts as approved while that comment is newer than its latest commit.
-- `blocked.label`: the state label that means "waiting on me". The feature is off when it is not one of `stateLabels`.
-- `blocked.markerPattern`: a regex that the first line of a blocker comment must start with. Widen it to also match comments other tools write, for example `<!-- (blocked|agent:needs-user)`.
-- `blocked.unblockTo`: where **Reply & unblock** moves a blocked card. It must be a state label other than the blocked one; when empty, the first other column is used.
-- `blocked.template`: the comment posted when you block a card. `{reason}` and `{needed}` are filled in, and its first line must match `markerPattern`.
+Everything about the workflow comes from each repository's own `.github/apm.yml` on its default branch (see the [workflow kit](workflow/spec/config.md)), read through the GitHub API and cached for a minute:
+
+- the columns are the labels with `group: state`, in order (default `Backlog`, `Triage`, `PendingPick`, `Working`, `PendingDesign`, `PendingReview`, `Blocked`);
+- `Blocked` means "waiting on me". Blocking a card posts `board.blockedTemplate` (default: an `<!-- apm:blocked -->` comment with **Reason** and **Needed**), and the newest `apm:blocked` or `apm:needs-user` comment shows on the card;
+- `board.unblockTo` is where **Reply & unblock** moves a card (default `PendingPick`);
+- `approveCommand` is what **Approve** posts on your own PR, since GitHub forbids approving it (default `/approve`). The PR counts as approved while that comment is newer than its latest commit;
+- `board.verdictPattern` picks the newest PR comment shown as the verdict in the summary (default `verdict|review`).
+
+A repository without the file uses these defaults. A bad value falls back to its default and shows an error on the board. Settings lists the values in effect per repository, with a link to the file.
+
+Upgrading from 0.1: the first start imports the repositories and gh settings once from `~/.config/apm/config.json` (or `APM_CONFIG`). The file is left in place, and its workflow keys are no longer read; move them into each repository's `.github/apm.yml`.
 
 ## Data and permissions
 
-Reads and writes go only to GitHub through your local `gh`: issue labels (move), issue comments (block, reply) and PR reviews (approve). Nothing else is stored besides the config file.
+Reads and writes go only to GitHub through your local `gh`: issue labels (move), issue comments (block, reply) and PR reviews (approve). Nothing else is stored besides the plugin settings in Paseo.

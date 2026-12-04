@@ -1,0 +1,492 @@
+#!/usr/bin/env node
+// apm-flow: the APM workflow kit's CLI. `apm-flow help` lists the commands.
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { CONFIG_PATH, KIT_ROOT, loadConfig, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
+import { dispatch } from "../workflow/lib/dispatch.mjs";
+import { failures, formatDoctor, runDoctor } from "../workflow/lib/doctor.mjs";
+import { makeGh } from "../workflow/lib/github.mjs";
+import { hooks } from "../workflow/lib/hooks.mjs";
+import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
+import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
+import { audit, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
+import { isUnsandboxed, providerNames, resolveProvider } from "../workflow/lib/providers.mjs";
+import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
+import * as envelope from "../workflow/lib/report.mjs";
+import * as review from "../workflow/lib/review.mjs";
+import * as schedule from "../workflow/lib/schedule.mjs";
+import * as skills from "../workflow/lib/skills.mjs";
+import { repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
+import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
+import { backlogBudget, currentQuota, quotaGate, report, watch } from "../workflow/lib/watch.mjs";
+
+const HELP = `apm-flow ${skills.VERSION}: the APM agent workflow kit
+
+Setup
+  init [--maintainer <login>] [--force]     write ${CONFIG_PATH}, issue forms and PR template
+  doctor [--json] [--offline]               check every requirement; exits 1 with a fix per failure
+  skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
+  labels sync [--prune] [--dry-run]         make GitHub labels match ${CONFIG_PATH}
+  labels check [--json]                     labels and every issue against the rules
+  schedule install|uninstall <job...>       ${SCHEDULE_JOBS.join(", ")} (launchd on macOS, systemd on Linux)
+  schedule print <job> [--format launchd|systemd|cron]
+  hooks install|uninstall|status --provider claude [--scope user|project]
+                                            the optional overseer guard (providers with PreToolUse hooks)
+  identity path|token                       the GitHub App wrapper dir, or a token (identity: app)
+  memory path|check                         the verifier memory file, and its size and sections
+  memory add --section <${Object.keys(SECTIONS).join("|")}> [--] "<entry>"
+  memory collect --pr <n>|--issue <n>       add the lessons a verifier proposed in its latest apm:report comment
+
+Work
+  status [--json] [--fast]                  what needs whom; exit 1 when the maintainer is needed
+  pool                                      PendingPick issues not yet dispatched or deferred, then ranked
+                                            Backlog candidates when capacity and quota allow
+  promote <issue> [--provider <name>]       move a Backlog candidate to PendingPick with an apm:promoted
+                                            comment (--provider picks the comment prefix)
+  watch [<number:signal>...]                block until something needs the overseer, then print why
+  pr-label <pr> <Working|PendingDesign|PendingReview|none>
+  audit [--dry-run]                         tick tracker checklists, report label problems, sync Status
+  dispatch [--dry-run]                      run agents headless through the configured provider
+  report [--force] [--dry-run]              notify when what needs the maintainer changed
+  report parse [--pr <n>|--issue <n>] [--record --role <role> [--number <n>] [--agent <id>]] [--json]
+                                            validate an agent's apm-report block (stdin, or the latest
+                                            apm:report comment) and print one routing line
+                                            (a missing v or next is filled in; a wrong next is an error)
+  report post --pr <n>|--issue <n>          post the message on stdin as an apm:report comment (strict)
+  report template --role <r> --status <s> [--issue <n>] [--pr <n>]
+                                            print a valid apm-report block to fill in
+  quota [check|resume [--hours <n>]]        the optional quota guard
+  review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
+  state                                     print this repository's state directory
+
+Maintenance
+  lint                                      lint the kit's own skills and agents
+  version`;
+
+const argv = process.argv.slice(2);
+// Flags and options are looked up only before `--`; everything after it is positional.
+const flagIndex = (name) => {
+  const i = argv.indexOf(name);
+  const end = argv.indexOf("--");
+  return end >= 0 && i > end ? -1 : i;
+};
+// Positional arguments from index `from`, without the `--` separator.
+const positional = (from) => {
+  const a = argv.slice(from);
+  const i = a.indexOf("--");
+  if (i >= 0) a.splice(i, 1);
+  return a;
+};
+const flag = (name) => {
+  const i = flagIndex(name);
+  if (i < 0) return false;
+  argv.splice(i, 1);
+  return true;
+};
+const option = (name, fallback) => {
+  const i = flagIndex(name);
+  if (i < 0) return fallback;
+  const v = argv[i + 1];
+  argv.splice(i, 2);
+  return v;
+};
+const fail = (msg) => {
+  console.error(msg);
+  process.exit(2);
+};
+
+// The flags each command accepts (true: takes a value), keyed by "command sub" or "command". Anything else is a usage
+// error before the command runs, so an unsupported flag never reaches a command that writes (`labels sync --help`
+// once ran the sync).
+const FLAGS = {
+  init: { "--maintainer": true, "--force": false },
+  doctor: { "--json": false, "--offline": false },
+  skills: { "--provider": true, "--scope": true, "--force": false },
+  "labels sync": { "--prune": false, "--dry-run": false },
+  "labels check": { "--json": false },
+  status: { "--json": false, "--fast": false },
+  promote: { "--provider": true },
+  watch: { "--interval": true },
+  audit: { "--dry-run": false },
+  dispatch: { "--dry-run": false },
+  report: { "--force": false, "--dry-run": false },
+  "report parse": { "--pr": true, "--issue": true, "--number": true, "--record": false, "--json": false, "--role": true, "--agent": true },
+  "report post": { "--pr": true, "--issue": true },
+  "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true },
+  quota: { "--hours": true },
+  review: { "--base": true, "--json": false },
+  schedule: { "--format": true },
+  hooks: { "--provider": true, "--scope": true },
+  memory: { "--section": true, "--pr": true, "--issue": true },
+};
+
+// The HELP lines for one command, with their continuation lines.
+function usage(cmd) {
+  const lines = HELP.split("\n");
+  const out = [];
+  lines.forEach((l, i) => {
+    if (l !== `  ${cmd}` && !l.startsWith(`  ${cmd} `)) return;
+    out.push(l);
+    for (let j = i + 1; /^ {6,}\S/.test(lines[j] || ""); j++) out.push(lines[j]);
+  });
+  return out.length ? `Usage:\n${out.join("\n")}` : HELP;
+}
+
+// --help/-h prints the command's usage and exits 0; an unknown flag exits 2. Both before anything runs.
+function checkArgs(cmd, args) {
+  const allowed = FLAGS[`${cmd} ${args[0]}`] || FLAGS[cmd] || {};
+  const bad = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--") break;
+    if (a === "--help" || a === "-h") {
+      console.log(usage(cmd));
+      process.exit(0);
+    }
+    if (!/^--[a-z]|^-[a-zA-Z]$/.test(a)) continue; // "- rule" or "-5" is a value, not a flag
+    if (!(a in allowed)) bad.push(a);
+    else if (allowed[a]) i++;
+  }
+  if (bad.length) fail(`apm-flow ${cmd}: unknown flag ${bad.join(", ")} (put \`--\` before a value that starts with -)\n${usage(cmd)}`);
+}
+
+const ctx = () => {
+  const config = loadConfig(repoRoot());
+  return { config, gh: makeGh(config.root) };
+};
+const doctorGate = () => failures(runDoctor({ cwd: process.cwd(), offline: true })).map((r) => `${r.id}: ${r.detail}`);
+
+const readStdin = () => fs.readFileSync(0, "utf8");
+
+// Exit codes for parse: 0 valid, 1 invalid (ask the agent once to resend), 3 invalid again (stuck).
+function reportCommand(sub) {
+  const pr = option("--pr");
+  const issue = option("--issue");
+  // --number names the issue (or PR) a report on stdin belongs to, for --record; --issue/--pr read GitHub instead.
+  const number = option("--number");
+  const target = pr || issue;
+  for (const n of [target, number]) if (n && !/^\d+$/.test(n)) fail("--pr, --issue and --number take a number");
+  if (sub === "template") {
+    try {
+      return console.log(envelope.reportTemplate(option("--role"), option("--status"), { issue: issue ? Number(issue) : null, pr: pr ? Number(pr) : null }));
+    } catch (e) {
+      fail(`report template --role <role> --status <status> [--issue <n>] [--pr <n>]: ${e.message}`);
+    }
+  }
+  if (sub === "post") {
+    if (!target) fail("report post --pr <n>|--issue <n> < message");
+    const text = readStdin();
+    const { errors } = envelope.extractReport(text);
+    if (errors.length) fail(`not posted: ${errors.join("; ")}`);
+    ctx().gh.comment(Number(target), envelope.reportComment(text));
+    return console.log(`posted on ${pr ? "PR" : "issue"} #${target}`);
+  }
+  const record = flag("--record");
+  const json = flag("--json");
+  const role = option("--role");
+  const agent = option("--agent");
+  let text;
+  if (target) {
+    const { config, gh } = ctx();
+    let items = gh.issueItems(Number(target));
+    // Implementers post on their PR once it exists: --issue also reads the issue's agent PR.
+    if (issue) {
+      const prs = gh.json("pr", "list", "--head", `${config.branchPrefix}${issue}`, "--state", "all", "--json", "number") || [];
+      for (const p of prs) items = items.concat(gh.issueItems(p.number));
+    }
+    text = envelope.latestReport(items, config);
+  } else text = readStdin();
+  const { report: r, errors } = envelope.extractReport(text, { lenient: true });
+  if (record) {
+    const key = issue || number;
+    const ref = r ? (r.issue ? `#${r.issue}` : r.pr ? `PR #${r.pr}` : "setup") : key ? `#${key}` : pr ? `PR #${pr}` : null;
+    const who = r?.role ?? role;
+    // Without a number an invalid report would land on a shared key and mark other agents stuck.
+    if (!r && (!who || !ref)) fail("--record of an invalid report needs --role and --issue, --pr or --number");
+    const file = path.join(stateDir(repoRoot()), "agents.md");
+    const old = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+    const entry = r ? { ref, role: who, status: r.status, next: r.next, id: agent } : envelope.missEntry(envelope.statusOf(old, ref, who), ref, who, agent);
+    fs.writeFileSync(file, envelope.recordLine(old, entry));
+    if (!r) {
+      console.log(`${ref} ${who} ${entry.status} -> ${entry.next} · ${errors.join("; ")}`);
+      return process.exit(entry.status === "stuck" ? 3 : 1);
+    }
+  }
+  if (!r) {
+    console.log(`invalid report · ${errors.join("; ")}`);
+    return process.exit(1);
+  }
+  console.log(json ? JSON.stringify({ ...r, action: envelope.routeOf(r).action }) : envelope.formatLine(r));
+}
+
+async function main() {
+  if (CLI_COMMANDS.includes(argv[0]) && !["help", "version"].includes(argv[0])) checkArgs(argv[0], argv.slice(1));
+  const [cmd, sub, ...rest] = argv;
+  switch (cmd) {
+    case undefined:
+    case "help":
+    case "--help":
+    case "-h":
+      return console.log(HELP);
+    case "version":
+    case "--version":
+      return console.log(skills.VERSION);
+
+    case "init": {
+      const root = repoRoot();
+      const force = flag("--force");
+      const file = path.join(root, CONFIG_PATH);
+      let maintainer = option("--maintainer");
+      if (fs.existsSync(file) && !force) console.log(`${CONFIG_PATH} exists, kept (use --force to replace)`);
+      else {
+        if (!maintainer) {
+          try {
+            maintainer = execFileSync("gh", ["api", "user", "--jq", ".login"], { encoding: "utf8" }).trim();
+          } catch {
+            fail("Could not read your GitHub login. Pass --maintainer <login>.");
+          }
+        }
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const tpl = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.yml"), "utf8");
+        fs.writeFileSync(file, tpl.replace("maintainers: [octocat]", `maintainers: [${maintainer}]`));
+        console.log(`wrote ${CONFIG_PATH}`);
+      }
+      const gh = path.join(KIT_ROOT, "templates", "github");
+      for (const rel of walk(gh)) {
+        const to = path.join(root, ".github", rel);
+        if (fs.existsSync(to) && !force) continue;
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.copyFileSync(path.join(gh, rel), to);
+        console.log(`wrote .github/${rel}`);
+      }
+      const memory = path.join(root, loadConfig(root).verifierMemory);
+      if (!fs.existsSync(memory)) {
+        fs.mkdirSync(path.dirname(memory), { recursive: true });
+        fs.writeFileSync(memory, MEMORY_TEMPLATE);
+        console.log(`wrote ${path.relative(root, memory)} (empty; the apm-setup skill fills it in)`);
+      }
+      return console.log("Next: review the files, then `apm-flow labels sync` and `apm-flow skills install --provider <name>`.");
+    }
+
+    case "doctor": {
+      const results = runDoctor({ offline: flag("--offline") });
+      console.log(argv.includes("--json") ? JSON.stringify({ ok: !failures(results).length, version: skills.VERSION, checks: results }, null, 2) : formatDoctor(results));
+      return process.exit(failures(results).length ? 1 : 0);
+    }
+
+    case "skills": {
+      const provider = option("--provider");
+      const scope = option("--scope", "user");
+      const force = flag("--force");
+      if (!["user", "project"].includes(scope)) fail("--scope is user or project");
+      let config, root;
+      try {
+        root = repoRoot();
+        config = loadConfig(root);
+      } catch {
+        // Installing at user scope works outside a configured repository.
+        if (scope === "project") throw new Error(`Project scope needs ${CONFIG_PATH}; run apm-flow init first.`);
+        config = { providers: {} };
+        root = process.cwd();
+      }
+      if (!provider) fail(`--provider is required: ${providerNames(config).join(", ")}`);
+      if (sub === "install" || sub === "update") return skills.install(config, provider, scope, root, { force }).forEach((e) => console.log(`installed ${e}`));
+      if (sub === "uninstall") return skills.uninstall(config, provider, scope, root).forEach((e) => console.log(`removed ${e}`));
+      if (sub === "list") return skills.installed(config, provider, scope, root).forEach((u) => console.log(`${u.version ?? "missing"}\t${u.entry}`));
+      return fail("skills install|update|uninstall|list --provider <name> [--scope user|project]");
+    }
+
+    case "labels": {
+      const { config, gh } = ctx();
+      if (sub === "sync") {
+        const r = labelsSync(config, gh, { prune: flag("--prune"), dryRun: flag("--dry-run") });
+        r.steps.forEach((s) => console.log(s));
+        r.warnings.forEach((w) => console.log(`warning: ${w}`));
+        return console.log(r.steps.length ? "" : "labels already in sync");
+      }
+      if (sub === "check") {
+        const r = labelsCheck(config, gh);
+        if (flag("--json")) console.log(JSON.stringify(r, null, 2));
+        else [...r.problems, ...r.warnings.map((w) => `warning: ${w}`)].forEach((l) => console.log(l));
+        return process.exit(r.problems.length ? 1 : 0);
+      }
+      return fail("labels sync|check");
+    }
+
+    case "status": {
+      const { config, gh } = ctx();
+      const sum = summarize(scan(config, gh, { withUnanswered: !flag("--fast") }));
+      console.log(flag("--json") ? JSON.stringify({ ...sum, needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}`);
+      return process.exit(needsUser(sum) ? 1 : 0);
+    }
+    case "pool": {
+      const { config, gh } = ctx();
+      const { items, notes } = pool(config, gh, backlogBudget(config, stateDir(config.root)));
+      return [...items, ...notes].forEach((l) => console.log(l));
+    }
+    case "promote": {
+      const { config, gh } = ctx();
+      if (!/^\d+$/.test(sub || "")) fail("promote <issue> [--provider <name>]");
+      const prefix = config.agentPrefix ? `${resolveProvider(config, option("--provider", config.dispatch.provider)).prefix} ` : "";
+      const c = promote(config, gh, Number(sub), prefix);
+      return console.log(`#${sub} Backlog -> PendingPick (${c.why})`);
+    }
+    case "watch": {
+      const { config, gh } = ctx();
+      const interval = Number(option("--interval", "120")) * 1000;
+      return console.log(`${envelope.OVERSEER_REMINDER}\n\n${await watch(config, gh, positional(1), { intervalMs: interval })}`);
+    }
+    case "pr-label": {
+      const { gh } = ctx();
+      if (!/^\d+$/.test(sub || "") || !rest[0]) fail("pr-label <pr> <state|none>");
+      return console.log(`PR #${sub}: ${prLabel(gh, Number(sub), rest[0])}`);
+    }
+    case "audit": {
+      const { config, gh } = ctx();
+      return audit(config, gh, { dryRun: flag("--dry-run") }).forEach((l) => console.log(l));
+    }
+    case "dispatch": {
+      const { config } = ctx();
+      return dispatch(config, { dryRun: flag("--dry-run"), doctor: doctorGate });
+    }
+    case "report": {
+      if (["parse", "post", "template"].includes(sub)) return reportCommand(sub);
+      const { config, gh } = ctx();
+      const msg = report(config, gh, { force: flag("--force"), dryRun: flag("--dry-run") });
+      return msg && console.log(msg);
+    }
+    case "quota": {
+      const { config } = ctx();
+      const dir = stateDir(config.root);
+      if (sub === "resume") {
+        const hours = Number(option("--hours", "5"));
+        fs.rmSync(path.join(dir, "PAUSED"), { force: true });
+        writeJson(path.join(dir, "override.json"), { until: Date.now() + hours * 3600_000 });
+        return console.log(`resumed; the guard ignores usage for ${hours} h unless the provider refuses work`);
+      }
+      if (!config.quota.enabled) return console.log("quota guard is off (quota.enabled in .github/apm.yml)");
+      const gate = quotaGate(config, dir);
+      console.log(JSON.stringify(currentQuota(config, dir)));
+      console.log(gate);
+      return process.exit(gate === "ok" ? 0 : 3);
+    }
+    case "review": {
+      if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
+      const config = loadConfig(repoRoot());
+      const base = option("--base", review.defaultBase(config.root));
+      const slices = review.plan(config, review.changedFiles(config.root, base), { base });
+      return console.log(flag("--json") ? JSON.stringify({ base, slices }, null, 2) : review.formatPlan(slices));
+    }
+    case "state": {
+      return console.log(stateDir(repoRoot()));
+    }
+
+    case "schedule": {
+      const { config } = ctx();
+      const slug = repoSlug(config.root);
+      const kind = option("--format", schedule.platformKind());
+      const named = argv.slice(2);
+      const jobs = sub === "print" ? named.slice(0, 1) : named.length ? named : config.schedule.jobs;
+      if (!jobs.length || jobs.some((j) => !SCHEDULE_JOBS.includes(j))) fail(`jobs: ${SCHEDULE_JOBS.join(", ")}`);
+      const bin = fs.realpathSync(process.argv[1]);
+      const tools = ["git", "gh", "node", ...providerNames(config).map((p) => (config.providers[p]?.command || [p])[0])];
+      const spec = (job) => ({
+        name: schedule.unitName(slug, job),
+        program: [process.execPath, bin, ...schedule.JOBS[job]],
+        cwd: config.root,
+        pathEnv: schedule.jobPath(tools),
+        intervalMinutes: config.schedule.intervalMinutes,
+        logFile: path.join(stateDir(config.root), "logs", `${job}.log`),
+      });
+      if (sub === "print") {
+        const s = spec(jobs[0]);
+        if (kind === "launchd") return console.log(schedule.renderLaunchd(s));
+        if (kind === "systemd") {
+          const u = schedule.renderSystemd(s);
+          return console.log(`# ${s.name}.service\n${u.service}\n# ${s.name}.timer\n${u.timer}`);
+        }
+        return console.log(schedule.renderCron(s));
+      }
+      if (sub === "install" && jobs.includes("dispatch")) {
+        const unsandboxed = isUnsandboxed(resolveProvider(config, config.dispatch.provider).command);
+        console.warn(`warning: the dispatcher runs ${config.dispatch.provider} unattended on issue and PR text, which anyone who can comment can influence.${unsandboxed ? " Its command turns off permission checks or the sandbox, so it runs UNSANDBOXED." : ""}`);
+      }
+      if (kind === "cron") fail(`No launchd or systemd here. Add this to your crontab:\n${jobs.map((j) => schedule.renderCron(spec(j))).join("\n")}`);
+      if (sub === "install") return jobs.forEach((j) => console.log(`installed ${schedule.install(kind, spec(j)).join(", ")}`));
+      if (sub === "uninstall") return jobs.forEach((j) => console.log(`removed ${schedule.uninstall(kind, schedule.unitName(slug, j)).join(", ")}`));
+      return fail("schedule install|uninstall|print <job...>");
+    }
+
+    case "identity": {
+      if (sub === "path") return console.log(WRAPPER_DIR);
+      if (sub === "token") return process.stdout.write(await token(repoSlug(repoRoot())));
+      return fail("identity path|token");
+    }
+
+    case "hooks": {
+      if (!["install", "uninstall", "status"].includes(sub)) fail("hooks install|uninstall|status --provider <name>");
+      const provider = option("--provider");
+      const scope = option("--scope", "user");
+      if (!provider || !["user", "project"].includes(scope)) fail("--provider <name> [--scope user|project]");
+      const root = repoRoot();
+      return console.log(hooks(sub, loadConfig(root), provider, scope, root));
+    }
+
+    case "memory": {
+      const root = repoRoot();
+      const rel = loadConfig(root).verifierMemory;
+      const file = path.join(root, rel);
+      if (sub === "path") return console.log(rel);
+      if (!fs.existsSync(file)) fail(`${rel} is missing. Run \`apm-flow init\` or the apm-setup skill.`);
+      const text = fs.readFileSync(file, "utf8");
+      if (sub === "check") {
+        const problems = checkMemory(text);
+        console.log(problems.length ? problems.map((p) => `- ${p}`).join("\n") : `${rel}: ok`);
+        return process.exit(problems.length ? 1 : 0);
+      }
+      if (sub === "collect") {
+        const n = option("--pr") || option("--issue");
+        if (!/^\d+$/.test(n || "")) fail("memory collect --pr <n>|--issue <n>");
+        const { config, gh } = ctx();
+        const body = envelope.latestReport(gh.issueItems(Number(n)), config);
+        let next = text;
+        const added = extractProposals(body).filter((p) => {
+          const out = addEntry(next, p.section, p.entry);
+          next = out.text;
+          return out.added;
+        });
+        if (added.length) fs.writeFileSync(file, next);
+        console.log(added.length ? `added ${added.length} to ${rel}; land it in a PR` : "nothing new to add");
+        return process.exit(checkMemory(next).length ? 1 : 0);
+      }
+      if (sub !== "add") fail("memory path|check|add|collect");
+      const section = option("--section");
+      const entry = positional(2).join(" ");
+      const out = addEntry(text, section, entry);
+      if (!out.added) return console.log("An equivalent entry exists; nothing added.");
+      fs.writeFileSync(file, out.text);
+      const problems = checkMemory(out.text);
+      console.log(`added to ${rel}${problems.length ? `\nnow over the limit, prune it: ${problems.join("; ")}` : ""}`);
+      return process.exit(problems.length ? 1 : 0);
+    }
+
+    case "lint": {
+      const problems = lintAll(skills.SKILLS_SRC, skills.AGENTS_SRC, CLI_COMMANDS);
+      problems.forEach((p) => console.log(p));
+      console.log(problems.length ? `${problems.length} problem(s)` : "skills and agents pass");
+      return process.exit(problems.length ? 1 : 0);
+    }
+    default:
+      fail(`Unknown command "${cmd}". Run apm-flow help.`);
+  }
+}
+
+function walk(dir, rel = "") {
+  return fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(dir, path.join(rel, e.name)) : [path.join(rel, e.name)]));
+}
+
+main().catch((e) => {
+  console.error(e.message);
+  process.exit(1);
+});

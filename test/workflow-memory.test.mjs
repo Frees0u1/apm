@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parseConfig } from "../workflow/lib/config.mjs";
+import { memoryCheck } from "../workflow/lib/doctor.mjs";
+import { addEntry, checkMemory, extractProposals, MAX_LINES, TEMPLATE } from "../workflow/lib/memory.mjs";
+
+test("memory: the template is valid and entries land dated under their section", () => {
+  assert.deepEqual(checkMemory(TEMPLATE), []);
+  const a = addEntry(TEMPLATE, "pitfalls", "  Quote label   colors (labels.md)", "2026-01-02");
+  assert.ok(a.added);
+  const b = addEntry(a.text, "pitfalls", "Run the migration twice", "2026-01-03");
+  const lines = b.text.split("\n");
+  const at = lines.indexOf("## Recurring pitfalls");
+  assert.deepEqual(lines.slice(at + 1, at + 3), ["- 2026-01-02: Quote label colors (labels.md)", "- 2026-01-03: Run the migration twice"]);
+  assert.equal(lines[at + 3], "");
+  assert.equal(lines[at + 4], "## Intentional (not bugs)");
+});
+
+test("memory: duplicates are skipped regardless of date, case, punctuation and source", () => {
+  const { text } = addEntry(TEMPLATE, "checks", "Run `npm test` (CI).", "2026-01-02");
+  assert.equal(addEntry(text, "invariants", "run npm test", "2026-02-01").added, false);
+  assert.throws(() => addEntry(text, "lore", "x"), /section must be one of/);
+  assert.throws(() => addEntry(text, "checks", "   "), /empty/);
+});
+
+test("memory: missing sections and oversize files fail doctor with a fix", () => {
+  assert.equal(memoryCheck("m.md", null).ok, false);
+  assert.match(memoryCheck("m.md", null).fix, /apm-setup/);
+  assert.match(checkMemory("# Verifier memory\n").join(), /missing section "## Invariants"/);
+  let big = TEMPLATE;
+  for (let i = 0; i < MAX_LINES; i++) big = addEntry(big, "checks", `rule number ${i}`, "2026-01-01").text;
+  const r = memoryCheck("m.md", big);
+  assert.equal(r.ok, false);
+  assert.match(r.detail, /prune to at most/);
+});
+
+test("config: memory path, approve command and board keys are validated", () => {
+  const base = "maintainers: [alice]\nlabels: []\n";
+  const { config } = parseConfig(base);
+  assert.equal(config.verifierMemory, ".github/apm/verifier-memory.md");
+  assert.equal(config.approveCommand, "/approve");
+  assert.equal(config.board.unblockTo, "PendingPick");
+  const { errors } = parseConfig(`${base}verifierMemory: /etc/x.md\napproveCommand: "lgtm please"\nboard: {verdictPattern: "(", blockedTemplate: "no marker"}\n`);
+  for (const key of ["verifierMemory", "approveCommand", "board.verdictPattern", "board.blockedTemplate"]) assert.ok(errors.some((e) => e.startsWith(key)), key);
+});
+
+test("memory: verifier proposals are read from the Memory section only, known sections only", () => {
+  const report = "### Blocking\n- pitfalls: not a proposal\n\n### Memory\n- pitfalls: Quote YAML colors (PR #4)\n- lore: ignored\n  - checks:   Run tsc (CI)\n\n```apm-report\n{}\n```\n- pitfalls: after the block";
+  assert.deepEqual(extractProposals(report), [{ section: "pitfalls", entry: "Quote YAML colors (PR #4)" }, { section: "checks", entry: "Run tsc (CI)" }]);
+  assert.deepEqual(extractProposals("no memory here"), []);
+});

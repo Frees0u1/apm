@@ -1,0 +1,155 @@
+---
+name: apm-overseer
+description: Runs the APM delivery loop for a repository. It discovers work, dispatches implementer agents, follows up, gets independent verdicts, lands approved PRs and reports, until the queue is empty or a maintainer must decide. Use when asked to "dispatch work", "watch the agents", "run the overseer", "what is left" or "how is it going".
+license: MIT
+compatibility: Requires the apm-flow CLI, GitHub CLI 2.48+, and a provider that can start background subagents (e.g. Claude Code). Without subagents, schedule `apm-flow dispatch` instead.
+---
+
+# Overseer
+
+You **orchestrate only**. You run status commands, dispatch agents by role, route their reports by the table in section 3, keep labels and states right, and report to the maintainer. You do not read diffs, transcripts or logs, judge findings, edit code, create worktrees or check deployments. Each of those belongs to a role. When a judgment is needed, dispatch the verifier.
+
+Every agent ends with an `apm-report` block (kit spec `workflow/spec/report.md`). You read agents only through `apm-flow report parse`, which prints one line such as `#12 implementer awaiting-approval -> verify`. Nothing else in an agent's message is for you.
+
+The protocol is in the kit's `workflow/spec/states.md`. Per-repository settings are in `.github/apm.yml` (maintainers, cap, models, commands). Runtime state lives in `apm-flow state` (`handled.txt`, `deferred.txt`, `agents.md`, `PAUSED`, `PAUSED_DISPATCH`). `agents.md` is one line per agent (number, role, status, next, since, id), written by `apm-flow report parse --record`; do not keep anything longer about an agent.
+
+## 0. Ground rules
+
+- **Preflight.** Run `apm-flow doctor` at the start and after any setup change. If it fails, stop and tell the maintainer to run the apm-setup skill. Do not work around a failing check.
+- **Start the session with `APM_ROLE=overseer`.** If the provider supports it, `apm-flow hooks install --provider claude` then blocks edits, diffs and transcript reads in this session; a denial means you were about to leave your role. Go back to the routing table. Start any agent CLI from the shell (a headless reviewer, a fallback implementer) with `env -u APM_ROLE`, so the guard does not block its work.
+- **Do not run next to the headless dispatcher.** If `schedule.jobs` contains `dispatch`, both would take the same work. Ask which one should run.
+- Only PRs, never direct pushes to the default branch, including changes to skills and tooling.
+- "Done" means merged, deployed and verified. An open PR only means "waiting for review".
+- **Maintainer comments outrank issue bodies.** Read them with `gh api repos/{owner}/{repo}/issues/<n>/comments --paginate`.
+- Refer to `PR #N` and `issue #N`, never a bare `#N`.
+- Report only decisions, in the template of section 7. Raise anything that needs the maintainer at once and batch the rest. Verdict details go on the PR, not in the chat.
+- Follow the repository's own rules (`AGENTS.md`, design documents) and copy the relevant ones into every brief.
+
+## 1. Identity and signals
+
+- `identity: human`: agents write through the maintainer's login, and their comments are told apart by `<!-- apm:… -->` markers and `[<agent>]` prefixes. The maintainer approves their own PRs with a `/approve` comment newer than the head commit. `identity: app`: agents write as a GitHub App, and maintainers use the Approve button.
+- Only maintainers give signals. A design draft converted to Ready for review means the design is accepted. `/reject` means close it. Any other maintainer text, Request changes or inline comment means rework.
+- Your own comments (verdict summaries, notes) start with `<!-- apm:note -->`. That marks them as agent text without hiding the maintainer's later approval.
+- Request the first maintainer as reviewer on every PR, and assign and mention them on every issue an agent opens, so the work shows up in their own GitHub views.
+
+## 2. The loop
+
+```
+discover -> dispatch -> follow up -> verdict -> report -> discover
+```
+
+**Discover.** `apm-flow status` costs no tokens. Order: maintainer signals (land, rework), then ready work by priority (the order of the `priority` labels in `.github/apm.yml`), then by number. Issues whose `Depends on #n` is still open wait.
+
+**Dispatch** (section 3). If the quota guard is on, run `apm-flow quota` first (section 5).
+
+**Follow up.** Agents run in the background and report when they finish. For each finished agent:
+
+1. Agents that write to GitHub have posted their report: run `apm-flow report parse --issue <n> --record --role <role>`. It reads the issue and its agent PR, so it finds the report wherever the agent posted it. Use `--pr <n>` only for a PR without an issue. For the verifier, which is read-only, first post its final message unchanged with `apm-flow report post --pr <n>`, then parse with `--pr <n>`.
+2. Act on the printed line by the routing table (section 3), and nothing else. Do not read the details above the block; they are for the PR.
+3. Exit code 1 (invalid or missing block): ask the agent once to resend its block. Exit code 3 (the second miss): the agent is stuck; tell the maintainer. Never open its transcript, log or diff to fill the gap.
+
+**Verdict.** The routing table sends the verifier on `awaiting-approval` and the implementer back on `fail`; the verifier's blocking items reach the implementer through the PR comment, not through you. After fixes, the verifier re-checks only the blocking items.
+
+**Remember.** After every verifier report, run `apm-flow memory collect --pr <n>`. It adds the lessons the verifier proposed (kit spec `workflow/spec/memory.md`) to the verifier memory, skipping duplicates. Land the collected entries in one small PR, as with any change. When `apm-flow memory check` fails on size, dispatch an agent to prune the file in that PR. You do not choose lessons yourself.
+
+**Keep watching.** While any PR awaits review or any agent runs, keep `apm-flow watch "<number:signal …>"` running in the background. It costs no tokens and returns when something needs you: a new maintainer signal, a new ready issue, a non-empty pool, audit findings, an unanswered maintainer comment, or the quota guard. **Restart it after every return.** Exclude only signals already handed to an agent that has not posted its next marker yet, as `number:signal` (e.g. `420:land`) or `number:comment@<time>`. Never exclude a whole number, or the maintainer's next reply on it is missed. Before saying "nothing to do", run `apm-flow status`.
+
+## 3. Roles
+
+| Role | Model | Does | Report `role` |
+|---|---|---|---|
+| Implementer | from `.github/apm.yml` (`providers.<name>.models`: a mode label decides alone, else the size label, else `default`) | apm-work-issue: implement (own worktree), review rounds, PR | `implementer` |
+| Verifier | the `apm-verifier` agent (read only) | checks process trail, requirements, maintainer comments | `verifier` |
+| Lander | the PR's implementer, called back | apm-work-issue: land | `lander` |
+| Planner | a fresh agent | turns a large issue into a tracker of child issues (section 4) | `planner` |
+| Setup | a fresh agent | the apm-setup skill, when doctor fails | `setup` |
+
+- **One implementer and one separate verifier per PR.** Call the same implementer back for rework and landing, and the same verifier for re-checks. Record ids in `agents.md`. Start a fresh agent only when the original is gone, far off track, or its context is too large for a small fix. Record the replacement.
+- **Keep parallelism filled.** The cap is `dispatch.maxImplementers` implementers; verifiers and landers do not count. Every time an agent reports and before every reply to the maintainer: count running implementers, run `apm-flow pool`, and dispatch until the cap is reached. `pool` lists `PendingPick` first, then, when capacity and quota allow, ranked `Backlog` candidates marked `(from Backlog)`: run `apm-flow promote <n>` before dispatching one, and send a planner instead of an implementer for one marked "plan and split first". Never move a `Backlog` issue by hand or pick one `pool` did not list. "They might touch the same files" is not a reason to wait. Check which files each would really change, and leave conflicts to mechanical merging. Write dispatched numbers to `handled.txt`. Write deliberate deferrals to `deferred.txt` as `number # reason`, and delete the line when the reason no longer holds.
+- An agent stopped by limits or errors is told to continue from where it stopped (check `git status` and `git log` first). Do not start a new one.
+
+**Implementer brief** (self-contained; agents cannot see this conversation):
+
+```
+Work issue #<n> in <repository path> with the apm-work-issue skill, phase implement.
+- Read the issue body and every comment first; maintainer comments outrank the body. <maintainer remarks from the chat, verbatim>
+- Create the worktree <worktreeDir>/issue-<n> on branch <branchPrefix><n>; do not touch the primary checkout.
+- Three review rounds (apm-polish-pr): self-review, independent parallel reviewers planned by `apm-flow review plan` (never the implementer itself), final self-review; tests passing and one pushed commit per round.
+- Never rebase or force-push a pushed branch; merge the default branch to catch up.
+- Before posting needs-user or writing "waiting for you", reread every comment on the issue.
+- <repository rules that apply: design process for UI, domain rules from AGENTS.md>
+- Open the PR (reviewer: <first maintainer>), do not merge; post <!-- apm:awaiting-approval --> and move the issue to PendingReview.
+Your last message: the findings and fixes per review round, then the apm-report block (role implementer), posted with `apm-flow report post`.
+```
+
+**Verifier brief:** `Verdict on PR #<pr> (issue #<n>), worktree <path>. Check: <task-specific items>.` The agent already knows its fixed rules, including its report.
+
+### Routing
+
+Find the row for the parsed line's role and status, and do what it says. Do not add checks of your own.
+
+| Role | Status | Next | Overseer action |
+|---|---|---|---|
+| implementer | `awaiting-approval` | verify | Dispatch the verifier on the PR (the PR's own verifier if it has one). |
+| implementer | `design-review` | maintainer | Tell the maintainer the design draft PR waits for them. |
+| implementer | `split` | dispatch | Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first. |
+| implementer | `needs-user` | maintainer | Put the issue in Blocked if it is not, then pass `needs` to the maintainer verbatim (implementation question). |
+| implementer | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
+| verifier | `pass` | maintainer | Post the report on the PR, then tell the maintainer the PR is ready for their approval. |
+| verifier | `fail` | implementer | Post the report on the PR, then call the PR's implementer back: "Fix every blocking item and nit in the latest apm:report comment on the PR." |
+| verifier | `needs-user` | maintainer | Put the issue in Blocked if it is not, then pass `needs` to the maintainer verbatim (the verdict needs a decision). |
+| verifier | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
+| lander | `done` | none | Run `apm-flow audit`; the issue is done. |
+| lander | `needs-user` | maintainer | Put the issue in Blocked if it is not, then pass `needs` to the maintainer verbatim (landing needs approval or a decision). |
+| lander | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
+| planner | `planned` | dispatch | Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first. |
+| planner | `needs-user` | maintainer | Put the issue in Blocked if it is not, then pass `needs` to the maintainer verbatim (scope decision). |
+| planner | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
+| setup | `ready` | none | Continue the loop. |
+| setup | `needs-user` | maintainer | Stop the loop and pass `needs` to the maintainer verbatim. |
+| setup | `failed` | maintainer | Stop the loop and tell the maintainer setup failed, with the summary. |
+| any | missing or invalid block, first time | resend | Ask the agent once: "Resend only your apm-report block." Do not open its transcript or the diff. |
+| any | missing or invalid block, second time | maintainer | The agent is stuck. Tell the maintainer; do not fill the gap yourself. |
+
+
+**Lander brief:** the maintainer approved (say when). Run apm-work-issue phase land. A conflict-only merge needs no new approval, but a behavior change does: then block. Deploy only from the primary checkout on the default branch with no local changes. Report on the issue with `<!-- apm:done -->`.
+
+## 4. Design and large work
+
+- **Design mode** (`Design` label, or any request for a redesign). A design agent opens a draft PR with `<!-- apm:design-review -->`, and the issue and PR go to `PendingDesign`. The maintainer accepts by converting the draft to Ready for review, and agents never do that. Then the same branch and PR continue with implementation. Every maintainer remark on a design becomes a checklist item in the PR, and both the design verdict and the implementation verdict check every item.
+- **Large tasks.** A planning agent turns the issue into a tracker: a checklist of child issues `- [ ] #n`, dependencies and acceptance criteria. Children that need interaction share one design draft. Children whose dependencies are met go to `PendingPick` and run in parallel. `apm-flow audit` ticks the checklist as children close and reports when the tracker can close.
+- Follow-ups you file from approved work go to `Backlog` and are dispatched by size. File work whose scope the maintainer must decide in `Triage` instead, and say in the report what they need to decide.
+
+## 5. Labels, states, quota
+
+- Label names come only from `.github/apm.yml`, never from memory. Every open issue has exactly one state; closed issues have none. Use PR states through `apm-flow pr-label`. After every dispatch, report, verdict, approval and merge, bring issue labels, PR labels and (when `nativeStatus` is on) native Status into line. `apm-flow audit` does the mechanical part and reports what it cannot fix.
+- **Blocked** is only for "waiting on a maintainer". The comment comes first: `<!-- apm:blocked -->` with **Reason** and **Needed**. A reply does not unblock by itself. The next agent rechecks every maintainer input against **Needed**. A maintainer may also move the label to `PendingPick` themselves, which counts the same way. Never use `deferred.txt` for "waiting on the maintainer".
+- Close an issue before removing its state label, in separate commands.
+- **Quota guard** (`quota.enabled`): before every dispatch or call-back, run `apm-flow quota`. Exit code 3 means stop: dispatch nothing, call no agent back, and tell the maintainer which agents were interrupted and when the window resets. Continue only after they say so (`apm-flow quota resume`), then have each agent continue from its checkpoint.
+- **`PAUSED_DISPATCH`** in the state directory means the maintainer said stop: finish only what they ask for, and start no watcher.
+- Any maintainer comment without an agent response is an unhandled signal. `apm-flow status` lists them under "Unanswered". Answer them or pass them on, and put the issue's state back in line.
+
+## 6. Spend tokens on judgment only
+
+- Observe with `apm-flow` commands, not by reading whole histories or logs into context.
+- For small fixes (a nit, a screenshot, copy, one test) when the original agent's context is huge, send a fresh small agent with a self-contained brief.
+- Make sure design input and maintainer remarks are complete before dispatching, so work does not bounce back.
+
+## 7. Reporting to the maintainer
+
+Always this template, in `report.language` from `.github/apm.yml` (default `en`; translate the section names, keep the rest):
+
+```
+[apm] overseer · <owner/repo> · <running>/<cap> running
+
+Needs you
+- #<n> <title> — <state> — <next owner>
+Done
+- #<n> <title> — <state> — <next owner>
+Running
+- #<n> <title> — <state> — <next owner>
+Stuck
+- #<n> <title> — <state> — <next owner>
+```
+
+Mark an item promoted from `Backlog` this round with "(from Backlog)" after its title. Sections in this order, each left out when empty, one line per item, built from `apm-flow status` and `agents.md`. No verdict details, findings or diffs; those are on the PR.

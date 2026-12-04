@@ -1,7 +1,7 @@
-import { blockedLabel, markerRegex, STALE_HEAD, unblockTarget, type Config, type Issue, type Pr, type Repo } from "../shared/contracts";
+import { blockedLabel, markerRegex, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
 import { blockerOf, bodyExcerpt, type Check, checksOf, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, result, selfApproved } from "./logic";
-import { readConfig } from "./config";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
+import { repoWorkflow } from "./workflow";
 
 type Label = { name: string };
 const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels.some((l) => l.name === s)) ?? null;
@@ -9,15 +9,29 @@ const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels
 type RawIssue = { number: number; title: string; url: string; labels: Label[]; updatedAt: string };
 const ISSUE_FIELDS = "number,title,url,labels,updatedAt";
 const toIssue = (repo: string, states: string[], i: RawIssue): Issue => ({
-  repo, number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt, blocker: null, context: null,
+  repo, number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null,
 });
 
+// A repository's workflow file problems are shown with the board errors; its cards still load with defaults.
+const configErrors = (workflows: PromiseSettledResult<RepoWorkflow>[]) =>
+  workflows.flatMap((w) => (w.status === "fulfilled" && w.value.error ? [{ repo: w.value.repo, message: w.value.error }] : []));
+
+// Columns are every repository's states, in order of first appearance.
 export async function listIssues() {
-  const [repos, config] = await Promise.all([reposOf(), readConfig()]);
-  return mergeRepos(repos, await Promise.allSettled(repos.map((repo) => repoIssues(repo, config))));
+  const repos = await reposOf();
+  const workflows = await Promise.allSettled(repos.map(repoWorkflow));
+  const merged = mergeRepos(repos, await Promise.allSettled(repos.map(async (repo, i) => {
+    const w = workflows[i];
+    if (w.status === "rejected") throw w.reason;
+    return repoIssues(repo, w.value.workflow);
+  })));
+  const flows = workflows.flatMap((w) => (w.status === "fulfilled" ? [w.value.workflow] : []));
+  const states = [...new Set(flows.flatMap((w) => w.stateLabels))];
+  const blocked = flows.map(blockedLabel).find(Boolean) ?? null;
+  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, blocked };
 }
 
-async function repoIssues(repo: string, config: Config): Promise<Issue[]> {
+async function repoIssues(repo: string, config: Workflow): Promise<Issue[]> {
   const raw = await ghJson<RawIssue[]>(["issue", "list", "-R", repo, "--state", "open", "--limit", "200", "--json", ISSUE_FIELDS]);
   const issues = raw.map((i) => toIssue(repo, config.stateLabels, i));
   // Comments are fetched only for blocked issues, to show what is needed from the user.
@@ -27,6 +41,7 @@ async function repoIssues(repo: string, config: Config): Promise<Issue[]> {
     type Comment = { body: string; author: { login: string } | null; createdAt: string; url: string };
     const { comments, body } = await ghJson<{ comments: Comment[]; body: string }>(["issue", "view", String(i.number), "-R", repo, "--json", "comments,body"]);
     i.context = bodyExcerpt(body);
+    i.unblockTo = unblockTarget(config);
     const hit = blockerOf(comments, marker);
     i.blocker = hit && { body: hit.body, author: hit.author?.login ?? "ghost", createdAt: hit.createdAt, url: hit.url };
   }));
@@ -39,12 +54,13 @@ const postComment = (repo: string, number: number, body: string) =>
 // The reply RPC exists for the Blocked sheet only, so it refuses issues that are not blocked right now.
 // With unblock, the comment goes first and the label moves only after it posted.
 export async function replyBlocked(repo: string, number: number, body: string, unblock: boolean): Promise<string | null> {
-  const [config] = await Promise.all([readConfig(), checkRepo(repo)]);
+  await checkRepo(repo);
+  const config = (await repoWorkflow(repo)).workflow;
   const blocked = blockedLabel(config);
   const have = (await ghJson<{ labels: Label[] }>(["issue", "view", String(number), "-R", repo, "--json", "labels"])).labels.map((l) => l.name);
   if (!blocked || !have.includes(blocked)) throw new Error(`#${number} is not blocked any more, so the reply was not sent. Refresh the board.`);
   const to = unblock ? unblockTarget(config) : null;
-  if (unblock && !to) throw new Error("No state to unblock to. Set one in Settings.");
+  if (unblock && !to) throw new Error(`No state to unblock to. Set board.unblockTo in ${repo}'s .github/apm.yml.`);
   await postComment(repo, number, body);
   if (to) {
     const edits = labelEdits(config.stateLabels, have, to);
@@ -56,10 +72,10 @@ export async function replyBlocked(repo: string, number: number, body: string, u
 // Dropping on a column swaps the state label: read fresh labels and remove only other state labels, so an issue keeps at most one state.
 // Moving into the blocked label posts the blocker comment first; if that fails, nothing moves.
 export async function moveIssue(repo: string, number: number, to: string, note?: { reason?: string; needed?: string }): Promise<Issue> {
-  const config = await readConfig();
   await checkRepo(repo);
+  const config = (await repoWorkflow(repo)).workflow;
   const { stateLabels } = config;
-  if (!stateLabels.includes(to)) throw new Error(`"${to}" is not a configured state column.`);
+  if (!stateLabels.includes(to)) throw new Error(`"${to}" is not a state in ${repo}'s workflow.`);
   const view = () => ghJson<RawIssue>(["issue", "view", String(number), "-R", repo, "--json", ISSUE_FIELDS]);
   const have = (await view()).labels.map((l) => l.name);
   if (to === blockedLabel(config) && !have.includes(to)) {
@@ -81,13 +97,19 @@ type RawPr = {
 
 // Columns follow my latest verdict: draft / changes requested / approved / everything else awaits my review.
 export async function listPrs() {
-  const [repos, config, me] = await Promise.all([reposOf(), readConfig(), whoami()]);
-  return mergeRepos(repos, await Promise.allSettled(repos.map((repo) => repoPrs(repo, config, me))));
+  const [repos, me] = await Promise.all([reposOf(), whoami()]);
+  const workflows = await Promise.allSettled(repos.map(repoWorkflow));
+  const merged = mergeRepos(repos, await Promise.allSettled(repos.map(async (repo, i) => {
+    const w = workflows[i];
+    if (w.status === "rejected") throw w.reason;
+    return repoPrs(repo, w.value.workflow, me);
+  })));
+  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)] };
 }
 
 type OwnDetail = { comments: { author: { login: string } | null; body: string; createdAt: string }[]; commits: { oid: string; committedDate: string }[] };
 
-async function repoPrs(repo: string, { stateLabels, selfApprove }: Config, me: string): Promise<Pr[]> {
+async function repoPrs(repo: string, { stateLabels, selfApprove }: Workflow, me: string): Promise<Pr[]> {
   const raw = await ghJson<RawPr[]>(["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json",
     "number,title,url,isDraft,updatedAt,headRefOid,author,labels,statusCheckRollup,reviews"]);
   return Promise.all(raw.map(async (p): Promise<Pr> => {
@@ -102,14 +124,16 @@ async function repoPrs(repo: string, { stateLabels, selfApprove }: Config, me: s
     return {
       repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
       checks: checksOf(p.statusCheckRollup), state: stateOf(stateLabels, p.labels), headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
+      selfApprove: mine && selfApprove ? selfApprove : null,
     };
   }));
 }
 
 // Stands in for approval on my own PR: posts the configured comment, refusing others' PRs, closed PRs and a moved head.
 export async function selfApprovePr(repo: string, number: number, headSha: string): Promise<void> {
-  const [{ selfApprove }] = await Promise.all([readConfig(), checkRepo(repo)]);
-  if (!selfApprove) throw new Error("Approving your own pull requests with a comment is turned off in Settings.");
+  await checkRepo(repo);
+  const { selfApprove } = (await repoWorkflow(repo)).workflow;
+  if (!selfApprove) throw new Error(`Approving your own pull requests with a comment is off for ${repo}.`);
   const [pr, me] = await Promise.all([
     ghJson<{ headRefOid: string; author: { login: string }; state: string }>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,author,state"]),
     whoami(),
@@ -140,7 +164,8 @@ type Detail = {
 
 // The quick summary only gathers facts already on GitHub, no model call: size, checks, files, latest verdict comment.
 export async function summarize(repo: string, number: number) {
-  const [, { verdictPattern }] = await Promise.all([checkRepo(repo), readConfig()]);
+  await checkRepo(repo);
+  const { verdictPattern } = (await repoWorkflow(repo)).workflow;
   const d = await ghJson<Detail>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,body,additions,deletions,changedFiles,files,statusCheckRollup,comments"]);
   let re: RegExp;
   try {

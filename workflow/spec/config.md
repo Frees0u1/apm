@@ -1,0 +1,73 @@
+# `.github/apm.yml`
+
+One file per repository, committed with it. Every workflow setting lives here, including what the APM board in Paseo shows for this repository: the board reads the file from the default branch, so all clients agree. `apm-flow init` writes it from [the template](../templates/apm.yml), and `apm-flow doctor` validates it. Every key is optional except `maintainers` and `labels`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `maintainers` | — | GitHub logins whose comments and reviews are signals ([states.md](states.md) §3). `"@owner"` means the repository owner, from the origin remote. The first entry is requested as reviewer on agent PRs and assigned to agent issues. |
+| `identity` | `human` | `human`: agents use the maintainer's `gh` login. `app`: agents write as a GitHub App through the wrappers in `apm-flow identity path`. |
+| `appSlug` | `""` | With `identity: app`, required: the App's slug (the part of `github.com/apps/<slug>`). Only its bot login `<appSlug>[bot]` and the maintainers are trusted: their `apm:report` comments count, and they may make `Backlog` work dispatchable. Other bots are not trusted. |
+| `agentPrefix` | `true` | Agents start titles, bodies and comments with `[<agent>]`. |
+| `report.language` | `en` | Language of the overseer's reports to the maintainer ([report.md](report.md)). |
+| `approveCommand` | `/approve` | On a PR a maintainer opened (GitHub forbids approving your own PR), this exact comment after the newest commit approves it ([states.md](states.md) §3). |
+| `verifierMemory` | `.github/apm/verifier-memory.md` | The verifier's repository memory, see [memory.md](memory.md). |
+| `board.unblockTo` | `PendingPick` | The APM board: where "Reply & unblock" moves a blocked card. |
+| `board.verdictPattern` | `verdict\|review` | The APM board: the newest PR comment whose first 80 characters match this regex (case-insensitive) is shown as the verdict. |
+| `board.blockedTemplate` | the `<!-- apm:blocked -->` template | The APM board: the comment posted when a card is blocked; must contain `{reason}` and `{needed}`. |
+| `branchPrefix` | `agent/issue-` | Agent branches are `<branchPrefix><issue>`. This is how PRs map to issues. |
+| `worktreeDir` | `.worktrees` | Agent worktrees: `<worktreeDir>/issue-<n>` in the primary checkout. Add it to `.gitignore`. |
+| `dependsPattern` | `Depends on #(\d+)` | Regex with one group capturing an issue number. Ready issues with an open dependency wait. |
+| `issueTypes` | `[]` | Native issue types every issue must have; `[]` turns the check off. |
+| `nativeStatus` | `false` | `apm-flow audit` mirrors states into GitHub's native issue Status (Backlog, Todo, In progress, In review). |
+| `commands.test` | `npm test` | The full test command agents must pass. |
+| `commands.setup` | `""` | Run once in a new agent worktree (e.g. `npm ci`). |
+| `commands.deploy` | `""` | Run in the primary checkout after a merge. Empty means no deploy step. |
+| `dispatch.provider` | `claude` | Provider for headless runs (`apm-flow dispatch`) and the default reviewer. |
+| `dispatch.maxImplementers` | `5` | The overseer's cap on implementers running in parallel. `apm-flow dispatch` runs one job at a time and uses it only as the default `dispatch.backlog.maxPerRun`. |
+| `dispatch.backlog.enabled` | `true` | Let the overseer and the dispatcher promote `Backlog` issues when `PendingPick` has nothing ready ([states.md](states.md) section 1.1). |
+| `dispatch.backlog.quotaPercent` | `70` | Promote only while every quota window is below this (1–100); keep it under `quota.pausePercent` so work in flight keeps headroom. With `quota.enabled: false` or an unreadable quota, only the cap applies. |
+| `dispatch.backlog.maxPerRun` | `null` | At most this many promotions per dispatcher run; `null` means `dispatch.maxImplementers`. |
+| `dispatch.backlog.exclude` | `[]` | Label names (from `labels`) whose issues are never auto-picked, e.g. `[Area:Design]`. |
+| `dispatch.timeoutMinutes` | `240` | A headless run is stopped after this long (a positive number). |
+| `dispatch.cooldownMinutes` | `30` | Wait after a provider limit when its message has no reset time. |
+| `schedule.jobs` | `[]` | Any of `dispatch`, `report`, `audit`. `apm-flow schedule install` sets them up, and doctor checks they are installed. |
+| `schedule.intervalMinutes` | `10` | How often scheduled jobs run. With cron it must divide an hour (e.g. 10, 15) or be whole hours dividing a day. |
+| `quota.enabled` | `false` | Pause new work when the dispatch provider's usage reaches `quota.pausePercent`. |
+| `quota.pausePercent` | `90` | Threshold for any usage window. |
+| `review.providers` | `[]` | Reviewers for the parallel review round, assigned round-robin in this order. `[]` means `dispatch.provider`, then every provider under `providers`. |
+| `review.maxReviewers` | `2` | At most this many parallel reviewers (slices). |
+| `review.domains` | frontend, backend, docs | `[{name, paths: [globs], focus}]` in priority order. Tests follow the code they test, and unmatched files go to `other`. |
+| `providers.<name>` | built-in adapters | Overrides or new providers: `command`, `models`, `review`, `skillsDir`, `agentsDir` (below). |
+| `notify` | `[]` | Desktop notification command, with `{title}` and `{message}`. |
+| `labels` | — | The label list, see [labels.md](labels.md). Colors are quoted six-digit hex strings. |
+
+## Providers
+
+The adapter table in [`workflow/lib/providers.mjs`](../lib/providers.mjs) knows these providers:
+
+| | Claude Code (`claude`) | Codex (`codex`) |
+|---|---|---|
+| headless run | `claude -p {prompt} --model={model} --permission-mode acceptEdits` | `codex exec --sandbox workspace-write -C {cwd} --model={model} {prompt}` (checked against Codex CLI 0.173.0) |
+| models (a mode label decides alone, its model or `default`; otherwise the size label; by full name or the part after `Key:`) | `S: sonnet`, `default: opus` | provider default |
+| review tool | skill `code-review`; headless `claude -p "Run the code-review skill …"` | `codex exec review --base {base} "Review only these files: {files}. Focus: {focus} …"` (read-only sandbox) |
+| skills (user / project) | `~/.claude/skills` / `.claude/skills` | `~/.agents/skills` / `.agents/skills` |
+| agents (user / project) | `~/.claude/agents/*.md` / `.claude/agents` | `~/.codex/agents/*.toml` / `.codex/agents` |
+| overseer guard hook (optional) | PreToolUse hook in `~/.claude/settings.json` / `.claude/settings.json` | none; the report envelope and routing table apply |
+| quota reader | one cheap `claude -p` call, which reports its usage windows | the newest Codex session logs |
+
+Command templates are lists of arguments with the placeholders `{prompt}`, `{model}`, `{cwd}` for runs, and `{base}`, `{head}`, `{files}`, `{focus}` for reviews. An argument whose placeholder expands to an empty value is dropped, so `--model={model}` disappears when no model is set.
+
+The defaults keep each provider's permission checks or sandbox on. Headless agents act on issue and PR text, which anyone who can comment can influence, so turning them off is an explicit opt-in: set `providers.claude.command` with `--dangerously-skip-permissions` or `providers.codex.command` with `--dangerously-bypass-approvals-and-sandbox` (commented examples in the template). `apm-flow schedule install dispatch` warns about unattended runs and says when the dispatch command is unsandboxed. With the defaults, headless runs cannot push or open PRs until those tools are allowed in the provider's own settings (README, "Headless permissions"); `apm-flow doctor` warns while they are missing. A run that needs a tool the provider does not allow reports `failed` or `needs-user`.
+
+A future provider needs only config:
+
+```yaml
+providers:
+  acme-agent:
+    command: [acme, run, --yes, "{prompt}"]
+    models: {default: acme-large}
+    review: {command: [acme, review, --since, "{base}", "{files}"]}
+    skillsDir: {user: ~/.acme/skills, project: .acme/skills}
+```
+
+Without `agentsDir`, the verifier agent is installed as a skill and run in a separate session.
