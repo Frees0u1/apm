@@ -7,7 +7,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Changed
 
 - **Every PR is rebased right before it merges.** The lander rebases onto the default branch, reruns the tests, pushes with `--force-with-lease` against the approved commit and merges with `--match-head-commit`. Everywhere else the rule stays: never rebase or force-push a pushed branch, merge to catch up ([landing.md](workflow/spec/landing.md)).
-- **An approval covers the commit it was given on.** An Approve review on an older commit than the head no longer lands the PR (`apm-flow status`, `watch`, the dispatcher), and the board shows such a PR under To review again. Rebasing and conflict resolution that changes no behavior keep the approval; any other change after it, including a lander's fix, goes back for approval. New report route `lander awaiting-approval -> verify` ([states.md](workflow/spec/states.md) §3.1).
+- **An approval covers the commit it was given on.** An Approve review on an older commit than the head no longer lands the PR (`apm-flow status`, `watch`, the dispatcher), and the board shows such a PR under To review again. Rebasing and conflict resolution that changes no behavior keep the approval; any other change after it, including a lander's fix, goes back for approval. New report route `lander awaiting-approval -> verify` ([states.md](workflow/spec/states.md) §3.1). When a headless land run stops after pushing its rebase, the dispatcher posts a note asking for approval of the new head.
+- The lander merges without `--delete-branch` (its local cleanup fails inside a worktree) and deletes the remote branch in the post-merge flow. A failed deploy or post-merge step leaves the merged issue closed with a `needs-user` comment; the dispatcher no longer labels a closed issue.
 
 ### Added
 

@@ -28,6 +28,7 @@ test("an approval covers the commit it was given on: once the head moves, the PR
   assert.equal(prColumn({ isDraft: false, headRefOid: "bbb", reviews: [approved("bbb")] }, "me"), "approved");
   assert.equal(prColumn({ isDraft: false, headRefOid: "bbb", reviews: [approved("aaa")] }, "me"), "review");
   assert.equal(prColumn({ isDraft: false, headRefOid: "bbb", reviews: [{ author: { login: "me" }, state: "APPROVED" }] }, "me"), "approved");
+  assert.equal(prColumn({ isDraft: false, headRefOid: "bbb", reviews: [{ author: { login: "me" }, state: "APPROVED", commit: null }] }, "me"), "review");
 });
 
 test("check rollup", () => {

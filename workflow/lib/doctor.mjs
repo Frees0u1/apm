@@ -34,11 +34,13 @@ export function memoryCheck(rel, text) {
   return check("memory", !problems.length, problems.length ? `${rel}: ${problems.join("; ")}` : `${rel} within limits`, `prune or fix ${rel} (rules: the kit's workflow/spec/memory.md)`, oversize ? "warn" : "error");
 }
 
-// The repository's post-merge steps (workflow/spec/landing.md). text is null when the file is missing. A missing or
-// empty file stops only landing (the lander blocks on it), so it warns instead of stopping every other run.
-export function postMergeCheck(rel, text) {
-  const ok = Boolean(text?.trim());
-  return check("postMerge", ok, ok ? `${rel} present` : `${rel} is ${text === null ? "missing" : "empty"}`, `write the repository's post-merge steps there and commit them to the default branch (the lander reads them from there), or set postMerge: "" in ${CONFIG_PATH}`, "warn");
+// The repository's post-merge steps (workflow/spec/landing.md). text is null when the file is missing; onDefault says
+// whether origin's default branch has it (null: unknown, e.g. origin/HEAD is not set). A missing or empty file stops
+// only landing (the lander blocks on it), so it warns instead of stopping every other run.
+export function postMergeCheck(rel, text, onDefault = null) {
+  const ok = Boolean(text?.trim()) && onDefault !== false;
+  const detail = !text?.trim() ? `${rel} is ${text === null ? "missing" : "empty"}` : onDefault === false ? `${rel} is not on the default branch yet` : `${rel} present`;
+  return check("postMerge", ok, detail, `write the repository's post-merge steps there and commit them to the default branch (the lander reads them from there), or set postMerge: "" in ${CONFIG_PATH}`, "warn");
 }
 
 // Skills of one provider: every unit present in some scope, and every present unit stamped with this CLI's version.
@@ -86,7 +88,11 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   const slug = repoSlug(root);
   const read = p.read || ((f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null));
   add(memoryCheck(config.verifierMemory, read(path.join(root, config.verifierMemory))));
-  if (config.postMerge) add(postMergeCheck(config.postMerge, read(path.join(root, config.postMerge))));
+  if (config.postMerge) {
+    const known = p.run("git", ["rev-parse", "--verify", "--quiet", "origin/HEAD"]).ok;
+    const onDefault = known ? p.run("git", ["cat-file", "-e", `origin/HEAD:${config.postMerge}`]).ok : null;
+    add(postMergeCheck(config.postMerge, read(path.join(root, config.postMerge)), onDefault));
+  }
 
   if (config.identity === "app") {
     const ghPath = p.which("gh");

@@ -110,7 +110,7 @@ A `/approve` older than the head commit is stale. It is ignored, and a new `/app
 
 ### 3.1 What an approval covers
 
-An approval covers the commit it was given on: an Approve review the commit GitHub records for it, a `/approve` the head commit it is newer than. An Approve review on an older commit than the head is stale like an old `/approve`: neither approval nor feedback. Code: `userSignal` in [`protocol.mjs`](../lib/protocol.mjs), and the board's Approved column.
+An approval covers the commit it was given on: an Approve review the commit GitHub records for it, a `/approve` the head commit it is newer than. An Approve review on an older commit than the head is stale like an old `/approve`: neither approval nor feedback. Its text is not acted on either, since approval text is mostly assent; a change request on a moved head is a comment or a Request changes review. A review GitHub reports without a commit counts as stale. Code: `userSignal` in [`protocol.mjs`](../lib/protocol.mjs), and the board's Approved column.
 
 Only two changes keep an approval, and only the lander makes them, right before merging ([landing.md](landing.md)):
 
@@ -147,7 +147,7 @@ Every agent run ends with the report envelope defined in [report.md](report.md):
 | `awaiting-approval`, `split` | `PendingReview` |
 | `design-review` | `PendingDesign` |
 | `done` | closed, no state |
-| `needs-user`, `failed`, or no valid report | `Blocked` |
+| `needs-user`, `failed`, or no valid report | `Blocked`, except that an issue the land run's merge closed stays closed without a state ([landing.md](landing.md) §2) |
 
 ## 6. Branches and worktrees
 

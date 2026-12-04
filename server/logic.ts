@@ -17,10 +17,10 @@ export function labelEdits(states: string[], have: string[], to: string): string
 
 type Review = { author: { login: string } | null; state: string; commit?: { oid: string } | null };
 // An approval covers the commit it was given on (workflow/spec/states.md §3.1): once the head moves, the PR is back
-// in review. Without a head or a review commit (older data), an approval counts as before.
+// in review. Without a head, or a review without a commit field (older data), an approval counts as before.
 export function prColumn(p: { isDraft: boolean; reviews: Review[]; headRefOid?: string }, me: string): Pr["column"] {
   const mine = p.reviews.filter((r) => r.author?.login === me && (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED")).at(-1);
-  const current = !p.headRefOid || !mine?.commit?.oid || mine.commit.oid === p.headRefOid;
+  const current = !p.headRefOid || mine?.commit === undefined || mine.commit?.oid === p.headRefOid;
   return p.isDraft ? "draft" : mine?.state === "APPROVED" ? (current ? "approved" : "review") : mine?.state === "CHANGES_REQUESTED" ? "changes" : "review";
 }
 

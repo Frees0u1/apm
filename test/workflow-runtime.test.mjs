@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { parseConfig, resolveMaintainers } from "../workflow/lib/config.mjs";
-import { nextJob, prompt } from "../workflow/lib/dispatch.mjs";
+import { nextJob, prompt, strandedLandNote } from "../workflow/lib/dispatch.mjs";
 import { atLeast, evaluateSkills, parseVersion } from "../workflow/lib/doctor.mjs";
 import { CLI_COMMANDS, lintAll, lintText } from "../workflow/lib/lint.mjs";
 import { nativeStatusFor } from "../workflow/lib/ops.mjs";
@@ -128,6 +128,19 @@ test("status: design accepted, buried replies, unanswered comments", () => {
 });
 
 const scanOf = (over = {}) => ({ prs: [], blocked: [], ready: [], waiting: [], unanswered: [], ...over });
+
+test("dispatch: a land run that stopped after pushing its rebase asks for approval of the new head", () => {
+  const s = scanOf({ prs: [{ number: 11, issue: 2, headSha: "aaaaaaa1", signal: { action: "land", at: "c" } }, { number: 12, issue: 3, headSha: "ccc", signal: { action: "revise", at: "d" } }] });
+  const job = nextJob(s, {}, config);
+  assert.equal(job.headSha, "aaaaaaa1");
+  assert.equal(nextJob(s, { pr11: "c" }, config).headSha, undefined); // only land jobs carry it
+  const note = strandedLandNote(job, { state: "OPEN", headRefOid: "bbbbbbb2" }, "[claude] ");
+  assert.match(note, /^<!-- apm:awaiting-approval -->\n\[claude\] .*aaaaaaa to bbbbbbb.*approve the current head/);
+  assert.equal(strandedLandNote(job, { state: "OPEN", headRefOid: "aaaaaaa1" }), null); // stopped before pushing: the approval still holds
+  assert.equal(strandedLandNote(job, { state: "MERGED", headRefOid: "bbbbbbb2" }), null);
+  assert.equal(strandedLandNote({ ...job, phase: "revise" }, { state: "OPEN", headRefOid: "bbbbbbb2" }), null);
+  assert.equal(strandedLandNote({ ...job, headSha: undefined }, { state: "OPEN", headRefOid: "bbbbbbb2" }), null);
+});
 
 test("dispatch: approvals first, then other PR signals, answered blocks, new work", () => {
   const s = scanOf({

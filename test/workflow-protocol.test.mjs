@@ -70,6 +70,8 @@ test("signals: an Approve review covers the commit it was given on; a later push
   // Without the head or the review's commit (older callers), an approval counts as before.
   assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: "aaa" })], opts).action, "land");
   assert.equal(userSignal([m, c(2, "", "alice", { approved: true })], head).action, "land");
+  // GitHub reports no commit (null): it cannot be shown to be the head, so it is stale.
+  assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: null })], head), null);
   // A changed PR posts a new phase marker, which also moves the line past the old approval.
   assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: "bbb" }), c(3, `${marker("awaiting-approval")}\n[claude] changed after approval`)], head), null);
 });

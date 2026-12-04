@@ -36,6 +36,9 @@ test("config: postMerge is empty or a path inside the repository", () => {
   assert.equal(postMergeCheck("p.md", null).ok, false);
   assert.match(postMergeCheck("p.md", " \n").detail, /empty/);
   assert.equal(postMergeCheck("p.md", "1. Deploy\n").ok, true);
+  assert.equal(postMergeCheck("p.md", "1. Deploy\n", true).ok, true);
+  // Present locally but not on the default branch, where the lander reads it.
+  assert.match(postMergeCheck("p.md", "1. Deploy\n", false).detail, /not on the default branch/);
 });
 
 test("config: an unknown dispatch provider needs a command", () => {

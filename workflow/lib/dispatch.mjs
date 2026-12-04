@@ -21,7 +21,11 @@ export function nextJob(s, handled, config) {
   const fresh = (key, at) => (handled[key] || "") < at;
   const prJobs = s.prs
     .filter((p) => p.signal && fresh(`pr${p.number}`, p.signal.at))
-    .map((p) => ({ phase: p.signal.action === "design-ok" ? "implement" : p.signal.action, issue: p.issue, pr: p.number, key: `pr${p.number}`, at: p.signal.at }));
+    .map((p) => ({
+      phase: p.signal.action === "design-ok" ? "implement" : p.signal.action, issue: p.issue, pr: p.number, key: `pr${p.number}`, at: p.signal.at,
+      // The approved head: a land run that stops after pushing its rebase is recognized by a moved head.
+      ...(p.signal.action === "land" && p.headSha ? { headSha: p.headSha } : {}),
+    }));
   const land = prJobs.find((j) => j.phase === "land");
   if (land || prJobs.length) return land || prJobs[0];
   for (const b of s.blocked) {
@@ -58,6 +62,14 @@ export function reportFor(job, output) {
   const out = extractReport(output);
   if (out.report && out.report.role !== roleFor(job)) return { report: null, errors: [`role ${out.report.role} does not match the ${job.phase} phase (expected ${roleFor(job)})`] };
   return out;
+}
+
+// A land run that stopped without a report after its rebase moved the head leaves the approval on an older commit, so
+// no signal would ever move the PR again (states.md §3.1). Returns the comment asking to approve the new head, or null.
+// pr: { state, headRefOid } read after the run.
+export function strandedLandNote(job, pr, prefix = "") {
+  if (job.phase !== "land" || !job.headSha || pr?.state !== "OPEN" || !pr.headRefOid || pr.headRefOid === job.headSha) return null;
+  return `${marker("awaiting-approval")}\n${prefix}The land run stopped before merging, after the head moved from ${job.headSha.slice(0, 7)} to ${pr.headRefOid.slice(0, 7)} (the lander's rebase). The approval covered the old head: approve the current head and it lands.`;
 }
 
 // A run that ends in Blocked needs a blocker comment, or a maintainer's reply would never resume it (states.md §4).
@@ -230,9 +242,13 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   const started = new Date().toISOString().replace(/\.\d+Z$/, "Z"); // GitHub timestamps have whole seconds
   const { code, output } = await runAgent(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000);
   const { report: result, errors } = reportFor(job, output);
+  // A land run may have merged, and so closed the issue, before it stopped: a closed issue never gets a state back.
+  const closed = job.phase === "land" && gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`)?.state === "closed";
   if (!result && isRateLimited(output)) {
     state.cooldownUntil = parseRetryAt(output) || Date.now() + config.dispatch.cooldownMinutes * 60_000;
-    gh.setState(job.issue, STATES, job.phase === "implement" && !job.pr ? "PendingPick" : "PendingReview");
+    const note = strandedLandNote(job, gh.json("pr", "view", String(job.pr), "--json", "state,headRefOid"), prefix);
+    if (note) gh.comment(job.pr, note);
+    gh.setState(job.issue, STATES, closed ? null : job.phase === "implement" && !job.pr ? "PendingPick" : "PendingReview");
     log(`${provider.name} hit its limit; cooling down until ${new Date(state.cooldownUntil).toISOString()}`);
     return "cooldown";
   }
@@ -252,13 +268,15 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
     gh.comment(where, reportComment(text.slice(text.lastIndexOf("```apm-report"))));
   }
   if (result.status === "needs-user") notify(`issue${job.issue}`, "APM needs you", `issue #${job.issue}: ${result.needs}`);
+  const pr = result.pr ?? job.pr;
   if (result.status === "awaiting-approval") {
-    if (result.role === "lander") notify(`pr${result.pr}`, "APM needs approval again", `PR #${result.pr} changed after your approval: ${result.summary}`);
-    else notify(`pr${result.pr}`, "APM opened a PR", `PR #${result.pr} waits for review: ${result.summary}`);
+    if (result.role === "lander") notify(`reapprove${pr}`, "APM needs approval again", `PR #${pr} changed after your approval: ${result.summary}`);
+    else notify(`pr${pr}`, "APM opened a PR", `PR #${pr} waits for review: ${result.summary}`);
   }
-  if (result.status === "done") removeWorktree(config, root, job.issue);
+  // After a merge the worktree has no further use, even when a post-merge step failed.
+  if (result.status === "done" || closed) removeWorktree(config, root, job.issue);
   if (needsBlocker(result, gh.issueItems(job.issue).filter((i) => i.at >= started))) gh.comment(job.issue, blockerFor(result, prefix));
-  // Safety net when the agent forgot its label: the issue never stays in Working.
-  gh.setState(job.issue, STATES, stateAfter(result.status));
+  // Safety net when the agent forgot its label: the issue never stays in Working, and a closed one keeps no state.
+  gh.setState(job.issue, STATES, closed ? null : stateAfter(result.status));
   return "ok";
 }

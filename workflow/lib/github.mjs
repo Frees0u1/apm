@@ -13,7 +13,7 @@ export function makeGh(root) {
     ...issueItems(n),
     ...list(`repos/{owner}/{repo}/pulls/${n}/reviews?per_page=100`)
       .filter((r) => r.submitted_at && r.state !== "PENDING")
-      .map((r) => ({ ...item(r, r.submitted_at), approved: r.state === "APPROVED", changes: r.state === "CHANGES_REQUESTED", commit: r.commit_id || null })),
+      .map((r) => ({ ...item(r, r.submitted_at), approved: r.state === "APPROVED", changes: r.state === "CHANGES_REQUESTED", commit: r.commit_id ?? null })),
     ...list(`repos/{owner}/{repo}/pulls/${n}/comments?per_page=100`).map((c) => item(c)),
   ];
   const headAt = (n) => list(`repos/{owner}/{repo}/pulls/${n}/commits?per_page=100`).at(-1)?.commit?.committer?.date ?? null;
