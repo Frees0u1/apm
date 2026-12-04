@@ -75,11 +75,11 @@ export function strandedLandNote(job, pr, prefix = "") {
 // What happens after a run that ended without a valid report. limited: the provider hit its usage limit (the job is
 // retried after the cooldown); closed: the land run's merge closed the issue; pr: { state, headRefOid } after a land run.
 // Returns the issue state (null: none), whether to ask for approval of a moved head, to post the needs-user comment
-// with the log, and to remove the worktree.
+// with the log, and to remove the worktree. A closed issue is never retried, so it always gets the comment.
 export function afterNoReport(job, { limited, closed, pr }) {
   const stranded = !closed && Boolean(strandedLandNote(job, pr));
   const state = closed ? null : stranded ? "PendingReview" : !limited ? "Blocked" : job.phase === "implement" && !job.pr ? "PendingPick" : "PendingReview";
-  return { state, stranded, blocker: !limited && !stranded, removeWorktree: closed };
+  return { state, stranded, blocker: closed || (!limited && !stranded), removeWorktree: closed };
 }
 
 // A run that ends in Blocked needs a blocker comment, or a maintainer's reply would never resume it (states.md §4).
@@ -272,7 +272,10 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
     if (job.key) state.handled[job.key] = job.at;
     if (next.blocker) {
       const snippet = output.split("\n").slice(-30).join("\n");
-      gh.comment(job.issue, `${marker("needs-user")}\n${prefix}The ${job.phase} run ended without a valid report (exit code ${code}: ${errors.join("; ")}).\n\n**Reason**\n\n\`\`\`\n${snippet}\n\`\`\`\nFull log on the dispatcher machine: \`${logFile}\`.\n\n**Needed**\n\nLook at the log, fix the cause, then reply here and the phase starts again.`);
+      const needed = closed
+        ? "The PR is merged and the issue closed, so no run resumes it. Check which post-merge steps ran (deploy, the repository's post-merge steps, verification, cleanup) and finish them by hand."
+        : "Look at the log, fix the cause, then reply here and the phase starts again.";
+      gh.comment(job.issue, `${marker("needs-user")}\n${prefix}The ${job.phase} run ended without a valid report (exit code ${code}: ${errors.join("; ")}).\n\n**Reason**\n\n\`\`\`\n${snippet}\n\`\`\`\nFull log on the dispatcher machine: \`${logFile}\`.\n\n**Needed**\n\n${needed}`);
       notify(`issue${job.issue}`, "APM run failed", `issue #${job.issue} ${job.phase} needs a look`);
     }
     gh.setState(job.issue, STATES, next.state);

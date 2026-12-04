@@ -150,9 +150,8 @@ test("dispatch: a run without a report: retry after a limit, approval for a move
   assert.deepEqual(afterNoReport(land, { limited: false, closed: false, pr: open("aaa") }), { state: "Blocked", stranded: false, blocker: true, removeWorktree: false });
   // Stopped after pushing the rebase (limit or timeout): the old approval is stale, so ask for a new one.
   for (const limited of [true, false]) assert.deepEqual(afterNoReport(land, { limited, closed: false, pr: open("bbb") }), { state: "PendingReview", stranded: true, blocker: false, removeWorktree: false });
-  // Stopped after the merge closed the issue: no state, the log is kept as a comment unless it is a limit, the worktree goes.
-  assert.deepEqual(afterNoReport(land, { limited: false, closed: true, pr: null }), { state: null, stranded: false, blocker: true, removeWorktree: true });
-  assert.deepEqual(afterNoReport(land, { limited: true, closed: true, pr: null }), { state: null, stranded: false, blocker: false, removeWorktree: true });
+  // Stopped after the merge closed the issue: nothing retries it, so it gets no state, always the comment, and the worktree goes.
+  for (const limited of [true, false]) assert.deepEqual(afterNoReport(land, { limited, closed: true, pr: null }), { state: null, stranded: false, blocker: true, removeWorktree: true });
   // Other phases keep their old outcomes.
   assert.equal(afterNoReport({ phase: "implement", issue: 3 }, { limited: true, closed: false, pr: null }).state, "PendingPick");
   assert.equal(afterNoReport({ phase: "revise", issue: 3, pr: 12 }, { limited: true, closed: false, pr: null }).state, "PendingReview");
