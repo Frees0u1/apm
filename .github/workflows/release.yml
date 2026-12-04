@@ -47,4 +47,4 @@ jobs:
           fi
           pre=()
           case "$v" in *-*) pre=(--prerelease) ;; esac # 1.0.0-rc.1 is not the latest release
-          gh release create "$tag" --verify-tag "${pre[@]}" --title "$tag" --notes-file notes.md
+          gh release create "$tag" --verify-tag ${pre[@]+"${pre[@]}"} --title "$tag" --notes-file notes.md

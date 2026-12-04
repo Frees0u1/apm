@@ -23,7 +23,7 @@ stateDiagram-v2
   Blocked --> PendingPick: maintainer replied
 ```
 
-An implementer asks for review only once CI is green on the PR's head commit (`apm-flow ci <pr>`), and fixes red CI itself first.
+Before asking for review, an implementer reviews its work in three rounds (a self-review, independent reviewers in parallel, whom it waits for, and a final self-review), then passes the CI gate: `apm-flow ci <pr>` waits until GitHub shows the commit just pushed as the PR's head and its checks are green. Red CI is the implementer's to fix.
 
 Only maintainers give signals: an Approve review on the newest commit, `/approve` on their own PR after the newest commit, `/reject`, or any other review comment (rework). An approval covers the commit it was given on: any change after it, other than the lander's rebase and conflict resolution that changes no behavior, needs a new one. Agents mark their comments with `<!-- apm:… -->` and prefix them with `[<agent>]`, so they never count as signals. The full protocol is in [workflow/spec/states.md](workflow/spec/states.md).
 
@@ -32,13 +32,15 @@ The overseer skill runs the loop: it dispatches implementers, sends an independe
 ## Adopt the kit
 
 ```sh
-npm install -g github:<owner>/paseo-apm       # Node 22+, GitHub CLI 2.48+
+npm install -g github:<owner>/paseo-apm#v<version>   # a release tag (see Releases), or #main; Node 22+, GitHub CLI 2.48+
 cd your-repo
 apm-flow init                                 # shared .github/apm.example.yml, your own .github/apm.yml, issue forms, PR template
 apm-flow labels sync
 apm-flow skills install --provider claude     # and/or --provider codex
 apm-flow doctor                               # every check green
 ```
+
+Keep exactly one `apm-flow` on PATH (`which -a apm-flow`): agents may run with another PATH than your shell, for example with a tool's own Node first, and would pick up an older copy. Doctor warns about extra copies (`cli.copies`). After upgrading, run `apm-flow skills update --provider <name>` and restart agent sessions.
 
 Or ask your agent to run the **apm-setup** skill once it is installed: it does all of the above idempotently, fills in the verifier memory from your `AGENTS.md`, and finishes when `apm-flow doctor` passes. Settings are documented in [workflow/spec/config.md](workflow/spec/config.md).
 
@@ -59,7 +61,10 @@ labels:                           # apm-flow init writes the full default list
 # .github/apm.yml (yours, git-ignored)
 report: {language: zh-CN}
 dispatch: {provider: codex, maxImplementers: 3}
+designSkills: {primary: oil-ui, secondary: [oil-motion-effect]}
 ```
+
+**Design skills are recommended, never required.** `designSkills` names one primary skill that leads `Design` work and up to two secondary ones; the kit recommends only `oil-ui`, and a repository puts its recommendation in `.github/apm.example.yml` (this one: `oil-ui`). The design agent uses those that are installed and designs without them otherwise. `apm-flow doctor` warns (`design.skills`) when one is missing for the dispatch provider, and the overseer then asks you once whether to install it.
 
 | Provider | Headless run | Review tool | Skills | Verifier |
 |---|---|---|---|---|
@@ -152,5 +157,11 @@ Layout:
 - `client/`: the screen.
 - `bin/` and `workflow/`: the CLI, its library, specs and templates.
 - `skills/` and `agents/`: the kit's skills and agents.
+
+CI runs typecheck, tests and lint on every pull request. `apm-flow labels check` (the repository's live issues and labels) runs on main, daily and on demand, not on pull requests, so an untyped issue elsewhere never turns a PR red.
+
+**Release.** One PR bumps `version` in `package.json` and moves the CHANGELOG entries under `## [<version>] - <date>`. When it merges, the Release workflow tags `v<version>` and publishes a GitHub Release with that section; users then install `github:<owner>/paseo-apm#v<version>`. Never tag by hand ([CONTRIBUTING.md](CONTRIBUTING.md#release)).
+
+**Keep the README in step.** A change to anything a user sees (a command or flag, a config key, a skill's behavior, the workflow, CI, install or release) updates this README in the same pull request, along with the CHANGELOG and the spec. Agents follow the same rule from [AGENTS.md](AGENTS.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md). The design record is [docs/workflow-kit-plan.md](docs/workflow-kit-plan.md).
