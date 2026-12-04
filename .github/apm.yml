@@ -67,16 +67,16 @@ review:
 
 # Overrides for the built-in provider adapters (claude, codex). Placeholders: {prompt} {model} {cwd}.
 # An argument whose placeholder expands to an empty value is dropped.
-providers: {}
-#  claude:
-#    models: { S: sonnet, default: opus }
+# A partial override merges with the built-in adapter: keys set here win, the rest (command, review) stay built in.
+providers:
+  claude:
+    models: { S: sonnet, default: opus }   # Size:S issues run on Sonnet, everything else on Opus
 #    command: [claude, -p, "{prompt}", "--model={model}", --dangerously-skip-permissions]
 #    review: {skill: code-review, command: [claude, -p, "Review {base}...{head}, files {files}, focus {focus}"]}
 #  codex: {}        # list a provider here to make it a reviewer too
 
 # Desktop notifications from the dispatcher and the report job. Placeholders: {title} {message}.
-notify: []
-#  macOS: [osascript, -e, 'display notification "{message}" with title "{title}"']
+notify: [osascript, -e, 'display notification "{message}" with title "{title}"']   # macOS
 #  Linux: [notify-send, "{title}", "{message}"]
 
 labels:
