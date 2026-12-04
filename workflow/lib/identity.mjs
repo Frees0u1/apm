@@ -12,6 +12,21 @@ export const WRAPPER_DIR = path.join(KIT_ROOT, "identity", "bin");
 export const SHELL_MARKER = "# apm-flow identity wrapper";
 export const isWrapperDir = (d) => /(?:^|[\\/])workflow[\\/]identity[\\/]bin$/.test(String(d || ""));
 
+// Must match the agent-session check in workflow/identity/bin/{gh,git}.
+export function isAgentSession(env = process.env) {
+  if (env.APM_IDENTITY === "human") return false;
+  if (env.APM_IDENTITY === "app") return true;
+  return Boolean(
+    env.APM_ROLE ||
+      env.ANTIGRAVITY_AGENT ||
+      env.CLAUDECODE ||
+      env.CODEX_THREAD_ID ||
+      env.CODEX_SANDBOX ||
+      env.CODEX_CI ||
+      env.PASEO_AGENT_ID,
+  );
+}
+
 export function defaultShellProfiles(env = process.env, h = home()) {
   const shell = path.basename(env.SHELL || "");
   const out = [];
@@ -43,6 +58,85 @@ export function upsertShellWrapper(file, wrapperDir = WRAPPER_DIR) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, next);
   return { file, changed: next !== prev };
+}
+
+// Providers Paseo can start here: available and enabled ones from `paseo provider ls --json`.
+export function paseoProviders(run = (cmd, args) => spawnSync(cmd, args, { encoding: "utf8" })) {
+  try {
+    const r = run("paseo", ["provider", "ls", "--json"]);
+    if (r.status !== 0) return [];
+    return JSON.parse(r.stdout)
+      .filter((pv) => pv.status === "available" && pv.enabled !== "Disabled")
+      .map((pv) => pv.provider);
+  } catch {
+    return [];
+  }
+}
+
+// The PATH paseo-launch.sh exports for the daemon, with $HOME expanded; null when there is none.
+export function paseoLaunchPath(file = path.join(home(), ".paseo", "bin", "paseo-launch.sh"), h = home()) {
+  try {
+    const m = fs.readFileSync(file, "utf8").match(/^\s*export\s+PATH="([^"]*)"\s*$/m);
+    if (!m || m[1].includes("$PATH")) return null;
+    return m[1].replace(/\$\{?HOME\}?/g, h);
+  } catch {
+    return null;
+  }
+}
+
+// Paseo passes agents.providers.<id>.env verbatim (no $PATH expansion) and it overrides the daemon's PATH, so
+// write a full PATH with the wrapper first for every provider Paseo can start (claude, codex, opencode, antigravity…)
+// and keep any existing env.PATH in sync.
+export function updatePaseoConfigWrapper(file = path.join(home(), ".paseo", "config.json"), wrapperDir = WRAPPER_DIR, { providers: ids = paseoProviders(), basePath } = {}) {
+  if (!fs.existsSync(file)) return { file, updated: [] };
+  let cfg;
+  try {
+    cfg = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return { file, updated: [] };
+  }
+  cfg.agents ??= {};
+  cfg.agents.providers ??= {};
+  const providers = cfg.agents.providers;
+  const base = basePath ?? paseoLaunchPath() ?? process.env.PATH ?? "";
+  const updated = [];
+  for (const id of new Set([...ids, ...Object.keys(providers)])) {
+    const pv = providers[id] ?? {};
+    const known = typeof pv?.env?.PATH === "string";
+    if (!known && !ids.includes(id)) continue;
+    const from = known ? pv.env.PATH : base;
+    const rest = from.split(path.delimiter).filter((d) => d && d !== wrapperDir && !isWrapperDir(d));
+    const nextPath = [wrapperDir, ...rest].join(path.delimiter);
+    if (pv?.env?.PATH !== nextPath) {
+      providers[id] = { ...pv, env: { ...(pv.env || {}), PATH: nextPath } };
+      updated.push(id);
+    }
+  }
+  if (updated.length) fs.writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
+  return { file, updated };
+}
+
+export function configuredWrapperLocations(root, { env = process.env, h = home(), wrapperDir = WRAPPER_DIR } = {}) {
+  const found = [];
+  if (root) {
+    try {
+      const p = JSON.parse(fs.readFileSync(path.join(root, ".claude", "settings.local.json"), "utf8")).env?.PATH || "";
+      if (p.split(path.delimiter)[0] === wrapperDir) found.push(".claude/settings.local.json");
+    } catch {}
+  }
+  for (const f of defaultShellProfiles(env, h)) {
+    try {
+      if (fs.readFileSync(f, "utf8").includes(wrapperDir)) found.push(f);
+    } catch {}
+  }
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(h, ".paseo", "config.json"), "utf8"));
+    const providers = cfg?.agents?.providers || {};
+    if (Object.values(providers).some((pv) => typeof pv?.env?.PATH === "string" && pv.env.PATH.split(path.delimiter)[0] === wrapperDir)) {
+      found.push(path.join(h, ".paseo", "config.json"));
+    }
+  } catch {}
+  return found;
 }
 
 export function shellHasWrapper(files = defaultShellProfiles(), wrapperDir = WRAPPER_DIR) {

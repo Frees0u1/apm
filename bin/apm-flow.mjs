@@ -482,7 +482,11 @@ async function identityCommand(sub) {
         const { changed } = ident.upsertShellWrapper(f, WRAPPER_DIR);
         console.log(`${changed ? "updated" : "already set"} ${f} (${WRAPPER_DIR})`);
       }
-      console.log("The wrapper activates only inside agent sessions (claude, agy, codex, Paseo, APM_ROLE) on `identity: app` repos; your own human shell is unaffected. Restart agent sessions to pick it up.");
+      if (!profile) {
+        const paseoCfg = ident.updatePaseoConfigWrapper(undefined, WRAPPER_DIR);
+        if (paseoCfg.updated.length) console.log(`updated ${paseoCfg.file} (agents.providers.${paseoCfg.updated.join(", ")}.env.PATH)`);
+      }
+      console.log("The wrapper activates only inside agent sessions (claude, agy, codex, Paseo, APM_ROLE) on `identity: app` repos; your own human shell is unaffected. Restart agent sessions (and Paseo daemon if used) to pick it up.");
       if (!provider || provider !== "claude") return;
     }
     if (provider === "claude") {
