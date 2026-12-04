@@ -263,13 +263,7 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
       notify(`reapprove${job.pr}`, "APM needs approval again", `PR #${job.pr} was rebased but not merged`);
     }
     if (next.removeWorktree) removeWorktree(config, root, job.issue);
-    if (limited) {
-      state.cooldownUntil = parseRetryAt(output) || Date.now() + config.dispatch.cooldownMinutes * 60_000;
-      gh.setState(job.issue, STATES, next.state);
-      log(`${provider.name} hit its limit; cooling down until ${new Date(state.cooldownUntil).toISOString()}`);
-      return "cooldown";
-    }
-    if (job.key) state.handled[job.key] = job.at;
+    // The comment comes before the cooldown return: a closed issue is never retried, so it must get it now.
     if (next.blocker) {
       const snippet = output.split("\n").slice(-30).join("\n");
       const needed = closed
@@ -278,6 +272,13 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
       gh.comment(job.issue, `${marker("needs-user")}\n${prefix}The ${job.phase} run ended without a valid report (exit code ${code}: ${errors.join("; ")}).\n\n**Reason**\n\n\`\`\`\n${snippet}\n\`\`\`\nFull log on the dispatcher machine: \`${logFile}\`.\n\n**Needed**\n\n${needed}`);
       notify(`issue${job.issue}`, "APM run failed", `issue #${job.issue} ${job.phase} needs a look`);
     }
+    if (limited) {
+      state.cooldownUntil = parseRetryAt(output) || Date.now() + config.dispatch.cooldownMinutes * 60_000;
+      gh.setState(job.issue, STATES, next.state);
+      log(`${provider.name} hit its limit; cooling down until ${new Date(state.cooldownUntil).toISOString()}`);
+      return "cooldown";
+    }
+    if (job.key) state.handled[job.key] = job.at;
     gh.setState(job.issue, STATES, next.state);
     return "ok";
   }
