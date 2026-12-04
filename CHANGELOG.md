@@ -12,8 +12,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
-- `apm-flow ci <pr> [--timeout <minutes>] [--json]`, the CI gate: waits for the check runs and commit statuses on the PR's current head commit and exits 0 (green, or no CI after a grace period), 1 (a check failed, with links to the failed runs) or 3 (still running at the timeout). A rerun replaces the failed run of the same name. Read only.
+- `apm-flow feedback <bug|feature|feedback> --title <title> [<text>]`: files a public issue on the kit's own repository (package.json `repository`, or `APM_FEEDBACK_REPO`) through the signed-in `gh`, in `Triage` (typed `Bug` or `Feature` where the repository has issue types), with the apm-flow, Node and OS versions unless `--no-env`. Works outside a configured repository; `--dry-run` prints the issue instead.
 - `apm-flow config [--json]`: the effective config and the files behind it. Skills and the verifier read settings from it.
+- `apm-flow ci <pr> [--timeout <minutes>] [--json]`, the CI gate: waits for the check runs and commit statuses on the PR's current head commit and exits 0 (green, or no CI after a grace period), 1 (a check failed, with links to the failed runs) or 3 (still running at the timeout). A rerun replaces the failed run of the same name. Read only.
 
 ### Changed
 
