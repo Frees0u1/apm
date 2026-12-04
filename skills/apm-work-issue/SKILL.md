@@ -26,6 +26,7 @@ Run `apm-flow doctor --offline`. If it exits non-zero, stop and end with a `need
 - **Maintainer comments outrank the issue body.** Read them all with `gh api repos/{owner}/{repo}/issues/<n>/comments --paginate`, plus PR reviews and inline comments. When they conflict with the body, follow the comments and say so in your plan.
 - Work only in the worktree `<worktreeDir>/issue-<n>` on branch `<branchPrefix><n>`. Never rename the branch: it is how the PR maps back to the issue. Never switch the primary checkout's branch, and never commit there.
 - Pushed branches are never rebased or force-pushed. Catch up with `git merge origin/<default branch>`.
+- **CI is green before anyone is asked to look.** Never request review, post `apm:awaiting-approval` or merge until the CI gate (below) passes on the pushed head.
 - Never commit `.github/apm.yml`: it is the maintainer's own git-ignored file. A setting the whole repository shares goes in `.github/apm.example.yml`; a personal one is not an issue for a PR.
 - Follow the repository's own `AGENTS.md` (or equivalent): code style, tests, release steps, and what only people may do.
 - Keep issue state labels exact: add the new state and remove the old one in the same step. For PRs use `apm-flow pr-label <pr> <state|none>`.
@@ -39,6 +40,7 @@ Stop when any of these is true:
 - A product decision is needed, i.e. options that change what users see.
 - Access, configuration or credentials are missing.
 - Tests fail on the default branch.
+- CI keeps failing for a reason this change cannot fix (see the CI gate).
 - A merge conflict cannot be resolved mechanically.
 
 Post the comment first, then move the label:
@@ -58,6 +60,16 @@ Post the comment first, then move the label:
 
 `gh issue edit <n> --add-label Blocked --remove-label Working`. Keep the worktree and branch for the next run, then hand back `needs-user`.
 
+## CI gate
+
+Run `apm-flow ci <pr>` after the push that comes before asking for review, replying to feedback, or merging. It waits for the checks on the PR's head commit (up to 30 minutes by default) and exits:
+
+- **0:** CI passed, or the repository reports no checks. Continue.
+- **1, a check failed:** read the failed run with `gh run view <run id> --log-failed` (the id is in the printed URL), fix the cause, run `commands.test`, commit, push, and run the gate again. Never weaken, skip or delete a check to make it pass.
+- **3, still running at the timeout:** run the gate once more. If it times out again, hand back `failed`; the call-back resumes at the gate.
+
+A failure that is not caused by this change: check whether the same check fails on the default branch (`gh run list --branch <default> --limit 3`) or reads repository state rather than code (for example a label or issue-type check). Fix it when it is this issue's own state (its labels or type). Rerun once with `gh run rerun <run id> --failed` when it looks flaky. Otherwise block. Block as well when the gate still fails after three fix rounds, naming the failing check and what you tried.
+
 ## Phase 1: implement #<issue>
 
 1. **Claim and read.** `gh issue edit <n> --add-label Working --remove-label PendingPick,Blocked,Backlog,Triage`. Read the body and every comment. If the body says `Depends on #m` and #m is open, block.
@@ -74,10 +86,12 @@ Post the comment first, then move the label:
    ```
 5. **Implement.** Make the smallest complete change and fix causes at the shared call site. Leave a test for non-trivial logic. `Explore` delivers a report in `docs/reports/<slug>.md`: conclusions first, evidence with links or commands, then follow-up slices with title, priority and size. `Design` mode: open a **draft** PR with the design, post `<!-- apm:design-review -->`, set the issue and PR to `PendingDesign`, and hand back `design-review`. The maintainer accepts by converting the draft to Ready for review. Never convert it yourself. Run `commands.test` until it passes.
 6. **Review, three rounds.** Follow the apm-polish-pr skill, rounds 1-3 (self-review, independent parallel reviewers from `apm-flow review plan`, final self-review), with one commit per round, tests passing after each, and a push. Record what each round found and fixed.
-7. **Open the PR** and request the first maintainer as reviewer: `gh pr create --base <default> --head <branch> --reviewer <first maintainer> --title "[<agent>] <issue title>" --body …`. The body has four parts: what users will notice, how it works, how far it is verified (tests only or a real environment), and known limits. Add the per-round review counts and end with `Closes #<n>`. Then:
+7. **Open the PR**, without a reviewer yet: `gh pr create --base <default> --head <branch> --title "[<agent>] <issue title>" --body …`, then `apm-flow pr-label <pr> Working`. The body has four parts: what users will notice, how it works, how far it is verified (tests only or a real environment), and known limits. Add the per-round review counts and end with `Closes #<n>`.
+8. **Pass the CI gate** (above) on the pushed head. The issue stays `Working` until it passes.
+9. **Ask for review.** `gh pr edit <pr> --add-reviewer <first maintainer>`, then:
    ```
    <!-- apm:awaiting-approval -->
-   [<agent>] Ready for review. Approve (or comment `/approve` if you opened this PR yourself) and I merge, deploy and verify. Comment and I revise. `/reject` closes it.
+   [<agent>] Ready for review, CI green on <short sha>. Approve (or comment `/approve` if you opened this PR yourself) and I merge, deploy and verify. Comment and I revise. `/reject` closes it.
    ```
    `gh issue edit <n> --add-label PendingReview --remove-label Working` and `apm-flow pr-label <pr> PendingReview`.
 
@@ -86,7 +100,7 @@ Post the comment first, then move the label:
 1. Read the comments, reviews and inline comments after the newest `apm:` phase marker. Those are the maintainer's new points. Coming back from `Blocked`, the reply is on the issue. Recheck the block as in implement step 2.
 2. `git fetch && git merge origin/<default>`, then handle each point. If points contradict each other or overturn a decision the maintainer already confirmed, block.
 3. Tests pass, commit, push. If the change goes beyond the feedback, run one more ponytail-review round.
-4. Reply:
+4. Pass the CI gate on the pushed head, then reply:
    ```
    <!-- apm:awaiting-approval -->
    [<agent>] Revised:
@@ -97,9 +111,9 @@ Post the comment first, then move the label:
 
 Approval is permission for everything below. Do not ask again.
 
-1. **Re-verify.** Merge the default branch in and run the full test command. A conflict-only commit needs no new approval. If resolving the conflict requires a behavior change, block.
+1. **Re-verify.** Merge the default branch in, run the full test command, push, and pass the CI gate. A conflict-only commit needs no new approval. If resolving the conflict requires a behavior change, block.
 2. **Final review.** If the merge brought large changes, run ponytail-review once more and fix anything that must be fixed.
-3. **Merge.** Update the PR body to its final state with `gh api -X PATCH repos/{owner}/{repo}/pulls/<pr> -f body=…`. Then, as a separate command, `gh pr merge <pr> --squash --delete-branch`.
+3. **Merge.** Update the PR body to its final state with `gh api -X PATCH repos/{owner}/{repo}/pulls/<pr> -f body=…`. Then, as a separate command and only while the CI gate passes on the head you merge, `gh pr merge <pr> --squash --delete-branch`.
 4. **Deploy.** Only if `commands.deploy` is set, and only in the primary checkout, on the default branch, with no uncommitted changes: `git pull --ff-only`, then run the command. Otherwise do not touch the primary checkout. Say "merged, not deployed: <reason>" and move the issue to `Blocked`.
 5. **Verify** each acceptance criterion in the real environment where possible. Mark each one as seen live, covered only by tests, or not verified, with the reason.
 6. **Clean up** everything this run created: screenshots, temp scripts, stashes, temp directories. The dispatcher removes the worktree and branch after `done`. In a manual run, remove them yourself from the primary checkout.

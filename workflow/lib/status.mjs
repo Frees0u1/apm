@@ -46,7 +46,8 @@ export function scan(config, gh, { withUnanswered = false, withBacklog = false }
   const open = new Set(issues.map((i) => i.number));
   const prs = gh
     .openPrs()
-    .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", issue: issueFromBranch(config.branchPrefix, pr.headRefName) }))
+    // A PR still labeled Working is the agent's (e.g. waiting for its CI gate), not yet the maintainer's to review.
+    .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working") }))
     .filter((pr) => pr.issue)
     .map((pr) => {
       const items = gh.prItems(pr.number);
@@ -84,7 +85,7 @@ export function summarize(s) {
   ];
   return {
     toAct,
-    awaitingReview: s.prs.filter((p) => !p.signal).map((p) => ({ number: p.number, issue: p.issue, title: p.title, draft: p.isDraft })),
+    awaitingReview: s.prs.filter((p) => !p.signal && !p.working).map((p) => ({ number: p.number, issue: p.issue, title: p.title, draft: p.isDraft })),
     blocked: s.blocked.filter((b) => !b.signal && !b.reply).map((b) => ({ number: b.number, title: b.title, buried: b.buried })),
     unanswered: s.unanswered,
     readyQueue: s.ready.length,
