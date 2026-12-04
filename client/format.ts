@@ -1,0 +1,47 @@
+// Compact relative age for card metadata: 12m, 5h, 6d, 2w.
+export function age(iso: string, now = Date.now()): string {
+  const m = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
+  if (m < 60) return `${m}m`;
+  if (m < 1440) return `${Math.floor(m / 60)}h`;
+  if (m < 14 * 1440) return `${Math.floor(m / 1440)}d`;
+  return `${Math.floor(m / 10080)}w`;
+}
+
+// Picker search: every space-separated term must appear in owner/name, case-insensitive.
+export function matchesRepo(name: string, query: string): boolean {
+  const n = name.toLowerCase();
+  return query.toLowerCase().split(/\s+/).filter(Boolean).every((t) => n.includes(t));
+}
+
+// Enter in the repo picker: the single listed match wins; typed owner/name only when nothing in the list matches.
+export function enterChoice(matches: string[], typed: string, typedValid: boolean): string | null {
+  if (matches.length === 1) return matches[0];
+  return matches.length === 0 && typedValid ? typed : null;
+}
+
+// Card preview of a blocker comment: its "Needed" section when it has one, as plain text on one line.
+const plain = (lines: string[]) => lines.join(" ").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
+const isHeading = (l: string) => /^\s*(#+\s|\*\*[^*]+\*\*\s*$)/.test(l);
+export function neededPreview(body: string): string {
+  const lines = body.split("\n");
+  const at = lines.findIndex((l) => /^[\s#*_>]*needed[\s*_:]*$/i.test(l));
+  if (at < 0) return plain(lines);
+  const rest = lines.slice(at + 1);
+  const end = rest.findIndex(isHeading);
+  return plain(end < 0 ? rest : rest.slice(0, end)) || plain(lines);
+}
+
+// The first non-empty line of Markdown as plain text: what an issue is about, at a glance.
+export function firstLine(md: string): string {
+  const line = md.split("\n").find((l) => l.replace(/[*_`#>\s-]/g, "") !== "") ?? "";
+  return line.replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
+}
+
+// RPC errors arrive wrapped by the transport ("Request failed: <reason> requestType=… code=…"); keep the reason.
+export function errorText(message: string): string {
+  return message
+    .replace(/^\s*Request failed:\s*/i, "")
+    .replace(/\s*\(?\s*requestType=\S+(\s+code=\S+)?\s*\)?\s*$/i, "")
+    .replace(/^gh:\s*/, "")
+    .trim() || message;
+}

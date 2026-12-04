@@ -6,13 +6,18 @@ APM (Agent Program Manager), a workflow board plugin for [Paseo](https://paseo.s
 
 ```json
 {
-  "repo": "owner/name",
-  "stateLabels": ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "PendingUser"],
-  "verdictPattern": "verdict|reviewed by"
+  "repos": ["owner/name"],
+  "stateLabels": ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"],
+  "verdictPattern": "verdict|reviewed by",
+  "blocked": {
+    "label": "Blocked",
+    "markerPattern": "<!-- (blocked|agent:needs-user)",
+    "template": "<!-- blocked -->\n**Reason**\n\n{reason}\n\n**Needed**\n\n{needed}\n"
+  }
 }
 ```
 
-Dragging an issue to `PendingPick` hands it to whatever dispatcher watches that label.
+Dragging an issue to `PendingPick` hands it to whatever dispatcher watches that label. `Blocked` means it waits on you. Blocking a card from the board posts a `<!-- blocked -->` comment with the reason and what is needed. Agents that get stuck write their own `<!-- agent:needs-user -->` comment, and the card shows whichever is newest. Your reply from the card is the signal the dispatcher acts on.
 
 ## Develop
 

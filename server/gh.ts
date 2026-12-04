@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { Config } from "../shared/contracts";
+import { GH_SIGNED_OUT, type Config } from "../shared/contracts";
+import { ghErrorText, signedOut } from "./logic";
 import { readConfig } from "./config";
 
 const run = promisify(execFile);
@@ -25,8 +26,9 @@ function userToken(c: Config): Promise<string> | undefined {
   return tokens.get(key);
 }
 
-export async function gh(args: string[], input?: string): Promise<string> {
-  const c = await readConfig();
+// `config` checks a config before it is saved; otherwise the saved one is used.
+export async function gh(args: string[], input?: string, config?: Config): Promise<string> {
+  const c = config ?? (await readConfig());
   const env = cleanEnv();
   try {
     const token = await userToken(c);
@@ -35,9 +37,10 @@ export async function gh(args: string[], input?: string): Promise<string> {
     if (input !== undefined) child.child.stdin?.end(input);
     return (await child).stdout;
   } catch (e) {
-    const err = e as { code?: string; stderr?: string; message: string };
+    const err = e as { code?: string; stderr?: string; stdout?: string; message: string };
     if (err.code === "ENOENT") throw new Error(`gh not found (${c.ghPath}). Install the GitHub CLI or set ghPath in Settings.`);
-    throw new Error((err.stderr || err.message).trim());
+    const text = err.stderr || err.stdout ? ghErrorText(err.stderr ?? "", err.stdout) : err.message.trim();
+    throw new Error(signedOut(text) ? GH_SIGNED_OUT : text);
   }
 }
 export const ghJson = async <T>(args: string[]): Promise<T> => JSON.parse(await gh(args)) as T;
@@ -45,8 +48,14 @@ export const ghJson = async <T>(args: string[]): Promise<T> => JSON.parse(await 
 export async function whoami(): Promise<string> {
   return (await gh(["api", "user", "--jq", ".login"])).trim();
 }
-export async function repoOf(): Promise<string> {
-  const { repo } = await readConfig();
-  if (!repo) throw new Error("No repository configured yet.");
+export async function reposOf(): Promise<string[]> {
+  const { repos } = await readConfig();
+  if (!repos.length) throw new Error("No repository configured yet.");
+  return repos;
+}
+// Trust boundary: a client may only address repositories the user configured.
+export async function checkRepo(repo: string): Promise<string> {
+  const { repos } = await readConfig();
+  if (!repos.includes(repo)) throw new Error(`${repo} is not one of the configured repositories.`);
   return repo;
 }
