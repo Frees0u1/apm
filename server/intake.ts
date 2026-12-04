@@ -309,7 +309,15 @@ export function createIntake(deps: IntakeDeps) {
 
   async function apply(h: PaseoAgentHandle, meta: RequestMeta, turnId: string | null, outcome: Outcome) {
     if (!meta.filed || (turnId && turnId === meta.appliedTurnId)) return;
-    if (outcome.kind !== "completed" || !turnId) return note(h, meta, NOT_APPLIED);
+    // A turn that cannot be applied is still marked handled, so the reconcile does not try it (and say so) again.
+    const skip = async (text: string) => {
+      if (turnId) {
+        meta.appliedTurnId = turnId;
+        await save(h, meta);
+      }
+      await note(h, meta, text);
+    };
+    if (outcome.kind !== "completed" || !turnId) return skip(NOT_APPLIED);
     const [issue, workflow, formats] = await Promise.all([getIssue(meta.repo, meta.filed), deps.workflow(meta.repo), deps.formats(meta.repo)]);
     const current = issue.labels.map((l) => l.name);
     const state = current.find((l) => workflow.stateLabels.includes(l)) ?? null;
@@ -322,11 +330,11 @@ export function createIntake(deps: IntakeDeps) {
     const turn = await readTurn(h, turnId);
     // A newer turn already started: skip without moving appliedTurnId; the next turn or the reconcile applies it.
     if (!turn.entries.length) return;
-    if (usedTool(turn.entries)) return note(h, meta, `Not applied: ${USED_TOOL.split(";")[0].toLowerCase()}. Please say it again.`);
+    if (usedTool(turn.entries)) return skip(`Not applied: ${USED_TOOL.split(";")[0].toLowerCase()}. Please say it again.`);
     const types = formats.formats.map((f) => f.name);
     const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group)).map((l) => l.name);
     const answer = parseAnswer(textOf(turn.entries), types, allowed);
-    if (!answer) return note(h, meta, NOT_APPLIED);
+    if (!answer) return skip(NOT_APPLIED);
     if (answer.action === "close") {
       await closeIssue(meta.repo, meta.filed);
       Object.assign(meta, { closed: true, appliedTurnId: turnId });
@@ -409,7 +417,8 @@ export function createIntake(deps: IntakeDeps) {
           else if (elapsed > FILING_TIMEOUT_MS) void hold(meta.id, () => fail(h, meta, "The agent didn't answer within 5 minutes"));
           else void hold(meta.id, () => follow(h, meta, FILING_TIMEOUT_MS - elapsed));
         } else if (!meta.closed && agent.status === "idle") {
-          // A change turn that ended while the server was down.
+          // A change turn that ended while the server was down. shortcut: its outcome is not kept after a restart, so
+          // it is taken as completed; a cancelled turn rarely holds a whole answer, and parseAnswer refuses partial JSON.
           const turn = await readTurn(h, null).catch(() => null);
           if (turn?.turnId && turn.turnId !== meta.appliedTurnId) void hold(meta.id, () => apply(h, meta, turn.turnId, { kind: "completed" }));
         }
@@ -487,6 +496,11 @@ export function createIntake(deps: IntakeDeps) {
         try {
           h = await start(api, next);
         } catch (e) {
+          // No new agent stores this attempt: keep its reason on the previous one, so the reconcile shows it.
+          if (got && meta) {
+            meta.failed = (e as Error).message;
+            await save(got.h, meta).catch(() => {});
+          }
           return fail(null, next, (e as Error).message);
         }
         void hold(id, () => follow(h, next, FILING_TIMEOUT_MS));
@@ -519,16 +533,23 @@ export function createIntake(deps: IntakeDeps) {
       touch(api);
       const row = rowOf(id);
       if (!row.number || !row.agentId) throw new Error("Nothing was filed for this request");
-      const [issue, workflow] = await Promise.all([getIssue(row.repo, row.number), deps.workflow(row.repo)]);
-      const labels = [...issue.labels.map((l) => l.name).filter((l) => !workflow.stateLabels.includes(l)), workflow.intake.state];
-      await patch(row.repo, row.number, { state: "open", labels });
-      const { h, meta } = await fresh(api, row.agentId);
-      if (meta) {
-        Object.assign(meta, { closed: false, state: workflow.intake.state });
-        await save(h, meta).catch(() => {});
-        setRow(meta, h.id, { archived: true });
-      }
-      return { number: row.number };
+      const number = row.number;
+      // Only a request the board closed; a late tap must not push an issue that moved on back to its start state.
+      if (row.status !== "closed") return { number };
+      await hold(id, async () => {
+        const [issue, workflow] = await Promise.all([getIssue(row.repo, number), deps.workflow(row.repo)]);
+        if (issue.state !== "closed") return;
+        const labels = [...issue.labels.map((l) => l.name).filter((l) => !workflow.stateLabels.includes(l)), workflow.intake.state];
+        await patch(row.repo, number, { state: "open", labels });
+        const { h, meta } = await fresh(api, row.agentId!);
+        if (meta) {
+          Object.assign(meta, { closed: false, state: workflow.intake.state });
+          await save(h, meta).catch(() => {});
+          setRow(meta, h.id, { archived: true });
+        }
+      });
+      if (rows.get(id)?.status === "closed") throw new Error(`Couldn't reopen #${number}. Try again, or reopen it on GitHub.`);
+      return { number };
     },
 
     // agent.turn.after: only agents of filed requests; the first turn belongs to the filing worker.
@@ -552,6 +573,7 @@ export function createIntake(deps: IntakeDeps) {
     },
 
     subscribe(api: Api, push: (rows: RequestRow[]) => void, signal: AbortSignal) {
+      if (signal.aborted) return;
       subscribers.add(push);
       signal.addEventListener("abort", () => subscribers.delete(push));
       push(list());

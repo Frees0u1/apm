@@ -313,7 +313,7 @@ test("hook: cancelled or unparsable turns say so; an empty read waits; close clo
   s.agent.entries = [say("t5", answer())];
   await s.intake.onTurn(s.paseo, turn(s.agent, "t4"));
   assert.equal(s.agent.appended.length, appended, "a newer turn started: nothing applied, nothing said");
-  assert.equal(s.agent.meta.appliedTurnId, "t1");
+  assert.equal(s.agent.meta.appliedTurnId, "t3", "the empty read does not move it");
   s.agent.entries = [say("t5", answer({ action: "close" }))];
   await s.intake.onTurn(s.paseo, turn(s.agent, "t5"));
   const issue = s.issues.get(240)!;
@@ -387,4 +387,46 @@ test("an open board hears it through the subscription instead of a notification"
   assert.deepEqual(seen.at(-1), ["filed"]);
   assert.ok(seen.some((r) => r[0] === "filing"));
   ctl.abort();
+});
+
+test("round 1: a turn that was not applied is said once, even across reconciles", async () => {
+  const s = await filed();
+  s.agent.entries = [say("t2", "thanks!")];
+  await s.intake.onTurn(s.paseo, turn(s.agent, "t2"));
+  await s.intake.reconcile(s.paseo);
+  await s.drain();
+  await s.intake.reconcile(s.paseo);
+  await s.drain();
+  assert.equal(s.agent.appended.filter((x) => x.data.text === NOT_APPLIED).length, 1);
+  assert.equal(s.agent.meta.appliedTurnId, "t2");
+});
+
+test("round 1: Reopen acts only on a request the board closed", async () => {
+  const s = await filed();
+  s.issues.get(240)!.labels = [{ name: "Working" }];
+  await s.intake.reopen(s.paseo, ID);
+  assert.equal(s.calls.filter((c) => c.args.includes("PATCH")).length, 0);
+  assert.deepEqual(s.issues.get(240)!.labels.map((l) => l.name), ["Working"]);
+});
+
+test("round 1: a Retry that cannot start keeps its own reason after a reconcile", async () => {
+  const modes: Record<string, { id: string; colorTier?: string }[]> = { claude: [{ id: "plan", colorTier: "planning" }] };
+  const s = setup({ modes, script: (a) => { a.entries = [tool("t1", "Read")]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  modes.claude = [{ id: "auto", colorTier: "moderate" }];
+  await s.intake.retry(s.paseo, ID);
+  await s.drain();
+  await s.intake.reconcile(s.paseo);
+  assert.match(s.intake.rows()[0].error ?? "", /No agent on this host/);
+});
+
+test("round 1: an aborted subscriber is never kept, so notifications still go out", async () => {
+  const s = setup({ script: (a) => { a.entries = [say("t1", answer())]; } });
+  const ctl = new AbortController();
+  ctl.abort();
+  s.intake.subscribe(s.paseo, () => {}, ctl.signal);
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  assert.equal(s.notes.length, 1);
 });
