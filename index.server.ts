@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  apmSettings, approvePr, boardIssues, boardPrs, checkRepos, commentIssue, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
+  acceptDesign, apmSettings, approvePr, boardIssues, boardPrs, checkRepos, commentIssue, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, selfApprovePr, submitRequest, undoRequest, whoami,
 } from "./shared/contracts";
 import * as board from "./server/board";
@@ -111,6 +111,10 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(selfApprovePr, async ({ repo, number, headSha }) => {
     await board.selfApprovePr(repo, number, headSha);
+    return { ok: true as const };
+  });
+  server.handle(acceptDesign, async ({ repo, number, headSha }) => {
+    await board.acceptDesign(repo, number, headSha);
     return { ok: true as const };
   });
   server.handle(prSummary, ({ repo, number }) => board.summarize(repo, number));

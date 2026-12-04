@@ -82,6 +82,9 @@ export const workflowSchema = z.object({
   issueTypes: z.array(z.string()).default([]),
   // The repository's labels with their groups (workflow/spec/labels.md); the agent suggests from priority and area.
   labels: z.array(labelSchema).default([]),
+  // Whose verifier reports place a card, with the signed-in user: maintainers ("@owner" = the repository owner), as in
+  // the kit's trustedReport (workflow/lib/report.mjs). An App's bot is not trusted here: gh shows no bot flag.
+  maintainers: z.array(z.string()).default([]),
 });
 export type Workflow = z.infer<typeof workflowSchema>;
 export const DEFAULT_WORKFLOW: Workflow = workflowSchema.parse({});
@@ -100,6 +103,7 @@ export const blockedLabel = (c: Config) => (c.stateLabels.includes(c.blocked.lab
 // Fixed server messages the client recognises to pick a dedicated state.
 export const GH_SIGNED_OUT = "gh is not signed in";
 export const STALE_HEAD = "New commits since you looked. Not approved.";
+export const STALE_DESIGN = "New commits since you looked. Not accepted.";
 
 // Numbers repeat across repositories, so an issue or PR is addressed by repo and number.
 export const keyOf = (x: { repo: string; number: number }) => `${x.repo}#${x.number}`;
@@ -124,7 +128,9 @@ export const issueSchema = z.object({
 });
 export type Issue = z.infer<typeof issueSchema>;
 
-export const PR_COLUMNS = ["review", "changes", "approved", "draft"] as const;
+// review: waits on me (a code review, or a design review on a draft); working: an agent or author is still on it;
+// merge: approved at the head commit, not merged yet.
+export const PR_COLUMNS = ["review", "working", "merge"] as const;
 export const prSchema = z.object({
   repo: z.string(),
   number: z.number(),
@@ -132,6 +138,10 @@ export const prSchema = z.object({
   url: z.string(),
   author: z.string(),
   column: z.enum(PR_COLUMNS),
+  // A draft PR: under review it is a design review (Accept), while working it is still being designed.
+  draft: z.boolean(),
+  // My latest verdict on it is Changes requested.
+  changes: z.boolean(),
   checks: z.enum(["pass", "fail", "pending", "none"]),
   state: z.string().nullable(),
   headSha: z.string(),
@@ -201,6 +211,12 @@ export const approvePr = defineRpc({
 // Posts the repository's approve comment on the user's own open PR, pinned to the head they saw like approvePr.
 export const selfApprovePr = defineRpc({
   name: "apm.pr.self-approve",
+  input: z.object({ ...ref, headSha: z.string() }),
+  output: z.object({ ok: z.literal(true) }),
+});
+// Accepts a design draft by marking it Ready for review, pinned to the head the user saw like approvePr.
+export const acceptDesign = defineRpc({
+  name: "apm.pr.accept-design",
   input: z.object({ ...ref, headSha: z.string() }),
   output: z.object({ ok: z.literal(true) }),
 });

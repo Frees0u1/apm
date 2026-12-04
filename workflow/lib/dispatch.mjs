@@ -74,6 +74,18 @@ export function reportFor(job, output) {
 // A land run that stopped without a report after its rebase moved the head leaves the approval on an older commit, so
 // no signal would ever move the PR again (states.md §3.1). Returns the comment asking to approve the new head, or null.
 // pr: { state, headRefOid } read after the run.
+// A PR's label once it waits on the maintainer again (issue #27): PendingReview, or PendingDesign for a design draft.
+// A PR closed during the run (e.g. /reject) keeps no state. The run is already over, so a failed call is logged
+// instead of ending the tick.
+function settlePr(gh, pr, log) {
+  try {
+    const view = gh.json("pr", "view", String(pr), "--json", "state,isDraft");
+    if (view?.state === "OPEN") gh.setState(pr, STATES, view.isDraft ? "PendingDesign" : "PendingReview");
+  } catch (e) {
+    log(`could not set the state of PR #${pr}: ${String(e.stderr || e.message || "gh failed").trim().split("\n")[0]}`);
+  }
+}
+
 export function strandedLandNote(job, pr, prefix = "") {
   if (job.phase !== "land" || !job.headSha || pr?.state !== "OPEN" || !pr.headRefOid || pr.headRefOid === job.headSha) return null;
   return `${marker("awaiting-approval")}\n${prefix}The land run stopped before merging, after the head moved from ${job.headSha.slice(0, 7)} to ${pr.headRefOid.slice(0, 7)} (the lander's rebase). The approval covered the old head: approve the current head and it lands.`;
@@ -272,6 +284,8 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   }
   const cwd = ensureWorktree(config, root, job.issue);
   gh.setState(job.issue, STATES, "Working");
+  // A revise works on the PR too: it leaves the maintainer's review list until it waits on approval again (issue #27).
+  if (job.phase === "revise" && job.pr) gh.setState(job.pr, STATES, "Working");
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const logFile = path.join(dir, "logs", `issue-${job.issue}-${job.phase}-${stamp}.log`);
   const args = expandCommand(provider.command, { prompt: prompt(job, config, cwd), model: job.model || "", cwd });
@@ -298,6 +312,9 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
       gh.comment(job.issue, `${marker("needs-user")}\n${prefix}The ${job.phase} run ended without a valid report (exit code ${code}: ${errors.join("; ")}).\n\n**Reason**\n\n\`\`\`\n${snippet}\n\`\`\`\nFull log on the dispatcher machine: \`${logFile}\`.\n\n**Needed**\n\n${needed}`);
       notify(`issue${job.issue}`, "APM run failed", `issue #${job.issue} ${job.phase} needs a look`);
     }
+    // A revise moved its PR to Working; when the issue goes back to waiting (a retry after the cooldown), so does the PR.
+    // Blocked keeps it in Working: the maintainer answers on the issue and the revise resumes.
+    if (job.phase === "revise" && job.pr && next.state === "PendingReview") settlePr(gh, job.pr, log);
     if (limited) {
       state.cooldownUntil = parseRetryAt(output) || Date.now() + config.dispatch.cooldownMinutes * 60_000;
       gh.setState(job.issue, STATES, next.state);
@@ -327,5 +344,7 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   if (needsBlocker(result, gh.issueItems(job.issue).filter((i) => i.at >= started))) gh.comment(job.issue, blockerFor(result, prefix));
   // Safety net when the agent forgot its label: the issue never stays in Working, and a closed one keeps no state.
   gh.setState(job.issue, STATES, closed ? null : stateAfter(result.status));
+  // The same for the PR, after a run that waits on the maintainer again.
+  if (!closed && pr && (result.status === "awaiting-approval" || result.status === "design-review")) settlePr(gh, pr, log);
   return "ok";
 }

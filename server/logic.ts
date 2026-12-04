@@ -15,13 +15,70 @@ export function labelEdits(states: string[], have: string[], to: string): string
   return [...(have.includes(to) ? [] : ["--add-label", to]), ...(drop.length ? ["--remove-label", drop.join(",")] : [])];
 }
 
+// The kit's state labels that mean "waiting on a maintainer" on a PR (workflow/spec/states.md): a code review, or a
+// design draft. A draft carrying either one is a design review.
+export const REVIEW_STATE = "PendingReview";
+export const DESIGN_STATE = "PendingDesign";
+export const WORKING_STATE = "Working";
+
 type Review = { author: { login: string } | null; state: string; commit?: { oid: string } | null };
-// An approval covers the commit it was given on (workflow/spec/states.md §3.1): once the head moves, the PR is back
-// in review. Without a head, or a review without a commit field (older data), an approval counts as before.
-export function prColumn(p: { isDraft: boolean; reviews: Review[]; headRefOid?: string }, me: string): Pr["column"] {
-  const mine = p.reviews.filter((r) => r.author?.login === me && (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED")).at(-1);
+const verdictOf = (reviews: Review[], me: string) =>
+  reviews.filter((r) => r.author?.login.toLowerCase() === me.toLowerCase() && (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED")).at(-1);
+
+// My latest verdict is Changes requested (comments are not verdicts).
+export const changesRequested = (reviews: Review[], me: string) => verdictOf(reviews, me)?.state === "CHANGES_REQUESTED";
+
+// The Reviews column (issue #27). `states` are the PR's state labels; empty in a repository whose workflow does not
+// use the kit's PendingReview label (the caller decides), so its PRs are placed as outside the workflow.
+// Pending merge: approved at the head commit, by my Approve review or, on my own PR, my approve comment (selfOk). An
+// approval covers the commit it was given on (workflow/spec/states.md §3.1): once the head moves, the PR waits on
+// review again. Without a head, or a review without a commit field (older data), an approval counts as before.
+// To review: an open PR labeled PendingReview (code review), a draft labeled PendingDesign or PendingReview (design
+// review), or an open PR with no state label. A Changes requested verdict does not hold a PR labeled PendingReview
+// back: the label says when it waits again. Otherwise it waits on the author until new commits arrive. A PR whose
+// latest verifier verdict passed after its head commit (passed, see verdictPassed) and still labeled Working waits on
+// review too: a revise that did not move its label (issue #27). Other labels (PendingDesign after Accept, Blocked)
+// keep their meaning. Working: the rest.
+export function prColumn(
+  p: { isDraft: boolean; reviews: Review[]; headRefOid?: string; states?: string[] },
+  me: string, selfOk = false, passed = false,
+): Pr["column"] {
+  const states = p.states ?? [];
+  const mine = verdictOf(p.reviews, me);
   const current = !p.headRefOid || mine?.commit === undefined || mine.commit?.oid === p.headRefOid;
-  return p.isDraft ? "draft" : mine?.state === "APPROVED" ? (current ? "approved" : "review") : mine?.state === "CHANGES_REQUESTED" ? "changes" : "review";
+  if (p.isDraft) return states.includes(DESIGN_STATE) || states.includes(REVIEW_STATE) ? "review" : "working";
+  if (selfOk || (mine?.state === "APPROVED" && current)) return "merge";
+  if (states.includes(REVIEW_STATE)) return "review";
+  // My change request on the head still waits on the author (a review without a commit counts as on it), even
+  // after an earlier passing verdict.
+  const unrevised = mine?.state === "CHANGES_REQUESTED" && (!p.headRefOid || !mine.commit || mine.commit.oid === p.headRefOid);
+  if (unrevised) return "working";
+  return (passed && states.includes(WORKING_STATE)) || !states.length ? "review" : "working";
+}
+
+// The verifier's verdict is its report, a comment starting with `<!-- apm:report -->` whose ```apm-report block has role
+// verifier (workflow/spec/report.md). Only trusted authors count, as in the kit's trustedReport; anyone else could
+// forge one. The latest verdict (pass, fail or needs-user; `failed` means it could not finish) counts only when it is
+// newer than the head commit, like an approval. Comments come oldest first; the last block in a comment counts.
+// shortcut: "newer" compares with the head's commit date, as selfApproved does; the report names no commit to match.
+const VERDICTS = ["pass", "fail", "needs-user"];
+export function verdictPassed(
+  comments: { body: string; createdAt: string; author: { login: string } | null }[],
+  headDate: string, trusted: (login: string) => boolean,
+): boolean {
+  let last: { status: string; at: string } | null = null;
+  for (const c of comments) {
+    if (!c.author || !trusted(c.author.login) || !c.body.trimStart().startsWith("<!-- apm:report -->")) continue;
+    const block = [...c.body.replace(/\r\n?/g, "\n").matchAll(/```apm-report[ \t]*\n([\s\S]*?)\n?```/g)].at(-1);
+    if (!block) continue;
+    try {
+      const r = JSON.parse(block[1]);
+      if (r?.role === "verifier" && VERDICTS.includes(r.status)) last = { status: r.status, at: c.createdAt };
+    } catch {
+      // not a valid report
+    }
+  }
+  return last?.status === "pass" && Date.parse(last.at) > Date.parse(headDate);
 }
 
 // gh's stderr when there is no usable login: no account at all, or the configured ghUser is not logged in.

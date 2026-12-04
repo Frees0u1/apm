@@ -82,6 +82,7 @@
   .meta{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--foregroundMuted);min-height:24px}
   .move{display:flex;align-items:center;gap:2px;font-size:12px;font-weight:500;color:var(--foregroundMuted);padding:2px 6px;margin-right:-6px;border-radius:6px;height:24px}
   .move:active,.move.pressed{background:var(--surface2)}
+  .stage{font-size:12px;font-weight:600;color:var(--foreground);border:1px solid var(--border);border-radius:4px;padding:0 6px;line-height:18px}
   .pill{font-size:12px;font-weight:500;color:var(--foregroundMuted);background:var(--surface2);border-radius:4px;padding:0 6px;line-height:20px}
   .ck{display:inline-flex;align-items:center;gap:4px;font-weight:500}
   .ck.pass{color:var(--statusSuccess)} .ck.fail{color:var(--statusDanger)} .ck.pending{color:var(--statusWarning)}
@@ -280,7 +281,7 @@ let barExtra = ''; // the New request views add their toolbar entry here; the or
 const bar = (tab) => `<div class="bar" role="toolbar">
   <div class="seg" role="tablist">
     <button role="tab" class="${tab==='tasks'?'on':''}" aria-selected="${tab==='tasks'}">Tasks</button>
-    <button role="tab" class="${tab==='reviews'?'on':''}" aria-selected="${tab==='reviews'}">Reviews<span class="n">3</span></button>
+    <button role="tab" class="${tab==='reviews'?'on':''}" aria-selected="${tab==='reviews'}">Reviews<span class="n">4</span></button>
   </div>
   <span class="grow"></span>
   <a class="repo">acme/widgets${I('ext','i14')}</a>
@@ -309,18 +310,21 @@ const PRS = {
   review:[
     {n:231,t:'Pin approval to head commit and refuse stale approvals',a:'dev-bot',s:'PendingReview',c:'pass',ago:'2h',open:true,confirm:false},
     {n:229,t:'Compact layout: one column at a time with a column switcher',a:'mira',s:'PendingReview',c:'pending',ago:'35m',confirm:true},
-    {n:226,t:'Read gh token from the user keychain, never from GH_TOKEN',a:'dev-bot',s:null,c:'fail',ago:'5h'}],
-  changes:[{n:220,t:'Settings: validate state labels against the repo label list',a:'dev-bot',s:'Working',c:'fail',ago:'1d'}],
-  approved:[{n:218,t:'Use host Modal for the move-to sheet',a:'mira',s:'PendingUser',c:'pass',ago:'3h'}],
-  draft:[{n:233,t:'Sidebar badge with review count',a:'dev-bot',s:null,c:'none',ago:'8m'}],
+    {n:233,t:'Design: sidebar badge with review count',a:'dev-bot',s:'PendingDesign',c:'none',ago:'8m',draft:true},
+    {n:220,t:'Settings: validate state labels against the repo label list',a:'dev-bot',s:'PendingReview',c:'pass',ago:'1d',changes:true}],
+  working:[
+    {n:226,t:'Read gh token from the user keychain, never from GH_TOKEN',a:'dev-bot',s:'Working',c:'fail',ago:'5h'},
+    {n:235,t:'Design: empty states for every column',a:'dev-bot',s:'Working',c:'none',ago:'20m',draft:true}],
+  merge:[{n:218,t:'Use host Modal for the move-to sheet',a:'mira',s:'PendingReview',c:'pass',ago:'3h'}],
 };
 const CK = {pass:['cc','Checks passed'],fail:['cx','Checks failed'],pending:['cd','Checks running']};
 const prCard = (p, col) => {
   const ck = CK[p.c] ? `<span class="ck ${p.c}">${I(CK[p.c][0],'i14')}${CK[p.c][1]}</span>` : '';
-  const canApprove = col==='review'||col==='changes';
+  const verb = p.draft ? 'Accept' : 'Approve';
+  const stage = col==='review' ? (p.draft?'Design review':'Code review') : col==='working' ? (p.draft?'Designing':'Coding') : '';
   const acts = p.confirm
-    ? `<button class="btn quiet">Cancel</button><button class="btn primary">${I('check','i14')}Approve <span class="mono">3f9c1e2</span></button>`
-    : `<button class="btn quiet" aria-expanded="${!!p.open}">Summary${I(p.open?'up':'down','i14')}</button>${canApprove?`<button class="btn">${I('check','i14')}Approve</button>`:''}`;
+    ? `<button class="btn quiet">Cancel</button><button class="btn primary">${verb} <span class="mono">3f9c1e2</span></button>`
+    : `<button class="btn quiet" aria-expanded="${!!p.open}">Summary${I(p.open?'up':'down','i14')}</button>${col==='review'?`<button class="btn">${I('check','i14')}${verb}</button>`:''}`;
   const sum = p.open ? `<div class="sum">
     <div><h3>Latest verdict</h3><div class="quote">pass: approval is pinned to the head commit and a stale sha is refused; adds one test for force-push.</div></div>
     <div><h3>Checks</h3><div class="files"><span class="ck pass">${I('cc','i14')}test (node 22)</span><span class="ck pass">${I('cc','i14')}typecheck</span></div></div>
@@ -330,10 +334,10 @@ const prCard = (p, col) => {
     <a class="link">Open on GitHub${I('ext','i14')}</a></div>` : '';
   return `<article class="card"><a class="t">${p.t}</a>
     <div class="meta"><span>#${p.n}</span><span>·</span><span>${p.a}</span><span>·</span><span>${p.ago}</span></div>
-    <div class="meta">${p.s?`<span class="pill">${p.s}</span>`:''}${ck}</div>
+    <div class="meta">${stage?`<span class="stage">${stage}</span>`:''}${col==='review'&&p.changes?'<span>You requested changes</span>':''}${col==='working'&&p.s?`<span class="pill">${p.s}</span>`:''}${ck}</div>
     <div class="acts" style="justify-content:flex-end">${acts}</div>${sum}</article>`;
 };
-const PCOL = {review:'To review',changes:'Changes requested',approved:'Approved',draft:'Draft'};
+const PCOL = {review:'To review',working:'Working',merge:'Pending merge'};
 function reviews() {
   if (compact) {
     return host(bar('reviews') + `<div class="pills">${Object.keys(PCOL).map(k=>`<button class="${k==='review'?'on':''}">${PCOL[k]}<span class="n">${PRS[k].length}</span></button>`).join('')}</div>

@@ -2,7 +2,7 @@
 
 APM (Agent Program Manager) is two things that share one spec, for GitHub repositories where people and AI agents share the work:
 
-- **The board**, a [Paseo](https://paseo.sh) plugin: issues in columns by state label, a PR review board with a facts-only summary and commit-pinned approve, and **New request**, which files an issue from a sentence, all through your own `gh` login. See [OVERVIEW.md](OVERVIEW.md).
+- **The board**, a [Paseo](https://paseo.sh) plugin: issues in columns by state label, a PR review board (to review, working, pending merge) with a facts-only summary, commit-pinned approve and design accept, and **New request**, which files an issue from a sentence, all through your own `gh` login. See [OVERVIEW.md](OVERVIEW.md).
 - **The workflow kit**, `apm-flow` plus agent skills: a label-driven state machine, a comment protocol, and skills that let agents pick up issues, open reviewed PRs and land them once a maintainer approves. It works with Claude Code, Codex, or any agent CLI you configure.
 
 ## The workflow
@@ -16,7 +16,7 @@ stateDiagram-v2
   PendingPick --> Working: agent claims
   Working --> PendingDesign: Design mode, draft PR
   PendingDesign --> Working: draft marked ready, or feedback
-  Working --> PendingReview: 3 review rounds, PR, CI green
+  Working --> PendingReview: 3 review rounds and PR, or revised, CI green
   PendingReview --> Working: maintainer asks for changes
   Working --> Blocked: needs a maintainer
   Blocked --> Working: reply, the agent resumes
@@ -33,7 +33,7 @@ stateDiagram-v2
 
 Colors say who has the ball: **blue** waits in the queue for an agent, **green** an agent is working, **orange** waits for a maintainer. Not drawn, to keep the entry states on top: a maintainer may defer a `Triage` issue to `Backlog`, and `/reject` on a PR sends its issue back to `Triage`. Any state can also go to `Blocked` when input is missing. The full diagram and every rule are in [states.md](workflow/spec/states.md).
 
-Before asking for review, an implementer reviews its work in three rounds (a self-review, independent reviewers in parallel, whom it waits for, and a final self-review), then passes the CI gate: `apm-flow ci <pr>` waits until GitHub shows the commit just pushed as the PR's head and its checks are green. Red CI is the implementer's to fix.
+Before asking for review, an implementer reviews its work in three rounds (a self-review, independent reviewers in parallel, whom it waits for, and a final self-review), then passes the CI gate: `apm-flow ci <pr>` waits until GitHub shows the commit just pushed as the PR's head and its checks are green. Red CI is the implementer's to fix. A revise moves the PR to `Working` while it runs, then the implementer moves the issue and the PR back to `PendingReview` (a design draft back to `PendingDesign`). The dispatcher (after a run that waits on the maintainer) and, for a PR that is not a draft, the overseer (after a verifier pass on the current head) do it too if it did not.
 
 Only maintainers give signals: an Approve review on the newest commit, `/approve` on their own PR after the newest commit, `/reject`, or any other review comment (rework). An approval covers the commit it was given on: any change after it, other than the lander's rebase and conflict resolution that changes no behavior, needs a new one. Agents mark their comments with `<!-- apm:… -->` and prefix them with `[<agent>]`, so they never count as signals. The full protocol is in [workflow/spec/states.md](workflow/spec/states.md).
 

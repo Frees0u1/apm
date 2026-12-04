@@ -11,8 +11,8 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  apmSettings, approvePr, boardIssues, boardPrs, checkRepos, commentIssue, importLegacy, keyOf, legacyConfig, listRepos, moveIssue, prSummary, repoName,
-  repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_HEAD, unblockTarget, whoami, type Issue, type Pr, type Settings,
+  acceptDesign, apmSettings, approvePr, boardIssues, boardPrs, checkRepos, commentIssue, importLegacy, keyOf, legacyConfig, listRepos, moveIssue, prSummary, repoName,
+  repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, unblockTarget, whoami, type Issue, type Pr, type Settings,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
 import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type PressState, type Ui } from "./kit";
@@ -87,8 +87,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // The compact column picked per board, kept across board switches.
   const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined });
   const prs = usePrs(configured);
-  // Your own PRs wait on you only when the repository approves them with a comment.
-  const toReview = prs.data?.prs.filter((p) => p.column === "review" && (!p.mine || !!p.selfApprove)).length ?? 0;
+  // To review cards you can act on: any design review, and code reviews except your own PRs in a repository that
+  // does not approve them with a comment.
+  const toReview = prs.data?.prs.filter((p) => p.column === "review" && (p.draft || !p.mine || !!p.selfApprove)).length ?? 0;
   const data: ConfigData | null = settings && who.data ? {
     settings, user: who.data.user, error: who.data.error,
     save: async (next) => {
@@ -496,9 +497,18 @@ function BlockedSheet({ issue, onClose, setState }: {
   );
 }
 
-/* ---------- Reviews: columns follow my latest verdict ---------- */
+/* ---------- Reviews: to review, working, pending merge (server/logic.ts prColumn) ---------- */
 
-const PR_TITLES: Record<Pr["column"], string> = { review: "To review", changes: "Changes requested", approved: "Approved", draft: "Draft" };
+const PR_TITLES: Record<Pr["column"], string> = { review: "To review", working: "Working", merge: "Pending merge" };
+// The stage chip: what the PR waits on (To review) or what is being done (Working). Pending merge needs none.
+// In Working the chip says what an agent is doing, so only for a PR in the workflow: none when blocked (the pill says
+// so), and an unlabeled PR is only marked when it is a draft.
+const stageOf = (pr: Pr) =>
+  pr.column === "review" ? (pr.draft ? "Design review" : "Code review")
+  : pr.column !== "working" ? null
+  : !pr.state ? (pr.draft ? "Draft" : null)
+  : pr.state === "Blocked" ? null
+  : pr.draft ? "Designing" : "Coding";
 
 function ReviewBoard({ picked, onPick }: { picked?: string; onPick(k: string): void }) {
   const q = usePrs();
@@ -510,7 +520,9 @@ function ReviewBoard({ picked, onPick }: { picked?: string; onPick(k: string): v
   );
 }
 
-// On your own PRs (GitHub forbids self-approval) the same two-step button posts the repository's approve comment instead.
+// To review holds the card's one action, in two steps and pinned to the head commit: Approve on a code review, or
+// Accept on a design review (marks the draft Ready for review). On your own PRs (GitHub forbids self-approval)
+// Approve posts the repository's approve comment instead.
 function PrCard({ pr }: { pr: Pr }) {
   const selfApprove = pr.selfApprove ?? "";
   const { c, multi } = useUi();
@@ -519,15 +531,17 @@ function PrCard({ pr }: { pr: Pr }) {
   const summarize = useRpc(prSummary);
   const approve = useRpc(approvePr);
   const approveOwn = useRpc(selfApprovePr);
+  const accept = useRpc(acceptDesign);
   const own = pr.mine;
+  const design = pr.draft;
   const [expanded, setExpanded] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), enabled: expanded });
   const sha = sum.data?.headSha ?? pr.headSha;
   const mut = useMutation({
-    mutationFn: () => (own ? approveOwn : approve)({ repo: pr.repo, number: pr.number, headSha: sha }),
-    onSuccess: () => toast.show(own ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`, { variant: "success" }),
-    onError: (e) => { if (msg(e).includes(STALE_HEAD)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] }); },
+    mutationFn: () => (design ? accept : own ? approveOwn : approve)({ repo: pr.repo, number: pr.number, headSha: sha }),
+    onSuccess: () => toast.show(design ? `Accepted #${pr.number}, now ready for review` : own ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`, { variant: "success" }),
+    onError: (e) => { if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] }); },
     onSettled: () => { setConfirming(false); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
   });
   useEffect(() => {
@@ -535,21 +549,32 @@ function PrCard({ pr }: { pr: Pr }) {
     const t = setTimeout(() => setConfirming(false), 5000);
     return () => clearTimeout(t);
   }, [confirming, mut.isPending]);
-  const canApprove = (!own || !!selfApprove) && (pr.column === "review" || pr.column === "changes");
+  const canAct = pr.column === "review" && (design || !own || !!selfApprove);
   const check = CHECKS[pr.checks];
-  const stale = mut.error && msg(mut.error).includes(STALE_HEAD);
+  const stale = mut.error && isStale(mut.error);
   const sha7 = sha.slice(0, 7);
+  const stage = stageOf(pr);
+  const verb = design ? "Accept" : "Approve";
+  // The state pill is left out where the column already says it: PendingReview or PendingDesign in To review, and
+  // Pending merge. A PR in To review on a passing verdict while still labeled Working shows that label.
+  const pill = pr.column === "working" || (pr.column === "review" && pr.state !== "PendingReview" && pr.state !== "PendingDesign") ? pr.state : null;
 
   return (
     <Card>
       <TitleLink title={pr.title} url={pr.url} label={`Open PR ${refOf(pr, multi)}`} />
       <Meta label={`${refOf(pr, multi)} by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>{tagOf(pr, multi)}#{pr.number} · {pr.author} · {age(pr.updatedAt)}</Meta>
-      {pr.mine || pr.state || check ? (
+      {stage || pr.mine || pill || check ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+          {stage ? (
+            <View style={{ borderWidth: 1, borderColor: c.border, borderRadius: 4, paddingHorizontal: 6 }}>
+              <Text style={{ fontSize: 12, fontWeight: "600", lineHeight: 18, color: c.foreground }}>{stage}</Text>
+            </View>
+          ) : null}
           {pr.mine ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
-          {pr.state ? (
+          {pr.column === "review" && pr.changes ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
+          {pill ? (
             <View style={{ backgroundColor: c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
-              <Text style={{ fontSize: 12, fontWeight: "500", lineHeight: 20, color: c.foregroundMuted }}>{pr.state}</Text>
+              <Text style={{ fontSize: 12, fontWeight: "500", lineHeight: 20, color: c.foregroundMuted }}>{pill}</Text>
             </View>
           ) : null}
           {check ? (
@@ -560,16 +585,17 @@ function PrCard({ pr }: { pr: Pr }) {
           ) : null}
         </View>
       ) : null}
-      {mut.error ? <InlineError text={stale ? STALE_HEAD : msg(mut.error)} onRetry={stale ? undefined : () => mut.mutate()} /> : null}
+      {mut.error ? <InlineError text={stale ? (design ? STALE_DESIGN : STALE_HEAD) : msg(mut.error)} onRetry={stale ? undefined : () => mut.mutate()} /> : null}
       <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 8 }}>
-        {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y="Cancel approval" onPress={() => setConfirming(false)} />
+        {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirming(false)} />
           : <Btn kind="quiet" label="Summary" a11y={`Summary of PR #${pr.number}`} iconRight={expanded ? "ChevronUp" : "ChevronDown"} expanded={expanded} onPress={() => setExpanded(!expanded)} />}
-        {canApprove ? (
+        {canAct ? (
           <Btn kind={confirming || mut.isPending ? "accent" : own ? "primary" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
-            a11y={confirming ? (own ? `Comment ${selfApprove} on your PR #${pr.number} at commit ${sha7}` : `Approve PR #${pr.number} at commit ${sha7}`) : `Approve PR #${pr.number}`}
-            label={mut.isPending ? (own ? "Commenting…" : "Approving…")
-              : confirming ? (own ? <>Comment <Text style={{ fontFamily: MONO }}>{selfApprove}</Text></> : <>Approve <Text style={{ fontFamily: MONO }}>{sha7}</Text></>)
-              : "Approve"}
+            a11y={design ? (confirming ? `Accept design PR #${pr.number} at commit ${sha7}` : `Accept design PR #${pr.number}`)
+              : confirming ? (own ? `Comment ${selfApprove} on your PR #${pr.number} at commit ${sha7}` : `Approve PR #${pr.number} at commit ${sha7}`) : `Approve PR #${pr.number}`}
+            label={mut.isPending ? (design ? "Accepting…" : own ? "Commenting…" : "Approving…")
+              : confirming ? (own && !design ? <>Comment <Text style={{ fontFamily: MONO }}>{selfApprove}</Text></> : <>{verb} <Text style={{ fontFamily: MONO }}>{sha7}</Text></>)
+              : verb}
             onPress={() => { if (confirming) mut.mutate(); else { mut.reset(); setConfirming(true); } }} />
         ) : null}
       </View>
@@ -583,6 +609,8 @@ function PrCard({ pr }: { pr: Pr }) {
     </Card>
   );
 }
+
+const isStale = (e: unknown) => msg(e).includes(STALE_HEAD) || msg(e).includes(STALE_DESIGN);
 
 const CHECKS: Record<Pr["checks"], { icon: string; color: "statusSuccess" | "statusDanger" | "statusWarning"; text: string } | null> = {
   pass: { icon: "CircleCheck", color: "statusSuccess", text: "Checks passed" },

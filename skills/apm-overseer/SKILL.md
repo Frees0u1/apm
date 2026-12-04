@@ -98,7 +98,7 @@ Find the row for the parsed line's role and status, and do what it says. Do not 
 | implementer | `split` | dispatch | Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first. |
 | implementer | `needs-user` | maintainer | Put the issue in Blocked if it is open and not there yet, then pass `needs` to the maintainer verbatim (implementation question). |
 | implementer | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
-| verifier | `pass` | maintainer | Post the report on the PR, then tell the maintainer the PR is ready for their approval. |
+| verifier | `pass` | maintainer | Post the report on the PR. If the PR is not a draft, its head is still the commit the verifier checked, no implementer is running for the issue, and the issue or the PR is still in `Working` (a revise left it there), move that one to `PendingReview` (`gh issue edit <n> --add-label PendingReview --remove-label Working` for the issue, `apm-flow pr-label <pr> PendingReview` for the PR). Then tell the maintainer the PR is ready for their approval. |
 | verifier | `fail` | implementer | Post the report on the PR, then call the PR's implementer back: "Fix every blocking item and nit in the latest apm:report comment on the PR." |
 | verifier | `needs-user` | maintainer | Put the issue in Blocked if it is open and not there yet, then pass `needs` to the maintainer verbatim (the verdict needs a decision). |
 | verifier | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
