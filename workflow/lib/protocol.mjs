@@ -88,23 +88,6 @@ export function issueFromBranch(prefix, ref = "") {
   return /^\d+$/.test(n) ? Number(n) : null;
 }
 
-// The hand-back JSON: the last JSON object line, also inside a ```json fence.
-export function parseResult(text) {
-  const source = String(text || "");
-  const fences = [...source.matchAll(/```(?:json)?[ \t]*\n?([\s\S]*?)\n?```/g)].map((m) => m[1]);
-  for (const block of [source, ...fences]) {
-    for (const line of block.split("\n").reverse()) {
-      const t = line.trim();
-      if (!t.startsWith("{")) continue;
-      try {
-        const parsed = JSON.parse(t);
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
-      } catch {}
-    }
-  }
-  return null;
-}
-
 export const isRateLimited = (text) => /usage limit|rate limit|too many requests|\b429\b|quota|hit your limit/i.test(text || "");
 
 // Provider messages such as "try again at 11:18 PM" or "try again at Dec 4th, 2026 11:09 PM" (local time).

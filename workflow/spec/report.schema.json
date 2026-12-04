@@ -1,0 +1,388 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "APM agent report envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "role",
+    "issue",
+    "pr",
+    "status",
+    "next",
+    "needs",
+    "summary"
+  ],
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "role": {
+      "enum": [
+        "implementer",
+        "verifier",
+        "lander",
+        "planner",
+        "setup"
+      ]
+    },
+    "issue": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pr": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "status": {
+      "type": "string"
+    },
+    "next": {
+      "enum": [
+        "verify",
+        "maintainer",
+        "dispatch",
+        "retry",
+        "implementer",
+        "none"
+      ]
+    },
+    "needs": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "pattern": "^[^\\n]*$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "implementer"
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "properties": {
+              "status": {
+                "const": "awaiting-approval"
+              },
+              "next": {
+                "const": "verify"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "design-review"
+              },
+              "next": {
+                "const": "maintainer"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "split"
+              },
+              "next": {
+                "const": "dispatch"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "needs-user"
+              },
+              "next": {
+                "const": "maintainer"
+              },
+              "needs": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "failed"
+              },
+              "next": {
+                "const": "retry"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "verifier"
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "properties": {
+              "status": {
+                "const": "pass"
+              },
+              "next": {
+                "const": "maintainer"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "fail"
+              },
+              "next": {
+                "const": "implementer"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "needs-user"
+              },
+              "next": {
+                "const": "maintainer"
+              },
+              "needs": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "failed"
+              },
+              "next": {
+                "const": "retry"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "lander"
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "properties": {
+              "status": {
+                "const": "done"
+              },
+              "next": {
+                "const": "none"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "needs-user"
+              },
+              "next": {
+                "const": "maintainer"
+              },
+              "needs": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "failed"
+              },
+              "next": {
+                "const": "retry"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "planner"
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "properties": {
+              "status": {
+                "const": "planned"
+              },
+              "next": {
+                "const": "dispatch"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "needs-user"
+              },
+              "next": {
+                "const": "maintainer"
+              },
+              "needs": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "failed"
+              },
+              "next": {
+                "const": "retry"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "setup"
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "properties": {
+              "status": {
+                "const": "ready"
+              },
+              "next": {
+                "const": "none"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "needs-user"
+              },
+              "next": {
+                "const": "maintainer"
+              },
+              "needs": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "failed"
+              },
+              "next": {
+                "const": "maintainer"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parseConfig } from "../workflow/lib/config.mjs";
 import { memoryCheck } from "../workflow/lib/doctor.mjs";
-import { addEntry, checkMemory, MAX_LINES, TEMPLATE } from "../workflow/lib/memory.mjs";
+import { addEntry, checkMemory, extractProposals, MAX_LINES, TEMPLATE } from "../workflow/lib/memory.mjs";
 
 test("memory: the template is valid and entries land dated under their section", () => {
   assert.deepEqual(checkMemory(TEMPLATE), []);
@@ -42,4 +42,10 @@ test("config: memory path, approve command and board keys are validated", () => 
   assert.equal(config.board.unblockTo, "PendingPick");
   const { errors } = parseConfig(`${base}verifierMemory: /etc/x.md\napproveCommand: "lgtm please"\nboard: {verdictPattern: "(", blockedTemplate: "no marker"}\n`);
   for (const key of ["verifierMemory", "approveCommand", "board.verdictPattern", "board.blockedTemplate"]) assert.ok(errors.some((e) => e.startsWith(key)), key);
+});
+
+test("memory: verifier proposals are read from the Memory section only, known sections only", () => {
+  const report = "### Blocking\n- pitfalls: not a proposal\n\n### Memory\n- pitfalls: Quote YAML colors (PR #4)\n- lore: ignored\n  - checks:   Run tsc (CI)\n\n```apm-report\n{}\n```\n- pitfalls: after the block";
+  assert.deepEqual(extractProposals(report), [{ section: "pitfalls", entry: "Quote YAML colors (PR #4)" }, { section: "checks", entry: "Run tsc (CI)" }]);
+  assert.deepEqual(extractProposals("no memory here"), []);
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  blockedReply, branchFor, isAgentItem, issueFromBranch, marker, modelFor, parseResult, parseRetryAt, pickIssue, resumeSignal, stateAfter, tickChecklist, userSignal,
+  blockedReply, branchFor, isAgentItem, issueFromBranch, marker, modelFor, parseRetryAt, pickIssue, resumeSignal, stateAfter, tickChecklist, userSignal,
 } from "../workflow/lib/protocol.mjs";
 
 const opts = { maintainers: ["alice"], agents: ["claude", "codex"] };
@@ -96,9 +96,6 @@ test("results and branches", () => {
   assert.equal(issueFromBranch("agent/issue-", "agent/issue-12"), 12);
   assert.equal(issueFromBranch("agent/issue-", "agent/issue-12x"), null);
   assert.equal(issueFromBranch("agent/issue-", "feature/12"), null);
-  assert.deepEqual(parseResult('log\n```json\n{"result":"done","issue":3}\n```\ntrailing'), { result: "done", issue: 3 });
-  assert.deepEqual(parseResult('a\n{"result":"needs-user"}\n'), { result: "needs-user" });
-  assert.equal(parseResult("no json [1,2]"), null);
 });
 
 test("parseRetryAt: dated and time-only, local time, rolls to tomorrow", () => {

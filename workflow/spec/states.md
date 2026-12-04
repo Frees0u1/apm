@@ -68,9 +68,10 @@ An agent comment starts with a marker: an HTML comment on the first line. The ma
 | `<!-- apm:done -->` | lander | yes | Merged, deployed, verified |
 | `<!-- apm:rejected -->` | dispatcher | yes | Closed after `/reject` |
 | `<!-- apm:blocked -->` | people, overseer, planner, the board | no | Manual block before work started |
-| `<!-- apm:note -->` | any agent | no | Any other agent comment (verdicts, reports) |
+| `<!-- apm:report -->` | any agent, or the overseer for a read-only agent | no | An agent's final report: details, then the `apm-report` block ([report.md](report.md)) |
+| `<!-- apm:note -->` | any agent | no | Any other agent comment |
 
-**Phase markers** split old from new: only maintainer comments after the newest phase marker are signals. `apm:blocked` and `apm:note` mark agent text without moving that line. For example, a verdict posted after the maintainer's approval must not hide it.
+**Phase markers** split old from new: only maintainer comments after the newest phase marker are signals. `apm:blocked`, `apm:report` and `apm:note` mark agent text without moving that line. For example, a verdict posted after the maintainer's approval must not hide it.
 
 Any first line of the form `<!-- <tool>:<word> -->` (for example `<!-- ops:report -->` from a repository's own automation) also marks an agent comment.
 
@@ -114,20 +115,14 @@ An agent stuck mid-phase writes `<!-- apm:needs-user -->` instead, with the same
 
 ## 5. Agent hand-back
 
-Every work-issue run ends with exactly one JSON line as its last message:
+Every agent run ends with the report envelope defined in [report.md](report.md): one `apm-report` block with `role`, `status` and `next` from closed lists. The issue state after an implementer or lander run follows its `status`:
 
-```json
-{"phase":"implement|revise|land","issue":123,"pr":130,"result":"awaiting-approval|design-review|needs-user|done|split","note":"one sentence"}
-```
-
-| `result` | Issue state afterwards |
+| `status` | Issue state afterwards |
 |---|---|
 | `awaiting-approval`, `split` | `PendingReview` |
 | `design-review` | `PendingDesign` |
 | `done` | closed, no state |
-| `needs-user` or anything else | `Blocked` |
-
-The verifier ends with `{"pr":130,"verdict":"pass|fail","blocking":[],"nits":[],"tests":"x/y","user_comments":[]}`.
+| `needs-user`, `failed`, or no valid report | `Blocked` |
 
 ## 6. Branches and worktrees
 

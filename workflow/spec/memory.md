@@ -30,9 +30,9 @@ Limits: at most 120 lines and 8000 bytes. `apm-flow memory check` and `apm-flow 
 
 - **Setup** (the apm-setup skill) creates it once by distilling the repository's own rules: `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, a known-issues document, test, build and deploy commands, and release rules. It keeps only what a reviewer can check on a diff, one line each with its source. `apm-flow init` writes the empty skeleton.
 - **The verifier never writes it.** It reads the file before anything else and stays read-only.
-- **The overseer adds** an entry with `apm-flow memory add --section <section> "<rule> (<source>)"` when:
-  - a verifier finding of the same kind fails a second PR (pitfalls);
+- **The verifier proposes, the overseer collects.** The verifier lists a lesson under `### Memory` in its report, as `- <section>: <rule> (<source>)`, when:
+  - a finding of the same kind already failed an earlier PR (pitfalls);
   - a maintainer states a rule in review that is not written anywhere (invariants or checks);
-  - a verifier flags something the maintainer says is deliberate (intentional).
-  It does not add one-off bugs, rules already enforced by a test or linter, or anything specific to a single PR. The command skips entries equal to an existing one (ignoring date, case, punctuation and the trailing source). The change goes through a PR like any other.
+  - something it would flag is, by a maintainer's word, deliberate (intentional).
+  It does not propose one-off bugs, rules already enforced by a test or linter, or anything specific to a single PR. The overseer runs `apm-flow memory collect --pr <n>` after every verifier report, which adds the proposals mechanically; `apm-flow memory add --section <section> "<entry>"` does the same for one entry by hand. Both skip entries equal to an existing one (ignoring date, case, punctuation and the trailing source). The change lands through a PR like any other.
 - **Prune** when the file nears its limit or a rule no longer holds: delete entries whose code is gone, whose rule a test or linter now enforces, or that no verdict needed for months. Merge entries that say the same thing. Pruning is a maintainer-reviewed PR too.

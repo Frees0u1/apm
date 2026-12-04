@@ -49,3 +49,17 @@ export function checkMemory(text) {
   if (bytes > MAX_BYTES) problems.push(`${bytes} bytes; prune to at most ${MAX_BYTES}`);
   return problems;
 }
+
+// Lessons a verifier proposes in its report, under a "### Memory" heading as `- <section>: <entry>` lines.
+export function extractProposals(text) {
+  const lines = String(text || "").split("\n");
+  const at = lines.findIndex((l) => /^#{2,4}\s+Memory\s*$/i.test(l.trim()));
+  if (at < 0) return [];
+  const out = [];
+  for (const l of lines.slice(at + 1)) {
+    if (/^#{1,4}\s/.test(l.trim()) || l.startsWith("```")) break;
+    const m = /^\s*-\s*(\w+):\s*(.+)$/.exec(l);
+    if (m && SECTIONS[m[1]]) out.push({ section: m[1], entry: m[2].trim() });
+  }
+  return out;
+}

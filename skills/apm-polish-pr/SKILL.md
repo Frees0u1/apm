@@ -77,4 +77,12 @@ After everything is pushed and **before** merging, run ponytail-review again on 
 
 ## Report
 
-The findings and fixes per round, what was not fixed and why, the PR link and merge result, whether production runs the new version, and what remains unverified.
+The findings and fixes per round, what was not fixed and why, the PR link and merge result, whether production runs the new version, and what remains unverified. Then exactly one `apm-report` block, nothing after it (kit spec `workflow/spec/report.md`):
+
+- inside apm-work-issue, these details go into that skill's report, which carries the block;
+- stand-alone and stopped before merging: role `implementer`, status `awaiting-approval` (next `verify`), or `needs-user` (next `maintainer`) on a stop condition, with the question in `needs`;
+- stand-alone and merged: role `lander`, status `done`, next `none`.
+
+```apm-report
+{"v":1,"role":"lander","issue":null,"pr":130,"status":"done","next":"none","needs":null,"summary":"merged after three rounds, deployed"}
+```

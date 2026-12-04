@@ -6,7 +6,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { primaryRoot } from "./config.mjs";
 import { makeGh } from "./github.mjs";
-import { branchFor, isRateLimited, marker, modelFor, parseResult, parseRetryAt, STATES, stateAfter } from "./protocol.mjs";
+import { branchFor, isRateLimited, marker, modelFor, parseRetryAt, STATES, stateAfter } from "./protocol.mjs";
+import { extractReport, isReportComment, reportComment } from "./report.mjs";
 import { expandCommand, resolveProvider } from "./providers.mjs";
 import { appendLog, readJson, stateDir, writeJson } from "./state.mjs";
 import { scan } from "./status.mjs";
@@ -42,7 +43,7 @@ export function prompt(job, config, cwd) {
     `Use the apm-work-issue skill and run its "${job.phase}" phase for ${target}.`,
     `You are in the worktree ${cwd} on branch ${branchFor(config.branchPrefix, job.issue)}.`,
     "Do not switch the branch of the primary checkout. The dispatcher removes the worktree after a done result.",
-    "Your last message must be exactly the one-line JSON the skill describes.",
+    `Your last message ends with the one \`\`\`apm-report block the skill describes (role ${job.phase === "land" ? "lander" : "implementer"}).`,
   ].join("\n");
 }
 
@@ -174,8 +175,9 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const logFile = path.join(dir, "logs", `issue-${job.issue}-${job.phase}-${stamp}.log`);
   const args = expandCommand(provider.command, { prompt: prompt(job, config, cwd), model: job.model || "", cwd });
+  const started = new Date().toISOString().replace(/\.\d+Z$/, "Z"); // GitHub timestamps have whole seconds
   const { code, output } = await runAgent(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000);
-  const result = parseResult(output);
+  const { report: result, errors } = extractReport(output);
   if (!result && isRateLimited(output)) {
     state.cooldownUntil = parseRetryAt(output) || Date.now() + config.dispatch.cooldownMinutes * 60_000;
     gh.setState(job.issue, STATES, job.phase === "implement" && !job.pr ? "PendingPick" : "PendingReview");
@@ -185,16 +187,19 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   if (job.key) state.handled[job.key] = job.at;
   if (!result) {
     const snippet = output.split("\n").slice(-30).join("\n");
-    gh.comment(job.issue, `${marker("needs-user")}\n${prefix}The ${job.phase} run ended without a result (exit code ${code}).\n\n**Reason**\n\n\`\`\`\n${snippet}\n\`\`\`\nFull log on the dispatcher machine: \`${logFile}\`.\n\n**Needed**\n\nLook at the log, fix the cause, then reply here and the phase starts again.`);
+    gh.comment(job.issue, `${marker("needs-user")}\n${prefix}The ${job.phase} run ended without a valid report (exit code ${code}: ${errors.join("; ")}).\n\n**Reason**\n\n\`\`\`\n${snippet}\n\`\`\`\nFull log on the dispatcher machine: \`${logFile}\`.\n\n**Needed**\n\nLook at the log, fix the cause, then reply here and the phase starts again.`);
     gh.setState(job.issue, STATES, "Blocked");
     notify(`issue${job.issue}`, "APM run failed", `issue #${job.issue} ${job.phase} needs a look`);
     return "ok";
   }
-  log(`result issue #${job.issue}: ${JSON.stringify(result)}`);
-  if (result.result === "needs-user") notify(`issue${job.issue}`, "APM needs you", `issue #${job.issue}: ${result.note || ""}`);
-  if (result.result === "awaiting-approval") notify(`pr${result.pr}`, "APM opened a PR", `PR #${result.pr} waits for review: ${result.note || ""}`);
-  if (result.result === "done") removeWorktree(config, root, job.issue);
+  log(`report issue #${job.issue}: ${JSON.stringify(result)}`);
+  // The GitHub trail carries every report, whatever the agent posted itself.
+  const where = result.pr || job.issue;
+  if (!gh.issueItems(where).some((i) => i.at >= started && isReportComment(i.body))) gh.comment(where, reportComment(output.slice(output.lastIndexOf("```apm-report"))));
+  if (result.status === "needs-user") notify(`issue${job.issue}`, "APM needs you", `issue #${job.issue}: ${result.needs}`);
+  if (result.status === "awaiting-approval") notify(`pr${result.pr}`, "APM opened a PR", `PR #${result.pr} waits for review: ${result.summary}`);
+  if (result.status === "done") removeWorktree(config, root, job.issue);
   // Safety net when the agent forgot its label: the issue never stays in Working.
-  gh.setState(job.issue, STATES, stateAfter(result.result));
+  gh.setState(job.issue, STATES, stateAfter(result.status));
   return "ok";
 }

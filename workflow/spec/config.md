@@ -7,6 +7,7 @@ One file per repository, committed with it. Every workflow setting lives here, i
 | `maintainers` | — | GitHub logins whose comments and reviews are signals ([states.md](states.md) §3). `"@owner"` means the repository owner, from the origin remote. The first entry is requested as reviewer on agent PRs and assigned to agent issues. |
 | `identity` | `human` | `human`: agents use the maintainer's `gh` login. `app`: agents write as a GitHub App through the wrappers in `apm-flow identity path`. |
 | `agentPrefix` | `true` | Agents start titles, bodies and comments with `[<agent>]`. |
+| `report.language` | `en` | Language of the overseer's reports to the maintainer ([report.md](report.md)). |
 | `approveCommand` | `/approve` | On a PR a maintainer opened (GitHub forbids approving your own PR), this exact comment after the newest commit approves it ([states.md](states.md) §3). |
 | `verifierMemory` | `.github/apm/verifier-memory.md` | The verifier's repository memory, see [memory.md](memory.md). |
 | `board.unblockTo` | `PendingPick` | The APM board: where "Reply & unblock" moves a blocked card. |
@@ -46,6 +47,7 @@ The adapter table in [`workflow/lib/providers.mjs`](../lib/providers.mjs) knows 
 | review tool | skill `code-review`; headless `claude -p "Run the code-review skill …"` | `codex exec review --base {base} "Review only these files: {files}. Focus: {focus} …"` |
 | skills (user / project) | `~/.claude/skills` / `.claude/skills` | `~/.agents/skills` / `.agents/skills` |
 | agents (user / project) | `~/.claude/agents/*.md` / `.claude/agents` | `~/.codex/agents/*.toml` / `.codex/agents` |
+| overseer guard hook (optional) | PreToolUse hook in `~/.claude/settings.json` / `.claude/settings.json` | none; the report envelope and routing table apply |
 | quota reader | one cheap `claude -p` call, which reports its usage windows | the newest Codex session logs |
 
 Command templates are lists of arguments with the placeholders `{prompt}`, `{model}`, `{cwd}` for runs, and `{base}`, `{head}`, `{files}`, `{focus}` for reviews. An argument whose placeholder expands to an empty value is dropped, so `--model={model}` disappears when no model is set.

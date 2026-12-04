@@ -28,7 +28,7 @@ After upgrading apm-flow, always do step 6 again, because installed skills carry
 ## 3. GitHub sign-in for the acting identity
 
 - `identity: human` (default): `gh auth status` must show the account agents will act as. If not, the maintainer runs `gh auth login`. The account needs push access.
-- `identity: app` (optional): see step 8.
+- `identity: app` (optional): see step 9.
 
 ## 4. Repository config
 
@@ -71,7 +71,11 @@ If the file already has entries, leave them; the overseer maintains it from here
 
 Restart the agent session after installing, so the provider picks up the new skills.
 
-## 7. Scheduled jobs (optional)
+## 7. Overseer guard (optional, Claude Code only)
+
+If the maintainer runs the overseer in Claude Code, offer `apm-flow hooks install --provider claude` (user scope by default). It adds a PreToolUse hook that, only in sessions started with `APM_ROLE=overseer`, blocks edits, diffs and reading agent transcripts. Other providers have no such hook; skip this step for them. `apm-flow hooks status --provider claude` shows whether it is installed.
+
+## 8. Scheduled jobs (optional)
 
 Only if the maintainer wants unattended runs:
 
@@ -81,7 +85,7 @@ Only if the maintainer wants unattended runs:
 
 Never schedule `dispatch` for a repository where an interactive overseer also runs.
 
-## 8. Bot identity (optional, `identity: app`)
+## 9. Bot identity (optional, `identity: app`)
 
 1. The maintainer creates a GitHub App (repository permissions: contents, issues and pull requests read and write; metadata read), installs it on the repository, and saves the client id and a private key to the directory that `apm-flow doctor` names (`client-id`, `app.pem`, mode 600).
 2. Agent sessions need `apm-flow identity path` first on PATH. Set it in the provider's session environment, not in the maintainer's own shell. git's credential helper must be `gh auth git-credential` (`gh auth setup-git`).
@@ -89,6 +93,12 @@ Never schedule `dispatch` for a repository where an interactive overseer also ru
 
 This gives attribution, not isolation: agents could still reach the maintainer's own gh login.
 
-## 9. Finish
+## 10. Finish
 
 Run `apm-flow doctor` until every required check passes; warnings may stay if the maintainer accepts them. Report the final doctor output and anything left for the maintainer. If you changed `.github/apm.yml`, the verifier memory, the issue forms or the PR template, commit them on a branch and open a PR. Do not push to the default branch.
+
+End with exactly one `apm-report` block, nothing after it (kit spec `workflow/spec/report.md`): status `ready` (next `none`) when doctor passes, `needs-user` (next `maintainer`, the step that needs their hands in `needs`), or `failed` (next `maintainer`).
+
+```apm-report
+{"v":1,"role":"setup","issue":null,"pr":null,"status":"ready","next":"none","needs":null,"summary":"doctor green; skills 0.2.0 for claude"}
+```

@@ -7,7 +7,7 @@ compatibility: Requires Node.js 22+, git, GitHub CLI 2.48+, the apm-flow CLI and
 
 # Work an issue
 
-One issue runs in three phases. Each phase is one agent run. The dispatcher (`apm-flow dispatch`) or the overseer decides which phase to run from the state on GitHub. The protocol (states, markers, signals, hand-back JSON) is defined in the kit's `workflow/spec/states.md`. This skill applies it.
+One issue runs in three phases. Each phase is one agent run. The dispatcher (`apm-flow dispatch`) or the overseer decides which phase to run from the state on GitHub. The protocol (states, markers, signals) is defined in the kit's `workflow/spec/states.md`, and the report every run ends with in `workflow/spec/report.md`. This skill applies it.
 
 | Phase | Starts when | Ends with |
 |---|---|---|
@@ -17,7 +17,7 @@ One issue runs in three phases. Each phase is one agent run. The dispatcher (`ap
 
 ## 0. Preflight
 
-Run `apm-flow doctor --offline`. If it exits non-zero, stop. Hand back `{"phase":"<phase>","issue":<n>,"result":"needs-user","note":"apm-flow doctor failed; run the apm-setup skill"}` and do nothing else. Read `.github/apm.yml` for `maintainers`, `branchPrefix`, `worktreeDir`, `commands` and `agentPrefix`.
+Run `apm-flow doctor --offline`. If it exits non-zero, stop and end with a `needs-user` report whose `needs` is "apm-flow doctor failed; run the apm-setup skill". Do nothing else. Read `.github/apm.yml` for `maintainers`, `branchPrefix`, `worktreeDir`, `commands` and `agentPrefix`.
 
 ## Rules for every phase
 
@@ -113,10 +113,17 @@ Approval is permission for everything below. Do not ask again.
 
 ## Hand-back
 
-The last message of every run is exactly one JSON line:
+Every run ends with a report: details for the GitHub trail (per review round: findings, fixes, what was not fixed and why; tests passed/total; for `done`, what you cleaned up), then exactly one block, nothing after it:
 
-```json
-{"phase":"implement","issue":123,"pr":130,"result":"awaiting-approval|design-review|needs-user|done|split","note":"one sentence"}
+```apm-report
+{"v":1,"role":"implementer","issue":123,"pr":130,"status":"awaiting-approval","next":"verify","needs":null,"summary":"one line, at most 120 characters"}
 ```
 
-For `done`, the note must list what you cleaned up: `cleaned: <items or none>`.
+| Phase | `role` | `status` -> `next` |
+|---|---|---|
+| implement, revise | `implementer` | `awaiting-approval` -> `verify`, `design-review` -> `maintainer`, `split` -> `dispatch`, `needs-user` -> `maintainer`, `failed` -> `retry` |
+| land | `lander` | `done` -> `none`, `needs-user` -> `maintainer`, `failed` -> `retry` |
+
+`needs` is the question for the maintainer when `status` is `needs-user` (the same as **Needed** in your blocker comment), otherwise `null`. Use `failed` only when you could not finish and a call-back can continue from your checkpoint.
+
+Post the whole message on the PR (or on the issue when there is none) before ending: `apm-flow report post --pr <n>` with the message on stdin. It refuses a message without a valid block, so fix the block if it does. Then end with the same message.

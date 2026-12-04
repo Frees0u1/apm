@@ -5,7 +5,7 @@ import path from "node:path";
 import { splitFrontmatter } from "./skills.mjs";
 
 // Top-level apm-flow commands; skills may only mention these (bin/apm-flow.mjs dispatches on them).
-export const CLI_COMMANDS = ["init", "doctor", "skills", "labels", "schedule", "identity", "memory", "status", "pool", "watch", "pr-label", "audit", "dispatch", "report", "quota", "review", "state", "lint", "version", "help"];
+export const CLI_COMMANDS = ["init", "doctor", "skills", "labels", "schedule", "hooks", "identity", "memory", "status", "pool", "watch", "pr-label", "audit", "dispatch", "report", "quota", "review", "state", "lint", "version", "help"];
 const PORTABLE_KEYS = ["name", "description", "license", "compatibility", "metadata", "allowed-tools"];
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const MAX_LINES = 500;

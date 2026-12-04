@@ -26,6 +26,7 @@ const DEFAULTS = {
   schedule: { jobs: [], intervalMinutes: 10 },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS },
   approveCommand: "/approve",
+  report: { language: "en" },
   verifierMemory: ".github/apm/verifier-memory.md",
   board: { unblockTo: "PendingPick", verdictPattern: "verdict|review", blockedTemplate: "" },
   dispatch: { provider: "claude", maxImplementers: 5, timeoutMinutes: 240, cooldownMinutes: 30 },
@@ -48,7 +49,7 @@ export function parseConfig(text) {
   }
   if (!isObj(raw)) return { config: null, errors: ["the file must be a mapping"] };
   const c = { ...DEFAULTS, ...raw };
-  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
+  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
   const errors = [];
   if (!strList(c.maintainers) || !c.maintainers.length) errors.push("maintainers: list at least one GitHub login");
   if (!["human", "app"].includes(c.identity)) errors.push("identity: use human or app");
@@ -73,6 +74,7 @@ export function parseConfig(text) {
   else for (const p of r.providers) if (!KNOWN_PROVIDERS.includes(p) && !c.providers?.[p]) errors.push(`review.providers: "${p}" needs providers.${p}`);
   if (!Number.isInteger(r.maxReviewers) || r.maxReviewers < 1) errors.push("review.maxReviewers: a whole number of at least 1");
   if (!Array.isArray(r.domains) || r.domains.some((d) => !isObj(d) || typeof d.name !== "string" || !strList(d.paths) || !d.paths.length)) errors.push("review.domains: a list of {name, paths: [globs], focus}");
+  if (typeof c.report.language !== "string" || !/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(c.report.language)) errors.push("report.language: a language tag such as en or zh-CN");
   if (typeof c.approveCommand !== "string" || !/^\S+$/.test(c.approveCommand)) errors.push("approveCommand: one word, e.g. /approve");
   if (typeof c.verifierMemory !== "string" || !c.verifierMemory || path.isAbsolute(c.verifierMemory)) errors.push("verifierMemory: a path inside the repository");
   if (typeof c.board.unblockTo !== "string") errors.push("board.unblockTo: a state label");

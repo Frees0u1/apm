@@ -7,11 +7,13 @@ import { CONFIG_PATH, KIT_ROOT, loadConfig, repoRoot, SCHEDULE_JOBS } from "../w
 import { dispatch } from "../workflow/lib/dispatch.mjs";
 import { failures, formatDoctor, runDoctor } from "../workflow/lib/doctor.mjs";
 import { makeGh } from "../workflow/lib/github.mjs";
+import { hooks } from "../workflow/lib/hooks.mjs";
 import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
 import { audit, labelsCheck, labelsSync, pool, prLabel } from "../workflow/lib/ops.mjs";
 import { providerNames } from "../workflow/lib/providers.mjs";
-import { addEntry, checkMemory, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
+import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
+import * as envelope from "../workflow/lib/report.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
@@ -29,9 +31,12 @@ Setup
   labels check [--json]                     labels and every issue against the rules
   schedule install|uninstall <job...>       ${SCHEDULE_JOBS.join(", ")} (launchd on macOS, systemd on Linux)
   schedule print <job> [--format launchd|systemd|cron]
+  hooks install|uninstall|status --provider claude [--scope user|project]
+                                            the optional overseer guard (providers with PreToolUse hooks)
   identity path|token                       the GitHub App wrapper dir, or a token (identity: app)
   memory path|check                         the verifier memory file, and its size and sections
   memory add --section <${Object.keys(SECTIONS).join("|")}> "<entry>"
+  memory collect --pr <n>|--issue <n>       add the lessons a verifier proposed in its latest apm:report comment
 
 Work
   status [--json] [--fast]                  what needs whom; exit 1 when the maintainer is needed
@@ -41,6 +46,10 @@ Work
   audit [--dry-run]                         tick tracker checklists, report label problems, sync Status
   dispatch [--dry-run]                      run agents headless through the configured provider
   report [--force] [--dry-run]              notify when what needs the maintainer changed
+  report parse [--pr <n>|--issue <n>] [--record --role <role> [--agent <id>]] [--json]
+                                            validate an agent's apm-report block (stdin, or the latest
+                                            apm:report comment) and print one routing line
+  report post --pr <n>|--issue <n>          post the message on stdin as an apm:report comment
   quota [check|resume [--hours <n>]]        the optional quota guard
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
   state                                     print this repository's state directory
@@ -73,6 +82,54 @@ const ctx = () => {
   return { config, gh: makeGh(config.root) };
 };
 const doctorGate = () => failures(runDoctor({ cwd: process.cwd(), offline: true })).map((r) => `${r.id}: ${r.detail}`);
+
+const readStdin = () => fs.readFileSync(0, "utf8");
+
+// Exit codes for parse: 0 valid, 1 invalid (ask the agent once to resend), 3 invalid again (stuck).
+function reportCommand(sub) {
+  const pr = option("--pr");
+  const issue = option("--issue");
+  const target = pr || issue;
+  if (target && !/^\d+$/.test(target)) fail("--pr and --issue take a number");
+  if (sub === "post") {
+    if (!target) fail("report post --pr <n>|--issue <n> < message");
+    const text = readStdin();
+    const { errors } = envelope.extractReport(text);
+    if (errors.length) fail(`not posted: ${errors.join("; ")}`);
+    ctx().gh.comment(Number(target), envelope.reportComment(text));
+    return console.log(`posted on ${pr ? "PR" : "issue"} #${target}`);
+  }
+  const record = flag("--record");
+  const json = flag("--json");
+  const role = option("--role");
+  const agent = option("--agent");
+  let text;
+  if (target) {
+    const comments = ctx().gh.list(`repos/{owner}/{repo}/issues/${target}/comments?per_page=100`);
+    text = comments.filter((c) => envelope.isReportComment(c.body)).at(-1)?.body ?? "";
+  } else text = readStdin();
+  const { report: r, errors } = envelope.extractReport(text);
+  if (record) {
+    if (!role && !r) fail("--record needs --role when the report is invalid");
+    const file = path.join(stateDir(repoRoot()), "agents.md");
+    const old = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+    const ref = r ? (r.issue ? `#${r.issue}` : r.pr ? `PR #${r.pr}` : "setup") : issue ? `#${issue}` : pr ? `PR #${pr}` : "setup";
+    const who = r?.role ?? role;
+    const entry = r ? { ref, role: who, status: r.status, next: r.next, id: agent }
+      : envelope.statusOf(old, ref, who) === "invalid" ? { ref, role: who, status: "stuck", next: "maintainer", id: agent }
+      : { ref, role: who, status: "invalid", next: "resend", id: agent };
+    fs.writeFileSync(file, envelope.recordLine(old, entry));
+    if (!r) {
+      console.log(`${ref} ${who} ${entry.status} -> ${entry.next} · ${errors.join("; ")}`);
+      return process.exit(entry.status === "stuck" ? 3 : 1);
+    }
+  }
+  if (!r) {
+    console.log(`invalid report · ${errors.join("; ")}`);
+    return process.exit(1);
+  }
+  console.log(json ? JSON.stringify({ ...r, action: envelope.routeOf(r).action }) : envelope.formatLine(r));
+}
 
 async function main() {
   const [cmd, sub, ...rest] = argv;
@@ -169,7 +226,7 @@ async function main() {
     case "status": {
       const { config, gh } = ctx();
       const sum = summarize(scan(config, gh, { withUnanswered: !flag("--fast") }));
-      console.log(flag("--json") ? JSON.stringify({ ...sum, needsUser: needsUser(sum) }, null, 2) : formatSummary(sum));
+      console.log(flag("--json") ? JSON.stringify({ ...sum, needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
@@ -179,7 +236,7 @@ async function main() {
     case "watch": {
       const { config, gh } = ctx();
       const interval = Number(option("--interval", "120")) * 1000;
-      return console.log(await watch(config, gh, argv.slice(1), { intervalMs: interval }));
+      return console.log(`${envelope.OVERSEER_REMINDER}\n\n${await watch(config, gh, argv.slice(1), { intervalMs: interval })}`);
     }
     case "pr-label": {
       const { gh } = ctx();
@@ -195,6 +252,7 @@ async function main() {
       return dispatch(config, { dryRun: flag("--dry-run"), doctor: doctorGate });
     }
     case "report": {
+      if (sub === "parse" || sub === "post") return reportCommand(sub);
       const { config, gh } = ctx();
       const msg = report(config, gh, { force: flag("--force"), dryRun: flag("--dry-run") });
       return msg && console.log(msg);
@@ -263,6 +321,15 @@ async function main() {
       return fail("identity path|token");
     }
 
+    case "hooks": {
+      if (!["install", "uninstall", "status"].includes(sub)) fail("hooks install|uninstall|status --provider <name>");
+      const provider = option("--provider");
+      const scope = option("--scope", "user");
+      if (!provider || !["user", "project"].includes(scope)) fail("--provider <name> [--scope user|project]");
+      const root = repoRoot();
+      return console.log(hooks(sub, loadConfig(root), provider, scope, root));
+    }
+
     case "memory": {
       const root = repoRoot();
       const rel = loadConfig(root).verifierMemory;
@@ -275,7 +342,21 @@ async function main() {
         console.log(problems.length ? problems.map((p) => `- ${p}`).join("\n") : `${rel}: ok`);
         return process.exit(problems.length ? 1 : 0);
       }
-      if (sub !== "add") fail("memory path|check|add");
+      if (sub === "collect") {
+        const n = option("--pr") || option("--issue");
+        if (!/^\d+$/.test(n || "")) fail("memory collect --pr <n>|--issue <n>");
+        const body = ctx().gh.list(`repos/{owner}/{repo}/issues/${n}/comments?per_page=100`).filter((c) => envelope.isReportComment(c.body)).at(-1)?.body ?? "";
+        let next = text;
+        const added = extractProposals(body).filter((p) => {
+          const out = addEntry(next, p.section, p.entry);
+          next = out.text;
+          return out.added;
+        });
+        if (added.length) fs.writeFileSync(file, next);
+        console.log(added.length ? `added ${added.length} to ${rel}; land it in a PR` : "nothing new to add");
+        return process.exit(checkMemory(next).length ? 1 : 0);
+      }
+      if (sub !== "add") fail("memory path|check|add|collect");
       const section = option("--section");
       const entry = argv.slice(2).join(" ");
       const out = addEntry(text, section, entry);
