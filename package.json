@@ -1,7 +1,7 @@
 {
   "name": "paseo-apm",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
@@ -12,7 +12,12 @@
     "index.server.tsx",
     "client/",
     "server/",
-    "shared/"
+    "shared/",
+    "bin/",
+    "workflow/",
+    "skills/",
+    "agents/",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -29,10 +34,16 @@
     "typescript": "^5.9.3",
     "zod": "^4.4.3"
   },
-  "description": "APM (Agent Program Manager): workflow board plugin for Paseo. Drag issues across state-label columns, triage PRs with a facts-only summary and commit-pinned approve, using your own gh identity.",
+  "description": "APM (Agent Program Manager): a workflow board plugin for Paseo and a provider-neutral agent workflow kit (apm-flow CLI, skills, label-driven state machine) for GitHub repositories.",
   "license": "MIT",
   "type": "module",
   "dependencies": {
     "yaml": "^2.9.1"
+  },
+  "bin": {
+    "apm-flow": "bin/apm-flow.mjs"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

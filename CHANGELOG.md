@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.2.0] - not yet released
+
+### Added
+
+- **Workflow kit.** The `apm-flow` CLI, installable with `npm i -g github:<owner>/paseo-apm`:
+  - `init`, `doctor`, `skills install|update|uninstall|list`, `labels sync|check`, `status`, `pool`, `watch`, `audit`, `pr-label`, `dispatch`, `report`, `quota`, `review plan`, `schedule`, `identity`, `memory`, `hooks`, `lint`;
+  - specs in `workflow/spec/` for states, labels, config, verifier memory, and the report envelope with its JSON Schema.
+- Provider-neutral skills (`apm-setup`, `apm-overseer`, `apm-work-issue`, `apm-polish-pr`) and the `apm-verifier` agent:
+  - installed per provider (Claude Code, Codex, or any provider configured in `.github/apm.yml`);
+  - each install is stamped with the CLI version, and `doctor` reports drift.
+- `.github/apm.yml`, one file per repository: maintainers, labels, commands, dispatch, schedule, quota, review domains, providers, approve command, board settings, and `report.language`.
+- `apm-flow doctor`: every requirement with a fix per check. The skills and the dispatcher run it first.
+- The headless dispatcher and the scheduler: launchd on macOS, systemd user timers on Linux, a crontab line elsewhere. The quota guard is off by default.
+- Review planning: changed files are split into domains, and each slice is assigned to a provider's own review tool, round-robin.
+- Verifier memory in `.github/apm/verifier-memory.md`:
+  - `init` creates it, and `apm-setup` distills the repository's rules into it;
+  - the verifier reads it first, the overseer collects the verifier's proposals with `memory collect`, and doctor checks its size.
+- The report envelope: every agent role ends with one `apm-report` block.
+  - `report parse` prints one routing line and keeps a one-line-per-agent ledger;
+  - `report post` puts the report on GitHub as an `apm:report` comment;
+  - the overseer routes by a fixed table and reports in a fixed template.
+- Optional Claude Code PreToolUse hook (`hooks install`) that blocks edits, diffs and transcript reads in an `APM_ROLE=overseer` session.
+- CI (typecheck, tests, skill lint, label check), issue forms, a PR template, CONTRIBUTING and SECURITY.
+
+### Changed
+
+- The board's defaults follow the kit: the states are `Backlog`, `Triage`, `PendingPick`, `Working`, `PendingDesign`, `PendingReview` and `Blocked`, markers are `<!-- apm:… -->`, and "Reply & unblock" moves to `PendingPick`.
+- **Board configuration moved.** Workflow settings now come from each repository's `.github/apm.yml` on its default branch: state labels, blocked template, unblock target, approve command, verdict pattern. A missing file means the defaults. The board's own settings (repositories, gh account, gh path) are Paseo plugin settings.
+  - On first start, the board imports `repos`, `ghUser` and `ghPath` once from `~/.config/apm/config.json` (or `APM_CONFIG`) and then stops reading that file.
+  - The file is not deleted.
+  - Its other keys (`stateLabels`, `verdictPattern`, `blocked.*`, `selfApprove`) are no longer used: move them into each repository's `.github/apm.yml`.

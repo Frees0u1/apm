@@ -1,32 +1,82 @@
 # paseo-apm
 
-APM (Agent Program Manager), a workflow board plugin for [Paseo](https://paseo.sh). See [OVERVIEW.md](OVERVIEW.md) for features and setup.
+APM (Agent Program Manager) is two things that share one spec, for GitHub repositories where people and AI agents share the work:
 
-## Example: a label-driven agent workflow
+- **The board**, a [Paseo](https://paseo.sh) plugin: issues in columns by state label, a PR review board with a facts-only summary and commit-pinned approve, all through your own `gh` login. See [OVERVIEW.md](OVERVIEW.md).
+- **The workflow kit**, `apm-flow` plus agent skills: a label-driven state machine, a comment protocol, and skills that let agents pick up issues, open reviewed PRs and land them once a maintainer approves. It works with Claude Code, Codex, or any agent CLI you configure.
 
-```json
-{
-  "repos": ["owner/name"],
-  "stateLabels": ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"],
-  "verdictPattern": "verdict|reviewed by",
-  "blocked": {
-    "label": "Blocked",
-    "markerPattern": "<!-- (blocked|agent:needs-user)",
-    "template": "<!-- blocked -->\n**Reason**\n\n{reason}\n\n**Needed**\n\n{needed}\n"
-  }
-}
+## The workflow
+
+```mermaid
+stateDiagram-v2
+  [*] --> Backlog
+  [*] --> Triage: found by automation
+  Triage --> PendingPick
+  Backlog --> PendingPick: maintainer
+  PendingPick --> Working: agent claims
+  Working --> PendingDesign: design draft
+  PendingDesign --> Working: draft marked ready
+  Working --> PendingReview: PR opened
+  PendingReview --> Working: maintainer asks for changes
+  PendingReview --> [*]: approved, merged, verified
+  Working --> Blocked: needs a maintainer
+  Blocked --> PendingPick: maintainer replied
 ```
 
-Dragging an issue to `PendingPick` hands it to whatever dispatcher watches that label. `Blocked` means it waits on you. Blocking a card from the board posts a `<!-- blocked -->` comment with the reason and what is needed. Agents that get stuck write their own `<!-- agent:needs-user -->` comment, and the card shows whichever is newest. Your reply from the card is the signal the dispatcher acts on.
+Only maintainers give signals: an Approve review, `/approve` on their own PR after the newest commit, `/reject`, or any other review comment (rework). Agents mark their comments with `<!-- apm:… -->` and prefix them with `[<agent>]`, so they never count as signals. The full protocol is in [workflow/spec/states.md](workflow/spec/states.md).
+
+The overseer skill runs the loop: it dispatches implementers, sends an independent read-only verifier, and lands work after approval. It routes every agent by a one-line report envelope and a fixed table ([report.md](workflow/spec/report.md)), and never reads diffs or transcripts itself. Without an interactive session, `apm-flow dispatch` runs the same work headless on a schedule.
+
+## Adopt the kit
+
+```sh
+npm install -g github:<owner>/paseo-apm       # Node 22+, GitHub CLI 2.48+
+cd your-repo
+apm-flow init                                 # .github/apm.yml, verifier memory, issue forms, PR template
+apm-flow labels sync
+apm-flow skills install --provider claude     # and/or --provider codex
+apm-flow doctor                               # every check green
+```
+
+Or ask your agent to run the **apm-setup** skill once it is installed: it does all of the above idempotently, fills in the verifier memory from your `AGENTS.md`, and finishes when `apm-flow doctor` passes. Settings are documented in [workflow/spec/config.md](workflow/spec/config.md). A minimal `.github/apm.yml`:
+
+```yaml
+maintainers: ["@owner"]           # "@owner" is the repository owner
+commands:
+  test: npm test
+  setup: npm ci
+dispatch:
+  provider: claude
+labels:                           # apm-flow init writes the full default list
+  - {name: PendingPick, group: state, color: "0E8A16", description: Ready for an agent}
+  # ...
+```
+
+| Provider | Headless run | Review tool | Skills | Verifier |
+|---|---|---|---|---|
+| Claude Code | `claude -p` | `code-review` skill | `~/.claude/skills` | `~/.claude/agents/apm-verifier.md` |
+| Codex | `codex exec` | `codex exec review` | `~/.agents/skills` | `~/.codex/agents/apm-verifier.toml` |
+| other | `providers.<name>.command` | `providers.<name>.review` | `providers.<name>.skillsDir` | installed as a skill |
+
+Agents act as your `gh` login by default. `identity: app` makes them write as a GitHub App instead ([config.md](workflow/spec/config.md)).
 
 ## Develop
 
 ```sh
-npm install
+npm ci
 npm run typecheck
 npm test
-paseo plugin install ./     # install from this directory
+node bin/apm-flow.mjs lint  # skills and agents
+paseo plugin install ./     # the board, from this directory
 paseo plugin reload apm     # after edits
 ```
 
-Layout: `shared/contracts.ts` (RPCs and config schema), `server/` (gh calls; `logic.ts` holds the pure, tested parts), `client/` (screen and web drag and drop).
+Layout:
+
+- `shared/contracts.ts`: RPCs, plugin settings, the workflow schema.
+- `server/`: gh calls and per-repository workflow resolution; `logic.ts` holds the pure parts.
+- `client/`: the screen.
+- `bin/` and `workflow/`: the CLI, its library, specs and templates.
+- `skills/` and `agents/`: the kit's skills and agents.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md). The design record is [docs/workflow-kit-plan.md](docs/workflow-kit-plan.md).
