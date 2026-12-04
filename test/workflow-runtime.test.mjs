@@ -143,9 +143,11 @@ test("status: design accepted, buried replies, unanswered comments", () => {
 const scanOf = (over = {}) => ({ prs: [], blocked: [], ready: [], waiting: [], unanswered: [], ...over });
 
 test("dispatch: a land run that stopped after pushing its rebase asks for approval of the new head", () => {
-  const s = scanOf({ prs: [{ number: 11, issue: 2, headSha: "aaaaaaa1", signal: { action: "land", at: "c" } }, { number: 12, issue: 3, headSha: "ccc", signal: { action: "revise", at: "d" } }] });
+  const s = scanOf({ prs: [{ number: 11, issue: 2, headSha: "aaaaaaa1", signal: { action: "land", at: "c", by: "octo" } }, { number: 12, issue: 3, headSha: "ccc", signal: { action: "revise", at: "d" } }] });
   const job = nextJob(s, {}, config);
   assert.equal(job.headSha, "aaaaaaa1");
+  assert.equal(job.approvedBy, "octo");
+  assert.match(prompt(job, config, "/w"), /octo approved PR #11 at aaaaaaa1; that approval authorizes you to merge it/);
   assert.equal(nextJob(s, { pr11: "c" }, config).headSha, undefined); // only land jobs carry it
   const note = strandedLandNote(job, { state: "OPEN", headRefOid: "bbbbbbb2" }, "[claude] ");
   assert.match(note, /^<!-- apm:awaiting-approval -->\n\[claude\] .*aaaaaaa to bbbbbbb.*approve the current head/);
@@ -190,6 +192,9 @@ test("dispatch: approvals first, then other PR signals, answered blocks, new wor
   assert.deepEqual(nextJob({ ...noPrs, blocked: [] }, {}, config), { phase: "implement", issue: 6, model: "sonnet" });
   assert.equal(nextJob(scanOf(), {}, config), null);
   assert.match(prompt({ phase: "revise", issue: 5, pr: 13 }, config, "/w"), /apm-work-issue.*"revise".*PR #13 \(issue #5\)[\s\S]*agent\/issue-5/);
+  assert.match(prompt({ phase: "revise", issue: 5, pr: 13 }, config, "/w"), /one shell call|its own shell call/);
+  assert.doesNotMatch(prompt({ phase: "revise", issue: 5, pr: 13 }, config, "/w"), /authorizes/);
+  assert.match(prompt({ phase: "land", issue: 5, pr: 13, approvedBy: "octo", headSha: "0123456789abcdef" }, config, "/w"), /octo approved PR #13 at 0123456789ab; that approval authorizes you to merge it/);
 });
 
 test("watch: excludes exactly number:signal, so a newer signal on the same PR still wakes", () => {

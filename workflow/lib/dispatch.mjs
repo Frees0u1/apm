@@ -27,6 +27,7 @@ export function nextJob(s, handled, config) {
       phase: p.signal.action === "design-ok" ? "implement" : p.signal.action, issue: p.issue, pr: p.number, key: `pr${p.number}`, at: p.signal.at,
       // The approved head: a land run that stops after pushing its rebase is recognized by a moved head.
       ...(p.signal.action === "land" && p.headSha ? { headSha: p.headSha } : {}),
+      ...(p.signal.action === "land" && p.signal.by ? { approvedBy: p.signal.by } : {}),
     }));
   const land = prJobs.find((j) => j.phase === "land");
   if (land || prJobs.length) return land || prJobs[0];
@@ -102,6 +103,9 @@ export function prompt(job, config, cwd) {
     `Use the apm-work-issue skill and run its "${job.phase}" phase for ${target}.`,
     `You are in the worktree ${cwd} on branch ${branchFor(config.branchPrefix, job.issue)}.`,
     "Do not switch the branch of the primary checkout. The dispatcher removes the worktree after a done result.",
+    // Said plainly, so a provider's permission check sees who authorized the merge (landing.md).
+    ...(job.phase === "land" ? [`${job.approvedBy || "A maintainer"} approved PR #${job.pr}${job.headSha ? ` at ${job.headSha.slice(0, 12)}` : ""}; that approval authorizes you to merge it.`] : []),
+    "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.",
     `Your last message ends with the one \`\`\`apm-report block the skill describes (role ${roleFor(job)}).`,
   ].join("\n");
 }

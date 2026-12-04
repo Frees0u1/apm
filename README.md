@@ -127,6 +127,8 @@ Headless runs (`apm-flow dispatch`, scheduled jobs) use each provider's safe def
   writable_roots = ["/path/to/repo/.git"]
   ```
 
+These rules allow a shell call only when every command in it is allowed, so agents run one command per call. A chained call (the pattern to avoid: a merge joined to a branch deletion with `&&`) goes to the provider's approval check instead, which in Claude Code's auto mode may refuse a merge it cannot see you authorized. An agent never retries a refused command in another form: it names the command in its report (a refused merge stops the run and comes back to you), and the lander's brief states who approved which commit, so the check can see the merge is authorized.
+
 `apm-flow doctor` warns while push or `gh` is not allowed for the dispatch provider. Interactive sessions ask as usual, so this matters only for unattended runs. Turning all checks off (`--dangerously-…` flags in `providers.<name>.command`) is possible but unsafe: see [SECURITY.md](SECURITY.md).
 
 Agents act as your `gh` login by default. **Give them a bot identity**: with `identity: app` they write as your own GitHub App, so their work is told apart from yours ([Bot identity](#bot-identity), [config.md](workflow/spec/config.md)).

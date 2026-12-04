@@ -20,6 +20,7 @@ The protocol is in the kit's `workflow/spec/states.md`. Settings come from `apm-
 - **One overseer at a time.** Right after preflight, run `apm-flow overseer claim` and keep the id it prints: from then on, always the id the newest claim printed. If it refuses, another overseer is online: tell the maintainer who and since when, and stop. Take over (`--force`) only when the maintainer says so. A new claim moves the previous overseer's `agents.md` and `handled.txt` aside, so you start from your own records and from GitHub, which is the shared truth. Refresh your claim at every loop pass with `apm-flow overseer claim --id <id>` (also after a context reset: it keeps your records), and run `apm-flow watch --id <id> …` while you wait. A claim not refreshed for an hour counts as gone. Release it (`apm-flow overseer release <id>`) only when the maintainer ends the session, or when no PR awaits review and no agent runs.
 - **Do not run next to the headless dispatcher.** If `schedule.jobs` contains `dispatch`, both would take the same work. Ask which one should run. While your claim is fresh, `apm-flow dispatch` does nothing.
 - Only PRs, never direct pushes to the default branch, including changes to skills and tooling.
+- Agents run one command per shell call (apm-work-issue, "Rules for every phase"): chained commands are what the permission check refuses. When an agent's report says a merge or push was refused, tell the maintainer the exact command and why it was refused; never retry it through another agent. Put that rule in every brief you write for an agent.
 - "Done" means merged, deployed, post-merge steps run, and verified. An open PR only means "waiting for review".
 - **Maintainer comments outrank issue bodies.** Read them with `gh api repos/{owner}/{repo}/issues/<n>/comments --paginate`.
 - Refer to `PR #N` and `issue #N`, never a bare `#N`.
@@ -77,6 +78,7 @@ Work issue #<n> in <repository path> with the apm-work-issue skill, phase implem
 - Create the worktree <worktreeDir>/issue-<n> on branch <branchPrefix><n>; do not touch the primary checkout.
 - Three review rounds (apm-polish-pr): self-review, independent parallel reviewers planned by `apm-flow review plan` (never the implementer itself), final self-review; tests passing and one pushed commit per round.
 - Never rebase or force-push a pushed branch; merge the default branch to catch up (only the lander rebases, right before merging).
+- One command per shell call: never chain git or gh commands with &&, ; or |. Never retry a refused command in another form; name it in your report.
 - Before posting needs-user or writing "waiting for you", reread every comment on the issue.
 - <repository rules that apply: design process for UI, domain rules from AGENTS.md>
 - Open the PR (reviewer: <first maintainer>), do not merge; post <!-- apm:awaiting-approval --> and move the issue to PendingReview.
@@ -114,7 +116,7 @@ Find the row for the parsed line's role and status, and do what it says. Do not 
 | any | missing or invalid block, second time | maintainer | The agent is stuck. Tell the maintainer; do not fill the gap yourself. |
 
 
-**Lander brief:** the maintainer approved (say when). Run apm-work-issue phase land: rebase onto the default branch, test, merge, then the post-merge flow (branch, deploy, the repository's `postMerge` steps, verify, clean up). The approval covers the approved commit plus the rebase and any conflict resolution that changes no behavior; any other change goes back for approval (`awaiting-approval`). Deploy only from the primary checkout on the default branch with no local changes. Report on the issue with `<!-- apm:done -->`.
+**Lander brief:** the maintainer approved (say who, when, on which commit, with the review's or comment's link, in these words: "<maintainer> approved PR #<pr> at <sha> (<link>); that approval authorizes you to merge it"), so the lander's permission check can see the authorization. Read them from the approving review (`gh api repos/{owner}/{repo}/pulls/<pr>/reviews`: `user.login`, `commit_id`, `html_url`) or the `/approve` comment (`user.login`, `html_url`, and the PR's head commit). Run each command on its own, the merge above all. Run apm-work-issue phase land: rebase onto the default branch, test, merge, then the post-merge flow (branch, deploy, the repository's `postMerge` steps, verify, clean up). The approval covers the approved commit plus the rebase and any conflict resolution that changes no behavior; any other change goes back for approval (`awaiting-approval`). Deploy only from the primary checkout on the default branch with no local changes. Report on the issue with `<!-- apm:done -->`.
 
 ## 4. Design and large work
 

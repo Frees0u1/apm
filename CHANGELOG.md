@@ -21,6 +21,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - README's workflow diagram: a semicolon in an edge label split it into stray states (`;`, `a`, `maintainer`, `must`). The diagram now follows states.md (resume after a block, review rounds and CI before review, landing), keeps both entry states on top, and colors states by who has the ball.
 
+### Changed
+
+- Agents run one `git`, `gh` or `apm-flow` command per shell call and never chain a merge, push or deletion: permission rules allow a call only when every command in it is allowed, and Claude Code's auto mode refused landers' chained merges. A refused command is never retried in another form: before the merge it stops the run (`awaiting-approval` when the rebase was already pushed, `needs-user` otherwise, naming the command); after the merge it is a failed post-merge step or a listed leftover. Lander briefs from the overseer and the headless dispatcher's land prompt now state who approved which commit and that this authorizes the merge. In apm-work-issue, apm-polish-pr, apm-overseer (which passes the rule to every brief) and `workflow/spec/landing.md`; README's Headless permissions explains it.
+
 ## [0.3.0] - 2026-12-04
 
 ### Upgrade notes
