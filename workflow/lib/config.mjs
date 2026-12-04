@@ -39,6 +39,7 @@ const DEFAULTS = {
   nativeStatus: false,
   commands: { test: "npm test", setup: "", deploy: "" },
   postMerge: "",
+  designSkills: { primary: "", secondary: [] },
   schedule: { jobs: [], intervalMinutes: 10 },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS },
   approveCommand: "/approve",
@@ -89,7 +90,7 @@ export function parseConfig(text) {
 
 export function validateConfig(raw) {
   const c = { ...DEFAULTS, ...raw };
-  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
+  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
   c.dispatch.backlog = { ...DEFAULTS.dispatch.backlog, ...(isObj(raw.dispatch?.backlog) ? raw.dispatch.backlog : {}) };
   const errors = [];
   if (!strList(c.maintainers) || !c.maintainers.length) errors.push("maintainers: list at least one GitHub login");
@@ -127,6 +128,11 @@ export function validateConfig(raw) {
   if (typeof c.approveCommand !== "string" || !/^\S+$/.test(c.approveCommand)) errors.push("approveCommand: one word, e.g. /approve");
   if (typeof c.verifierMemory !== "string" || !insideRepo(c.verifierMemory)) errors.push("verifierMemory: a path inside the repository");
   if (typeof c.postMerge !== "string" || (c.postMerge && !(insideRepo(c.postMerge) && /\.md$/i.test(c.postMerge)))) errors.push("postMerge: a Markdown file inside the repository, or \"\" for none");
+  const ds = c.designSkills;
+  const skillName = (s) => typeof s === "string" && /^[\w.-]+(:[\w.-]+)?$/.test(s);
+  if (!(ds.primary === "" || skillName(ds.primary))) errors.push("designSkills.primary: a skill name such as oil-ui, or \"\" for none");
+  if (!strList(ds.secondary) || ds.secondary.length > 2 || !ds.secondary.every(skillName)) errors.push("designSkills.secondary: at most two skill names");
+  else if (ds.secondary.length && !ds.primary) errors.push("designSkills.secondary: set designSkills.primary first");
   // The board applies the same rules to approveCommand and board.* (server/workflow.ts); a test keeps them aligned.
   const states = Array.isArray(c.labels) ? c.labels.filter((l) => isObj(l) && l.group === "state").map((l) => l.name) : [];
   if (typeof c.board.unblockTo !== "string" || (states.length && !states.includes(c.board.unblockTo)) || c.board.unblockTo === "Blocked") errors.push("board.unblockTo: a state label other than Blocked");
