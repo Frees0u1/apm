@@ -220,7 +220,7 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
   // Columns and the blocked label come from the repositories' own workflow files, through the server.
   const states = useMemo(() => q.data?.states ?? [], [q.data]);
   // An issue's own repository's states fold its column and decide its moves; the union stands in until they load.
-  const statesOf = (i: { repo: string }) => q.data?.repoStates?.[i.repo] ?? states;
+  const statesOf = (i: { repo: string }) => q.data?.repoStates[i.repo] ?? states;
   const blocked = q.data?.blocked ?? null;
   const move = useRpc(moveIssue);
   const [drag, setDrag] = useState<{ key: string; from: string | null; states: string[] } | null>(null);
@@ -228,6 +228,8 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
   // The Move sheet reads the issue from the latest data, so its rows follow a refresh while it is open.
   const [pickingKey, setPicking] = useState<string | null>(null);
   const picking = q.data?.issues.find((i) => keyOf(i) === pickingKey) ?? null;
+  // An issue gone from a refresh closes the sheet for good, so it does not reopen when the issue comes back.
+  useEffect(() => { if (pickingKey && q.data && !picking) setPicking(null); }, [pickingKey, q.data, picking]);
   const [detail, setDetail] = useState<string | null>(null); // key of the blocked issue whose sheet is open
   const [blocking, setBlocking] = useState<{ repo: string; number: number; from: string | null } | null>(null);
   const setState = (v: { repo: string; number: number }, state: string | null) =>
@@ -258,7 +260,7 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
   }, [q.data, states]);
   const columns = useMemo(() => {
     const by = new Map<string, Issue[]>([[NONE, []], ...cols.map((s) => [s, []] as [string, Issue[]])]);
-    for (const i of q.data?.issues ?? []) by.get(i.state === null ? NONE : columnOf(i.state, q.data?.repoStates?.[i.repo] ?? states))?.push(i);
+    for (const i of q.data?.issues ?? []) by.get(i.state === null ? NONE : columnOf(i.state, q.data?.repoStates[i.repo] ?? states))?.push(i);
     return [...by].filter(([s, items]) => s !== NONE || items.length > 0);
   }, [q.data, states, cols]);
   // Drag and Move offer only the steps the issue's workflow allows from its state (shared/contracts.ts canMove).
@@ -313,7 +315,7 @@ const ISSUE_REPLY = ["apm", "issue-write", "reply"];
 const refetchAfterLastWrite = (qc: QueryClient) =>
   qc.isMutating({ mutationKey: ["apm", "issue-write"] }) <= 1 ? qc.invalidateQueries({ queryKey: ["apm", "issues"] }) : undefined;
 
-type IssueList = { issues: Issue[]; errors: RepoError[]; states: string[]; repoStates?: Record<string, string[]>; blocked: string | null };
+type IssueList = { issues: Issue[]; errors: RepoError[]; states: string[]; repoStates: Record<string, string[]>; blocked: string | null };
 type RepoError = { repo: string; message: string };
 type MoveVars = { repo: string; number: number; to: string; from: string | null; reason?: string; needed?: string; inDialog?: boolean };
 

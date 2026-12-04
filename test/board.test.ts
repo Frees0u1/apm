@@ -327,10 +327,10 @@ test("Tasks moves follow the state machine in workflow/spec/states.md", () => {
   assert.deepEqual(to("Blocked"), ["PendingPick", "Working"]);
   assert.deepEqual(to(null), ["Blocked", "Backlog", "Triage"]);
   // The server checks the step on the issue's fresh labels.
-  assert.equal(moveRefusal(K, ["bug", "Backlog"], "Working"), "it can't move from Backlog to Working: the workflow does not allow that step");
+  assert.equal(moveRefusal(K, ["bug", "Backlog"], "Working"), "The workflow does not allow Backlog → Working.");
   assert.equal(moveRefusal(K, ["Backlog"], "PendingPick"), null);
   assert.equal(moveRefusal(K, ["Backlog"], "Backlog"), null); // already there: nothing to refuse
-  assert.equal(moveRefusal(K, [], "Working"), "it can't move from No state to Working: the workflow does not allow that step");
+  assert.equal(moveRefusal(K, [], "Working"), "The workflow does not allow No state → Working.");
   assert.equal(moveRefusal(K, ["Backlog", "Working"], "PendingReview"), null); // two states: the move repairs it
   assert.equal(canMove("PendingDesign", "Working", K), true);
   assert.equal(canMove("Working", "PendingDesign", K), true);
@@ -348,4 +348,7 @@ test("Tasks moves follow the state machine in workflow/spec/states.md", () => {
   assert.equal(canMove("Triage", "Working", own), true);
   assert.deepEqual(boardColumns(own).filter((s) => canMoveTo("Triage", s, own)), ["Working", "PendingReview"]);
   assert.equal(canMoveTo("Working", "Blocked", own), false);
+  // Another repository's PendingDesign column is no target for a repository that folds it into Working.
+  assert.equal(canMoveTo("Working", "PendingDesign", K), false);
+  assert.equal(canMoveTo("Triage", "PendingDesign", ["Triage", "PendingDesign"]), true); // no Working: its own column
 });

@@ -83,7 +83,7 @@ export async function moveIssue(repo: string, number: number, to: string, note?:
   const have = (await view()).labels.map((l) => l.name);
   // Checked on the fresh labels, so a board that is behind cannot skip a step of the state machine.
   const refusal = moveRefusal(stateLabels, have, to);
-  if (refusal) throw new Error(`#${number}: ${refusal}. Refresh the board.`);
+  if (refusal) throw new Error(refusal);
   if (to === blockedLabel(config) && !have.includes(to)) {
     const reason = note?.reason?.trim(), needed = note?.needed?.trim();
     if (!reason || !needed) throw new Error("Reason and Needed are both required to block an issue.");

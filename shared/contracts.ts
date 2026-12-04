@@ -55,9 +55,11 @@ export function canMove(from: string | null, to: string, states: string[]): bool
   if (!isKit(to) || (from !== null && !isKit(from))) return true;
   return to === "Blocked" || TRANSITIONS[from ?? ""].includes(to);
 }
-// A Move onto a column: one the repository has, allowed from the card's state. A PendingDesign card may move to
-// Working, its own column (the design accepted, or feedback); a drop needs another column (dropTarget).
-export const canMoveTo = (from: string | null, column: string, states: string[]) => states.includes(column) && canMove(from, column, states);
+// A Move onto a column: one the repository shows as a column of its own (not folded, e.g. another repository's
+// PendingDesign column), allowed from the card's state. A PendingDesign card may move to Working, its own column
+// (the design accepted, or feedback); a drop needs another column (dropTarget).
+export const canMoveTo = (from: string | null, column: string, states: string[]) =>
+  states.includes(column) && columnOf(column, states) === column && canMove(from, column, states);
 export const dropTarget = (from: string | null, column: string, states: string[]) =>
   (from === null || columnOf(from, states) !== column) && canMoveTo(from, column, states);
 // The server's check on the issue's fresh labels: null when the move may go ahead, else why not. An issue with two
@@ -65,7 +67,7 @@ export const dropTarget = (from: string | null, column: string, states: string[]
 export function moveRefusal(states: string[], labels: string[], to: string): string | null {
   const current = states.filter((s) => labels.includes(s));
   const from = current[0] ?? null;
-  return current.length > 1 || from === to || canMove(from, to, states) ? null : `it can't move from ${from ?? "No state"} to ${to}: the workflow does not allow that step`;
+  return current.length > 1 || from === to || canMove(from, to, states) ? null : `The workflow does not allow ${from ?? "No state"} → ${to}.`;
 }
 const blockedSchema = z
   .object({
