@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { appChecks, botRecommendation } from "../workflow/lib/doctor.mjs";
 import { runAgent } from "../workflow/lib/dispatch.mjs";
-import { appFacts, browserPrompt, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
+import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, nextIdentityStep, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 
 const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" });
@@ -46,7 +46,20 @@ test("identity: the new-App link is prefilled for a user or an organization, and
   assert.equal(new URL(newAppUrl("acme/web", { org: "acme" })).pathname, "/organizations/acme/settings/apps/new");
   const prompt = browserPrompt("acme/web", { keysDir: "/k" });
   assert.match(prompt, /Never open it, print it, upload it/);
-  assert.match(prompt, /apm-flow identity keys --client-id/);
+  assert.match(prompt, /- Pull requests: Read and write\n/);
+  assert.match(prompt, /- Metadata: Read-only\n/);
+  assert.doesNotMatch(prompt, /Workflows/);
+  assert.match(browserPrompt("acme/web", { hasWorkflows: true }), /- Workflows: Read and write/);
+  assert.deepEqual(permissionLines(requiredPermissions({ hasWorkflows: true })), [
+    "Contents: Read and write",
+    "Issues: Read and write",
+    "Pull requests: Read and write",
+    "Metadata: Read-only",
+    "Checks: Read-only",
+    "Commit statuses: Read-only",
+    "Workflows: Read and write",
+  ]);
+  assert.match(prompt, /apm-flow identity keys --slug <slug>/);
 });
 
 test("identity: appFacts reports missing keys, a rejected key, not installed and installed", async () => {
@@ -109,4 +122,77 @@ test("dispatch: with identity: app, agents it starts find the gh wrapper first o
   fs.rmSync(log);
   const human = await runAgent({ name: "node" }, args, os.tmpdir(), log, 10_000);
   assert.notEqual(human.output.trim(), WRAPPER_DIR);
+});
+
+test("identity: the newest downloaded key of the App is found, others are not", () => {
+  const dl = fs.mkdtempSync(path.join(os.tmpdir(), "apm-dl-"));
+  assert.equal(findDownloadedKey("my-bot", dl), null);
+  const old = path.join(dl, "my-bot.2026-01-01.private-key.pem");
+  const recent = path.join(dl, "my-bot.2026-12-04.private-key.pem");
+  fs.writeFileSync(old, "x");
+  fs.writeFileSync(recent, "x");
+  fs.writeFileSync(path.join(dl, "my-bot-two.2026-12-05.private-key.pem"), "x");
+  fs.utimesSync(old, new Date(2026, 0, 1), new Date(2026, 0, 1));
+  assert.equal(findDownloadedKey("my-bot", dl), recent);
+  assert.equal(findDownloadedKey("other", dl), null);
+  assert.equal(findDownloadedKey("my-bot", path.join(dl, "missing")), null);
+});
+
+test("identity: git's credential helper is recognized when it is gh's", () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-git-"));
+  spawnSync("git", ["init", "-q"], { cwd: repo });
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: path.join(repo, "none"), GIT_CONFIG_NOSYSTEM: "1" };
+  const saved = { ...process.env };
+  Object.assign(process.env, env);
+  try {
+    assert.equal(gitUsesGh(repo), false);
+    spawnSync("git", ["config", "credential.https://github.com.helper", "!/opt/homebrew/bin/gh auth git-credential"], { cwd: repo });
+    assert.equal(gitUsesGh(repo), true);
+  } finally {
+    for (const k of ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"]) if (saved[k] === undefined) delete process.env[k];
+    else process.env[k] = saved[k];
+  }
+});
+
+test("identity: the guide's Next line names the first thing left, in order", () => {
+  const app = { slug: "my-bot", url: "https://github.com/apps/my-bot" };
+  const done = { slug: "acme/web", keys: true, facts: { app, installed: true, installation: { settings: "s" } }, perms: [], config: { identity: "app", appSlug: "my-bot" }, ghFirst: true, gitViaGh: true };
+  const next = (over) => nextIdentityStep({ ...done, ...over });
+  assert.match(next({ keys: false, facts: null }), /Create GitHub App.*identity keys --slug/);
+  assert.match(next({ facts: { error: "keys", detail: "GitHub rejected" } }), /^GitHub rejected.*identity keys --slug my-bot/);
+  assert.match(next({ facts: { error: "network", detail: "offline" } }), /could not be asked \(offline\)/);
+  assert.match(next({ facts: { app, installed: false, installUrl: "https://github.com/apps/my-bot/installations/new" } }), /^install the App on acme\/web.*installations\/new$/);
+  assert.match(next({ facts: { app, installed: true, error: "http", detail: "HTTP 502" } }), /could not be asked/);
+  assert.match(next({ perms: [{ name: "issues", want: "write", have: "read" }] }), /missing permissions/);
+  assert.equal(next({ config: { identity: "human" } }), "apm-flow identity keys --slug my-bot");
+  assert.equal(next({ ghFirst: false, provider: "codex" }), "apm-flow identity session --provider codex");
+  assert.equal(next({ gitViaGh: false }), "gh auth setup-git");
+  assert.match(next({}), /^nothing/);
+  for (const helper of ["!/opt/homebrew/bin/gh auth git-credential", "!'/usr/bin/gh' auth git-credential", '!"C:/gh.exe" auth  git-credential']) assert.ok(GH_HELPER_RE.test(helper), helper);
+  assert.ok(!GH_HELPER_RE.test("osxkeychain"));
+});
+
+test("cli: setup stops with the exact next step, before writing anything", () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-setup-bin-"));
+  const stub = (name, body) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  stub("claude", 'echo "1.0.0 (Claude Code)"');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-setup-"));
+  const run = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "setup", ...args], { cwd: repo, encoding: "utf8", env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+  stub("gh", 'case "$1" in --version) echo "gh version 2.20.0";; *) exit 1;; esac');
+  let r = run();
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /STOP gh 2\.20\.0 is too old/);
+  stub("gh", 'case "$1" in --version) echo "gh version 2.60.0";; *) exit 1;; esac');
+  r = run();
+  assert.match(r.stdout, /ok   agent CLI: claude/);
+  assert.match(r.stdout, /STOP gh is not signed in[\s\S]*gh auth login/);
+  stub("gh", 'case "$1" in --version) echo "gh version 2.60.0";; api) echo tester;; *) exit 1;; esac');
+  r = run();
+  assert.match(r.stdout, /STOP this folder is not a git repository/);
+  spawnSync("git", ["init", "-q"], { cwd: repo });
+  r = run();
+  assert.match(r.stdout, /STOP this repository has no GitHub remote[\s\S]*git remote -v/);
+  assert.deepEqual(fs.readdirSync(repo), [".git"]);
+  r = run("--provider", "nope-cli");
+  assert.match(r.stdout, /agent CLI: nope-cli/);
 });

@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { CONFIG_PATH, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
-import { LEVEL, WRAPPER_DIR, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
+import { GH_HELPER_RE, LEVEL, WRAPPER_DIR, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
 import { isMaintainer } from "./protocol.mjs";
@@ -147,10 +147,10 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
     const ghPath = p.which("gh");
     add(check("identity.wrappers", path.dirname(ghPath) === WRAPPER_DIR, `gh resolves to ${ghPath || "nothing"}`, `put \`apm-flow identity path\` first on PATH for agent sessions: apm-flow identity session --provider <name> (${SETUP}, step 9)`));
     const keys = ["client-id", "app.pem"].every((f) => p.exists(path.join(appDir(slug), f)));
-    add(check("identity.keys", keys, keys ? `App keys in ${appDir(slug)}` : `missing ${appDir(slug)}/{client-id,app.pem}`, `apm-flow identity keys --client-id <id> --pem <downloaded .pem> --slug <app slug> (${SETUP}, step 9)`));
+    add(check("identity.keys", keys, keys ? `App keys in ${appDir(slug)}` : `missing ${appDir(slug)}/{client-id,app.pem}`, `apm-flow identity keys --slug <app slug> (${SETUP}, step 9)`));
     // git pushes take the token from gh only through gh's credential helper.
     const helper = p.run("git", ["config", "--get-all", "credential.https://github.com.helper"]);
-    const viaGh = /gh(\s|")+auth(\s)+git-credential/.test(helper.out) || /gh auth git-credential/.test(p.run("git", ["config", "--get-all", "credential.helper"]).out);
+    const viaGh = GH_HELPER_RE.test(helper.out) || GH_HELPER_RE.test(p.run("git", ["config", "--get-all", "credential.helper"]).out);
     add(check("identity.git", viaGh, viaGh ? "git uses gh's credentials" : "git does not use gh's credentials, so pushes may not be the App's", "gh auth setup-git", "warn"));
     if (keys && !offline) {
       const mode = p.mode ? p.mode(path.join(appDir(slug), "app.pem")) : (() => { try { return fs.statSync(path.join(appDir(slug), "app.pem")).mode; } catch { return null; } })();
@@ -260,7 +260,7 @@ export const botRecommendation = () =>
 export function appChecks(facts, { appSlug, want, keysMode = null }) {
   const out = [];
   if (keysMode !== null && keysMode & 0o077) out.push(check("identity.keys.mode", false, "app.pem can be read by other users", "chmod 600 app.pem in the App key directory", "warn"));
-  if (facts.error === "keys") return [...out, check("identity.app", false, facts.detail, "apm-flow identity keys --client-id <id> --pem <downloaded .pem> --slug <app slug> (apm-setup step 9)")];
+  if (facts.error === "keys") return [...out, check("identity.app", false, facts.detail, "apm-flow identity keys --slug <app slug> (apm-setup step 9)")];
   if (!facts.app) return [...out, check("identity.app", false, `could not ask GitHub about the App: ${facts.detail}`, "check the network, then run apm-flow doctor again", "warn")];
   out.push(check("identity.app", facts.app.slug === appSlug, facts.app.slug === appSlug ? `App ${appSlug}` : `the keys belong to App ${facts.app.slug}, but appSlug is ${appSlug}`, `set appSlug: ${facts.app.slug} in your .github/apm.yml, or save the keys of ${appSlug}`));
   if (facts.error) return [...out, check("identity.install", false, facts.detail, "check the network, then run apm-flow doctor again", "warn")];
