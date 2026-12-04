@@ -12,3 +12,9 @@ export function matchesRepo(name: string, query: string): boolean {
   const n = name.toLowerCase();
   return query.toLowerCase().split(/\s+/).filter(Boolean).every((t) => n.includes(t));
 }
+
+// Enter in the repo picker: the single listed match wins; typed owner/name only when nothing in the list matches.
+export function enterChoice(matches: string[], typed: string, typedValid: boolean): string | null {
+  if (matches.length === 1) return matches[0];
+  return matches.length === 0 && typedValid ? typed : null;
+}

@@ -24,6 +24,7 @@ export function prColumn(p: { isDraft: boolean; reviews: { author: { login: stri
 export const signedOut = (stderr: string) => /gh auth login|no oauth token found/i.test(stderr);
 
 // gh --paginate --jq prints one JSON object per line. Most recently pushed first, never-pushed last, capped.
+// shortcut: repos beyond the cap are reachable only by typing owner/name; move search to the server if accounts that large appear.
 export function parseRepos(stdout: string, cap = 1000): Repo[] {
   const repos = stdout.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as Repo);
   return repos.sort((a, b) => (b.pushedAt ?? "").localeCompare(a.pushedAt ?? "")).slice(0, cap);

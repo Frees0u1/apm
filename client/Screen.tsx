@@ -15,7 +15,7 @@ import {
   type Config, type Issue, type Pr,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
-import { age, matchesRepo } from "./format";
+import { age, enterChoice, matchesRepo } from "./format";
 
 type C = PluginScreenProps["theme"]["colors"];
 type Ui = { c: C; compact: boolean; touch: boolean; reduceMotion: boolean };
@@ -534,7 +534,9 @@ function RepoField({ value, invalid, tall, onPick }: { value: string; invalid?: 
     <>
       <Pressable accessibilityRole="button" accessibilityLabel={value ? `Repository ${value}. Change repository` : "Choose a repository"} onPress={() => setOpen(true)}
         style={({ pressed }) => ({
-          minHeight: tall || touch ? 44 : 36, minWidth: 200, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 8,
+          minHeight: tall || touch ? 44 : 36, paddingHorizontal: 12,
+          // Full width on the first-run screen; in a settings row it may shrink so a 320px screen never scrolls sideways.
+          ...(tall ? { alignSelf: "stretch" as const } : { width: 240, flexShrink: 1, maxWidth: "100%" as const }), borderRadius: 6, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 8,
           borderColor: invalid ? c.statusDanger : c.border, backgroundColor: c.surface0, opacity: pressed ? 0.85 : 1,
         })}>
         <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, color: value ? c.foreground : c.foregroundMuted }}>{value || "owner/name"}</Text>
@@ -560,8 +562,8 @@ function RepoPicker({ open, current, onClose, onPick }: { open: boolean; current
   // Manual entry stays possible: any valid owner/name not in the list (the server still checks it exists on save).
   const manual = typed !== "" && configSchema.shape.repo.safeParse(typed).success && !repos.some((r) => r.name.toLowerCase() === typed.toLowerCase());
   const submit = () => {
-    if (manual) onPick(typed);
-    else if (shown.length === 1) onPick(shown[0].name);
+    const name = enterChoice(hits.map((r) => r.name), typed, manual);
+    if (name) onPick(name);
   };
   return (
     <Modal title="Choose a repository" open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
