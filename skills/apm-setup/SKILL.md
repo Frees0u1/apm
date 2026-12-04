@@ -94,7 +94,7 @@ Never schedule `dispatch` for a repository where an interactive overseer also ru
 
 1. The maintainer creates a GitHub App (repository permissions: contents, issues and pull requests read and write; metadata read), installs it on the repository, and saves the client id and a private key to the directory that `apm-flow doctor` names (`client-id`, `app.pem`, mode 600).
 2. Agent sessions need `apm-flow identity path` first on PATH. Set it in the provider's session environment, not in the maintainer's own shell. git's credential helper must be `gh auth git-credential` (`gh auth setup-git`).
-3. Set `identity: app` in `.github/apm.yml`. Maintainers then approve with the Approve button.
+3. Set `identity: app` and `appSlug: <the App's slug>` (from `github.com/apps/<slug>`) in `.github/apm.yml`; only `<slug>[bot]` is trusted besides the maintainers. Maintainers then approve with the Approve button.
 
 This gives attribution, not isolation: agents could still reach the maintainer's own gh login.
 

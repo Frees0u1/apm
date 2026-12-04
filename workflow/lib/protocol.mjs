@@ -23,9 +23,10 @@ export function isAgentItem(item, agents = []) {
 }
 // GitHub logins are case-insensitive.
 export const isMaintainer = (login, maintainers) => Boolean(login) && maintainers.some((m) => m.toLowerCase() === login.toLowerCase());
-// A maintainer, or with `identity: app` a bot account (the App the agents write as): who may post reports or make
-// work dispatchable. shortcut: any Bot counts under identity app; pin the App login in config if other bots act.
-export const isTrustedActor = (login, bot, { maintainers, identity }) => isMaintainer(login, maintainers) || (identity === "app" && Boolean(bot));
+// A maintainer, or with `identity: app` the App the agents write as (bot login `<appSlug>[bot]`): who may post reports
+// or make work dispatchable. Other bots are not trusted.
+export const isTrustedActor = (login, bot, { maintainers, identity, appSlug }) =>
+  isMaintainer(login, maintainers) || (identity === "app" && Boolean(bot) && Boolean(appSlug) && login.toLowerCase() === `${appSlug}[bot]`.toLowerCase());
 export const isSignalItem = (item, opts) => isMaintainer(item.login, opts.maintainers) && !isAgentItem(item, opts.agents);
 
 const sorted = (items) => [...items].sort((a, b) => a.at.localeCompare(b.at));

@@ -109,7 +109,7 @@ Never schedule `dispatch` where an interactive overseer also runs.
 
 **Identity.**
 - `identity: human` (the default): agents act as the signed-in `gh` user, mark their comments, and you approve your own agent PRs with `/approve`.
-- `identity: app`: agents act as a GitHub App, so you can use the Approve button. Set it up with the apm-setup skill, step 9.
+- `identity: app` with `appSlug`: agents act as a GitHub App, so you can use the Approve button. Only that App's bot (`<appSlug>[bot]`) is trusted besides the maintainers. Set it up with the apm-setup skill, step 9.
 
 **A repository that already has labels.** Its labels stay: unlisted labels only cause warnings and are never deleted without `--prune`. List the ones you want to keep in group `area` or `custom`, or rename them into the scheme with `aliases`. Do not reuse the kit's keys (`Priority:`, `Size:`, `Source:`) for your own labels; the config check rejects that. Details and an example: [labels.md](workflow/spec/labels.md).
 

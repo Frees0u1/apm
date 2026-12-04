@@ -58,8 +58,10 @@ test("backlog: only trusted work, by author or by who last added Backlog", () =>
   const human = backlogCandidates(issues, opts(issues, { labeler }));
   assert.deepEqual(human.map((c) => c.issue.number), [1, 2]);
   assert.deepEqual(asked, [2, 3, 4, 5]); // events are read only for issues not opened by a maintainer
-  const app = backlogCandidates(issues, opts(issues, { labeler, trust: { ...config, identity: "app" } }));
+  const app = backlogCandidates(issues, opts(issues, { labeler, trust: { ...config, identity: "app", appSlug: "agent-app" } }));
   assert.deepEqual(app.map((c) => c.issue.number), [1, 2, 3, 5]);
+  const otherApp = backlogCandidates(issues, opts(issues, { labeler, trust: { ...config, identity: "app", appSlug: "other-app" } }));
+  assert.deepEqual(otherApp.map((c) => c.issue.number), [1, 2]); // another bot is not trusted
   assert.deepEqual(backlogCandidates(issues, opts(issues)).map((c) => c.issue.number), [1]); // no labeler: authors only
   assert.throws(() => backlogCandidates(issues, { ...opts(issues), trust: undefined }), /trust/);
 });
@@ -160,4 +162,35 @@ test("promote: label move plus one apm:promoted line, candidates only", () => {
   assert.deepEqual(gh.calls, [["state", 3, "PendingPick"], ["comment", 3, "<!-- apm:promoted -->\n[claude] Picked from Backlog with capacity free; rank inputs: Priority:P1, Bug, Size:S."]]);
   assert.throws(() => promote(config, gh, 4), /planner/);
   assert.throws(() => promote(config, gh, 5), /not a Backlog candidate/);
+});
+
+test("config: identity app needs the App's slug", () => {
+  const doc = YAML.parse(withArea.replace("[octocat]", "[alice]"));
+  doc.identity = "app";
+  assert.ok(parseConfig(YAML.stringify(doc)).errors.some((e) => e.startsWith("appSlug:")));
+  doc.appSlug = "agent-app";
+  assert.deepEqual(parseConfig(YAML.stringify(doc)).errors, []);
+});
+
+test("gh.labeler reads every page of events, newest labeled wins, once per run", async () => {
+  const { makeGh } = await import("../workflow/lib/github.mjs");
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-gh-"));
+  const log = path.join(bin, "calls.txt");
+  const labeled = (login, type = "User") => ({ event: "labeled", label: { name: "Backlog" }, actor: { login, type } });
+  // --paginate --slurp: one array per page; the maintainer's label is on page 2, after 100 older events.
+  const pages = [[labeled("mallory"), ...Array.from({ length: 99 }, () => ({ event: "commented" }))], [labeled("alice"), { event: "labeled", label: { name: "Size:S" }, actor: { login: "bob" } }]];
+  fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\necho "$*" >> ${JSON.stringify(log)}\ncat ${JSON.stringify(path.join(bin, "pages.json"))}\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, "pages.json"), JSON.stringify(pages));
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${oldPath}`;
+  try {
+    const gh = makeGh(root);
+    assert.deepEqual(gh.labeler(7, "Backlog"), { login: "alice", bot: false });
+    assert.deepEqual(gh.labeler(7, "Backlog"), { login: "alice", bot: false });
+    const calls = fs.readFileSync(log, "utf8").trim().split("\n");
+    assert.equal(calls.length, 1);
+    assert.match(calls[0], /issues\/7\/events.*--paginate --slurp/);
+  } finally {
+    process.env.PATH = oldPath;
+  }
 });

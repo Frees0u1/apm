@@ -80,8 +80,8 @@ notify: []
 #  Linux: [notify-send, "{title}", "{message}"]
 
 labels:
-  - {name: Backlog, group: state, color: "cfd3d7", description: "Recorded, not yet scheduled"}
-  - {name: Triage, group: state, color: "F9D0C4", description: "Found by an automation; a maintainer decides"}
+  - {name: Backlog, group: state, color: "cfd3d7", description: "OK to schedule; maintainer- or agent-filed"}
+  - {name: Triage, group: state, color: "F9D0C4", description: "A maintainer must decide first"}
   - {name: PendingPick, group: state, color: "0E8A16", description: "Ready for an agent to pick up"}
   - {name: Working, group: state, color: "FBCA04", description: "An agent is working on it"}
   - {name: PendingDesign, group: state, color: "C5DEF5", description: "Design draft on a draft PR; convert to Ready for review to accept"}

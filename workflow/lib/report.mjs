@@ -122,7 +122,7 @@ export const routeOf = (r) => ROUTES[r.role][r.status];
 // The comment that carries the report on GitHub: the marker, then the agent's message (details first, block last).
 export const reportComment = (text) => `${REPORT_MARKER}\n${String(text).trim()}\n`;
 export const isReportComment = (body = "") => body.trimStart().startsWith(REPORT_MARKER);
-// Reports count only from a maintainer's login (identity: human) or a bot account (identity: app); anyone else could forge one.
+// Reports count only from a maintainer's login, or with identity: app the App's bot login; anyone else could forge one.
 export const trustedReport = (item, config) => isReportComment(item.body) && isTrustedActor(item.login, item.bot, config);
 // The newest trusted report among comment items ({ body, login, bot, at }), or "".
 // Items may come from several threads (the issue and its PR); the newest by time wins.

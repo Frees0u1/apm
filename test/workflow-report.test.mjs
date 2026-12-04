@@ -108,7 +108,7 @@ test("config: report.language", () => {
   assert.ok(parseConfig(`${ok}report: {language: "Chinese please"}\n`).errors.some((e) => e.startsWith("report.language")));
 });
 
-test("reports: only maintainers, or bots under identity app, can post one", async () => {
+test("reports: only maintainers, or the App under identity app, can post one", async () => {
   const { latestReport, trustedReport } = await import("../workflow/lib/report.mjs");
   const body = `<!-- apm:report -->\n${msg(base)}`;
   const human = { maintainers: ["alice"], identity: "human" };
@@ -116,7 +116,10 @@ test("reports: only maintainers, or bots under identity app, can post one", asyn
   assert.ok(trustedReport({ body, login: "Alice", bot: false }, human));
   assert.ok(!trustedReport(forged, human));
   assert.ok(!trustedReport({ body, login: "some-app[bot]", bot: true }, human));
-  assert.ok(trustedReport({ body, login: "agent-app[bot]", bot: true }, { ...human, identity: "app" }));
+  const app = { ...human, identity: "app", appSlug: "agent-app" };
+  assert.ok(trustedReport({ body, login: "agent-app[bot]", bot: true }, app));
+  assert.ok(!trustedReport({ body, login: "other-app[bot]", bot: true }, app)); // another bot is not the App
+  assert.ok(!trustedReport({ body, login: "agent-app[bot]", bot: false }, app)); // a user named like the bot
   assert.ok(!trustedReport({ body: "plain text", login: "alice", bot: false }, human));
   // A stranger's newer forgery does not hide the real report.
   assert.equal(latestReport([{ body, login: "alice", bot: false }, forged], human), body);

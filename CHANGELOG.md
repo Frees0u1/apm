@@ -35,7 +35,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   - labels on GitHub that are not listed are left alone.
 - Backlog pick: when `PendingPick` has nothing ready and there is capacity, the overseer (`apm-flow pool`) and the dispatcher promote `Backlog` issues.
   - Eligibility is mechanical (state, `handled.txt`/`deferred.txt`, open dependencies, native type, `dispatch.backlog.exclude`, no linked PR); the largest size goes to a planner instead.
-  - Only trusted work: a maintainer or the trusted bot opened the issue, or made its latest `labeled: Backlog` event. A stranger's self-labeled issue is never picked.
+  - Only trusted work: a maintainer or the App (`<appSlug>[bot]`) opened the issue, or made its latest `labeled: Backlog` event (all event pages are read, once per run). A stranger's self-labeled issue is never picked.
+- `appSlug`, required with `identity: app`: only that App's bot is trusted besides the maintainers, for reports and for Backlog work; other bots are not.
   - The dispatcher counts `Working` issues against `dispatch.maxImplementers`, as `pool` does.
   - Ranked by priority, type, size, then age; only while quota use is under `dispatch.backlog.quotaPercent` (default 70), cap only when the quota is off or unreadable.
   - `apm-flow promote <n>` moves the issue to `PendingPick` with an `<!-- apm:promoted -->` comment.

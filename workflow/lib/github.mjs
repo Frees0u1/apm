@@ -25,10 +25,16 @@ export function makeGh(root) {
     for (const l of have.filter((l) => states.includes(l) && l !== to)) gh("api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${n}/labels/${encodeURIComponent(l)}`);
   };
   const comment = (n, body) => gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${n}/comments`, "-f", `body=${body}`);
-  // Who last added label `name` to issue n: { login, bot } or null.
+  // Who last added label `name` to issue n: { login, bot } or null. `list` reads every page (events come oldest
+  // first), so the latest is found however long the history; cached for this gh, i.e. one run.
+  const labelers = new Map();
   const labeler = (n, name) => {
-    const e = list(`repos/{owner}/{repo}/issues/${n}/events?per_page=100`).findLast((x) => x.event === "labeled" && x.label?.name === name);
-    return e?.actor ? { login: e.actor.login, bot: e.actor.type === "Bot" } : null;
+    const key = `${n}:${name}`;
+    if (!labelers.has(key)) {
+      const e = list(`repos/{owner}/{repo}/issues/${n}/events?per_page=100`).findLast((x) => x.event === "labeled" && x.label?.name === name);
+      labelers.set(key, e?.actor ? { login: e.actor.login, bot: e.actor.type === "Bot" } : null);
+    }
+    return labelers.get(key);
   };
   const openIssues = () => list("repos/{owner}/{repo}/issues?state=open&per_page=100").filter((i) => !i.pull_request);
   const openPrs = () => json("pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,headRefName,isDraft,author,labels") || [];

@@ -27,6 +27,7 @@ export function keyConflicts(labels) {
 const DEFAULTS = {
   maintainers: [],
   identity: "human",
+  appSlug: "",
   agentPrefix: true,
   branchPrefix: "agent/issue-",
   worktreeDir: ".worktrees",
@@ -65,6 +66,7 @@ export function parseConfig(text) {
   const errors = [];
   if (!strList(c.maintainers) || !c.maintainers.length) errors.push("maintainers: list at least one GitHub login");
   if (!["human", "app"].includes(c.identity)) errors.push("identity: use human or app");
+  if (c.identity === "app" && (typeof c.appSlug !== "string" || !/^[a-z0-9][a-z0-9-]*$/i.test(c.appSlug))) errors.push("appSlug: the GitHub App's slug (its bot login is <appSlug>[bot]), required with identity: app");
   if (typeof c.branchPrefix !== "string" || !c.branchPrefix) errors.push("branchPrefix: required");
   try {
     if (!/\(/.test(c.dependsPattern)) throw new Error();
