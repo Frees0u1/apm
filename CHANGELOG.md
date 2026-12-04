@@ -23,6 +23,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   - the verifier reads it first, the overseer collects the verifier's proposals with `memory collect`, and doctor checks its size.
 - The report envelope: every agent role ends with one `apm-report` block.
   - `report parse` prints one routing line and keeps a one-line-per-agent ledger;
+  - `report parse` fills in a missing `v` and `next` (a wrong `next` is still an error); `report post` accepts only complete blocks;
+  - `report template --role <r> --status <s>` prints a valid block, and the skills point to it;
   - `report post` puts the report on GitHub as an `apm:report` comment;
   - the overseer routes by a fixed table and reports in a fixed template.
 - Optional Claude Code PreToolUse hook (`hooks install`) that blocks edits, diffs and transcript reads in an `APM_ROLE=overseer` session.
@@ -33,13 +35,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   - labels on GitHub that are not listed are left alone.
 - Backlog pick: when `PendingPick` has nothing ready and there is capacity, the overseer (`apm-flow pool`) and the dispatcher promote `Backlog` issues.
   - Eligibility is mechanical (state, `handled.txt`/`deferred.txt`, open dependencies, native type, `dispatch.backlog.exclude`, no linked PR); the largest size goes to a planner instead.
+  - Only trusted work: a maintainer or the trusted bot opened the issue, or made its latest `labeled: Backlog` event. A stranger's self-labeled issue is never picked.
+  - The dispatcher counts `Working` issues against `dispatch.maxImplementers`, as `pool` does.
   - Ranked by priority, type, size, then age; only while quota use is under `dispatch.backlog.quotaPercent` (default 70), cap only when the quota is off or unreadable.
   - `apm-flow promote <n>` moves the issue to `PendingPick` with an `<!-- apm:promoted -->` comment.
 - CI (typecheck, tests, skill lint, label check), issue forms, a PR template, CONTRIBUTING and SECURITY.
 
 ### Changed
 
-- `Backlog` now means "acceptable to schedule" and `Triage` "a maintainer must decide". Agents file work with an open scope question in `Triage`, and `/reject` returns the issue to `Triage` instead of `Backlog`.
+- `Backlog` now means "acceptable to schedule" and `Triage` "a maintainer must decide". Agents file work with an open scope question in `Triage`, `/reject` returns the issue to `Triage` instead of `Backlog`, and the issue forms apply `Triage`.
 - The board's defaults follow the kit: the states are `Backlog`, `Triage`, `PendingPick`, `Working`, `PendingDesign`, `PendingReview` and `Blocked`, markers are `<!-- apm:… -->`, and "Reply & unblock" moves to `PendingPick`.
 - **Board configuration moved.** Workflow settings now come from each repository's `.github/apm.yml` on its default branch: state labels, blocked template, unblock target, approve command, verdict pattern. A missing file means the defaults. The board's own settings (repositories, gh account, gh path) are Paseo plugin settings.
   - On first start, the board imports `repos`, `ghUser` and `ghPath` once from `~/.config/apm/config.json` (or `APM_CONFIG`) and then stops reading that file.

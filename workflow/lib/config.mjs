@@ -83,7 +83,7 @@ export function parseConfig(text) {
   if (typeof b.quotaPercent !== "number" || b.quotaPercent <= 0 || b.quotaPercent > 100) errors.push("dispatch.backlog.quotaPercent: 1 to 100");
   if (b.maxPerRun !== null && (!Number.isInteger(b.maxPerRun) || b.maxPerRun < 1)) errors.push("dispatch.backlog.maxPerRun: a whole number of at least 1, or null for the cap");
   if (!strList(b.exclude)) errors.push("dispatch.backlog.exclude: a list of label names");
-  else if (Array.isArray(c.labels)) for (const x of b.exclude.filter((x) => !c.labels.some((l) => l?.name === x))) errors.push(`dispatch.backlog.exclude: "${x}" is not in labels`);
+  else if (Array.isArray(c.labels)) for (const x of b.exclude.filter((x) => !c.labels.some((l) => l?.name === x))) errors.push(`dispatch.backlog.exclude: "${x}" is not in labels; list the repository's own labels there with group custom or area`);
   if (typeof c.quota.pausePercent !== "number" || c.quota.pausePercent <= 0 || c.quota.pausePercent > 100) errors.push("quota.pausePercent: 1 to 100");
   if (!strList(c.schedule.jobs) || c.schedule.jobs.some((j) => !SCHEDULE_JOBS.includes(j))) errors.push(`schedule.jobs: any of ${SCHEDULE_JOBS.join(", ")}`);
   if (!Number.isInteger(c.schedule.intervalMinutes) || c.schedule.intervalMinutes < 1) errors.push("schedule.intervalMinutes: a whole number of minutes");

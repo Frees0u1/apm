@@ -25,7 +25,12 @@ export function makeGh(root) {
     for (const l of have.filter((l) => states.includes(l) && l !== to)) gh("api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${n}/labels/${encodeURIComponent(l)}`);
   };
   const comment = (n, body) => gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${n}/comments`, "-f", `body=${body}`);
+  // Who last added label `name` to issue n: { login, bot } or null.
+  const labeler = (n, name) => {
+    const e = list(`repos/{owner}/{repo}/issues/${n}/events?per_page=100`).findLast((x) => x.event === "labeled" && x.label?.name === name);
+    return e?.actor ? { login: e.actor.login, bot: e.actor.type === "Bot" } : null;
+  };
   const openIssues = () => list("repos/{owner}/{repo}/issues?state=open&per_page=100").filter((i) => !i.pull_request);
   const openPrs = () => json("pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,headRefName,isDraft,author,labels") || [];
-  return { gh, json, list, issueItems, prItems, headAt, setState, comment, openIssues, openPrs };
+  return { gh, json, list, issueItems, prItems, headAt, setState, comment, labeler, openIssues, openPrs };
 }

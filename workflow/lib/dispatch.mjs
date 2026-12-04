@@ -43,6 +43,15 @@ export function nextJob(s, handled, config) {
   return { phase: "implement", issue: next.number, model: modelFor(next, resolveProvider(config, config.dispatch.provider).models, config.labels) };
 }
 
+// Why a Backlog promotion may not happen now, or null. The cap counts issues already Working, as `apm-flow pool` does.
+export function promoteBlocked(s, promoted, budget, config) {
+  if (!budget.ok) return `Backlog not used: ${budget.note}`;
+  const cap = config.dispatch.maxImplementers;
+  if (s.working >= cap) return `Backlog not used: ${s.working} of ${cap} implementers Working`;
+  const limit = config.dispatch.backlog.maxPerRun ?? cap;
+  return promoted >= limit ? `${limit} Backlog issue(s) promoted this run` : null;
+}
+
 // The run's report, valid only when its role matches the phase that was run.
 export const roleFor = (job) => (job.phase === "land" ? "lander" : "implementer");
 export function reportFor(job, output) {
@@ -162,13 +171,12 @@ export async function dispatch(config, { dryRun = false, doctor } = {}) {
     const gh = makeGh(root);
     let promoted = 0;
     for (;;) {
-      const job = nextJob(scan(config, gh), state.handled, config);
+      const s = scan(config, gh, { withBacklog: config.dispatch.backlog.enabled });
+      const job = nextJob(s, state.handled, config);
       if (!job) return log("nothing to do");
       if (job.phase === "promote") {
-        const budget = backlogBudget(config, dir);
-        const limit = config.dispatch.backlog.maxPerRun ?? config.dispatch.maxImplementers;
-        if (!budget.ok) return log(`nothing to do; Backlog not used: ${budget.note}`);
-        if (promoted >= limit) return log(`nothing to do; ${limit} Backlog issue(s) promoted this run`);
+        const why = promoteBlocked(s, promoted, backlogBudget(config, dir), config);
+        if (why) return log(`nothing to do; ${why}`);
         promoted++;
       }
       if (dryRun) return log(`[dry-run] would run ${JSON.stringify(job)}`);

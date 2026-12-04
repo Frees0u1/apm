@@ -23,6 +23,9 @@ export function isAgentItem(item, agents = []) {
 }
 // GitHub logins are case-insensitive.
 export const isMaintainer = (login, maintainers) => Boolean(login) && maintainers.some((m) => m.toLowerCase() === login.toLowerCase());
+// A maintainer, or with `identity: app` a bot account (the App the agents write as): who may post reports or make
+// work dispatchable. shortcut: any Bot counts under identity app; pin the App login in config if other bots act.
+export const isTrustedActor = (login, bot, { maintainers, identity }) => isMaintainer(login, maintainers) || (identity === "app" && Boolean(bot));
 export const isSignalItem = (item, opts) => isMaintainer(item.login, opts.maintainers) && !isAgentItem(item, opts.agents);
 
 const sorted = (items) => [...items].sort((a, b) => a.at.localeCompare(b.at));
@@ -92,8 +95,13 @@ const typeOf = (issue) => issue.type?.name ?? issue.type ?? null;
 // body and the lists below, no judgment. Ranked by priority, then type in `issueTypes` order, then smaller size,
 // then oldest. An issue with the largest size label is kept with `plan: true`: a planner splits it, nobody implements it.
 // skip: numbers in handled.txt/deferred.txt; linked: issues an open PR already works on; exclude: label names kept out.
-export function backlogCandidates(issues, { open, skip = new Set(), linked = new Set(), dependsPattern, catalog, issueTypes = [], exclude = [] }) {
+// Only trusted work qualifies (trust: { maintainers, identity }): a maintainer or the trusted bot opened the issue, or
+// was the last to add Backlog to it. labeler(number) -> { login, bot } | null reads that, and is called only for
+// issues from anyone else that pass every other check, since it costs a GitHub call.
+export function backlogCandidates(issues, { open, skip = new Set(), linked = new Set(), dependsPattern, catalog, issueTypes = [], exclude = [], trust, labeler = () => null }) {
   if (!Array.isArray(catalog)) throw new Error("backlogCandidates needs the label catalog (config.labels)");
+  if (!trust?.maintainers) throw new Error("backlogCandidates needs trust: { maintainers, identity }");
+  const trusted = (u) => Boolean(u?.login) && isTrustedActor(u.login, u.bot, trust);
   const waits = dependsOnOpen(dependsPattern, open);
   const largest = catalog.filter((l) => l.group === "size").at(-1)?.name;
   const typeRank = (i) => (issueTypes.includes(typeOf(i)) ? issueTypes.indexOf(typeOf(i)) : Infinity);
@@ -102,6 +110,7 @@ export function backlogCandidates(issues, { open, skip = new Set(), linked = new
     .filter((i) => labelNames(i).includes("Backlog") && !skip.has(i.number) && !linked.has(i.number) && !waits(i))
     .filter((i) => !issueTypes.length || issueTypes.includes(typeOf(i)))
     .filter((i) => !labelNames(i).some((n) => exclude.includes(n)))
+    .filter((i) => trusted({ login: i.user?.login, bot: i.user?.type === "Bot" }) || trusted(labeler(i.number)))
     .sort((a, b) => cmp(priority(a, catalog), priority(b, catalog)) || cmp(typeRank(a), typeRank(b)) || cmp(groupRank(a, catalog, "size"), groupRank(b, catalog, "size")) || a.number - b.number)
     .map((issue) => {
       const inputs = [...inGroup(issue, catalog, "priority"), typeOf(issue), ...inGroup(issue, catalog, "size")].filter(Boolean);

@@ -9,8 +9,8 @@ APM (Agent Program Manager) is two things that share one spec, for GitHub reposi
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Backlog
-  [*] --> Triage: a maintainer must decide
+  [*] --> Backlog: maintainer or agent
+  [*] --> Triage: issue forms; a maintainer must decide
   Triage --> PendingPick: maintainer
   Backlog --> PendingPick: maintainer, or picked when the queue is empty
   PendingPick --> Working: agent claims
@@ -105,7 +105,7 @@ Subagents do the work, and approvals happen on GitHub.
 
 Never schedule `dispatch` where an interactive overseer also runs.
 
-**Backlog pick.** Both the overseer and the dispatcher take `PendingPick` first. When it is empty and there is capacity, they promote the best `Backlog` issue (`apm-flow promote`), ranked by priority, type, size and age, and only while quota use is under `dispatch.backlog.quotaPercent`. File anything a maintainer must decide in `Triage`, not `Backlog`. Turn it off with `dispatch.backlog.enabled: false` ([states.md](workflow/spec/states.md) section 1.1).
+**Backlog pick.** Both the overseer and the dispatcher take `PendingPick` first. When it is empty and there is capacity, they promote the best `Backlog` issue (`apm-flow promote`), ranked by priority, type, size and age, and only while quota use is under `dispatch.backlog.quotaPercent`. Only issues a maintainer or the trusted bot opened or put in `Backlog` count; the issue forms file into `Triage`. File anything a maintainer must decide in `Triage`, not `Backlog`. Turn it off with `dispatch.backlog.enabled: false` ([states.md](workflow/spec/states.md) section 1.1).
 
 **Identity.**
 - `identity: human` (the default): agents act as the signed-in `gh` user, mark their comments, and you approve your own agent PRs with `/approve`.

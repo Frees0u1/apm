@@ -1,7 +1,7 @@
 name: Feature
 description: A new capability or an improvement
 type: Feature
-labels: [Backlog]
+labels: [Triage]
 body:
   - type: textarea
     id: want

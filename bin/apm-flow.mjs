@@ -52,7 +52,10 @@ Work
   report parse [--pr <n>|--issue <n>] [--record --role <role> [--number <n>] [--agent <id>]] [--json]
                                             validate an agent's apm-report block (stdin, or the latest
                                             apm:report comment) and print one routing line
-  report post --pr <n>|--issue <n>          post the message on stdin as an apm:report comment
+                                            (a missing v or next is filled in; a wrong next is an error)
+  report post --pr <n>|--issue <n>          post the message on stdin as an apm:report comment (strict)
+  report template --role <r> --status <s> [--issue <n>] [--pr <n>]
+                                            print a valid apm-report block to fill in
   quota [check|resume [--hours <n>]]        the optional quota guard
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
   state                                     print this repository's state directory
@@ -96,6 +99,13 @@ function reportCommand(sub) {
   const number = option("--number");
   const target = pr || issue;
   for (const n of [target, number]) if (n && !/^\d+$/.test(n)) fail("--pr, --issue and --number take a number");
+  if (sub === "template") {
+    try {
+      return console.log(envelope.reportTemplate(option("--role"), option("--status"), { issue: issue ? Number(issue) : null, pr: pr ? Number(pr) : null }));
+    } catch (e) {
+      fail(`report template --role <role> --status <status> [--issue <n>] [--pr <n>]: ${e.message}`);
+    }
+  }
   if (sub === "post") {
     if (!target) fail("report post --pr <n>|--issue <n> < message");
     const text = readStdin();
@@ -119,7 +129,7 @@ function reportCommand(sub) {
     }
     text = envelope.latestReport(items, config);
   } else text = readStdin();
-  const { report: r, errors } = envelope.extractReport(text);
+  const { report: r, errors } = envelope.extractReport(text, { lenient: true });
   if (record) {
     const key = issue || number;
     const ref = r ? (r.issue ? `#${r.issue}` : r.pr ? `PR #${r.pr}` : "setup") : key ? `#${key}` : pr ? `PR #${pr}` : null;
@@ -271,7 +281,7 @@ async function main() {
       return dispatch(config, { dryRun: flag("--dry-run"), doctor: doctorGate });
     }
     case "report": {
-      if (sub === "parse" || sub === "post") return reportCommand(sub);
+      if (["parse", "post", "template"].includes(sub)) return reportCommand(sub);
       const { config, gh } = ctx();
       const msg = report(config, gh, { force: flag("--force"), dryRun: flag("--dry-run") });
       return msg && console.log(msg);

@@ -5,7 +5,7 @@ import test from "node:test";
 import { decide } from "../workflow/hooks/overseer-guard.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { hasGuard, withGuard, withoutGuard } from "../workflow/lib/hooks.mjs";
-import { extractReport, formatLine, latestReport, missEntry, NEXTS, recordLine, reportComment, reportSchema, ROUTES, routeOf, routingTable, statusOf } from "../workflow/lib/report.mjs";
+import { extractReport, formatLine, latestReport, missEntry, NEXTS, recordLine, reportComment, reportSchema, reportTemplate, ROUTES, routeOf, routingTable, statusOf } from "../workflow/lib/report.mjs";
 
 const PKG = path.join(KIT_ROOT, "..");
 const base = { v: 1, role: "implementer", issue: 12, pr: 34, status: "awaiting-approval", next: "verify", needs: null, summary: "Added the export button" };
@@ -208,4 +208,25 @@ test("guard: diffs through git global options and log -p are denied too", () => 
   const env = { APM_ROLE: "overseer" };
   for (const command of ["git --no-pager diff", "git -C x --no-pager show HEAD", "git log -p -3", "git log --patch main..x"]) assert.ok(decide({ tool_name: "Bash", tool_input: { command } }, env), command);
   for (const command of ["git log --oneline -5", "git status", "git push"]) assert.equal(decide({ tool_name: "Bash", tool_input: { command } }, env), null, command);
+});
+
+test("report parse fills in v and next; post stays strict", () => {
+  const block = (r) => "```apm-report\n" + JSON.stringify(r) + "\n```";
+  const bare = { role: "verifier", issue: 3, pr: 4, status: "pass", needs: null, summary: "ok" };
+  assert.match(extractReport(block(bare)).errors.join(), /missing keys: v, next/);
+  assert.deepEqual(extractReport(block(bare), { lenient: true }).report, { v: 1, next: "maintainer", ...bare });
+  assert.match(extractReport(block({ ...bare, next: "implementer" }), { lenient: true }).errors.join(), /next for verifier pass must be maintainer/);
+  assert.match(extractReport(block({ ...bare, v: 2 }), { lenient: true }).errors.join(), /v must be 1/);
+});
+
+test("report template prints a valid block for every role and status", () => {
+  for (const [role, statuses] of Object.entries(ROUTES))
+    for (const status of Object.keys(statuses)) {
+      const out = extractReport(reportTemplate(role, status, role === "setup" ? {} : { issue: 7 }));
+      assert.deepEqual(out.errors, [], `${role} ${status}`);
+      assert.equal(out.report.next, statuses[status].next);
+    }
+  assert.throws(() => reportTemplate("implementer", "pass", { issue: 1 }), /status for implementer/);
+  assert.throws(() => reportTemplate("boss", "done"), /role must be one of/);
+  assert.throws(() => reportTemplate("implementer", "failed"), /issue or pr is required/);
 });

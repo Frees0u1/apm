@@ -8,8 +8,8 @@ Every **open** issue carries exactly one state label. A **closed** issue carries
 
 | State | Meaning | Set by |
 |---|---|---|
-| `Backlog` | Recorded and acceptable to schedule; the overseer and the dispatcher may pick it on their own (section 1.1) | Whoever opens the issue (people, agents) |
-| `Triage` | A maintainer must decide: whether, what scope, or what next | Automations, and agents filing work whose scope needs a decision |
+| `Backlog` | Recorded and acceptable to schedule; the overseer and the dispatcher may pick it on their own (section 1.1) | Maintainers, the overseer and agents filing work |
+| `Triage` | A maintainer must decide: whether, what scope, or what next | Issue forms (anyone who files an issue), automations, and agents filing work whose scope needs a decision |
 | `PendingPick` | Ready for an agent to pick up | A maintainer, the overseer, a planning agent, the dispatcher (from `Backlog`) |
 | `Working` | An agent claimed it and is working | The dispatcher or the implementing agent |
 | `PendingDesign` | A design draft waits on a draft PR | The design agent |
@@ -20,8 +20,8 @@ Pull requests carry at most one of `Working`, `PendingDesign`, `PendingReview`, 
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Backlog: person or agent opens an issue
-  [*] --> Triage: automation opens an issue, or scope needs a decision
+  [*] --> Backlog: maintainer or agent files work
+  [*] --> Triage: anyone files an issue, or scope needs a decision
   Backlog --> PendingPick: scheduled, or promoted (section 1.1)
   Triage --> PendingPick: maintainer hands it to an agent
   Triage --> Backlog: maintainer defers it
@@ -42,7 +42,7 @@ stateDiagram-v2
 
 | Change | Who | How |
 |---|---|---|
-| open issue | anyone | with `Backlog`, or `Triage` when a maintainer must decide (automations, unclear scope), and a native issue type when the repo has types |
+| open issue | anyone | with `Triage` (the issue forms preset it); maintainers, the overseer and agents may file straight into `Backlog` unless a maintainer must decide; and a native issue type when the repo has types |
 | `Backlog`/`Triage` → `PendingPick` | maintainer, overseer, planner | `apm-flow` or `gh issue edit --add-label PendingPick --remove-label Backlog,Triage` |
 | `Backlog` → `PendingPick` on their own | overseer, dispatcher | `apm-flow promote <n>`, which posts `apm:promoted` (section 1.1) |
 | → `Working` | dispatcher or implementer | add `Working`, remove every other state |
@@ -60,7 +60,7 @@ stateDiagram-v2
 
 When `PendingPick` has nothing dispatchable and there is capacity, the overseer (through `apm-flow pool`) and the dispatcher pick from `Backlog`. The choice is mechanical, from labels, body and the state files only.
 
-An issue qualifies when it is open in `Backlog`, is not in `handled.txt` or `deferred.txt`, does not depend on an open issue (`dependsPattern`), has a native type when `issueTypes` is set, carries no label in `dispatch.backlog.exclude`, and no open PR is linked to it (branch `<branchPrefix><n>`). An issue with the largest size label (the last `size` label in the catalog) is not implemented: the overseer sends a planner to split it, which counts against the cap; the dispatcher leaves it alone.
+An issue qualifies when it is open in `Backlog`, is not in `handled.txt` or `deferred.txt`, does not depend on an open issue (`dependsPattern`), has a native type when `issueTypes` is set, carries no label in `dispatch.backlog.exclude`, and no open PR is linked to it (branch `<branchPrefix><n>`). It must also be trusted: opened by a maintainer or, with `identity: app`, a bot account, or else the latest `labeled: Backlog` event on it was made by one of them. A stranger who files straight into `Backlog` (or labels it so) is never picked. An issue with the largest size label (the last `size` label in the catalog) is not implemented: the overseer sends a planner to split it, which counts against the cap; the dispatcher leaves it alone.
 
 Candidates are ranked by priority (catalog order, none last), then type (`issueTypes` order), then size (smaller first), then age (lowest number first). Code: `backlogCandidates` in [`protocol.mjs`](../lib/protocol.mjs).
 

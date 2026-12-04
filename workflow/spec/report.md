@@ -24,7 +24,7 @@ The agent's final message ends with exactly one fenced block. Readers take the *
 | `needs` | the question for the maintainer when `status` is `needs-user`, otherwise `null` |
 | `summary` | one line, at most 120 characters |
 
-No other keys. The JSON Schema is [report.schema.json](report.schema.json), generated from the table in `workflow/lib/report.mjs`. Text above the block is for the GitHub trail, not for the overseer.
+No other keys. `apm-flow report template --role <role> --status <status> --issue <n>` (or `--pr <n>`) prints a valid block to fill in. The JSON Schema is [report.schema.json](report.schema.json), generated from the table in `workflow/lib/report.mjs`. Text above the block is for the GitHub trail, not for the overseer.
 
 ## The GitHub trail
 
@@ -38,7 +38,7 @@ The comment is agent text (states.md §2): it moves no phase line and is never a
 
 ## Parsing
 
-`apm-flow report parse` reads a message on stdin, or with `--pr <n>` / `--issue <n>` the newest `apm:report` comment there. It prints one line, `#12 implementer awaiting-approval -> verify` (with ` · needs: …` when set), or `invalid report · <reasons>`, and exits 1 on an invalid report. `--json` prints the report with its routed action.
+`apm-flow report parse` reads a message on stdin, or with `--pr <n>` / `--issue <n>` the newest `apm:report` comment there. Parsing is forgiving where the value follows from the rest: a missing `v` is `1` and a missing `next` is taken from the table below; a `next` that is given must still match. `report post` and the dispatcher accept only complete blocks. It prints one line, `#12 implementer awaiting-approval -> verify` (with ` · needs: …` when set), or `invalid report · <reasons>`, and exits 1 on an invalid report. `--json` prints the report with its routed action.
 
 With `--record`, it also updates `agents.md` in the state directory. That file holds one line per agent, keyed by number and role:
 

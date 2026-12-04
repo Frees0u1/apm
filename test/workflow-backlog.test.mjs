@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import YAML from "yaml";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { nextJob } from "../workflow/lib/dispatch.mjs";
+import { nextJob, promoteBlocked } from "../workflow/lib/dispatch.mjs";
 import { pool, promote } from "../workflow/lib/ops.mjs";
 import { backlogCandidates } from "../workflow/lib/protocol.mjs";
 import { stateDir } from "../workflow/lib/state.mjs";
@@ -18,8 +18,9 @@ process.env.XDG_STATE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "apm-state-")
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
 const base = { ...parseConfig(withArea.replace("[octocat]", "[alice]")).config, root };
 const config = { ...base, dispatch: { ...base.dispatch, backlog: { ...base.dispatch.backlog, exclude: ["Area:design"] } } };
-const issue = (number, labels, type = "Bug", body = "") => ({ number, title: `t${number}`, labels: labels.map((name) => ({ name })), type: type && { name: type }, body });
-const opts = (issues, over = {}) => ({ open: new Set(issues.map((i) => i.number)), dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: ["Area:design"], ...over });
+// Opened by the maintainer unless `user` says otherwise.
+const issue = (number, labels, type = "Bug", body = "", user = { login: "alice", type: "User" }) => ({ number, title: `t${number}`, labels: labels.map((name) => ({ name })), type: type && { name: type }, body, user });
+const opts = (issues, over = {}) => ({ open: new Set(issues.map((i) => i.number)), dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: ["Area:design"], trust: config, ...over });
 
 test("backlog: eligibility is labels, body and lists only", () => {
   const issues = [
@@ -39,6 +40,28 @@ test("backlog: eligibility is labels, body and lists only", () => {
   const closed = backlogCandidates(issues, opts(issues, { open: new Set([5, 6]), skip: new Set([3]), linked: new Set([4]), issueTypes: [] }));
   assert.deepEqual(closed.map((c) => c.issue.number), [1, 8, 5, 6]);
   assert.throws(() => backlogCandidates(issues, { ...opts(issues), catalog: undefined }), /label catalog/);
+});
+
+test("backlog: only trusted work, by author or by who last added Backlog", () => {
+  const stranger = { login: "mallory", type: "User" };
+  const issues = [
+    issue(1, ["Backlog"]), // the maintainer opened it
+    issue(2, ["Backlog"], "Bug", "", stranger), // a maintainer moved it to Backlog
+    issue(3, ["Backlog"], "Bug", "", stranger), // the App moved it to Backlog
+    issue(4, ["Backlog"], "Bug", "", stranger), // the stranger labeled it themselves
+    issue(5, ["Backlog"], "Bug", "", { login: "agent-app[bot]", type: "Bot" }), // the App opened it
+    issue(6, ["Triage"], "Bug", "", stranger),
+  ];
+  const by = { 2: { login: "Alice", bot: false }, 3: { login: "agent-app[bot]", bot: true }, 4: { login: "mallory", bot: false } };
+  const asked = [];
+  const labeler = (n) => (asked.push(n), by[n] ?? null);
+  const human = backlogCandidates(issues, opts(issues, { labeler }));
+  assert.deepEqual(human.map((c) => c.issue.number), [1, 2]);
+  assert.deepEqual(asked, [2, 3, 4, 5]); // events are read only for issues not opened by a maintainer
+  const app = backlogCandidates(issues, opts(issues, { labeler, trust: { ...config, identity: "app" } }));
+  assert.deepEqual(app.map((c) => c.issue.number), [1, 2, 3, 5]);
+  assert.deepEqual(backlogCandidates(issues, opts(issues)).map((c) => c.issue.number), [1]); // no labeler: authors only
+  assert.throws(() => backlogCandidates(issues, { ...opts(issues), trust: undefined }), /trust/);
 });
 
 test("backlog: priority, then type order, then smaller size, then oldest", () => {
@@ -81,7 +104,7 @@ test("backlog: config defaults and validation", () => {
     return parseConfig(YAML.stringify(doc));
   };
   const { errors } = withBacklog({ enabled: "yes-please", quotaPercent: 0, maxPerRun: 0, exclude: ["Area:nope"] });
-  for (const re of [/backlog.enabled/, /backlog.quotaPercent/, /backlog.maxPerRun/, /"Area:nope" is not in labels/]) assert.ok(errors.some((e) => re.test(e)), re);
+  for (const re of [/backlog.enabled/, /backlog.quotaPercent/, /backlog.maxPerRun/, /"Area:nope" is not in labels; list the repository's own labels there with group custom or area/]) assert.ok(errors.some((e) => re.test(e)), re);
   const partial = withBacklog({ exclude: ["Area:design"] });
   assert.deepEqual(partial.errors, []);
   assert.deepEqual(partial.config.dispatch.backlog, { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: ["Area:design"] });
@@ -96,6 +119,15 @@ test("dispatch: Backlog only when PendingPick has nothing ready, never the large
   assert.equal(nextJob({ ...s, ready: [], backlog: backlog.slice(0, 1) }, {}, config), null);
 });
 
+test("dispatch: a promotion counts Working issues against the cap, like pool", () => {
+  const ok = { ok: true, note: "quota guard off, cap only" };
+  const cap = { ...config, dispatch: { ...config.dispatch, maxImplementers: 2, backlog: { ...config.dispatch.backlog, maxPerRun: null } } };
+  assert.equal(promoteBlocked({ working: 1 }, 0, ok, cap), null);
+  assert.equal(promoteBlocked({ working: 2 }, 0, ok, cap), "Backlog not used: 2 of 2 implementers Working");
+  assert.equal(promoteBlocked({ working: 0 }, 2, ok, cap), "2 Backlog issue(s) promoted this run");
+  assert.equal(promoteBlocked({ working: 0 }, 0, { ok: false, note: "quota 5h 80%, at or above 70%" }, cap), "Backlog not used: quota 5h 80%, at or above 70%");
+});
+
 const fakeGh = (issues, prs = []) => {
   const calls = [];
   return {
@@ -104,6 +136,7 @@ const fakeGh = (issues, prs = []) => {
     openPrs: () => prs,
     setState: (n, _states, to) => calls.push(["state", n, to]),
     comment: (n, body) => calls.push(["comment", n, body]),
+    labeler: () => null,
   };
 };
 

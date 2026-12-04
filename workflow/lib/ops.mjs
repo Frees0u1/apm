@@ -114,7 +114,7 @@ export function pool(config, gh, budget) {
   else if (room <= 0) notes.push(`Backlog: not used, no capacity left after PendingPick (${budget.note})`);
   else {
     const linked = new Set(gh.openPrs().map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
-    const found = backlogOf(config, issues, linked).slice(0, room);
+    const found = backlogOf(config, gh, issues, linked).slice(0, room);
     notes.push(`Backlog: up to ${room}, ${budget.note}${found.length ? "" : "; no eligible issue"}`);
     for (const c of found) picks.push(`#${c.issue.number} (from Backlog${c.plan ? ", plan and split first" : ""}: ${c.why}) ${c.issue.title}`);
   }
@@ -124,8 +124,8 @@ export function pool(config, gh, budget) {
 // Backlog to PendingPick, for an issue that is a Backlog candidate now, with a one-line apm:promoted comment.
 export function promote(config, gh, n, prefix = "") {
   const linked = new Set(gh.openPrs().map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
-  const c = backlogOf(config, gh.openIssues(), linked).find((x) => x.issue.number === n);
-  if (!c) throw new Error(`#${n} is not a Backlog candidate (apm-flow pool lists them; it must be open in Backlog, not deferred, handled, excluded, waiting on an open issue or linked to a PR, and typed when issueTypes is set)`);
+  const c = backlogOf(config, gh, gh.openIssues(), linked).find((x) => x.issue.number === n);
+  if (!c) throw new Error(`#${n} is not a Backlog candidate (apm-flow pool lists them; it must be open in Backlog, not deferred, handled, excluded, waiting on an open issue or linked to a PR, typed when issueTypes is set, and opened or put in Backlog by a maintainer or the trusted bot)`);
   if (c.plan) throw new Error(`#${n} is the largest size: have a planner split it instead of promoting it`);
   gh.setState(n, STATES, "PendingPick");
   gh.comment(n, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; rank inputs: ${c.why}.`);

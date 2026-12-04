@@ -1,7 +1,7 @@
 name: Task
 description: Research, refactoring, docs, tooling or a tracking issue
 type: Task
-labels: [Backlog]
+labels: [Triage]
 body:
   - type: textarea
     id: task

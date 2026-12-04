@@ -31,15 +31,16 @@ export const isUnanswered = (items, opts) => {
 };
 
 // Backlog candidates (backlogCandidates) for these open issues; linked: issue numbers an open PR works on.
-export function backlogOf(config, issues, linked) {
+export function backlogOf(config, gh, issues, linked) {
   const dir = stateDir(config.root);
   const skip = new Set([...numbersIn(path.join(dir, "handled.txt")), ...numbersIn(path.join(dir, "deferred.txt"))]);
   const open = new Set(issues.map((i) => i.number));
-  return backlogCandidates(issues, { open, skip, linked, dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: config.dispatch.backlog.exclude });
+  return backlogCandidates(issues, { open, skip, linked, dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: config.dispatch.backlog.exclude, trust: config, labeler: (n) => gh.labeler(n, "Backlog") });
 }
 
 // gh: makeGh(root). withUnanswered reads comments of every open issue (slower).
-export function scan(config, gh, { withUnanswered = false } = {}) {
+// withBacklog adds Backlog candidates and the Working count (the dispatcher's fallback); it may read issue events.
+export function scan(config, gh, { withUnanswered = false, withBacklog = false } = {}) {
   const opts = signalOpts(config);
   const issues = gh.openIssues();
   const open = new Set(issues.map((i) => i.number));
@@ -70,8 +71,9 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
         .filter(({ items }) => isUnanswered(items, opts))
         .map(({ i, items }) => ({ number: i.number, title: i.title, at: byTime(items).at(-1).at }))
     : [];
-  const backlog = backlogOf(config, issues, new Set(prByIssue.keys()));
-  return { prs, blocked, ready, waiting, backlog, open, unanswered };
+  const backlog = withBacklog ? backlogOf(config, gh, issues, new Set(prByIssue.keys())) : [];
+  const working = issues.filter((i) => names(i).includes("Working")).length;
+  return { prs, blocked, ready, waiting, backlog, working, open, unanswered };
 }
 
 // The overseer's summary: what needs whom.

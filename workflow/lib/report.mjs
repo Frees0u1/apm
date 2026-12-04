@@ -1,6 +1,6 @@
 // The report envelope every agent ends with, and the overseer's routing table. Spec: workflow/spec/report.md.
 // The overseer reads only formatLine() output and acts by ROUTES; it never opens transcripts or diffs.
-import { isMaintainer, marker } from "./protocol.mjs";
+import { isTrustedActor, marker } from "./protocol.mjs";
 
 export const FENCE = "apm-report";
 export const REPORT_MARKER = marker("report");
@@ -72,15 +72,34 @@ export function validateReport(r) {
   return errors;
 }
 
+// What `report parse` derives instead of rejecting: a missing `v` is 1, a missing `next` follows from role and status.
+// A `next` that is given still has to match. `report post` and the dispatcher stay strict.
+export function completeReport(r) {
+  if (!r || typeof r !== "object" || Array.isArray(r)) return r;
+  const route = ROUTES[r.role]?.[r.status];
+  return { v: 1, ...(route ? { next: route.next } : {}), ...r };
+}
+
+// A valid block to fill in, for `apm-flow report template`.
+export function reportTemplate(role, status, { issue = null, pr = null } = {}) {
+  const route = ROUTES[role]?.[status];
+  if (!route) throw new Error(ROUTES[role] ? `status for ${role} must be one of ${Object.keys(ROUTES[role]).join(", ")}` : `role must be one of ${ROLES.join(", ")}`);
+  const r = { v: 1, role, issue, pr, status, next: route.next, needs: status === "needs-user" ? "<the question for the maintainer>" : null, summary: "<one line: what happened>" };
+  const errors = validateReport(r);
+  if (errors.length) throw new Error(errors.join("; "));
+  return "```" + FENCE + "\n" + JSON.stringify(r, null, 2) + "\n```";
+}
+
 // The last ```apm-report block in the text counts. Earlier blocks (quoted examples, transcripts) and trailing
 // provider output (Codex prints usage lines after the final message) are ignored; CRLF line ends are accepted.
-export function extractReport(text) {
+export function extractReport(text, { lenient = false } = {}) {
   const source = String(text || "").replace(/\r\n?/g, "\n");
   const blocks = [...source.matchAll(new RegExp("```" + FENCE + "[ \\t]*\\n([\\s\\S]*?)\\n?```", "g"))];
   if (!blocks.length) return { report: null, errors: [`no \`\`\`${FENCE} block`] };
   let report;
   try {
     report = JSON.parse(blocks.at(-1)[1]);
+    if (lenient) report = completeReport(report);
   } catch (e) {
     return { report: null, errors: [`the block is not valid JSON: ${e.message}`] };
   }
@@ -104,9 +123,7 @@ export const routeOf = (r) => ROUTES[r.role][r.status];
 export const reportComment = (text) => `${REPORT_MARKER}\n${String(text).trim()}\n`;
 export const isReportComment = (body = "") => body.trimStart().startsWith(REPORT_MARKER);
 // Reports count only from a maintainer's login (identity: human) or a bot account (identity: app); anyone else could forge one.
-// shortcut: with identity app any Bot author is trusted, not only this App; pin the App login in config if other bots comment.
-export const trustedReport = (item, config) =>
-  isReportComment(item.body) && (isMaintainer(item.login, config.maintainers) || (config.identity === "app" && item.bot));
+export const trustedReport = (item, config) => isReportComment(item.body) && isTrustedActor(item.login, item.bot, config);
 // The newest trusted report among comment items ({ body, login, bot, at }), or "".
 // Items may come from several threads (the issue and its PR); the newest by time wins.
 export const latestReport = (items, config) =>

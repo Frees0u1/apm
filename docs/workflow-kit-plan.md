@@ -49,7 +49,7 @@ Classes: **(a)** generic, move as is (translate to English only). **(b)** generi
 | `scripts/bot-bin/{gh,git}`, `scripts/bot-token.mjs`, `src/shared/github-app.js` | b, optional | Mint a GitHub App installation token and put it into `GH_TOKEN` for `gh` and for `git push`/`fetch`. Hardcoded: `/opt/homebrew/bin/gh`, `/usr/bin/git`, config dir name, `owner/name`. **Coupling:** activated by putting `scripts/bot-bin` first on `PATH` in the project's local agent settings, with an absolute path. |
 | `AGENTS.md` | b / c | Generic: the label section, the `[<agent>]` prefix rule, the "agents write as the App" rule, "a bot comment is never a user signal", "use a worktree for side branches", and "only the user makes the other writes". Everything else is project-specific. |
 | `docs/workflow/todo.md` | c | An old backlog. Its workflow section describes the retired `/approve` comment flow for that repo. |
-| `.github/ISSUE_TEMPLATE/` | a (pattern) | Issue forms that preset the native type and the `Backlog` label. |
+| `.github/ISSUE_TEMPLATE/` | a (pattern) | Issue forms that preset the native type and the `Triage` label. |
 
 ### 1.3 Review agent and rules
 

@@ -113,7 +113,7 @@ Approval is permission for everything below. Do not ask again.
 
 ## Hand-back
 
-Every run ends with a report: details for the GitHub trail (per review round: findings, fixes, what was not fixed and why; tests passed/total; for `done`, what you cleaned up), then exactly one block, nothing after it:
+Every run ends with a report: details for the GitHub trail (per review round: findings, fixes, what was not fixed and why; tests passed/total; for `done`, what you cleaned up), then exactly one block, nothing after it. `apm-flow report template --role <role> --status <status> --issue <n>` prints a valid block to fill in.
 
 ```apm-report
 {"v":1,"role":"implementer","issue":123,"pr":130,"status":"awaiting-approval","next":"verify","needs":null,"summary":"one line, at most 120 characters"}

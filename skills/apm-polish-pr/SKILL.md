@@ -83,6 +83,8 @@ The findings and fixes per round, what was not fixed and why, the PR link and me
 - stand-alone and stopped before merging: role `implementer`, status `awaiting-approval` (next `verify`), or `needs-user` (next `maintainer`) on a stop condition, with the question in `needs`;
 - stand-alone and merged: role `lander`, status `done`, next `none`.
 
+`apm-flow report template --role <role> --status <status> --issue <n>` prints a valid block to fill in.
+
 ```apm-report
 {"v":1,"role":"lander","issue":null,"pr":130,"status":"done","next":"none","needs":null,"summary":"merged after three rounds, deployed"}
 ```

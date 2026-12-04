@@ -33,7 +33,7 @@ Your last message is your report. It is posted on the PR unchanged, so write it 
 - `### Maintainer comments`: each comment quoted, respected or not, with evidence.
 - `### Memory` (only when the kit's `workflow/spec/memory.md` says a lesson qualifies: a finding of a kind that failed an earlier PR, a maintainer rule written nowhere, or something a maintainer called deliberate): lines `- <invariants|checks|pitfalls|intentional>: <rule> (<source>)`.
 
-End with exactly one block, nothing after it:
+End with exactly one block, nothing after it. `apm-flow report template --role verifier --status <pass|fail|needs-user> --pr <n>` prints a valid one to fill in.
 
 ```apm-report
 {"v":1,"role":"verifier","issue":12,"pr":34,"status":"pass","next":"maintainer","needs":null,"summary":"tests 182/182, no blocking items"}
