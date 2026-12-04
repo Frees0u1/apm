@@ -29,3 +29,13 @@ export function parseRepos(stdout: string, cap = 1000): Repo[] {
   const repos = stdout.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as Repo);
   return repos.sort((a, b) => (b.pushedAt ?? "").localeCompare(a.pushedAt ?? "")).slice(0, cap);
 }
+
+// Fills {reason} and {needed} in one pass, so text the user typed is never itself substituted.
+export const renderTemplate = (template: string, v: { reason: string; needed: string }) =>
+  template.replace(/\{(reason|needed)\}/g, (_, k: "reason" | "needed") => v[k].trim());
+
+// The newest comment whose first line matches the marker, without that line. Comments come oldest first.
+export function blockerOf(comments: { body: string }[], marker: RegExp): string | null {
+  const hit = comments.findLast((c) => marker.test(c.body.split("\n", 1)[0].trim()));
+  return hit ? hit.body.split("\n").slice(1).join("\n").trim() : null;
+}

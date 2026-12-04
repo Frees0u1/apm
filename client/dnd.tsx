@@ -10,11 +10,11 @@ type El = { style: Record<string, string>; contains(node: unknown): boolean };
 type DragEvt = { preventDefault(): void; dataTransfer: Transfer | null; currentTarget: El };
 const div = (props: Record<string, unknown>, children: ReactNode) => createElement("div", props as never, children);
 
-export function Draggable(props: { id: number; reduceMotion: boolean; onStart(): void; onEnd(): void; children: ReactNode }) {
+export function Draggable(props: { id: number; reduceMotion: boolean; disabled?: boolean; onStart(): void; onEnd(): void; children: ReactNode }) {
   if (!canDrag) return <>{props.children}</>;
   return div(
     {
-      draggable: true,
+      draggable: !props.disabled, // off while typing in the card, so text can be selected
       style: { cursor: "grab", transition: props.reduceMotion ? undefined : "opacity 120ms ease-out" },
       onDragStart: (e: DragEvt) => {
         e.dataTransfer?.setData(MIME, String(props.id));

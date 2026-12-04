@@ -1,5 +1,5 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { approvePr, boardIssues, boardPrs, configSchema, getConfig, GH_SIGNED_OUT, listRepos, moveIssue, prSummary, saveConfig } from "./shared/contracts";
+import { approvePr, boardIssues, boardPrs, configSchema, commentIssue, getConfig, GH_SIGNED_OUT, listRepos, moveIssue, prSummary, saveConfig } from "./shared/contracts";
 import * as board from "./server/board";
 import { configPath, readConfig, writeConfig } from "./server/config";
 import { gh, whoami } from "./server/gh";
@@ -30,7 +30,11 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(listRepos, async () => ({ repos: await board.listRepos() }));
   server.handle(boardIssues, async () => ({ issues: await board.listIssues() }));
-  server.handle(moveIssue, ({ number, to }) => board.moveIssue(number, to));
+  server.handle(moveIssue, ({ number, to, reason, needed }) => board.moveIssue(number, to, { reason, needed }));
+  server.handle(commentIssue, async ({ number, body }) => {
+    await board.commentIssue(number, body);
+    return { ok: true as const };
+  });
   server.handle(boardPrs, async () => ({ prs: await board.listPrs() }));
   server.handle(approvePr, async ({ number, headSha }) => {
     await board.approvePr(number, headSha);

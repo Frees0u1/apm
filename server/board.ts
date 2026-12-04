@@ -1,5 +1,5 @@
-import { STALE_HEAD, type Issue, type Pr, type Repo } from "../shared/contracts";
-import { type Check, checksOf, labelEdits, parseRepos, prColumn, result } from "./logic";
+import { blockedLabel, markerRegex, STALE_HEAD, type Issue, type Pr, type Repo } from "../shared/contracts";
+import { blockerOf, type Check, checksOf, labelEdits, parseRepos, prColumn, renderTemplate, result } from "./logic";
 import { readConfig } from "./config";
 import { gh, ghJson, repoOf, whoami } from "./gh";
 
@@ -9,21 +9,40 @@ const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels
 type RawIssue = { number: number; title: string; url: string; labels: Label[]; updatedAt: string };
 const ISSUE_FIELDS = "number,title,url,labels,updatedAt";
 const toIssue = (states: string[], i: RawIssue): Issue => ({
-  number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt,
+  number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt, blocker: null,
 });
 
 export async function listIssues(): Promise<Issue[]> {
-  const [repo, { stateLabels }] = await Promise.all([repoOf(), readConfig()]);
+  const [repo, config] = await Promise.all([repoOf(), readConfig()]);
   const raw = await ghJson<RawIssue[]>(["issue", "list", "-R", repo, "--state", "open", "--limit", "200", "--json", ISSUE_FIELDS]);
-  return raw.map((i) => toIssue(stateLabels, i));
+  const issues = raw.map((i) => toIssue(config.stateLabels, i));
+  // Comments are fetched only for blocked issues, to show what is needed from the user.
+  const blocked = blockedLabel(config);
+  const marker = markerRegex(config.blocked.markerPattern);
+  await Promise.all(issues.filter((i) => blocked && i.state === blocked).map(async (i) => {
+    const { comments } = await ghJson<{ comments: { body: string }[] }>(["issue", "view", String(i.number), "-R", repo, "--json", "comments"]);
+    i.blocker = blockerOf(comments, marker);
+  }));
+  return issues;
+}
+
+export async function commentIssue(number: number, body: string): Promise<void> {
+  await gh(["issue", "comment", String(number), "-R", await repoOf(), "--body-file", "-"], body);
 }
 
 // Dropping on a column swaps the state label: read fresh labels and remove only other state labels, so an issue keeps at most one state.
-export async function moveIssue(number: number, to: string): Promise<Issue> {
-  const [repo, { stateLabels }] = await Promise.all([repoOf(), readConfig()]);
+// Moving into the blocked label posts the blocker comment first; if that fails, nothing moves.
+export async function moveIssue(number: number, to: string, note?: { reason?: string; needed?: string }): Promise<Issue> {
+  const [repo, config] = await Promise.all([repoOf(), readConfig()]);
+  const { stateLabels } = config;
   if (!stateLabels.includes(to)) throw new Error(`"${to}" is not a configured state column.`);
   const view = () => ghJson<RawIssue>(["issue", "view", String(number), "-R", repo, "--json", ISSUE_FIELDS]);
   const have = (await view()).labels.map((l) => l.name);
+  if (to === blockedLabel(config) && !have.includes(to)) {
+    const reason = note?.reason?.trim(), needed = note?.needed?.trim();
+    if (!reason || !needed) throw new Error("Reason and Needed are both required to block an issue.");
+    await commentIssue(number, renderTemplate(config.blocked.template, { reason, needed }));
+  }
   const edits = labelEdits(stateLabels, have, to);
   if (edits.length) await gh(["issue", "edit", String(number), "-R", repo, ...edits]);
   return toIssue(stateLabels, await view());

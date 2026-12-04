@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checksOf, labelEdits, parseRepos, prColumn, signedOut } from "../server/logic.ts";
+import { blockerOf, checksOf, labelEdits, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
+import { BLOCKED_TEMPLATE, configSchema, markerRegex } from "../shared/contracts.ts";
 
 const S = ["Backlog", "Todo", "Doing"];
 
@@ -47,4 +48,28 @@ test("repos: recently pushed first, never-pushed last, capped", () => {
   assert.deepEqual(parseRepos(out).map((r) => r.name), ["o/new", "o/old", "o/empty"]);
   assert.deepEqual(parseRepos(out, 1).map((r) => r.name), ["o/new"]);
   assert.deepEqual(parseRepos(""), []);
+});
+
+test("blocker comment: template rendering", () => {
+  const body = renderTemplate(BLOCKED_TEMPLATE, { reason: " Needs a decision \n", needed: "Pick A or B; also {reason} stays literal" });
+  assert.equal(body.split("\n")[0], "<!-- blocked -->");
+  assert.match(body, /\*\*Reason\*\*\n\nNeeds a decision\n/);
+  assert.match(body, /Pick A or B; also \{reason\} stays literal/);
+});
+
+test("blocker comment: newest marker comment wins, marker line stripped", () => {
+  const re = markerRegex("<!-- (blocked|agent:needs-user)");
+  const c = (body: string) => ({ body });
+  assert.equal(blockerOf([c("<!-- blocked -->\nold"), c("plain reply"), c("<!-- agent:needs-user -->\n**Reason**\nnew")], re), "**Reason**\nnew");
+  assert.equal(blockerOf([c("mentions <!-- blocked --> later\nx"), c("no marker")], re), null);
+  assert.equal(blockerOf([], re), null);
+});
+
+test("blocked config: defaults, and the template must start with the marker", () => {
+  const d = configSchema.parse({});
+  assert.equal(d.blocked.label, "Blocked");
+  assert.ok(d.stateLabels.includes("Blocked"));
+  assert.ok(!configSchema.safeParse({ blocked: { template: "{reason} {needed}" } }).success);
+  assert.ok(!configSchema.safeParse({ blocked: { markerPattern: "(" } }).success);
+  assert.ok(configSchema.safeParse({ blocked: { label: "Waiting" } }).success);
 });

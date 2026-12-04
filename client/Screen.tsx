@@ -11,7 +11,7 @@ import {
   type ScrollView as NativeScrollView, type ViewStyle,
 } from "react-native";
 import {
-  approvePr, boardIssues, boardPrs, configSchema, getConfig, GH_SIGNED_OUT, listRepos, moveIssue, prSummary, saveConfig, STALE_HEAD,
+  approvePr, blockedLabel, boardIssues, boardPrs, commentIssue, configSchema, getConfig, GH_SIGNED_OUT, listRepos, moveIssue, prSummary, saveConfig, STALE_HEAD,
   type Config, type Issue, type Pr,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
@@ -80,7 +80,7 @@ export function ApmScreen({ theme, layout }: PluginScreenProps) {
         <Toolbar view={settings ? null : view} repo={cfg.data.config.repo} toReview={toReview} settings={settings}
           onView={(v) => { setView(v); setSettings(false); }} onSettings={() => setSettings(!settings)} />
         {settings ? <Settings data={cfg.data} onRetry={() => void cfg.refetch()} onDone={() => setSettings(false)} />
-          : view === "tasks" ? <TaskBoard states={cfg.data.config.stateLabels} picked={picked.tasks} onPick={pick} />
+          : view === "tasks" ? <TaskBoard states={cfg.data.config.stateLabels} blocked={blockedLabel(cfg.data.config)} picked={picked.tasks} onPick={pick} />
           : <ReviewBoard picked={picked.reviews} onPick={pick} />}
       </>
     );
@@ -138,7 +138,7 @@ function Toolbar(p: { view: BoardView | null; repo: string; toReview: number; se
 
 const NONE = "__none__";
 
-function TaskBoard({ states, picked, onPick }: { states: string[]; picked?: string; onPick(k: string): void }) {
+function TaskBoard({ states, blocked, picked, onPick }: { states: string[]; blocked: string | null; picked?: string; onPick(k: string): void }) {
   const { c } = useUi();
   const toast = useToast();
   const qc = useQueryClient();
@@ -148,19 +148,20 @@ function TaskBoard({ states, picked, onPick }: { states: string[]; picked?: stri
   const [drag, setDrag] = useState<{ number: number; from: string | null } | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const [picking, setPicking] = useState<Issue | null>(null);
+  const [blocking, setBlocking] = useState<{ number: number; from: string | null } | null>(null);
   const setState = (number: number, state: string | null) =>
     qc.setQueryData<{ issues: Issue[] }>(key, (d) => d && { issues: d.issues.map((i) => (i.number === number ? { ...i, state } : i)) });
   const mut = useMutation({
     mutationKey: ["apm", "move"],
-    mutationFn: (v: { number: number; to: string; from: string | null }) => move({ number: v.number, to: v.to }),
+    mutationFn: (v: MoveVars) => move({ number: v.number, to: v.to, reason: v.reason, needed: v.needed }),
     onMutate: async ({ number, to }) => {
       await qc.cancelQueries({ queryKey: key });
       setState(number, to);
     },
     // Roll back only this card, so a second move in flight is not undone with it.
-    onError: (e, { number, from }) => {
+    onError: (e, { number, from, inDialog }) => {
       setState(number, from);
-      toast.error(`Couldn't move #${number}. Moved back to ${from ?? "No state"}. ${msg(e)}`);
+      if (!inDialog) toast.error(`Couldn't move #${number}. Moved back to ${from ?? "No state"}. ${msg(e)}`);
     },
     // Refetch only when the last move settles; an earlier refetch would overwrite cards still moving optimistically.
     onSettled: () => (qc.isMutating({ mutationKey: ["apm", "move"] }) <= 1 ? qc.invalidateQueries({ queryKey: key }) : undefined),
@@ -178,7 +179,10 @@ function TaskBoard({ states, picked, onPick }: { states: string[]; picked?: stri
     setDrag(null);
     setHover(null);
     const cur = q.data?.issues.find((i) => i.number === number);
-    if (cur && cur.state !== to && !moving.includes(number)) mut.mutate({ number, to, from: cur.state });
+    if (!cur || cur.state === to || moving.includes(number)) return;
+    // Entering the blocked state needs a reason and what is needed, posted as a comment before the move.
+    if (to === blocked) setBlocking({ number, from: cur.state });
+    else mut.mutate({ number, to, from: cur.state });
   };
 
   return (
@@ -196,7 +200,7 @@ function TaskBoard({ states, picked, onPick }: { states: string[]; picked?: stri
           ),
         }))}
         render={(i: Issue) => (
-          <IssueCard issue={i} moving={moving.includes(i.number)} onMove={() => setPicking(i)}
+          <IssueCard issue={i} blocked={!!blocked && i.state === blocked} moving={moving.includes(i.number)} onMove={() => setPicking(i)}
             onDragStart={() => setDrag({ number: i.number, from: i.state })} onDragEnd={() => { setDrag(null); setHover(null); }} />
         )}
       />
@@ -205,7 +209,54 @@ function TaskBoard({ states, picked, onPick }: { states: string[]; picked?: stri
           {states.map((s) => <PickRow key={s} label={s} current={picking?.state === s} onPress={() => { const n = picking!.number; setPicking(null); moveTo(n, s); }} />)}
         </Modal.Content>
       </Modal>
+      <BlockDialog number={blocking?.number ?? null} onClose={() => setBlocking(null)}
+        submit={(reason, needed) => mut.mutateAsync({ ...blocking!, to: blocked!, reason, needed, inDialog: true })} />
     </>
+  );
+}
+
+type MoveVars = { number: number; to: string; from: string | null; reason?: string; needed?: string; inDialog?: boolean };
+
+// Stays open while submitting and on failure, so typed text is never lost; errors show inline instead of a toast.
+function BlockDialog({ number, onClose, submit }: { number: number | null; onClose(): void; submit(reason: string, needed: string): Promise<unknown> }) {
+  const [reason, setReason] = useState("");
+  const [needed, setNeeded] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (number !== null) return;
+    setReason(""); setNeeded(""); setBusy(false); setError(null);
+  }, [number]);
+  const go = () => {
+    if (!reason.trim() || !needed.trim()) return setError("Fill in both fields");
+    setBusy(true);
+    setError(null);
+    submit(reason, needed).then(onClose, (e) => { setBusy(false); setError(msg(e)); });
+  };
+  return (
+    <Modal title={number ? `Block #${number}` : "Block"} open={number !== null} onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
+      <Modal.Content contentContainerStyle={{ gap: 16 }}>
+        <Multiline label="Reason" value={reason} onChange={setReason} />
+        <Multiline label="Needed" value={needed} onChange={setNeeded} />
+        {error ? <InlineError text={error} /> : null}
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <Btn kind="secondary" label="Cancel" a11y="Cancel" disabled={busy} onPress={onClose} />
+          <Btn kind="accent" label={busy ? "Blocking…" : "Block"} a11y={`Block issue #${number}`} disabled={busy} onPress={go} />
+        </View>
+      </Modal.Content>
+    </Modal>
+  );
+}
+
+function Multiline({ label, value, onChange, hideLabel, mono }: { label: string; value: string; onChange(v: string): void; hideLabel?: boolean; mono?: boolean }) {
+  const { c, compact } = useUi();
+  return (
+    <View style={{ gap: 6, alignSelf: "stretch" }}>
+      {hideLabel ? null : <Text style={{ fontSize: 13, fontWeight: "500", color: c.foreground }}>{label}</Text>}
+      <TextInput multiline value={value} onChangeText={onChange} accessibilityLabel={label} textAlignVertical="top"
+        style={{ minHeight: 88, padding: 12, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground,
+          fontSize: mono ? 12 : compact ? 16 : 14, fontFamily: mono ? MONO : undefined }} />
+    </View>
   );
 }
 
@@ -225,16 +276,19 @@ function PickRow({ label, current, onPress, detail }: { label: string; current: 
   );
 }
 
-function IssueCard(p: { issue: Issue; moving: boolean; onMove(): void; onDragStart(): void; onDragEnd(): void }) {
+function IssueCard(p: { issue: Issue; blocked: boolean; moving: boolean; onMove(): void; onDragStart(): void; onDragEnd(): void }) {
   const { c, compact, reduceMotion } = useUi();
   const { issue } = p;
+  const [replying, setReplying] = useState(false);
   return (
-    <Draggable id={issue.number} reduceMotion={reduceMotion} onStart={p.onDragStart} onEnd={p.onDragEnd}>
+    <Draggable id={issue.number} reduceMotion={reduceMotion} disabled={replying} onStart={p.onDragStart} onEnd={p.onDragEnd}>
       <Card>
         <TitleLink title={issue.title} url={issue.url} label={`Open issue #${issue.number}`} />
+        {p.blocked ? <BlockerNote text={issue.blocker} /> : null}
         <View style={{ flexDirection: "row", alignItems: "center", minHeight: 24 }}>
           <Meta>#{issue.number} · {age(issue.updatedAt)}</Meta>
           <View style={{ flex: 1 }} />
+          {p.blocked && !replying && !p.moving ? <QuietButton label="Reply" a11y={`Reply on #${issue.number}`} onPress={() => setReplying(true)} /> : null}
           {p.moving ? <Meta>Moving…</Meta> : (
             <Pressable accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
               hitSlop={compact ? 10 : 6}
@@ -247,8 +301,64 @@ function IssueCard(p: { issue: Issue; moving: boolean; onMove(): void; onDragSta
             </Pressable>
           )}
         </View>
+        {replying ? <ReplyBox number={issue.number} onClose={() => setReplying(false)} /> : null}
       </Card>
     </Draggable>
+  );
+}
+
+function QuietButton({ label, a11y, onPress, expanded }: { label: string; a11y: string; onPress(): void; expanded?: boolean }) {
+  const { c, compact } = useUi();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={a11y} aria-expanded={expanded} onPress={onPress} hitSlop={compact ? 10 : 6}
+      style={(s) => ({
+        height: 24, paddingHorizontal: 6, borderRadius: 6, justifyContent: "center", alignSelf: "flex-start",
+        backgroundColor: (s as PressState).pressed || (s as PressState).hovered ? c.surface2 : "transparent",
+      })}>
+      <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+// What the blocked issue needs from the user, collapsed to a few lines.
+function BlockerNote({ text }: { text: string | null }) {
+  const { c } = useUi();
+  const [more, setMore] = useState(false);
+  if (!text) return <Text style={{ fontSize: 12, color: c.foregroundMuted }}>No reason given</Text>;
+  const long = text.length > 160 || text.split("\n").length > 4;
+  return (
+    <View style={{ gap: 4 }}>
+      <View style={{ paddingLeft: 10, borderLeftWidth: 2, borderColor: c.border, maxHeight: long && !more ? 88 : undefined, overflow: "hidden" }}>
+        <Markdown>{text}</Markdown>
+      </View>
+      {long ? <QuietButton label={more ? "Show less" : "Show more"} a11y={more ? "Show less" : "Show the full reason"} expanded={more} onPress={() => setMore(!more)} /> : null}
+    </View>
+  );
+}
+
+// Replies as the user. The label is left alone: the repository's own automation decides when a reply unblocks.
+function ReplyBox({ number, onClose }: { number: number; onClose(): void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const comment = useRpc(commentIssue);
+  const [body, setBody] = useState("");
+  const mut = useMutation({
+    mutationFn: () => comment({ number, body }),
+    onSuccess: () => {
+      toast.show(`Replied on #${number}`, { variant: "success" });
+      void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
+      onClose();
+    },
+  });
+  return (
+    <View style={{ gap: 8 }}>
+      <Multiline label={`Reply on #${number}`} hideLabel value={body} onChange={setBody} />
+      {mut.error ? <InlineError text={msg(mut.error)} onRetry={() => mut.mutate()} /> : null}
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+        <Btn kind="quiet" label="Cancel" a11y="Cancel reply" disabled={mut.isPending} onPress={onClose} />
+        <Btn kind="accent" label={mut.isPending ? "Sending…" : "Send"} a11y={`Send reply on #${number}`} disabled={mut.isPending || !body.trim()} onPress={() => mut.mutate()} />
+      </View>
+    </View>
   );
 }
 
@@ -444,16 +554,24 @@ function Identity({ user }: { user: string }) {
   );
 }
 
-const FIELDS = ["repo", "ghUser", "ghPath", "stateLabels", "verdictPattern"] as const;
+// Form field per config path; the blocked settings are nested in the config but flat in the form.
+const FIELDS = ["repo", "ghUser", "ghPath", "stateLabels", "verdictPattern", "blocked.label", "blocked.markerPattern", "blocked.template"] as const;
+type Field = (typeof FIELDS)[number];
 
 function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void; onDone(): void }) {
   const { c, compact } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
   const save = useRpc(saveConfig);
-  const form = useRef({ ...data.config, stateLabels: data.config.stateLabels.join(", ") });
+  const { blocked } = data.config;
+  const form = useRef<Record<Field, string>>({
+    repo: data.config.repo, ghUser: data.config.ghUser, ghPath: data.config.ghPath, verdictPattern: data.config.verdictPattern,
+    stateLabels: data.config.stateLabels.join(", "),
+    "blocked.label": blocked.label, "blocked.markerPattern": blocked.markerPattern, "blocked.template": blocked.template,
+  });
+  const [template, setTemplate] = useState(blocked.template);
   const [repo, setRepo] = useState(data.config.repo);
-  const [errors, setErrors] = useState<Partial<Record<(typeof FIELDS)[number] | "other", string>>>({});
+  const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>({});
   const mut = useMutation({
     mutationFn: (config: Config) => save(config),
     onSuccess: async (_, saved) => {
@@ -469,11 +587,15 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
   });
   const submit = () => {
     const f = form.current;
-    const parsed = configSchema.safeParse({ ...f, repo: f.repo.trim(), stateLabels: f.stateLabels.split(",").map((s) => s.trim()).filter(Boolean) });
+    const parsed = configSchema.safeParse({
+      repo: f.repo.trim(), ghUser: f.ghUser, ghPath: f.ghPath, verdictPattern: f.verdictPattern,
+      stateLabels: f.stateLabels.split(",").map((s) => s.trim()).filter(Boolean),
+      blocked: { label: f["blocked.label"].trim(), markerPattern: f["blocked.markerPattern"], template: f["blocked.template"] },
+    });
     if (!parsed.success) {
       const next: typeof errors = {};
       for (const i of parsed.error.issues) {
-        const k = FIELDS.find((f) => f === i.path[0]) ?? "other";
+        const k = FIELDS.find((f) => f === i.path.slice(0, i.path[0] === "blocked" ? 2 : 1).join(".")) ?? "other";
         next[k] ??= i.message;
       }
       return setErrors(next);
@@ -481,7 +603,7 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
     setErrors({});
     mut.mutate(parsed.data);
   };
-  const input = (k: (typeof FIELDS)[number], label: string, extra: { placeholder?: string; hint?: string } = {}) => (
+  const input = (k: Field, label: string, extra: { placeholder?: string; hint?: string } = {}) => (
     <SettingsInput label={label} initialValue={form.current[k]} error={errors[k]} {...extra}
       onChangeText={(v) => { form.current = { ...form.current, [k]: v }; }} />
   );
@@ -510,6 +632,14 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
           <SettingsCard>
             {input("stateLabels", "State labels", { hint: "Comma-separated, in column order" })}
             {input("verdictPattern", "Verdict pattern")}
+            {input("blocked.label", "Blocked label", { hint: "One of the state labels; cards there wait on you" })}
+            {input("blocked.markerPattern", "Blocker marker", { hint: "Regex for the comment's first line" })}
+            <SettingsRow label="Blocker comment" hint="{reason} and {needed} are filled in" error={errors["blocked.template"]}>
+              <View style={{ width: 320, maxWidth: "100%", flexShrink: 1 }}>
+                <Multiline label="Blocker comment" hideLabel mono value={template}
+                  onChange={(v) => { form.current = { ...form.current, "blocked.template": v }; setTemplate(v); }} />
+              </View>
+            </SettingsRow>
           </SettingsCard>
         </SettingsSection>
         <View style={{ gap: 8 }}>
