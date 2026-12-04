@@ -18,3 +18,15 @@ export function enterChoice(matches: string[], typed: string, typedValid: boolea
   if (matches.length === 1) return matches[0];
   return matches.length === 0 && typedValid ? typed : null;
 }
+
+// Card preview of a blocker comment: its "Needed" section when it has one, as plain text on one line.
+const plain = (lines: string[]) => lines.join(" ").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
+const isHeading = (l: string) => /^\s*(#+\s|\*\*[^*]+\*\*\s*$)/.test(l);
+export function neededPreview(body: string): string {
+  const lines = body.split("\n");
+  const at = lines.findIndex((l) => /^[\s#*_>]*needed[\s*_:]*$/i.test(l));
+  if (at < 0) return plain(lines);
+  const rest = lines.slice(at + 1);
+  const end = rest.findIndex(isHeading);
+  return plain(end < 0 ? rest : rest.slice(0, end)) || plain(lines);
+}

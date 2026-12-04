@@ -70,8 +70,8 @@ export const issueSchema = z.object({
   url: z.string(),
   state: z.string().nullable(),
   updatedAt: z.string(),
-  // Blocked issues only: the newest blocker comment without its marker line; null when none (or not blocked).
-  blocker: z.string().nullable(),
+  // Blocked issues only: the newest blocker comment, body without its marker line; null when none (or not blocked).
+  blocker: z.object({ body: z.string(), author: z.string(), createdAt: z.string(), url: z.string() }).nullable(),
 });
 export type Issue = z.infer<typeof issueSchema>;
 

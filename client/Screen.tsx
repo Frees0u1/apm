@@ -15,7 +15,7 @@ import {
   type Config, type Issue, type Pr,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
-import { age, enterChoice, matchesRepo } from "./format";
+import { age, enterChoice, matchesRepo, neededPreview } from "./format";
 
 type C = PluginScreenProps["theme"]["colors"];
 // multi: several repositories are on the boards, so cards name their repository.
@@ -156,6 +156,7 @@ function TaskBoard({ states, blocked, picked, onPick }: { states: string[]; bloc
   const [drag, setDrag] = useState<{ key: string; from: string | null } | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const [picking, setPicking] = useState<Issue | null>(null);
+  const [detail, setDetail] = useState<string | null>(null); // key of the blocked issue whose sheet is open
   const [blocking, setBlocking] = useState<{ repo: string; number: number; from: string | null } | null>(null);
   const setState = (v: { repo: string; number: number }, state: string | null) =>
     qc.setQueryData<IssueList>(key, (d) => d && { ...d, issues: d.issues.map((i) => (keyOf(i) === keyOf(v) ? { ...i, state } : i)) });
@@ -209,13 +210,14 @@ function TaskBoard({ states, blocked, picked, onPick }: { states: string[]; bloc
           ),
         }))}
         render={(i: Issue) => (
-          <IssueCard issue={i} blocked={!!blocked && i.state === blocked} moving={moving.includes(keyOf(i))} onMove={() => setPicking(i)}
+          <IssueCard issue={i} blocked={!!blocked && i.state === blocked} moving={moving.includes(keyOf(i))} onMove={() => setPicking(i)} onOpenBlocked={() => setDetail(keyOf(i))}
             onDragStart={() => setDrag({ key: keyOf(i), from: i.state })} onDragEnd={() => { setDrag(null); setHover(null); }} />
         )}
       />
       <Sheet title={picking ? `Move #${picking.number}` : "Move"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: 8, gap: 0 }}>
           {states.map((s) => <PickRow key={s} label={s} current={picking?.state === s} onPress={() => { const k = keyOf(picking!); setPicking(null); moveTo(k, s); }} />)}
       </Sheet>
+      <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} onClose={() => setDetail(null)} />
       <BlockDialog number={blocking?.number ?? null} onClose={() => setBlocking(null)}
         submit={(reason, needed) => mut.mutateAsync({ ...blocking!, to: blocked!, reason, needed, inDialog: true })} />
     </>
@@ -255,13 +257,15 @@ function BlockDialog({ number, onClose, submit }: { number: number | null; onClo
   );
 }
 
-function Multiline({ label, value, onChange, hideLabel, mono }: { label: string; value: string; onChange(v: string): void; hideLabel?: boolean; mono?: boolean }) {
+function Multiline({ label, value, onChange, hideLabel, mono, minHeight = 88, autoFocus }: {
+  label: string; value: string; onChange(v: string): void; hideLabel?: boolean; mono?: boolean; minHeight?: number; autoFocus?: boolean;
+}) {
   const { c, compact } = useUi();
   return (
     <View style={{ gap: 6, alignSelf: "stretch" }}>
       {hideLabel ? null : <Text style={{ fontSize: 13, fontWeight: "500", color: c.foreground }}>{label}</Text>}
-      <TextInput multiline value={value} onChangeText={onChange} accessibilityLabel={label} textAlignVertical="top"
-        style={{ minHeight: 88, padding: 12, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground,
+      <TextInput multiline value={value} onChangeText={onChange} accessibilityLabel={label} textAlignVertical="top" autoFocus={autoFocus}
+        style={{ minHeight, padding: 12, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground,
           fontSize: mono ? 12 : compact ? 16 : 14, fontFamily: mono ? MONO : undefined }} />
     </View>
   );
@@ -283,19 +287,17 @@ function PickRow({ label, current, onPress, detail }: { label: string; current: 
   );
 }
 
-function IssueCard(p: { issue: Issue; blocked: boolean; moving: boolean; onMove(): void; onDragStart(): void; onDragEnd(): void }) {
+function IssueCard(p: { issue: Issue; blocked: boolean; moving: boolean; onMove(): void; onOpenBlocked(): void; onDragStart(): void; onDragEnd(): void }) {
   const { c, compact, reduceMotion, multi } = useUi();
   const { issue } = p;
-  const [replying, setReplying] = useState(false);
   return (
-    <Draggable id={keyOf(issue)} reduceMotion={reduceMotion} disabled={replying} onStart={p.onDragStart} onEnd={p.onDragEnd}>
+    <Draggable id={keyOf(issue)} reduceMotion={reduceMotion} onStart={p.onDragStart} onEnd={p.onDragEnd}>
       <Card>
         <TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} />
-        {p.blocked ? <BlockerNote text={issue.blocker} /> : null}
+        {p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
         <View style={{ flexDirection: "row", alignItems: "center", minHeight: 24 }}>
           <Meta label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>{tagOf(issue, multi)}#{issue.number} · {age(issue.updatedAt)}</Meta>
           <View style={{ flex: 1 }} />
-          {p.blocked && !replying && !p.moving ? <QuietButton label="Reply" a11y={`Reply on #${issue.number}`} onPress={() => setReplying(true)} /> : null}
           {p.moving ? <Meta>Moving…</Meta> : (
             <Pressable accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
               hitSlop={compact ? 10 : 6}
@@ -308,64 +310,78 @@ function IssueCard(p: { issue: Issue; blocked: boolean; moving: boolean; onMove(
             </Pressable>
           )}
         </View>
-        {replying ? <ReplyBox repo={issue.repo} number={issue.number} onClose={() => setReplying(false)} /> : null}
       </Card>
     </Draggable>
   );
 }
 
-function QuietButton({ label, a11y, onPress, expanded }: { label: string; a11y: string; onPress(): void; expanded?: boolean }) {
-  const { c, compact } = useUi();
+// The 2-line "needed" preview on a blocked card; it opens the Blocked sheet.
+function BlockedPreview({ issue, onOpen }: { issue: Issue; onOpen(): void }) {
+  const { c, touch, multi } = useUi();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={a11y} aria-expanded={expanded} onPress={onPress} hitSlop={compact ? 10 : 6}
+    <Pressable accessibilityRole="button" accessibilityLabel={`Blocked ${refOf(issue, multi)}: read and reply`} onPress={onOpen}
       style={(s) => ({
-        height: 24, paddingHorizontal: 6, borderRadius: 6, justifyContent: "center", alignSelf: "flex-start",
+        minHeight: touch ? 44 : 36, paddingLeft: 10, paddingRight: 4, borderLeftWidth: 2, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
         backgroundColor: (s as PressState).pressed || (s as PressState).hovered ? c.surface2 : "transparent",
       })}>
-      <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{label}</Text>
+      <Text numberOfLines={2} style={{ flex: 1, fontSize: 13, lineHeight: 18, color: issue.blocker ? c.foreground : c.foregroundMuted }}>
+        {issue.blocker ? neededPreview(issue.blocker.body) : "No reason given"}
+      </Text>
+      <Icon name="ChevronRight" size={14} color={c.foregroundMuted} />
     </Pressable>
   );
 }
 
-// What the blocked issue needs from the user, collapsed to a few lines.
-function BlockerNote({ text }: { text: string | null }) {
-  const { c } = useUi();
-  const [more, setMore] = useState(false);
-  if (!text) return <Text style={{ fontSize: 12, color: c.foregroundMuted }}>No reason given</Text>;
-  const long = text.length > 160 || text.split("\n").length > 4;
-  return (
-    <View style={{ gap: 4 }}>
-      <View style={{ paddingLeft: 10, borderLeftWidth: 2, borderColor: c.border, maxHeight: long && !more ? 88 : undefined, overflow: "hidden" }}>
-        <Markdown>{text}</Markdown>
-      </View>
-      {long ? <QuietButton label={more ? "Show less" : "Show more"} a11y={more ? "Show less" : "Show the full reason"} expanded={more} onPress={() => setMore(!more)} /> : null}
-    </View>
-  );
-}
-
-// Replies as the user. The label is left alone: the repository's own automation decides when a reply unblocks.
-function ReplyBox({ repo, number, onClose }: { repo: string; number: number; onClose(): void }) {
+// The full blocker comment and a reply box. Hooks stay out here: on native the Modal content renders outside
+// the plugin's tree, where only UiContext is re-provided (by Sheet). Replying leaves the label alone; the
+// repository's own automation decides when a reply unblocks.
+function BlockedSheet({ issue, onClose }: { issue: Issue | null; onClose(): void }) {
+  const { c, multi } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
   const comment = useRpc(commentIssue);
   const [body, setBody] = useState("");
+  const [forKey, setForKey] = useState<string | null>(null);
+  // A draft survives an accidental dismiss of the same issue, not a switch to another.
+  if (issue && keyOf(issue) !== forKey) {
+    setForKey(keyOf(issue));
+    setBody("");
+  }
   const mut = useMutation({
-    mutationFn: () => comment({ repo, number, body }),
-    onSuccess: () => {
-      toast.show(`Replied on #${number}`, { variant: "success" });
+    mutationFn: (v: { repo: string; number: number; body: string }) => comment(v),
+    onSuccess: (_, v) => {
+      toast.show(`Replied on #${v.number}`, { variant: "success" });
+      setBody("");
       void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
       onClose();
     },
   });
+  const b = issue?.blocker;
   return (
-    <View style={{ gap: 8 }}>
-      <Multiline label={`Reply on #${number}`} hideLabel value={body} onChange={setBody} />
-      {mut.error ? <InlineError text={msg(mut.error)} onRetry={() => mut.mutate()} /> : null}
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-        <Btn kind="quiet" label="Cancel" a11y="Cancel reply" disabled={mut.isPending} onPress={onClose} />
-        <Btn kind="accent" label={mut.isPending ? "Sending…" : "Send"} a11y={`Send reply on #${number}`} disabled={mut.isPending || !body.trim()} onPress={() => mut.mutate()} />
-      </View>
-    </View>
+    <Sheet title={issue ? `${issue.title} ${refOf(issue, multi)}` : "Blocked"} open={!!issue} contentContainerStyle={{ gap: 16 }}
+      onOpenChange={(o) => { if (!o && !mut.isPending) { mut.reset(); onClose(); } }}>
+      {issue ? (
+        <>
+          {b ? (
+            <View style={{ gap: 8 }}>
+              <Meta label={`Comment by ${b.author}, ${age(b.createdAt)} ago`}>{b.author} · {age(b.createdAt)}</Meta>
+              <Markdown>{b.body}</Markdown>
+            </View>
+          ) : <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No reason given</Text>}
+          <Pressable accessibilityRole="link" onPress={() => open(b?.url ?? issue.url)} hitSlop={8}
+            style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: 24 }}>
+            <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Open on GitHub</Text>
+            <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
+          </Pressable>
+          <Multiline label="Reply" value={body} onChange={setBody} minHeight={128} autoFocus={Platform.OS === "web"} />
+          {mut.error ? <InlineError text={msg(mut.error)} /> : null}
+          <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+            <Btn kind="primary" label={mut.isPending ? "Sending…" : "Send"} a11y={`Send reply on #${issue.number}`} disabled={mut.isPending || !body.trim()}
+              onPress={() => mut.mutate({ repo: issue.repo, number: issue.number, body })} />
+          </View>
+        </>
+      ) : null}
+    </Sheet>
   );
 }
 
@@ -914,18 +930,18 @@ const refOf = (x: { repo: string; number: number }, multi: boolean) => (multi ? 
 const tagOf = (x: { repo: string }, multi: boolean) => (multi ? `${x.repo.split("/")[1]} · ` : "");
 
 function Btn(p: {
-  kind: "quiet" | "secondary" | "accent"; label: ReactNode; a11y: string; onPress(): void;
+  kind: "quiet" | "secondary" | "accent" | "primary"; label: ReactNode; a11y: string; onPress(): void;
   icon?: string; iconRight?: string; disabled?: boolean; full?: boolean; expanded?: boolean;
 }) {
   const { c, touch } = useUi();
-  const fg = p.kind === "accent" ? c.accentForeground : p.kind === "quiet" ? c.foregroundMuted : c.foreground;
+  const fg = p.kind === "accent" ? c.accentForeground : p.kind === "primary" ? c.surface0 : p.kind === "quiet" ? c.foregroundMuted : c.foreground;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={p.a11y} aria-expanded={p.expanded} disabled={p.disabled} onPress={p.onPress}
       hitSlop={touch ? undefined : 2}
       style={(s) => ({
         minHeight: touch || p.full ? 44 : 32, paddingHorizontal: p.kind === "quiet" ? 8 : 12, borderRadius: 6, flexDirection: "row", alignItems: "center",
         justifyContent: "center", gap: 6, alignSelf: p.full ? "stretch" : undefined, opacity: p.disabled ? 0.5 : s.pressed ? 0.85 : 1,
-        backgroundColor: p.kind === "accent" ? c.accent : p.kind === "secondary" || (s as PressState).hovered ? c.surface2 : "transparent",
+        backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || (s as PressState).hovered ? c.surface2 : "transparent",
       })}>
       {p.icon ? <Icon name={p.icon} size={14} color={fg} /> : null}
       <Text style={{ fontSize: 13, fontWeight: p.kind === "quiet" ? "500" : "600", color: fg }}>{p.label}</Text>

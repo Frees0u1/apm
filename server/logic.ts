@@ -34,10 +34,10 @@ export function parseRepos(stdout: string, cap = 1000): Repo[] {
 export const renderTemplate = (template: string, v: { reason: string; needed: string }) =>
   template.replace(/\{(reason|needed)\}/g, (_, k: "reason" | "needed") => v[k].trim());
 
-// The newest comment whose first line matches the marker, without that line. Comments come oldest first.
-export function blockerOf(comments: { body: string }[], marker: RegExp): string | null {
+// The newest comment whose first line matches the marker, with that line removed. Comments come oldest first.
+export function blockerOf<T extends { body: string }>(comments: T[], marker: RegExp): T | null {
   const hit = comments.findLast((c) => marker.test(c.body.split("\n", 1)[0].trim()));
-  return hit ? hit.body.split("\n").slice(1).join("\n").trim() : null;
+  return hit ? { ...hit, body: hit.body.split("\n").slice(1).join("\n").trim() } : null;
 }
 
 // Per-repository results merged: items from those that loaded and an error for each that did not.

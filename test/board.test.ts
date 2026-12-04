@@ -60,7 +60,7 @@ test("blocker comment: template rendering", () => {
 test("blocker comment: newest marker comment wins, marker line stripped", () => {
   const re = markerRegex("<!-- (blocked|agent:needs-user)");
   const c = (body: string) => ({ body });
-  assert.equal(blockerOf([c("<!-- blocked -->\nold"), c("plain reply"), c("<!-- agent:needs-user -->\n**Reason**\nnew")], re), "**Reason**\nnew");
+  assert.equal(blockerOf([c("<!-- blocked -->\nold"), c("plain reply"), c("<!-- agent:needs-user -->\n**Reason**\nnew")], re)?.body, "**Reason**\nnew");
   assert.equal(blockerOf([c("mentions <!-- blocked --> later\nx"), c("no marker")], re), null);
   assert.equal(blockerOf([], re), null);
 });

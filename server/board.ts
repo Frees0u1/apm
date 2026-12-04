@@ -24,8 +24,10 @@ async function repoIssues(repo: string, config: Config): Promise<Issue[]> {
   const blocked = blockedLabel(config);
   const marker = markerRegex(config.blocked.markerPattern);
   await Promise.all(issues.filter((i) => blocked && i.state === blocked).map(async (i) => {
-    const { comments } = await ghJson<{ comments: { body: string }[] }>(["issue", "view", String(i.number), "-R", repo, "--json", "comments"]);
-    i.blocker = blockerOf(comments, marker);
+    type Comment = { body: string; author: { login: string } | null; createdAt: string; url: string };
+    const { comments } = await ghJson<{ comments: Comment[] }>(["issue", "view", String(i.number), "-R", repo, "--json", "comments"]);
+    const hit = blockerOf(comments, marker);
+    i.blocker = hit && { body: hit.body, author: hit.author?.login ?? "ghost", createdAt: hit.createdAt, url: hit.url };
   }));
   return issues;
 }
