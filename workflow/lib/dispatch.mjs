@@ -166,8 +166,11 @@ export function runAgent(provider, args, cwd, logFile, timeoutMs, { bot = false 
     const env = { ...process.env };
     delete env.APM_ROLE;
     // identity: app: the agent runs in a worktree, where the primary checkout's session settings do not apply,
-    // so the gh wrapper goes first on its PATH here.
-    if (bot) env.PATH = [WRAPPER_DIR, ...(env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR)].join(path.delimiter);
+    // so the gh wrapper goes first on its PATH and APM_IDENTITY=app activates it for any provider CLI.
+    if (bot) {
+      env.PATH = [WRAPPER_DIR, ...(env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR)].join(path.delimiter);
+      env.APM_IDENTITY = "app";
+    }
     const child = spawn(args[0], args.slice(1), { cwd, env, stdio: ["ignore", out, out] });
     const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
     const done = (code, extra = "") => {

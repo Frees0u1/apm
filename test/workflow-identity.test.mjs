@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { appChecks, botRecommendation } from "../workflow/lib/doctor.mjs";
 import { runAgent } from "../workflow/lib/dispatch.mjs";
-import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, nextIdentityStep, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
+import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, nextIdentityStep, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, upsertShellWrapper, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 
 const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" });
@@ -105,8 +105,21 @@ test("cli: identity session and keys write only local, ignored files", () => {
   const settings = JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8"));
   assert.equal(settings.env.PATH.split(path.delimiter)[0], WRAPPER_DIR);
   assert.match(fs.readFileSync(path.join(repo, ".gitignore"), "utf8"), /\.claude\/settings\.local\.json/);
-  const codex = run("identity", "session", "--provider", "codex");
-  assert.match(codex.stdout, /PATH=/);
+  // Re-running after a stale wrapper path strips the old one instead of duplicating it.
+  settings.env.PATH = `/old/copy/workflow/identity/bin${path.delimiter}${settings.env.PATH}`;
+  fs.writeFileSync(path.join(repo, ".claude", "settings.local.json"), JSON.stringify(settings));
+  assert.equal(run("identity", "session", "--provider", "claude").status, 0);
+  const cleaned = JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8")).env.PATH.split(path.delimiter);
+  assert.equal(cleaned[0], WRAPPER_DIR);
+  assert.ok(!cleaned.includes("/old/copy/workflow/identity/bin"));
+  // --shell / --profile works idempotently for any provider (agy, codex, Paseo) and inserts before `exec`.
+  const profile = path.join(repo, ".zprofile");
+  fs.writeFileSync(profile, "export FOO=1\nexec zsh\n");
+  const sh = run("identity", "session", "--shell", "--profile", profile);
+  assert.equal(sh.status, 0, sh.stderr);
+  const p1 = fs.readFileSync(profile, "utf8");
+  assert.ok(p1.indexOf(WRAPPER_DIR) > 0 && p1.indexOf(WRAPPER_DIR) < p1.indexOf("exec zsh"));
+  assert.equal(upsertShellWrapper(profile, WRAPPER_DIR).changed, false);
   const notKey = path.join(repo, "x.pem");
   fs.writeFileSync(notKey, "hello");
   const bad = run("identity", "keys", "--client-id", "Iv1.abc", "--pem", notKey, "--slug", "my-bot");
@@ -169,7 +182,7 @@ test("identity: the guide's Next line names the first thing left, in order", () 
   assert.match(next({ facts: { app, installed: true, error: "http", detail: "HTTP 502" } }), /could not be asked/);
   assert.match(next({ perms: [{ name: "issues", want: "write", have: "read" }] }), /missing permissions/);
   assert.equal(next({ config: { identity: "human" } }), "apm-flow identity keys --slug my-bot");
-  assert.equal(next({ ghFirst: false, provider: "codex" }), "apm-flow identity session --provider codex");
+  assert.equal(next({ ghFirst: false, provider: "codex" }), "apm-flow identity session --shell");
   assert.equal(next({ gitViaGh: false }), "gh auth setup-git");
   assert.match(next({}), /^nothing/);
   for (const helper of ["!/opt/homebrew/bin/gh auth git-credential", "!'/usr/bin/gh' auth git-credential", '!"C:/gh.exe" auth  git-credential']) assert.ok(GH_HELPER_RE.test(helper), helper);
@@ -202,4 +215,23 @@ test("cli: setup stops with the exact next step, before writing anything", () =>
   r = run("--prune-labels", "--dry-run");
   assert.equal(r.status, 1);
   assert.match(r.stdout, /STOP this repository has no GitHub remote/);
+});
+
+test("identity wrapper: passes through in human shells and non-app repos, activates in agent sessions", () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wrap-bin-"));
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wrap-repo-"));
+  fs.writeFileSync(path.join(bin, "gh"), '#!/bin/sh\necho "REAL_GH token=${GH_TOKEN:-none}"\n', { mode: 0o755 });
+  const baseEnv = { PATH: `${WRAPPER_DIR}${path.delimiter}${bin}${path.delimiter}${process.env.PATH}`, HOME: repo };
+  // 1. Human shell (no agent env vars): passes straight through.
+  const human = spawnSync(path.join(WRAPPER_DIR, "gh"), ["--version"], { cwd: repo, encoding: "utf8", env: baseEnv });
+  assert.equal(human.status, 0, human.stderr);
+  assert.equal(human.stdout.trim(), "REAL_GH token=none");
+  // 2. Agent session outside an identity: app repo: passes through transparently.
+  const agyNonApp = spawnSync(path.join(WRAPPER_DIR, "gh"), ["--version"], { cwd: repo, encoding: "utf8", env: { ...baseEnv, ANTIGRAVITY_AGENT: "1" } });
+  assert.equal(agyNonApp.status, 0, agyNonApp.stderr);
+  assert.equal(agyNonApp.stdout.trim(), "REAL_GH token=none");
+  // 3. Explicit APM_IDENTITY=human overrides agent session env vars.
+  const overrideHuman = spawnSync(path.join(WRAPPER_DIR, "gh"), ["--version"], { cwd: repo, encoding: "utf8", env: { ...baseEnv, ANTIGRAVITY_AGENT: "1", APM_IDENTITY: "human" } });
+  assert.equal(overrideHuman.status, 0, overrideHuman.stderr);
+  assert.equal(overrideHuman.stdout.trim(), "REAL_GH token=none");
 });

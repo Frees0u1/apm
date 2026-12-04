@@ -27,6 +27,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Bot identity wrappers (`workflow/identity/bin/gh`, `git`) now work seamlessly across **any** provider (`claude`, `agy`, `codex`, Paseo): they activate only inside agent sessions (`ANTIGRAVITY_AGENT`, `CLAUDECODE`, `CODEX_*`, `PASEO_AGENT_ID`, `APM_ROLE`, or `APM_IDENTITY=app`) on `identity: app` repositories (via `apm-flow identity token --optional`), passing straight through in human shells (or `APM_IDENTITY=human`) and non-app repositories. Added `apm-flow identity session --shell [--profile <file>]` (idempotently configures shell profiles and `~/.paseo/bin/paseo-launch.sh`), `apm-flow identity run -- <command...>`, and stale `*/workflow/identity/bin` cleanup in `.claude/settings.local.json`.
 - Bot identity setup for private GitHub Apps: `identity guide`, `identity prompt` and `apm-setup` now ask for the App's public Client ID alongside its slug (`--client-id`), since GitHub's `GET /apps/<slug>` returns 404 for private Apps; `identity keys` explains this on 404 and reuses already-saved keys for private Apps without requiring `--client-id` again.
 
 ## [0.4.0] - 2026-12-04

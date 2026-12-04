@@ -145,7 +145,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   if (config.identity === "human") add(botRecommendation());
   if (config.identity === "app") {
     const ghPath = p.which("gh");
-    add(check("identity.wrappers", path.dirname(ghPath) === WRAPPER_DIR, `gh resolves to ${ghPath || "nothing"}`, `put \`apm-flow identity path\` first on PATH for agent sessions: apm-flow identity session --provider <name> (${SETUP}, step 9)`));
+    add(check("identity.wrappers", path.dirname(ghPath) === WRAPPER_DIR, `gh resolves to ${ghPath || "nothing"}`, `put \`apm-flow identity path\` first on PATH for all providers: apm-flow identity session --shell (or --provider claude for Claude Code only), then restart your agent session (${SETUP}, step 9)`));
     const keys = ["client-id", "app.pem"].every((f) => p.exists(path.join(appDir(slug), f)));
     add(check("identity.keys", keys, keys ? `App keys in ${appDir(slug)}` : `missing ${appDir(slug)}/{client-id,app.pem}`, `apm-flow identity keys --slug <app slug> (${SETUP}, step 9)`));
     // git pushes take the token from gh only through gh's credential helper.

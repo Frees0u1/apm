@@ -9,6 +9,52 @@ import path from "node:path";
 import { KIT_ROOT } from "./config.mjs";
 
 export const WRAPPER_DIR = path.join(KIT_ROOT, "identity", "bin");
+export const SHELL_MARKER = "# apm-flow identity wrapper";
+export const isWrapperDir = (d) => /(?:^|[\\/])workflow[\\/]identity[\\/]bin$/.test(String(d || ""));
+
+export function defaultShellProfiles(env = process.env, h = home()) {
+  const shell = path.basename(env.SHELL || "");
+  const out = [];
+  if (shell === "zsh" || (!shell && process.platform === "darwin")) {
+    out.push(path.join(h, ".zprofile"));
+    if (fs.existsSync(path.join(h, ".zshrc"))) out.push(path.join(h, ".zshrc"));
+  } else if (shell === "bash") {
+    out.push(path.join(h, fs.existsSync(path.join(h, ".bash_profile")) ? ".bash_profile" : ".bashrc"));
+  } else {
+    out.push(path.join(h, ".profile"));
+  }
+  const paseo = path.join(h, ".paseo", "bin", "paseo-launch.sh");
+  if (fs.existsSync(paseo)) out.push(paseo);
+  return [...new Set(out)];
+}
+
+export function upsertShellWrapper(file, wrapperDir = WRAPPER_DIR) {
+  const line = `export PATH="${wrapperDir}:$PATH" ${SHELL_MARKER}`;
+  const prev = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  const rawLines = prev ? prev.replace(/\r?\n$/, "").split(/\r?\n/) : [];
+  const filtered = rawLines.filter((l) => !l.includes(SHELL_MARKER));
+  const execIdx = filtered.findIndex((l) => /^\s*exec\s+/.test(l));
+  if (execIdx >= 0) filtered.splice(execIdx, 0, line);
+  else {
+    while (filtered.length && filtered[filtered.length - 1] === "") filtered.pop();
+    filtered.push(line);
+  }
+  const next = `${filtered.join("\n")}\n`;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, next);
+  return { file, changed: next !== prev };
+}
+
+export function shellHasWrapper(files = defaultShellProfiles(), wrapperDir = WRAPPER_DIR) {
+  return files.some((f) => {
+    try {
+      const text = fs.readFileSync(f, "utf8");
+      return text.includes(wrapperDir);
+    } catch {
+      return false;
+    }
+  });
+}
 const home = () => process.env.HOME || os.homedir();
 // Per repository: client-id and app.pem, written by the person who created the App.
 export const appDir = (slug) => path.join(process.env.XDG_CONFIG_HOME || path.join(home(), ".config"), "apm", "app", slug.replace("/", "-"));
@@ -164,7 +210,7 @@ export function nextIdentityStep({ slug, keys, facts, perms, config, ghFirst, gi
   if (!facts.installed) return `install the App on ${slug} (choose "Only select repositories"): ${facts.installUrl}`;
   if (perms?.length) return `give the App the missing permissions (step 4): ${facts.app.url} → Permissions & events, then accept them on ${facts.installation.settings}`;
   if (config.identity !== "app" || config.appSlug !== facts.app.slug) return `apm-flow identity keys --slug ${facts.app.slug}`;
-  if (!ghFirst) return `apm-flow identity session --provider ${provider}`;
+  if (!ghFirst) return provider === "claude" ? `apm-flow identity session --shell (all providers) or apm-flow identity session --provider claude` : `apm-flow identity session --shell`;
   if (!gitViaGh) return "gh auth setup-git";
   return "nothing: run apm-flow doctor, then start new agent sessions";
 }
