@@ -9,6 +9,7 @@ import YAML from "yaml";
 import { dispatch } from "../workflow/lib/dispatch.mjs";
 import { failures, formatDoctor, runDoctor } from "../workflow/lib/doctor.mjs";
 import * as feedback from "../workflow/lib/feedback.mjs";
+import * as overseer from "../workflow/lib/overseer.mjs";
 import { makeGh } from "../workflow/lib/github.mjs";
 import { hooks } from "../workflow/lib/hooks.mjs";
 import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
@@ -54,7 +55,12 @@ Work
                                             Backlog candidates when capacity and quota allow
   promote <issue> [--provider <name>]       move a Backlog candidate to PendingPick with an apm:promoted
                                             comment (--provider picks the comment prefix)
-  watch [<number:signal>...]                block until something needs the overseer, then print why
+  watch [<number:signal>...] [--id <overseer id>]
+                                            block until something needs the overseer, then print why; --id
+                                            keeps that overseer's claim fresh meanwhile
+  overseer claim [--id <yours>] [--force] | release <id> | status
+                                            one overseer per repository: claim before the loop (refused while
+                                            another is online; --force takes over), release at the end
   pr-label <pr> <Working|PendingDesign|PendingReview|none>
   ci <pr> [--timeout <minutes>] [--head <sha>] [--json]
                                             wait for CI on the PR's head commit (default 30 min); exit 0 pass or
@@ -127,7 +133,8 @@ const FLAGS = {
   "labels check": { "--json": false },
   status: { "--json": false, "--fast": false },
   promote: { "--provider": true },
-  watch: { "--interval": true },
+  watch: { "--interval": true, "--id": true },
+  overseer: { "--force": false, "--id": true },
   audit: { "--dry-run": false },
   ci: { "--timeout": true, "--head": true, "--json": false },
   dispatch: { "--dry-run": false },
@@ -399,6 +406,35 @@ async function main() {
       return fail("labels sync|check");
     }
 
+    case "overseer": {
+      const dir = stateDir(repoRoot());
+      if (sub === "claim") {
+        const r = overseer.claimOverseer(dir, { force: flag("--force"), mine: option("--id", null) });
+        if (r.busy) {
+          console.error("another overseer is claiming right now; run apm-flow overseer status");
+          return process.exit(1);
+        }
+        if (!r.ok) {
+          console.error(`another overseer is online: ${overseer.describe(r.other)}. Stop, or take over with --force if the maintainer says so.`);
+          return process.exit(1);
+        }
+        if (r.resumed) return console.log(`overseer ${r.lock.id} online (claim refreshed); your records are kept`);
+        if (r.other) console.log(`took over from ${overseer.describe(r.other)}`);
+        for (const f of r.archived) console.log(`moved the previous overseer's ${path.basename(f)} to ${path.dirname(f)}`);
+        return console.log(`overseer ${r.lock.id} online; release it with: apm-flow overseer release ${r.lock.id}`);
+      }
+      if (sub === "release") {
+        if (!rest[0]) fail("overseer release <id>");
+        const err = overseer.releaseOverseer(dir, rest[0]);
+        if (err) fail(err);
+        return console.log(`overseer ${rest[0]} offline`);
+      }
+      if (sub === "status" || !sub) {
+        const lock = overseer.activeOverseer(dir);
+        return console.log(lock ? overseer.describe(lock) : "no overseer online");
+      }
+      return fail("overseer claim [--id <yours>] [--force] | release <id> | status");
+    }
     case "status": {
       const { config, gh } = ctx();
       const sum = summarize(scan(config, gh, { withUnanswered: !flag("--fast") }));
@@ -420,6 +456,13 @@ async function main() {
     case "watch": {
       const { config, gh } = ctx();
       const interval = Number(option("--interval", "120")) * 1000;
+      // A long watch is the overseer waiting, not gone: --id keeps its claim fresh meanwhile.
+      const id = option("--id", null);
+      if (id) {
+        const dir = stateDir(config.root);
+        overseer.touchOverseer(dir, id);
+        setInterval(() => overseer.touchOverseer(dir, id), 5 * 60_000).unref();
+      }
       return console.log(`${envelope.OVERSEER_REMINDER}\n\n${await watch(config, gh, positional(1), { intervalMs: interval })}`);
     }
     case "pr-label": {

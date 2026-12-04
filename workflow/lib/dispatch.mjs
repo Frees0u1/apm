@@ -11,6 +11,7 @@ import { extractReport, reportComment, reportText, trustedReport } from "./repor
 import { expandCommand, resolveProvider } from "./providers.mjs";
 import { appendLog, readJson, stateDir, writeJson } from "./state.mjs";
 import { promote } from "./ops.mjs";
+import { activeOverseer, describe as describeOverseer } from "./overseer.mjs";
 import { scan } from "./status.mjs";
 import { backlogBudget, quotaGate, sendNotify } from "./watch.mjs";
 
@@ -175,6 +176,9 @@ export async function dispatch(config, { dryRun = false, doctor } = {}) {
   const dir = stateDir(root);
   const log = (line) => process.stdout.write(appendLog(dir, "dispatch", line));
   if (fs.existsSync(path.join(dir, "PAUSED_DISPATCH"))) return log(`paused (${path.join(dir, "PAUSED_DISPATCH")} exists)`);
+  // One overseer at a time, and never next to the dispatcher: both would take the same work.
+  const online = activeOverseer(dir);
+  if (online) return log(`not dispatching: ${describeOverseer(online)} runs this repository`);
   const lock = path.join(dir, "dispatch.lock");
   try {
     const pid = Number(fs.readFileSync(lock, "utf8"));

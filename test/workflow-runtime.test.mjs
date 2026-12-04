@@ -223,3 +223,50 @@ test("lint: format rules, links and command references", () => {
   assert.deepEqual(lintText("no frontmatter", { kind: "skill", dirName: "x" }), ["frontmatter must start on line 1 with ---"]);
   assert.deepEqual(lintAll(skills.SKILLS_SRC, skills.AGENTS_SRC, CLI_COMMANDS), []);
 });
+
+test("overseer: one at a time; only the holder refreshes or releases; a fresh claim starts from its own records", async () => {
+  const fs = (await import("node:fs")).default;
+  const os = (await import("node:os")).default;
+  const path = (await import("node:path")).default;
+  const o = await import("../workflow/lib/overseer.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-overseer-"));
+  fs.writeFileSync(path.join(dir, "agents.md"), "#6 implementer failed -> retry\n");
+  fs.writeFileSync(path.join(dir, "deferred.txt"), "7 # waits on a decision\n");
+  const t0 = Date.parse("2026-12-04T10:00:00Z");
+  const min = 60_000;
+  const a = o.claimOverseer(dir, { now: t0, id: "aaaa", host: "h" });
+  assert.equal(a.ok, true);
+  assert.equal(a.archived.length, 1, "the previous overseer's agents.md moved aside");
+  assert.ok(!fs.existsSync(path.join(dir, "agents.md")));
+  assert.ok(fs.existsSync(path.join(dir, "deferred.txt")), "deferral decisions stay");
+  // A second overseer is refused while the first is fresh.
+  const b = o.claimOverseer(dir, { now: t0 + 30 * min, id: "bbbb" });
+  assert.equal(b.ok, false);
+  assert.match(o.describe(b.other, t0 + 30 * min), /overseer aaaa on h, since .*last seen 30 min ago/);
+  // Only the holder's id refreshes it: a refused overseer (or anyone else) cannot keep a dead one alive.
+  assert.equal(o.touchOverseer(dir, "bbbb", t0 + 50 * min), false);
+  assert.equal(o.activeOverseer(dir, t0 + o.STALE_MS), null, "not refreshed by a stranger, so stale after the window");
+  assert.equal(o.touchOverseer(dir, "aaaa", t0 + 50 * min), true);
+  assert.ok(o.activeOverseer(dir, t0 + 100 * min));
+  // The holder re-claims with its id (also after going stale, as nobody took over): kept, records stay.
+  fs.writeFileSync(path.join(dir, "agents.md"), "#8 implementer running\n");
+  const again = o.claimOverseer(dir, { now: t0 + 200 * min, mine: "aaaa", id: "zzzz" });
+  assert.equal(again.resumed, true);
+  assert.equal(again.lock.id, "aaaa");
+  assert.ok(fs.existsSync(path.join(dir, "agents.md")), "its own records stay");
+  assert.equal(o.claimOverseer(dir, { now: t0 + 201 * min, mine: "nope", id: "bbbb" }).ok, false, "a wrong id is no claim");
+  // --force takes over and reports whom it replaced; the old holder can then neither refresh nor release.
+  const c = o.claimOverseer(dir, { now: t0 + 202 * min, id: "cccc", force: true });
+  assert.equal(c.ok, true);
+  assert.equal(c.other.id, "aaaa");
+  assert.equal(o.touchOverseer(dir, "aaaa", t0 + 203 * min), false);
+  assert.match(o.releaseOverseer(dir, "aaaa"), /belongs to overseer cccc/);
+  assert.equal(o.releaseOverseer(dir, "cccc"), null);
+  assert.equal(o.activeOverseer(dir), null);
+  assert.equal(o.releaseOverseer(dir, "cccc"), "no overseer is online");
+  // Two claims at the same moment: the second sees the claim in progress; an interrupted one expires.
+  fs.writeFileSync(path.join(dir, "overseer.claiming"), String(t0 + 300 * min));
+  assert.equal(o.claimOverseer(dir, { now: t0 + 300 * min + 1000, id: "dddd" }).busy, true);
+  assert.equal(o.claimOverseer(dir, { now: t0 + 301 * min, id: "dddd" }).ok, true);
+  assert.ok(!fs.existsSync(path.join(dir, "overseer.claiming")), "the mutex is removed after a claim");
+});
