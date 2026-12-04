@@ -22,7 +22,14 @@ export function activeOverseer(dir, now = Date.now()) {
 }
 
 // {ok, lock, other?, archived?}: refused while another overseer is online, unless force (the maintainer's take-over).
-export function claimOverseer(dir, { force = false, now = Date.now(), host = os.hostname(), id = crypto.randomBytes(4).toString("hex") } = {}) {
+// mine: the id of a claim this overseer already holds (after a context reset): refreshed, records kept.
+export function claimOverseer(dir, { force = false, mine = null, now = Date.now(), host = os.hostname(), id = crypto.randomBytes(4).toString("hex") } = {}) {
+  const current = readJson(lockFile(dir), null);
+  if (mine && current?.id === mine) {
+    const lock = { ...current, seen: new Date(now).toISOString() };
+    writeJson(lockFile(dir), lock);
+    return { ok: true, lock, archived: [], resumed: true };
+  }
   const other = activeOverseer(dir, now);
   if (other && !force) return { ok: false, other };
   const at = new Date(now).toISOString();

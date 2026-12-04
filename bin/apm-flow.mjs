@@ -56,7 +56,7 @@ Work
   promote <issue> [--provider <name>]       move a Backlog candidate to PendingPick with an apm:promoted
                                             comment (--provider picks the comment prefix)
   watch [<number:signal>...]                block until something needs the overseer, then print why
-  overseer claim [--force] | release <id> | status
+  overseer claim [--id <yours>] [--force] | release <id> | status
                                             one overseer per repository: claim before the loop (refused while
                                             another is online; --force takes over), release at the end
   pr-label <pr> <Working|PendingDesign|PendingReview|none>
@@ -132,7 +132,7 @@ const FLAGS = {
   status: { "--json": false, "--fast": false },
   promote: { "--provider": true },
   watch: { "--interval": true },
-  overseer: { "--force": false },
+  overseer: { "--force": false, "--id": true },
   audit: { "--dry-run": false },
   ci: { "--timeout": true, "--head": true, "--json": false },
   dispatch: { "--dry-run": false },
@@ -408,11 +408,12 @@ async function main() {
     case "overseer": {
       const dir = stateDir(repoRoot());
       if (sub === "claim") {
-        const r = overseer.claimOverseer(dir, { force: flag("--force") });
+        const r = overseer.claimOverseer(dir, { force: flag("--force"), mine: option("--id", null) });
         if (!r.ok) {
           console.error(`another overseer is online: ${overseer.describe(r.other)}. Stop, or take over with --force if the maintainer says so.`);
           return process.exit(1);
         }
+        if (r.resumed) return console.log(`overseer ${r.lock.id} still online; your records are kept`);
         if (r.other) console.log(`took over from ${overseer.describe(r.other)}`);
         for (const f of r.archived) console.log(`moved the previous overseer's ${path.basename(f)} to ${path.dirname(f)}`);
         return console.log(`overseer ${r.lock.id} online; release it with: apm-flow overseer release ${r.lock.id}`);
@@ -427,7 +428,7 @@ async function main() {
         const lock = overseer.activeOverseer(dir);
         return console.log(lock ? overseer.describe(lock) : "no overseer online");
       }
-      return fail("overseer claim [--force] | release <id> | status");
+      return fail("overseer claim [--id <yours>] [--force] | release <id> | status");
     }
     case "status": {
       const { config, gh } = ctx();

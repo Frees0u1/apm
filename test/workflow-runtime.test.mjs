@@ -243,6 +243,13 @@ test("overseer: one at a time; a fresh claim starts from its own records; only t
   assert.equal(b.ok, false);
   assert.equal(b.other.id, "aaaa");
   assert.match(o.describe(b.other, t0 + 30 * 60_000), /overseer aaaa on h, since .*last seen 30 min ago/);
+  // The holder re-claims after a context reset: kept, records not moved.
+  fs.writeFileSync(path.join(dir, "agents.md"), "#8 implementer running\n");
+  const again = o.claimOverseer(dir, { now: t0 + 31 * 60_000, mine: "aaaa", id: "zzzz" });
+  assert.equal(again.resumed, true);
+  assert.equal(again.lock.id, "aaaa");
+  assert.ok(fs.existsSync(path.join(dir, "agents.md")), "its own records stay");
+  assert.equal(o.claimOverseer(dir, { now: t0 + 32 * 60_000, mine: "nope", id: "bbbb" }).ok, false, "a wrong id is no claim");
   // Its own calls keep it fresh; silence past STALE_MS frees it.
   o.touchOverseer(dir, t0 + 50 * 60_000);
   assert.equal(o.claimOverseer(dir, { now: t0 + 100 * 60_000, id: "bbbb" }).ok, false);
