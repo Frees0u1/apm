@@ -57,6 +57,25 @@ test("signals: /approve counts only on a maintainer's own PR and only after the 
   assert.equal(userSignal([m, c(5, "/approve")], { ...own, approveCommand: "/ship" }).action, "revise");
 });
 
+test("signals: an Approve review covers the commit it was given on; a later push needs a new approval", () => {
+  const m = c(1, marker("awaiting-approval"));
+  const head = { ...opts, headSha: "bbb" };
+  assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: "bbb" })], head).action, "land");
+  // Stale: given on an older commit; neither approval nor feedback, even with a review body.
+  assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: "aaa" })], head), null);
+  assert.equal(userSignal([m, c(2, "LGTM", "alice", { approved: true, commit: "aaa" })], head), null);
+  assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: "aaa" }), c(3, "", "alice", { approved: true, commit: "bbb" })], head).action, "land");
+  // Feedback next to a stale approval is still feedback.
+  assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: "aaa" }), c(3, "rename X")], head).action, "revise");
+  // Without the head or the review's commit (older callers), an approval counts as before.
+  assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: "aaa" })], opts).action, "land");
+  assert.equal(userSignal([m, c(2, "", "alice", { approved: true })], head).action, "land");
+  // GitHub reports no commit (null): it cannot be shown to be the head, so it is stale.
+  assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: null })], head), null);
+  // A changed PR posts a new phase marker, which also moves the line past the old approval.
+  assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: "bbb" }), c(3, `${marker("awaiting-approval")}\n[claude] changed after approval`)], head), null);
+});
+
 test("blocked: agent-stuck issues resume, manual blocks return the reply time", () => {
   const stuck = [c(1, `${marker("needs-user")}\n**Reason**`), c(2, "use option A")];
   assert.equal(resumeSignal(stuck, opts).action, "revise");

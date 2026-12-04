@@ -251,6 +251,19 @@
           {
             "properties": {
               "status": {
+                "const": "awaiting-approval"
+              },
+              "next": {
+                "const": "verify"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
                 "const": "needs-user"
               },
               "next": {

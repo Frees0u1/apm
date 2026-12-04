@@ -12,12 +12,17 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **Post-merge flow.** The merging agent runs one documented flow: remote branch deleted, deploy, the repository's own steps, verification, and cleanup of the worktree, local branch, temp and test files, then `apm:done` ([landing.md](workflow/spec/landing.md)).
+- `postMerge` in the shared `.github/apm.example.yml`: a Markdown file with the repository's own post-merge steps (deploy, smoke tests, release notes), followed by the merging agent after `commands.deploy`. `apm-flow doctor` warns when the file is missing, and the apm-setup skill asks for it.
 - `apm-flow feedback <bug|feature|feedback> --title <title> [<text>]`: files a public issue on the kit's own repository (package.json `repository`, or `APM_FEEDBACK_REPO`) through the signed-in `gh`, in `Triage` (typed `Bug` or `Feature` where the repository has issue types), with the apm-flow, Node and OS versions unless `--no-env`. Works outside a configured repository; `--dry-run` prints the issue instead.
 - `apm-flow config [--json]`: the effective config and the files behind it. Skills and the verifier read settings from it.
 - `apm-flow ci <pr> [--timeout <minutes>] [--json]`, the CI gate: waits for the check runs and commit statuses on the PR's current head commit and exits 0 (green, or no CI after a grace period), 1 (a check failed, with links to the failed runs) or 3 (still running at the timeout). A rerun replaces the failed run of the same name. Read only.
 
 ### Changed
 
+- **Every PR is rebased right before it merges.** The lander rebases onto the default branch, reruns the tests, pushes with `--force-with-lease` against the approved commit and merges with `--match-head-commit`. Everywhere else the rule stays: never rebase or force-push a pushed branch, merge to catch up ([landing.md](workflow/spec/landing.md)).
+- **An approval covers the commit it was given on.** An Approve review on an older commit than the head no longer lands the PR (`apm-flow status`, `watch`, the dispatcher), and the board shows such a PR under To review again. Rebasing and conflict resolution that changes no behavior keep the approval; any other change after it, including a lander's fix, goes back for approval. New report route `lander awaiting-approval -> verify` ([states.md](workflow/spec/states.md) §3.1). When a headless land run stops after pushing its rebase, the dispatcher posts a note asking for approval of the new head.
+- The lander merges without `--delete-branch` (its local cleanup fails inside a worktree) and deletes the remote branch in the post-merge flow. A failed deploy or post-merge step leaves the merged issue closed with a `needs-user` comment; the dispatcher no longer labels a closed issue.
 - Implementers pass the CI gate before they ask for review: the PR opens labeled `Working` without a reviewer, and only a green `apm-flow ci` leads to the reviewer request, `apm:awaiting-approval` and `PendingReview`. The same gate runs after a revision and before a merge (apm-work-issue, apm-polish-pr). Failures outside the change are checked against the default branch, rerun once when flaky, and otherwise blocked.
 - The verifier runs `apm-flow ci` and fails a PR whose head has a failed or unfinished check.
 - `apm-flow status` (and `report`/`watch`) no longer lists a PR still labeled `Working` as waiting for the maintainer's review.

@@ -14,7 +14,8 @@ const ANY_MARKER_RE = /^\s*<!-- [\w-]+:[\w-]+/;
 export const phaseOf = (body = "") => PHASE_RE.exec(body)?.[1] ?? null;
 export const isBlockerNote = (body = "") => BLOCKED_RE.test(body);
 
-// item: { body, at, login, bot, approved?, changes? } — a comment, review or inline comment, oldest first or not.
+// item: { body, at, login, bot, approved?, changes?, commit? } — a comment, review or inline comment, oldest first or
+// not; commit is the commit a review was given on.
 // agents: provider names whose `[name]` prefix marks text an agent wrote under a person's login.
 export function isAgentItem(item, agents = []) {
   const body = item.body || "";
@@ -34,8 +35,9 @@ const latestAt = (items, test) => items.reduce((at, i) => (test(i.body || "") &&
 const latestPhase = (items) => latestAt(items, (b) => PHASE_RE.test(b));
 
 // The newest maintainer signal after the newest phase marker, or null.
-// opts: { maintainers, agents, approveCommand?, prAuthor?, headAt? } — prAuthor and headAt enable the approve
-// command (default /approve) on a maintainer's own PR.
+// opts: { maintainers, agents, approveCommand?, prAuthor?, headAt?, headSha? } — prAuthor and headAt enable the
+// approve command (default /approve) on a maintainer's own PR. With headSha, an Approve review counts only on that
+// commit: an approval covers the commit it was given on (states.md §3.1), so a push after it needs a new one.
 export function userSignal(items, opts) {
   const since = latestPhase(items);
   const fresh = sorted(items).filter((i) => i.at > since && isSignalItem(i, opts));
@@ -44,10 +46,13 @@ export function userSignal(items, opts) {
   const command = (opts.approveCommand || "/approve").toLowerCase();
   const approveComment = (i) => text(i).toLowerCase() === command;
   if (fresh.some((i) => /(^|\s)\/reject\b/.test(i.body || ""))) return { action: "reject", at: fresh.at(-1).at };
-  const land = fresh.filter((i) => i.approved || (selfPr && approveComment(i) && opts.headAt && i.at > opts.headAt));
+  // An item without a commit key (older callers) counts as before; GitHub's null commit (unknown) is stale.
+  const current = (i) => !opts.headSha || i.commit === undefined || i.commit === opts.headSha;
+  const land = fresh.filter((i) => (i.approved && current(i)) || (selfPr && approveComment(i) && opts.headAt && i.at > opts.headAt));
   if (land.length) return { action: "land", at: land.at(-1).at };
-  // A stale /approve (older than the head commit) is neither approval nor feedback.
-  const said = fresh.filter((i) => i.changes || (text(i) && !approveComment(i)));
+  // A stale approval (a /approve older than the head commit, an Approve review on an older commit) is neither
+  // approval nor feedback.
+  const said = fresh.filter((i) => i.changes || (!i.approved && text(i) && !approveComment(i)));
   return said.length ? { action: "revise", at: said.at(-1).at } : null;
 }
 

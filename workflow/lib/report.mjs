@@ -6,7 +6,7 @@ export const FENCE = "apm-report";
 export const REPORT_MARKER = marker("report");
 export const SUMMARY_MAX = 120;
 
-const MAINTAINER = (what) => ({ next: "maintainer", action: `Put the issue in Blocked if it is not, then pass \`needs\` to the maintainer verbatim (${what}).` });
+const MAINTAINER = (what) => ({ next: "maintainer", action: `Put the issue in Blocked if it is open and not there yet, then pass \`needs\` to the maintainer verbatim (${what}).` });
 const RETRY = { next: "retry", action: "Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer." };
 
 // role -> status -> { next, action }. `next` is fixed by the status; the action is what the overseer does, nothing more.
@@ -27,6 +27,7 @@ export const ROUTES = {
   },
   lander: {
     done: { next: "none", action: "Run `apm-flow audit`; the issue is done." },
+    "awaiting-approval": { next: "verify", action: "The lander changed the PR after approval, so the approval no longer counts. Dispatch the PR's verifier again; the maintainer approves anew." },
     "needs-user": MAINTAINER("landing needs approval or a decision"),
     failed: RETRY,
   },
