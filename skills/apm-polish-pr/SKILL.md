@@ -65,6 +65,8 @@ After everything is pushed and **before** merging, run ponytail-review again on 
 
 ## 4. Merge and clean up (stand-alone use only)
 
+**One command per shell call.** Run every `git`, `gh` and `apm-flow` command as its own call: never chain commands with `&&`, `;`, `||` or `|`, and never put a merge, a push or a deletion in a chain. A provider's permission rules (for example `Bash(gh:*)`) allow a call only when every command in it is allowed; a chain with anything else goes to the provider's approval check, which may refuse an irreversible step because it cannot see that the maintainer authorized it. **When a command is refused** by the permission system, do not retry it in another form or work around it. A refused merge or push: stop and hand back `needs-user` with the exact command in `needs`. A refused cleanup step (removing a worktree or branch): finish the rest and list the command as left for the maintainer in your close-out.
+
 The full rules are in the kit's `workflow/spec/landing.md`. In short:
 
 1. **Rebase** right before merging, the only time a pushed branch is rewritten: `git fetch origin`, `git status --porcelain` prints nothing, `git rebase origin/<default>`, resolving conflicts only where both sides' changes can be kept, then the full test command. Push with `git push --force-with-lease=<branch>:<origin head before the rebase> origin HEAD:<branch>`.

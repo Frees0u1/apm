@@ -97,6 +97,8 @@ providers:
 Headless runs (`apm-flow dispatch`, scheduled jobs) use each provider's safe default: Claude Code with `--permission-mode acceptEdits`, Codex with `--sandbox workspace-write`. Edits work, but `git push` and `gh` (opening PRs, comments) are blocked until you allow them in the provider's own settings:
 
 - **Claude Code:** add to `permissions.allow` in `~/.claude/settings.json` (or the repository's `.claude/settings.json`): `"Bash(git push:*)"`, `"Bash(gh:*)"`, and your test command, e.g. `"Bash(npm test:*)"`.
+
+These rules allow a shell call only when every command in it is allowed, so agents run one command per call. A chain such as `gh pr merge … && git branch -D …` goes to the provider's approval check instead, which in Claude Code's auto mode may refuse a merge it cannot see you authorized. When an agent's merge or push is refused, it stops and hands back `needs-user` with the exact command; it never retries it in another form.
 - **Codex:** in `~/.codex/config.toml`, give the sandbox network access, and let it write the primary checkout's `.git` (agent worktrees keep their git data there):
 
   ```toml

@@ -27,6 +27,7 @@ Run `apm-flow doctor --offline`. If it exits non-zero, stop and end with a `need
 - Work only in the worktree `<worktreeDir>/issue-<n>` on branch `<branchPrefix><n>`. Never rename the branch: it is how the PR maps back to the issue. Never switch the primary checkout's branch, and never commit there.
 - Pushed branches are never rebased or force-pushed. Catch up with `git merge origin/<default branch>`. The one exception is the lander's rebase right before merging (land step 2), pushed with `--force-with-lease` against the approved commit.
 - **CI is green before anyone is asked to look.** Never request review, post `apm:awaiting-approval` or merge until the CI gate (below) passes on the pushed head.
+- **One command per shell call.** Run every `git`, `gh` and `apm-flow` command as its own call: never chain commands with `&&`, `;`, `||` or `|`, and never put a merge, a push or a deletion in a chain. A provider's permission rules (for example `Bash(gh:*)`) allow a call only when every command in it is allowed; a chain with anything else goes to the provider's approval check, which may refuse an irreversible step because it cannot see that the maintainer authorized it. **When a command is refused** by the permission system, do not retry it in another form or work around it. A refused merge or push: stop and hand back `needs-user` with the exact command in `needs`. A refused cleanup step (removing a worktree or branch): finish the rest and list the command as left for the maintainer in your close-out.
 - Never commit `.github/apm.yml`: it is the maintainer's own git-ignored file. A setting the whole repository shares goes in `.github/apm.example.yml`; a personal one is not an issue for a PR.
 - Follow the repository's own `AGENTS.md` (or equivalent): code style, tests, release steps, and what only people may do.
 - Keep issue state labels exact: add the new state and remove the old one in the same step. For PRs use `apm-flow pr-label <pr> <state|none>`.
@@ -98,7 +99,7 @@ A failure that is not caused by this change: check whether the same check fails 
 ## Phase 2: revise #<pr>
 
 1. Read the comments, reviews and inline comments after the newest `apm:` phase marker. Those are the maintainer's new points. Coming back from `Blocked`, the reply is on the issue. Recheck the block as in implement step 2.
-2. `git fetch && git merge origin/<default>`, then handle each point. If points contradict each other or overturn a decision the maintainer already confirmed, block.
+2. `git fetch origin`, then `git merge origin/<default>` (two commands), then handle each point. If points contradict each other or overturn a decision the maintainer already confirmed, block.
 3. Tests pass, commit, push. If the change goes beyond the feedback, run one more ponytail-review round.
 4. Pass the CI gate on the pushed head, then reply:
    ```
