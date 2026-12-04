@@ -90,9 +90,9 @@ test("ci: a failed poll is retried; three in a row end the wait", async () => {
 });
 
 test("ci: waits until the PR's head is the commit just pushed, so the old head's checks never answer for it", () => {
-  const gh = (headSha) => ({
+  const gh = (headSha, fork) => ({
     json: (...args) => {
-      if (args[1].endsWith("/pulls/9")) return { head: { sha: headSha, ref: "agent/issue-9" } };
+      if (args[1].endsWith("/pulls/9")) return { head: { sha: headSha, ref: "agent/issue-9", repo: { full_name: fork || "o/r" } }, base: { repo: { full_name: "o/r" } } };
       if (args[1].includes("/check-runs")) return [{ check_runs: [run(1, "check", "completed", "success")] }];
       return [{ statuses: [] }];
     },
@@ -104,7 +104,16 @@ test("ci: waits until the PR's head is the commit just pushed, so the old head's
   assert.equal(fetchCi(gh("new5678bbbb"), 9, { sha: "new5678bbbb", branch: "agent/issue-9" }).state, "pass");
   // Another branch's checkout (the primary, a verifier elsewhere) says nothing about this PR's head.
   assert.equal(fetchCi(gh("old1234aaaa"), 9, { sha: "new5678bbbb", branch: "main" }).state, "pass");
+  // A fork's branch of the same name is not this checkout.
+  assert.equal(fetchCi(gh("old1234aaaa", "someone/r"), 9, { sha: "new5678bbbb", branch: "agent/issue-9" }).state, "pass");
   // --head has no branch and always applies; an abbreviated sha matches.
   assert.equal(fetchCi(gh("old1234aaaa"), 9, { sha: "new5678" }).state, "pending");
   assert.equal(fetchCi(gh("new5678bbbb"), 9, { sha: "new5678" }).state, "pass");
+});
+
+test("ci: a head still out of sync after the grace period ends the wait early", async () => {
+  const c = clock();
+  const v = await waitCi(() => ({ sha: "old1234", expected: "new5678", state: "pending", checks: [] }), { ...c, graceMs: 60_000, intervalMs: 20_000, timeoutMs: 30 * 60_000 });
+  assert.equal(v.state, "timeout");
+  assert.ok(c.now() < 2 * 60_000, "did not wait for the full timeout");
 });

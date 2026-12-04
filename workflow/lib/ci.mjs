@@ -29,11 +29,13 @@ export function ciVerdict(checkRuns = [], statuses = []) {
 // The head commit and its checks, fetched fresh on every poll so a push during the wait is followed.
 // expect ({sha, branch?}): the commit the caller just pushed. GitHub shows a push on the PR a few seconds late, and
 // until then the old head's checks would answer for the new commit, so the PR waits ("pending", stale) until its
-// head is expect.sha. With a branch, only when the PR's head branch is that branch (the caller's own checkout).
+// head is expect.sha. With a branch, only when the PR's head branch is that branch of this repository (the caller's
+// own checkout; a fork's branch of the same name is not).
 export function fetchCi(gh, pr, expect = null) {
-  const head = gh.json("api", `repos/{owner}/{repo}/pulls/${pr}`).head;
+  const { head, base } = gh.json("api", `repos/{owner}/{repo}/pulls/${pr}`);
   const sha = head.sha;
-  if (expect?.sha && (!expect.branch || expect.branch === head.ref) && !sha.startsWith(expect.sha)) return { sha, expected: expect.sha, state: "pending", checks: [] };
+  const ours = !expect?.branch || (expect.branch === head.ref && head.repo?.full_name === base?.repo?.full_name);
+  if (expect?.sha && ours && !sha.startsWith(expect.sha)) return { sha, expected: expect.sha, state: "pending", checks: [] };
   const pages = gh.json("api", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`, "--paginate", "--slurp") || [];
   const runs = pages.flatMap((p) => p.check_runs || []);
   const statusPages = gh.json("api", `repos/{owner}/{repo}/commits/${sha}/status?per_page=100`, "--paginate", "--slurp") || [];
@@ -59,6 +61,9 @@ export async function waitCi(fetch, { timeoutMs = 30 * 60_000, graceMs = 3 * 60_
     const waited = now() - start;
     if (v.state === "pass" || v.state === "fail") return v;
     if (v.state === "none" && waited >= graceMs) return v;
+    // A head that is still not the expected commit after the grace period is out of sync (not pushed, or the PR moved
+    // on): say so now instead of waiting out the timeout.
+    if (v.expected && waited >= graceMs) return { ...v, state: "timeout" };
     if (waited >= timeoutMs) return { ...v, state: "timeout" };
     await sleep(intervalMs);
   }
