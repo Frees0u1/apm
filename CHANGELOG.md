@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [0.2.0] - not yet released
 
+### Upgrade notes
+
+- `identity: app` now requires `appSlug`, the App's slug from `github.com/apps/<slug>`. Without it the config is invalid, and only `<appSlug>[bot]` is trusted besides the maintainers; other bots no longer count.
+
 ### Added
 
 - **Workflow kit.** The `apm-flow` CLI, installable with `npm i -g github:<owner>/paseo-apm`:

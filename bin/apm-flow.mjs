@@ -144,11 +144,11 @@ function checkArgs(cmd, args) {
       console.log(usage(cmd));
       process.exit(0);
     }
-    if (!a.startsWith("-") || a === "-") continue;
+    if (!/^--[a-z]|^-[a-zA-Z]$/.test(a)) continue; // "- rule" or "-5" is a value, not a flag
     if (!(a in allowed)) bad.push(a);
     else if (allowed[a]) i++;
   }
-  if (bad.length) fail(`apm-flow ${cmd}: unknown flag ${bad.join(", ")}\n${usage(cmd)}`);
+  if (bad.length) fail(`apm-flow ${cmd}: unknown flag ${bad.join(", ")} (put \`--\` before a value that starts with -)\n${usage(cmd)}`);
 }
 
 const ctx = () => {
