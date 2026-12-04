@@ -1,42 +1,42 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { approvePr, boardIssues, boardPrs, configSchema, commentIssue, getConfig, GH_SIGNED_OUT, listRepos, moveIssue, prSummary, saveConfig, selfApprovePr, unblockProblem } from "./shared/contracts";
+import {
+  apmSettings, approvePr, boardIssues, boardPrs, checkRepos, commentIssue, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
+  repoWorkflows, selfApprovePr, whoami,
+} from "./shared/contracts";
 import * as board from "./server/board";
-import { configPath, readConfig, writeConfig } from "./server/config";
-import { gh, whoami } from "./server/gh";
+import { readLegacy, readSettings, useStore } from "./server/config";
+import { gh, whoami as ghWhoami } from "./server/gh";
+import { repoWorkflow } from "./server/workflow";
 
 export default function contribute(server: PluginServerContext) {
-  server.handle(getConfig, async () => {
+  useStore(server.registerSettings(apmSettings));
+  server.handle(whoami, async () => {
     try {
-      const config = await readConfig();
-      // user null with no error means "gh is not signed in"; any other gh failure is reported as the error.
-      let error: string | null = null;
-      const user = await whoami().catch((e: Error) => {
-        if (e.message !== GH_SIGNED_OUT) error = e.message;
-        return null;
-      });
-      return { config, path: configPath(), user, error };
+      return { user: await ghWhoami(), error: null };
     } catch (e) {
-      return { config: configSchema.parse({}), path: configPath(), user: null, error: (e as Error).message };
+      // user null with no error means "gh is not signed in"; any other failure is reported as the error.
+      const message = (e as Error).message;
+      return { user: null, error: message === GH_SIGNED_OUT ? null : message };
     }
   });
-  server.handle(saveConfig, async (config) => {
-    const problem = unblockProblem(config);
-    if (problem) throw new Error(`Unblock to: ${problem}`);
-    // Every repository must exist and be readable with this gh login before anything is written.
-    const failed = await Promise.all(config.repos.map((repo) =>
-      gh(["repo", "view", repo, "--json", "name"], undefined, config).then(() => null, (e: Error) => {
+  // Every repository must exist and be readable with this gh login before the settings are saved.
+  server.handle(checkRepos, async ({ repos, ghUser, ghPath }) => {
+    const failed = await Promise.all(repos.map((repo) =>
+      gh(["repo", "view", repo, "--json", "name"], undefined, { ghUser, ghPath }).then(() => null, (e: Error) => {
         if (e.message === GH_SIGNED_OUT) throw e;
         return repo;
       })));
-    const bad = failed.filter(Boolean);
-    if (bad.length) throw new Error(`Repository not found, or you have no access: ${bad.join(", ")}`);
-    await writeConfig(config);
-    return { ok: true as const };
+    return { missing: failed.filter((r): r is string => !!r) };
+  });
+  server.handle(legacyConfig, () => readLegacy());
+  server.handle(repoWorkflows, async () => {
+    const { repos } = await readSettings();
+    return { workflows: await Promise.all(repos.map(repoWorkflow)) };
   });
   server.handle(listRepos, async () => ({ repos: await board.listRepos() }));
   server.handle(boardIssues, async () => {
-    const { items, errors } = await board.listIssues();
-    return { issues: items, errors };
+    const { items, errors, states, blocked } = await board.listIssues();
+    return { issues: items, errors, states, blocked };
   });
   server.handle(moveIssue, ({ repo, number, to, reason, needed }) => board.moveIssue(repo, number, to, { reason, needed }));
   server.handle(commentIssue, async ({ repo, number, body, unblock }) => ({

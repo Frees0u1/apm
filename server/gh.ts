@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { GH_SIGNED_OUT, type Config } from "../shared/contracts";
-import { ghErrorText, signedOut } from "./logic";
-import { readConfig } from "./config";
+import { GH_SIGNED_OUT, type Settings } from "../shared/contracts.ts";
+import { ghErrorText, signedOut } from "./logic.ts";
+import { readSettings } from "./config.ts";
 
 const run = promisify(execFile);
 
@@ -16,7 +16,7 @@ const cleanEnv = (): NodeJS.ProcessEnv => {
 
 const tokens = new Map<string, Promise<string>>();
 // Empty ghUser returns undefined so gh uses its active account.
-function userToken(c: Config): Promise<string> | undefined {
+function userToken(c: Pick<Settings, "ghUser" | "ghPath">): Promise<string> | undefined {
   if (!c.ghUser) return undefined;
   const key = `${c.ghPath}\0${c.ghUser}`;
   if (!tokens.has(key)) {
@@ -26,9 +26,9 @@ function userToken(c: Config): Promise<string> | undefined {
   return tokens.get(key);
 }
 
-// `config` checks a config before it is saved; otherwise the saved one is used.
-export async function gh(args: string[], input?: string, config?: Config): Promise<string> {
-  const c = config ?? (await readConfig());
+// `settings` checks settings before they are saved; otherwise the saved ones are used.
+export async function gh(args: string[], input?: string, settings?: Pick<Settings, "ghUser" | "ghPath">): Promise<string> {
+  const c = settings ?? (await readSettings());
   const env = cleanEnv();
   try {
     const token = await userToken(c);
@@ -49,13 +49,13 @@ export async function whoami(): Promise<string> {
   return (await gh(["api", "user", "--jq", ".login"])).trim();
 }
 export async function reposOf(): Promise<string[]> {
-  const { repos } = await readConfig();
+  const { repos } = await readSettings();
   if (!repos.length) throw new Error("No repository configured yet.");
   return repos;
 }
 // Trust boundary: a client may only address repositories the user configured.
 export async function checkRepo(repo: string): Promise<string> {
-  const { repos } = await readConfig();
+  const { repos } = await readSettings();
   if (!repos.includes(repo)) throw new Error(`${repo} is not one of the configured repositories.`);
   return repo;
 }

@@ -1,5 +1,5 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
+import { openExternalUrl, useRpc, useSettings } from "@getpaseo/plugin/client";
 import {
   copyText, FlatList, Icon, Loading, Markdown, Modal, ScrollView, SettingsCard, SettingsInput, SettingsRow, SettingsSection,
   TextInput, useToast, type ToastApi,
@@ -11,8 +11,8 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  approvePr, blockedLabel, selfApprovePr, keyOf, repoName, unblockProblem, unblockTarget, boardIssues, boardPrs, commentIssue, configSchema, getConfig, GH_SIGNED_OUT, listRepos, moveIssue, prSummary, saveConfig, STALE_HEAD,
-  type Config, type Issue, type Pr,
+  apmSettings, approvePr, boardIssues, boardPrs, checkRepos, commentIssue, GH_SIGNED_OUT, importLegacy, keyOf, legacyConfig, listRepos, moveIssue, prSummary, repoName,
+  repoWorkflows, selfApprovePr, settingsSchema, STALE_HEAD, unblockTarget, whoami, type Issue, type Pr, type Settings,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
 import { age, enterChoice, errorText, firstLine, matchesRepo, neededPreview } from "./format";
@@ -21,7 +21,8 @@ type C = PluginScreenProps["theme"]["colors"];
 // multi: several repositories are on the boards, so cards name their repository.
 type Ui = { c: C; compact: boolean; touch: boolean; reduceMotion: boolean; multi: boolean };
 type BoardView = "tasks" | "reviews";
-type ConfigData = { config: Config; path: string; user: string | null; error: string | null };
+// Plugin settings as loaded, the gh login, and a save that throws so mutations can show why it failed.
+type ConfigData = { settings: Settings; user: string | null; error: string | null; save(next: Settings): Promise<void> };
 
 const UiContext = createContext<Ui | null>(null);
 function useUi(): Ui {
@@ -57,11 +58,30 @@ function usePrs(enabled = true) {
   return useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: REFRESH_MS, enabled });
 }
 
+// One-time import of the pre-0.2.0 settings file. Runs once per host; legacyImported stops it for good.
+function useLegacyImport(state: ReturnType<typeof useSettings<typeof settingsSchema>>) {
+  const read = useRpc(legacyConfig);
+  const toast = useToast();
+  const started = useRef(false);
+  useEffect(() => {
+    if (state.status !== "ready" || state.values.legacyImported || started.current) return;
+    started.current = true;
+    void read({}).then(async (r) => {
+      // A file that cannot be read stays for the next start; nothing is marked imported.
+      if (r.error) return toast.error(r.error);
+      if (await state.save(importLegacy(state.values, r.found), state.revision) && r.found?.repos.length) toast.show(`Imported settings from ${r.path}`);
+    }, () => { started.current = false; });
+  }, [state.status]); // eslint-disable-line react-hooks/exhaustive-deps -- once the settings are ready
+}
+
 export function ApmScreen({ theme, layout }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
-  const fetchConfig = useRpc(getConfig);
-  const cfg = useQuery({ queryKey: ["apm", "config"], queryFn: () => fetchConfig({}) });
-  const repos = cfg.data?.config.repos ?? [];
+  const store = useSettings(apmSettings);
+  useLegacyImport(store);
+  const fetchUser = useRpc(whoami);
+  const who = useQuery({ queryKey: ["apm", "whoami"], queryFn: () => fetchUser({}) });
+  const settings = store.status === "ready" ? store.values : null;
+  const repos = settings?.repos ?? [];
   const configured = repos.length > 0;
   const multi = repos.length > 1;
   const ui = useMemo<Ui>(
@@ -70,28 +90,41 @@ export function ApmScreen({ theme, layout }: PluginScreenProps) {
   );
   const c = ui.c;
   const [view, setView] = useState<BoardView>("reviews");
-  const [settings, setSettings] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // The compact column picked per board, kept across board switches.
   const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined });
   const prs = usePrs(configured);
-  // Your own PRs wait on others, not on you.
-  // Your own PRs wait on you only when you approve them with a comment (selfApprove).
-  const selfApprove = cfg.data?.config.selfApprove ?? "";
-  const toReview = prs.data?.prs.filter((p) => p.column === "review" && (!p.mine || !!selfApprove)).length ?? 0;
+  // Your own PRs wait on you only when the repository approves them with a comment.
+  const toReview = prs.data?.prs.filter((p) => p.column === "review" && (!p.mine || !!p.selfApprove)).length ?? 0;
+  const data: ConfigData | null = settings && who.data ? {
+    settings, user: who.data.user, error: who.data.error,
+    save: async (next) => {
+      if (store.status !== "ready" || !(await store.save(next, store.revision))) throw new Error("Couldn't save the settings. They may have changed elsewhere; reopen Settings and try again.");
+    },
+  } : null;
+  const retry = () => { void store.reload(); void who.refetch(); };
 
   let body: ReactNode;
-  if (cfg.isLoading) body = <Loading />;
-  else if (!cfg.data) body = <View style={{ padding: 16 }}><LoadError what="settings" error={cfg.error} onRetry={() => void cfg.refetch()} /></View>;
-  else if (!configured) body = <Onboarding data={cfg.data} onRetry={() => void cfg.refetch()} />;
+  if (store.status === "loading" || who.isLoading) body = <Loading />;
+  else if (store.status === "error" || store.status === "invalid") {
+    body = (
+      <View style={{ padding: 16 }}>
+        <Banner text={`Couldn't load settings: ${store.error}`} onRetry={retry}>
+          {store.status === "invalid" ? <Btn kind="secondary" label="Reset settings" a11y="Reset APM settings" onPress={() => void store.reset()} /> : null}
+        </Banner>
+      </View>
+    );
+  } else if (!data) body = <View style={{ padding: 16 }}><LoadError what="your GitHub login" error={who.error} onRetry={retry} /></View>;
+  else if (!configured) body = <Onboarding data={data} onRetry={retry} />;
   else {
     const pick = (k: string) => setPicked((p) => ({ ...p, [view]: k }));
     body = (
       <>
-        <Toolbar view={settings ? null : view} repos={repos} toReview={toReview} settings={settings}
-          onView={(v) => { setView(v); setSettings(false); }} onSettings={() => setSettings(!settings)} />
-        {settings ? <Settings data={cfg.data} onRetry={() => void cfg.refetch()} onDone={() => setSettings(false)} />
-          : view === "tasks" ? <TaskBoard states={cfg.data.config.stateLabels} blocked={blockedLabel(cfg.data.config)} unblockTo={unblockTarget(cfg.data.config)} picked={picked.tasks} onPick={pick} />
-          : <ReviewBoard selfApprove={selfApprove} picked={picked.reviews} onPick={pick} />}
+        <Toolbar view={settingsOpen ? null : view} repos={repos} toReview={toReview} settings={settingsOpen}
+          onView={(v) => { setView(v); setSettingsOpen(false); }} onSettings={() => setSettingsOpen(!settingsOpen)} />
+        {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
+          : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} />
+          : <ReviewBoard picked={picked.reviews} onPick={pick} />}
       </>
     );
   }
@@ -107,7 +140,7 @@ export function ApmScreen({ theme, layout }: PluginScreenProps) {
 function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number; settings: boolean; onView(v: BoardView): void; onSettings(): void }) {
   const { c, compact } = useUi();
   const qc = useQueryClient();
-  const key = ["apm", p.settings ? "config" : p.view === "tasks" ? "issues" : "prs"];
+  const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : "prs"];
   const fetching = useIsFetching({ queryKey: key }) > 0;
   const segment = (v: BoardView, label: string, count?: number) => {
     const active = p.view === v;
@@ -149,14 +182,15 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
 
 const NONE = "__none__";
 
-function TaskBoard({ states, blocked, unblockTo, picked, onPick }: {
-  states: string[]; blocked: string | null; unblockTo: string | null; picked?: string; onPick(k: string): void;
-}) {
+function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): void }) {
   const { c } = useUi();
   const toast = useToast();
   const qc = useQueryClient();
   const key = ["apm", "issues"];
   const q = useIssues();
+  // Columns and the blocked label come from the repositories' own workflow files, through the server.
+  const states = useMemo(() => q.data?.states ?? [], [q.data]);
+  const blocked = q.data?.blocked ?? null;
   const move = useRpc(moveIssue);
   const [drag, setDrag] = useState<{ key: string; from: string | null } | null>(null);
   const [hover, setHover] = useState<string | null>(null);
@@ -222,7 +256,7 @@ function TaskBoard({ states, blocked, unblockTo, picked, onPick }: {
       <Sheet title={picking ? `Move #${picking.number}` : "Move"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: 8, gap: 0 }}>
           {states.map((s) => <PickRow key={s} label={s} current={picking?.state === s} onPress={() => { const k = keyOf(picking!); setPicking(null); moveTo(k, s); }} />)}
       </Sheet>
-      <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} unblockTo={unblockTo} setState={setState} onClose={() => setDetail(null)} />
+      <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} setState={setState} onClose={() => setDetail(null)} />
       <BlockDialog target={blocking} onClose={() => setBlocking(null)}
         submit={(reason, needed) => mut.mutateAsync({ ...blocking!, to: blocked!, reason, needed, inDialog: true })} />
     </>
@@ -236,7 +270,7 @@ const ISSUE_REPLY = ["apm", "issue-write", "reply"];
 const refetchAfterLastWrite = (qc: QueryClient) =>
   qc.isMutating({ mutationKey: ["apm", "issue-write"] }) <= 1 ? qc.invalidateQueries({ queryKey: ["apm", "issues"] }) : undefined;
 
-type IssueList = { issues: Issue[]; errors: RepoError[] };
+type IssueList = { issues: Issue[]; errors: RepoError[]; states: string[]; blocked: string | null };
 type RepoError = { repo: string; message: string };
 type MoveVars = { repo: string; number: number; to: string; from: string | null; reason?: string; needed?: string; inDialog?: boolean };
 
@@ -361,13 +395,15 @@ function BlockedPreview({ issue, onOpen }: { issue: Issue; onOpen(): void }) {
 // repository's own automation, "Reply & unblock" also moves the card to the configured unblock state.
 // Hooks stay out here: on native the Modal content renders in a portal host, where only UiContext is re-provided
 // (by Sheet). The reply input is uncontrolled, so re-renders from background refreshes never write into it.
-function BlockedSheet({ issue, unblockTo, onClose, setState }: {
-  issue: Issue | null; unblockTo: string | null; onClose(): void; setState(v: { repo: string; number: number }, state: string | null): void;
+function BlockedSheet({ issue, onClose, setState }: {
+  issue: Issue | null; onClose(): void; setState(v: { repo: string; number: number }, state: string | null): void;
 }) {
   const { c, multi } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
   const comment = useRpc(commentIssue);
+  // Per repository, from its .github/apm.yml (board.unblockTo).
+  const unblockTo = issue?.unblockTo ?? null;
   const draft = useRef("");
   const [hasText, setHasText] = useState(false);
   const [forKey, setForKey] = useState<string | null>(null);
@@ -451,18 +487,19 @@ function BlockedSheet({ issue, unblockTo, onClose, setState }: {
 
 const PR_TITLES: Record<Pr["column"], string> = { review: "To review", changes: "Changes requested", approved: "Approved", draft: "Draft" };
 
-function ReviewBoard({ selfApprove, picked, onPick }: { selfApprove: string; picked?: string; onPick(k: string): void }) {
+function ReviewBoard({ picked, onPick }: { picked?: string; onPick(k: string): void }) {
   const q = usePrs();
   const prs = q.data?.prs ?? [];
   return (
     <Board noun="pull requests" width={304} query={q} picked={picked} onPick={onPick}
       cols={(Object.keys(PR_TITLES) as Pr["column"][]).map((col) => ({ key: col, title: PR_TITLES[col], items: prs.filter((p) => p.column === col) }))}
-      render={(p: Pr) => <PrCard pr={p} selfApprove={selfApprove} />} />
+      render={(p: Pr) => <PrCard pr={p} />} />
   );
 }
 
-// On your own PRs (GitHub forbids self-approval) the same two-step button posts the selfApprove comment instead.
-function PrCard({ pr, selfApprove }: { pr: Pr; selfApprove: string }) {
+// On your own PRs (GitHub forbids self-approval) the same two-step button posts the repository's approve comment instead.
+function PrCard({ pr }: { pr: Pr }) {
+  const selfApprove = pr.selfApprove ?? "";
   const { c, multi } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
@@ -600,21 +637,31 @@ function MoreLink({ n, url }: { n: number; url: string }) {
 
 /* ---------- Onboarding and Settings ---------- */
 
+// Saves plugin settings after checking every repository is readable with this gh login.
+function useSaveSettings(data: ConfigData) {
+  const check = useRpc(checkRepos);
+  return async (next: Settings) => {
+    const { missing } = await check({ repos: next.repos, ghUser: next.ghUser, ghPath: next.ghPath });
+    if (missing.length) throw new Error(`Repository not found, or you have no access: ${missing.join(", ")}`);
+    await data.save(next);
+  };
+}
+
 function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
   const { c, compact } = useUi();
   const toast = useToast();
   const qc = useQueryClient();
-  const save = useRpc(saveConfig);
+  const save = useSaveSettings(data);
   const [repos, setRepos] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const mut = useMutation({
-    mutationFn: (config: Config) => save(config),
+    mutationFn: (next: Settings) => save(next),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["apm"] }),
     onError: (e) => setError(msg(e)),
   });
   const connect = () => {
     if (!repos.length) return setError("Choose a repository");
-    const parsed = configSchema.safeParse({ ...data.config, repos });
+    const parsed = settingsSchema.safeParse({ ...data.settings, repos });
     if (!parsed.success) return setError("Use owner/name");
     setError(null);
     mut.mutate(parsed.data);
@@ -646,34 +693,24 @@ function Identity({ user }: { user: string }) {
   );
 }
 
-// Form field per config path; the blocked settings are nested in the config but flat in the form.
-const FIELDS = ["repos", "ghUser", "ghPath", "stateLabels", "verdictPattern", "blocked.label", "blocked.markerPattern", "blocked.template", "blocked.unblockTo", "selfApprove"] as const;
+const FIELDS = ["repos", "ghUser", "ghPath"] as const;
 type Field = (typeof FIELDS)[number];
 
-function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void; onDone(): void }) {
+// Plugin settings only. Workflow rules are each repository's .github/apm.yml, shown read-only below them.
+function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void; onDone(): void }) {
   const { c, compact } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
-  const save = useRpc(saveConfig);
-  const { blocked } = data.config;
-  const form = useRef<Record<Exclude<Field, "repos">, string>>({
-    ghUser: data.config.ghUser, ghPath: data.config.ghPath, verdictPattern: data.config.verdictPattern,
-    stateLabels: data.config.stateLabels.join(", "),
-    "blocked.label": blocked.label, "blocked.markerPattern": blocked.markerPattern, "blocked.template": blocked.template, "blocked.unblockTo": blocked.unblockTo,
-    selfApprove: data.config.selfApprove,
-  });
-  const [repos, setRepos] = useState(data.config.repos);
-  // A stale "Unblock to" from a hand edit is shown up front; reads fall back to the default target meanwhile.
-  const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>(() => {
-    const problem = unblockProblem(data.config);
-    return problem ? { "blocked.unblockTo": problem } : {};
-  });
+  const save = useSaveSettings(data);
+  const form = useRef({ ghUser: data.settings.ghUser, ghPath: data.settings.ghPath });
+  const [repos, setRepos] = useState(data.settings.repos);
+  const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>({});
   const mut = useMutation({
-    mutationFn: (config: Config) => save(config),
+    mutationFn: (next: Settings) => save(next),
     onSuccess: async (_, saved) => {
       // A new repository must not show the old one's cards while it loads: reset boards to their loading state.
-      if (saved.repos.join() !== data.config.repos.join()) {
-        await Promise.all(["issues", "prs", "summary"].map((k) => qc.resetQueries({ queryKey: ["apm", k] })));
+      if (saved.repos.join() !== data.settings.repos.join()) {
+        await Promise.all(["issues", "prs", "summary", "workflows"].map((k) => qc.resetQueries({ queryKey: ["apm", k] })));
       }
       await qc.invalidateQueries({ queryKey: ["apm"] });
       toast.show("Settings saved", { variant: "success" });
@@ -682,28 +719,18 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
     onError: (e) => setErrors(msg(e).includes("Repository not found") ? { repos: msg(e) } : { other: msg(e) }),
   });
   const submit = () => {
-    const f = form.current;
-    const parsed = configSchema.safeParse({
-      repos, ghUser: f.ghUser, ghPath: f.ghPath, verdictPattern: f.verdictPattern, selfApprove: f.selfApprove,
-      stateLabels: f.stateLabels.split(",").map((s) => s.trim()).filter(Boolean),
-      blocked: { label: f["blocked.label"].trim(), markerPattern: f["blocked.markerPattern"], template: f["blocked.template"], unblockTo: f["blocked.unblockTo"].trim() },
-    });
+    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ...form.current });
     if (!parsed.success) {
       const next: typeof errors = {};
-      for (const i of parsed.error.issues) {
-        const k = FIELDS.find((f) => f === i.path.slice(0, i.path[0] === "blocked" ? 2 : 1).join(".")) ?? "other";
-        next[k] ??= i.message;
-      }
+      for (const i of parsed.error.issues) next[FIELDS.find((f) => f === i.path[0]) ?? "other"] ??= i.message;
       return setErrors(next);
     }
     if (!parsed.data.repos.length) return setErrors({ repos: "Choose at least one repository" });
-    const unblock = unblockProblem(parsed.data);
-    if (unblock) return setErrors({ "blocked.unblockTo": unblock });
     setErrors({});
     mut.mutate(parsed.data);
   };
-  const input = (k: Exclude<Field, "repos">, label: string, extra: { placeholder?: string; hint?: string } = {}) => (
-    <SettingsInput label={label} initialValue={form.current[k]} error={errors[k]} {...extra}
+  const input = (k: "ghUser" | "ghPath", label: string, placeholder: string) => (
+    <SettingsInput label={label} initialValue={form.current[k]} error={errors[k]} placeholder={placeholder}
       onChangeText={(v) => { form.current = { ...form.current, [k]: v }; }} />
   );
   return (
@@ -723,36 +750,46 @@ function Settings({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void
                 </View>
               ) : <Text style={{ fontSize: 13, color: c.foregroundMuted }}>Not signed in</Text>}
             </SettingsRow>
-            {input("ghUser", "Account", { placeholder: "Active gh account" })}
-            {input("ghPath", "gh path", { placeholder: "gh" })}
-          </SettingsCard>
-        </SettingsSection>
-        <SettingsSection title="Board">
-          <SettingsCard>
-            {input("stateLabels", "State labels", { hint: "Comma-separated, in column order" })}
-            {input("verdictPattern", "Verdict pattern")}
-            {input("blocked.label", "Blocked label", { hint: "One of the state labels; cards there wait on you" })}
-            {input("blocked.markerPattern", "Blocker marker", { hint: "Regex for the comment's first line" })}
-            {input("selfApprove", "Approve own PRs with comment", { placeholder: "Off", hint: "Posted on your own PRs instead of an approval" })}
-            {input("blocked.unblockTo", "Unblock to", { placeholder: "First other column", hint: "Where Reply & unblock moves the card" })}
-            <SettingsRow label="Blocker comment" hint="{reason} and {needed} are filled in" error={errors["blocked.template"]}>
-              <View style={{ width: 320, maxWidth: "100%", flexShrink: 1 }}>
-                <Multiline label="Blocker comment" hideLabel mono initial={blocked.template}
-                  onChange={(v) => { form.current = { ...form.current, "blocked.template": v }; }} />
-              </View>
-            </SettingsRow>
+            {input("ghUser", "Account", "Active gh account")}
+            {input("ghPath", "gh path", "gh")}
           </SettingsCard>
         </SettingsSection>
         <View style={{ gap: 8 }}>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-            <Text selectable style={{ flex: 1, minWidth: 160, fontFamily: MONO, fontSize: 12, color: c.foregroundMuted }}>{data.path}</Text>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={onDone} />
             <Btn kind="accent" label={mut.isPending ? "Saving…" : "Save"} a11y="Save settings" disabled={mut.isPending} onPress={submit} />
           </View>
           {errors.other ? <InlineError text={errors.other} /> : null}
         </View>
+        <Workflows />
       </View>
     </ScrollView>
+  );
+}
+
+// Read-only: the workflow values in effect per repository, and where they come from.
+function Workflows() {
+  const { c } = useUi();
+  const fetch = useRpc(repoWorkflows);
+  const q = useQuery({ queryKey: ["apm", "workflows"], queryFn: () => fetch({}) });
+  const value = (text: string) => <Text selectable style={{ flexShrink: 1, fontSize: 13, color: c.foreground, fontFamily: MONO }}>{text}</Text>;
+  return (
+    <SettingsSection title="Workflow">
+      {q.isLoading ? <Skeleton />
+        : !q.data ? <LoadError what="the workflow files" error={q.error} onRetry={() => void q.refetch()} />
+        : q.data.workflows.map((w) => (
+          <SettingsCard key={w.repo}>
+            <SettingsRow label={w.repo} hint={w.source === "file" ? ".github/apm.yml" : "Not configured, using defaults"}>
+              {w.source === "file" ? <Btn kind="secondary" label="Open" a11y={`Open .github/apm.yml of ${w.repo}`} onPress={() => open(w.url)} /> : null}
+            </SettingsRow>
+            {w.error ? <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}><InlineError text={w.error} /></View> : null}
+            <SettingsRow label="States">{value(w.workflow.stateLabels.join(", "))}</SettingsRow>
+            <SettingsRow label="Unblock to">{value(unblockTarget(w.workflow) ?? "None")}</SettingsRow>
+            <SettingsRow label="Approve own PRs with">{value(w.workflow.selfApprove || "Off")}</SettingsRow>
+            <SettingsRow label="Verdict pattern">{value(w.workflow.verdictPattern)}</SettingsRow>
+          </SettingsCard>
+        ))}
+    </SettingsSection>
   );
 }
 

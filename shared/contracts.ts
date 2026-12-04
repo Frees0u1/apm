@@ -1,4 +1,4 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 
 // A blocker comment's first line must start with the marker, so a comment merely quoting it does not count.
@@ -36,7 +36,7 @@ export const repoName = z.string().regex(/^[\w.-]+\/[\w.-]+$/, "Use owner/name")
 // Repository names are case-insensitive on GitHub: keep the first spelling of each.
 export const uniqRepos = (repos: string[]) => repos.filter((r, i) => repos.findIndex((x) => x.toLowerCase() === r.toLowerCase()) === i);
 
-// Older configs had a single `repo`; read it as `repos: [repo]`. `repos`, when present, wins.
+// The legacy config file had a single `repo` at first; read it as `repos: [repo]`. `repos`, when present, wins.
 export function upgradeConfig(raw: unknown): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const { repo, ...rest } = raw as Record<string, unknown>;
@@ -44,23 +44,37 @@ export function upgradeConfig(raw: unknown): unknown {
   return rest;
 }
 
-// Config file ~/.config/apm/config.json (override with APM_CONFIG). Defaults work for any GitHub repo.
-export const configSchema = z.preprocess(upgradeConfig, z.object({
+// Plugin-level settings only, stored by Paseo (host scope). Workflow rules live in each repository's .github/apm.yml.
+export const settingsSchema = z.object({
   // The boards merge every repository listed here; empty means not set up yet.
   repos: z.array(repoName).default([]).transform(uniqRepos),
-  // Board columns = issue state labels, at most one per open issue; order is column order.
-  stateLabels: z.array(z.string().min(1)).min(1, "Add at least one state label").default(DEFAULT_STATES),
   // Which logged-in gh account to act as; empty = the active one. GH_TOKEN/GITHUB_TOKEN in the environment are
   // always ignored, so a bot token inherited by the daemon is never used by accident.
   ghUser: z.string().default(""),
   ghPath: z.string().min(1, "Enter the gh command or its full path").default("gh"),
+  // Set once the old ~/.config/apm/config.json was imported (or found absent); it is never read again.
+  legacyImported: z.boolean().default(false),
+});
+export type Settings = z.infer<typeof settingsSchema>;
+// The one-time import: the old file's repos and gh account fill empty settings; either way it is never read again.
+export const importLegacy = (current: Settings, found: Pick<Settings, "repos" | "ghUser" | "ghPath"> | null): Settings =>
+  ({ ...current, ...(found && !current.repos.length ? found : {}), legacyImported: true });
+export const apmSettings = defineSettings({ id: "apm", scope: "host", version: 1, schema: settingsSchema });
+
+// One repository's workflow, resolved from its .github/apm.yml (server/workflow.ts). Defaults are the kit's.
+export const workflowSchema = z.object({
+  // Board columns = issue state labels, at most one per open issue; order is column order.
+  stateLabels: z.array(z.string().min(1)).min(1, "Add at least one state label").default(DEFAULT_STATES),
   // The newest PR comment whose start matches this regex is shown as the verdict in the summary.
-  verdictPattern: z.string().default("verdict|review"),
+  verdictPattern: z.string().refine((p) => { try { new RegExp(p); return true; } catch { return false; } }, "Not a valid regular expression").default("verdict|review"),
   blocked: blockedSchema.prefault({}),
-  // GitHub forbids approving your own PR; this comment stands in for it. Empty turns the feature off.
+  // GitHub forbids approving your own PR; this comment stands in for it.
   selfApprove: z.string().trim().refine((s) => !/[\r\n]/.test(s), "Use a single line").default("/approve"),
-}));
-export type Config = z.infer<typeof configSchema>;
+});
+export type Workflow = z.infer<typeof workflowSchema>;
+export const DEFAULT_WORKFLOW: Workflow = workflowSchema.parse({});
+// Kept for the pure helpers below, which take a repository's workflow.
+export type Config = Workflow;
 
 // Checked on save, not on read: a hand-edited stateLabels must not take the boards down, so reads fall back.
 export const unblockProblem = (c: Config) => {
@@ -93,6 +107,8 @@ export const issueSchema = z.object({
   blocker: z.object({ body: z.string(), author: z.string(), createdAt: z.string(), url: z.string() }).nullable(),
   // Blocked issues only: the opening of the issue body, so the reason can be read in context.
   context: z.string().nullable(),
+  // Blocked issues only: where "Reply & unblock" moves it in its repository; null when nowhere.
+  unblockTo: z.string().nullable(),
 });
 export type Issue = z.infer<typeof issueSchema>;
 
@@ -110,6 +126,8 @@ export const prSchema = z.object({
   updatedAt: z.string(),
   // Authored by the signed-in user: GitHub refuses to let you approve it.
   mine: z.boolean(),
+  // Own PRs only: the repository's approve comment (approveCommand in .github/apm.yml); null otherwise.
+  selfApprove: z.string().nullable(),
 });
 export type Pr = z.infer<typeof prSchema>;
 
@@ -117,13 +135,37 @@ export const repoSchema = z.object({ name: z.string(), private: z.boolean(), pus
 export type Repo = z.infer<typeof repoSchema>;
 export const listRepos = defineRpc({ name: "apm.repos", input: z.object({}), output: z.object({ repos: z.array(repoSchema) }) });
 
-export const getConfig = defineRpc({
-  name: "apm.config.get",
-  input: z.object({}),
-  output: z.object({ config: configSchema, path: z.string(), user: z.string().nullable(), error: z.string().nullable() }),
+// The signed-in gh login; user null with no error means "gh is not signed in".
+export const whoami = defineRpc({ name: "apm.whoami", input: z.object({}), output: z.object({ user: z.string().nullable(), error: z.string().nullable() }) });
+// Checked before the settings are saved: repositories this gh login cannot read.
+export const checkRepos = defineRpc({
+  name: "apm.repos.check",
+  input: settingsSchema.pick({ repos: true, ghUser: true, ghPath: true }),
+  output: z.object({ missing: z.array(z.string()) }),
 });
-export const saveConfig = defineRpc({ name: "apm.config.save", input: configSchema, output: z.object({ ok: z.literal(true) }) });
-export const boardIssues = defineRpc({ name: "apm.issues", input: z.object({}), output: z.object({ issues: z.array(issueSchema), errors: repoErrors }) });
+// The old ~/.config/apm/config.json (or APM_CONFIG), for the one-time import; null when there is none.
+export const legacyConfig = defineRpc({
+  name: "apm.legacy",
+  input: z.object({}),
+  output: z.object({ found: settingsSchema.pick({ repos: true, ghUser: true, ghPath: true }).nullable(), path: z.string(), error: z.string().nullable() }),
+});
+export const repoWorkflowSchema = z.object({
+  repo: z.string(),
+  // file: read from the repository; defaults: there is no .github/apm.yml on its default branch.
+  source: z.enum(["file", "defaults"]),
+  url: z.string(),
+  // Problems in the file; the values in effect fall back to defaults for the keys named here.
+  error: z.string().nullable(),
+  workflow: workflowSchema,
+});
+export type RepoWorkflow = z.infer<typeof repoWorkflowSchema>;
+export const repoWorkflows = defineRpc({ name: "apm.workflows", input: z.object({}), output: z.object({ workflows: z.array(repoWorkflowSchema) }) });
+// states: every repository's state labels in order; blocked: the blocked label when any repository has one.
+export const boardIssues = defineRpc({
+  name: "apm.issues",
+  input: z.object({}),
+  output: z.object({ issues: z.array(issueSchema), errors: repoErrors, states: z.array(z.string()), blocked: z.string().nullable() }),
+});
 // reason and needed are required when `to` is the blocked label; the server posts the blocker comment before moving.
 export const moveIssue = defineRpc({
   name: "apm.issue.move",
@@ -132,7 +174,7 @@ export const moveIssue = defineRpc({
 });
 export const commentIssue = defineRpc({
   name: "apm.issue.comment",
-  // unblock: after the comment, move the card from the blocked label to unblockTarget().
+  // unblock: after the comment, move the card from the blocked label to the repository's unblockTarget().
   input: z.object({ ...ref, body: z.string().trim().min(1), unblock: z.boolean().optional() }),
   output: z.object({ movedTo: z.string().nullable() }),
 });
@@ -142,7 +184,7 @@ export const approvePr = defineRpc({
   input: z.object({ ...ref, headSha: z.string() }),
   output: z.object({ ok: z.literal(true) }),
 });
-// Posts config.selfApprove on the user's own open PR, pinned to the head they saw like approvePr.
+// Posts the repository's approve comment on the user's own open PR, pinned to the head they saw like approvePr.
 export const selfApprovePr = defineRpc({
   name: "apm.pr.self-approve",
   input: z.object({ ...ref, headSha: z.string() }),
