@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `AGENTS.md` (and `CLAUDE.md`, which imports it): agents keep README.md in step with every user-visible change, in the same pull request. The README now covers the review rounds, the CI gate, design skills, one CLI on PATH, CI's labels check and releases.
 - Release workflow: a version bump merged to main tags `v<version>` and publishes a GitHub Release with that version's CHANGELOG section.
 
 ## [0.3.0] - 2026-12-04

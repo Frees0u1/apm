@@ -1,0 +1,11 @@
+# Agent instructions for this repository
+
+These apply to every agent working here (Claude Code reads them through CLAUDE.md). Details: CONTRIBUTING.md.
+
+## Every pull request
+
+- **Keep README.md in step.** If the change alters anything a user sees (an `apm-flow` command or flag, a config key or its default, a skill's or the verifier's behavior, the workflow or its states, CI, installation or release), update README.md in the same pull request. Also update `workflow/spec/` where the behavior is specified, and add a CHANGELOG entry under "Unreleased". A user-visible change without its README update is not done; a reviewer or verifier treats it as blocking.
+- Run `npm run typecheck`, `npm test` and `node bin/apm-flow.mjs lint` before pushing, and pass `apm-flow ci <pr>` before asking for review.
+- Settings come from `apm-flow config`. Never commit `.github/apm.yml` (personal) or the verifier memory (local).
+- Never push to `main`; never tag by hand (the Release workflow tags a version bump).
+- Write GitHub text in English.
