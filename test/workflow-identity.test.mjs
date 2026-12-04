@@ -59,7 +59,8 @@ test("identity: the new-App link is prefilled for a user or an organization, and
     "Commit statuses: Read-only",
     "Workflows: Read and write",
   ]);
-  assert.match(prompt, /apm-flow identity keys --slug <slug>/);
+  assert.match(prompt, /Client ID/);
+  assert.match(prompt, /apm-flow identity keys --slug <slug> --client-id <client-id>/);
 });
 
 test("identity: appFacts reports missing keys, a rejected key, not installed and installed", async () => {
@@ -112,6 +113,9 @@ test("cli: identity session and keys write only local, ignored files", () => {
   assert.notEqual(bad.status, 0);
   assert.match(bad.stderr, /not a private key/);
   assert.ok(!fs.existsSync(path.join(repo, ".cfg", "apm", "app", "acme-web")));
+  const noClient = run("identity", "keys", "--slug", "private-bot", "--pem", notKey);
+  assert.notEqual(noClient.status, 0);
+  assert.match(noClient.stderr, /private Apps.*--client-id/i);
 });
 
 test("dispatch: with identity: app, agents it starts find the gh wrapper first on PATH", async () => {
@@ -158,8 +162,8 @@ test("identity: the guide's Next line names the first thing left, in order", () 
   const app = { slug: "my-bot", url: "https://github.com/apps/my-bot" };
   const done = { slug: "acme/web", keys: true, facts: { app, installed: true, installation: { settings: "s" } }, perms: [], config: { identity: "app", appSlug: "my-bot" }, ghFirst: true, gitViaGh: true };
   const next = (over) => nextIdentityStep({ ...done, ...over });
-  assert.match(next({ keys: false, facts: null }), /Create GitHub App.*identity keys --slug/);
-  assert.match(next({ facts: { error: "keys", detail: "GitHub rejected" } }), /^GitHub rejected.*identity keys --slug my-bot/);
+  assert.match(next({ keys: false, facts: null }), /Create GitHub App.*identity keys --slug.*--client-id/);
+  assert.match(next({ facts: { error: "keys", detail: "GitHub rejected" } }), /^GitHub rejected.*identity keys --slug my-bot --client-id/);
   assert.match(next({ facts: { error: "network", detail: "offline" } }), /could not be asked \(offline\)/);
   assert.match(next({ facts: { app, installed: false, installUrl: "https://github.com/apps/my-bot/installations/new" } }), /^install the App on acme\/web.*installations\/new$/);
   assert.match(next({ facts: { app, installed: true, error: "http", detail: "HTTP 502" } }), /could not be asked/);
@@ -195,4 +199,7 @@ test("cli: setup stops with the exact next step, before writing anything", () =>
   assert.deepEqual(fs.readdirSync(repo), [".git"]);
   r = run("--provider", "nope-cli");
   assert.match(r.stdout, /agent CLI: nope-cli/);
+  r = run("--prune-labels", "--dry-run");
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /STOP this repository has no GitHub remote/);
 });

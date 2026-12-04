@@ -53,7 +53,7 @@ If `npm install -g` fails with a permissions error (EACCES), your Node.js was in
 
 `apm-flow setup` does the rest in order:
 1. It checks the tools, your `gh` sign-in and your push access.
-2. It writes the config (`apm-flow init`), syncs the labels (`apm-flow labels sync`), and installs the skills for the agent CLIs it finds (`--provider` to choose).
+2. It writes the config (`apm-flow init`), syncs the labels (`apm-flow labels sync`, or `--prune` with `--prune-labels`), and installs the skills for the agent CLIs it finds (`--provider` to choose).
 3. It runs `apm-flow doctor`.
 
 When something needs you, it stops with `STOP` and says exactly what to do. Do it, then run `apm-flow setup` again; what it already did is kept.
@@ -62,7 +62,8 @@ When it passes, it ends with **What is left**, only the items that apply, in ord
 1. Restart your agent sessions, so they load the new skills.
 2. In a new session, say "Run the apm-setup skill". It confirms the repository's settings with you and fills in the verifier memory from your `AGENTS.md`.
 3. Commit the new `.github` files on a branch and open a PR; the apm-setup skill does this. Your own `.github/apm.yml` stays uncommitted.
-4. Give your agents a [bot identity](#bot-identity).
+4. Optional: remove unused unlisted GitHub labels if any were kept (`apm-flow labels sync --prune`, or rerun `apm-flow setup --prune-labels`).
+5. Give your agents a [bot identity](#bot-identity).
 
 `apm-flow setup --dry-run` previews what it would write. The doctor checks and "What is left" come only with the real run.
 
@@ -190,9 +191,8 @@ Setting it up takes about five minutes. Run `apm-flow identity guide`, do its **
    - everything else: *No access*.
 
    Also check that the webhook's "Active" is unticked and the App is installable "Only on this account". Then click "Create GitHub App".
-2. On the App's settings page, under "Private keys", click "Generate a private key". Then run `apm-flow identity keys --slug <slug>`, where the slug is the last part of the App's public link, `github.com/apps/<slug>`. This command:
-   - looks up the Client ID on GitHub;
-   - takes the newest `<slug>.*.private-key.pem` from Downloads (or `--client-id` and `--pem`);
+2. On the App's settings page, copy its **Client ID** (private Apps cannot be looked up via `GET /apps/<slug>`), and under "Private keys" click "Generate a private key". Then run `apm-flow identity keys --slug <slug> --client-id <Client ID>`, where the slug is the last part of the App's public link, `github.com/apps/<slug>`. This command:
+   - takes the newest `<slug>.*.private-key.pem` from Downloads (or `--pem <file>`); for public Apps or already-saved keys, `--client-id` can be omitted;
    - checks the key with GitHub;
    - saves it (mode 600);
    - sets `identity: app` and `appSlug` in your `.github/apm.yml`.
@@ -200,7 +200,7 @@ Setting it up takes about five minutes. Run `apm-flow identity guide`, do its **
 4. Run `apm-flow identity session --provider claude`. It puts the gh wrapper first on PATH for Claude Code sessions started in this folder, which is where the overseer starts agents. For other providers it prints what to set. The headless dispatcher does this itself for the agents it starts.
 5. Run `gh auth setup-git`, so git pushes with the same credentials.
 
-Doctor then checks the key, the App, its installation and its permissions, each with a fix. `apm-flow identity prompt` prints steps 1 to 3 for an agent that can use your signed-in browser. That agent reports only the App's slug and the key's path, never the key. The apm-setup skill, step 9, guides you through all of it.
+Doctor then checks the key, the App, its installation and its permissions, each with a fix. `apm-flow identity prompt` prints steps 1 to 3 for an agent that can use your signed-in browser. That agent reports only the App's slug, Client ID and the key's path, never the key. The apm-setup skill, step 9, guides you through all of it.
 
 **A repository that already has labels.** Its labels stay: unlisted labels only cause warnings and are never deleted without `--prune`. List the ones you want to keep in group `area` or `custom`, or rename them into the scheme with `aliases`. Do not reuse the kit's keys (`Priority:`, `Size:`, `Source:`) for your own labels; the config check rejects that. Details and an example: [labels.md](workflow/spec/labels.md).
 
