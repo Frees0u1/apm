@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  blockedReply, branchFor, isAgentItem, issueFromBranch, marker, modelFor, parseRetryAt, pickIssue, resumeSignal, stateAfter, tickChecklist, userSignal,
+  blockedReply, branchFor, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, parseRetryAt, pickIssue, resumeSignal, stateAfter, tickChecklist, userSignal,
 } from "../workflow/lib/protocol.mjs";
 
 const opts = { maintainers: ["alice"], agents: ["claude", "codex"] };
@@ -149,4 +149,32 @@ test("tickChecklist: ticks closed children only", () => {
   const { body, children } = tickChecklist("- [ ] #1 a\n- [x] #2 b\n* [ ] #3 c\n", (n) => n !== 3);
   assert.deepEqual(children, [1, 2, 3]);
   assert.equal(body, "- [x] #1 a\n- [x] #2 b\n* [ ] #3 c\n");
+});
+
+test("model tiers: labels and roles name a tier or a model id; a revise or land run gets the issue's model", async () => {
+  const { resolveProvider } = await import("../workflow/lib/providers.mjs");
+  const { jobModel } = await import("../workflow/lib/dispatch.mjs");
+  const tiers = { light: "haiku", standard: "sonnet", deep: "opus" };
+  assert.equal(resolveTier("standard", tiers), "sonnet");
+  assert.equal(resolveTier("gpt-x", tiers), "gpt-x", "a value that is not a tier is a model id");
+  assert.equal(resolveTier("", tiers), "");
+  assert.equal(resolveTier("toString", tiers), "toString", "only own keys are tiers");
+  assert.equal(modelFor({ labels: ["Size:S"] }, { S: "standard", default: "deep" }, catalog, tiers), "sonnet");
+  assert.equal(modelFor({ labels: ["Explore"] }, { S: "standard", Explore: "deep" }, catalog, tiers), "opus");
+  // Built-in claude: the same models as before, now through tiers; the verifier on standard.
+  const claude = resolveProvider({ providers: {} }, "claude");
+  assert.equal(modelFor({ labels: ["Size:S"] }, claude.models, catalog, claude.tiers), "sonnet");
+  assert.equal(modelFor({ labels: ["Size:M"] }, claude.models, catalog, claude.tiers), "opus");
+  assert.equal(modelForRole(claude, "verifier"), "sonnet");
+  assert.equal(modelForRole(claude, "planner"), "");
+  // A personal override merges: a new tier, a role on it, the rest kept.
+  const mine = resolveProvider({ providers: { claude: { tiers: { deep: "opus-next" }, roles: { planner: "deep", setup: "light" } } } }, "claude");
+  assert.equal(modelForRole(mine, "planner"), "opus-next");
+  assert.equal(modelForRole(mine, "setup"), "haiku");
+  assert.equal(modelForRole(mine, "verifier"), "sonnet");
+  assert.deepEqual(MODEL_ROLES, ["verifier", "reviewer", "planner", "setup"]);
+  // The dispatcher: a new implementer brings its model; revise and land use the issue's, as the implementer did.
+  assert.equal(jobModel({ phase: "implement", model: "haiku" }, { labels: [{ name: "Size:M" }] }, claude, catalog), "haiku");
+  assert.equal(jobModel({ phase: "land" }, { labels: [{ name: "Size:S" }] }, claude, catalog), "sonnet");
+  assert.equal(jobModel({ phase: "revise" }, null, claude, catalog), "opus");
 });

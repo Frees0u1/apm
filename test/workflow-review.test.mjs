@@ -82,3 +82,14 @@ test("review config: custom review command placeholders and validation", () => {
   assert.deepEqual(slice.command, ["rv", "--from=main", "server/a.ts server/b.ts"]);
   assert.match(parsed({ review: { providers: ["ghost"], maxReviewers: 0, domains: [{ name: "x" }] } }).errors.join(), /ghost[\s\S]*maxReviewers[\s\S]*domains/);
 });
+
+test("review plan: a reviewer's model comes from roles.reviewer and reaches a command through {model}", () => {
+  const { config } = parseConfig(fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8"));
+  const c = { ...config, providers: { claude: { roles: { reviewer: "standard" } } } };
+  const [slice] = plan(c, ["server/a.ts"], { base: "main" });
+  assert.equal(slice.model, "sonnet");
+  assert.ok(slice.command.includes("--model=sonnet"), slice.command.join(" "));
+  const [none] = plan(config, ["server/a.ts"], { base: "main" });
+  assert.equal(none.model, "");
+  assert.ok(!none.command.some((a) => a.startsWith("--model")), "no model, no flag");
+});

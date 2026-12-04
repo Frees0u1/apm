@@ -53,7 +53,7 @@ Every key is optional except `maintainers` and `labels`.
 | `review.providers` | `[]` | Reviewers for the parallel review round, assigned round-robin in this order. `[]` means `dispatch.provider`, then every provider under `providers`. |
 | `review.maxReviewers` | `2` | At most this many parallel reviewers (slices). |
 | `review.domains` | frontend, backend, docs | `[{name, paths: [globs], focus}]` in priority order. Tests follow the code they test, and unmatched files go to `other`. |
-| `providers.<name>` | built-in adapters | Overrides or new providers: `command`, `models`, `review`, `skillsDir`, `agentsDir` (below). |
+| `providers.<name>` | built-in adapters | Overrides or new providers: `command`, `tiers`, `models`, `roles`, `review`, `skillsDir`, `agentsDir` (below). |
 | `notify` | `[]` | Desktop notification command, with `{title}` and `{message}`. Pass them as separate arguments, never inside a script string (the text can contain quotes). The template has the macOS `osascript` form. An argument that expands to an empty value is dropped and the rest shift, so read the message as the last argument (`item -1`). |
 | `labels` | — | The label list, see [labels.md](labels.md). Colors are quoted six-digit hex strings. |
 
@@ -64,14 +64,18 @@ The adapter table in [`workflow/lib/providers.mjs`](../lib/providers.mjs) knows 
 | | Claude Code (`claude`) | Codex (`codex`) |
 |---|---|---|
 | headless run | `claude -p {prompt} --model={model} --permission-mode acceptEdits` | `codex exec --sandbox workspace-write -C {cwd} --model={model} {prompt}` (checked against Codex CLI 0.173.0) |
-| models (a mode label decides alone, its model or `default`; otherwise the size label; by full name or the part after `Key:`) | `S: sonnet`, `default: opus` | provider default |
+| tiers (names for models) | `light: haiku`, `standard: sonnet`, `deep: opus` | none |
+| models: the implementer's model by label (a mode label decides alone, its model or `default`; otherwise the size label; by full name or the part after `Key:`); a tier or a model id | `S: standard`, `default: deep` | provider default |
+| roles: the model for `verifier`, `reviewer`, `planner`, `setup`; a tier or a model id | `verifier: standard` | provider default |
 | review tool | skill `code-review`; headless `claude -p "Run the code-review skill …"` | `codex exec review --base {base} "Review only these files: {files}. Focus: {focus} …"` (read-only sandbox) |
 | skills (user / project) | `~/.claude/skills` / `.claude/skills` | `~/.agents/skills` / `.agents/skills` |
 | agents (user / project) | `~/.claude/agents/*.md` / `.claude/agents` | `~/.codex/agents/*.toml` / `.codex/agents` |
 | overseer guard hook (optional) | PreToolUse hook in `~/.claude/settings.json` / `.claude/settings.json` | none; the report envelope and routing table apply |
 | quota reader | one cheap `claude -p` call, which reports its usage windows | the newest Codex session logs |
 
-Command templates are lists of arguments with the placeholders `{prompt}`, `{model}`, `{cwd}` for runs, and `{base}`, `{head}`, `{files}`, `{focus}` for reviews. An argument whose placeholder expands to an empty value is dropped, so `--model={model}` disappears when no model is set.
+**Choosing a model.** Before an agent is created, `apm-flow model <issue>` (an implementer, by the issue's labels) or `apm-flow model <role>` gives its model; `apm-flow model` alone lists the tiers and what uses them. The lander and a reviser are the implementer called back, so they keep its model; when the dispatcher has to start a fresh run for them, it uses the issue's model too. Reviewers get `roles.reviewer`, passed to a subagent and to a review command through `{model}`. A role without a model uses the provider's or the agent definition's own default. The `.github/apm.example.yml` template carries a suggested set; tiers are usually a personal choice, in `.github/apm.yml`.
+
+Command templates are lists of arguments with the placeholders `{prompt}`, `{model}`, `{cwd}` for runs, and `{base}`, `{head}`, `{files}`, `{focus}`, `{model}` for reviews. An argument whose placeholder expands to an empty value is dropped, so `--model={model}` disappears when no model is set.
 
 The defaults keep each provider's permission checks or sandbox on. Headless agents act on issue and PR text, which anyone who can comment can influence, so turning them off is an explicit opt-in: set `providers.claude.command` with `--dangerously-skip-permissions` or `providers.codex.command` with `--dangerously-bypass-approvals-and-sandbox` (commented examples in the template). `apm-flow schedule install dispatch` warns about unattended runs and says when the dispatch command is unsandboxed. With the defaults, headless runs cannot push or open PRs until those tools are allowed in the provider's own settings (README, "Headless permissions"); `apm-flow doctor` warns while they are missing. A run that needs a tool the provider does not allow reports `failed` or `needs-user`.
 

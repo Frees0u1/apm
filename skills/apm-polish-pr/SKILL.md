@@ -33,7 +33,7 @@ This round is never a self-review. Plan it with `apm-flow review plan --json`. T
 
 Start one reviewer per slice, all at the same time:
 
-- **Slice on your own provider, and you can start subagents:** start a subagent whose first step invokes the slice's `skill`. Without subagents, run the slice's `command` in the background.
+- **Slice on your own provider, and you can start subagents:** start a subagent, on the slice's `model` when the plan shows one, whose first step invokes the slice's `skill`. Without subagents, run the slice's `command` in the background.
 - **Slice on another provider:** run its `command` as a background process.
 
 **Wait for every reviewer before you go on,** and never end your turn while one is still running. A headless run (the dispatcher's) or a subagent stops when its turn ends and takes its background reviewers with it, so their reports are lost and the round is not done. Start subagent reviewers so that their results come back to you in this turn (in parallel, not detached), and wait for background commands to exit.

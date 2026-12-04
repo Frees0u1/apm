@@ -44,7 +44,8 @@ export function nextJob(s, handled, config) {
     const c = (s.backlog || []).find((x) => !x.plan);
     return c ? { phase: "promote", issue: c.issue.number, why: c.why } : null;
   }
-  return { phase: "implement", issue: next.number, model: modelFor(next, resolveProvider(config, config.dispatch.provider).models, config.labels) };
+  const p = resolveProvider(config, config.dispatch.provider);
+  return { phase: "implement", issue: next.number, model: modelFor(next, p.models, config.labels, p.tiers) };
 }
 
 // Why a Backlog promotion may not happen now, or null. The cap counts issues already Working, as `apm-flow pool` does.
@@ -57,6 +58,9 @@ export function promoteBlocked(s, promoted, budget, config) {
 }
 
 // The run's report, valid only when its role matches the phase that was run.
+// The model a run starts on: the one chosen with the job (a new implementer), else the issue's, as its implementer had.
+export const jobModel = (job, issue, provider, catalog) => job.model ?? modelFor(issue || {}, provider.models, catalog, provider.tiers);
+
 export const roleFor = (job) => (job.phase === "land" ? "lander" : "implementer");
 export function reportFor(job, output) {
   const out = extractReport(output);
@@ -244,6 +248,8 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
     state.handled[job.key] = job.at;
     return "ok";
   }
+  // A revise, land or accepted-design run is the implementer again: the same model the issue's labels chose for it.
+  if (job.model === undefined) job.model = jobModel(job, gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`), provider, config.labels);
   const cwd = ensureWorktree(config, root, job.issue);
   gh.setState(job.issue, STATES, "Working");
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");

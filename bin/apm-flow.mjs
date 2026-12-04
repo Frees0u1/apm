@@ -15,6 +15,7 @@ import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
 import { audit, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
 import { isUnsandboxed, providerNames, resolveProvider } from "../workflow/lib/providers.mjs";
+import { MODEL_ROLES, modelFor, modelForRole, resolveTier } from "../workflow/lib/protocol.mjs";
 import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
 import * as review from "../workflow/lib/review.mjs";
@@ -30,6 +31,10 @@ Setup
   init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), your git-ignored ${CONFIG_PATH},
                                             issue forms and PR template
   config [--json]                           the effective config: your ${CONFIG_PATH} over ${EXAMPLE_PATH}
+  model [<issue>|<role>] [--provider <name>] [--json]
+                                            the model to start an agent with: for an issue (its implementer) or
+                                            a role (verifier, reviewer, planner, setup); "(default)" when none.
+                                            Without an argument, the tiers and what uses them
   doctor [--json] [--offline]               check every requirement; exits 1 with a fix per failure
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
   labels sync [--prune] [--dry-run]         make GitHub labels match the config
@@ -116,6 +121,7 @@ const FLAGS = {
   init: { "--maintainer": true, "--force": false },
   doctor: { "--json": false, "--offline": false },
   config: { "--json": false },
+  model: { "--provider": true, "--json": false },
   skills: { "--provider": true, "--scope": true, "--force": false },
   "labels sync": { "--prune": false, "--dry-run": false },
   "labels check": { "--json": false },
@@ -313,6 +319,26 @@ async function main() {
       return console.log(`# example:  ${rel(files.example)}\n# personal: ${files.personal?.startsWith(root + path.sep) ? rel(files.personal) : files.personal ?? "none"}\n${YAML.stringify(effective)}`);
     }
 
+    case "model": {
+      // The model to start an agent with: by an issue's labels (an implementer, and the same model when it is called
+      // back to revise or land), or by role. Printed as a model id; "" means the provider's or agent's own default.
+      const config = loadConfig(repoRoot());
+      const name = option("--provider", config.dispatch.provider);
+      const json = flag("--json");
+      const p = resolveProvider(config, name);
+      const what = sub || "";
+      if (!what) {
+        const rows = [`provider ${name}`, `tiers: ${Object.entries(p.tiers).map(([t, m]) => `${t}=${m}`).join(", ") || "none"}`, `labels: ${Object.entries(p.models).map(([l, v]) => `${l}=${resolveTier(v, p.tiers) || "default"}`).join(", ") || "none"}`, `roles: ${MODEL_ROLES.map((r) => `${r}=${modelForRole(p, r) || "default"}`).join(", ")}`];
+        return console.log(json ? JSON.stringify({ provider: name, tiers: p.tiers, models: p.models, roles: Object.fromEntries(MODEL_ROLES.map((r) => [r, modelForRole(p, r)])) }, null, 2) : rows.join("\n"));
+      }
+      let model;
+      if (/^\d+$/.test(what)) {
+        const { gh } = ctx();
+        model = modelFor(gh.json("api", `repos/{owner}/{repo}/issues/${what}`) || {}, p.models, config.labels, p.tiers);
+      } else if (MODEL_ROLES.includes(what)) model = modelForRole(p, what);
+      else fail(`model [<issue> | ${MODEL_ROLES.join(" | ")}] [--provider <name>] [--json]`);
+      return console.log(json ? JSON.stringify({ provider: name, for: what, model }) : model || "(default)");
+    }
     case "doctor": {
       const results = runDoctor({ offline: flag("--offline") });
       console.log(argv.includes("--json") ? JSON.stringify({ ok: !failures(results).length, version: skills.VERSION, checks: results }, null, 2) : formatDoctor(results));

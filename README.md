@@ -76,6 +76,16 @@ designSkills: {primary: oil-ui, secondary: [oil-motion-effect]}
 
 **Design skills are recommended, never required.** `designSkills` names one primary skill that leads `Design` work and up to two secondary ones; the kit recommends only `oil-ui`, and a repository puts its recommendation in `.github/apm.example.yml` (this one: `oil-ui`). The design agent uses those that are installed and designs without them otherwise. `apm-flow doctor` warns (`design.skills`) when one is missing for the dispatch provider, and the overseer then asks you once whether to install it.
 
+**Models by tier.** Each provider names a few models as tiers (claude: `light` haiku, `standard` sonnet, `deep` opus). An implementer's model follows the issue's labels (`models`, e.g. `S: standard, default: deep`), and the verifier, reviewers, planner and setup agents get theirs by role (`roles`). Before creating an agent, the overseer runs `apm-flow model <issue>` or `apm-flow model <role>`; `apm-flow model` alone lists the tiers and what uses them. The lander is the implementer called back and keeps its model. The example config carries a suggested set; put your own in `.github/apm.yml`:
+
+```yaml
+providers:
+  claude:
+    tiers: {light: haiku, standard: sonnet, deep: opus}
+    models: {S: standard, default: deep}
+    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
+```
+
 | Provider | Headless run | Review tool | Skills | Verifier |
 |---|---|---|---|---|
 | Claude Code | `claude -p` | `code-review` skill | `~/.claude/skills` | `~/.claude/agents/apm-verifier.md` |

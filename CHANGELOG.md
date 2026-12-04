@@ -4,14 +4,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- Model tiers: `providers.<name>.tiers` names models (claude built-in: `light` haiku, `standard` sonnet, `deep` opus); `models` (by label) and the new `roles` (verifier, reviewer, planner, setup) take a tier or a model id. `apm-flow model <issue|role>` prints the model to start an agent with, and the overseer uses it before creating any agent. Reviewers get `roles.reviewer` (the claude review command now passes `--model`). A revise or land run the dispatcher starts uses the issue's model, as the implementer did, instead of the CLI's default. The example config carries a suggested set.
+- `AGENTS.md` (and `CLAUDE.md`, which imports it): agents keep README.md in step with every user-visible change, in the same pull request. The README now covers the review rounds, the CI gate, design skills, one CLI on PATH, CI's labels check and releases.
+- Release workflow: a version bump merged to main tags `v<version>` and publishes a GitHub Release with that version's CHANGELOG section.
+
 ### Fixed
 
 - README's workflow diagram: a semicolon in an edge label split it into stray states (`;`, `a`, `maintainer`, `must`). The diagram now follows states.md (resume after a block, review rounds and CI before review, landing), keeps both entry states on top, and colors states by who has the ball.
-
-### Added
-
-- `AGENTS.md` (and `CLAUDE.md`, which imports it): agents keep README.md in step with every user-visible change, in the same pull request. The README now covers the review rounds, the CI gate, design skills, one CLI on PATH, CI's labels check and releases.
-- Release workflow: a version bump merged to main tags `v<version>` and publishes a GitHub Release with that version's CHANGELOG section.
 
 ## [0.3.0] - 2026-12-04
 

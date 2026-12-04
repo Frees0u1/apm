@@ -9,7 +9,9 @@
 #   maxImplementers: 3
 # providers:
 #   claude:
-#     models: { S: sonnet, default: opus }
+#     tiers: { light: haiku, standard: sonnet, deep: opus }
+#     models: { S: standard, default: deep }
+#     roles: { verifier: standard, reviewer: standard, planner: deep, setup: light }
 # notify: [notify-send, "{title}", "{message}"]
 # schedule:
 #   jobs: [report]
