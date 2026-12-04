@@ -1,0 +1,450 @@
+// New request (docs/design.md section 6): tap Request, say it, Send. The sheet closes at once; the board's server
+// drafts and files the issue and this file only shows what happens: toasts, the Requests indicator and list.
+import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
+import { useRpc, useSubscription } from "@getpaseo/plugin/client";
+import { Icon, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
+import {
+  firstLineOf, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, submitRequest, undoRequest,
+  type IssueCard, type RequestRow,
+} from "../shared/contracts";
+import { Banner, Btn, GhBanner, InlineError, msg, open, PickRow, Sheet, TABULAR, useUi, type C } from "./kit";
+
+// The words typed per repository, kept until they are sent, so closing the sheet by accident loses nothing.
+const drafts = new Map<string, string>();
+export const NO_PROVIDER = "No agent on this host can draft without tools. Choose one under Settings, Requests.";
+
+type Toast =
+  | { kind: "filing"; repo: string }
+  | { kind: "filed"; row: RequestRow }
+  | { kind: "closed"; row: RequestRow }
+  | { kind: "failed"; text: string; row?: RequestRow; words?: { repo: string; text: string } };
+
+type Ctl = {
+  rows: RequestRow[];
+  compose(repo?: string, text?: string): void;
+  openList(): void;
+};
+const RequestsContext = createContext<Ctl | null>(null);
+export const useRequests = () => useContext(RequestsContext);
+
+// Owns the feed, the sheet, the list and the toasts; the toolbar and the FAB reach them through useRequests().
+export function RequestsProvider(p: {
+  repos: string[]; current?: string; signedIn: boolean; openAgent?(agentId: string): void; onFiled(row: RequestRow): void; children: ReactNode;
+}) {
+  const { compact } = useUi();
+  const toastApi = useToast();
+  const qc = useQueryClient();
+  const submit = useRpc(submitRequest);
+  const retry = useRpc(retryRequest);
+  const undo = useRpc(undoRequest);
+  const reopen = useRpc(reopenRequest);
+  const listProviders = useRpc(requestProviders);
+  const [rows, setRows] = useState<RequestRow[]>([]);
+  const [sheet, setSheet] = useState<{ open: boolean; repo: string }>({ open: false, repo: p.current ?? p.repos[0] ?? "" });
+  const [listOpen, setListOpen] = useState(false);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const lastRepo = useRef<string | null>(null);
+  const mine = useRef(new Set<string>());
+  const seen = useRef(new Map<string, RequestRow["status"]>());
+  const providers = useQuery({ queryKey: ["apm", "request-providers"], queryFn: () => listProviders({}), enabled: sheet.open, staleTime: 30_000 });
+
+  useSubscription(requestsFeed, {}, (event) => {
+    for (const row of event.requests) {
+      const before = seen.current.get(row.id);
+      const ours = before === "filing" || (mine.current.has(row.id) && before !== row.status);
+      if (ours && row.status === "filed" && before !== "filed") {
+        setToast({ kind: "filed", row });
+        p.onFiled(row);
+      } else if (ours && row.status === "failed" && before !== "failed") {
+        setToast({ kind: "failed", text: `Couldn't file your request: ${row.error ?? "unknown error"}. Your words are kept.`, row });
+      }
+      seen.current.set(row.id, row.status);
+    }
+    setRows(event.requests);
+  });
+
+  // The filed and closed toasts stay 8 s, or until dismissed; the filing toast until the outcome replaces it.
+  useEffect(() => {
+    if (!toast || toast.kind === "filing") return;
+    const t = setTimeout(() => setToast(null), 8000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const compose = (repo?: string, text?: string) => {
+    const r = repo ?? (p.current && p.repos.includes(p.current) ? p.current : null) ?? lastRepo.current ?? p.repos[0] ?? "";
+    if (text !== undefined) drafts.set(r, text);
+    setListOpen(false);
+    setSheet({ open: true, repo: r });
+  };
+
+  const send = async (repo: string, text: string) => {
+    const requestId = newRequestId();
+    mine.current.add(requestId);
+    lastRepo.current = repo;
+    setSheet((s) => ({ ...s, open: false }));
+    setToast({ kind: "filing", repo });
+    try {
+      await submit({ repo, text, requestId });
+      drafts.delete(repo);
+    } catch (e) {
+      setToast({ kind: "failed", text: `Couldn't file your request: ${msg(e)}. Your words are kept.`, words: { repo, text } });
+    }
+  };
+
+  const act = async (id: string, label: string, work: () => Promise<unknown>) => {
+    setBusy(`${id}:${label}`);
+    try {
+      await work();
+    } catch (e) {
+      toastApi.error(msg(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const doUndo = (row: RequestRow) => act(row.id, "close", async () => {
+    const { number } = await undo({ requestId: row.id });
+    setToast({ kind: "closed", row: { ...row, number } });
+    void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
+  });
+  const doReopen = (row: RequestRow) => act(row.id, "reopen", async () => {
+    await reopen({ requestId: row.id });
+    setToast(null);
+    toastApi.show(`Reopened #${row.number}`, { variant: "success" });
+    void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
+  });
+  const doRetry = (row: RequestRow) => act(row.id, "retry", async () => {
+    mine.current.add(row.id);
+    seen.current.set(row.id, "filing");
+    await retry({ requestId: row.id });
+  });
+  const change = (row: RequestRow) => {
+    if (row.agentId && p.openAgent) {
+      setListOpen(false);
+      setToast(null);
+      p.openAgent(row.agentId);
+    }
+  };
+
+  const noProvider = sheet.open && providers.data && !providers.data.current ? NO_PROVIDER : null;
+  const ctl: Ctl = { rows, compose, openList: () => setListOpen(true) };
+  return (
+    <RequestsContext.Provider value={ctl}>
+      {p.children}
+      {toast ? (
+        <RequestToast toast={toast} busy={busy} canChange={!!p.openAgent} onDismiss={() => setToast(null)}
+          onChange={change} onUndo={doUndo} onReopen={doReopen}
+          onEdit={(w) => { setToast(null); compose(w.repo, w.text); }} onOpenList={() => { setToast(null); setListOpen(true); }} />
+      ) : null}
+      <ComposeSheet open={sheet.open} repo={sheet.repo} repos={p.repos} compact={compact} toast={toastApi}
+        blocked={noProvider} signedIn={p.signedIn} loading={providers.isLoading}
+        onRepo={(repo) => setSheet((s) => ({ ...s, repo }))} onClose={() => setSheet((s) => ({ ...s, open: false }))} onSend={send} />
+      <RequestsList open={listOpen} rows={rows} busy={busy} canChange={!!p.openAgent} onClose={() => setListOpen(false)}
+        onChange={change} onCloseIssue={doUndo} onRetry={doRetry} onEdit={(row) => compose(row.repo, row.text)} />
+    </RequestsContext.Provider>
+  );
+}
+
+/* ---------- Compose: one field and Send (6.3) ---------- */
+
+function ComposeSheet(p: {
+  open: boolean; repo: string; repos: string[]; compact: boolean; toast: ToastApi; blocked: string | null; signedIn: boolean; loading: boolean;
+  onRepo(repo: string): void; onClose(): void; onSend(repo: string, text: string): void;
+}) {
+  const [text, setText] = useState("");
+  const [picking, setPicking] = useState(false);
+  useEffect(() => {
+    if (p.open) {
+      setText(drafts.get(p.repo) ?? "");
+      setPicking(false);
+    }
+  }, [p.open, p.repo]);
+  const edit = (v: string) => {
+    setText(v);
+    drafts.set(p.repo, v);
+  };
+  const canSend = text.trim().length > 0 && !p.blocked && p.signedIn;
+  const send = () => { if (canSend) p.onSend(p.repo, text.trim()); };
+  return (
+    <Sheet title="New request" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 16, gap: 12 }}>
+      <ComposeBody {...p} text={text} picking={picking} canSend={canSend} onText={edit} onPicking={setPicking} onSendNow={send} />
+    </Sheet>
+  );
+}
+
+function ComposeBody(p: {
+  repo: string; repos: string[]; toast: ToastApi; blocked: string | null; signedIn: boolean; loading: boolean;
+  text: string; picking: boolean; canSend: boolean;
+  onRepo(repo: string): void; onText(v: string): void; onPicking(v: boolean): void; onSendNow(): void;
+}) {
+  const { c, compact } = useUi();
+  const [focused, setFocused] = useState(false);
+  const multi = p.repos.length > 1;
+  return (
+    <View style={{ gap: 12 }}>
+      {multi ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={`Repository: ${p.repo}. Change`} aria-expanded={p.picking} onPress={() => p.onPicking(!p.picking)}
+          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 4, minHeight: compact ? 44 : 28, opacity: pressed ? 0.85 : 1 })}>
+          <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{p.repo}</Text>
+          <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+        </Pressable>
+      ) : <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{p.repo}</Text>}
+      {p.picking ? (
+        <View>
+          {p.repos.map((r) => <PickRow key={r} label={r} current={r === p.repo} onPress={() => { p.onRepo(r); p.onPicking(false); }} />)}
+        </View>
+      ) : null}
+      {!p.signedIn ? <GhBanner toast={p.toast} /> : p.blocked ? <Banner text={p.blocked} /> : null}
+      <View style={{ borderRadius: 12, borderWidth: 1, borderColor: focused ? c.foregroundMuted : c.border, backgroundColor: c.surface0, padding: 12, gap: 8 }}>
+        <TextInput multiline autoFocus value={p.text} onChangeText={p.onText} accessibilityLabel="Your request" textAlignVertical="top"
+          placeholder="Say what you need, in your own words." placeholderTextColor={c.foregroundMuted}
+          onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+          onKeyPress={(e) => {
+            // Cmd/Ctrl+Enter sends on wide layouts (react-native-web passes the modifier keys).
+            const k = e.nativeEvent as unknown as { key: string; metaKey?: boolean; ctrlKey?: boolean };
+            if (!compact && k.key === "Enter" && (k.metaKey || k.ctrlKey)) p.onSendNow();
+          }}
+          style={{ minHeight: compact ? 120 : 132, fontSize: compact ? 16 : 14, lineHeight: compact ? 22 : 20, color: c.foreground, padding: 0,
+            ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}) }} />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <Text style={{ flex: 1, fontSize: 12, color: c.foregroundMuted }}>Filed as an issue in a minute. Change it later in the agent's chat.</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Send request" accessibilityState={{ disabled: !p.canSend }} disabled={!p.canSend} onPress={p.onSendNow}
+            style={({ pressed }) => ({
+              height: compact ? 44 : 36, minWidth: compact ? 44 : 36, paddingHorizontal: 14, borderRadius: compact ? 22 : 8, backgroundColor: c.accent,
+              flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, opacity: !p.canSend ? 0.5 : pressed ? 0.85 : 1,
+            })}>
+            {p.loading ? <ActivityIndicator size="small" color={c.accentForeground} /> : <Icon name="ArrowUp" size={14} color={c.accentForeground} />}
+            <Text style={{ fontSize: 13, fontWeight: "600", color: c.accentForeground }}>Send</Text>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/* ---------- Toasts with real buttons (6.7) ---------- */
+
+function RequestToast(p: {
+  toast: Toast; busy: string | null; canChange: boolean; onDismiss(): void; onChange(r: RequestRow): void; onUndo(r: RequestRow): void; onReopen(r: RequestRow): void;
+  onEdit(w: { repo: string; text: string }): void; onOpenList(): void;
+}) {
+  const { c, compact, reduceMotion } = useUi();
+  const t = p.toast;
+  const button = (label: string, a11y: string, onPress: () => void, busy?: boolean) => (
+    <Pressable key={label} accessibilityRole="button" accessibilityLabel={a11y} disabled={busy} onPress={onPress}
+      style={({ pressed }) => ({ minHeight: compact ? 44 : 32, paddingHorizontal: 12, borderRadius: 6, justifyContent: "center", backgroundColor: c.surface2, opacity: busy ? 0.5 : pressed ? 0.85 : 1 })}>
+      <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{busy ? "…" : label}</Text>
+    </Pressable>
+  );
+  let icon: ReactNode;
+  let title: string;
+  let sub: string | null = null;
+  let actions: ReactNode[] = [];
+  if (t.kind === "filing") {
+    icon = reduceMotion ? <Icon name="LoaderCircle" size={16} color={c.foregroundMuted} /> : <ActivityIndicator size="small" color={c.foregroundMuted} />;
+    title = "Filing your request…";
+    sub = `in ${t.repo} · we'll notify you`;
+  } else if (t.kind === "filed") {
+    const r = t.row;
+    icon = <Icon name="CircleCheck" size={16} color={c.statusSuccess} />;
+    title = `Filed #${r.number} in ${r.state ?? "Triage"}`;
+    sub = r.title;
+    actions = [
+      r.url ? button("Open", `Open #${r.number} on GitHub`, () => open(r.url!)) : null,
+      p.canChange && r.agentId ? button("Change", `Change #${r.number} in the agent's chat`, () => p.onChange(r)) : null,
+      button("Undo", `Undo: close #${r.number} as not planned`, () => p.onUndo(r), p.busy === `${r.id}:close`),
+    ];
+  } else if (t.kind === "closed") {
+    icon = <Icon name="CircleCheck" size={16} color={c.foregroundMuted} />;
+    title = `Closed #${t.row.number} as not planned`;
+    actions = [button("Reopen", `Reopen #${t.row.number}`, () => p.onReopen(t.row), p.busy === `${t.row.id}:reopen`)];
+  } else {
+    icon = <Icon name="AlertCircle" size={16} color={c.statusDanger} />;
+    title = t.text;
+    actions = [
+      t.words ? button("Edit", "Edit the request", () => p.onEdit(t.words!)) : null,
+      t.row ? button("Requests", "Open the Requests list", p.onOpenList) : null,
+    ];
+  }
+  return (
+    <View pointerEvents="box-none" style={{ position: "absolute", left: compact ? 12 : undefined, right: compact ? 12 : 16, bottom: compact ? 84 : 16, width: compact ? undefined : 400 }}>
+      <View accessibilityRole="alert" accessibilityLiveRegion="polite"
+        style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: 12, padding: 12, gap: 10, shadowColor: "#000", shadowOpacity: 0.15, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+          <View style={{ paddingTop: 2 }}>{icon}</View>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}>{title}</Text>
+            {sub ? <Text numberOfLines={2} style={{ fontSize: 13, color: c.foregroundMuted }}>{sub}</Text> : null}
+          </View>
+          <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" onPress={p.onDismiss} hitSlop={10}>
+            <Icon name="X" size={16} color={c.foregroundMuted} />
+          </Pressable>
+        </View>
+        {actions.some(Boolean) ? <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>{actions}</View> : null}
+      </View>
+    </View>
+  );
+}
+
+/* ---------- Requests indicator and list ---------- */
+
+const counts = (rows: RequestRow[]) => ({ filing: rows.filter((r) => r.status === "filing").length, failed: rows.filter((r) => r.status === "failed").length });
+
+// Wide: a chip "Filing 1" / "1 failed" left of New request, or a quiet "Requests" while filed rows stay.
+export function RequestsIndicator() {
+  const ctl = useRequests();
+  const { c, compact } = useUi();
+  if (!ctl || !ctl.rows.length) return null;
+  const { filing, failed } = counts(ctl.rows);
+  const words = failed ? `${failed} failed` : filing ? `Filing ${filing}` : "Requests";
+  if (compact) {
+    const n = failed || filing;
+    const label = failed ? `Requests, ${failed} failed` : filing ? `Requests, ${filing} filing` : "Requests";
+    return (
+      <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={ctl.openList} hitSlop={2}
+        style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 6, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.85 : 1 })}>
+        <Icon name={failed ? "AlertCircle" : "Inbox"} size={16} color={failed ? c.statusDanger : c.foregroundMuted} />
+        {n ? (
+          <View style={{ position: "absolute", top: 4, right: 4, minWidth: 16, height: 16, borderRadius: 8, paddingHorizontal: 4, alignItems: "center", justifyContent: "center", backgroundColor: failed ? c.statusDanger : c.accent }}>
+            <Text style={{ fontSize: 10, fontWeight: "700", color: failed ? c.surface0 : c.accentForeground, fontVariant: TABULAR }}>{n}</Text>
+          </View>
+        ) : null}
+      </Pressable>
+    );
+  }
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Requests: ${words}`} onPress={ctl.openList}
+      style={(s) => ({ height: 28, paddingHorizontal: 10, borderRadius: 14, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
+        backgroundColor: (s as { hovered?: boolean }).hovered || s.pressed ? c.surface2 : "transparent" })}>
+      {failed ? <Icon name="AlertCircle" size={14} color={c.statusDanger} />
+        : filing ? <ActivityIndicator size="small" color={c.foregroundMuted} />
+        : <Icon name="Inbox" size={14} color={c.foregroundMuted} />}
+      <Text style={{ fontSize: 12, fontWeight: "500", color: failed ? c.statusDanger : c.foreground, fontVariant: TABULAR }}>{words}</Text>
+    </Pressable>
+  );
+}
+
+export function NewRequestButton() {
+  const ctl = useRequests();
+  if (!ctl) return null;
+  return <Btn kind="secondary" icon="Plus" label="New request" a11y="New request" onPress={() => ctl.compose()} />;
+}
+
+// Compact: the floating Request button (decision B).
+export function RequestFab() {
+  const ctl = useRequests();
+  const { c } = useUi();
+  if (!ctl) return null;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel="New request" onPress={() => ctl.compose()}
+      style={({ pressed }) => ({ position: "absolute", right: 16, bottom: 16, width: 56, height: 56, borderRadius: 28, backgroundColor: c.accent, alignItems: "center", justifyContent: "center",
+        opacity: pressed ? 0.85 : 1, shadowColor: "#000", shadowOpacity: 0.2, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 5 })}>
+      <Icon name="Plus" size={22} color={c.accentForeground} />
+    </Pressable>
+  );
+}
+
+const clock = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
+function RequestsList(p: {
+  open: boolean; rows: RequestRow[]; busy: string | null; canChange: boolean; onClose(): void;
+  onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onEdit(r: RequestRow): void;
+}) {
+  const [now, setNow] = useState(Date.now());
+  const ticking = p.open && p.rows.some((r) => r.status === "filing");
+  useEffect(() => {
+    if (!ticking) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [ticking]);
+  return (
+    <Sheet title="Requests" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 16, gap: 8 }}>
+      <RequestsListBody {...p} now={now} />
+    </Sheet>
+  );
+}
+
+function RequestsListBody(p: {
+  rows: RequestRow[]; busy: string | null; canChange: boolean; now: number;
+  onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onEdit(r: RequestRow): void;
+}) {
+  const { c, multi } = useUi();
+  if (!p.rows.length) return <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No requests in the last day.</Text>;
+  return (
+    <View style={{ gap: 8 }}>
+      {p.rows.map((r) => {
+        const where = multi ? ` · ${r.repo}` : "";
+        let line: ReactNode;
+        let actions: ReactNode[] = [];
+        if (r.status === "filing") line = <Text style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>Filing · {clock(p.now - Date.parse(r.startedAt))}{where}</Text>;
+        else if (r.status === "filed") {
+          line = <Text style={{ fontSize: 12, color: c.foregroundMuted }}>Filed #{r.number} · {r.state}{r.similar.length ? ` · similar: ${r.similar.map((n) => `#${n}`).join(", ")}` : ""}{where}</Text>;
+          if (!r.archived) actions = [
+            p.canChange && r.agentId ? <Btn key="change" kind="secondary" label="Change" a11y={`Change #${r.number} in the agent's chat`} onPress={() => p.onChange(r)} /> : null,
+            <Btn key="close" kind="secondary" label={p.busy === `${r.id}:close` ? "Closing…" : "Close"} a11y={`Close #${r.number} as not planned`} disabled={p.busy === `${r.id}:close`} onPress={() => p.onCloseIssue(r)} />,
+          ];
+          if (r.url) actions.unshift(<Btn key="open" kind="quiet" label="Open" a11y={`Open #${r.number} on GitHub`} onPress={() => open(r.url!)} />);
+        } else if (r.status === "closed") line = <Text style={{ fontSize: 12, color: c.foregroundMuted }}>Closed #{r.number} as not planned{where}</Text>;
+        else {
+          line = <InlineError text={r.error ?? "Couldn't file this request"} />;
+          actions = [
+            <Btn key="edit" kind="quiet" label="Edit" a11y="Edit the request" onPress={() => p.onEdit(r)} />,
+            <Btn key="retry" kind="secondary" label={p.busy === `${r.id}:retry` ? "Retrying…" : "Retry"} a11y="Retry the request" disabled={p.busy === `${r.id}:retry`} onPress={() => p.onRetry(r)} />,
+          ];
+        }
+        return (
+          <View key={r.id} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 12, gap: 6, backgroundColor: c.surface1 }}>
+            <Text numberOfLines={2} style={{ fontSize: 14, fontWeight: "500", color: c.foreground }}>{r.title ?? firstLineOf(r.text)}</Text>
+            {line}
+            {actions.some(Boolean) ? <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>{actions}</View> : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+/* ---------- The issue card in the agent's chat (timeline renderer) ---------- */
+
+const verbLine = (d: IssueCard) =>
+  d.verb === "filed" ? `Filed #${d.number} in ${d.repo}` : d.verb === "updated" ? `Updated #${d.number}` : d.verb === "closed" ? `Closed #${d.number}` : null;
+
+export function IssueCardItem({ item, theme }: PluginTimelineItemProps<IssueCard>) {
+  const c: C = theme.colors;
+  const d = item.data;
+  if (d.verb === "note") {
+    return (
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, paddingVertical: 6 }}>
+        <Icon name="Info" size={14} color={c.foregroundMuted} />
+        <Text style={{ flexShrink: 1, fontSize: 13, color: c.foregroundMuted }}>{d.text}</Text>
+      </View>
+    );
+  }
+  const tags = [d.type, d.state, ...d.labels.filter((l) => l !== d.state)].filter((x): x is string => !!x);
+  return (
+    <Pressable accessibilityRole={d.url ? "link" : undefined} disabled={!d.url} onPress={() => d.url && open(d.url)}
+      style={({ pressed }) => ({ borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 12, gap: 6, backgroundColor: c.surface1, opacity: pressed ? 0.85 : 1 })}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Icon name="CircleCheck" size={14} color={d.verb === "closed" ? c.foregroundMuted : c.statusSuccess} />
+        <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{verbLine(d)}</Text>
+      </View>
+      {d.title ? <Text style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}>{d.title}</Text> : null}
+      {tags.length ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+          {tags.map((t) => (
+            <View key={t} style={{ borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, backgroundColor: c.surface2 }}>
+              <Text style={{ fontSize: 11, fontWeight: "500", color: c.foreground }}>{t}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {d.text ? <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{d.text}</Text> : null}
+    </Pressable>
+  );
+}

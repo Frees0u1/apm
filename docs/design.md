@@ -371,7 +371,7 @@ Everything stays inside `client/`; `shared/contracts.ts` changes are marked as s
 
 ## 6. New request (issue #6)
 
-Status: **design draft, second version**, not implemented.
+Status: **accepted** (second version) and implemented in PR #14. Decisions 4 and 5 had no answer when the build started, so it takes the recommended options: `Triage` by default, and providers without a restricted mode are not offered.
 
 **One step for the maintainer:** tap Request, say what you need in your own words, Send. That is all. An agent on the Paseo host turns the words into an issue in the repository's own format, the board files it, and Paseo tells you when it is there. To change the issue afterwards you talk to that same agent in Paseo's own agent chat ("make it P1", "it also happens in landscape"), and the board updates the issue. The first version had a type picker, a review screen with title, body, label and state controls, an edit mode and a redraft field before anything was filed. The maintainer asked for fewer manual steps (PR #14), so this version takes all of them out. Every part it uses already exists in Paseo 0.18.2 (6.2).
 
@@ -555,6 +555,16 @@ Decided on PR #14: 1. compact entry point **B**, floating button; 2. **no prefix
 - Letting the agent read the code to add pointers, once a provider's read-only mode is verified.
 
 ### 6.14 Not verified
+
+Checked during the implementation, against a separate Paseo 0.18.2 daemon on the build machine (Claude Code, `claude-opus-5-5`), with the real `draftPrompt()` and the kit's forms, filing nothing:
+
+- `providers.listModes` reports `colorTier`: Claude `plan` is `planning` and `default` is `safe`; Codex has only `moderate` and `dangerous` modes, so it is not offered (decision 5).
+- In plan mode, asked for JSON only, Claude answered with the fenced JSON and no tool call, and the run ended `idle` without an `ExitPlanMode` permission stop. Open questions went into the body as asked. A second message in the same chat ("make it P2, and it also happens in landscape") came back as the same JSON with `action: "update"` and `Priority:P2`.
+- Timeline entries carry `turnId`, so the finished turn can be read and checked for tool calls.
+- `agents.create` requires `provider/model`: the board always names a model (the chosen one, else the provider's default).
+- The plugin loads in that daemon ("Plugin ready").
+
+Still open:
 
 - `outputSchema` per provider, and whether it applies to later turns sent from Paseo's chat. If not, the prompt (and Claude's `systemPrompt`) asks for a fenced JSON block at the end of every answer, which the board parses.
 - Whether a timeline transformer can fold the agent's JSON answer in the chat, and whether `timeline.append` from the plugin server shows in the agent's chat on a phone.

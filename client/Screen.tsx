@@ -1,43 +1,29 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { openExternalUrl, useRpc, useSettings } from "@getpaseo/plugin/client";
+import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import {
-  copyText, FlatList, Icon, Loading, Markdown, Modal, ScrollView, SettingsCard, SettingsInput, SettingsRow, SettingsSection,
-  TextInput, useToast, type ToastApi,
+  FlatList, Icon, Loading, Markdown, ScrollView, SettingsCard, SettingsInput, SettingsRow, SettingsSection,
+  TextInput, useToast,
 } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AccessibilityInfo, ActivityIndicator, Platform, Pressable, RefreshControl, Text, View,
+  AccessibilityInfo, Platform, Pressable, RefreshControl, Text, View,
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  apmSettings, approvePr, boardIssues, boardPrs, checkRepos, commentIssue, GH_SIGNED_OUT, importLegacy, keyOf, legacyConfig, listRepos, moveIssue, prSummary, repoName,
-  repoWorkflows, selfApprovePr, settingsSchema, STALE_HEAD, unblockTarget, whoami, type Issue, type Pr, type Settings,
+  apmSettings, approvePr, boardIssues, boardPrs, checkRepos, commentIssue, importLegacy, keyOf, legacyConfig, listRepos, moveIssue, prSummary, repoName,
+  repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_HEAD, unblockTarget, whoami, type Issue, type Pr, type Settings,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
-import { age, enterChoice, errorText, firstLine, matchesRepo, neededPreview } from "./format";
+import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type PressState, type Ui } from "./kit";
+import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
+import { age, enterChoice, firstLine, matchesRepo, neededPreview } from "./format";
 
-type C = PluginScreenProps["theme"]["colors"];
-// multi: several repositories are on the boards, so cards name their repository.
-type Ui = { c: C; compact: boolean; touch: boolean; reduceMotion: boolean; multi: boolean };
 type BoardView = "tasks" | "reviews";
 // Plugin settings as loaded, the gh login, and a save that throws so mutations can show why it failed.
 type ConfigData = { settings: Settings; user: string | null; error: string | null; save(next: Settings): Promise<void> };
 
-const UiContext = createContext<Ui | null>(null);
-function useUi(): Ui {
-  const ui = useContext(UiContext);
-  if (!ui) throw new Error("APM: useUi() called outside UiContext. Render host Modal content through <Sheet>.");
-  return ui;
-}
 const REFRESH_MS = 60_000;
-const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
-const TABULAR = ["tabular-nums"] as ["tabular-nums"];
-const msg = (e: unknown) => errorText(e instanceof Error ? e.message : String(e));
-const signedOut = (e: unknown) => msg(e).includes(GH_SIGNED_OUT);
-const open = (url: string) => void openExternalUrl(url).catch(() => {});
-// react-native-web passes `hovered` to Pressable style functions; RN's types only declare `pressed`.
-type PressState = { pressed: boolean; hovered?: boolean };
 
 function useReduceMotion() {
   const [on, setOn] = useState(false);
@@ -75,8 +61,14 @@ function useLegacyImport(state: ReturnType<typeof useSettings<typeof settingsSch
   }, [state.status]); // eslint-disable-line react-hooks/exhaustive-deps -- once the settings are ready
 }
 
-export function ApmScreen({ theme, layout }: PluginScreenProps) {
+// The issue a New request just filed: its card is outlined for 2 s (docs/design.md 6.4 step 7).
+const HighlightContext = createContext<string | null>(null);
+
+export function ApmScreen({ theme, layout, params, navigation }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
+  const qc = useQueryClient();
+  const [highlight, setHighlight] = useState<string | null>(null);
+  const [compose, setCompose] = useState<{ open: number; list: number }>({ open: 0, list: 0 });
   const store = useSettings(apmSettings);
   useLegacyImport(store);
   const fetchUser = useRpc(whoami);
@@ -104,6 +96,25 @@ export function ApmScreen({ theme, layout }: PluginScreenProps) {
     },
   } : null;
   const retry = () => { void store.reload(); void who.refetch(); };
+  // Show a filed issue: the Tasks board, the card outlined, the list fetched again so the card is there.
+  const showIssue = (repo: string, number: number) => {
+    setView("tasks");
+    setSettingsOpen(false);
+    setHighlight(`${repo}#${number}`);
+    void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
+  };
+  useEffect(() => {
+    if (!highlight) return;
+    const t = setTimeout(() => setHighlight(null), 2000);
+    return () => clearTimeout(t);
+  }, [highlight]);
+  // Screen params from a notification or the command center: issue (+repo), requests, compose.
+  const paramKey = JSON.stringify(params ?? {});
+  useEffect(() => {
+    if (params?.issue && params.repo) showIssue(params.repo, Number(params.issue));
+    if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));
+    if (params?.compose) setCompose((x) => ({ ...x, open: x.open + 1 }));
+  }, [paramKey]);
 
   let body: ReactNode;
   if (store.status === "loading" || who.isLoading) body = <Loading />;
@@ -120,13 +131,19 @@ export function ApmScreen({ theme, layout }: PluginScreenProps) {
   else {
     const pick = (k: string) => setPicked((p) => ({ ...p, [view]: k }));
     body = (
-      <>
+      <RequestsProvider repos={repos} current={repos.length === 1 ? repos[0] : undefined} signedIn={!!data.user}
+        openAgent={navigation ? (agentId) => navigation.openAgent({ agentId }) : undefined}
+        onFiled={(row) => { if (row.number) showIssue(row.repo, row.number); }}>
+        <OpenRequests signal={compose} />
         <Toolbar view={settingsOpen ? null : view} repos={repos} toReview={toReview} settings={settingsOpen}
           onView={(v) => { setView(v); setSettingsOpen(false); }} onSettings={() => setSettingsOpen(!settingsOpen)} />
-        {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
-          : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} />
-          : <ReviewBoard picked={picked.reviews} onPick={pick} />}
-      </>
+        <HighlightContext.Provider value={highlight}>
+          {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
+            : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} />
+            : <ReviewBoard picked={picked.reviews} onPick={pick} />}
+        </HighlightContext.Provider>
+        {ui.compact && !settingsOpen ? <RequestFab /> : null}
+      </RequestsProvider>
     );
   }
   return (
@@ -136,7 +153,15 @@ export function ApmScreen({ theme, layout }: PluginScreenProps) {
   );
 }
 
-/* ---------- Toolbar: Tasks | Reviews on the left; repo, refresh and settings on the right ---------- */
+// Opens the sheet or the Requests list when a screen param asks for it (inside the provider, which owns them).
+function OpenRequests({ signal }: { signal: { open: number; list: number } }) {
+  const ctl = useRequests();
+  useEffect(() => { if (signal.open && ctl) ctl.compose(); }, [signal.open]);
+  useEffect(() => { if (signal.list && ctl) ctl.openList(); }, [signal.list]);
+  return null;
+}
+
+/* ---------- Toolbar: Tasks | Reviews on the left; requests, repo, refresh and settings on the right ---------- */
 
 function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number; settings: boolean; onView(v: BoardView): void; onSettings(): void }) {
   const { c, compact } = useUi();
@@ -163,6 +188,8 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
         {segment("tasks", "Tasks")}
       </View>
       <View style={{ flex: 1 }} />
+      <RequestsIndicator />
+      {compact ? null : <NewRequestButton />}
       {compact ? null : (
         p.repos.length > 1 ? <Text accessibilityLabel={p.repos.join(", ")} style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{p.repos.length} repos</Text> : (
         <Pressable accessibilityRole="link" accessibilityLabel={`Open ${p.repos[0]} on GitHub`} onPress={() => open(`https://github.com/${p.repos[0]}`)}
@@ -327,28 +354,13 @@ function Multiline({ label, initial, onChange, hideLabel, mono, minHeight = 88, 
   );
 }
 
-// One choice in a host Modal list (Move sheet, repository picker). The current choice is checked and inert.
-function PickRow({ label, current, onPress, detail }: { label: string; current: boolean; onPress(): void; detail?: ReactNode }) {
-  const { c, compact } = useUi();
-  return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected: current, disabled: current }} disabled={current} onPress={onPress}
-      style={(s) => ({
-        minHeight: compact ? 48 : 44, paddingHorizontal: 16, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 8,
-        backgroundColor: !current && ((s as PressState).pressed || (s as PressState).hovered) ? c.surface2 : "transparent",
-      })}>
-      <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, fontWeight: "500", color: current ? c.foregroundMuted : c.foreground }}>{label}</Text>
-      {detail}
-      {current ? <Icon name="Check" size={16} color={c.foregroundMuted} /> : null}
-    </Pressable>
-  );
-}
-
 function IssueCard(p: { issue: Issue; blocked: boolean; moving: boolean; onMove(): void; onOpenBlocked(): void; onDragStart(): void; onDragEnd(): void }) {
   const { c, compact, reduceMotion, multi } = useUi();
   const { issue } = p;
+  const highlight = useContext(HighlightContext);
   return (
     <Draggable id={keyOf(issue)} reduceMotion={reduceMotion} onStart={p.onDragStart} onEnd={p.onDragEnd}>
-      <Card>
+      <Card outlined={highlight === keyOf(issue)}>
         <TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} />
         {p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
         <View style={{ flexDirection: "row", alignItems: "center", minHeight: 24 }}>
@@ -705,6 +717,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
   const save = useSaveSettings(data);
   const form = useRef({ ghUser: data.settings.ghUser, ghPath: data.settings.ghPath });
   const [repos, setRepos] = useState(data.settings.repos);
+  const [requests, setRequests] = useState(data.settings.requests);
   const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>({});
   const mut = useMutation({
     mutationFn: (next: Settings) => save(next),
@@ -720,7 +733,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
     onError: (e) => setErrors(msg(e).includes("Repository not found") ? { repos: msg(e) } : { other: msg(e) }),
   });
   const submit = () => {
-    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ...form.current });
+    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ...form.current, requests });
     if (!parsed.success) {
       const next: typeof errors = {};
       for (const i of parsed.error.issues) next[FIELDS.find((f) => f === i.path[0]) ?? "other"] ??= i.message;
@@ -755,6 +768,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
             {input("ghPath", "gh path", "gh")}
           </SettingsCard>
         </SettingsSection>
+        <RequestSettings value={requests} onChange={setRequests} />
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={onDone} />
@@ -768,11 +782,51 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
   );
 }
 
+// New request (docs/design.md 6.9): which agent drafts issues on this host, and with which model.
+function RequestSettings({ value, onChange }: { value: Settings["requests"]; onChange(v: Settings["requests"]): void }) {
+  const { c } = useUi();
+  const list = useRpc(requestProviders);
+  const [picking, setPicking] = useState<"provider" | "model" | null>(null);
+  const q = useQuery({ queryKey: ["apm", "request-providers", value.provider], queryFn: () => list({ provider: value.provider || undefined }) });
+  const providers = q.data?.providers ?? [];
+  const shown = value.provider || q.data?.current || "";
+  const label = (id: string) => providers.find((x) => x.id === id)?.label ?? id;
+  const modelLabel = value.model ? q.data?.models.find((m) => m.id === value.model)?.label ?? value.model : "Provider default";
+  const text = (t: string, muted?: boolean) => <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, color: muted ? c.foregroundMuted : c.foreground }}>{t}</Text>;
+  return (
+    <SettingsSection title="Requests">
+      <SettingsCard>
+        {q.error ? <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}><InlineError text={`Couldn't list the host's agents: ${msg(q.error)}`} onRetry={() => void q.refetch()} /></View> : null}
+        <SettingsRow label="Drafting agent" hint="Runs on this host in Plan Mode, in an empty folder. It sees only your request and the repository's forms and labels; the board files the issue as you.">
+          <Btn kind="secondary" label={q.isLoading ? "…" : shown ? label(shown) : "None available"} iconRight="ChevronDown" a11y="Choose the drafting agent" onPress={() => setPicking("provider")} />
+        </SettingsRow>
+        <SettingsRow label="Model">
+          <Btn kind="secondary" label={modelLabel} iconRight="ChevronDown" a11y="Choose the drafting model" disabled={!shown} onPress={() => setPicking("model")} />
+        </SettingsRow>
+      </SettingsCard>
+      <Sheet title={picking === "model" ? "Model" : "Drafting agent"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: 8 }}>
+        {picking === "provider" ? providers.map((x) => (
+          <PickRow key={x.id} label={x.label} current={x.id === shown} disabled={!x.available || !x.mode}
+            detail={!x.available ? text("Not available", true) : !x.mode ? text("No restricted mode", true) : null}
+            onPress={() => { onChange({ provider: x.id, model: "" }); setPicking(null); }} />
+        )) : [
+          <PickRow key="" label="Provider default" current={!value.model} onPress={() => { onChange({ provider: shown, model: "" }); setPicking(null); }} />,
+          ...(q.data?.models ?? []).map((m) => (
+            <PickRow key={m.id} label={m.label} current={m.id === value.model} onPress={() => { onChange({ provider: shown, model: m.id }); setPicking(null); }} />
+          )),
+        ]}
+      </Sheet>
+    </SettingsSection>
+  );
+}
+
 // Read-only: the workflow values in effect per repository, and where they come from.
 function Workflows() {
   const { c } = useUi();
   const fetch = useRpc(repoWorkflows);
+  const fetchFormats = useRpc(repoFormats);
   const q = useQuery({ queryKey: ["apm", "workflows"], queryFn: () => fetch({}) });
+  const formats = useQuery({ queryKey: ["apm", "workflows", "formats"], queryFn: () => fetchFormats({}) });
   const value = (text: string) => <Text selectable style={{ flexShrink: 1, fontSize: 13, color: c.foreground, fontFamily: MONO }}>{text}</Text>;
   return (
     <SettingsSection title="Workflow">
@@ -788,6 +842,19 @@ function Workflows() {
             <SettingsRow label="Unblock to">{value(unblockTarget(w.workflow) ?? "None")}</SettingsRow>
             <SettingsRow label="Approve own PRs with">{value(w.workflow.selfApprove || "Off")}</SettingsRow>
             <SettingsRow label="Verdict pattern">{value(w.workflow.verdictPattern)}</SettingsRow>
+            {(() => {
+              const f = formats.data?.formats.find((x) => x.repo === w.repo);
+              const source = f ? (f.source === "repository" ? ".github/ISSUE_TEMPLATE" : "the kit's forms") : undefined;
+              return (
+                <SettingsRow label="Issue formats" hint={f?.error ?? (source ? `From ${source}` : undefined)}>
+                  {value(f ? f.names.join(", ") || "None" : formats.isLoading ? "…" : "Unknown")}
+                </SettingsRow>
+              );
+            })()}
+            <SettingsRow label="New requests land in" hint={w.workflow.intake.state === "Backlog" ? "Agents may pick these up without a review" : undefined}>
+              {value(w.workflow.intake.state)}
+            </SettingsRow>
+            <SettingsRow label="Issue language">{value(w.workflow.intake.language || "Same as the request")}</SettingsRow>
           </SettingsCard>
         ))}
     </SettingsSection>
@@ -1013,22 +1080,13 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
 
 /* ---------- Small components ---------- */
 
-// Host Modal content renders outside the plugin's React tree on native, so context does not reach it: re-provide it.
-// Every host Modal in this plugin goes through Sheet.
-function Sheet(p: { title: string; open: boolean; onOpenChange(open: boolean): void; contentContainerStyle?: ViewStyle; children: ReactNode }) {
-  const ui = useUi();
-  return (
-    <Modal title={p.title} open={p.open} onOpenChange={p.onOpenChange}>
-      <Modal.Content contentContainerStyle={p.contentContainerStyle}>
-        <UiContext.Provider value={ui}>{p.children}</UiContext.Provider>
-      </Modal.Content>
-    </Modal>
-  );
-}
-
-function Card({ children }: { children: ReactNode }) {
+function Card({ children, outlined }: { children: ReactNode; outlined?: boolean }) {
   const { c } = useUi();
-  return <View style={{ backgroundColor: c.surface1, borderRadius: 8, borderWidth: 1, borderColor: c.border, padding: 12, gap: 8 }}>{children}</View>;
+  return (
+    <View style={{ backgroundColor: c.surface1, borderRadius: 8, borderWidth: outlined ? 2 : 1, borderColor: outlined ? c.accent : c.border, padding: outlined ? 11 : 12, gap: 8 }}>
+      {children}
+    </View>
+  );
 }
 
 function TitleLink({ title, url, label }: { title: string; url: string; label: string }) {
@@ -1049,89 +1107,9 @@ function Meta({ children, label }: { children: ReactNode; label?: string }) {
 const refOf = (x: { repo: string; number: number }, multi: boolean) => (multi ? `${x.repo}#${x.number}` : `#${x.number}`);
 const tagOf = (x: { repo: string }, multi: boolean) => (multi ? `${x.repo.split("/")[1]} · ` : "");
 
-function Btn(p: {
-  kind: "quiet" | "secondary" | "accent" | "primary"; label: ReactNode; a11y: string; onPress(): void;
-  icon?: string; iconRight?: string; disabled?: boolean; full?: boolean; expanded?: boolean;
-}) {
-  const { c, touch } = useUi();
-  const fg = p.kind === "accent" ? c.accentForeground : p.kind === "primary" ? c.surface0 : p.kind === "quiet" ? c.foregroundMuted : c.foreground;
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={p.a11y} aria-expanded={p.expanded} disabled={p.disabled} onPress={p.onPress}
-      hitSlop={touch ? undefined : 2}
-      style={(s) => ({
-        minHeight: touch || p.full ? 44 : 32, paddingHorizontal: p.kind === "quiet" ? 8 : 12, borderRadius: 6, flexDirection: "row", alignItems: "center",
-        justifyContent: "center", gap: 6, alignSelf: p.full ? "stretch" : undefined, opacity: p.disabled ? 0.5 : s.pressed ? 0.85 : 1,
-        backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || (s as PressState).hovered ? c.surface2 : "transparent",
-      })}>
-      {p.icon ? <Icon name={p.icon} size={14} color={fg} /> : null}
-      <Text style={{ fontSize: 13, fontWeight: p.kind === "quiet" ? "500" : "600", color: fg }}>{p.label}</Text>
-      {p.iconRight ? <Icon name={p.iconRight} size={14} color={fg} /> : null}
-    </Pressable>
-  );
-}
-
-function IconButton(p: { icon: string; label: string; onPress(): void; busy?: boolean; pressed?: boolean }) {
-  const { c, touch } = useUi();
-  const size = touch ? 40 : 32;
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={p.label} aria-pressed={p.pressed} aria-busy={p.busy}
-      onPress={p.onPress} hitSlop={2}
-      style={(s) => ({
-        width: size, height: size, borderRadius: 6, alignItems: "center", justifyContent: "center", opacity: s.pressed ? 0.85 : 1,
-        backgroundColor: p.pressed || (s as PressState).hovered ? c.surface2 : "transparent",
-      })}>
-      {p.busy ? <ActivityIndicator size="small" color={c.foregroundMuted} />
-        : <Icon name={p.icon} size={16} color={p.pressed ? c.foreground : c.foregroundMuted} />}
-    </Pressable>
-  );
-}
-
-function Banner({ text, onRetry, children }: { text: string; onRetry?(): void; children?: ReactNode }) {
-  const { c } = useUi();
-  return (
-    <View accessibilityRole="alert" style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.statusDanger, borderRadius: 8, paddingVertical: 10, paddingHorizontal: 12, gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Icon name="AlertCircle" size={16} color={c.statusDanger} />
-        <Text style={{ flex: 1, fontSize: 13, color: c.foreground }}>{text}</Text>
-        {onRetry ? <Btn kind="secondary" label="Retry" a11y="Retry" onPress={onRetry} /> : null}
-      </View>
-      {children}
-    </View>
-  );
-}
-
-// The toast comes from the caller: this banner also renders inside Sheet, where host hooks are not safe on native.
-function GhBanner({ toast }: { toast: ToastApi }) {
-  const { c } = useUi();
-  const cmd = "gh auth login";
-  return (
-    <Banner text={GH_SIGNED_OUT}>
-      <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: c.surface2, borderRadius: 6, paddingLeft: 8 }}>
-        <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: 12, color: c.foreground }}>{cmd}</Text>
-        <IconButton icon="Copy" label="Copy command" onPress={() => void copyText(cmd).then(() => toast.show("Copied"), () => toast.error("Couldn't copy"))} />
-      </View>
-    </Banner>
-  );
-}
-
 function LoadError({ what, error, onRetry }: { what: string; error: unknown; onRetry(): void }) {
   const toast = useToast();
   return signedOut(error) ? <GhBanner toast={toast} /> : <Banner text={`Couldn't load ${what}: ${msg(error)}`} onRetry={onRetry} />;
-}
-
-function InlineError({ text, onRetry }: { text: string; onRetry?(): void }) {
-  const { c } = useUi();
-  return (
-    <View accessibilityRole="alert" style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
-      <Icon name="AlertCircle" size={14} color={c.statusDanger} />
-      <Text style={{ flexShrink: 1, fontSize: 12, color: c.statusDanger }}>{text}</Text>
-      {onRetry ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Retry" onPress={onRetry} hitSlop={10}>
-          <Text style={{ fontSize: 12, fontWeight: "500", color: c.statusDanger, textDecorationLine: "underline" }}>Retry</Text>
-        </Pressable>
-      ) : null}
-    </View>
-  );
 }
 
 function Skeleton() {

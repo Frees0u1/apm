@@ -147,14 +147,17 @@ export function createIntake(deps: IntakeDeps) {
     const { options, current } = await providers(api, settings.requests.provider || undefined);
     const mode = options.find((o) => o.id === current)?.mode;
     if (!current || !mode) throw new Error("No agent on this host can draft without tools. Choose one under Settings, Requests.");
-    const model = (settings.requests.provider === current && settings.requests.model) || (await models(api, current)).find((m) => m.isDefault)?.id || "";
+    // The SDK takes one "provider/model" string, so a model is always named: the chosen one, else the default.
+    const listed = await models(api, current);
+    const model = (settings.requests.provider === current && settings.requests.model) || listed.find((m) => m.isDefault)?.id || listed[0]?.id;
+    if (!model) throw new Error(`${current} lists no models on this host`);
     const [workflow, formats] = await Promise.all([deps.workflow(meta.repo), deps.formats(meta.repo)]);
     const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group));
     const prompt = draftPrompt({ repo: meta.repo, text: meta.text, formats: formats.formats, labels: workflow.labels, intake: workflow.intake });
     const cwd = await deps.scratch(meta.id);
     const handle = await api.agents.create({
       idempotencyKey: `${meta.id}:${meta.attempt}`,
-      config: { provider: model ? `${current}/${model}` : current, modeId: mode },
+      config: { provider: `${current}/${model}`, modeId: mode },
       cwd, prompt, background: true,
       outputSchema: answerJsonSchema(formats.formats.map((f) => f.name), allowed.map((l) => l.name)),
       title: `Request: ${firstLineOf(meta.text, 60)}`,
@@ -330,7 +333,7 @@ export function createIntake(deps: IntakeDeps) {
       await save(h, meta);
       setRow(meta, h.id);
       await card(h, { verb: "closed", repo: meta.repo, number: meta.filed, url: meta.url ?? null, title: meta.title ?? "", type: null, state: null, labels: [], text: "Closed as not planned" });
-      return tell({ title: `Closed #${meta.filed}`, body: `${meta.title ?? ""} · ${meta.repo}`, key: `${meta.id}:${turnId}`, open: { type: "screen", screenId: "apm", params: { repo: meta.repo, issue: String(meta.filed) } } });
+      return tell({ title: `Closed #${meta.filed}`, body: `${meta.title ?? ""} · ${meta.repo}`, key: `${meta.id}:${turnId}`, open: { type: "screen", screenId: "apm", params: { repo: meta.repo, issue: String(meta.filed) } }, data: { requestId: meta.id, repo: meta.repo, issue: String(meta.filed) } });
     }
     const title = stripMarkers(answer.title).trim();
     const body = buildBody(answer.body, meta.text, meta.id);
@@ -342,7 +345,7 @@ export function createIntake(deps: IntakeDeps) {
     await save(h, meta);
     setRow(meta, h.id);
     await card(h, { verb: "updated", repo: meta.repo, number: meta.filed, url: meta.url ?? null, title, type: type ?? answer.type, state, labels, text: diff });
-    await tell({ title: `Updated #${meta.filed}`, body: `${title} · ${meta.repo}`, key: `${meta.id}:${turnId}`, open: { type: "screen", screenId: "apm", params: { repo: meta.repo, issue: String(meta.filed) } } });
+    await tell({ title: `Updated #${meta.filed}`, body: `${title} · ${meta.repo}`, key: `${meta.id}:${turnId}`, open: { type: "screen", screenId: "apm", params: { repo: meta.repo, issue: String(meta.filed) } }, data: { requestId: meta.id, repo: meta.repo, issue: String(meta.filed) } });
   }
 
   async function fresh(api: Api, agentId: string): Promise<{ h: PaseoAgentHandle; meta: RequestMeta | null }> {

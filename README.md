@@ -2,7 +2,7 @@
 
 APM (Agent Program Manager) is two things that share one spec, for GitHub repositories where people and AI agents share the work:
 
-- **The board**, a [Paseo](https://paseo.sh) plugin: issues in columns by state label, a PR review board with a facts-only summary and commit-pinned approve, all through your own `gh` login. See [OVERVIEW.md](OVERVIEW.md).
+- **The board**, a [Paseo](https://paseo.sh) plugin: issues in columns by state label, a PR review board with a facts-only summary and commit-pinned approve, and **New request**, which files an issue from a sentence, all through your own `gh` login. See [OVERVIEW.md](OVERVIEW.md).
 - **The workflow kit**, `apm-flow` plus agent skills: a label-driven state machine, a comment protocol, and skills that let agents pick up issues, open reviewed PRs and land them once a maintainer approves. It works with Claude Code, Codex, or any agent CLI you configure.
 
 ## The workflow
@@ -118,7 +118,16 @@ Agents act as your `gh` login by default. `identity: app` makes them write as a 
 | Codex | the same CLI | `apm-flow skills install --provider codex`; Codex runs work-issue, polish-pr and the verifier |
 | Unattended runs | the same CLI | `schedule.jobs: [dispatch]` in `.github/apm.yml`, then `apm-flow schedule install` |
 
-**The board only.** It reads each repository's `.github/apm.example.yml` (or, in a repository from before the split, a committed `.github/apm.yml`) and uses the defaults otherwise, so a repository needs nothing else. Its own settings (repositories, gh account) live in Paseo ([OVERVIEW.md](OVERVIEW.md)).
+**The board only.** It reads each repository's `.github/apm.example.yml` (or, in a repository from before the split, a committed `.github/apm.yml`) and uses the defaults otherwise, so a repository needs nothing else. Its own settings (repositories, gh account, the drafting agent) live in Paseo ([OVERVIEW.md](OVERVIEW.md)).
+
+**New request.** Tap Request on the board (the floating button on a phone, `+ New request` on a wide screen, **New request** in Paseo's command center, or `/request <words>` in the composer of an agent working in a checkout of a board repository), say what you need in your own words, and Send. An agent on the Paseo host drafts the issue in the repository's own issue forms (`.github/ISSUE_TEMPLATE`, else the kit's Bug, Feature and Task), and the board files it with your `gh` login, in `Triage` by default, without an `[agent]` prefix and with your original words attached. A toast (or a push notification) says `Filed #241 in Triage`, with **Open**, **Change** (talk to the same agent in Paseo's chat; the board applies each new draft to the issue) and **Undo** (close as not planned). The agent runs in its provider's plan mode in an empty folder, sees only your words and the repository's forms, labels and guidance, and a turn that uses any tool is discarded. Choose the agent and model under Settings, Requests; providers without a plan or ask-first mode (Codex today) are not offered. Configure it per repository in the shared `.github/apm.example.yml`:
+
+```yaml
+intake:
+  state: Triage   # or Backlog, which lets agents pick unreviewed requests on their own
+  language: en    # empty: the language of the request
+  guidance: "Name the screen or command affected."
+```
 
 **Claude Code, interactive.**
 1. Run `apm-flow init` and `apm-flow labels sync` in the repository.
