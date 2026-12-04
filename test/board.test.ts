@@ -103,7 +103,7 @@ test("legacy file: imported once, only gh and repos, never over settings already
   // Workflow keys of the old file are dropped: they now live in each repository's .github/apm.yml.
   const found = parseLegacy(JSON.stringify({ repos: ["acme/widgets"], ghUser: "bot", ghPath: "/opt/gh", stateLabels: ["Todo"], selfApprove: "/ok" }));
   assert.deepEqual(found, { repos: ["acme/widgets"], ghUser: "bot", ghPath: "/opt/gh" });
-  assert.deepEqual(importLegacy(empty, found), { repos: ["acme/widgets"], ghUser: "bot", ghPath: "/opt/gh", legacyImported: true });
+  assert.deepEqual(importLegacy(empty, found), { ...empty, repos: ["acme/widgets"], ghUser: "bot", ghPath: "/opt/gh", legacyImported: true });
   // No file: nothing imported, but it is not looked for again.
   assert.deepEqual(importLegacy(empty, null), { ...empty, legacyImported: true });
   const mine = { ...empty, repos: ["acme/docs"] };

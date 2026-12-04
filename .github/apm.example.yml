@@ -34,6 +34,10 @@ worktreeDir: .worktrees
 dependsPattern: 'Depends on #(\d+)'
 # Native GitHub issue types; [] when the repository has none.
 issueTypes: [Bug, Feature, Task]
+# New request on the APM board: issues start in Triage, written in English.
+intake:
+  state: Triage
+  language: en
 # Mirror state labels into GitHub's native issue Status field.
 nativeStatus: false
 

@@ -38,6 +38,48 @@ test("config: the CLI and the board accept and reject the same board keys", () =
   }
 });
 
+test("config: the CLI and the board accept and reject the same intake, issueTypes and label groups", () => {
+  const cases = [
+    ["intake: {state: Triage}", false],
+    ["intake: {state: Backlog, language: zh-CN, guidance: \"Name the screen.\"}", false],
+    ["intake: {language: \"\"}", false],
+    ["intake: {state: PendingPick}", true],
+    ["intake: {state: Working}", true],
+    ["intake: {language: English}", true],
+    ["intake: {guidance: 42}", true],
+    ["intake: Triage", true],
+    ["issueTypes: [Bug, Feature]", false],
+    ["issueTypes: []", false],
+    ["issueTypes: Bug", true],
+    ["issueTypes: [1, 2]", true],
+  ];
+  for (const [yaml, bad] of cases) {
+    const text = withKeys(yaml);
+    const cli = parseConfig(text).errors.some((e) => /^(intake|issueTypes)/.test(e));
+    const board = !!resolveWorkflow(text).error;
+    assert.equal(cli, bad, `CLI on ${yaml}`);
+    assert.equal(board, bad, `board on ${yaml}`);
+  }
+  // A label in no known group: both name it, and the board keeps the other labels.
+  const doc = YAML.parse(template);
+  doc.labels.push({ name: "Odd", group: "nope", color: "000000" });
+  const text = YAML.stringify(doc);
+  assert.ok(parseConfig(text).errors.some((e) => /^labels\[\d+\] \(Odd\): group must be one of/.test(e)));
+  const { workflow, error } = resolveWorkflow(text);
+  assert.match(error, /labels\[\d+\] \(Odd\): group must be one of/);
+  assert.ok(workflow.labels.some((l) => l.name === "Priority:P1" && l.group === "priority"));
+  assert.ok(!workflow.labels.some((l) => l.name === "Odd"));
+  // Without a Backlog state label, intake.state: Backlog is refused by both.
+  const noBacklog = YAML.parse(template);
+  noBacklog.labels = noBacklog.labels.filter((l) => l.name !== "Backlog");
+  noBacklog.intake = { state: "Backlog" };
+  const t2 = YAML.stringify(noBacklog);
+  assert.ok(parseConfig(t2).errors.some((e) => e.startsWith("intake.state")));
+  assert.match(resolveWorkflow(t2).error, /intake\.state/);
+  // The template's own values resolve on the board.
+  assert.deepEqual(resolveWorkflow(template).workflow.intake, { state: "Triage", language: "", guidance: "" });
+});
+
 test("config: types of dispatch times, template and memory path are checked without throwing", () => {
   const errs = (yaml) => parseConfig(withKeys(yaml)).errors;
   assert.ok(errs("dispatch: {timeoutMinutes: \"4h\"}").some((e) => e.startsWith("dispatch.timeoutMinutes")));

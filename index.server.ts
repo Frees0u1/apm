@@ -1,15 +1,72 @@
+import { execFile } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   apmSettings, approvePr, boardIssues, boardPrs, checkRepos, commentIssue, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
-  repoWorkflows, selfApprovePr, whoami,
+  reopenRequest, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, selfApprovePr, submitRequest, undoRequest, whoami,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
 import { gh, whoami as ghWhoami } from "./server/gh";
-import { allWorkflows, clearWorkflowCache } from "./server/workflow";
+import { allWorkflows, clearWorkflowCache, repoWorkflow } from "./server/workflow";
+import { clearFormatCache, repoFormats as formatsOf } from "./server/formats";
+import { createIntake } from "./server/intake";
+import { remoteRepo } from "./server/logic";
+
+const run = promisify(execFile);
 
 export default function contribute(server: PluginServerContext) {
   useStore(server.registerSettings(apmSettings));
+  // New request (docs/design.md section 6).
+  const intake = createIntake({
+    gh: (args, input) => gh(args, input),
+    login: ghWhoami,
+    settings: readSettings,
+    workflow: async (repo) => (await repoWorkflow(repo)).workflow,
+    formats: formatsOf,
+    notify: (n) => server.notifications.send(n),
+    scratch: async (id) => {
+      const dir = join(homedir(), ".cache", "apm", "requests", id);
+      await mkdir(dir, { recursive: true });
+      return dir;
+    },
+    remoteOf: async (cwd) => {
+      try {
+        return remoteRepo((await run("git", ["-C", cwd, "remote", "get-url", "origin"])).stdout);
+      } catch {
+        return null;
+      }
+    },
+    now: Date.now,
+    log: (m) => console.warn(m),
+  });
+  const stopHook = server.addHook("agent.turn.after", async (payload, { paseo }) => {
+    await intake.onTurn(paseo, payload);
+  });
+  server.handle(submitRequest, ({ repo, cwd, text, requestId }, { paseo }) => intake.submit(paseo, { repo, cwd, text, requestId }));
+  server.handle(retryRequest, async ({ requestId }, { paseo }) => {
+    await intake.retry(paseo, requestId);
+    return { ok: true as const };
+  });
+  server.handle(undoRequest, ({ requestId }, { paseo }) => intake.undo(paseo, requestId));
+  server.handle(reopenRequest, ({ requestId }, { paseo }) => intake.reopen(paseo, requestId));
+  server.handle(requestProviders, ({ provider }, { paseo }) => intake.providers(paseo, provider));
+  server.handle(repoFormats, async () => {
+    const { repos } = await readSettings();
+    clearFormatCache();
+    const results = await Promise.allSettled(repos.map(formatsOf));
+    return {
+      formats: results.map((r, i) => (r.status === "fulfilled"
+        ? { repo: repos[i], source: r.value.source, names: r.value.formats.map((f) => f.name), error: r.value.error }
+        : { repo: repos[i], source: "kit" as const, names: [], error: `Could not read the issue forms: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}` })),
+    };
+  });
+  server.handle(requestsFeed, (_input, { push, signal, paseo }) => {
+    intake.subscribe(paseo, (requests) => void push({ requests }).catch(() => {}), signal);
+  });
   server.handle(whoami, async () => {
     try {
       return { user: await ghWhoami(), error: null };
@@ -56,5 +113,5 @@ export default function contribute(server: PluginServerContext) {
     return { ok: true as const };
   });
   server.handle(prSummary, ({ repo, number }) => board.summarize(repo, number));
-  return () => {};
+  return () => stopHook();
 }

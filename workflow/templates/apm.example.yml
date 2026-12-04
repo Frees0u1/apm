@@ -36,6 +36,12 @@ worktreeDir: .worktrees
 dependsPattern: 'Depends on #(\d+)'
 # Native GitHub issue types; [] when the repository has none.
 issueTypes: [Bug, Feature, Task]
+# New request on the APM board: an agent drafts an issue from the maintainer's words, in the repository's issue
+# forms, and the board files it.
+intake:
+  state: Triage   # where new issues start: Triage (a maintainer looks first) or Backlog (agents may pick them up)
+  language: ""    # BCP 47 tag such as en or zh-CN; empty means the language of the request
+  guidance: ""    # extra instructions for the drafting agent, e.g. "Name the screen or command affected."
 # Mirror state labels into GitHub's native issue Status field.
 nativeStatus: false
 

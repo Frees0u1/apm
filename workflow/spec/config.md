@@ -31,6 +31,9 @@ Every key is optional except `maintainers` and `labels`.
 | `worktreeDir` | `.worktrees` | Agent worktrees: `<worktreeDir>/issue-<n>` in the primary checkout. Add it to `.gitignore`. |
 | `dependsPattern` | `Depends on #(\d+)` | Regex with one group capturing an issue number. Ready issues with an open dependency wait. |
 | `issueTypes` | `[]` | Native issue types every issue must have; `[]` turns the check off. |
+| `intake.state` | `Triage` | The APM board's **New request**: the state a filed issue starts in, `Triage` or `Backlog` (the states an issue may be opened in, [states.md](states.md) §1), and a state label of the repository. `Backlog` lets agents pick unreviewed requests on their own once `PendingPick` is empty (§1.1). Shared: set it in `.github/apm.example.yml`, since the board reads only that file. |
+| `intake.language` | `""` | The language of filed issues, a BCP 47 tag such as `en` or `zh-CN`; empty means the language of the request. |
+| `intake.guidance` | `""` | Extra instructions for the drafting agent, e.g. "Name the screen or command affected." |
 | `nativeStatus` | `false` | `apm-flow audit` mirrors states into GitHub's native issue Status (Backlog, Todo, In progress, In review). |
 | `commands.test` | `npm test` | The full test command agents must pass. |
 | `commands.setup` | `""` | Run once in a new agent worktree (e.g. `npm ci`). |
@@ -55,7 +58,9 @@ Every key is optional except `maintainers` and `labels`.
 | `review.domains` | frontend, backend, docs | `[{name, paths: [globs], focus}]` in priority order. Tests follow the code they test, and unmatched files go to `other`. |
 | `providers.<name>` | built-in adapters | Overrides or new providers: `command`, `tiers`, `models`, `roles`, `review`, `skillsDir`, `agentsDir` (below). |
 | `notify` | `[]` | Desktop notification command, with `{title}` and `{message}`. Pass them as separate arguments, never inside a script string (the text can contain quotes). The template has the macOS `osascript` form. An argument that expands to an empty value is dropped and the rest shift, so read the message as the last argument (`item -1`). |
-| `labels` | — | The label list, see [labels.md](labels.md). Colors are quoted six-digit hex strings. |
+| `labels` | — | The label list, see [labels.md](labels.md). Colors are quoted six-digit hex strings. The board's drafting agent may suggest labels of the `priority` and `area` groups. |
+
+The board checks `intake`, `issueTypes` and the label groups with the same rules as `apm-flow` (`server/workflow.ts` and `workflow/lib/config.mjs`, kept aligned by `test/workflow-align.test.mjs`); a bad key falls back to its default with the error shown in the board's Settings. The board's issue formats are the repository's own issue forms (`.github/ISSUE_TEMPLATE/*.yml`, `config.yml` excepted), else the kit's (`workflow/templates/github/ISSUE_TEMPLATE`).
 
 ## Providers
 

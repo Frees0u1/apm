@@ -157,4 +157,6 @@ The one exception is landing. Every PR is rebased onto the default branch right 
 
 ## 7. Agent prefix
 
-Everything an agent writes to GitHub (issue and PR titles and bodies, every comment) starts with `[<agent>]`, for example `[claude]` or `[codex]`. Shared skill text only ever contains the placeholder. `apm-flow skills install --provider <name>` binds it for that provider.
+Everything an agent writes to GitHub (issue and PR titles and bodies, every comment) starts with `[<agent>]`, for example `[claude]` or `[codex]`.
+
+One exception: an issue filed by the APM board's **New request** has no prefix. The words and the command to file are the maintainer's, the board files it with the maintainer's own `gh` login, the original words are attached in an "Original request" fold, and the body's last line is the hidden marker `<!-- apm:request <id> -->`. The same holds for the board's later updates to that issue on the maintainer's word in the drafting agent's chat. Shared skill text only ever contains the placeholder. `apm-flow skills install --provider <name>` binds it for that provider.

@@ -1,5 +1,8 @@
-import { defineRpc, defineSettings } from "@getpaseo/plugin";
+import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { intakeSchema, labelSchema, requestIdPattern, requestRowSchema } from "./request.ts";
+
+export * from "./request.ts";
 
 // A blocker comment's first line must start with the marker, so a comment merely quoting it does not count.
 export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i");
@@ -54,6 +57,9 @@ export const settingsSchema = z.object({
   ghPath: z.string().min(1, "Enter the gh command or its full path").default("gh"),
   // Set once the old ~/.config/apm/config.json was imported (or found absent); it is never read again.
   legacyImported: z.boolean().default(false),
+  // New request (docs/design.md 6.9): the agent that drafts issues on this host, as a provider id and an optional
+  // model id; empty provider = the first one with a restricted mode, empty model = the provider's default.
+  requests: z.object({ provider: z.string().default(""), model: z.string().default("") }).prefault({}),
 });
 export type Settings = z.infer<typeof settingsSchema>;
 // The one-time import: the old file's repos and gh account fill empty settings; either way it is never read again.
@@ -70,6 +76,12 @@ export const workflowSchema = z.object({
   blocked: blockedSchema.prefault({}),
   // GitHub forbids approving your own PR; this comment stands in for it.
   selfApprove: z.string().trim().refine((s) => !/[\r\n]/.test(s), "Use a single line").default("/approve"),
+  // New request (6.8): where filed issues start, their language, extra guidance for the drafting agent.
+  intake: intakeSchema.prefault({}),
+  // Native GitHub issue types; [] when the repository has none.
+  issueTypes: z.array(z.string()).default([]),
+  // The repository's labels with their groups (workflow/spec/labels.md); the agent suggests from priority and area.
+  labels: z.array(labelSchema).default([]),
 });
 export type Workflow = z.infer<typeof workflowSchema>;
 export const DEFAULT_WORKFLOW: Workflow = workflowSchema.parse({});
@@ -204,3 +216,39 @@ export const prSummary = defineRpc({
     body: z.string(),
   }),
 });
+
+/* ---------- New request (docs/design.md section 6) ---------- */
+
+const requestId = z.string().regex(requestIdPattern, "Not a request id");
+// Starts the drafting agent and returns at once. repo, or cwd: a checkout of a board repository (the /request command).
+export const submitRequest = defineRpc({
+  name: "apm.request.submit",
+  input: z.object({ repo: z.string().optional(), cwd: z.string().optional(), text: z.string().trim().min(1), requestId }),
+  output: z.object({ repo: z.string() }),
+});
+// After an agent failure: a new agent (next attempt) with the same words. After a GitHub failure: the stored draft again.
+export const retryRequest = defineRpc({ name: "apm.request.retry", input: z.object({ requestId }), output: z.object({ ok: z.literal(true) }) });
+// Undo / Close: closes the issue as not planned, removes its state label, archives the agent.
+export const undoRequest = defineRpc({ name: "apm.request.undo", input: z.object({ requestId }), output: z.object({ number: z.number() }) });
+// Reopen after Undo: puts intake.state back; the agent stays archived.
+export const reopenRequest = defineRpc({ name: "apm.request.reopen", input: z.object({ requestId }), output: z.object({ number: z.number() }) });
+// The host's providers for Settings, Requests, and for the sheet's "no restricted mode" banner.
+export const providerOptionSchema = z.object({ id: z.string(), label: z.string(), mode: z.string().nullable(), available: z.boolean() });
+export const requestProviders = defineRpc({
+  name: "apm.request.providers",
+  input: z.object({ provider: z.string().optional() }),
+  output: z.object({
+    providers: z.array(providerOptionSchema),
+    // The provider that drafts now (the chosen one, else the first with a restricted mode); null when none.
+    current: z.string().nullable(),
+    models: z.array(z.object({ id: z.string(), label: z.string() })),
+  }),
+});
+// Each repository's issue formats, with where they come from, for the Workflow card in Settings.
+export const repoFormats = defineRpc({
+  name: "apm.request.formats",
+  input: z.object({}),
+  output: z.object({ formats: z.array(z.object({ repo: z.string(), source: z.enum(["repository", "kit"]), names: z.array(z.string()), error: z.string().nullable() })) }),
+});
+// Live list of requests; each event is the whole list. The server also reconciles when a subscriber arrives.
+export const requestsFeed = defineSubscription({ name: "apm.requests", input: z.object({}), event: z.object({ requests: z.array(requestRowSchema) }) });

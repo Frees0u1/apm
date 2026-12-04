@@ -1,5 +1,5 @@
 import YAML from "yaml";
-import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, unblockProblem, workflowSchema, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
+import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, INTAKE_STATES, LABEL_GROUPS, LANGUAGE_TAG, unblockProblem, workflowSchema, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { gh } from "./gh.ts";
 
 // The workflow kit's shared file, read from each repository's default branch (workflow/spec/config.md). Each
@@ -36,11 +36,48 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     delete board.blockedTemplate;
   }
   const states = Array.isArray(doc.labels) ? doc.labels.map(obj).filter((l) => l?.group === "state").map((l) => l!.name) : [];
+  // Labels: an entry without a name or with an unknown group is dropped with an error; the others still apply.
+  const labels: Raw[] = [];
+  if (doc.labels !== undefined && !Array.isArray(doc.labels)) errors.push("labels: a list");
+  else (doc.labels as unknown[] | undefined)?.forEach((x, i) => {
+    const l = obj(x);
+    const at = `labels[${i}]${typeof l?.name === "string" && l.name ? ` (${l.name})` : ""}`;
+    if (!l || typeof l.name !== "string" || !l.name) return errors.push(`${at}: needs a name`);
+    if (!(LABEL_GROUPS as readonly unknown[]).includes(l.group)) return errors.push(`${at}: group must be one of ${LABEL_GROUPS.join(", ")}`);
+    labels.push({ name: l.name, group: l.group, description: typeof l.description === "string" ? l.description : "" });
+  });
+  if (doc.issueTypes !== undefined && !(Array.isArray(doc.issueTypes) && doc.issueTypes.every((t) => typeof t === "string"))) {
+    errors.push("issueTypes: a list of type names");
+    delete doc.issueTypes;
+  }
+  let intake: Raw | undefined;
+  if (doc.intake !== undefined && doc.intake !== null) {
+    intake = obj(doc.intake) ? { ...obj(doc.intake) } : undefined;
+    if (!intake) errors.push("intake: a mapping of state, language and guidance");
+    else {
+      const known = states.length ? states : DEFAULT_WORKFLOW.stateLabels;
+      if (intake.state !== undefined && !((INTAKE_STATES as readonly unknown[]).includes(intake.state) && known.includes(intake.state as string))) {
+        errors.push("intake.state: Triage or Backlog, and one of the state labels");
+        delete intake.state;
+      }
+      if (intake.language !== undefined && !(typeof intake.language === "string" && (intake.language === "" || LANGUAGE_TAG.test(intake.language)))) {
+        errors.push("intake.language: empty, or a language tag such as en or zh-CN");
+        delete intake.language;
+      }
+      if (intake.guidance !== undefined && typeof intake.guidance !== "string") {
+        errors.push("intake.guidance: a string");
+        delete intake.guidance;
+      }
+    }
+  }
   const candidate: Raw = {
     stateLabels: states.length ? states : undefined,
     verdictPattern: board.verdictPattern,
     blocked: { label: BLOCKED_LABEL, template: board.blockedTemplate || BLOCKED_TEMPLATE, unblockTo: board.unblockTo },
     selfApprove: doc.approveCommand,
+    intake,
+    issueTypes: doc.issueTypes,
+    labels,
   };
   // The YAML keys behind each workflow field, for error messages.
   const KEY: Record<string, string> = {
@@ -61,9 +98,10 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     // Drop every field with a problem, then try again with its default.
     for (const issue of parsed.error.issues) {
       const [top, sub] = issue.path.map(String);
-      const field = top === "blocked" && sub ? `blocked.${sub}` : top;
+      const nested = (top === "blocked" || top === "intake") && sub && candidate[top];
+      const field = nested ? `${top}.${sub}` : top;
       errors.push(`${KEY[field] ?? field}: ${issue.message}`);
-      if (top === "blocked" && sub) (candidate.blocked as Raw)[sub] = undefined;
+      if (nested) (candidate[top] as Raw)[sub] = undefined;
       else candidate[top] = undefined;
     }
   }

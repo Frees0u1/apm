@@ -105,3 +105,9 @@ export function selfApproved(
   const last = mine.at(-1);
   return !!last && Date.parse(last.createdAt) > Date.parse(headDate);
 }
+
+// owner/name from a GitHub remote URL (https or ssh); null for any other host.
+export function remoteRepo(url: string): string | null {
+  const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url.trim());
+  return m ? `${m[1]}/${m[2]}` : null;
+}
