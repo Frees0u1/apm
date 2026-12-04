@@ -5,16 +5,20 @@ import { z } from "zod";
 export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i");
 
 // Comment posted when a card moves into the blocked state; its first line is the marker that finds it again.
-export const BLOCKED_TEMPLATE = "<!-- blocked -->\n**Reason**\n\n{reason}\n\n**Needed**\n\n{needed}\n";
+// Markers follow the workflow kit's protocol (workflow/spec/states.md): `<!-- apm:blocked -->` from people,
+// `<!-- apm:needs-user -->` from an agent that got stuck.
+export const BLOCKED_TEMPLATE = "<!-- apm:blocked -->\n**Reason**\n\n{reason}\n\n**Needed**\n\n{needed}\n";
+// The kit's default states, in column order.
+export const DEFAULT_STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"];
 const blockedSchema = z
   .object({
     // The state label that means "waiting on me". The feature is off when it is not one of stateLabels.
     label: z.string().default("Blocked"),
     // Regex for the first line of the comment that explains a block; the newest match is shown on the card.
-    markerPattern: z.string().default("<!-- blocked"),
+    markerPattern: z.string().default("<!-- apm:(blocked|needs-user)"),
     template: z.string().default(BLOCKED_TEMPLATE),
     // Where "Reply & unblock" moves the card; empty means the first state label that is not the blocked one.
-    unblockTo: z.string().default(""),
+    unblockTo: z.string().default("PendingPick"),
   })
   .superRefine((b, ctx) => {
     let re: RegExp;
@@ -45,7 +49,7 @@ export const configSchema = z.preprocess(upgradeConfig, z.object({
   // The boards merge every repository listed here; empty means not set up yet.
   repos: z.array(repoName).default([]).transform(uniqRepos),
   // Board columns = issue state labels, at most one per open issue; order is column order.
-  stateLabels: z.array(z.string().min(1)).min(1, "Add at least one state label").default(["Backlog", "Todo", "In progress", "Blocked", "In review"]),
+  stateLabels: z.array(z.string().min(1)).min(1, "Add at least one state label").default(DEFAULT_STATES),
   // Which logged-in gh account to act as; empty = the active one. GH_TOKEN/GITHUB_TOKEN in the environment are
   // always ignored, so a bot token inherited by the daemon is never used by accident.
   ghUser: z.string().default(""),

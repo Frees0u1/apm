@@ -52,7 +52,7 @@ test("repos: recently pushed first, never-pushed last, capped", () => {
 
 test("blocker comment: template rendering", () => {
   const body = renderTemplate(BLOCKED_TEMPLATE, { reason: " Needs a decision \n", needed: "Pick A or B; also {reason} stays literal" });
-  assert.equal(body.split("\n")[0], "<!-- blocked -->");
+  assert.equal(body.split("\n")[0], "<!-- apm:blocked -->");
   assert.match(body, /\*\*Reason\*\*\n\nNeeds a decision\n/);
   assert.match(body, /Pick A or B; also \{reason\} stays literal/);
 });
@@ -68,6 +68,9 @@ test("blocker comment: newest marker comment wins, marker line stripped", () => 
 test("blocked config: defaults, and the template must start with the marker", () => {
   const d = configSchema.parse({});
   assert.equal(d.blocked.label, "Blocked");
+  assert.deepEqual(d.stateLabels, ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"]);
+  assert.equal(unblockTarget(d), "PendingPick");
+  assert.ok(markerRegex(d.blocked.markerPattern).test("<!-- apm:needs-user -->") && markerRegex(d.blocked.markerPattern).test("<!-- apm:blocked -->"));
   assert.ok(d.stateLabels.includes("Blocked"));
   assert.ok(!configSchema.safeParse({ blocked: { template: "{reason} {needed}" } }).success);
   assert.ok(!configSchema.safeParse({ blocked: { markerPattern: "(" } }).success);
