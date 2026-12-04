@@ -27,8 +27,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Fixed
 
 - apm-polish-pr round two waits for every reviewer before going on and never ends a run while one is running; a headless implementer lost its reviewers' reports when its run ended (issue #6).
-- `apm-flow doctor` warns when more than one apm-flow is on PATH: agents with another PATH (a tool's own Node first) ran an older copy that misread the config.
-
+- `apm-flow doctor` warns when more than one apm-flow is on PATH: agents with another PATH (a tool's own Node first) ran an older copy that misread the config. apm-setup now says to keep one copy.
 - The macOS `notify` example in the `apm.yml` template passes title and message to `osascript` as arguments. The old form broke on double quotes in the text and could run it as a shell command. If you copied the old line into your own `.github/apm.yml`, replace it with the new one.
 
 ## [0.2.0] - not yet released

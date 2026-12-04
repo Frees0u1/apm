@@ -59,4 +59,10 @@ test("doctor: more than one apm-flow on PATH is a warning, symlinks to one copy 
   assert.equal(two.level, "warn");
   assert.match(two.detail, /2 apm-flow installs on PATH/);
   assert.equal(cliCopiesCheck([], rp).ok, true);
+  // A dangling symlink cannot be resolved and counts by its own path.
+  const dangling = cliCopiesCheck(["/a/bin/apm-flow", "/gone/apm-flow"], (f) => {
+    if (!real[f]) throw new Error("ENOENT");
+    return real[f];
+  });
+  assert.match(dangling.detail, /\/gone\/apm-flow/);
 });
