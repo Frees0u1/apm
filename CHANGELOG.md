@@ -15,6 +15,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   - installed per provider (Claude Code, Codex, or any provider configured in `.github/apm.yml`);
   - each install is stamped with the CLI version, and `doctor` reports drift.
 - `.github/apm.yml`, one file per repository: maintainers, labels, commands, dispatch, schedule, quota, review domains, providers, approve command, board settings, and `report.language`.
+- Every `apm-flow` command rejects flags it does not know (exit 2) before it runs, and `--help`/`-h` prints its usage and exits 0.
 - `apm-flow doctor`: every requirement with a fix per check. The skills and the dispatcher run it first.
 - The headless dispatcher and the scheduler: launchd on macOS, systemd user timers on Linux, a crontab line elsewhere. The quota guard is off by default.
 - Review planning: changed files are split into domains, and each slice is assigned to a provider's own review tool, round-robin.

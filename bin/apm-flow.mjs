@@ -83,6 +83,60 @@ const fail = (msg) => {
   process.exit(2);
 };
 
+// The flags each command accepts (true: takes a value), keyed by "command sub" or "command". Anything else is a usage
+// error before the command runs, so an unsupported flag never reaches a command that writes (`labels sync --help`
+// once ran the sync).
+const FLAGS = {
+  init: { "--maintainer": true, "--force": false },
+  doctor: { "--json": false, "--offline": false },
+  skills: { "--provider": true, "--scope": true, "--force": false },
+  "labels sync": { "--prune": false, "--dry-run": false },
+  "labels check": { "--json": false },
+  status: { "--json": false, "--fast": false },
+  promote: { "--provider": true },
+  watch: { "--interval": true },
+  audit: { "--dry-run": false },
+  dispatch: { "--dry-run": false },
+  report: { "--force": false, "--dry-run": false },
+  "report parse": { "--pr": true, "--issue": true, "--number": true, "--record": false, "--json": false, "--role": true, "--agent": true },
+  "report post": { "--pr": true, "--issue": true },
+  "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true },
+  quota: { "--hours": true },
+  review: { "--base": true, "--json": false },
+  schedule: { "--format": true },
+  hooks: { "--provider": true, "--scope": true },
+  memory: { "--section": true, "--pr": true, "--issue": true },
+};
+
+// The HELP lines for one command, with their continuation lines.
+function usage(cmd) {
+  const lines = HELP.split("\n");
+  const out = [];
+  lines.forEach((l, i) => {
+    if (l !== `  ${cmd}` && !l.startsWith(`  ${cmd} `)) return;
+    out.push(l);
+    for (let j = i + 1; /^ {6,}\S/.test(lines[j] || ""); j++) out.push(lines[j]);
+  });
+  return out.length ? `Usage:\n${out.join("\n")}` : HELP;
+}
+
+// --help/-h prints the command's usage and exits 0; an unknown flag exits 2. Both before anything runs.
+function checkArgs(cmd, args) {
+  const allowed = FLAGS[`${cmd} ${args[0]}`] || FLAGS[cmd] || {};
+  const bad = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--help" || a === "-h") {
+      console.log(usage(cmd));
+      process.exit(0);
+    }
+    if (!a.startsWith("-") || a === "-") continue;
+    if (!(a in allowed)) bad.push(a);
+    else if (allowed[a]) i++;
+  }
+  if (bad.length) fail(`apm-flow ${cmd}: unknown flag ${bad.join(", ")}\n${usage(cmd)}`);
+}
+
 const ctx = () => {
   const config = loadConfig(repoRoot());
   return { config, gh: makeGh(config.root) };
@@ -153,11 +207,13 @@ function reportCommand(sub) {
 }
 
 async function main() {
+  if (CLI_COMMANDS.includes(argv[0]) && !["help", "version"].includes(argv[0])) checkArgs(argv[0], argv.slice(1));
   const [cmd, sub, ...rest] = argv;
   switch (cmd) {
     case undefined:
     case "help":
     case "--help":
+    case "-h":
       return console.log(HELP);
     case "version":
     case "--version":
