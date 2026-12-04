@@ -102,3 +102,10 @@ labels:
   - {name: "Size:L", group: size, color: "CD7BDE", description: "Larger; split it first"}
   - {name: Explore, group: mode, color: "C2E0C6", description: "Delivers a research report"}
   - {name: Design, group: mode, color: "7057FF", description: "Design draft first, on a draft PR"}
+# The repository's own labels: group area or custom (any number; the kit never reads them). Do not reuse a kit
+# group's key (Priority:, Size:, Source:) here. Existing labels can be renamed into the list with aliases.
+# See workflow/spec/labels.md in the kit.
+#  - {name: "Area:Billing", group: area, color: "1D76DB"}
+#  - {name: "Area:影视", group: area, color: "1D76DB"}
+#  - {name: "Platform:iOS", group: custom, color: "C5DEF5"}
+#  - {name: "Priority:P1", group: priority, color: "D93F0B", aliases: [high-priority]}   # renames an old label

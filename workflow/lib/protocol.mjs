@@ -60,21 +60,35 @@ export function blockedReply(items, opts) {
 }
 
 const labelNames = (issue) => (issue.labels || []).map((l) => (typeof l === "string" ? l : l.name));
-const priority = (issue) => Number(labelNames(issue).map((n) => /^Priority:P(\d)$/.exec(n)?.[1]).find(Boolean) ?? 9);
+// Labels are known by their group in .github/apm.yml (catalog: config.labels), never by name; only state names are fixed.
+const inGroup = (issue, catalog, group) => {
+  const names = labelNames(issue);
+  return catalog.filter((l) => l.group === group && names.includes(l.name)).map((l) => l.name);
+};
+
+// The position of the issue's priority label in the catalog (listed highest first); no priority sorts last.
+const priority = (issue, catalog) => {
+  const order = catalog.filter((l) => l.group === "priority").map((l) => l.name);
+  const ranks = inGroup(issue, catalog, "priority").map((n) => order.indexOf(n));
+  return ranks.length ? Math.min(...ranks) : Infinity;
+};
 
 // Highest priority first, then lowest number; issues that depend on a still-open issue wait.
-export function pickIssue(issues, openNumbers, dependsPattern) {
+export function pickIssue(issues, openNumbers, dependsPattern, catalog = []) {
   const re = new RegExp(dependsPattern, "gi");
   const waits = (issue) => [...(issue.body || "").matchAll(re)].some((m) => openNumbers.has(Number(m[1])));
-  return issues.filter((i) => !waits(i)).sort((a, b) => priority(a) - priority(b) || a.number - b.number)[0] || null;
+  return issues.filter((i) => !waits(i)).sort((a, b) => priority(a, catalog) - priority(b, catalog) || a.number - b.number)[0] || null;
 }
 
-// models: { S?, M?, L?, Explore?, default? } — by mode first, then size; empty string means the provider's default.
-export function modelFor(issue, models = {}) {
-  const names = labelNames(issue);
-  if (names.includes("Explore")) return models.Explore ?? models.default ?? "";
-  const size = names.map((n) => /^Size:(\w+)$/.exec(n)?.[1]).find(Boolean);
-  return (size && models[size]) ?? models.default ?? "";
+// The model for an issue: its mode label, then its size label, looked up in `models` by full label name or by the
+// part after `Key:` (so `Size:S` matches `S`), then `default`. An empty string means the provider's default.
+export function modelFor(issue, models = {}, catalog = []) {
+  const lookup = (name) => models[name] ?? models[name.slice(name.indexOf(":") + 1)];
+  for (const group of ["mode", "size"]) {
+    const hit = inGroup(issue, catalog, group).map(lookup).find((m) => m !== undefined);
+    if (hit !== undefined) return hit;
+  }
+  return models.default ?? "";
 }
 
 // The state an issue ends in after a work-issue run (null: closed, no state).

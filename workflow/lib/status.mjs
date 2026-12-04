@@ -52,7 +52,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
     });
   const pending = issues.filter((i) => names(i).includes("PendingPick") && !prByIssue.has(i.number));
   const ready = [];
-  for (let rest = pending, next; (next = pickIssue(rest, open, config.dependsPattern)); rest = rest.filter((i) => i !== next)) ready.push(next);
+  for (let rest = pending, next; (next = pickIssue(rest, open, config.dependsPattern, config.labels)); rest = rest.filter((i) => i !== next)) ready.push(next);
   const waiting = pending.filter((i) => !ready.includes(i)).map((i) => i.number);
   const unanswered = withUnanswered
     ? issues

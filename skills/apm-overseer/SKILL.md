@@ -38,7 +38,7 @@ The protocol is in the kit's `workflow/spec/states.md`. Per-repository settings 
 discover -> dispatch -> follow up -> verdict -> report -> discover
 ```
 
-**Discover.** `apm-flow status` costs no tokens. Order: maintainer signals (land, rework), then ready work by `Priority:P0` to `P3`, then by number. Issues whose `Depends on #n` is still open wait.
+**Discover.** `apm-flow status` costs no tokens. Order: maintainer signals (land, rework), then ready work by priority (the order of the `priority` labels in `.github/apm.yml`), then by number. Issues whose `Depends on #n` is still open wait.
 
 **Dispatch** (section 3). If the quota guard is on, run `apm-flow quota` first (section 5).
 
@@ -58,7 +58,7 @@ discover -> dispatch -> follow up -> verdict -> report -> discover
 
 | Role | Model | Does | Report `role` |
 |---|---|---|---|
-| Implementer | from `.github/apm.yml` (`providers.<name>.models`: by `Size:*`, `Explore`, `default`) | apm-work-issue: implement (own worktree), review rounds, PR | `implementer` |
+| Implementer | from `.github/apm.yml` (`providers.<name>.models`: by the mode label, then the size label, then `default`) | apm-work-issue: implement (own worktree), review rounds, PR | `implementer` |
 | Verifier | the `apm-verifier` agent (read only) | checks process trail, requirements, maintainer comments | `verifier` |
 | Lander | the PR's implementer, called back | apm-work-issue: land | `lander` |
 | Planner | a fresh agent | turns a large issue into a tracker of child issues (section 4) | `planner` |

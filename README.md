@@ -75,6 +75,42 @@ Headless runs (`apm-flow dispatch`, scheduled jobs) use each provider's safe def
 
 Agents act as your `gh` login by default. `identity: app` makes them write as a GitHub App instead ([config.md](workflow/spec/config.md)).
 
+## Usage by environment
+
+| You want | Install | Then |
+|---|---|---|
+| The board only | `paseo plugin install https://github.com/<owner>/paseo-apm` | choose repositories in the board; no CLI needed |
+| An interactive overseer in Claude Code | `npm i -g github:<owner>/paseo-apm` | `apm-flow skills install --provider claude`; start `APM_ROLE=overseer claude`, then "run the overseer" |
+| Codex | the same CLI | `apm-flow skills install --provider codex`; Codex runs work-issue, polish-pr and the verifier |
+| Unattended runs | the same CLI | `schedule.jobs: [dispatch]` in `.github/apm.yml`, then `apm-flow schedule install` |
+
+**The board only.** It reads each repository's `.github/apm.yml` if present and uses the defaults otherwise, so a repository needs nothing else. Its own settings (repositories, gh account) live in Paseo ([OVERVIEW.md](OVERVIEW.md)).
+
+**Claude Code, interactive.**
+1. Run `apm-flow init` and `apm-flow labels sync` in the repository.
+2. Run `apm-flow skills install --provider claude`, and optionally `apm-flow hooks install --provider claude` to fence the overseer.
+3. Start `APM_ROLE=overseer claude` in the primary checkout and ask it to run the overseer.
+
+Subagents do the work, and approvals happen on GitHub.
+
+**Codex.** `apm-flow skills install --provider codex` installs the skills in `~/.agents/skills` and the verifier as a Codex agent. Codex runs apm-work-issue, apm-polish-pr and the verifier, takes review slices (`review.providers`), and can be the headless dispatch provider (`dispatch.provider: codex`). The overseer skill relies on background subagents and has so far been run only in Claude Code.
+
+**Unattended dispatcher.**
+1. First allow push and `gh` for headless runs (above).
+2. `apm-flow schedule install` writes the unit for your system:
+   - macOS: a launchd agent in `~/Library/LaunchAgents`;
+   - Linux: a systemd user timer;
+   - anywhere else: a crontab line for you to add (`schedule.intervalMinutes` must divide an hour).
+3. Check it with `apm-flow doctor` and remove it with `apm-flow schedule uninstall`.
+
+Never schedule `dispatch` where an interactive overseer also runs.
+
+**Identity.**
+- `identity: human` (the default): agents act as the signed-in `gh` user, mark their comments, and you approve your own agent PRs with `/approve`.
+- `identity: app`: agents act as a GitHub App, so you can use the Approve button. Set it up with the apm-setup skill, step 9.
+
+**A repository that already has labels.** Its labels stay: unlisted labels only cause warnings and are never deleted without `--prune`. List the ones you want to keep in group `area` or `custom`, or rename them into the scheme with `aliases`. Do not reuse the kit's keys (`Priority:`, `Size:`, `Source:`) for your own labels; the config check rejects that. Details and an example: [labels.md](workflow/spec/labels.md).
+
 ## Develop
 
 ```sh

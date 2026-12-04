@@ -1,4 +1,5 @@
 // Label sync and check. Rules: workflow/spec/labels.md.
+import { KIT_GROUPS } from "./config.mjs";
 import { isBlockerNote, phaseOf } from "./protocol.mjs";
 
 const norm = (s) => (s || "").toLowerCase();
@@ -28,7 +29,10 @@ export function planSync(live, catalog, { prune = false, usage = new Map() } = {
     }
   }
   const warnings = [];
+  // An unlisted label with a key the kit's groups use would look like one of them to people; say so.
+  const kitKeys = new Set(catalog.filter((l) => KIT_GROUPS.includes(l.group) && l.name.includes(":")).map((l) => norm(l.name.split(":")[0])));
   for (const l of live.filter((l) => !claimed.has(norm(l.name)))) {
+    if (l.name.includes(":") && kitKeys.has(norm(l.name.split(":")[0]))) warnings.push(`label "${l.name}" uses a key of the kit's groups but is not listed; add it to that group or rename it`);
     const used = usage.get(norm(l.name)) || 0;
     if (prune && !used) steps.push({ op: "delete", name: l.name });
     else warnings.push(`label "${l.name}" is not in the list${used ? ` (on ${used} issue(s), kept)` : " (run sync --prune to delete)"}`);
@@ -49,8 +53,7 @@ export function checkIssues(issues, config) {
     const ref = `${i.pr ? "PR" : "issue"} #${i.number}`;
     const count = (g) => i.labels.filter((l) => groups.get(l) === g);
     const states = count("state");
-    const unknown = i.labels.filter((l) => !groups.has(l));
-    if (unknown.length) problems.push(`${ref}: labels not in the list: ${unknown.join(", ")}`);
+    // Labels not in the list are the repository's own: never interpreted, never a problem.
     for (const g of ["priority", "size", "mode"]) if (count(g).length > 1) problems.push(`${ref}: more than one ${g}: ${count(g).join(", ")}`);
     if (i.pr) {
       if (i.state === "open" && states.length > 1) problems.push(`${ref}: more than one state: ${states.join(", ")}`);

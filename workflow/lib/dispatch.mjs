@@ -34,7 +34,7 @@ export function nextJob(s, handled, config) {
   }
   const next = s.ready[0];
   if (!next) return null;
-  return { phase: "implement", issue: next.number, model: modelFor(next, resolveProvider(config, config.dispatch.provider).models) };
+  return { phase: "implement", issue: next.number, model: modelFor(next, resolveProvider(config, config.dispatch.provider).models, config.labels) };
 }
 
 // The run's report, valid only when its role matches the phase that was run.

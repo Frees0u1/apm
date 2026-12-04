@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import YAML from "yaml";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { checkIssues, planSync } from "../workflow/lib/labels.mjs";
 
@@ -72,6 +73,35 @@ test("labels check: states, exclusivity, types, Blocked needs a blocker comment"
   ];
   const p = checkIssues(issues, config).join("\n");
   assert.doesNotMatch(p, /issue #1:|issue #7:|PR #9/);
-  for (const want of ["issue #2: needs exactly one state", "issue #3: needs exactly one state", "issue #4: closed but still has state", "issue #5: labels not in the list: bug", "issue #5: more than one priority", "issue #5: issue type missing", "issue #6: Blocked without a blocker comment", "PR #8: more than one state"]) assert.ok(p.includes(want), want);
+  for (const want of ["issue #2: needs exactly one state", "issue #3: needs exactly one state", "issue #4: closed but still has state", "issue #5: more than one priority", "issue #5: issue type missing", "issue #6: Blocked without a blocker comment", "PR #8: more than one state"]) assert.ok(p.includes(want), want);
   assert.deepEqual(checkIssues([{ number: 1, state: "open", labels: ["Backlog"], type: null }], { ...config, issueTypes: [] }), []);
+});
+
+test("labels: custom and area belong to the repository; kit keys and duplicate names conflict", async () => {
+  const { keyConflicts } = await import("../workflow/lib/config.mjs");
+  const base = parseConfig(template).config.labels;
+  const add = (...extra) => YAML.stringify({ ...YAML.parse(template), labels: [...base, ...extra] });
+  const ok = add(
+    { name: "Area:影视", group: "area", color: "1d76db" },
+    { name: "Area:书库", group: "area", color: "1d76db" },
+    { name: "Platform:iOS", group: "custom", color: "c5def5" },
+    { name: "needs-repro", group: "custom", color: "c5def5" },
+  );
+  assert.deepEqual(parseConfig(ok).errors, []);
+  const clash = parseConfig(add({ name: "Priority:High", group: "custom", color: "ffffff" })).errors;
+  assert.ok(clash.some((e) => /Priority:High \(group custom\) uses the key of group priority: put it in group priority, or rename its key/.test(e)), clash.join("\n"));
+  assert.ok(parseConfig(add({ name: "size:xl", group: "area", color: "ffffff" })).errors.some((e) => /uses the key of group size/.test(e)));
+  assert.ok(parseConfig(add({ name: "backlog", group: "custom", color: "ffffff" })).errors.some((e) => /duplicate name/.test(e)));
+  assert.ok(parseConfig(add({ name: "Odd", group: "misc", color: "ffffff" })).errors.some((e) => /group must be one of .*area, custom/.test(e)));
+  assert.deepEqual(keyConflicts([{ name: "Area:x", group: "area" }, { name: "Platform:y", group: "custom" }]), []);
+});
+
+test("labels check: unlisted labels on GitHub and on issues are left alone; unlisted kit keys warn", () => {
+  const catalog = parseConfig(template).config.labels;
+  const live = [...catalog, { name: "bug", color: "d73a4a" }, { name: "Priority:Urgent", color: "ffffff" }];
+  const { steps, warnings } = planSync(live, catalog);
+  assert.deepEqual(steps, []);
+  assert.ok(warnings.some((w) => w.includes('"bug" is not in the list')));
+  assert.ok(warnings.some((w) => w.includes('"Priority:Urgent" uses a key of the kit\'s groups')));
+  assert.deepEqual(checkIssues([{ number: 1, state: "open", labels: ["Backlog", "bug", "Platform:iOS"], type: null }], { labels: catalog, issueTypes: [] }), []);
 });

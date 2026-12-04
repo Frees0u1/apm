@@ -67,24 +67,41 @@ test("blocked: agent-stuck issues resume, manual blocks return the reply time", 
   assert.equal(blockedReply(manual.slice(0, 3), opts), null);
 });
 
-test("pickIssue: priority, then number; open dependencies wait; pattern is configurable", () => {
+const catalog = [
+  { name: "Priority:P0", group: "priority" }, { name: "Priority:P1", group: "priority" }, { name: "Priority:P2", group: "priority" },
+  { name: "Size:S", group: "size" }, { name: "Size:M", group: "size" }, { name: "Explore", group: "mode" },
+];
+
+test("pickIssue: priority by catalog order, then number; open dependencies wait; pattern is configurable", () => {
   const issues = [
     { number: 5, labels: [{ name: "Priority:P2" }] },
     { number: 9, labels: [{ name: "Priority:P0" }], body: "Depends on #3" },
     { number: 7, labels: [{ name: "Priority:P1" }] },
     { number: 2, labels: [] },
   ];
-  assert.equal(pickIssue(issues, new Set([3]), "Depends on #(\\d+)").number, 7);
-  assert.equal(pickIssue(issues, new Set(), "Depends on #(\\d+)").number, 9);
-  assert.equal(pickIssue([{ number: 1, body: "needs #4 first", labels: [] }], new Set([4]), "needs #(\\d+)"), null);
+  assert.equal(pickIssue(issues, new Set([3]), "Depends on #(\\d+)", catalog).number, 7);
+  assert.equal(pickIssue(issues, new Set(), "Depends on #(\\d+)", catalog).number, 9);
+  assert.equal(pickIssue([{ number: 1, body: "needs #4 first", labels: [] }], new Set([4]), "needs #(\\d+)", catalog), null);
 });
 
-test("modelFor: Explore, then size, then default; empty means the provider default", () => {
+test("labels by group, not name: a repository's own priority and size names work", () => {
+  const own = [{ name: "Urgent", group: "priority" }, { name: "Soon", group: "priority" }, { name: "Tiny", group: "size" }, { name: "Spike", group: "mode" }];
+  const issues = [{ number: 1, labels: ["Soon"] }, { number: 3, labels: ["Urgent"] }, { number: 2, labels: ["Priority:P0"] }];
+  // "Priority:P0" is not in this repository's priority group, so it means nothing here.
+  assert.equal(pickIssue(issues, new Set(), "#(\\d+)", own).number, 3);
+  assert.equal(modelFor({ labels: ["Tiny"] }, { Tiny: "small", default: "big" }, own), "small");
+  assert.equal(modelFor({ labels: ["Tiny", "Spike"] }, { Spike: "deep", Tiny: "small" }, own), "deep");
+  assert.equal(modelFor({ labels: ["Size:S"] }, { S: "small", default: "big" }, own), "big");
+});
+
+test("modelFor: mode, then size (full name or the part after Key:), then default; empty means the provider default", () => {
   const models = { S: "small", default: "big" };
-  assert.equal(modelFor({ labels: ["Size:S"] }, models), "small");
-  assert.equal(modelFor({ labels: ["Size:S", "Explore"] }, models), "big");
-  assert.equal(modelFor({ labels: ["Size:M"] }, models), "big");
-  assert.equal(modelFor({ labels: [] }, {}), "");
+  assert.equal(modelFor({ labels: ["Size:S"] }, models, catalog), "small");
+  assert.equal(modelFor({ labels: ["Size:S"] }, { "Size:S": "exact", S: "small" }, catalog), "exact");
+  assert.equal(modelFor({ labels: ["Size:S", "Explore"] }, models, catalog), "small");
+  assert.equal(modelFor({ labels: ["Size:S", "Explore"] }, { ...models, Explore: "deep" }, catalog), "deep");
+  assert.equal(modelFor({ labels: ["Size:M"] }, models, catalog), "big");
+  assert.equal(modelFor({ labels: [] }, {}, catalog), "");
 });
 
 test("results and branches", () => {

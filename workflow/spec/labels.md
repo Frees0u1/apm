@@ -6,26 +6,66 @@ A repository's labels are listed once, in `.github/apm.yml` under `labels:`. Age
 
 | Kind | Form | Examples | Kept after close |
 |---|---|---|---|
-| Dimension | `Key:Value`, PascalCase key | `Priority:P1`, `Size:M`, `Area:Billing`, `Source:Ops` | yes |
+| Dimension | `Key:Value`, PascalCase key | `Priority:P1`, `Size:M`, `Area:Billing`, `Area:影视`, `Source:Ops` | yes |
 | Mode | one PascalCase word | `Explore`, `Design` | yes |
 | State | one PascalCase word, waiting states start with `Pending` | `PendingPick`, `Working`, `Blocked` | no, open issues only |
 
-No spaces around the colon, no lowercase or hyphenated names.
+No spaces around the colon. These are conventions for the kit's labels; a repository's own `area`/`custom` labels may use any name.
 
 ## Groups
 
-Every label has a `group`. The group decides the rule `labels check` applies.
+Every label has a `group`. The kit finds labels by group, never by name: only the seven state names are fixed. The group decides what the kit does with a label and which rule `labels check` applies.
 
-| Group | Values in the default set | Rule |
-|---|---|---|
-| `state` | `Backlog`, `Triage`, `PendingPick`, `Working`, `PendingDesign`, `PendingReview`, `Blocked` | exactly one on every open issue, none on closed issues, at most one on an open PR |
-| `priority` | `Priority:P0` broken or losing data, `P1` clear pain, `P2` nice to have, `P3` low | at most one; the dispatcher treats missing as lowest |
-| `size` | `Size:S` about an hour, `Size:M` 1–3 hours, `Size:L` should be split | at most one; selects the model (see `config.md`) |
-| `mode` | `Explore` delivers a report, `Design` puts a design draft first on a draft PR | at most one |
-| `area` | none by default; each repository lists its own | any number |
-| `source` | none by default, e.g. `Source:Ops` for an automation's own issues | any number; an automation deduplicates on it, so never add it to issues people opened |
+| Group | Values in the default set | The kit | Rule |
+|---|---|---|---|
+| `state` | `Backlog`, `Triage`, `PendingPick`, `Working`, `PendingDesign`, `PendingReview`, `Blocked` | drives the workflow ([states.md](states.md)) | exactly one on every open issue, none on closed issues, at most one on an open PR |
+| `priority` | `Priority:P0` broken or losing data, `P1` clear pain, `P2` nice to have, `P3` low | orders the queue by list order, first is highest; no priority sorts last | at most one |
+| `size` | `Size:S` about an hour, `Size:M` 1–3 hours, `Size:L` should be split | selects the model: `providers.<name>.models` by full label name, or by the part after `Key:` (`S`) | at most one |
+| `mode` | `Explore` delivers a report, `Design` puts a design draft first on a draft PR | selects the model like size, before it; the skills give `Explore` and `Design` their meaning | at most one |
+| `source` | none by default, e.g. `Source:Ops` for an automation's own issues | an automation deduplicates on it | any number; never add it to issues people opened |
+| `area` | none; the repository's own | never read | any number |
+| `custom` | none; the repository's own | never read | any number |
 
-The state names are part of the protocol ([states.md](states.md)) and must all exist. Other groups may be trimmed or extended.
+## What is the kit's and what is the repository's
+
+The kit reserves:
+
+- the seven state names;
+- the groups it interprets: `state`, `priority`, `size`, `mode`, `source`;
+- `<!-- apm:… -->` comment markers.
+
+Everything else is the repository's. Add any dimension your project needs to `area` or `custom`, in any language, as many as you like. Use the `Key:Value` form for a dimension, for example `Area:Billing` or `Platform:iOS`. The kit never reads these groups.
+
+Two things are errors in `.github/apm.yml` (and so in `apm-flow doctor` and `labels check`):
+
+- two labels with the same name, ignoring case;
+- an `area` or `custom` label whose `Key:` is a key a kit group uses, for example a custom `Priority:High` while group `priority` has `Priority:P0`. Put such a label in that group (it then takes part in ordering), or give it another key.
+
+The other groups may be trimmed or renamed: a repository may use `Urgent`/`Soon` as its priorities, or drop sizes altogether.
+
+### Example
+
+A repository with Chinese area names and one custom dimension:
+
+```yaml
+labels:
+  # … the state, priority, size and mode labels from the template …
+  - {name: "Area:影视", group: area, color: "1D76DB", description: "Movies and series"}
+  - {name: "Area:书库", group: area, color: "1D76DB", description: "Library"}
+  - {name: "Area:音乐", group: area, color: "1D76DB"}
+  - {name: "Source:Ops", group: source, color: "5319E7", description: "Opened by the daily inspection"}
+  - {name: "Platform:iOS", group: custom, color: "C5DEF5"}
+```
+
+### Adopting in a repository that already has labels
+
+Leave existing labels alone, or bring them in:
+
+- **Leave them unlisted.** Labels on GitHub that are not in the list stay. `labels check` only warns about them, issues may carry them, and `labels sync` never deletes them without `--prune`.
+- **Rename them into the scheme.** List the new label with `aliases: [old-name]`. `labels sync` renames the old label in place, so every issue keeps it, for example `{name: "Priority:P1", group: priority, color: "D93F0B", aliases: [high-priority]}`.
+- **Keep them as they are, listed.** Put them in `area` or `custom` under their current names, so they get a color and description from the list.
+
+Run `apm-flow labels sync --dry-run` first: it shows every create, rename and update before anything changes.
 
 ## Issue types
 
@@ -41,4 +81,4 @@ When the repository has GitHub's native issue types, every issue (open and close
 
 ## Renames
 
-Give a label `aliases: [old-name]`. `labels sync` then renames the old label instead of creating a new one, which keeps it on every issue. Labels on GitHub that are not in the list are reported. `labels sync --prune` deletes them only when no issue uses them.
+Give a label `aliases: [old-name]`. `labels sync` then renames the old label instead of creating a new one, which keeps it on every issue. Labels on GitHub that are not in the list are reported as warnings, and an unlisted label using a kit group's key gets its own warning. `labels sync --prune` deletes unlisted labels only when no issue uses them.

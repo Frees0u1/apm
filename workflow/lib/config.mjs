@@ -11,7 +11,18 @@ export const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 export const CONFIG_PATH = ".github/apm.yml";
 export const SCHEDULE_JOBS = ["dispatch", "report", "audit"];
 const KNOWN_PROVIDERS = ["claude", "codex"];
-export const GROUPS = ["state", "priority", "size", "mode", "area", "source"];
+// Groups the kit interprets (rules in workflow/spec/labels.md); `area` and `custom` belong to the repository.
+export const KIT_GROUPS = ["state", "priority", "size", "mode", "source"];
+export const GROUPS = [...KIT_GROUPS, "area", "custom"];
+const keyOf = (name) => (name.includes(":") ? name.slice(0, name.indexOf(":")).toLowerCase() : null);
+
+// A repository label whose `Key:` is a key the kit's groups use, e.g. custom `Priority:High` next to group priority.
+export function keyConflicts(labels) {
+  const kitKeys = new Map(labels.filter((l) => KIT_GROUPS.includes(l?.group) && keyOf(l.name || "")).map((l) => [keyOf(l.name), l.group]));
+  return labels
+    .filter((l) => ["area", "custom"].includes(l?.group) && kitKeys.has(keyOf(l.name || "")))
+    .map((l) => `label ${l.name} (group ${l.group}) uses the key of group ${kitKeys.get(keyOf(l.name))}: put it in group ${kitKeys.get(keyOf(l.name))}, or rename its key`);
+}
 
 const DEFAULTS = {
   maintainers: [],
@@ -100,6 +111,7 @@ export function parseConfig(text) {
       if (typeof l.color !== "string" || !/^[0-9a-f]{6}$/i.test(l.color)) errors.push(`${at}: color must be a quoted six-digit hex string`);
       if (l.aliases !== undefined && !strList(l.aliases)) errors.push(`${at}: aliases must be a list of names`);
     });
+    errors.push(...keyConflicts(c.labels).map((e) => `labels: ${e}`));
     const states = c.labels.filter((l) => l?.group === "state").map((l) => l.name);
     const missing = STATES.filter((s) => !states.includes(s));
     if (missing.length) errors.push(`labels: the protocol needs these state labels: ${missing.join(", ")}`);
