@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { CONFIG_PATH, KIT_ROOT, loadConfig, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
+import { CONFIG_PATH, ensureIgnored, isTracked, KIT_ROOT, loadConfig, memoryFile, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
 import { dispatch } from "../workflow/lib/dispatch.mjs";
 import { failures, formatDoctor, runDoctor } from "../workflow/lib/doctor.mjs";
 import { makeGh } from "../workflow/lib/github.mjs";
@@ -260,12 +260,15 @@ async function main() {
         fs.copyFileSync(path.join(gh, rel), to);
         console.log(`wrote .github/${rel}`);
       }
-      const memory = path.join(root, loadConfig(root).verifierMemory);
+      const memoryRel = loadConfig(root).verifierMemory;
+      const memory = path.join(root, memoryRel);
       if (!fs.existsSync(memory)) {
         fs.mkdirSync(path.dirname(memory), { recursive: true });
         fs.writeFileSync(memory, MEMORY_TEMPLATE);
-        console.log(`wrote ${path.relative(root, memory)} (empty; the apm-setup skill fills it in)`);
+        console.log(`wrote ${memoryRel} (empty; the apm-setup skill fills it in)`);
       }
+      // Local to this checkout: lessons are collected without a PR. A repository that already tracks it keeps that.
+      if (!isTracked(root, memoryRel) && ensureIgnored(root, memoryRel)) console.log(`added ${memoryRel} to .gitignore (local verifier memory)`);
       return console.log("Next: review the files, then `apm-flow labels sync` and `apm-flow skills install --provider <name>`.");
     }
 
@@ -436,8 +439,9 @@ async function main() {
     case "memory": {
       const root = repoRoot();
       const rel = loadConfig(root).verifierMemory;
-      const file = path.join(root, rel);
-      if (sub === "path") return console.log(rel);
+      // In a linked worktree a git-ignored memory is the primary checkout's file.
+      const file = memoryFile(root, rel);
+      if (sub === "path") return console.log(file === path.join(root, rel) ? rel : file);
       if (!fs.existsSync(file)) fail(`${rel} is missing. Run \`apm-flow init\` or the apm-setup skill.`);
       const text = fs.readFileSync(file, "utf8");
       if (sub === "check") {
@@ -457,7 +461,7 @@ async function main() {
           return out.added;
         });
         if (added.length) fs.writeFileSync(file, next);
-        console.log(added.length ? `added ${added.length} to ${rel}; land it in a PR` : "nothing new to add");
+        console.log(added.length ? `added ${added.length} to ${rel}${isTracked(root, rel) ? "; land it in a PR" : ""}` : "nothing new to add");
         return process.exit(checkMemory(next).length ? 1 : 0);
       }
       if (sub !== "add") fail("memory path|check|add|collect");

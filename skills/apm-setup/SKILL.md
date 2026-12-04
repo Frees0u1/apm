@@ -49,7 +49,7 @@ In the repository's primary checkout:
 
 ### Verifier memory
 
-The verifier reads `verifierMemory` (default `.github/apm/verifier-memory.md`) before every verdict; the rules are in the kit's `workflow/spec/memory.md`. `apm-flow init` writes an empty skeleton. If its sections are still empty, fill them once by distilling the repository's own rules:
+The verifier reads `verifierMemory` (default `.github/apm/verifier-memory.md`) before every verdict; the rules are in the kit's `workflow/spec/memory.md`. `apm-flow init` writes an empty skeleton and adds it to `.gitignore`: the memory is local to the primary checkout (worktrees read that copy), so the overseer's lessons need no PRs. A repository that already tracks the file keeps it tracked; to make it local, add it to `.gitignore` and `git rm --cached` it in a PR, keeping a copy, because pulling that PR deletes the file from the checkout. If its sections are still empty, fill them once by distilling the repository's own rules:
 
 1. Read `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, any known-issues document, the test, build and deploy commands (scripts, CI workflows) and release rules.
 2. Keep only what a reviewer can check on a diff. Write one line per rule with its source, under:

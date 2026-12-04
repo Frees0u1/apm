@@ -21,6 +21,7 @@ report:
 approveCommand: /approve
 
 # Read by the verifier before every verdict; created by apm-flow init, maintained with apm-flow memory add.
+# Git-ignored, so it is local to the primary checkout and lessons need no PR (worktrees read that copy).
 verifierMemory: .github/apm/verifier-memory.md
 
 # The APM board in Paseo reads these per repository.

@@ -142,6 +142,37 @@ export function primaryRoot(cwd = process.cwd()) {
   return path.basename(common) === ".git" ? path.dirname(common) : repoRoot(cwd);
 }
 
+// The verifier memory file. It is git-ignored by default, so it exists only in the primary checkout, and a linked
+// worktree (where agents work) reads that copy. A repository that tracks the file reads the checkout's own copy.
+export function memoryFile(root, rel) {
+  const here = path.join(root, rel);
+  if (fs.existsSync(here)) return here;
+  try {
+    return path.join(primaryRoot(root), rel);
+  } catch {
+    return here;
+  }
+}
+
+export function isTracked(root, rel) {
+  try {
+    execFileSync("git", ["ls-files", "--error-unmatch", "--", rel], { cwd: root, stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Adds `/<rel>` to the repository's .gitignore unless a line already names it. Returns whether it changed the file.
+export function ensureIgnored(root, rel) {
+  const file = path.join(root, ".gitignore");
+  const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  const want = rel.split(path.sep).join("/");
+  if (text.split(/\r?\n/).some((l) => [want, `/${want}`].includes(l.trim()))) return false;
+  fs.writeFileSync(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}/${want}\n`);
+  return true;
+}
+
 export function loadConfig(root = repoRoot()) {
   const file = path.join(root, CONFIG_PATH);
   if (!fs.existsSync(file)) throw new Error(`${CONFIG_PATH} not found in ${root}. Run \`apm-flow init\` first.`);

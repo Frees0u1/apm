@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { CONFIG_PATH, loadConfig, repoRoot } from "./config.mjs";
+import { CONFIG_PATH, loadConfig, memoryFile, repoRoot } from "./config.mjs";
 import { WRAPPER_DIR, appDir } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
@@ -78,7 +78,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   const root = config.root;
   const slug = repoSlug(root);
   const read = p.read || ((f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null));
-  add(memoryCheck(config.verifierMemory, read(path.join(root, config.verifierMemory))));
+  add(memoryCheck(config.verifierMemory, read(memoryFile(root, config.verifierMemory))));
 
   if (config.identity === "app") {
     const ghPath = p.which("gh");

@@ -10,7 +10,7 @@ One file per repository, committed with it. Every workflow setting lives here, i
 | `agentPrefix` | `true` | Agents start titles, bodies and comments with `[<agent>]`. |
 | `report.language` | `en` | Language of the overseer's reports to the maintainer ([report.md](report.md)). |
 | `approveCommand` | `/approve` | On a PR a maintainer opened (GitHub forbids approving your own PR), this exact comment after the newest commit approves it ([states.md](states.md) §3). |
-| `verifierMemory` | `.github/apm/verifier-memory.md` | The verifier's repository memory, see [memory.md](memory.md). |
+| `verifierMemory` | `.github/apm/verifier-memory.md` | The verifier's repository memory, git-ignored by `init` so it stays local to the primary checkout; see [memory.md](memory.md). |
 | `board.unblockTo` | `PendingPick` | The APM board: where "Reply & unblock" moves a blocked card. |
 | `board.verdictPattern` | `verdict\|review` | The APM board: the newest PR comment whose first 80 characters match this regex (case-insensitive) is shown as the verdict. |
 | `board.blockedTemplate` | the `<!-- apm:blocked -->` template | The APM board: the comment posted when a card is blocked; must contain `{reason}` and `{needed}`. |

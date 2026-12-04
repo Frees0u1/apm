@@ -13,7 +13,7 @@ Fixed rules:
 
 - **Read only.** No edits, commits or pushes. No GitHub comments or label changes. Any scratch work goes in a temporary copy that you delete afterwards. Never print secrets from env files.
 - Start with `apm-flow doctor --offline`. If it fails, end with a `failed` report (below) and stop.
-- Read `.github/apm.yml` for `maintainers`, `commands.test` and `verifierMemory`, then read the verifier memory file (default `.github/apm/verifier-memory.md`) before anything else. Check every entry that touches the change: invariants and pitfalls are blocking when broken, the always-check commands are run, and intentional entries are not flagged. Never edit the file; propose new entries in your report instead (below). Follow the repository's `AGENTS.md` and its design documents.
+- Read `.github/apm.yml` for `maintainers`, `commands.test` and `verifierMemory`, then read the verifier memory file at the path `apm-flow memory path` prints (git-ignored by default, so in a worktree it is the primary checkout's copy) before anything else. Check every entry that touches the change: invariants and pitfalls are blocking when broken, the always-check commands are run, and intentional entries are not flagged. Never edit the file; propose new entries in your report instead (below). Follow the repository's `AGENTS.md` and its design documents.
 - **Maintainer input first, the diff second.** Do not rely on the brief's summary. Fetch every comment by a maintainer:
   - issue comments: `gh api repos/{owner}/{repo}/issues/<issue>/comments --paginate`;
   - PR comments: `issues/<pr>/comments`;

@@ -6,12 +6,14 @@ The verifier judges every pull request from a fresh context. Without memory it r
 
 `.github/apm/verifier-memory.md` by default; `verifierMemory` in `.github/apm.yml` moves it.
 
+`apm-flow init` adds the file to `.gitignore`, so it is local to the primary checkout: lessons take effect at once, without a pull request per lesson. Agents work in linked worktrees that have no copy, so `apm-flow` (and the verifier, through `apm-flow memory path`) reads and writes the primary checkout's file whenever the worktree has none. A repository that wants the memory shared across machines and reviewed can track it instead; then the file in each checkout is used and changes go through pull requests.
+
 Each provider has its own memory: Claude Code reads `CLAUDE.md` and keeps auto-memory under `~/.claude/projects/` ([docs](https://code.claude.com/docs/en/memory)), Codex reads `AGENTS.md` ([agents.md](https://agents.md)), and GitHub Copilot reads `.github/copilot-instructions.md` ([docs](https://docs.github.com/en/copilot/customizing-copilot/adding-repository-custom-instructions-for-github-copilot)). None of them fits:
 
 - Provider memory under a home directory is per machine and per provider. A Codex verifier would not see what a Claude verifier learned, and the dispatcher on another machine would see neither.
 - `AGENTS.md` and `CLAUDE.md` are instructions for every agent and every task. Verdict criteria there would grow them for implementers who do not need them, and an overseer that appends lessons would be editing the repository's main rule file.
 
-So the memory is a plain Markdown file in the repository, next to `.github/apm.yml`. It is versioned, changes go through pull requests like any other change, every provider reads it the same way, and the verifier reads it as one file. It summarizes and points to `AGENTS.md` and other documents; it does not replace them.
+So the memory is a plain Markdown file in the repository, next to `.github/apm.yml`. Every provider reads it the same way, and the verifier reads it as one file. It is local by default (above); tracked, it is versioned and reviewed like any other change. It summarizes and points to `AGENTS.md` and other documents; it does not replace them.
 
 ## Format
 
@@ -34,5 +36,5 @@ Limits: at most 120 lines and 8000 bytes. `apm-flow memory check` fails beyond t
   - a finding of the same kind already failed an earlier PR (pitfalls);
   - a maintainer states a rule in review that is not written anywhere (invariants or checks);
   - something it would flag is, by a maintainer's word, deliberate (intentional).
-  It does not propose one-off bugs, rules already enforced by a test or linter, or anything specific to a single PR. The overseer runs `apm-flow memory collect --pr <n>` after every verifier report, which adds the proposals mechanically; `apm-flow memory add --section <section> "<entry>"` does the same for one entry by hand. Both skip entries equal to an existing one (ignoring date, case, punctuation and the trailing source). The change lands through a PR like any other.
-- **Prune** when the file nears its limit or a rule no longer holds: delete entries whose code is gone, whose rule a test or linter now enforces, or that no verdict needed for months. Merge entries that say the same thing. Pruning is a maintainer-reviewed PR too.
+  It does not propose one-off bugs, rules already enforced by a test or linter, or anything specific to a single PR. The overseer runs `apm-flow memory collect --pr <n>` after every verifier report, which adds the proposals mechanically; `apm-flow memory add --section <section> "<entry>"` does the same for one entry by hand. Both skip entries equal to an existing one (ignoring date, case, punctuation and the trailing source). A local memory needs nothing more; a tracked one lands through a PR like any other change.
+- **Prune** when the file nears its limit or a rule no longer holds: delete entries whose code is gone, whose rule a test or linter now enforces, or that no verdict needed for months. Merge entries that say the same thing. For a tracked memory, pruning is a maintainer-reviewed PR too.

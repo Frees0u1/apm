@@ -4,6 +4,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- The verifier memory is now local by default. To switch an existing repository, add the file to `.gitignore` and `git rm --cached` it in a PR; keep a copy, because pulling that PR deletes it from the checkout. Then run `apm-flow skills update --provider <name>`.
+
+### Changed
+
+- The verifier memory is git-ignored and local to the primary checkout: `apm-flow init` adds it to `.gitignore`, and the overseer no longer opens a PR for every collected lesson. In a linked worktree, `apm-flow memory`, `doctor` and the verifier (through `apm-flow memory path`) use the primary checkout's file. A repository that tracks the file keeps the old behavior, PRs included.
+
 ## [0.2.0] - not yet released
 
 ### Upgrade notes
