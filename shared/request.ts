@@ -205,7 +205,7 @@ export function draftPrompt({ repo, text, formats, labels, intake }: PromptInput
 }
 
 // The issue card the server appends to the agent's chat (6.6), drawn by the client's timeline renderer.
-export const ISSUE_CARD_KIND = "apm.issue";
+export const ISSUE_CARD_KIND = "apm-issue";
 export const issueCardSchema = z.object({
   verb: z.enum(["filed", "updated", "closed", "note"]),
   repo: z.string(),
