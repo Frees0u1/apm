@@ -118,7 +118,7 @@ export const settingsSchema = z.object({
   // New request (docs/design.md 6.9): the agent that drafts issues on this host, as a provider id and an optional
   // model id; empty provider = the first one with a restricted mode, empty model = the provider's default.
   requests: z.object({ provider: z.string().default(""), model: z.string().default("") }).prefault({}),
-  // Agent statistics (docs/design.md 7.6): a checkout path per repository ("owner/name") that wins over the one found
+  // Agent statistics (docs/design.md 8.6): a checkout path per repository ("owner/name") that wins over the one found
   // from Paseo's workspaces. Not `stats`, which in a repository's config names stats.prices.
   statsCheckouts: z.record(z.string(), z.string()).default({}),
 });

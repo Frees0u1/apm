@@ -1,4 +1,4 @@
-// Agent statistics in the board (docs/design.md section 7): the RPC contract and the pure step that turns the output of
+// Agent statistics in the board (docs/design.md section 8): the RPC contract and the pure step that turns the output of
 // `apm-flow stats --json` into the rows the Stats view and the PR summary show. No Node imports: the client loads it.
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
@@ -8,7 +8,7 @@ export type { StatsRow, StatsRun };
 export const STATS_WINDOWS = ["24h", "7d", "30d", "all"] as const;
 export type StatsWindow = (typeof STATS_WINDOWS)[number];
 export const DEFAULT_WINDOW: StatsWindow = "7d";
-// The By issue list shows this many rows first, and Show more adds STATS_PAGE more each time (7.2 item 4).
+// The By issue list shows this many rows first, and Show more adds STATS_PAGE more each time (8.2 item 4).
 export const STATS_FIRST = 5;
 export const STATS_PAGE = 25;
 

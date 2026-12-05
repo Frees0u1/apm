@@ -1,4 +1,4 @@
-// Agent statistics for the board (docs/design.md 7.5). The transcripts exist only on the machine that ran the agents, so
+// Agent statistics for the board (docs/design.md 8.5). The transcripts exist only on the machine that ran the agents, so
 // the server finds a checkout of each board repository on this host (a path set in Settings, else a Paseo workspace,
 // resolved to its primary checkout), runs the plugin's own bundled `apm-flow stats --json` there, and caches the result.
 // Every outside call is a dependency, so tests run it with fakes.
@@ -42,7 +42,8 @@ function cache<T>(ttl: number, now: () => number) {
     if (hit && (!hit.done || (!refresh && now() - hit.at < ttl))) return hit.value;
     const entry = { at: now(), value: load(), done: false };
     map.set(key, entry);
-    entry.value.then(() => { entry.done = true; }, () => { if (map.get(key) === entry) map.delete(key); });
+    // The age counts from when the read finished, so a slow All read is not already stale when it lands.
+    entry.value.then(() => { entry.done = true; entry.at = now(); }, () => { if (map.get(key) === entry) map.delete(key); });
     return entry.value;
   };
 }
@@ -51,7 +52,8 @@ export function createStats(deps: StatsDeps) {
   const reads = cache<Read>(STATS_TTL, deps.now);
   const discovered = cache<Map<string, string>>(STATS_TTL, deps.now);
   const closing = cache<number[]>(STATS_TTL, deps.now);
-  const titleCache = new Map<string, { at: number; title: string }>();
+  // title null: GitHub had no such issue or PR; remembered for STATS_TTL so each request does not ask again.
+  const titleCache = new Map<string, { at: number; title: string | null }>();
 
   // Each board repository with a checkout among the Paseo workspaces on this host: lower-cased owner/name -> primary
   // checkout. Directories are probed once each; the first match per repository wins.
@@ -93,13 +95,17 @@ export function createStats(deps: StatsDeps) {
   // Titles for the issues shown, cached for an hour; one that cannot be read keeps its number only.
   async function titles(repo: string, numbers: number[]): Promise<Record<number, string>> {
     const key = (n: number) => `${repo.toLowerCase()}#${n}`;
-    const fresh = (n: number) => { const t = titleCache.get(key(n)); return t && deps.now() - t.at < TITLE_TTL ? t : null; };
+    const fresh = (n: number) => {
+      const t = titleCache.get(key(n));
+      return t && deps.now() - t.at < (t.title === null ? STATS_TTL : TITLE_TTL) ? t : null;
+    };
     const missing = numbers.filter((n) => !fresh(n));
     if (missing.length) {
-      const got = await deps.titles(repo, missing).catch(() => ({} as Record<number, string>));
-      for (const [n, title] of Object.entries(got)) titleCache.set(key(Number(n)), { at: deps.now(), title });
+      const got = await deps.titles(repo, missing).catch(() => null);
+      // A failed request caches nothing; numbers a successful one did not return are cached as unreadable.
+      if (got) for (const n of missing) titleCache.set(key(n), { at: deps.now(), title: got[n] ?? null });
     }
-    return Object.fromEntries(numbers.flatMap((n) => { const t = fresh(n); return t ? [[n, t.title]] : []; }));
+    return Object.fromEntries(numbers.flatMap((n) => { const t = fresh(n); return t?.title ? [[n, t.title]] : []; }));
   }
 
   return {
@@ -123,7 +129,13 @@ export function createStats(deps: StatsDeps) {
         return { status: "error", message: (e as Error).message };
       }
       if (input.pr) {
-        const issues = await closing(`${input.repo.toLowerCase()}#${input.pr}`, refresh, () => deps.closingIssues(input.repo, input.pr!)).catch(() => []);
+        // Without the closing issues the figure would leave out the issue's runs: an error, so the section is left out.
+        let issues: number[];
+        try {
+          issues = await closing(`${input.repo.toLowerCase()}#${input.pr}`, refresh, () => deps.closingIssues(input.repo, input.pr!));
+        } catch (e) {
+          return { status: "error", message: `Couldn't read the issues PR #${input.pr} closes: ${(e as Error).message}` };
+        }
         const view = statsView(prRuns(read.runs, input.pr, issues), { offset: 0, limit: 0 });
         return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: null, ...view, byIssue: { rows: [], total: 0 } };
       }

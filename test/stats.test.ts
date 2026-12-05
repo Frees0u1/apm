@@ -150,3 +150,43 @@ test("stats server: output without runs is an error", async () => {
   const { stats, api } = fake({ run: async () => "{}" });
   assert.deepEqual(await stats.agentStats(api, { repo: "acme/widgets", window: "7d" }), { status: "error", message: "apm-flow stats printed no runs" });
 });
+
+test("stats server: a PR whose closing issues cannot be read is an error, not a partial figure", async () => {
+  const { stats, api } = fake({ closingIssues: async () => { throw new Error("gh: HTTP 502"); } });
+  assert.deepEqual(await stats.agentStats(api, { repo: "acme/widgets", window: "all", pr: 8 }), { status: "error", message: "Couldn't read the issues PR #8 closes: gh: HTTP 502" });
+});
+
+test("stats server: unreadable titles are remembered briefly; a failed request caches nothing", async () => {
+  let down = true;
+  const asked: number[][] = [];
+  const { stats, api, tick } = fake({
+    titles: async (_repo, numbers) => {
+      asked.push(numbers);
+      if (down) throw new Error("offline");
+      return (numbers.includes(1) ? { 1: "Issue 1" } : {}) as Record<number, string>;
+    },
+  });
+  await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  down = false;
+  const r = await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  assert.deepEqual(r.status === "ok" && r.byIssue.rows.map((x) => x.title), ["Issue 1", null, null]);
+  await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  assert.deepEqual(asked, [[1, 2], [1, 2]], "issue 2 is not asked again at once");
+  tick(STATS_TTL + 1);
+  await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  assert.deepEqual(asked.at(-1), [2], "after a while only the unreadable one is asked again");
+});
+
+test("stats server: the cache age counts from when a slow read finished", async () => {
+  let release!: () => void;
+  const { stats, api, calls, tick } = fake({
+    run: async (cwd, window) => { calls.run.push(`${cwd} ${window}`); await new Promise<void>((r) => { release = r; }); return JSON.stringify({ since: null, runs: [] }); },
+  });
+  const first = stats.agentStats(api, { repo: "acme/widgets", window: "all" });
+  await new Promise((r) => setTimeout(r, 0));
+  tick(STATS_TTL + 10_000);
+  release();
+  await first;
+  await stats.agentStats(api, { repo: "acme/widgets", window: "all" });
+  assert.equal(calls.run.length, 1);
+});

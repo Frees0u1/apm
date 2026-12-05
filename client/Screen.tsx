@@ -92,7 +92,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [settingsOpen, setSettingsOpen] = useState(false);
   // The compact column picked per board, kept across board switches.
   const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined, stats: undefined });
-  // The Stats view's window and repository, kept across view switches (docs/design.md 7.2).
+  // The Stats view's window and repository, kept across view switches (docs/design.md 8.2).
   const [statsWindow, setStatsWindow] = useState<StatsWindow>(DEFAULT_WINDOW);
   const [statsRepo, setStatsRepo] = useState("");
   const prs = usePrs(configured);
@@ -803,7 +803,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
   const checkPaths = useRpc(checkCheckouts);
   const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>({});
   const mut = useMutation({
-    // Checkout paths for agent statistics are checked first, like repositories (docs/design.md 7.6).
+    // Checkout paths for agent statistics are checked first, like repositories (docs/design.md 8.6).
     mutationFn: async (next: Settings) => {
       const { errors: bad } = await checkPaths({ checkouts: next.statsCheckouts });
       setCheckoutErrors(bad);

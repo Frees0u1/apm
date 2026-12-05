@@ -1,4 +1,4 @@
-// Agent statistics (docs/design.md section 7): the Stats view, the PR summary's Agents section and the Settings section.
+// Agent statistics (docs/design.md section 8): the Stats view, the PR summary's Agents section and the Settings section.
 // Figures come from the server's agentStats RPC, which runs `apm-flow stats --json` in a checkout on the Paseo host.
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, SettingsCard, SettingsInput, SettingsSection } from "@getpaseo/plugin/client/ui";
@@ -52,9 +52,10 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
   const choose = (w: StatsWindow) => { setLimit(STATS_FIRST); p.onWindow(w); };
   const data = q.data;
   // The last figures read for this repository: they stay under the error banner when a later read fails (8.7).
-  const last = useRef<{ repo: string; data: AgentStats } | null>(null);
-  if (data?.status === "ok") last.current = { repo, data };
-  const shown = data?.status === "ok" ? data : data?.status === "error" && last.current?.repo === repo ? last.current.data : null;
+  const last = useRef<{ key: string; data: AgentStats } | null>(null);
+  const lastKey = `${repo} ${p.window}`;
+  if (data?.status === "ok" && !q.isPlaceholderData) last.current = { key: lastKey, data };
+  const shown = data?.status === "ok" ? data : data?.status === "error" && last.current?.key === lastKey ? last.current.data : null;
   const loading = !data && q.isLoading;
   const updating = q.isFetching && !loading;
 
@@ -249,7 +250,7 @@ function Table({ title, count, rows, width, more }: { title: string; count?: str
         {compact ? null : (
           <View style={{ height: 32, paddingHorizontal: 12, flexDirection: "row", alignItems: "center" }}>
             <View style={{ flex: 1, minWidth: 160 }} />
-            {cols.map((col) => <Text key={col.head} accessibilityRole="header" numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{col.head}</Text>)}
+            {cols.map((col) => <Text key={col.head} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{col.head}</Text>)}
           </View>
         )}
         {rows ? rows.map(line) : [0, 1, 2].map((i) => (
@@ -290,7 +291,7 @@ function Empty({ title, text, children }: { title: string; text: string; childre
   );
 }
 
-/* ---------- The PR summary's Agents section (7.4) ---------- */
+/* ---------- The PR summary's Agents section (8.4) ---------- */
 
 // Started when the summary opens, beside the summary's own query, so a slow read never holds it back.
 export function usePrAgents(repo: string, pr: number, enabled: boolean) {
@@ -319,7 +320,7 @@ export function PrAgents({ data }: { data: Result | undefined }) {
   );
 }
 
-/* ---------- Settings: Agent statistics (7.6) ---------- */
+/* ---------- Settings: Agent statistics (8.6) ---------- */
 
 export function StatsSettings({ repos, value, errors, onChange }: { repos: string[]; value: Record<string, string>; errors: Record<string, string>; onChange(v: Record<string, string>): void }) {
   const fetch = useRpc(statsCheckouts);
