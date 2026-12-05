@@ -1,9 +1,78 @@
-# apm
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/apm-icon-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/apm-icon-light.svg">
+    <img alt="APM — Agent Program Manager" src="docs/assets/apm-icon-light.svg" width="96" height="96">
+  </picture>
+</p>
 
-APM (Agent Program Manager) is two things that share one spec, for GitHub repositories where people and AI agents share the work:
+<h1 align="center">APM — Agent Program Manager</h1>
 
-- **The board**, a [Paseo](https://paseo.sh) plugin: one lane per repository, headed by what that repository's overseer on this host is doing (running, scheduled, paused, stopped or off) and how many issues and PRs it has dispatched; issues in columns by state label (agent work first, moves limited to the state machine, each column and its cards in their own soft color family), a PR review board (to review, working, pending merge) with a facts-only summary, commit-pinned approve and design accept, and **New request**, which files an issue from a sentence, all through your own `gh` login. See [OVERVIEW.md](OVERVIEW.md).
+<p align="center">
+  <strong>A GitHub workflow board and provider-neutral AI agent orchestration kit for repositories where people and coding agents ship together.</strong>
+</p>
+
+<p align="center">
+  Manage GitHub issues and pull requests with <strong>Claude Code</strong>, <strong>Codex</strong>, and <strong>Antigravity CLI (<code>agy</code>)</strong> through a label-driven state machine, automated multi-round code review, CI gating, and an interactive <a href="https://paseo.sh">Paseo</a> kanban board (<code>apm</code> + <code>apm-flow</code>).
+</p>
+
+<p align="center">
+  <a href="https://github.com/Frees0u1/apm/actions/workflows/ci.yml"><img src="https://github.com/Frees0u1/apm/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/Frees0u1/apm/releases"><img src="https://img.shields.io/github/v/release/Frees0u1/apm?color=20744A" alt="Latest Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Frees0u1/apm?color=3b82f6" alt="License: MIT"></a>
+  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D22.6-339933?logo=node.js&logoColor=white" alt="Node.js >= 22.6"></a>
+  <a href="https://paseo.sh"><img src="https://img.shields.io/badge/Paseo-plugin%20%3E%3D0.18.2-20744A" alt="Paseo Plugin >= 0.18.2"></a>
+  <a href="#adopt-the-kit"><img src="https://img.shields.io/badge/agents-Claude%20%7C%20Codex%20%7C%20AGY-6366f1" alt="Supported Agents: Claude, Codex, AGY"></a>
+  <a href="https://github.com/Frees0u1/apm/stargazers"><img src="https://img.shields.io/github/stars/Frees0u1/apm?style=flat" alt="GitHub Stars"></a>
+</p>
+
+<p align="center">
+  <a href="#highlights">Highlights</a> &middot;
+  <a href="#screenshots">Screenshots</a> &middot;
+  <a href="#the-workflow">The Workflow</a> &middot;
+  <a href="#adopt-the-kit">Quick Start</a> &middot;
+  <a href="#usage-by-environment">Usage</a> &middot;
+  <a href="#bot-identity">Bot Identity</a> &middot;
+  <a href="#develop">Develop</a>
+</p>
+
+---
+
+## Highlights
+
+- **GitHub-native state machine** — Issues and PRs move through explicit state labels (`Backlog`, `Triage`, `PendingPick`, `Working`, `PendingDesign`, `PendingReview`, `Blocked`) with human-only approval signals and commit-pinned approvals.
+- **Provider-neutral multi-agent orchestration** — Run **Claude Code**, **OpenAI Codex**, **Antigravity CLI (`agy`)**, or any custom CLI with per-role model tiers, reasoning efforts, quota pools, and automatic quota-wall failover.
+- **Three-round review & CI gate** — Before asking a human to review, implementers run self-review, parallel independent reviewers, a final self-review, and wait for green CI on the pushed head (`apm-flow ci`).
+- **Interactive Paseo board plugin** — Multi-repository lanes with live overseer health chips, color-coded state columns, clickable agent avatars on PR cards, facts-only PR summaries, commit-pinned **Approve** / **Accept**, **New request** (with screenshot upload or paste), and an agent **Stats** view.
+- **Safe unattended execution & bot identity** — Run interactively with the overseer skill or headless on a schedule (`apm-flow dispatch`), backed by scoped local permission profiles (`apm-flow permissions`), optional GitHub App bot attribution (`identity: app`), and per-role token/cost tracking (`apm-flow stats`).
+- **One-command setup** — `apm-flow setup` checks prerequisites, initializes config, syncs GitHub labels, installs provider skills, and validates the repository with `apm-flow doctor`.
+
+APM (**Agent Program Manager**) is two things that share one spec, for GitHub repositories where people and AI agents share the work:
+
+- **The board**, a [Paseo](https://paseo.sh) plugin: one lane per repository, headed by what that repository's overseer on this host is doing (running, scheduled, paused, stopped or off) and how many issues and PRs it has dispatched; issues in columns by state label (agent work first, moves limited to the state machine, each column and its cards in their own soft color family), a PR review board (To review, Revise, Working, Pending merge) with a facts-only summary, commit-pinned approve and design accept, an agent **Stats** view (runs, active time, tokens and estimated cost per role and per issue), and **New request**, which files an issue from a sentence, all through your own `gh` login. See [OVERVIEW.md](OVERVIEW.md).
 - **The workflow kit**, `apm-flow` plus agent skills: a label-driven state machine, a comment protocol, and skills that let agents pick up issues, open reviewed PRs and land them once a maintainer approves. It works with Claude Code, Antigravity CLI (`agy`), Codex, or any agent CLI you configure.
+
+## Screenshots
+
+### Tasks board — state-colored columns
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-tasks-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/board-tasks-light.png">
+  <img alt="APM Tasks board showing state-colored columns (PendingPick, Working, Blocked, PendingReview) and live agent avatars on Working cards" src="docs/assets/board-tasks-light.png">
+</picture>
+
+*State-machine-enforced columns in per-state color families (`PendingPick` blue, `Working` green, `Blocked` red, `PendingReview` purple). This screenshot shows an earlier layout, when avatars appeared on Tasks cards.*
+
+### Pull request reviews — facts-only summary & commit-pinned Approve
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-reviews-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/board-reviews-light.png">
+  <img alt="APM PR Reviews board showing To review, Working, and Pending merge columns with an expanded facts-only PR summary and commit-pinned Approve button" src="docs/assets/board-reviews-light.png">
+</picture>
+
+*Expandable facts-only PR summaries and commit-pinned **Approve** and **Accept** actions. This screenshot predates the **Revise** column.*
 
 ## The workflow
 
@@ -53,7 +122,7 @@ The overseer skill runs the loop: it dispatches implementers, sends an independe
 
 ## Adopt the kit
 
-You need [Node.js](https://nodejs.org) 22+ and [git](https://git-scm.com/downloads). `apm-flow setup` tells you about anything else it needs: the [GitHub CLI](https://cli.github.com) 2.48+ signed in with `gh auth login`, and an agent CLI ([Claude Code](https://claude.com/claude-code) or [Codex](https://github.com/openai/codex)). Then three commands:
+You need [Node.js](https://nodejs.org) 22+ and [git](https://git-scm.com/downloads). `apm-flow setup` tells you about anything else it needs: the [GitHub CLI](https://cli.github.com) 2.48+ signed in with `gh auth login`, and an agent CLI ([Claude Code](https://claude.com/claude-code), [Codex](https://github.com/openai/codex), or Antigravity CLI (`agy`)). Then three commands:
 
 ```sh
 npm install -g github:Frees0u1/apm           # the newest code; pin a release with #v<version> (see Releases); a fork uses its own owner
@@ -79,7 +148,7 @@ When it passes, it ends with **What is left**, only the items that apply, in ord
 
 `apm-flow setup --dry-run` previews what it would write. The doctor checks and "What is left" come only with the real run.
 
-You can also hand all of it to your agent. Paste this into Claude Code or Codex, opened in your repository:
+You can also hand all of it to your agent. Paste this into Claude Code, Codex, or Antigravity CLI, opened in your repository:
 
 > Set up the APM workflow kit in this repository: run `npm install -g github:Frees0u1/apm`, then `apm-flow setup`. If it prints STOP, do what it says when it is a command you can run here, or tell me exactly what I must do; then run it again. When it passes, tell me to restart this session. In the new session I will ask you to run the apm-setup skill, which does the rest.
 
@@ -87,7 +156,7 @@ The global npm package is named `apm`. If you installed the older `paseo-apm` pa
 
 If your GitHub repository was renamed, see the [local migration steps](workflow/spec/config.md).
 
-The steps `apm-flow setup` runs, by hand: `apm-flow init`, `apm-flow labels sync`, `apm-flow skills install --provider claude` (and/or `codex`), `apm-flow doctor`.
+The steps `apm-flow setup` runs, by hand: `apm-flow init`, `apm-flow labels sync`, `apm-flow skills install --provider claude` (and/or `codex`, `agy`), `apm-flow doctor`.
 
 Keep exactly one `apm-flow` on PATH (`which -a apm-flow`): agents may run with another PATH than your shell, for example with a tool's own Node first, and would pick up an older copy. Doctor warns about extra copies (`cli.copies`). After upgrading, run `apm-flow skills update --provider <name>` and restart agent sessions.
 
@@ -232,7 +301,19 @@ Code reviews in To review and Revise show a shield: green for **Verification pas
 
 **Agents on PR cards.** Every PR card on the Reviews board shows the agents that are working on or worked on that PR and its linked issues (matched from the PR's branch prefix and, for a PR by you or a maintainer, closing keywords in its body) as small avatars: the provider's own (a circle with a smile for Claude, a rounded square with a cursor for Codex, a helmet with a visor for agy, a neutral face otherwise), in that provider's color family with a shade and a badge per role (planner, implementer, verifier, lander, setup), and a Docker-style name such as `brave_turing`, computed from the agent's id, in its label and the agents list. Issue cards do not show agent avatars. Active (running) agents pulse with a slow breathing ring in their avatar's color scheme (static when Reduce Motion is on); a dashed ring means the agent needs your input in Paseo; past (inactive) agents appear next to active ones with no ring. Press an avatar to open the agent's conversation in Paseo; a subagent opens the overseer's conversation instead, or nothing when the overseer is not a fresh Paseo session. With more than three agents, `+N` opens the list; on a phone, the row opens the agent or the list. The board reads the overseer's current `agents.md`, the newest 50 archived `previous/*/agents.md`, and `overseer.json` in the state directory of the host it runs on (so a headless `apm-flow dispatch`, which writes no ledger, shows nothing), plus Paseo agents labelled `apm.issue=<owner/name>#<n>` (or `apm.pr=<owner/name>#<n>`) and `apm.role=<role>`. Nothing in the kit sets these labels yet: they appear only on agents started by hand with `paseo run --label apm.issue=<owner/name>#<n> --label apm.role=<role>` (add `--label apm.pr=<owner/name>#<n>` to tie one to a PR). Until the overseer and `apm-flow dispatch` launch agents that way, the avatars come from the overseer's ledger.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/design/avatars-wide-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/design/avatars-wide-light.png">
+  <img alt="APM agent avatars by provider (Claude, Codex, AGY) and role badges in an earlier board layout and the Agents sheet" src="docs/design/avatars-wide-light.png">
+</picture>
+
 **Agent statistics on the board.** The toolbar's third segment, **Stats**, shows what the agents spent in one repository over a window (`24h`, `7d`, `30d` or `All`; `7d` first): the estimated cost, active time, runs and tokens, a **By role** table (overseer, implementer, verifier, lander, reviewer, planner, other) and a **By issue** table sorted by cost (5 issues first, **Show more** adds 25; runs that name no issue are **No issue**, last), each with runs, time, input, output, cache read, cache write and est. cost. A PR's expanded summary ends with an **Agents** section: the runs of that PR and of the issue it closes, over all time, per role; it is left out when there are none. The figures are `apm-flow stats --json` (below), run by the board's server on the Paseo host, because only the machine that ran the agents has their transcripts. It finds a checkout of the repository among the Paseo workspaces on the host (a linked worktree is enough: it runs in the primary checkout) or uses the path set under **Agent statistics** in Settings (checked on Save: it must be a checkout of that repository), runs the plugin's own bundled `bin/apm-flow.mjs` there in a child process (killed after 60 s, 120 s for `All`), and caches the result for 2 minutes; **Refresh** (pull to refresh on a phone) reads again. So it reads that checkout's `.github/apm.example.yml` and `.github/apm.yml` (`worktreeDir`, `stats.prices`) as the CLI does. With no checkout on the host the view says so and links to Settings. The cost is an estimate at API list prices, not a bill, and agy runs count only when the dispatcher started them.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/design/stats-wide-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/design/stats-wide-light.png">
+  <img alt="APM Stats view showing agent runs, active time, tokens and estimated cost by role and by issue" src="docs/design/stats-wide-light.png">
+</picture>
 
 **Claude Code, interactive.**
 1. Run `apm-flow init` and `apm-flow labels sync` in the repository.
@@ -316,6 +397,7 @@ Layout:
 - `client/`: the screen.
 - `bin/` and `workflow/`: the CLI, its library, specs and templates.
 - `skills/` and `agents/`: the kit's skills and agents.
+- `docs/`: design specs, reports, and README assets (`docs/assets/`).
 
 CI runs typecheck, tests and lint on every pull request. `apm-flow labels check` (the repository's live issues and labels) runs on main, daily and on demand, not on pull requests, so an untyped issue elsewhere never turns a PR red.
 
