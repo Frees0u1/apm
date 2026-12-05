@@ -7,11 +7,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import {
-  canSendRequest, firstLineOf, MAX_IMAGES, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, submitRequest, undoRequest,
-  type IssueCard, type RequestImage, type RequestRow,
+  canSendRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
+  type IssueCard, type RequestChip, type RequestImage, type RequestRow,
 } from "../shared/contracts";
 import { canAttach, ImageTarget, pickImages, readImages, Thumbnails } from "./images";
-import { Banner, Btn, GhBanner, InlineError, msg, open, PickRow, Sheet, TABULAR, useUi, type C } from "./kit";
+import { Banner, Btn, GhBanner, IconButton, InlineError, msg, open, PickRow, Sheet, TABULAR, useUi, type C, type PressState } from "./kit";
+import { cachedTone, stateFamily } from "./tint";
 
 // The words typed and the images added (web only), kept until they are sent, so closing the sheet by accident or changing
 // the repository loses nothing. The repository is not kept: every new form starts with none selected (6.3).
@@ -50,6 +51,7 @@ export function RequestsProvider(p: {
   const retry = useRpc(retryRequest);
   const undo = useRpc(undoRequest);
   const reopen = useRpc(reopenRequest);
+  const refresh = useRpc(refreshRequests);
   const listProviders = useRpc(requestProviders);
   const [rows, setRows] = useState<RequestRow[]>([]);
   // `opened` counts compose() calls, so the form reloads the draft even when it is already open (Edit on a failed request).
@@ -57,6 +59,8 @@ export function RequestsProvider(p: {
   const sheetOpen = useRef(false);
   sheetOpen.current = sheet.open;
   const [listOpen, setListOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshSeq = useRef(0);
   const [toast, setToast] = useState<Toast | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const mine = useRef(new Set<string>());
@@ -152,6 +156,28 @@ export function RequestsProvider(p: {
     }
   };
 
+  const runRefresh = async (silent: boolean) => {
+    const seq = ++refreshSeq.current;
+    setRefreshing(true);
+    try {
+      await refresh({});
+    } catch (e) {
+      if (!silent) toastApi.error(msg(e));
+    } finally {
+      if (refreshSeq.current === seq) setRefreshing(false);
+    }
+  };
+
+  // Sync submitted issues' live type, GitHub status and APM state whenever the Requests list opens.
+  useEffect(() => {
+    if (!listOpen) return;
+    void runRefresh(true);
+  }, [listOpen]); // eslint-disable-line react-hooks/exhaustive-deps -- sync on open
+
+  const doRefresh = () => {
+    if (!refreshing) void runRefresh(false);
+  };
+
   const noProvider = sheet.open && providers.data && !providers.data.current ? NO_PROVIDER : null;
   const ctl: Ctl = { rows, compose, openList: () => setListOpen(true) };
   return (
@@ -165,8 +191,8 @@ export function RequestsProvider(p: {
       <ComposeSheet open={sheet.open} repo={sheet.repo} opened={sheet.opened} repos={p.repos} compact={compact} toast={toastApi}
         blocked={noProvider} signedIn={p.signedIn} loading={providers.isLoading}
         onRepo={(repo) => setSheet((s) => ({ ...s, repo }))} onClose={() => setSheet((s) => ({ ...s, open: false }))} onSend={send} />
-      <RequestsList open={listOpen} rows={rows} busy={busy} canChange={!!p.openAgent} onClose={() => setListOpen(false)}
-        onChange={change} onCloseIssue={doUndo} onRetry={doRetry} onEdit={(row) => compose(row.repo, row.text)} />
+      <RequestsList open={listOpen} rows={rows} busy={busy} refreshing={refreshing} canChange={!!p.openAgent} onClose={() => setListOpen(false)}
+        onRefresh={() => void doRefresh()} onChange={change} onCloseIssue={doUndo} onRetry={doRetry} onEdit={(row) => compose(row.repo, row.text)} />
     </RequestsContext.Provider>
   );
 }
@@ -423,10 +449,19 @@ const clock = (ms: number) => {
 };
 
 function RequestsList(p: {
-  open: boolean; rows: RequestRow[]; busy: string | null; canChange: boolean; onClose(): void;
+  open: boolean; rows: RequestRow[]; busy: string | null; refreshing: boolean; canChange: boolean; onClose(): void; onRefresh(): void;
   onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onEdit(r: RequestRow): void;
 }) {
   const [now, setNow] = useState(Date.now());
+  const [submittedOpen, setSubmittedOpen] = useState(false);
+  const [page, setPage] = useState(1);
+  // Every time the sheet opens, pending and failed items show first and submitted items start collapsed on page 1.
+  useEffect(() => {
+    if (p.open) {
+      setSubmittedOpen(false);
+      setPage(1);
+    }
+  }, [p.open]);
   const ticking = p.open && p.rows.some((r) => r.status === "filing");
   useEffect(() => {
     if (!ticking) return;
@@ -434,48 +469,141 @@ function RequestsList(p: {
     return () => clearInterval(t);
   }, [ticking]);
   return (
-    <Sheet title="Requests" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 16, gap: 8 }}>
-      <RequestsListBody {...p} now={now} />
+    <Sheet title="Requests" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 16, gap: 12 }}>
+      <RequestsListBody {...p} now={now} submittedOpen={submittedOpen} onToggleSubmitted={() => setSubmittedOpen((v) => !v)} page={page} onPage={setPage} />
     </Sheet>
   );
 }
 
-function RequestsListBody(p: {
-  rows: RequestRow[]; busy: string | null; canChange: boolean; now: number;
+function RequestChipBadge({ chip }: { chip: RequestChip }) {
+  const { c } = useUi();
+  if (chip.kind === "apm") {
+    const tone = cachedTone(c, stateFamily(chip.label));
+    return (
+      <View accessibilityLabel={`APM status: ${chip.label}`}
+        style={{ backgroundColor: tone?.chip ?? c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
+        <Text style={{ fontSize: 12, fontWeight: "500", lineHeight: 20, color: tone?.muted ?? c.foregroundMuted }}>{chip.label}</Text>
+      </View>
+    );
+  }
+  if (chip.kind === "github") {
+    const openState = chip.label === "Open";
+    return (
+      <View accessibilityLabel={`GitHub status: ${chip.label}`}
+        style={{ flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
+        <Icon name={openState ? "CircleDot" : "CircleCheck"} size={12} color={openState ? c.statusSuccess : c.foregroundMuted} />
+        <Text style={{ fontSize: 12, fontWeight: "500", lineHeight: 20, color: openState ? c.foreground : c.foregroundMuted }}>{chip.label}</Text>
+      </View>
+    );
+  }
+  return (
+    <View accessibilityLabel={`Issue type: ${chip.label}`}
+      style={{ backgroundColor: c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
+      <Text style={{ fontSize: 12, fontWeight: "500", lineHeight: 20, color: c.foreground }}>{chip.label}</Text>
+    </View>
+  );
+}
+
+function RequestRowCard(p: {
+  row: RequestRow; busy: string | null; canChange: boolean; now: number;
   onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onEdit(r: RequestRow): void;
 }) {
   const { c, multi } = useUi();
-  if (!p.rows.length) return <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No requests in the last day.</Text>;
+  const r = p.row;
+  const where = multi ? ` · ${r.repo}` : "";
+  const chips = requestChips(r);
+  let line: ReactNode;
+  let actions: ReactNode[] = [];
+  if (r.status === "filing") {
+    line = <Text style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>Filing · {clock(p.now - Date.parse(r.startedAt))}{where}</Text>;
+  } else if (r.status === "filed") {
+    line = <Text style={{ fontSize: 12, color: c.foregroundMuted }}>#{r.number}{r.similar.length ? ` · similar: ${r.similar.map((n) => `#${n}`).join(", ")}` : ""}{where}</Text>;
+    if (!r.archived && r.githubState !== "closed") actions = [
+      p.canChange && r.agentId ? <Btn key="change" kind="secondary" label="Change" a11y={`Change #${r.number} in the agent's chat`} onPress={() => p.onChange(r)} /> : null,
+      <Btn key="close" kind="secondary" label={p.busy === `${r.id}:close` ? "Closing…" : "Close"} a11y={`Close #${r.number} as not planned`} disabled={p.busy === `${r.id}:close`} onPress={() => p.onCloseIssue(r)} />,
+    ];
+    if (r.url) actions.unshift(<Btn key="open" kind="quiet" label="Open" a11y={`Open #${r.number} on GitHub`} onPress={() => open(r.url!)} />);
+  } else if (r.status === "closed") {
+    line = <Text style={{ fontSize: 12, color: c.foregroundMuted }}>Closed #{r.number} as not planned{where}</Text>;
+    if (r.url) actions = [<Btn key="open" kind="quiet" label="Open" a11y={`Open #${r.number} on GitHub`} onPress={() => open(r.url!)} />];
+  } else {
+    line = <InlineError text={r.error ?? "Couldn't file this request"} />;
+    actions = [
+      <Btn key="edit" kind="quiet" label="Edit" a11y="Edit the request" onPress={() => p.onEdit(r)} />,
+      <Btn key="retry" kind="secondary" label={p.busy === `${r.id}:retry` ? "Retrying…" : "Retry"} a11y="Retry the request" disabled={p.busy === `${r.id}:retry`} onPress={() => p.onRetry(r)} />,
+    ];
+  }
   return (
-    <View style={{ gap: 8 }}>
-      {p.rows.map((r) => {
-        const where = multi ? ` · ${r.repo}` : "";
-        let line: ReactNode;
-        let actions: ReactNode[] = [];
-        if (r.status === "filing") line = <Text style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>Filing · {clock(p.now - Date.parse(r.startedAt))}{where}</Text>;
-        else if (r.status === "filed") {
-          line = <Text style={{ fontSize: 12, color: c.foregroundMuted }}>Filed #{r.number} · {r.state}{r.similar.length ? ` · similar: ${r.similar.map((n) => `#${n}`).join(", ")}` : ""}{where}</Text>;
-          if (!r.archived) actions = [
-            p.canChange && r.agentId ? <Btn key="change" kind="secondary" label="Change" a11y={`Change #${r.number} in the agent's chat`} onPress={() => p.onChange(r)} /> : null,
-            <Btn key="close" kind="secondary" label={p.busy === `${r.id}:close` ? "Closing…" : "Close"} a11y={`Close #${r.number} as not planned`} disabled={p.busy === `${r.id}:close`} onPress={() => p.onCloseIssue(r)} />,
-          ];
-          if (r.url) actions.unshift(<Btn key="open" kind="quiet" label="Open" a11y={`Open #${r.number} on GitHub`} onPress={() => open(r.url!)} />);
-        } else if (r.status === "closed") line = <Text style={{ fontSize: 12, color: c.foregroundMuted }}>Closed #{r.number} as not planned{where}</Text>;
-        else {
-          line = <InlineError text={r.error ?? "Couldn't file this request"} />;
-          actions = [
-            <Btn key="edit" kind="quiet" label="Edit" a11y="Edit the request" onPress={() => p.onEdit(r)} />,
-            <Btn key="retry" kind="secondary" label={p.busy === `${r.id}:retry` ? "Retrying…" : "Retry"} a11y="Retry the request" disabled={p.busy === `${r.id}:retry`} onPress={() => p.onRetry(r)} />,
-          ];
-        }
-        return (
-          <View key={r.id} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 12, gap: 6, backgroundColor: c.surface1 }}>
-            <Text numberOfLines={2} style={{ fontSize: 14, fontWeight: "500", color: c.foreground }}>{r.title ?? firstLineOf(r.text)}</Text>
-            {line}
-            {actions.some(Boolean) ? <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>{actions}</View> : null}
+    <View style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 12, gap: 6, backgroundColor: c.surface1 }}>
+      <Text numberOfLines={2} style={{ fontSize: 14, fontWeight: "500", color: c.foreground }}>{r.title ?? firstLineOf(r.text)}</Text>
+      {chips.length ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+          {chips.map((chip) => <RequestChipBadge key={`${chip.kind}:${chip.label}`} chip={chip} />)}
+        </View>
+      ) : null}
+      {line}
+      {actions.some(Boolean) ? <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>{actions}</View> : null}
+    </View>
+  );
+}
+
+function RequestsListBody(p: {
+  rows: RequestRow[]; busy: string | null; refreshing: boolean; canChange: boolean; now: number;
+  submittedOpen: boolean; onToggleSubmitted(): void; page: number; onPage(page: number): void; onRefresh(): void;
+  onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onEdit(r: RequestRow): void;
+}) {
+  const { c, compact } = useUi();
+  if (!p.rows.length) return <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No requests in the last day.</Text>;
+  const { attention, submitted } = partitionRequests(p.rows);
+  const paged = paginate(submitted, p.page, SUBMITTED_PAGE_SIZE);
+  return (
+    <View style={{ gap: 12 }}>
+      {attention.length ? (
+        <View style={{ gap: 8 }}>
+          {attention.map((r) => (
+            <RequestRowCard key={r.id} row={r} busy={p.busy} canChange={p.canChange} now={p.now}
+              onChange={p.onChange} onCloseIssue={p.onCloseIssue} onRetry={p.onRetry} onEdit={p.onEdit} />
+          ))}
+        </View>
+      ) : (
+        <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No pending or failed requests.</Text>
+      )}
+      {submitted.length ? (
+        <View style={{ gap: 8, ...(attention.length ? { borderTopWidth: 1, borderTopColor: c.border, paddingTop: 10 } : {}) }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: p.submittedOpen }} aria-expanded={p.submittedOpen}
+              accessibilityLabel={`Submitted requests, ${submitted.length}`} onPress={p.onToggleSubmitted}
+              style={(s) => ({
+                flex: 1, flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 44 : 32, paddingHorizontal: 8, borderRadius: 6,
+                backgroundColor: (s as PressState).hovered || s.pressed ? c.surface2 : "transparent",
+              })}>
+              <Icon name={p.submittedOpen ? "ChevronDown" : "ChevronRight"} size={14} color={c.foregroundMuted} />
+              <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>Submitted</Text>
+              <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{submitted.length}</Text>
+            </Pressable>
+            <IconButton icon="RefreshCw" label="Refresh submitted statuses" busy={p.refreshing} onPress={p.onRefresh} />
           </View>
-        );
-      })}
+          {p.submittedOpen ? (
+            <View style={{ gap: 8 }}>
+              {paged.items.map((r) => (
+                <RequestRowCard key={r.id} row={r} busy={p.busy} canChange={p.canChange} now={p.now}
+                  onChange={p.onChange} onCloseIssue={p.onCloseIssue} onRetry={p.onRetry} onEdit={p.onEdit} />
+              ))}
+              {paged.totalPages > 1 ? (
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 4 }}>
+                  <Btn kind="quiet" icon="ChevronLeft" label="Previous" a11y="Previous submitted requests page"
+                    disabled={!paged.hasPrev} onPress={() => p.onPage(paged.page - 1)} />
+                  <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>
+                    {paged.page} / {paged.totalPages}
+                  </Text>
+                  <Btn kind="quiet" iconRight="ChevronRight" label="Next" a11y="Next submitted requests page"
+                    disabled={!paged.hasNext} onPress={() => p.onPage(paged.page + 1)} />
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 }
