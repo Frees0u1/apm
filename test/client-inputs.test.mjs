@@ -9,19 +9,36 @@ import { test } from "node:test";
 const root = join(import.meta.dirname, "..");
 const files = [
   "index.client.tsx",
-  ...readdirSync(join(root, "client")).filter((f) => f.endsWith(".tsx")).map((f) => join("client", f)),
+  ...readdirSync(join(root, "client"), { recursive: true }).filter((f) => f.endsWith(".tsx")).map((f) => join("client", f)),
 ];
+
+// The props of the tag starting at `start`: up to its closing `>` or `/>`, skipping any inside `{…}`, quotes or comments.
+function tagProps(src, start) {
+  let depth = 0;
+  let quote = null;
+  for (let i = start; i < src.length; i++) {
+    const ch = src[i];
+    if (quote) { if (ch === quote && src[i - 1] !== "\\") quote = null; continue; }
+    if (depth > 0 && src.startsWith("//", i)) { i = src.indexOf("\n", i); if (i === -1) return null; continue; }
+    if (depth > 0 && src.startsWith("/*", i)) { i = src.indexOf("*/", i) + 1; if (i === 0) return null; continue; }
+    if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+    else if (ch === "{") depth++;
+    else if (ch === "}") depth--;
+    else if (ch === ">" && depth === 0) return src.slice(start, i);
+  }
+  return null;
+}
 
 test("no TextInput in the client passes a controlled value", () => {
   let seen = 0;
   for (const file of files) {
     const src = readFileSync(join(root, file), "utf8");
-    for (let i = src.indexOf("<TextInput"); i !== -1; i = src.indexOf("<TextInput", i + 1)) {
-      const end = src.indexOf("/>", i);
-      assert.notEqual(end, -1, `${file}: TextInput without a self-closing end`);
-      const tag = src.slice(i, end);
+    for (const m of src.matchAll(/<TextInput(?=[\s/>])/g)) {
+      const props = tagProps(src, m.index + m[0].length);
+      assert.notEqual(props, null, `${file}: unterminated TextInput tag`);
       seen++;
-      assert.doesNotMatch(tag, /[\s{]value=\{/, `${file}: TextInput with a controlled value; use defaultValue and a key`);
+      assert.doesNotMatch(props, /(^|[\s{])value\s*=/, `${file}: TextInput with a controlled value; use defaultValue and a key`);
+      assert.doesNotMatch(props, /(^|\s)\{\s*\.\.\./, `${file}: TextInput with spread props, which may carry a value; pass props by name`);
     }
   }
   assert.ok(seen > 0, "found no TextInput to check");
