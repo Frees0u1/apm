@@ -889,9 +889,9 @@ Planned to merge on their own; after the decisions were answered they shipped to
 
 ## 8. Agent statistics (issue #50)
 
-Status: **design draft**, waiting for the maintainer. Nothing below is implemented yet.
+Status: **implemented** (PR #63). The maintainer took every recommendation in 8.8 (1A 2A 3A 4A 5A). The section was 7 in the draft; the overseer lanes (issue #43) took that number first.
 
-The maintainer wants to see what the agents spend: per role (overseer, implementer, verifier, lander, reviewer, planner, other) and per issue, the runs, active time, tokens and an estimated cost, for a chosen window. The numbers already exist: `apm-flow stats --json` (issue #44, `workflow/lib/stats.mjs`, research in `docs/reports/agent-stats.md`) reads the Claude Code and Codex transcripts on the machine that ran the agents. This section adds a **Stats** view to the board, an **Agents** section to the PR summary, and the path that gets the numbers from that machine to the board.
+The maintainer wants to see what the agents spend: per role (overseer, implementer, verifier, lander, reviewer, planner, other) and per issue, the runs, active time, tokens and an estimated cost, for a chosen window. The numbers already exist: `apm-flow stats --json` (issue #44, `workflow/lib/stats.mjs`, research in `docs/reports/agent-stats.md`) reads the Claude Code and Codex transcripts on the machine that ran the agents, plus the agy runs the dispatcher recorded in the state directory (issue #51). This section adds a **Stats** view to the board, an **Agents** section to the PR summary, and the path that gets the numbers from that machine to the board.
 
 Frames (`?view=stats&since=24h|7d|30d|all`, `?view=stats-pr`, `?view=stats-states`, each with `&theme` and `&compact=1` in `prototype.html`). All figures in them are made up.
 
@@ -920,7 +920,7 @@ A single scrolling column, max width 960, centred, padding 16 top and 24 sides, 
 4. **By issue.** Heading with the number of issues (`By issue 14 issues`). The same table, the first column `#203` (muted) plus the issue title (13/500, one line, ellipsis); the row is a link that opens the issue (`openExternalUrl`, label "Open issue #203, estimated cost $27.10"). Sorted by cost, highest first; the first 5 rows, then **No issue** (muted: the overseer, and runs whose prompt names no issue; the command's `-` key) last, then `Show 9 more`, which adds up to 25 rows in place (and loads their titles) each time it is pressed; the added rows go above **No issue**, which stays last.
 5. **Note.** 12 muted, three short lines under the tables, not a banner:
    - "Est. cost is what these tokens would cost at API list prices. It is not a bill: a subscription is not charged per token."
-   - "Time is active time, without pauses over 30 minutes. Read from the Claude Code and Codex transcripts on this Paseo host; Antigravity (agy) runs are not counted yet."
+   - "Time is active time, without pauses over 30 minutes. Read from the Claude Code and Codex transcripts on this Paseo host and the Antigravity (agy) runs the dispatcher recorded; other agy runs are not counted."
    - Only when a row is partly priced: "* Some tokens are for a model without a price. Add it under `stats.prices` in `.github/apm.yml`." The cost of such a row ends in `*`, and its accessible label says "$4.96, partly priced".
 
 **Number formats** are the CLI's, so the board and `apm-flow stats` read the same: tokens `678`, `135.3k`, `1.2M`, `1.1B`; time `32m`, `5h33m`; cost `$3.87`, and `<$0.01` for a cost that rounds to zero. The formatters move from `workflow/lib/stats.mjs` into an exported helper both use.
@@ -988,7 +988,7 @@ Frame: `stats-states-wide-light.png`.
 | Partly priced | The cost ends in `*`; the note explains it (8.2). |
 | PR without runs | The summary's Agents section is left out (8.4). |
 
-### 8.8 Decisions
+### 8.8 Decisions (answered on #50: all A)
 
 1. **Where the view lives:** A. a third segment `Stats` (recommended: it is a board view and fits compact) / B. an icon button next to Settings (`ChartColumn`), keeping two segments.
 2. **Per issue:** A. the PR summary's Agents section plus the Stats view's By issue list (recommended: issue cards stay as they are) / B. also a muted cost (`$27.10`) in the meta row of every issue card that has runs.
@@ -1003,7 +1003,7 @@ Frame: `stats-states-wide-light.png`.
 - Read time on a host with months of transcripts. Two days of this repository's runs (177 MB) read in 0.6 s, so months should stay within the limits, but that was not measured.
 - Whether the daemon's `HOME` is the user's, so `~/.claude/projects` and `~/.codex/sessions` are the ones the agents wrote. It is for a daemon started by the user, which is the supported setup.
 
-### 8.10 Implementation checklist (after acceptance)
+### 8.10 Implementation checklist (done in PR #63)
 
 1. `workflow/lib/stats.mjs`: export the number formatters; no change to the JSON contract.
 2. `shared/contracts.ts`: `agentStats` and `checkCheckouts` RPCs, `statsCheckouts` in the plugin settings; a pure `statsView()` that turns the command's JSON into the RPC's rows, with tests.

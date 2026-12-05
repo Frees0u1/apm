@@ -8,6 +8,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - The apm-work-issue, apm-polish-pr and apm-overseer skills changed (the reviewer is set when a PR is created): run `apm-flow skills update --provider <name>` and restart agent sessions.
 
+### Added
+
+- Board: a **Stats** view, the toolbar's third segment, with what the agents spent per role and per issue (runs, active time, tokens, estimated cost at API list prices) for 24h, 7d, 30d or all time; an **Agents** section at the end of a PR's summary; and an **Agent statistics** section in Settings for a checkout path per repository. The board's server runs its bundled `apm-flow stats --json` in a checkout of the repository found among the Paseo workspaces on the host, cached for 2 minutes. `apm-flow stats` prints `<$0.01` for a cost that rounds to zero (issue #50).
+
 ### Changed
 
 - Agents name the first maintainer as reviewer when they create a PR, drafts included (`gh pr create --reviewer <login>`), and check GitHub recorded it, instead of requesting review only after CI. CI and the `apm:awaiting-approval` marker still gate the approval handoff. A request GitHub refuses (the PR's own author, under `identity: human`, or any other reason) is explained in the PR body. Whenever a PR waits on the maintainer again, the agent restores a review request their earlier review removed, and so does the dispatcher after a run that ends waiting on them (`apm:awaiting-approval`, `apm:design-review`, or a land run stopped after its rebase) (issue #62).
