@@ -30,3 +30,5 @@
 #   jobs: [report]
 # identity: app
 # appSlug: my-apm-bot
+# Create per-repository worker permissions with `apm-flow permissions init agy` (or claude or codex).
+# The permission profile lives outside the checkout and is shared by linked worktrees.

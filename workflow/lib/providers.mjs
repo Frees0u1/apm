@@ -321,30 +321,42 @@ function tail(file, bytes) {
 export const UNSANDBOXED_FLAGS = ["--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox"];
 export const isUnsandboxed = (command = []) => command.some((a) => UNSANDBOXED_FLAGS.includes(a));
 
+const allowFrom = (read, file) => {
+  try {
+    const allow = JSON.parse(read(file) || "{}").permissions?.allow;
+    return Array.isArray(allow) ? allow.filter((rule) => typeof rule === "string") : [];
+  } catch {
+    return [];
+  }
+};
+
 // What a headless run with the default (checked or sandboxed) command still cannot do, judged from the provider's own
 // settings files. read(path) -> text | null. Returns the gaps to report; [] when allowed or when the check is unknown.
 // shortcut: a text check of the settings files, not the provider's full permission evaluation; it can miss
 // equivalent rules written differently (wildcards, managed settings), which is why doctor only warns.
 export const HEADLESS_ACCESS = {
-  claude(read, root) {
+  claude(read, root, local = {}) {
     const files = [path.join(home(), ".claude", "settings.json"), path.join(root, ".claude", "settings.json"), path.join(root, ".claude", "settings.local.json")];
-    const allow = files.flatMap((f) => {
-      try {
-        return JSON.parse(read(f) || "{}").permissions?.allow || [];
-      } catch {
-        return [];
-      }
-    });
+    const allow = [...files.flatMap((file) => allowFrom(read, file)), ...(local.permissions?.allow || [])];
     const has = (re) => allow.some((rule) => re.test(rule));
     return [
       ...(has(/^Bash\(git push\b/) || has(/^Bash\(git\b[: ]?\*?\)$/) ? [] : ["`git push` is not allowed (permissions.allow: \"Bash(git push:*)\")"]),
       ...(has(/^Bash\(gh\b/) ? [] : ["`gh` is not allowed (permissions.allow: \"Bash(gh:*)\")"]),
     ];
   },
-  codex(read) {
+  agy(read, root, local = {}) {
+    const allow = [...allowFrom(read, path.join(home(), ".gemini", "antigravity-cli", "settings.json")), ...(local.permissions?.allow || [])];
+    const has = (rule) => allow.includes(rule) || allow.includes("command(*)") ||
+      (rule === "command(git push)" && allow.includes("command(git)"));
+    return [
+      ...(has("command(git push)") ? [] : ["missing a known push allow rule (command(git push))"]),
+      ...(has("command(gh)") || allow.some((rule) => rule.startsWith("command(gh ")) ? [] : ["missing a known gh allow rule (command(gh …))"]),
+    ];
+  },
+  codex(read, root, local = {}) {
     const config = read(path.join(codexHome(), "config.toml")) || "";
     // The section runs up to the next header line; values such as `writable_roots = [...]` may contain brackets.
     const section = /^\[sandbox_workspace_write\][ \t]*(?:#.*)?$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(config)?.[1] ?? "";
-    return /^\s*network_access\s*=\s*true\b/m.test(section) ? [] : ["the workspace-write sandbox has no network, so push and gh fail ([sandbox_workspace_write] network_access = true)"];
+    return (local.networkAccess ?? /^\s*network_access\s*=\s*true\b/m.test(section)) ? [] : ["the workspace-write sandbox has no network, so push and gh fail (networkAccess: true in the local profile, or [sandbox_workspace_write] network_access = true in Codex settings)"];
   },
 };

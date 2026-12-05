@@ -7,8 +7,9 @@ import { CONFIG_PATH, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile,
 import { GH_HELPER_RE, LEVEL, WRAPPER_DIR, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
+import { applyLocalPermissions, readPermissions } from "./permissions.mjs";
 import { isMaintainer } from "./protocol.mjs";
-import { allParticipatingProviders, allParticipatingTargets, HEADLESS_ACCESS, isUnsandboxed, parseTarget, PROVIDERS, resolveProvider } from "./providers.mjs";
+import { allParticipatingProviders, allParticipatingTargets, applyPermissionMode, HEADLESS_ACCESS, isUnsandboxed, parseTarget, PROVIDERS, resolveProvider, roleProviders } from "./providers.mjs";
 import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
 import { installed, VERSION } from "./skills.mjs";
@@ -217,11 +218,27 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   })();
   add(designSkillsCheck(dispatcher, [ds.primary, ...ds.secondary].filter(Boolean), (n) => (n.includes(":") || !dirs.length ? null : dirs.some((d) => p.exists(path.join(d, n, "SKILL.md"))))));
 
-  // Headless runs with the default, checked command need push and gh allowed in the provider's own settings.
-  const access = HEADLESS_ACCESS[dispatcher];
-  if (access && !isUnsandboxed(resolveProvider(config, dispatcher).command)) {
-    const gaps = access(read, root);
-    add(check(`headless.${dispatcher}`, !gaps.length, gaps.length ? gaps.join("; ") : "push and gh allowed for headless runs", `allow them in ${dispatcher}'s own settings (README, "Headless permissions"), or skip if agents only run interactively`, "warn"));
+  // Check the actual dispatch and landing targets, including their fallbacks. Review commands stay read-only.
+  const workerTargets = new Set([...roleProviders(config, "implementer"), ...roleProviders(config, "lander")]);
+  for (const target of workerTargets) {
+    const { provider } = parseTarget(target);
+    if (!Object.hasOwn(HEADLESS_ACCESS, provider)) continue;
+    const adapter = resolveProvider(config, target);
+    if (isUnsandboxed(adapter.command) || config.dispatch.permissionMode === "plan") continue;
+    const id = `headless.${target}`;
+    const fix = `run apm-flow permissions init ${provider} and review the profile (README, "Headless permissions")`;
+    let profile;
+    try {
+      profile = readPermissions(root, provider, read);
+    } catch (e) {
+      add(check(id, false, e.message, `correct the JSON file printed by apm-flow permissions path ${provider}`, "warn"));
+      continue;
+    }
+    const command = applyPermissionMode(adapter.command, adapter, config.dispatch.permissionMode);
+    const attached = applyLocalPermissions(command, provider, profile) !== command;
+    const gaps = HEADLESS_ACCESS[provider](read, root, attached ? profile.settings : undefined);
+    if (profile && !attached) gaps.unshift("the configured command does not load the local profile");
+    add(check(id, !gaps.length, gaps.length ? gaps.join("; ") : "settings contain the usual headless prerequisites", fix, "warn"));
   }
 
   // Every provider that takes part in reviews needs its review tool.

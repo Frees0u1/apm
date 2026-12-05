@@ -88,7 +88,16 @@ The adapter table in [`workflow/lib/providers.mjs`](../lib/providers.mjs) knows 
 
 Command templates are lists of arguments with the placeholders `{prompt}`, `{model}`, `{cwd}` for runs, and `{base}`, `{head}`, `{files}`, `{focus}`, `{model}` for reviews. An argument whose placeholder expands to an empty value is dropped, so `--model={model}` disappears when no model is set.
 
-The defaults keep each provider's permission checks or sandbox on. Headless agents act on issue and PR text, which anyone who can comment can influence, so turning them off is an explicit opt-in: set `providers.claude.command` with `--dangerously-skip-permissions` or `providers.codex.command` with `--dangerously-bypass-approvals-and-sandbox` (commented examples in the template). `apm-flow schedule install dispatch` warns about unattended runs and says when the dispatch command is unsandboxed. With the defaults, headless runs cannot push or open PRs until those tools are allowed in the provider's own settings (README, "Headless permissions"); `apm-flow doctor` warns while they are missing. A run that needs a tool the provider does not allow reports `failed` or `needs-user`.
+### Local provider permissions
+
+The kit includes one example JSON file per built-in provider under `workflow/templates/permissions/`. In a Git checkout, `apm-flow permissions init <provider>` copies the corresponding example to the local profile and prints its absolute path. Existing profiles are kept. `apm-flow permissions path <provider>` prints the path without creating a file. The profile path is `${XDG_CONFIG_HOME:-~/.config}/apm/repositories/<sha256(real Git common directory)>/permissions/<provider>.json`. Linked worktrees share it and separate clones have distinct profiles. Each machine and clone can choose its own grants without editing tracked or ignored checkout files.
+
+- `agy` and `claude` profiles hold a `permissions` object with native `allow`, `deny`, and `ask` string arrays. APM passes the absolute file path through `--settings`. An existing explicit `--settings` takes precedence.
+- `codex` profiles accept `networkAccess` and `allowGitMetadata` booleans. For `codex exec` in `workspace-write`, `networkAccess` sets the session's sandbox network access. When `allowGitMetadata` is true, APM sets that session's additional writable roots to the Git common directory. Omitted options preserve native defaults. Native CLI arguments can override these defaults.
+- Headless dispatch resolves the profile for the actual worker provider before changing work state. The same applies when a pool or role fallback selects another provider. A missing profile keeps the provider's existing behavior. Malformed profiles report their path and fail the launch. `apm-flow doctor` checks dispatch and landing targets and reports malformed profiles or common missing prerequisites. The provider makes the final permission decision.
+- `apm-flow permissions run <provider> -- <native arguments>` applies the same profile to a manually launched CLI in the current checkout. Custom executable wrappers, explicit plan-mode commands, and built-in review commands keep their own permission handling.
+
+The built-in commands retain native permission checks or the workspace-write sandbox. A run that needs a tool the provider does not allow reports `failed` or `needs-user`. See [SECURITY.md](../../SECURITY.md) for unsandboxed overrides and [the README](../../README.md#headless-permissions) for examples.
 
 A future provider needs only config:
 

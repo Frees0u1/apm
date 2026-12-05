@@ -5,6 +5,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { primaryRoot } from "./config.mjs";
+import { applyLocalPermissions, readPermissions, supportsLocalPermissions } from "./permissions.mjs";
 import { WRAPPER_DIR } from "./identity.mjs";
 import { makeGh } from "./github.mjs";
 import { branchFor, effortForIssue, isBlockerNote, isRateLimited, marker, modelFor, parseRetryAt, phaseOf, STATES, stateAfter } from "./protocol.mjs";
@@ -287,14 +288,16 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
     if (job.model === undefined) job.model = jobModel(job, issue, provider, config.labels);
     if (job.effort === undefined) job.effort = issue ? effortForIssue(issue, provider, config.labels) : provider.efforts?.default || "";
   }
+  const cmdTemplate = applyPermissionMode(provider.command, provider, config.dispatch.permissionMode);
+  const permissions = supportsLocalPermissions(cmdTemplate, provider.name) ? readPermissions(root, provider.name) : null;
   const cwd = ensureWorktree(config, root, job.issue);
   gh.setState(job.issue, STATES, "Working");
   // A revise works on the PR too: it leaves the maintainer's review list until it waits on approval again (issue #27).
   if (job.phase === "revise" && job.pr) gh.setState(job.pr, STATES, "Working");
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const logFile = path.join(dir, "logs", `issue-${job.issue}-${job.phase}-${stamp}.log`);
-  const cmdTemplate = applyPermissionMode(provider.command, provider, config.dispatch.permissionMode);
-  const args = expandCommand(cmdTemplate, { prompt: prompt(job, config, cwd), model: job.model || "", effort: job.effort || "", cwd });
+  const command = expandCommand(cmdTemplate, { prompt: prompt(job, config, cwd), model: job.model || "", effort: job.effort || "", cwd });
+  const args = applyLocalPermissions(command, provider.name, permissions);
   const started = new Date().toISOString().replace(/\.\d+Z$/, "Z"); // GitHub timestamps have whole seconds
   const { code, output } = await runAgent(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000, { bot: config.identity === "app" });
   const { report: result, errors } = reportFor(job, output);

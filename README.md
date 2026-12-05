@@ -139,20 +139,17 @@ providers:
 
 ### Headless permissions
 
-Headless runs (`apm-flow dispatch`, scheduled jobs) use each provider's safe default: Claude Code with `--permission-mode acceptEdits`, Codex with `--sandbox workspace-write`. Edits work, but `git push` and `gh` (opening PRs, comments) are blocked until you allow them in the provider's own settings:
+From a repository that needs unattended runs, run `apm-flow permissions init agy` (or `claude` or `codex`) and edit the JSON file it prints. The kit ships [examples](workflow/templates/permissions) with no additional grants. Your copy lives under `${XDG_CONFIG_HOME:-~/.config}/apm/repositories/`, outside Git, so updating it needs no PR or ignore entry. The primary checkout and its linked worktrees share a profile. Each clone and each provider has its own. `apm-flow permissions path agy` prints the path again.
 
-- **Claude Code:** add to `permissions.allow` in `~/.claude/settings.json` (or the repository's `.claude/settings.json`): `"Bash(git push:*)"`, `"Bash(gh:*)"`, and your test command, e.g. `"Bash(npm test:*)"`.
-- **Codex:** in `~/.codex/config.toml`, give the sandbox network access, and let it write the primary checkout's `.git` (agent worktrees keep their git data there):
+- **Antigravity CLI:** use native `permissions.allow` rules such as `"command(git push)"`, `"command(gh pr create)"`, and your test command, such as `"command(npm test)"`. Add only the commands your workflow needs.
+- **Claude Code:** use native `permissions.allow` rules such as `"Bash(git push:*)"`, `"Bash(gh pr create:*)"`, and `"Bash(npm test:*)"`. Both JSON settings providers also support `deny` and `ask` lists.
+- **Codex:** enable `networkAccess` for network access in the workspace-write sandbox. If a linked worktree needs access to Git metadata, `allowGitMetadata: true` sets this session's extra writable roots to this repository's common Git directory. The Codex host's policy still applies.
 
-  ```toml
-  [sandbox_workspace_write]
-  network_access = true
-  writable_roots = ["/path/to/repo/.git"]
-  ```
+`apm-flow dispatch` loads the profile for the selected worker provider, including fallbacks and scheduled runs. For a provider CLI started from a shell, use `apm-flow permissions run agy -- -p "…"` or the equivalent provider and its native arguments. For sessions started outside APM, use the provider's own settings. Existing commands with explicit `--settings` keep using that argument. To migrate an older AGY settings file, copy its permission lists into the new profile and remove the old `--settings` argument from the local launch command.
 
 These rules allow a shell call only when every command in it is allowed, so agents run one command per call. A chained call (the pattern to avoid: a merge joined to a branch deletion with `&&`) goes to the provider's approval check instead, which in Claude Code's auto mode may refuse a merge it cannot see you authorized. An agent never retries a refused command in another form: it names the command in its report (a refused merge stops the run and comes back to you), and the lander's brief states who approved which commit, so the check can see the merge is authorized.
 
-`apm-flow doctor` warns while push or `gh` is not allowed for the dispatch provider. Interactive sessions ask as usual, so this matters only for unattended runs. Turning all checks off (`--dangerously-…` flags in `providers.<name>.command`) is possible but unsafe: see [SECURITY.md](SECURITY.md).
+`apm-flow doctor` checks profile format and looks for common push and `gh` prerequisites across dispatch and landing providers. Native provider policy decides each command. Read-only reviews use their own review command.
 
 Agents act as your `gh` login by default. **Give them a bot identity**: with `identity: app` they write as your own GitHub App, so their work is told apart from yours ([Bot identity](#bot-identity), [config.md](workflow/spec/config.md)).
 

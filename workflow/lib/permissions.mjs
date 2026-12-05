@@ -1,0 +1,102 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { gitCommonDir, KIT_ROOT } from "./config.mjs";
+import { isUnsandboxed } from "./providers.mjs";
+
+export const PERMISSION_PROVIDERS = ["agy", "claude", "codex"];
+const native = { agy: "agy", claude: "claude", codex: "codex" };
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+export function permissionLocation(root, provider) {
+  if (!PERMISSION_PROVIDERS.includes(provider)) throw new Error(`No local permission profile for ${provider}. Choose ${PERMISSION_PROVIDERS.join(", ")}.`);
+  const gitDir = fs.realpathSync(gitCommonDir(root));
+  const key = createHash("sha256").update(gitDir).digest("hex");
+  const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+  return { gitDir, file: path.resolve(base, "apm", "repositories", key, "permissions", `${provider}.json`) };
+}
+
+export function initPermissions(root, provider) {
+  const { file } = permissionLocation(root, provider);
+  const example = fs.readFileSync(path.join(KIT_ROOT, "templates", "permissions", `${provider}.example.json`));
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  try {
+    fs.writeFileSync(file, example, { flag: "wx", mode: 0o600 });
+  } catch (e) {
+    if (e.code !== "EEXIST") throw e;
+  }
+  return file;
+}
+
+function readFile(file) {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if (e.code === "ENOENT") return null;
+    throw e;
+  }
+}
+
+export function readPermissions(root, provider, read = readFile) {
+  const location = permissionLocation(root, provider);
+  const text = read(location.file);
+  if (text == null) return null;
+  let settings;
+  try {
+    settings = JSON.parse(text);
+  } catch {
+    throw new Error(`${location.file}: expected valid JSON`);
+  }
+  const booleanKeys = ["networkAccess", "allowGitMetadata"];
+  const isRuleList = (rules) => Array.isArray(rules) && rules.every((r) => typeof r === "string" && r.trim());
+  const valid = isObject(settings) && (provider === "codex"
+    ? Object.entries(settings).every(([key, value]) => booleanKeys.includes(key) && typeof value === "boolean")
+    : Object.keys(settings).length === 1 && isObject(settings.permissions) &&
+      Object.entries(settings.permissions).every(([key, value]) => ["allow", "deny", "ask"].includes(key) && isRuleList(value)));
+  if (!valid) {
+    const expected = provider === "codex" ? "networkAccess and allowGitMetadata booleans" : "permissions with allow, deny or ask lists of strings";
+    throw new Error(`${location.file}: expected ${expected}`);
+  }
+  return { ...location, settings };
+}
+
+const hasOption = (args, options) => args.some((arg) => options.some((flag) => arg === flag || arg.startsWith(`${flag}=`)));
+const hasValue = (args, flags, value) => args.some((arg, i) => flags.some((flag) =>
+  arg === `${flag}=${value}` || (arg === flag && args[i + 1] === value)));
+
+export function permissionRunCwd(provider, args) {
+  if (provider !== "codex") return undefined;
+  let cwd;
+  for (let i = 0; i < args.length && args[i] !== "--"; i++) {
+    const arg = args[i];
+    if (arg === "--cd" || arg === "-C") cwd = args[++i];
+    else if (arg.startsWith("--cd=")) cwd = arg.slice(5);
+    else if (arg.startsWith("-C")) cwd = arg.slice(2).replace(/^=/, "");
+  }
+  return cwd;
+}
+
+export function supportsLocalPermissions(command, provider) {
+  if (path.basename(command[0]) !== native[provider]) return false;
+  const separator = command.indexOf("--");
+  const options = separator < 0 ? command : command.slice(0, separator);
+  if (isUnsandboxed(options) || hasValue(options, ["--mode", "--permission-mode"], "plan")) return false;
+  if (provider === "codex") {
+    const exec = options.indexOf("exec");
+    return exec > 0 && options[exec + 1] !== "review" && hasValue(options, ["--sandbox", "-s"], "workspace-write");
+  }
+  return !hasOption(options, ["--settings"]);
+}
+
+export function applyLocalPermissions(command, provider, profile) {
+  if (!profile || !supportsLocalPermissions(command, provider)) return command;
+  const args = [];
+  if (provider !== "codex") {
+    args.push("--settings", profile.file);
+  } else {
+    if (Object.hasOwn(profile.settings, "networkAccess")) args.push("-c", `sandbox_workspace_write.network_access=${profile.settings.networkAccess}`);
+    if (profile.settings.allowGitMetadata) args.push("-c", `sandbox_workspace_write.writable_roots=${JSON.stringify([profile.gitDir])}`);
+  }
+  return args.length ? [command[0], ...args, ...command.slice(1)] : command;
+}
