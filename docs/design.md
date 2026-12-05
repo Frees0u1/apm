@@ -524,7 +524,9 @@ Everything stays inside `client/`; `shared/contracts.ts` changes are marked as s
 
 ## 6. New request (issue #6)
 
-Status: **accepted** (second version) and implemented in PR #14. Decisions 4 and 5 had no answer when the build started, so it takes the recommended options: `Triage` by default, and providers without a restricted mode are not offered.
+Status: **accepted** (second version) and implemented in PR #14; updated for preview-and-confirm before filing in issue #70. Decisions 4 and 5 had no answer when the build started, so it takes the recommended options: `Triage` by default, and providers without a restricted mode are not offered.
+
+**Preview before filing (issue #70):** after the drafting agent finishes, the server holds the parsed draft in `preview` status instead of posting to GitHub. The user reviews the full draft (repository, type, start state, labels, title, and Markdown body) in the **Preview request** sheet, and can **Confirm & file** (`apm.request.confirm`), submit feedback to **Regenerate** (`apm.request.revise`, keeping the same agent session and returning to `preview` until confirmed; a failed regeneration preserves the previous draft), or **Discard** (`apm.request.discard`, archiving the agent and cleaning up without touching GitHub). Reconcile and `agent.turn.after` never auto-file an unconfirmed draft.
 
 **One step for the maintainer:** tap Request, say what you need in your own words, Send. That is all. An agent on the Paseo host turns the words into an issue in the repository's own format, the board files it, and Paseo tells you when it is there. To change the issue afterwards you talk to that same agent in Paseo's own agent chat ("make it P1", "it also happens in landscape"), and the board updates the issue. The first version had a type picker, a review screen with title, body, label and state controls, an edit mode and a redraft field before anything was filed. The maintainer asked for fewer manual steps (PR #14), so this version takes all of them out. Every part it uses already exists in Paseo 0.18.2 (6.2).
 

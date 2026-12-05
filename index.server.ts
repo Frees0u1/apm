@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  acceptDesign, agentStats, apmSettings, apmView, approvePr, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, overseerItems, overseers, prSummary,
-  reopenRequest, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, selfApprovePr, statsCheckouts, submitRequest, undoRequest, whoami,
+  acceptDesign, agentStats, apmSettings, apmView, approvePr, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, overseerItems, overseers, prSummary,
+  reopenRequest, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, undoRequest, whoami,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -98,6 +98,15 @@ export default function contribute(server: PluginServerContext) {
     await intake.onTurn(paseo, payload);
   });
   server.handle(submitRequest, ({ repo, cwd, text, requestId, images }, { paseo }) => intake.submit(paseo, { repo, cwd, text, requestId, images }));
+  server.handle(confirmRequest, ({ requestId }, { paseo }) => intake.confirm(paseo, requestId));
+  server.handle(reviseRequest, async ({ requestId, feedback }, { paseo }) => {
+    await intake.revise(paseo, requestId, feedback);
+    return { ok: true as const };
+  });
+  server.handle(discardRequest, async ({ requestId }, { paseo }) => {
+    await intake.discard(paseo, requestId);
+    return { ok: true as const };
+  });
   server.handle(retryRequest, async ({ requestId }, { paseo }) => {
     await intake.retry(paseo, requestId);
     return { ok: true as const };

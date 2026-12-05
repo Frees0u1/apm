@@ -220,7 +220,7 @@ export function draftPrompt({ repo, text, formats, labels, intake, images = 0 }:
     "- title: short and specific, under 80 characters.",
     "- body: the chosen format's sections as \"### <label>\" headings, in order. Fill each from the request; for a required section the request says nothing about, write \"_No response_\".",
     allowed.length ? "- labels: only names from the list below, and only when the request supports them; [] otherwise." : "- labels: [] (this repository has no labels to suggest).",
-    "- action: \"file\". Later messages in this chat ask for changes: answer each with the whole updated issue in the same JSON, action \"update\", or \"close\" when told to drop it or that it is a duplicate.",
+    "- action: \"file\" when drafting or revising the issue. Later messages in this chat ask for changes: answer each with the whole updated issue in the same JSON, action \"update\" (or \"file\" while still a draft), or \"close\" when told to drop it or that it is a duplicate.",
     "- Do not repeat the request verbatim or add a section for it: the board attaches the original words.",
     `- ${language}`,
     "",
@@ -248,7 +248,7 @@ export function draftPrompt({ repo, text, formats, labels, intake, images = 0 }:
 // The issue card the server appends to the agent's chat (6.6), drawn by the client's timeline renderer.
 export const ISSUE_CARD_KIND = "apm-issue";
 export const issueCardSchema = z.object({
-  verb: z.enum(["filed", "updated", "closed", "note"]),
+  verb: z.enum(["drafted", "filed", "updated", "closed", "note"]),
   repo: z.string(),
   number: z.number().nullable(),
   url: z.string().nullable(),
@@ -256,13 +256,23 @@ export const issueCardSchema = z.object({
   type: z.string().nullable().default(null),
   state: z.string().nullable().default(null),
   labels: z.array(z.string()).default([]),
-  // filed/updated: what changed; note: the sentence shown.
+  // drafted/filed/updated: what changed or status note; note: the sentence shown.
   text: z.string().default(""),
 });
 export type IssueCard = z.infer<typeof issueCardSchema>;
 
+// The previewable draft produced by the agent before the user confirms filing on GitHub (issue #70).
+export const requestDraftSchema = z.object({
+  type: z.string().nullable(),
+  title: z.string(),
+  body: z.string(),
+  labels: z.array(z.string()),
+  state: z.string(),
+});
+export type RequestDraft = z.infer<typeof requestDraftSchema>;
+
 // One request as the board shows it (Requests indicator and list), rebuilt from the agents' metadata.
-export const REQUEST_STATUSES = ["filing", "filed", "failed", "closed"] as const;
+export const REQUEST_STATUSES = ["drafting", "preview", "filing", "filed", "failed", "closed"] as const;
 export const requestRowSchema = z.object({
   id: z.string(),
   repo: z.string(),
@@ -276,6 +286,8 @@ export const requestRowSchema = z.object({
   url: z.string().nullable(),
   title: z.string().nullable(),
   state: z.string().nullable(),
+  // The latest unfiled (or filed) draft for user preview before confirmation.
+  draft: requestDraftSchema.nullable().default(null),
   similar: z.array(z.number()),
   error: z.string().nullable(),
   // agent: Retry starts a new agent; github: Retry files the stored draft again.
