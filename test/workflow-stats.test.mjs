@@ -1,0 +1,183 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, issueFromDir, parseSince, priceFor, readClaude } from "../workflow/lib/stats.mjs";
+
+const user = (t, text, extra = {}) => ({ type: "user", timestamp: t, message: { role: "user", content: text }, ...extra });
+const toolResult = (t) => ({ type: "user", timestamp: t, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "x", content: "ok" }] } });
+const usage = (o = {}) => ({ input_tokens: 10, output_tokens: 100, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200, cache_creation: { ephemeral_5m_input_tokens: 150, ephemeral_1h_input_tokens: 50 }, ...o });
+const assistant = (t, id, model = "claude-opus-5-5", content = [{ type: "text", text: "." }]) => ({ type: "assistant", timestamp: t, message: { id, model, role: "assistant", content, usage: usage() } });
+
+test("stats: prices come from the built-in list, then stats.prices, by exact id, date suffix or prefix", () => {
+  assert.equal(priceFor("claude-opus-5-5").input, 4);
+  assert.equal(priceFor("claude-opus-5-5").cacheRead, 0.2);
+  assert.equal(priceFor("claude-haiku-4-5-20251001").input, 1);
+  assert.equal(priceFor("claude-opus-4-8").cacheWrite, 6.25); // 1.25x input when not listed
+  assert.equal(priceFor("claude-opus-4-8").cacheWrite1h, 10); // 2x input
+  assert.equal(priceFor("gpt-6.1-sol"), null);
+  assert.equal(priceFor("gpt-6.1-sol", { "gpt-6.1-sol": { input: 1, output: 8 } }).cacheRead, 0.1);
+  assert.equal(priceFor("claude-opus-5-5", { "claude-opus-5-5": { input: 1, output: 1 } }).input, 1);
+  const p = priceFor("claude-opus-5-5");
+  // 10*4 + 100*20 + 1000*0.2 + 150*5 + 50*8 = 3390 per million
+  assert.equal(costOf({ input: 10, output: 100, cacheRead: 1000, cacheWrite: 150, cacheWrite1h: 50 }, p), 0.00339);
+});
+
+test("stats: classify reads the role, phase, issue and PR from a prompt", () => {
+  assert.deepEqual(classify("Work issue #27 in /repo with the apm-work-issue skill, phase implement."), { role: "implementer", phase: "implement", issue: 27, pr: null });
+  assert.deepEqual(classify('Use the apm-work-issue skill and run its "land" phase for PR #14 (issue #6).'), { role: "lander", phase: "land", issue: 6, pr: 14 });
+  assert.equal(classify("Revise PR #30 (issue #28)").role, "implementer");
+  assert.equal(classify("Verify PR #33 (issue #31)").role, "verifier");
+  assert.equal(classify("Run the code-review skill (/code-review) on the changes a...b").role, "reviewer");
+  assert.equal(classify("Round 2 code review: docs slice").role, "reviewer");
+  assert.equal(classify("Please verify the dashboard loads"), null);
+  assert.equal(classify("The verifier passed PR #45 on abc; alice approved. Land it.").role, "lander");
+  assert.equal(classify("Implement issue #3; the verifier checks it after.").role, "implementer");
+  assert.equal(issueFromDir("/repo/.worktrees/issue-9"), 9);
+  assert.equal(issueFromDir("-repo--worktrees-issue-12"), 12);
+  assert.equal(classify("Run the apm-overseer for this repository"), null); // the overseer is found by what it ran
+});
+
+test("stats: one Claude message counts once, and a call-back to land starts a lander run", () => {
+  const entries = [
+    user("2026-12-04T10:00:00Z", "Work issue #6 with the apm-work-issue skill, phase revise. Its PR is PR #14."),
+    assistant("2026-12-04T10:00:10Z", "m1"),
+    assistant("2026-12-04T10:00:11Z", "m1"), // the same message, a second content block
+    toolResult("2026-12-04T10:00:20Z"),
+    assistant("2026-12-04T10:00:30Z", "m2", "claude-sonnet-5-5"),
+    assistant("2026-12-04T10:00:31Z", "m3", "<synthetic>"),
+    // Idle for three hours, then the overseer calls it back.
+    user("2026-12-04T13:00:00Z", "The coordinator sent a message while you were working:\nalice approved PR #14 (issue #6). Run apm-work-issue, phase land.", { isMeta: true }),
+    user("2026-12-04T13:00:00Z", "<system-reminder>Your final report is delivered through SubagentHandback</system-reminder>", { isMeta: true }),
+    assistant("2026-12-04T13:01:00Z", "m4"),
+  ];
+  const runs = claudeRuns(entries, { id: "agent1", role: "implementer", issue: null, pr: null, label: "" });
+  assert.equal(runs.length, 2);
+  const [revise, land] = runs;
+  assert.deepEqual([revise.role, revise.phase, revise.issue, revise.pr], ["implementer", "revise", 6, 14]);
+  assert.deepEqual([land.role, land.phase, land.issue], ["lander", "land", 6]);
+  assert.equal(revise.messages, 2);
+  assert.deepEqual(Object.keys(revise.models).sort(), ["claude-opus-5-5", "claude-sonnet-5-5"]);
+  assert.deepEqual(revise.tokens, { input: 20, output: 200, cacheRead: 2000, cacheWrite: 300, cacheWrite1h: 100 });
+  assert.equal(revise.activeMs, 31_000);
+  assert.equal(land.activeMs, 60_000); // the three idle hours count for neither
+  assert.ok(Math.abs(revise.costUsd - (0.00339 + priceSonnet())) < 1e-12);
+  assert.deepEqual(revise.unpriced, []);
+  // Grouped by run, the two runs of one agent stay apart.
+  assert.deepEqual(group(runs, "run").map((r) => r.key).sort(), ["claude:agent1 implementer/revise #6", "claude:agent1 lander/land #6"]);
+  // Counting since the call-back: only the landing, though the revise prompt still set the issue.
+  const late = claudeRuns(entries, { id: "agent1", role: "implementer", issue: null, pr: null, label: "" }, {}, Date.parse("2026-12-04T12:00:00Z"));
+  assert.deepEqual(late.map((r) => [r.role, r.issue, r.messages]), [["lander", 6, 1]]);
+});
+
+test("stats: a passing mention of another issue keeps the run; a harness entry first adds no empty run", () => {
+  const entries = [
+    { type: "queue-operation", timestamp: "2026-12-04T09:59:59Z" },
+    user("2026-12-04T10:00:00Z", "Work issue #6, phase implement."),
+    assistant("2026-12-04T10:00:10Z", "a"),
+    user("2026-12-04T10:01:00Z", "The coordinator sent a message while you were working:\nNote that issue #12 touches the same file; implement issue #6 as planned.", { isMeta: true }),
+    assistant("2026-12-04T10:01:10Z", "b"),
+  ];
+  const runs = claudeRuns(entries, { id: "x", role: "other", issue: null });
+  assert.deepEqual(runs.map((r) => [r.role, r.issue, r.messages]), [["implementer", 6, 2]]);
+  // A record with 1-hour cache writes only never gives a negative 5-minute count.
+  const odd = claudeRuns([{ type: "assistant", timestamp: "2026-12-04T10:00:00Z", message: { id: "o", model: "claude-opus-5-5", usage: { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_creation: { ephemeral_1h_input_tokens: 50 } } } }], { id: "y", role: "other" });
+  assert.equal(odd[0].tokens.cacheWrite, 0);
+});
+const priceSonnet = () => costOf({ input: 10, output: 100, cacheRead: 1000, cacheWrite: 150, cacheWrite1h: 50 }, priceFor("claude-sonnet-5-5"));
+
+test("stats: a model without a price leaves the cost partial, or null when nothing is priced", () => {
+  const runs = claudeRuns([user("2026-12-04T10:00:00Z", "hi"), assistant("2026-12-04T10:00:01Z", "a", "mystery-1"), assistant("2026-12-04T10:00:02Z", "b")], { id: "s", role: "other" });
+  assert.deepEqual(runs[0].unpriced, ["mystery-1"]);
+  assert.equal(runs[0].costUsd, 0.00339);
+  const none = claudeRuns([assistant("2026-12-04T10:00:01Z", "a", "mystery-1")], { id: "s", role: "other" });
+  assert.equal(none[0].costUsd, null);
+  const rows = group([...runs, ...none], "role");
+  assert.equal(rows[0].runs, 2);
+  assert.equal(rows[0].unpriced, true);
+});
+
+test("stats: Codex sessions in this repository count once with their last cumulative total", () => {
+  const root = "/repo";
+  const entries = [
+    { type: "session_meta", timestamp: "2026-12-04T10:00:00Z", payload: { id: "c1", cwd: "/repo/.worktrees/issue-9" } },
+    { type: "turn_context", timestamp: "2026-12-04T10:00:00Z", payload: { model: "gpt-6.1-sol" } },
+    { type: "response_item", timestamp: "2026-12-04T10:00:00Z", payload: { role: "user", content: [{ type: "input_text", text: "<environment_context>…" }] } },
+    { type: "response_item", timestamp: "2026-12-04T10:00:00Z", payload: { role: "user", content: [{ type: "input_text", text: "# AGENTS.md instructions for /repo\n\nA reviewer or verifier treats it as blocking." }] } },
+    { type: "response_item", timestamp: "2026-12-04T10:00:00Z", payload: { role: "user", content: [{ type: "input_text", text: 'Use the apm-work-issue skill and run its "implement" phase for issue #9.' }] } },
+    { type: "event_msg", timestamp: "2026-12-04T10:01:00Z", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 100, cached_input_tokens: 40, output_tokens: 5 } } } },
+    { type: "event_msg", timestamp: "2026-12-04T10:02:00Z", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 300, cached_input_tokens: 200, output_tokens: 20 } } } },
+  ];
+  const run = codexRun(entries, root, { "gpt-6.1-sol": { input: 1, output: 10, cacheRead: 0.1 } });
+  assert.deepEqual([run.provider, run.role, run.issue], ["codex", "implementer", 9]);
+  assert.deepEqual(run.tokens, { input: 100, output: 20, cacheRead: 200, cacheWrite: 0, cacheWrite1h: 0 });
+  assert.equal(run.costUsd, (100 + 200 + 20) / 1e6);
+  assert.equal(run.activeMs, 120_000);
+  assert.equal(codexRun([{ type: "session_meta", payload: { cwd: "/repo-other" } }], root), null);
+  // Since 10:01:30 only the second total's growth counts.
+  const late = codexRun(entries, root, {}, Date.parse("2026-12-04T10:01:30Z"));
+  assert.deepEqual(late.tokens, { input: 40, output: 15, cacheRead: 160, cacheWrite: 0, cacheWrite1h: 0 });
+  assert.equal(codexRun(entries, root, {}, Date.parse("2026-12-04T11:00:00Z")), null);
+  // No issue in the prompt: the worktree's.
+  const plain = entries.map((e) => (e.payload?.content?.[0]?.text?.startsWith("Use the") ? { ...e, payload: { ...e.payload, content: [{ type: "input_text", text: "Fix the failing test." }] } } : e));
+  assert.deepEqual([codexRun(plain, root).role, codexRun(plain, root).issue], ["other", 9]);
+});
+
+test("stats: reads the primary checkout, its worktrees and their subagents, and finds the overseer", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-stats-"));
+  const root = "/x/repo";
+  const projects = path.join(tmp, "projects");
+  const write = (rel, lines) => {
+    fs.mkdirSync(path.dirname(path.join(projects, rel)), { recursive: true });
+    fs.writeFileSync(path.join(projects, rel), lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n"));
+  };
+  const main = claudeSlug(root);
+  write(`${main}/s1.jsonl`, [
+    user("2026-12-04T10:00:00Z", "run the overseer"),
+    assistant("2026-12-04T10:00:05Z", "o1", "claude-opus-5-5", [{ type: "tool_use", name: "Bash", input: { command: "apm-flow overseer claim" } }]),
+  ]);
+  write(`${main}/s1/subagents/agent-impl.jsonl`, [user("2026-12-04T10:01:00Z", "Work issue #27 with apm-work-issue, phase implement."), assistant("2026-12-04T10:02:00Z", "i1")]);
+  write(`${main}/s1/subagents/agent-impl.meta.json`, [{ agentType: "claude", description: "Implement issue #27", spawnDepth: 1 }]);
+  write(`${main}/s1/subagents/agent-rev.jsonl`, [user("2026-12-04T10:03:00Z", "Look at these files"), assistant("2026-12-04T10:03:30Z", "r1", "claude-sonnet-5-5"), "not json"]);
+  write(`${main}/s1/subagents/agent-rev.meta.json`, [{ agentType: "general-purpose", parentAgentId: "impl", spawnDepth: 2 }]);
+  write(`${main}/s1/subagents/agent-ver.jsonl`, [user("2026-12-04T10:05:00Z", "Check it"), assistant("2026-12-04T10:05:30Z", "v1", "claude-sonnet-5-5")]);
+  write(`${main}/s1/subagents/agent-ver.meta.json`, [{ agentType: "apm-verifier", description: "Verify PR #32 (issue #27)", spawnDepth: 1 }]);
+  write(`${claudeSlug(`${root}/.worktrees/issue-9`)}/d1.jsonl`, [user("2026-12-04T11:00:00Z", 'Use the apm-work-issue skill and run its "implement" phase for issue #9.'), assistant("2026-12-04T11:00:30Z", "d1")]);
+  write(`${claudeSlug("/x/repo-other")}/z.jsonl`, [user("2026-12-04T11:00:00Z", "phase implement issue #1"), assistant("2026-12-04T11:00:30Z", "z1")]);
+  assert.equal(claudeDirs(root, ".worktrees", projects).length, 2);
+  const runs = readClaude(root, ".worktrees", { projects });
+  const by = Object.fromEntries(runs.map((r) => [r.id, r]));
+  assert.equal(by.s1.role, "overseer");
+  assert.deepEqual([by.impl.role, by.impl.issue], ["implementer", 27]);
+  assert.deepEqual([by.rev.role, by.rev.issue], ["reviewer", 27]); // the parent's issue
+  assert.deepEqual([by.ver.role, by.ver.issue, by.ver.pr], ["verifier", 27, 32]);
+  assert.deepEqual([by.d1.role, by.d1.issue], ["implementer", 9]);
+  assert.equal(runs.length, 5);
+  const config = { root: `${root}/.worktrees/issue-9`, worktreeDir: ".worktrees", stats: { prices: {} } };
+  // Run from a worktree, the caller passes the primary checkout as root.
+  assert.equal(collect(config, { projects, sessions: path.join(tmp, "none") }).length, 1);
+  assert.equal(collect(config, { root, projects, sessions: path.join(tmp, "none") }).length, 5);
+  assert.equal(collect(config, { root, projects, sessions: path.join(tmp, "none"), since: Date.parse("2026-12-04T10:04:00Z") }).length, 2); // runs ending since then: the verifier and #9
+  assert.deepEqual(group(runs, "role").map((r) => r.key), ["overseer", "implementer", "verifier", "reviewer"]);
+  assert.deepEqual(group(runs, "issue").map((r) => r.key).sort(), ["#27", "#9", "-"].sort());
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("stats: --since takes a duration, a date or all", () => {
+  const now = Date.parse("2026-12-05T00:00:00Z");
+  assert.equal(parseSince("7d", now), now - 7 * 86400_000);
+  assert.equal(parseSince("12h", now), now - 12 * 3600_000);
+  assert.equal(parseSince("2026-12-01", now), Date.parse("2026-12-01"));
+  assert.equal(parseSince("all", now), 0);
+  assert.throws(() => parseSince("soon", now), /--since/);
+});
+
+test("stats: stats.prices is checked in the config", () => {
+  const base = `${fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8")}\n`;
+  assert.deepEqual(parseConfig(`${base}stats:\n  prices:\n    gpt-6.1-sol: {input: 1.25, output: 10, cacheRead: 0.125}\n`).errors, []);
+  assert.match(parseConfig(`${base}stats:\n  prices:\n    gpt-6.1-sol: {input: cheap}\n`).errors.join("\n"), /stats\.prices\.gpt-6\.1-sol/);
+  assert.match(parseConfig(`${base}stats:\n  prices:\n    m: {input: 1, output: 1, cachedInput: 1}\n`).errors.join("\n"), /stats\.prices\.m/);
+  assert.match(parseConfig(`${base}stats: [1]\n`).errors.join("\n"), /stats: a mapping/);
+});

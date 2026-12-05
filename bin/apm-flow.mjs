@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import * as ci from "../workflow/lib/ci.mjs";
-import { CONFIG_PATH, ensureIgnored, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
+import { CONFIG_PATH, ensureIgnored, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
 import YAML from "yaml";
 import { dispatch } from "../workflow/lib/dispatch.mjs";
 import { failures, formatDoctor, runDoctor } from "../workflow/lib/doctor.mjs";
@@ -26,6 +26,7 @@ import * as envelope from "../workflow/lib/report.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
+import * as stats from "../workflow/lib/stats.mjs";
 import { repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { backlogBudget, currentQuota, providerQuotaStatus, quotaGate, quotaSettingsFor, report, selectProvider, watch } from "../workflow/lib/watch.mjs";
@@ -114,6 +115,10 @@ Work
                                             clear PAUSED and ignore usage temporarily (globally or for one provider)
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
   state                                     print this repository's state directory
+  stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--json]
+                                            runs, active time, tokens and an API-equivalent cost per agent role
+                                            (default --since 30d --by role), read from the Claude Code and Codex
+                                            transcripts on this machine; nothing is recorded. --json lists every run
 
 Maintenance
   feedback <bug|feature|feedback> --title <title> [--body-file <path|->] [--no-env] [--dry-run] [--] [<text>...]
@@ -185,6 +190,7 @@ const FLAGS = {
   "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true },
   quota: { "--hours": true, "--role": true, "--provider": true, "--enabled": true, "--pause": true, "--backlog": true, "--json": false },
   review: { "--base": true, "--json": false },
+  stats: { "--since": true, "--by": true, "--json": false },
   schedule: { "--format": true },
   hooks: { "--provider": true, "--scope": true },
   memory: { "--section": true, "--pr": true, "--issue": true },
@@ -1006,6 +1012,21 @@ async function main() {
     }
     case "state": {
       return console.log(stateDir(repoRoot()));
+    }
+    case "stats": {
+      const config = loadConfig(repoRoot());
+      const by = option("--by", "role");
+      if (!stats.GROUP_BY.includes(by)) fail(`apm-flow stats: --by is one of ${stats.GROUP_BY.join(", ")}`);
+      let since;
+      try {
+        since = stats.parseSince(option("--since", "30d"));
+      } catch (e) {
+        fail(`apm-flow stats: ${e.message}`);
+      }
+      const runs = stats.collect(config, { root: primaryRoot(config.root), since });
+      const rows = stats.group(runs, by);
+      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs }, null, 2));
+      return console.log(stats.format(rows, by, { runs, since }));
     }
 
     case "schedule": {

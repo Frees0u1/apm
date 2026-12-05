@@ -96,6 +96,10 @@ quota:
   # Optional per-provider quota overrides (may also be edited directly with `apm-flow quota set`):
   # providers: { claude: { pausePercent: 85 }, agy: { pausePercent: 90 } }
 
+# `apm-flow stats`: prices (USD per million tokens) for models its built-in Claude API list lacks, e.g. Codex models.
+# stats:
+#   prices: { gpt-6.1-sol: { input: 1.25, output: 10, cacheRead: 0.125 } }
+
 # Round two of apm-polish-pr: independent reviewers in parallel, planned by `apm-flow review plan`.
 # providers: who reviews, round-robin in this order ([] = dispatch.provider, then every provider configured below).
 # domains: [{name, paths: [globs], focus}] replaces the built-in frontend/backend/docs split.
