@@ -222,6 +222,8 @@ export const ledgerAgentSchema = z.object({
 });
 export type LedgerAgentView = z.infer<typeof ledgerAgentSchema>;
 
+const chipSchema = z.object({ kind: z.enum(["priority", "size", "type", "mode"]), text: z.string(), emphasis: z.union([z.literal(0), z.literal(1)]).nullable() });
+const chipsSchema = z.object({ shown: z.array(chipSchema), more: z.array(chipSchema) });
 export const issueSchema = z.object({
   repo: z.string(),
   number: z.number(),
@@ -237,6 +239,8 @@ export const issueSchema = z.object({
   unblockTo: z.string().nullable(),
   // Agents recorded in the overseer's ledger (current and archived) for this issue (docs/design.md 2.6).
   agents: z.array(ledgerAgentSchema).default([]),
+  // The card's chips (shared/chips.ts): priority, size, issue type and mode, most important first.
+  chips: chipsSchema.default({ shown: [], more: [] }),
 });
 export type Issue = z.infer<typeof issueSchema>;
 

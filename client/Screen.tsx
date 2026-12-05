@@ -414,6 +414,7 @@ function IssueCard(p: { issue: Issue; stage: string | null; working: boolean; bl
     <Draggable id={keyOf(issue)} reduceMotion={reduceMotion} onStart={p.onDragStart} onEnd={p.onDragEnd}>
       <Card outlined={highlight === keyOf(issue)}>
         <TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} />
+        <IssueChips chips={issue.chips} skip={stage} />
         {p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, minHeight: 24 }}>
           {stage ? <StageChip label={stage} /> : null}
@@ -435,6 +436,29 @@ function IssueCard(p: { issue: Issue; stage: string | null; working: boolean; bl
         </View>
       </Card>
     </Draggable>
+  );
+}
+
+// Priority, size, issue type and mode (shared/chips.ts): a wrapping row of small chips under the title, the first two
+// priorities in the status colors (already readable in the column's tone), the rest outlined; "+N" names what is left.
+// A chip that repeats the stage chip (mode Design in the Working column's Design stage) is left out.
+function IssueChips({ chips, skip }: { chips: Issue["chips"]; skip: string | null }) {
+  const { c } = useUi();
+  const shown = chips.shown.filter((x) => x.text !== skip), more = chips.more.length;
+  if (!shown.length && !more) return null;
+  return (
+    <View accessible accessibilityLabel={[...shown, ...chips.more].map((x) => `${x.kind} ${x.text}`).join(", ")}
+      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+      {shown.map((x) => {
+        const color = x.emphasis === 0 ? c.statusDanger : x.emphasis === 1 ? c.statusWarning : c.foregroundMuted;
+        return (
+          <View key={`${x.kind}:${x.text}`} style={{ borderWidth: 1, borderColor: x.emphasis === null ? c.border : color, borderRadius: 4, paddingHorizontal: 6 }}>
+            <Text style={{ fontSize: 11, fontWeight: x.emphasis === null ? "500" : "600", lineHeight: 16, color }}>{x.text}</Text>
+          </View>
+        );
+      })}
+      {more ? <Text style={{ fontSize: 11, fontWeight: "500", lineHeight: 16, color: c.foregroundMuted }}>+{more}</Text> : null}
+    </View>
   );
 }
 

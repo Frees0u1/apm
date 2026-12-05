@@ -56,7 +56,7 @@ To start an interactive overseer in that repository, run `APM_ROLE=overseer clau
 
 ## Optional visualization
 
-The Paseo board gives you a view of the pipeline: queued work, active agents, blockers and PRs waiting for review. The board currently runs as a Paseo plugin. A standalone web page is one possible future interface for the same workflow. You can run and review work through the terminal and GitHub today.
+The Paseo board gives you a view of the pipeline: queued work, active agents, blockers and PRs waiting for review. Each Tasks card carries chips for its priority, size, issue type and mode. The board currently runs as a Paseo plugin. A standalone web page is one possible future interface for the same workflow. You can run and review work through the terminal and GitHub today.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-tasks-dark.png">

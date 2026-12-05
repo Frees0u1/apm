@@ -2,16 +2,23 @@ import { blockedLabel, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblo
 import { acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
+import { issueChips } from "../shared/chips";
 import { agentsOf, repoAgents } from "./agents";
 
 type Label = { name: string };
 const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels.some((l) => l.name === s)) ?? null;
 
-type RawIssue = { number: number; title: string; url: string; labels: Label[]; updatedAt: string };
-const ISSUE_FIELDS = "number,title,url,labels,updatedAt";
-const toIssue = (repo: string, states: string[], i: RawIssue): Issue => ({
-  repo, number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null, agents: [],
-});
+type RawIssue = { number: number; title: string; url: string; labels: Label[]; updatedAt: string; issueType?: { name: string } | string | null };
+const ISSUE_FIELDS = "number,title,url,labels,updatedAt,issueType";
+// The chips come from the same list read: labels and issue type, no call per card.
+const toIssue = (repo: string, config: Workflow, i: RawIssue): Issue => {
+  const state = stateOf(config.stateLabels, i.labels);
+  const type = (typeof i.issueType === "string" ? i.issueType : i.issueType?.name) || null;
+  return {
+    repo, number: i.number, title: i.title, url: i.url, state, updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null, agents: [],
+    chips: issueChips(i.labels.map((l) => l.name), type, config.labels),
+  };
+};
 
 // A repository's workflow file problems are shown with the board errors; its cards still load with defaults.
 const configErrors = (workflows: PromiseSettledResult<RepoWorkflow>[]) =>
@@ -46,7 +53,7 @@ export async function listIssues() {
 
 async function repoIssues(repo: string, config: Workflow): Promise<Issue[]> {
   const raw = await ghJson<RawIssue[]>(["issue", "list", "-R", repo, "--state", "open", "--limit", "200", "--json", ISSUE_FIELDS]);
-  const issues = raw.map((i) => toIssue(repo, config.stateLabels, i));
+  const issues = raw.map((i) => toIssue(repo, config, i));
   // Comments are fetched only for blocked issues, to show what is needed from the user.
   const blocked = blockedLabel(config);
   const marker = markerRegex(config.blocked.markerPattern);
@@ -101,7 +108,7 @@ export async function moveIssue(repo: string, number: number, to: string, note?:
   }
   const edits = labelEdits(stateLabels, have, to);
   if (edits.length) await gh(["issue", "edit", String(number), "-R", repo, ...edits]);
-  return toIssue(repo, stateLabels, await view());
+  return toIssue(repo, config, await view());
 }
 
 
