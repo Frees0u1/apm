@@ -64,12 +64,13 @@
   .compact .ib{width:40px;height:40px}
 
   /* board */
-  .board{flex:1;display:grid;grid-auto-flow:column;grid-auto-columns:272px;gap:16px;padding:16px;overflow:auto;align-items:start}
-  .reviews .board{grid-auto-columns:304px}
-  .col{display:flex;flex-direction:column;gap:8px;min-height:0;border-radius:12px;padding:4px;margin:-4px;border:1px solid transparent}
-  .col.target{background:var(--surface2);border-color:var(--accent)}
-  .colh{display:flex;align-items:baseline;gap:8px;height:28px;padding:4px 4px 0}
-  .colh h2{font-size:13px;font-weight:600}
+  .board{flex:1;display:grid;grid-auto-flow:column;grid-auto-columns:288px;gap:12px;padding:16px;overflow:auto;align-items:start}
+  .reviews .board{grid-auto-columns:320px}
+  .col{display:flex;flex-direction:column;gap:8px;min-height:0;border-radius:12px;padding:7px;border:1px solid transparent;background:var(--lane,transparent)}
+  .col.target{background:var(--surface2n);border-color:var(--accent)}
+  .colh{display:flex;align-items:center;gap:8px;height:28px;padding:4px 4px 0}
+  .colh h2{font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px}
+  .sdot{width:8px;height:8px;border-radius:4px;background:var(--dot);flex:none}
   .colh .n{font-size:12px;font-weight:500;color:var(--foregroundMuted)}
   .slot{height:64px;border:1px dashed var(--border);border-radius:8px}
   .col.target .slot.drop{border-color:var(--accent);border-style:dashed}
@@ -102,8 +103,13 @@
   .pills{display:flex;gap:8px;overflow-x:auto;padding:8px 12px;border-bottom:1px solid var(--border);scrollbar-width:none}
   .pills button{flex:none;height:32px;padding:0 12px;border-radius:16px;background:var(--surface2);font-size:13px;font-weight:500;display:flex;gap:6px;align-items:center}
   .pills button .n{color:var(--foregroundMuted);font-size:12px}
-  .pills button.on{background:var(--foreground);color:var(--surface0);font-weight:600}
-  .pills button.on .n{color:var(--surface0);opacity:.7}
+  :root{--surface2n:var(--surface2);--mutedn:var(--foregroundMuted)} /* the theme's own: unselected pills and the drop target stay neutral */
+  .pills button{border:1px solid transparent;background:var(--surface2n)}
+  .pills button:not(.on) .n{color:var(--mutedn)}
+  .pills button.on{background:var(--strong,var(--foreground));color:var(--foreground);font-weight:600;border-color:var(--dot,transparent)}
+  .pills button.on:not([style]){color:var(--surface0)}
+  .pills button.on:not([style]) .n{color:var(--surface0);opacity:.7}
+  .list{background:var(--lane,transparent)}
   .list{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
   .compact .move{height:32px;padding:4px 8px}
 
@@ -260,14 +266,35 @@ const P = { // lucide paths
 };
 const I = (n, s='') => `<svg class="i ${s}" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
 
-const STATES = ['Backlog','Triage','PendingPick','Working','PendingReview','PendingUser'];
+const STATES = ['PendingPick','Working','Blocked','PendingReview','Backlog','Triage']; // board order (issue #29); PendingDesign shows in Working
+// State tints (issue #39): the same math as client/tint.ts, on this page's theme tokens.
+const FAM = {pendingpick:[205,1],working:[140,1],blocked:[2,1],pendingreview:[270,1],pendingdesign:[322,1],backlog:[0,0],triage:[46,1], review:[270,1],merge:[188,1]};
+const tokens = () => { const cs = getComputedStyle(document.documentElement); return k => cs.getPropertyValue('--'+k).trim(); };
+const rgb = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16));
+const mixc = (a,b,t) => a.map((x,i) => Math.round(x + (b[i]-x)*t));
+const hexc = c => '#' + c.map(x => Math.round(Math.min(255,Math.max(0,x))).toString(16).padStart(2,'0')).join('');
+const hslc = (h,s,l) => { const k = n => (n + h/30) % 12, a = s*Math.min(l,1-l), f = n => l - a*Math.max(-1,Math.min(k(n)-3,9-k(n),1)); return [f(0)*255,f(8)*255,f(4)*255]; };
+const lum = c => { const [r,g,b] = c.map(x => { const v = x/255; return v <= .03928 ? v/12.92 : ((v+.055)/1.055)**2.4; }); return .2126*r + .7152*g + .0722*b; };
+const ratio = (a,b) => { const [x,y] = [lum(a),lum(b)].sort((p,q) => q-p); return (x+.05)/(y+.05); };
+function toneOf(name) {
+  const f = FAM[String(name).toLowerCase()]; if (!f) return ''; const [hue, sat] = f;
+  const t = tokens(), s0 = rgb(t('surface0')), s1 = rgb(t('surface1')), s2 = rgb(t('surface2')), b = rgb(t('border')), fg = rgb(t('foreground')), m = rgb(t('foregroundMuted'));
+  const dark = lum(s0) < .4, k = dark ? {lane:.07,card:.2,border:.45,chip:.28,strong:.36} : {lane:.06,card:.16,border:.38,chip:.26,strong:.32};
+  const base = hslc(hue, (dark?.5:.6)*sat, dark?.6:.5), card = mixc(s1,base,k.card), chip = mixc(s2,base,k.chip);
+  const bgs = [mixc(s0,base,k.lane), card, chip, mixc(s1,base,k.strong)];
+  const readable = (c0, on) => { for (let i = 0; i <= 20; i++) { const x = mixc(c0,fg,i/20); if (on.every(bg => ratio(x,bg) >= 4.5)) return x; } return fg; };
+  const muted = readable(m, bgs), st = n => hexc(readable(rgb(t(n)), [card, chip]));
+  return `--lane:${hexc(mixc(s0,base,k.lane))};--surface1:${hexc(card)};--border:${hexc(mixc(b,base,k.border))};--surface2:${hexc(chip)};--strong:${hexc(mixc(s1,base,k.strong))};--foregroundMuted:${hexc(muted)};--dot:${hexc(hslc(hue,(dark?.45:.55)*sat,dark?.62:.48))};--statusSuccess:${st('statusSuccess')};--statusWarning:${st('statusWarning')};--statusDanger:${st('statusDanger')}`;
+}
+const dot = name => toneOf(name) ? '<span class="sdot" aria-hidden="true"></span>' : '';
+const toneAttr = name => toneOf(name) ? `style="${toneOf(name)}"` : ''; // no attribute at all on a neutral column
 const ISSUES = {
   Backlog:[[188,'Export board as CSV for weekly review','6d'],[175,'Keyboard shortcut to jump between columns','2w']],
   Triage:[[214,'Approve button stays disabled after force-push','1h'],[212,'Column order resets when config file is edited by hand','3h']],
   PendingPick:[[209,'Show agent run link on cards that are in progress','5h']],
-  Working:[[203,'Dark theme: drop target border is invisible on some hosts','12m'],[198,'Summary should list failing checks before passing ones and collapse the long tail','40m']],
-  PendingReview:[],
-  PendingUser:[[190,'Decide whether drafts belong on the review board at all','1d']],
+  Working:[[203,'Dark theme: drop target border is invisible on some hosts','12m'],[198,'Summary should list failing checks before passing ones and collapse the long tail','40m'],[216,'Design: per-state colors for columns and cards','2h']],
+  PendingReview:[[207,'Requests list: keep the typed words after a failed send','3h']],
+  Blocked:[[190,'Decide whether drafts belong on the review board at all','1d']],
 };
 const issueCard = ([n,t,ago], st, extra='') => `<article class="card ${extra}" aria-label="#${n} ${t}">
   <a class="t">${t}</a>
@@ -297,19 +324,19 @@ const bar = (tab) => `<div class="bar" role="toolbar">
 
 function tasks() {
   if (compact) {
-    const cur = 'Triage';
-    return host(bar('tasks') + `<div class="pills" role="tablist">${STATES.map(s=>`<button class="${s===cur?'on':''}" role="tab">${s}<span class="n">${ISSUES[s].length}</span></button>`).join('')}</div>
-      <div class="list">${ISSUES[cur].map(i=>issueCard(i,cur, sheet && i[0]===203 ? '' : '')).join('')}</div>` +
-      (sheet ? `<div class="scrim"><div class="sheet" role="dialog" aria-label="Move #214"><div class="grab"></div><h4>Move #214</h4>
+    const cur = 'Working';
+    return host(bar('tasks') + `<div class="pills" role="tablist">${STATES.map(s=>`<button class="${s===cur?'on':''}" role="tab" ${toneAttr(s)}>${dot(s)}${s}<span class="n">${ISSUES[s].length}</span></button>`).join('')}</div>
+      <div class="list" ${toneAttr(cur)}>${ISSUES[cur].map(i=>issueCard(i,cur, sheet && i[0]===203 ? '' : '')).join('')}</div>` +
+      (sheet ? `<div class="scrim"><div class="sheet" role="dialog" aria-label="Move #203"><div class="grab"></div><h4>Move #203</h4>
         ${STATES.map(s=>`<div class="opt ${s===cur?'cur':''}"><span class="grow">${s}</span>${s===cur?I('check'):''}</div>`).join('')}</div></div>` : ''));
   }
   const cols = STATES.map(s => {
-    const target = drag && s === 'PendingPick';
+    const target = drag && s === 'PendingReview';
     const cards = ISSUES[s].map(i => issueCard(i, s, drag && i[0]===203 ? 'lifted' : (i[0]===212 && !drag ? '' : ''))).join('');
-    return `<section class="col ${target?'target':''}" aria-label="${s}"><div class="colh"><h2>${s}</h2><span class="n">${ISSUES[s].length}</span></div>
+    return `<section class="col ${target?'target':''}" aria-label="${s}" ${toneAttr(s)}><div class="colh"><h2>${dot(s)}${s}</h2><span class="n">${ISSUES[s].length}</span></div>
       ${target?'<div class="slot drop"></div>':''}${cards || (target?'':'<div class="slot"></div>')}</section>`;
   }).join('');
-  const ghost = drag ? `<div style="position:fixed;left:880px;top:236px;pointer-events:none">${issueCard(ISSUES.Working[0],'', 'ghost')}</div>` : '';
+  const ghost = drag ? `<div style="position:fixed;left:1172px;top:236px;pointer-events:none">${issueCard(ISSUES.Working[0],'', 'ghost')}</div>` : '';
   return host(bar('tasks') + `<div class="board">${cols}</div>` + ghost);
 }
 
@@ -347,10 +374,10 @@ const prCard = (p, col) => {
 const PCOL = {review:'To review',working:'Working',merge:'Pending merge'};
 function reviews() {
   if (compact) {
-    return host(bar('reviews') + `<div class="pills">${Object.keys(PCOL).map(k=>`<button class="${k==='review'?'on':''}">${PCOL[k]}<span class="n">${PRS[k].length}</span></button>`).join('')}</div>
-      <div class="list">${PRS.review.map(p=>prCard(p,'review')).join('')}</div>`);
+    return host(bar('reviews') + `<div class="pills">${Object.keys(PCOL).map(k=>`<button class="${k==='review'?'on':''}" ${toneAttr(k)}>${dot(k)}${PCOL[k]}<span class="n">${PRS[k].length}</span></button>`).join('')}</div>
+      <div class="list" ${toneAttr('review')}>${PRS.review.map(p=>prCard(p,'review')).join('')}</div>`);
   }
-  return host(bar('reviews') + `<div class="board">${Object.keys(PCOL).map(k=>`<section class="col"><div class="colh"><h2>${PCOL[k]}</h2><span class="n">${PRS[k].length}</span></div>${PRS[k].map(p=>prCard(p,k)).join('')||'<div class="slot"></div>'}</section>`).join('')}</div>`);
+  return host(bar('reviews') + `<div class="board">${Object.keys(PCOL).map(k=>`<section class="col" ${toneAttr(k)}><div class="colh"><h2>${dot(k)}${PCOL[k]}</h2><span class="n">${PRS[k].length}</span></div>${PRS[k].map(p=>prCard(p,k)).join('')||'<div class="slot"></div>'}</section>`).join('')}</div>`);
 }
 
 function settings() {
@@ -362,7 +389,7 @@ function settings() {
       ${row('Account','<input class="in" placeholder="Active gh account" aria-label="Account">')}
       ${row('gh path','<input class="in mono" value="gh" aria-label="gh path">')}</div></section>
     <section class="sec"><h3>Board</h3><div class="sc">
-      ${row('State labels', `<div class="tags">${STATES.map(s=>`<span class="tag">${s}${I('x','i14')}</span>`).join('')}<input class="in" style="border:0;height:24px;width:120px;flex:1" placeholder="Add label" aria-label="Add state label"></div>`, '', 'acme/widgets has no PendingUser label')}
+      ${row('State labels', `<div class="tags">${STATES.map(s=>`<span class="tag">${s}${I('x','i14')}</span>`).join('')}<input class="in" style="border:0;height:24px;width:120px;flex:1" placeholder="Add label" aria-label="Add state label"></div>`, '', 'acme/widgets has no PendingDesign label')}
       ${row('Verdict pattern','<input class="in mono" value="verdict|review" aria-label="Verdict pattern">')}</div></section>
     <div style="display:flex;align-items:center;gap:12px"><span class="mono muted grow">~/.config/apm/config.json</span><button class="btn">Cancel</button><button class="btn primary">Save</button></div>
   </div>`);
@@ -378,10 +405,10 @@ function onboard() {
 }
 
 function states() {
-  const skCol = (h) => `<section class="col"><div class="colh"><h2>${h}</h2><span class="n">–</span></div><div class="sk" style="height:76px"></div><div class="sk" style="height:96px"></div></section>`;
+  const skCol = (h) => `<section class="col" ${toneAttr(h)}><div class="colh"><h2>${dot(h)}${h}</h2><span class="n">–</span></div><div class="sk" style="height:76px"></div><div class="sk" style="height:96px"></div></section>`;
   return host(bar('tasks') + `<div class="sgrid">
     <figure><figcaption>Loading: real column names, placeholders at card height</figcaption>${skCol('Backlog')}</figure>
-    <figure><figcaption>Empty column (wide): dashed drop slot only</figcaption><section class="col"><div class="colh"><h2>PendingReview</h2><span class="n">0</span></div><div class="slot"></div></section></figure>
+    <figure><figcaption>Empty column (wide): dashed drop slot only</figcaption><section class="col" ${toneAttr('PendingReview')}><div class="colh"><h2>${dot('PendingReview')}PendingReview</h2><span class="n">0</span></div><div class="slot"></div></section></figure>
     <figure><figcaption>Board failed to load</figcaption><div class="banner" role="alert">${I('alert')}<span class="grow">Couldn’t load issues: GitHub returned 502</span><button class="btn">Retry</button></div></figure>
     <figure><figcaption>gh not signed in</figcaption><div class="banner" role="alert" style="flex-wrap:wrap">${I('alert')}<span class="grow">gh is not signed in</span><span class="mono" style="width:100%;display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:var(--surface2);border-radius:6px">gh auth login<button class="ib" aria-label="Copy command" style="width:24px;height:24px">${I('copy','i14')}</button></span></div></figure>
     <figure><figcaption>Moving (optimistic, waiting for GitHub)</figcaption>${issueCard([214,'Approve button stays disabled after force-push','1h'],'','pending')}</figure>

@@ -28,10 +28,11 @@ export async function listIssues() {
   })));
   const flows = workflows.flatMap((w) => (w.status === "fulfilled" ? [w.value.workflow] : []));
   const states = [...new Set(flows.flatMap((w) => w.stateLabels))];
-  const blocked = flows.map(blockedLabel).find(Boolean) ?? null;
+  const blockedLabels = [...new Set(flows.map(blockedLabel).filter((b): b is string => !!b))];
+  const blocked = blockedLabels[0] ?? null;
   // Each repository's own states, so the board folds columns and checks moves per issue.
   const repoStates = Object.fromEntries(workflows.flatMap((w) => (w.status === "fulfilled" ? [[w.value.repo, w.value.workflow.stateLabels]] : [])));
-  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked };
+  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels };
 }
 
 async function repoIssues(repo: string, config: Workflow): Promise<Issue[]> {
@@ -113,7 +114,9 @@ export async function listPrs() {
   return { ...merged, errors: [...merged.errors, ...configErrors(workflows)] };
 }
 
-async function repoPrs(repo: string, { stateLabels, selfApprove, maintainers }: Workflow, me: string): Promise<Pr[]> {
+async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]> {
+  const { stateLabels, selfApprove, maintainers } = config;
+  const blockedState = blockedLabel(config);
   const owner = repo.split("/")[0];
   const people = [me, ...maintainers.map((m) => (m === "@owner" ? owner : m))].map((m) => m.toLowerCase());
   const trusted = (login: string) => people.includes(login.toLowerCase());
@@ -129,7 +132,7 @@ async function repoPrs(repo: string, { stateLabels, selfApprove, maintainers }: 
     return {
       repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
       draft: p.isDraft, changes: changesRequested(p.reviews, me),
-      checks: checksOf(p.statusCheckRollup), state, headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
+      checks: checksOf(p.statusCheckRollup), state, blocked: !!state && state === blockedState, headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
       selfApprove: mine && selfApprove ? selfApprove : null,
     };
   }));

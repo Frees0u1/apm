@@ -2,14 +2,16 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { copyText, Icon, Modal, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View, type ViewStyle } from "react-native";
 import { GH_SIGNED_OUT } from "../shared/contracts";
 import { errorText } from "./format";
 
 export type C = PluginScreenProps["theme"]["colors"];
 // multi: several repositories are on the boards, so cards name their repository.
-export type Ui = { c: C; compact: boolean; touch: boolean; reduceMotion: boolean; multi: boolean };
+// c is what to draw with: the host theme, or inside a board column its state tone (Screen.tsx ToneScope).
+// base is always the host theme, for colors that must not take the column's tone.
+export type Ui = { c: C; base: C; compact: boolean; touch: boolean; reduceMotion: boolean; multi: boolean };
 
 export const UiContext = createContext<Ui | null>(null);
 export function useUi(): Ui {
@@ -43,9 +45,10 @@ export function PickRow({ label, current, onPress, detail, disabled }: { label: 
 }
 
 // Host Modal content renders outside the plugin's React tree on native, so context does not reach it: re-provide it.
-// Every host Modal in this plugin goes through Sheet.
+// Every host Modal in this plugin goes through Sheet. It draws on the host theme, never a board column's tone.
 export function Sheet(p: { title: string; open: boolean; onOpenChange(open: boolean): void; contentContainerStyle?: ViewStyle; children: ReactNode }) {
-  const ui = useUi();
+  const inherited = useUi();
+  const ui = useMemo(() => (inherited.c === inherited.base ? inherited : { ...inherited, c: inherited.base }), [inherited]);
   return (
     <Modal title={p.title} open={p.open} onOpenChange={p.onOpenChange}>
       <Modal.Content contentContainerStyle={p.contentContainerStyle}>
