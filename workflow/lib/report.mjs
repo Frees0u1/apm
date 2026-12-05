@@ -130,18 +130,23 @@ export const trustedReport = (item, config) => isReportComment(item.body) && isT
 export const latestReport = (items, config) =>
   items.filter((i) => trustedReport(i, config)).sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0)).at(-1)?.body ?? "";
 
-// agents.md: one line per agent, keyed by number and role: `#12 implementer awaiting-approval -> verify · since <iso> · id:<agent>`.
+// agents.md: one line per agent, keyed by number and role:
+// `#12 implementer awaiting-approval -> verify · since <iso> · id:<agent> · provider:<provider>`.
+// The id and provider are kept from the previous line when an entry omits them (the provider only for the same id).
 export function recordLine(text, entry, now = new Date().toISOString()) {
   const key = `${entry.ref} ${entry.role} `;
   const lines = String(text || "").split("\n").filter((l) => l.trim());
   const old = lines.find((l) => l.startsWith(key));
   const id = entry.id ?? / · id:(\S+)/.exec(old || "")?.[1];
-  const line = `${key}${entry.status} -> ${entry.next} · since ${now}${id ? ` · id:${id}` : ""}`;
+  // The old provider belongs to the old agent: kept only while the id stays the same.
+  const oldId = / · id:(\S+)/.exec(old || "")?.[1];
+  const provider = entry.provider ?? (entry.id == null || entry.id === oldId ? / · provider:(\S+)/.exec(old || "")?.[1] : undefined);
+  const line = `${key}${entry.status} -> ${entry.next} · since ${now}${id ? ` · id:${id}` : ""}${provider ? ` · provider:${provider}` : ""}`;
   return [...lines.filter((l) => !l.startsWith(key)), line].join("\n") + "\n";
 }
 // The ledger entry for a missing or invalid report: resend the first time, stuck from then on.
-export const missEntry = (previous, ref, role, id) =>
-  previous === "invalid" || previous === "stuck" ? { ref, role, status: "stuck", next: "maintainer", id } : { ref, role, status: "invalid", next: "resend", id };
+export const missEntry = (previous, ref, role, id, provider) =>
+  previous === "invalid" || previous === "stuck" ? { ref, role, status: "stuck", next: "maintainer", id, provider } : { ref, role, status: "invalid", next: "resend", id, provider };
 
 // The recorded status of an agent, or null.
 export const statusOf = (text, ref, role) => {

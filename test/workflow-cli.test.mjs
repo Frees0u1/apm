@@ -139,3 +139,67 @@ test("cli: one watch per repository, acks on disk, and a watch whose overseer wa
   await fourth.out.done;
   assert.ok(!fs.existsSync(lock));
 });
+
+test("cli: report start marks an agent running in agents.md; a claim inside Paseo records its agent id", () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-state-"));
+  try {
+    spawnSync("git", ["init", "-q"], { cwd: repo });
+    const env = { ...process.env, XDG_STATE_HOME: state, PASEO_AGENT_ID: "paseo-ov", PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    const run = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env });
+    const dir = run("state").stdout.trim();
+    const r = run("report", "start", "--issue", "28", "--role", "implementer", "--agent", "a1", "--provider", "agy:gemini");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(fs.readFileSync(path.join(dir, "agents.md"), "utf8"), /^#28 implementer running -> report · since \S+ · id:a1 · provider:agy:gemini\n$/);
+    assert.notEqual(run("report", "start", "--issue", "28", "--role", "boss", "--agent", "a1").status, 0);
+    assert.notEqual(run("report", "start", "--issue", "28", "--role", "implementer").status, 0);
+    assert.equal(run("overseer", "claim").status, 0);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "overseer.json"), "utf8")).paseoAgentId, "paseo-ov");
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(state, { recursive: true, force: true });
+  }
+});
+
+test("cli: a verifier report on a PR replaces the running line of the issue --number names", () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-state-"));
+  try {
+    spawnSync("git", ["init", "-q"], { cwd: repo });
+    const env = { ...process.env, XDG_STATE_HOME: state, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    const run = (args, input) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env, input });
+    const dir = run(["state"]).stdout.trim();
+    assert.equal(run(["report", "start", "--issue", "28", "--role", "verifier", "--agent", "v1", "--provider", "claude"]).status, 0);
+    const msg = 'Verdict.\n\n```apm-report\n{"v":1,"role":"verifier","issue":null,"pr":30,"status":"pass","next":"maintainer","needs":null,"summary":"ok"}\n```\n';
+    const r = run(["report", "parse", "--record", "--number", "28"], msg);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.match(fs.readFileSync(path.join(dir, "agents.md"), "utf8"), /^#28 verifier pass -> maintainer · since \S+ · id:v1 · provider:claude\n$/);
+    // A setup report names no PR: it stays on the setup line even with --number.
+    const setup = '```apm-report\n{"v":1,"role":"setup","issue":null,"pr":null,"status":"ready","next":"none","needs":null,"summary":"ok"}\n```\n';
+    assert.equal(run(["report", "parse", "--record", "--number", "5"], setup).status, 0);
+    assert.match(fs.readFileSync(path.join(dir, "agents.md"), "utf8"), /^setup setup ready -> none/m);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(state, { recursive: true, force: true });
+  }
+});
+
+test("cli: report start after a missed report keeps it counted, so a second miss is stuck", () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-state-"));
+  try {
+    spawnSync("git", ["init", "-q"], { cwd: repo });
+    const env = { ...process.env, XDG_STATE_HOME: state, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    const run = (args, input = "") => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env, input });
+    run(["report", "start", "--issue", "9", "--role", "implementer", "--agent", "a1"]);
+    assert.equal(run(["report", "parse", "--record", "--role", "implementer", "--number", "9"], "no block").status, 1);
+    const again = run(["report", "start", "--issue", "9", "--role", "implementer", "--agent", "a1"]);
+    assert.match(again.stdout, /stays invalid/);
+    assert.equal(run(["report", "parse", "--record", "--role", "implementer", "--number", "9"], "still no block").status, 3);
+    // A replacement agent starts a fresh line.
+    assert.match(run(["report", "start", "--issue", "9", "--role", "implementer", "--agent", "a2"]).stdout, /running · id:a2/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(state, { recursive: true, force: true });
+  }
+});
