@@ -122,8 +122,9 @@ labels:
   - {name: PendingPick, group: state, color: "0E8A16", description: "Ready for an agent to pick up"}
   - {name: Working, group: state, color: "FBCA04", description: "An agent is working on it"}
   - {name: PendingDesign, group: state, color: "C5DEF5", description: "Design draft on a draft PR; convert to Ready for review to accept"}
-  - {name: PendingReview, group: state, color: "1D76DB", description: "PR waits for approval, or a merged change is being verified"}
+  - {name: PendingReview, group: state, color: "1D76DB", description: "PR waits for approval"}
   - {name: Blocked, group: state, color: "B60205", description: "Waiting on a maintainer; see the blocker comment"}
+  - {name: Verifying, group: state, color: "0EA5A4", description: "Merged; waits on a live check a maintainer asked for (/verify)"}
   - {name: "Priority:P0", group: priority, color: "B60205", description: "Broken or losing data"}
   - {name: "Priority:P1", group: priority, color: "D93F0B", description: "Clear pain"}
   - {name: "Priority:P2", group: priority, color: "C5DEF5", description: "Nice to have"}

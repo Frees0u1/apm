@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
-import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, VERDICT_LABELS } from "./protocol.mjs";
+import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, REQUIRED_STATES, STATES, VERDICT_LABELS } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
 
@@ -243,7 +243,7 @@ export function validateConfig(raw) {
     });
     errors.push(...keyConflicts(c.labels).map((e) => `labels: ${e}`));
     const states = c.labels.filter((l) => l?.group === "state").map((l) => l.name);
-    const missing = STATES.filter((s) => !states.includes(s));
+    const missing = REQUIRED_STATES.filter((s) => !states.includes(s));
     if (missing.length) errors.push(`labels: the protocol needs these state labels: ${missing.join(", ")}`);
   }
   return { config: c, errors };

@@ -103,6 +103,16 @@ test("labels check: states, exclusivity, types, Blocked needs a blocker comment"
   assert.deepEqual(checkIssues([{ number: 1, state: "open", labels: ["Backlog"], type: null }], { ...config, issueTypes: [] }), []);
 });
 
+test("Verifying is an optional state label: a catalog without it is valid, a closed issue keeps none", () => {
+  const catalog = YAML.parse(fs.readFileSync(path.join(KIT_ROOT, "templates/apm.example.yml"), "utf8")).labels;
+  assert.ok(catalog.some((l) => l.name === "Verifying" && l.group === "state"));
+  const { errors } = parseConfig(YAML.stringify({ labels: catalog.filter((l) => l.name !== "Verifying") }));
+  assert.deepEqual(errors.filter((e) => e.includes("state labels")), []);
+  const config = { issueTypes: [], labels: catalog };
+  assert.deepEqual(checkIssues([{ number: 1, state: "open", labels: ["Verifying"], type: null }], config), []);
+  assert.match(checkIssues([{ number: 2, state: "closed", labels: ["Verifying"], type: null }], config).join(), /closed but still has state Verifying/);
+});
+
 test("labels check: reports an open PR still Blocked while its linked issue is not", () => {
   const config = {
     issueTypes: [],

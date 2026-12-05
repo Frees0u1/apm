@@ -56,10 +56,11 @@ Each column has its own color family, and every card in it takes that family's b
 | `Blocked` (each repository's blocked label, whatever its name) | 2 red |
 | `PendingReview`, **To review** | 270 purple |
 | `PendingDesign` (its own column only where a repository has no `Working`; also a PR's pill) | 322 magenta |
+| `Verifying` (optional state, Tasks only) | 172 teal |
 | `Backlog` | gray (no hue) |
 | `Triage`; **Revise** (Reviews, where `Triage` never shows) | 46 amber |
 | **Pending merge** | 188 cyan |
-| A repository's own state labels (Tasks) | the spare families in column order: 93 lime, 172 teal, 238 indigo, 296 violet, then again from lime (`boardFamilies`) |
+| A repository's own state labels (Tasks) | the spare families in column order: 93 lime, 238 indigo, 296 violet, then again from lime (`boardFamilies`) |
 | **No state**; on a PR pill, a label the kit does not define | none: neutral, as before |
 
 From the family, `hsl(h, 60%, 50%)` on a light theme or `hsl(h, 50%, 60%)` on a dark one (saturation 0 for the gray; dark: `surface0` luminance below 0.4), each token is mixed towards it in sRGB:
@@ -184,7 +185,7 @@ Frames: `tasks-wide-light-drag.png`, `tasks-wide-dark.png`, `tasks-compact-light
 - The lane is the column's state tone (1.1.1), radius 12, full height; a neutral column has none.
 - Each column scrolls vertically on its own, and the header stays visible.
 - Header: 28px tall. The state's 8px dot, label name 13/600 `foreground`, then count 12/500 muted 8px to the right, tabular. No box.
-- Columns follow the board order (issue #29; `shared/contracts.ts` `boardColumns`): `PendingPick`, `Working`, `Blocked`, `PendingReview`, `Backlog`, `Triage`, then any other state labels in config order (first appearance across repositories). `PendingDesign` has no column of its own: those issues show in `Working` (when their repository has it, judged per repository), chipped **Design**. A leading **No state** column appears only when such issues exist. It is not a drop target, because removing the state label is not a move.
+- Columns follow the board order (issue #29; `shared/contracts.ts` `boardColumns`): `PendingPick`, `Working`, `Blocked`, `PendingReview`, `Verifying` (optional, [states.md](../workflow/spec/states.md) section 1.2), `Backlog`, `Triage`, then any other state labels in config order (first appearance across repositories). `PendingDesign` has no column of its own: those issues show in `Working` (when their repository has it, judged per repository), chipped **Design**. A leading **No state** column appears only when such issues exist. It is not a drop target, because removing the state label is not a move.
 - Cards stack with 8px gaps.
 
 #### 2.2.2 Issue card

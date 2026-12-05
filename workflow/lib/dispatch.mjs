@@ -650,7 +650,9 @@ async function handle(job, { config, root, dir, gh, initialTarget, readyIssue = 
     if (closed || (!standalone && result.status === "done")) cleanup();
     if (needsBlocker(result, gh.issueItems(subject).filter((i) => i.at >= started))) gh.comment(subject, blockerFor(result, prefix));
     // Safety net when the agent forgot its label: the issue never stays in Working, and a closed one keeps no state.
-    gh.setState(subject, STATES, closed ? null : stateAfter(result.status));
+    // A land run that left the issue open in Verifying (a maintainer asked for a check after the merge) keeps that state.
+    const verifying = !closed && !standalone && result.status === "done" && (gh.json("api", `repos/{owner}/{repo}/issues/${subject}`)?.labels || []).some((l) => l.name === "Verifying");
+    gh.setState(subject, STATES, closed ? null : verifying ? "Verifying" : stateAfter(result.status));
     // The same for the PR, after a run that waits on the maintainer again.
     if (!closed && pr && (result.status === "awaiting-approval" || result.status === "design-review")) settlePr(config, gh, pr, log);
     return "ok";

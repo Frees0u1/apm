@@ -44,6 +44,8 @@ In this order:
 6. **Release the merge lock:** `apm-flow merge-lock release --pr <pr>`, also when a step failed. A fleet hold ends with it, after the repository's own post-merge steps upgraded what the fleet uses.
 7. **Close out** on the issue with `<!-- apm:done -->`: what was verified and how, which post-merge steps ran, what was cleaned up, and follow-ups. Close the issue if `Closes #<n>` did not, then remove its state label, in separate commands.
 
+   **Exception: `/verify`.** When the issue body or a maintainer comment has a line that is exactly `/verify` ([states.md](states.md) section 1.2), do not close it. List what is still to verify in the `apm:done` comment, run `apm-flow issue-state <n> Verifying` and report `done`; the issue stays open until someone confirms the check. If the repository has no `Verifying` label, close it as usual and say in the comment that the check is left to the maintainer.
+
 **When a step fails** (deploy or the hook): the PR is merged, so never revert it on your own. Skip the remaining deploy and hook steps, keep what the failed one printed, and still verify what you can and clean up. Then post `<!-- apm:needs-user -->` on the issue instead of `apm:done`, with every step and its outcome, what failed and why, and what the maintainer must do. Close the issue if the merge did not, and leave it closed without a state label. No agent resumes it, because the dispatcher only resumes open issues: the maintainer finishes or reruns the step. Hand back `needs-user`.
 
 ## 3. The repository hook: `postMerge`
