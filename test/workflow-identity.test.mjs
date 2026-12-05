@@ -380,3 +380,12 @@ test("identity wrappers: work through a renamed (symlinked) kit directory and fr
   assert.match(r.stderr, /could not mint a GitHub App token/);
   assert.doesNotMatch(r.stdout, /REAL_GH/);
 });
+
+test("identitySettings: reads only identity and appSlug, from the example under the personal file", async () => {
+  const { identitySettings } = await import("../workflow/lib/config.mjs");
+  const repo = skewedRepo("human");
+  assert.deepEqual(identitySettings(repo), { identity: "human", appSlug: "my-bot" });
+  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), "labels: not-even-a-list\nidentity: app\n");
+  assert.equal(identitySettings(repo).identity, "app");
+  assert.equal(identitySettings(fs.mkdtempSync(path.join(os.tmpdir(), "apm-empty-"))), null);
+});
