@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // apm-flow: the APM workflow kit's CLI. `apm-flow help` lists the commands.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -145,13 +146,15 @@ Work
   dispatch [--dry-run] [--force]            run agents headless through the configured provider (--force bypasses
                                             quota pause and cooldowns for one run)
   report [--force] [--dry-run]              notify when what needs the maintainer changed
-  report parse [--pr <n>|--issue <n>] [--record --role <role> [--number <n>] [--agent <id>] [--provider <p>]] [--json]
+  report parse [--pr <n>|--issue <n>] [--record --role <role> [--number <n>] [--agent <id>] [--provider <p>]]
+               [--since <iso>] [--run <id>] [--json]
                                             validate an agent's apm-report block (stdin, or the latest
                                             apm:report comment) and print one routing line
                                             (a missing v or next is filled in; a wrong next is an error)
-  report post --pr <n>|--issue <n>          post the message on stdin as an apm:report comment (strict); a
+  report post --pr <n>|--issue <n> [--run <id>]
+                                            post the message on stdin as an apm:report comment (strict); a
                                             verifier's report then sets the PR's verdict label
-  report start --issue <n>|--pr <n> --role <role> --agent <id> [--provider <p>]
+  report start --issue <n>|--pr <n> --role <role> --agent <id> [--provider <p>] [--run <id>]
                                             record in agents.md that an agent just started (running
                                             until its report is recorded on the same line)
   report template --role <r> --status <s> [--issue <n>] [--pr <n>] [--head <sha>]
@@ -247,9 +250,9 @@ const FLAGS = {
   ci: { "--timeout": true, "--head": true, "--json": false },
   dispatch: { "--dry-run": false, "--force": false },
   report: { "--force": false, "--dry-run": false },
-  "report parse": { "--pr": true, "--issue": true, "--number": true, "--record": false, "--json": false, "--role": true, "--agent": true, "--provider": true },
-  "report post": { "--pr": true, "--issue": true },
-  "report start": { "--issue": true, "--pr": true, "--role": true, "--agent": true, "--provider": true },
+  "report parse": { "--pr": true, "--issue": true, "--number": true, "--record": false, "--json": false, "--role": true, "--agent": true, "--provider": true, "--since": true, "--run": true },
+  "report post": { "--pr": true, "--issue": true, "--run": true },
+  "report start": { "--issue": true, "--pr": true, "--role": true, "--agent": true, "--provider": true, "--run": true },
   "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true, "--head": true },
   quota: { "--role": true, "--provider": true, "--json": false },
   "quota check": { "--role": true, "--provider": true, "--json": false },
@@ -671,6 +674,9 @@ function reportCommand(sub) {
     const provider = option("--provider");
     if (!target || (issue && pr) || !role || !agent) fail("report start --issue <n>|--pr <n> --role <role> --agent <id> [--provider <p>]");
     if (!envelope.ROLES.includes(role)) fail(`--role is one of ${envelope.ROLES.join(", ")}`);
+    // The id of this run, given to the agent (`report post --run <id>`); made here when the overseer gives none.
+    const run = option("--run") ?? crypto.randomBytes(6).toString("hex");
+    if (!envelope.RUN_ID.test(run)) fail("--run takes a run id: 1-64 letters, digits, . : _ -");
     if (!/^[\w.:-]+$/.test(agent) || (provider != null && !/^[\w.:-]+$/.test(provider))) fail("--agent and --provider take a single word");
     // An agent PR belongs to its issue: the verifier works on the PR, but its report is recorded on the issue (ledger.mjs).
     let ref = `#${issue}`;
@@ -689,14 +695,24 @@ function reportCommand(sub) {
       const line = old.split("\n").find((l) => l.startsWith(`${ref} ${role} `)) || "";
       const sameAgent = / · id:(\S+)/.exec(line)?.[1] === agent;
       if ((prev === "invalid" || prev === "stuck") && sameAgent) return { text: old, kept: prev };
-      return { text: envelope.recordLine(old, { ref, role, status: "running", next: "report", id: agent, provider }) };
+      return { text: envelope.recordLine(old, { ref, role, status: "running", next: "report", id: agent, provider, run }) };
     });
     if (kept) return console.log(`${ref} ${role} stays ${kept}: its missed report still counts`);
-    return console.log(`${ref} ${role} running · id:${agent}${provider ? ` · provider:${provider}` : ""}`);
+    return console.log(`${ref} ${role} running · id:${agent}${provider ? ` · provider:${provider}` : ""} · run:${run}`);
   }
   if (sub === "post") {
     if (!target) fail("report post --pr <n>|--issue <n> < message");
-    const text = readStdin();
+    let text = readStdin();
+    // The run id (--run, else APM_RUN_ID set by `apm-flow spawn`) goes into the block, so `report parse` finds this run's report.
+    const run = option("--run") ?? process.env.APM_RUN_ID ?? null;
+    if (run !== null && !envelope.RUN_ID.test(run)) fail("--run takes a run id: 1-64 letters, digits, . : _ -");
+    if (run) {
+      try {
+        text = envelope.withRun(text, run);
+      } catch (e) {
+        fail(`not posted: ${e.message}`);
+      }
+    }
     const { report: posted, errors } = envelope.extractReport(text);
     if (errors.length) fail(`not posted: ${errors.join("; ")}`);
     const { gh, config } = ctx();
@@ -726,16 +742,34 @@ function reportCommand(sub) {
   const agent = option("--agent");
   const provider = option("--provider");
   if (provider !== undefined && provider !== null && !/^[\w.:-]+$/.test(provider)) fail("--provider takes a provider name such as claude, codex or agy:gemini");
+  const sinceOpt = option("--since");
+  if (sinceOpt != null && Number.isNaN(Date.parse(sinceOpt))) fail("--since takes an ISO time such as 2026-01-31T12:00:00Z");
+  const runOpt = option("--run");
+  if (runOpt != null && !envelope.RUN_ID.test(runOpt)) fail("--run takes a run id: 1-64 letters, digits, . : _ -");
   let text;
   if (target) {
     const { config, gh } = ctx();
+    // Only this run's report counts, never an older one on the same issue (report.md): from --since / --run, else from the
+    // agent's own line in agents.md (its start time and run id, while it is running or its report was missed).
+    let since = sinceOpt ?? null;
+    let run = runOpt ?? null;
+    if (role && (since === null || run === null)) {
+      const file = path.join(stateDir(repoRoot()), "agents.md");
+      const ledgerRef = issue ? `#${issue}` : number ? `#${number}` : `PR #${pr}`;
+      const line = (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "").split("\n").find((l) => l.startsWith(`${ledgerRef} ${role} `));
+      const entry = agentsLedger.parseLedgerLine(line);
+      if (entry && ["running", "invalid", "stuck"].includes(entry.status) && (!agent || !entry.id || entry.id === agent)) {
+        since ??= entry.since;
+        run ??= entry.run;
+      }
+    }
     let items = gh.issueItems(Number(target));
     // Implementers post on their PR once it exists: --issue also reads the issue's agent PR.
     if (issue) {
       const prs = gh.json("pr", "list", "--head", `${config.branchPrefix}${issue}`, "--state", "all", "--json", "number") || [];
       for (const p of prs) items = items.concat(gh.issueItems(p.number));
     }
-    text = envelope.latestReport(items, config);
+    text = envelope.selectReport(items, config, { role: role ?? null, since, run });
   } else text = readStdin();
   const { report: r, errors } = envelope.extractReport(text, { lenient: true });
   if (record) {
@@ -753,7 +787,7 @@ function reportCommand(sub) {
     if (!r && (!who || !ref)) fail("--record of an invalid report needs --role and --issue, --pr or --number");
     let entry;
     editLedger((old) => {
-      entry = r ? { ref, role: who, status: r.status, next: r.next, id: agent, provider } : envelope.missEntry(envelope.statusOf(old, ref, who), ref, who, agent, provider);
+      entry = r ? { ref, role: who, status: r.status, next: r.next, id: agent, provider } : envelope.missEntry(envelope.statusOf(old, ref, who), ref, who, agent, provider, runOpt ?? / · run:(\S+)/.exec(old.split("\n").find((l) => l.startsWith(`${ref} ${who} `)) || "")?.[1]);
       return { text: envelope.recordLine(old, entry) };
     });
     // A spawned worker that ended on a rate limit without a report, or with a stuck or failed one: its provider

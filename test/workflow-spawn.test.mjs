@@ -93,9 +93,12 @@ test("spawn: starts detached, records running with its pid, moves the issue to W
     assert.equal(started.cwd, "/w/issue-5");
     assert.equal(started.env.APM_ROLE, undefined);
     assert.ok(started.args.some((a) => /run its "revise" phase for PR #9 \(issue #5\)[\s\S]*Brief from the overseer:\nbe brief/.test(a)));
-    assert.match(ledger, new RegExp(`^#5 implementer running -> report · since \\S+ · id:${r.id} · provider:claude · pid:4321\\n$`));
+    assert.match(ledger, new RegExp(`^#5 implementer running -> report · since \\S+ · id:${r.id} · provider:claude · run:[0-9a-f]{12} · pid:4321\\n$`));
     assert.deepEqual(states, [[5, "Working"], [9, "Working"]]);
-    assert.equal(r.parse, `apm-flow report parse --issue 5 --record --role implementer --agent ${r.id} --provider claude`);
+    assert.equal(r.parse, `apm-flow report parse --issue 5 --record --role implementer --agent ${r.id} --provider claude --run ${r.run}`);
+    assert.match(r.run, /^[0-9a-f]{12}$/);
+    assert.equal(started.env.APM_RUN_ID, r.run);
+    assert.ok(started.args.some((a) => a.includes(`report post --issue 5 --run ${r.run}`)));
     assert.ok(r.logFile.startsWith(path.join(stateDir(root), "logs")));
   });
 });

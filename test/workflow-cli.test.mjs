@@ -150,7 +150,7 @@ test("cli: report start marks an agent running in agents.md; a claim inside Pase
     const dir = run("state").stdout.trim();
     const r = run("report", "start", "--issue", "28", "--role", "implementer", "--agent", "a1", "--provider", "agy:gemini");
     assert.equal(r.status, 0, r.stderr);
-    assert.match(fs.readFileSync(path.join(dir, "agents.md"), "utf8"), /^#28 implementer running -> report · since \S+ · id:a1 · provider:agy:gemini\n$/);
+    assert.match(fs.readFileSync(path.join(dir, "agents.md"), "utf8"), /^#28 implementer running -> report · since \S+ · id:a1 · provider:agy:gemini · run:[0-9a-f]{12}\n$/);
     assert.notEqual(run("report", "start", "--issue", "28", "--role", "boss", "--agent", "a1").status, 0);
     assert.notEqual(run("report", "start", "--issue", "28", "--role", "implementer").status, 0);
     assert.equal(run("overseer", "claim").status, 0);

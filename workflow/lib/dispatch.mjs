@@ -142,7 +142,7 @@ export const needsBlocker = (result, itemsSinceStart) =>
   stateAfter(result.status) === "Blocked" && !itemsSinceStart.some((i) => phaseOf(i.body) === "needs-user" || isBlockerNote(i.body));
 
 // spawned: started by the overseer with `apm-flow spawn`, which neither posts its report nor removes its worktree.
-export function prompt(job, config, cwd, { spawned = false } = {}) {
+export function prompt(job, config, cwd, { spawned = false, run = null } = {}) {
   if (job.phase === "land" && !job.issue) {
     return [
       `Land PR #${job.pr} using workflow/spec/landing.md. This PR has no linked issue. Record progress and blockers on the PR itself.`,
@@ -164,7 +164,7 @@ export function prompt(job, config, cwd, { spawned = false } = {}) {
     ...(job.phase === "land" ? [`${job.approvedBy || "A maintainer"} approved PR #${job.pr}${job.headSha ? ` at ${job.headSha}` : ""}; that approval authorizes you to merge it.`] : []),
     "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.",
     `Your last message ends with the one \`\`\`apm-report block the skill describes (role ${roleFor(job)}).`,
-    ...(spawned ? [`Post that message with \`apm-flow report post --issue ${job.issue}\` (stdin) before you end: the overseer reads your report only from GitHub.`] : []),
+    ...(spawned ? [`Post that message with \`apm-flow report post --issue ${job.issue}${run ? ` --run ${run}` : ""}\` (stdin) before you end: the overseer reads your report only from GitHub.`] : []),
   ].join("\n");
 }
 

@@ -107,20 +107,22 @@ export async function spawnWorker(config, gh, opts, deps = {}) {
   job.effort = model && !effort && !usesEffortPlaceholder(provider.command) ? effortFromModel(model) : choice.effort;
   const size = model ? `model given; ${describeSize(choice)}` : describeSize(choice);
   const cwd = dryRun ? path.join(root, config.worktreeDir, `issue-${job.issue}`) : (deps.ensureWorktree || ensureWorktree)(config, root, job.issue);
-  const args = agentArgs(config, root, provider, job, cwd, withBrief(prompt(job, config, cwd, { spawned: true }), brief));
+  // The run id correlates this run's report with this run (report.md): in the prompt, the worker's environment and agents.md.
+  const run = crypto.randomBytes(6).toString("hex");
+  const args = agentArgs(config, root, provider, job, cwd, withBrief(prompt(job, config, cwd, { spawned: true, run }), brief));
   const agent = crypto.randomBytes(4).toString("hex");
   const ref = `#${job.issue}`;
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const logFile = path.join(dir, "logs", `spawn-issue-${job.issue}-${job.phase}-${agent}-${stamp}.log`);
-  const parse = `apm-flow report parse --issue ${job.issue} --record --role ${role} --agent ${agent} --provider ${providerTarget}`;
+  const parse = `apm-flow report parse --issue ${job.issue} --record --role ${role} --agent ${agent} --provider ${providerTarget} --run ${run}`;
   const result = {
-    ref, role, id: agent, provider: providerTarget, fallback: Boolean(picked?.fallback), fallbackReason: picked?.fallback ? picked.reason : null,
+    ref, role, id: agent, run, provider: providerTarget, fallback: Boolean(picked?.fallback), fallbackReason: picked?.fallback ? picked.reason : null,
     model: job.model || "(default)", effort: job.effort || "(default)", size, sizeFrom: choice.sizeFrom, logFile, cwd, parse, args,
   };
   if (dryRun) return { ...result, pid: null };
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
-  const pid = await (deps.startDetached || startDetached)(args, { cwd, env: workerEnv(config.identity === "app"), logFile });
-  editLedger((old) => ({ text: recordLine(old, { ref, role, status: "running", next: "report", id: agent, provider: providerTarget, pid }) }));
+  const pid = await (deps.startDetached || startDetached)(args, { cwd, env: { ...workerEnv(config.identity === "app"), APM_RUN_ID: run }, logFile });
+  editLedger((old) => ({ text: recordLine(old, { ref, role, status: "running", next: "report", id: agent, provider: providerTarget, run, pid }) }));
   // The same states dispatch sets: the issue is Working, and a revise takes its PR off the maintainer's review list.
   gh.setState(job.issue, STATES, "Working");
   if (job.phase === "revise") gh.setState(job.pr, STATES, "Working");

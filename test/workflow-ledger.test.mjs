@@ -13,7 +13,7 @@ const base = { alive: dead, closed: () => false, issueOfPr: () => null, now: NOW
 
 test("ledger: a line parses to its parts", () => {
   assert.deepEqual(parseLedgerLine("PR #85 verifier running -> report · since 2026-12-05T06:30:43.380Z · id:v85 · provider:claude · pid:7"), {
-    ref: "PR #85", number: 85, pr: true, role: "verifier", status: "running", next: "report", since: "2026-12-05T06:30:43.380Z", id: "v85", provider: "claude", pid: 7,
+    ref: "PR #85", number: 85, pr: true, role: "verifier", status: "running", next: "report", since: "2026-12-05T06:30:43.380Z", id: "v85", provider: "claude", run: null, pid: 7,
   });
   assert.equal(parseLedgerLine("not a line"), null);
 });
@@ -125,4 +125,17 @@ test("merge lock: the fleet wait judges the ledger the CLI passes (healed, witho
   releaseLock(dir, 7);
   const healed = await acquire(dir, { pr: 7, fleet: true, timeoutMs: 20, intervalMs: 5, ledger: async () => "" });
   assert.equal(healed.ok, true);
+});
+
+test("ledger: a report of an earlier run, or of another run id, never makes a running line due", async () => {
+  const { reportedSince } = await import("../workflow/lib/ledger.mjs");
+  const cfg = { ...config, maintainers: ["alice"], identity: "human", branchPrefix: "agent/issue-" };
+  const body = (run) => `<!-- apm:report -->\n\`\`\`apm-report\n${JSON.stringify({ v: 1, role: "implementer", issue: 5, pr: null, status: "failed", next: "retry", needs: null, summary: "x", ...(run ? { run } : {}) })}\n\`\`\`\n`;
+  const gh = (items) => ({ issueItems: () => items, json: () => [] });
+  const item = (at, run) => ({ body: body(run), login: "alice", bot: false, at });
+  const agent = { number: 5, pr: false, role: "implementer", since: "2026-12-05T12:00:00Z", run: "rb" };
+  assert.equal(reportedSince(cfg, gh([item("2026-12-05T10:00:00Z")]), agent), null); // stale: before the run started
+  assert.equal(reportedSince(cfg, gh([item("2026-12-05T12:30:00Z", "ra")]), agent), null); // an overlapping run's
+  assert.ok(reportedSince(cfg, gh([item("2026-12-05T12:30:00Z", "rb")]), agent));
+  assert.ok(reportedSince(cfg, gh([item("2026-12-05T12:30:00Z")]), agent)); // legacy: time and role
 });
