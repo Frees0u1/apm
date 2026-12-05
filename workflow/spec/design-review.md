@@ -7,18 +7,28 @@
 These hold for the **first design review and every revision** of a design draft. The design agent meets them before posting `apm:design-review`; the maintainer checks them before accepting the design.
 
 1. **Before and After, inline.** The draft PR description embeds labeled **Before** (the current UI) and **After** (the proposal) screenshots, side by side or one after the other. Both cover the same views and states (for example empty, loading, error, populated) at comparable viewport sizes, and the After images show the current proposal: the description names the commit they were taken at (`Screenshots at <short sha>`), and a revision that changes the UI retakes them. A revision updates the description itself; new screenshots only in a reply comment do not count.
-2. **GitHub-hosted attachments, not files in the diff.** The screenshots are uploaded as GitHub attachments, so they render inline in the description; their URLs start with `https://github.com/user-attachments/` (older uploads: `https://user-images.githubusercontent.com/` or `https://private-user-images.githubusercontent.com/`). The PR diff adds no screenshot files solely for review. Keep local captures untracked and delete them when the run ends. Images the change itself ships (documentation figures, for example) are not review-only.
+2. **Hosted on the `pr-assets` branch, not files in the diff.** The screenshots are committed to the repository's `pr-assets` branch (never the PR's own branch) under `pr-<PR number>/` and embedded by URL, so they render inline in the description (section 2). Each file name starts with the commit it shows (`<short sha>-after-tasks.png`), so a revision never overwrites what an earlier review saw. GitHub attachments a maintainer uploaded in the web editor (`https://github.com/user-attachments/…`; older: `https://user-images.githubusercontent.com/` or `https://private-user-images.githubusercontent.com/`) count too. The PR diff adds no screenshot files solely for review. Keep local captures untracked and delete them when the run ends. Images the change itself ships (documentation figures, for example) are not review-only.
 3. **Figma Capture when it costs no AI credits.** When the Figma MCP server is set up and offers a Capture path that uses no Figma AI credits (section 3), the design agent captures the running After UI into Figma Design and puts the file or frame link in the description, next to the comparison, refreshed on every revision. It never uses a tool that spends Figma AI credits for this.
 4. **Recorded fallback.** When Figma is not set up, the zero-credit Capture path is unavailable, or the capture fails, the description says so in one line with the reason. The draft stays reviewable from the inline screenshots.
 5. **Reviewer check.** Before accepting (converting the draft to Ready for review), the reviewer reads the rendered description on GitHub: both images render, they match in views, states and viewport size, they show the current proposal, the diff adds no review-only screenshot files, and the Figma link or the recorded reason is there. A design report goes straight to the maintainer ([report.md](report.md)); a verifier sent to a design draft checks the same and fails it when one is missing.
 
-## 2. Attaching the screenshots
+## 2. Hosting the screenshots
 
-GitHub CLI can upload attachments with `--attach` on `gh pr create`, `gh pr edit` and `gh pr comment` ([GitHub attachment guide](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli)). It arrived in GitHub CLI 2.99.0; check that `gh pr edit --help` lists `--attach`. Uploading needs push access to the repository.
+GitHub's attachment upload (`gh pr edit --attach`, `gh pr create --attach`) refuses GitHub App installation tokens: it answers 404, which `gh` reports as "attaching files requires write access to the repository", however many permissions the App has ([cli/cli issue #14309](https://github.com/cli/cli/issues/14309)). Agents that write as a GitHub App (`identity: app`) therefore cannot attach, but every agent can push a branch. So agents put the screenshots on the `pr-assets` branch, after the draft PR exists (its number names the folder):
 
-- Write the body with local image paths, e.g. `![Before: tasks board, 1280x800](shots/before-tasks.png)`, and pass each file with `--attach shots/before-tasks.png`. GitHub CLI uploads the file and rewrites the matching path in place to the hosted URL; attached files the body does not reference are appended at the end. Repeat `--attach` per file; the same file cannot be attached twice in one call. Use the same relative path in the body and in `--attach`, and run `gh` from the directory the paths are relative to (since 2.103.0, paths in a `--body-file` resolve against that file's directory, so keep the body file there too).
-- Only image and media files are accepted.
-- A design agent whose `gh` has no `--attach`, or whose upload fails (for example because its token may not upload attachments), cannot meet requirement 2 headless. It blocks (`needs-user`: "upgrade GitHub CLI to 2.99.0 or newer, or attach the screenshots in the PR's web editor") instead of committing the images.
+```sh
+url=$(git remote get-url origin); d=$(mktemp -d)
+git -C "$d" init -q
+git -C "$d" fetch -q "$url" pr-assets && git -C "$d" checkout -q FETCH_HEAD  # fails the first time, when the branch does not exist yet; carry on
+mkdir -p "$d/pr-<n>" && cp shots/<short sha>-*.png "$d/pr-<n>/"
+git -C "$d" add -A && git -C "$d" commit -qm "[<agent>] Screenshots for PR #<n> at <short sha>"
+git -C "$d" push -q "$url" HEAD:refs/heads/pr-assets  # rejected when another agent pushed first: run the whole block again
+rm -rf "$d"
+```
+
+- `pr-assets` holds only screenshots, shares no history with the default branch, is never merged and needs no PR. Never force-push it or touch another PR's folder, and leave folders in place after a merge: closed PRs still show them.
+- Embed each file as `https://github.com/<owner>/<repo>/blob/pr-assets/pr-<n>/<file>?raw=true`, which renders in public and private repositories alike (`raw.githubusercontent.com` links do not render in private ones). Set the body with `gh pr create --body-file <file>` or `gh api -X PATCH repos/<owner>/<repo>/pulls/<n> -F body=@<file>`.
+- When the push fails (no write access, for example), block (`needs-user`: "push access is needed for the pr-assets branch") instead of committing the images to the PR's branch.
 
 A description layout that meets section 1:
 
@@ -27,8 +37,8 @@ A description layout that meets section 1:
 
 | View and state | Before | After |
 |---|---|---|
-| Tasks board, populated, 1280x800 | ![Before: tasks board](shots/before-tasks.png) | ![After: tasks board](shots/after-tasks.png) |
-| Tasks board, empty, 390x844 | ![Before: empty board, phone](shots/before-empty.png) | ![After: empty board, phone](shots/after-empty.png) |
+| Tasks board, populated, 1280x800 | ![Before: tasks board](https://github.com/<owner>/<repo>/blob/pr-assets/pr-<n>/<short sha>-before-tasks.png?raw=true) | ![After: tasks board](https://github.com/<owner>/<repo>/blob/pr-assets/pr-<n>/<short sha>-after-tasks.png?raw=true) |
+| Tasks board, empty, 390x844 | ![Before: empty board, phone](https://github.com/<owner>/<repo>/blob/pr-assets/pr-<n>/<short sha>-before-empty.png?raw=true) | ![After: empty board, phone](https://github.com/<owner>/<repo>/blob/pr-assets/pr-<n>/<short sha>-after-empty.png?raw=true) |
 
 Screenshots at <short sha>.
 

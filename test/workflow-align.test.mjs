@@ -170,12 +170,12 @@ test("design review: README, spec, skills and verifier state the same requiremen
     const text = read(rel);
     assert.match(text, /design-review\.md/, `${rel} links the design review spec`);
     for (const term of ["**Before**", "**After**", "Figma"]) assert.ok(text.includes(term), `${rel} names ${term}`);
-    assert.match(text, /attachment/i, `${rel} requires GitHub attachments`);
+    assert.match(text, /pr-assets/, `${rel} hosts screenshots on the pr-assets branch`);
     assert.match(text, /reason|why there is none|why not/i, `${rel} keeps the no-Figma fallback`);
   }
-  // Those who upload or check the images name the gh flag, its minimum release or the hosted URL form.
-  for (const rel of ["README.md", "skills/apm-work-issue/SKILL.md"]) assert.ok(read(rel).includes("--attach") && read(rel).includes("2.99.0"), `${rel} names --attach and gh 2.99.0`);
-  assert.ok(read("agents/apm-verifier.md").includes("github.com/user-attachments/"), "verifier names the hosted URL form");
+  // Those who upload or check the images say why --attach is out, or name the hosted URL forms.
+  for (const rel of ["README.md", "skills/apm-work-issue/SKILL.md"]) assert.ok(read(rel).includes("--attach") && read(rel).includes("GitHub App"), `${rel} says --attach refuses GitHub App tokens`);
+  for (const form of ["blob/pr-assets/", "github.com/user-attachments/"]) assert.ok(read("agents/apm-verifier.md").includes(form), `verifier accepts ${form}`);
   const spec = read("workflow/spec/design-review.md");
-  for (const term of ["every revision", "GitHub attachments", "no screenshot files", "Screenshots at <short sha>", "2.99.0", "AI credits", "rate limits", "generate_figma_design", "Copy link to selection"]) assert.ok(spec.includes(term), `design-review.md covers ${term}`);
+  for (const term of ["every revision", "pr-assets", "?raw=true", "installation tokens", "no screenshot files", "Screenshots at <short sha>", "AI credits", "rate limits", "generate_figma_design", "Copy link to selection"]) assert.ok(spec.includes(term), `design-review.md covers ${term}`);
 });

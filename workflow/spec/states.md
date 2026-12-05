@@ -110,7 +110,7 @@ Comments by anyone else (bots, strangers on a public repository, agents) are nev
 | a draft PR whose newest phase marker is `apm:design-review` is no longer a draft | `design-ok`, implement on the same PR |
 | any other text, a Request changes review, an inline comment | `revise` |
 
-A `/approve` older than the head commit is stale. It is ignored, and a new `/approve` is needed. Agents never convert their own draft PRs to Ready for review, and they never approve. Before accepting a design draft, the reviewer reads its rendered description: inline **Before** and **After** screenshots of the current proposal (GitHub attachments), no review-only screenshot files in the diff, and a Figma link or the reason there is none ([design-review.md](design-review.md) section 1). On the board, a maintainer accepts a design with **Accept** (Reviews, To review), which marks the draft Ready for review at the head commit they saw.
+A `/approve` older than the head commit is stale. It is ignored, and a new `/approve` is needed. Agents never convert their own draft PRs to Ready for review, and they never approve. Before accepting a design draft, the reviewer reads its rendered description: inline **Before** and **After** screenshots of the current proposal (hosted on the `pr-assets` branch, or GitHub attachments), no review-only screenshot files in the diff, and a Figma link or the reason there is none ([design-review.md](design-review.md) section 1). On the board, a maintainer accepts a design with **Accept** (Reviews, To review), which marks the draft Ready for review at the head commit they saw.
 
 ### 3.1 What an approval covers
 
