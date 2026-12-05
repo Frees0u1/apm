@@ -332,7 +332,10 @@ export function agentArgs(config, root, provider, job, cwd, text) {
 export function workerEnv(bot = false, base = process.env) {
   const env = { ...base };
   delete env.APM_ROLE;
-  if (bot) env.PATH = [WRAPPER_DIR, ...(env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR)].join(path.delimiter);
+  if (bot) {
+    env.PATH = [WRAPPER_DIR, ...(env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR)].join(path.delimiter);
+    env.APM_IDENTITY = "app"; // activates the wrappers for any provider CLI
+  }
   return env;
 }
 
