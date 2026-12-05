@@ -44,18 +44,22 @@ export function scan(config, gh, { withUnanswered = false, withBacklog = false }
   const opts = signalOpts(config);
   const issues = gh.openIssues();
   const open = new Set(issues.map((i) => i.number));
+  let defaultBranch;
   const prs = gh
     .openPrs()
     // A PR still labeled Working is the agent's (e.g. waiting for its CI gate), not yet the maintainer's to review.
-    .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working") }))
-    .filter((pr) => pr.issue)
+    .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, headBranch: pr.headRefName, baseBranch: pr.baseRefName, crossRepository: pr.isCrossRepository, reviewDecision: pr.reviewDecision, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working") }))
+    .filter((pr) => pr.issue || (pr.crossRepository === false && !pr.isDraft && !pr.working &&
+      pr.reviewDecision !== "CHANGES_REQUESTED" && pr.headSha && pr.headBranch && pr.headBranch !== "main" &&
+      pr.headBranch !== pr.baseBranch && pr.baseBranch && pr.baseBranch === (defaultBranch ??= gh.defaultBranch())))
     .map((pr) => {
       const items = gh.prItems(pr.number);
       // The head commit time matters only where `/approve` can apply: PRs a maintainer authored.
       const headAt = isMaintainer(pr.author, config.maintainers) ? gh.headAt(pr.number) : null;
       return { ...pr, signal: prSignal(items, { ...pr, headAt }, opts) };
-    });
-  const prByIssue = new Map(prs.map((p) => [p.issue, p]));
+    })
+    .filter((pr) => pr.issue || pr.signal?.action === "land");
+  const prByIssue = new Map(prs.filter((p) => p.issue).map((p) => [p.issue, p]));
   const blocked = issues
     .filter((i) => names(i).includes("Blocked"))
     .map((i) => {
