@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pruneAcks, readAcks } from "./acks.mjs";
+import { describeLock, fleetHold } from "./mergelock.mjs";
 import { audit, pool } from "./ops.mjs";
 import { expandCommand, filterAgyQuota, parseTarget, quotaExceeded, resolveProvider, roleProviders } from "./providers.mjs";
 import { reportedSince, syncLedger } from "./ledger.mjs";
@@ -146,6 +147,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function watch(config, gh, exclude, { intervalMs = 120_000, guard = () => {} } = {}) {
   const dir = stateDir(config.root);
   let lastBeat = Date.now();
+  let held = null;
   for (;;) {
     guard();
     // The ledger's ghosts are closed, then the agents whose report is due are named: a spawned worker whose process
@@ -154,6 +156,15 @@ export async function watch(config, gh, exclude, { intervalMs = 120_000, guard =
     const ledger = path.join(dir, "agents.md");
     const ended = endedAgents(fs.existsSync(ledger) ? fs.readFileSync(ledger, "utf8") : "", pidAlive, (a) => Boolean(reportedSince(config, gh, a)));
     if (ended.length) return `agent ended: ${ended.map((a) => `${a.ref} ${a.role} (${a.why}); record it: ${parseCommandFor(a)}`).join("; ")}`;
+    // While an upgrade lands the fleet is held (mergelock.mjs): nothing can be dispatched, so signals that only
+    // lead to dispatching stay quiet. One notice follows when the hold ends.
+    const hold = fleetHold(dir);
+    if (hold) {
+      held = hold;
+      await sleep(intervalMs);
+      continue;
+    }
+    if (held) return `fleet hold released (${describeLock(held)}); resume dispatching`;
     const scannedAt = Date.now();
     const s = scan(config, gh, { withUnanswered: true });
     const sum = summarize(s);
