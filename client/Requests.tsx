@@ -7,28 +7,31 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import {
-  canSendRequest, firstLineOf, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, submitRequest, undoRequest,
-  type IssueCard, type RequestRow,
+  canSendRequest, firstLineOf, MAX_IMAGES, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, submitRequest, undoRequest,
+  type IssueCard, type RequestImage, type RequestRow,
 } from "../shared/contracts";
+import { canAttach, ImageTarget, pickImages, readImages, Thumbnails } from "./images";
 import { Banner, Btn, GhBanner, InlineError, msg, open, PickRow, Sheet, TABULAR, useUi, type C } from "./kit";
 
-// The words typed, kept until they are sent, so closing the sheet by accident or changing the repository loses no words.
-// The repository is not kept: every new form starts with none selected (6.3).
-const draft = { text: "" };
-// A Send whose answer was lost keeps its request id, so sending the same words again starts no second agent.
-const unsent = new Map<string, { text: string; id: string }>();
+// The words typed and the images added (web only), kept until they are sent, so closing the sheet by accident or changing
+// the repository loses nothing. The repository is not kept: every new form starts with none selected (6.3).
+const draft: { text: string; images: RequestImage[] } = { text: "", images: [] };
+// A Send whose answer was lost keeps its request id, so sending the same words and images again starts no second agent.
+const unsent = new Map<string, { text: string; images: string; id: string }>();
+const imagesKey = (images: readonly RequestImage[]) => images.map((i) => i.data).join("|");
+type Words = { repo: string; text: string; images?: RequestImage[] };
 export const NO_PROVIDER = "No agent on this host can draft without tools. Choose one under Settings, Requests.";
 
 type Toast =
   | { kind: "filing"; repo: string }
   | { kind: "filed"; row: RequestRow }
   | { kind: "closed"; row: RequestRow }
-  | { kind: "failed"; text: string; row?: RequestRow; words?: { repo: string; text: string } };
+  | { kind: "failed"; text: string; row?: RequestRow; words?: Words };
 
 type Ctl = {
   rows: RequestRow[];
   // A new form has no repository selected; Edit on a failed request passes the repository it was sent to.
-  compose(repo?: string, text?: string): void;
+  compose(repo?: string, text?: string, images?: RequestImage[]): void;
   openList(): void;
 };
 const RequestsContext = createContext<Ctl | null>(null);
@@ -80,29 +83,37 @@ export function RequestsProvider(p: {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const compose = (repo?: string, text?: string) => {
+  const compose = (repo?: string, text?: string, images?: RequestImage[]) => {
     // Edit brings back a failed request's words; words typed since for a new request stay below them, not lost.
     if (text !== undefined) draft.text = withEditedWords(draft.text, text);
+    if (images?.length) draft.images = withEditedImages(draft.images, images);
     setListOpen(false);
     setSheet((s) => ({ open: true, repo: repo ?? null, opened: s.opened + 1 }));
   };
 
-  const send = async (repo: string, text: string) => {
+  const send = async (repo: string, text: string, images: RequestImage[]) => {
     const prev = unsent.get(repo);
-    const requestId = prev && prev.text === text ? prev.id : newRequestId();
-    unsent.set(repo, { text, id: requestId });
+    const key = imagesKey(images);
+    const requestId = prev && prev.text === text && prev.images === key ? prev.id : newRequestId();
+    unsent.set(repo, { text, images: key, id: requestId });
     mine.current.add(requestId);
-    // Sent words leave the draft at once, so a form opened while filing does not offer them again.
-    if (draft.text.trim() === text) draft.text = "";
+    // Sent words and images leave the draft at once, so a form opened while filing does not offer them again.
+    if (draft.text.trim() === text) {
+      draft.text = "";
+      draft.images = [];
+    }
     setSheet((s) => ({ ...s, open: false }));
     setToast({ kind: "filing", repo });
     try {
-      await submit({ repo, text, requestId });
+      await submit({ repo, text, requestId, ...(images.length ? { images } : {}) });
       unsent.delete(repo);
     } catch (e) {
       // An open form owns the draft and would overwrite them; then the toast's Edit brings the words back.
-      if (!sheetOpen.current) draft.text = withEditedWords(draft.text, text);
-      setToast({ kind: "failed", text: `Couldn't file your request: ${msg(e)}. Your words are kept.`, words: { repo, text } });
+      if (!sheetOpen.current) {
+        draft.text = withEditedWords(draft.text, text);
+        draft.images = withEditedImages(draft.images, images);
+      }
+      setToast({ kind: "failed", text: `Couldn't file your request: ${msg(e)}. Your words are kept.`, words: { repo, text, images } });
     }
   };
 
@@ -148,7 +159,7 @@ export function RequestsProvider(p: {
       {toast ? (
         <RequestToast toast={toast} busy={busy} canChange={!!p.openAgent} onDismiss={() => setToast(null)}
           onChange={change} onUndo={doUndo} onReopen={doReopen}
-          onEdit={(w) => { setToast(null); compose(w.repo, w.text); }} onOpenList={() => { setToast(null); setListOpen(true); }} />
+          onEdit={(w) => { setToast(null); compose(w.repo, w.text, w.images); }} onOpenList={() => { setToast(null); setListOpen(true); }} />
       ) : null}
       <ComposeSheet open={sheet.open} repo={sheet.repo} opened={sheet.opened} repos={p.repos} compact={compact} toast={toastApi}
         blocked={noProvider} signedIn={p.signedIn} loading={providers.isLoading}
@@ -163,9 +174,10 @@ export function RequestsProvider(p: {
 
 function ComposeSheet(p: {
   open: boolean; repo: string | null; opened: number; repos: string[]; compact: boolean; toast: ToastApi; blocked: string | null;
-  signedIn: boolean; loading: boolean; onRepo(repo: string): void; onClose(): void; onSend(repo: string, text: string): void;
+  signedIn: boolean; loading: boolean; onRepo(repo: string): void; onClose(): void; onSend(repo: string, text: string, images: RequestImage[]): void;
 }) {
   const [text, setText] = useState("");
+  const [images, setImages] = useState<RequestImage[]>([]);
   const [picking, setPicking] = useState(false);
   // The field is uncontrolled (see Multiline in Screen.tsx): a controlled `value` inside the sheet arrives a render
   // late and overwrites newer typing, which breaks IME composition and moves the caret. Each open gives it a new key
@@ -174,27 +186,40 @@ function ComposeSheet(p: {
   if (p.open && field.key !== p.opened) {
     setField({ key: p.opened, initial: draft.text });
     setText(draft.text);
+    setImages(draft.images);
     setPicking(false);
   }
   const edit = (v: string) => {
     setText(v);
     draft.text = v;
   };
+  const changeImages = (next: RequestImage[]) => {
+    setImages(next);
+    draft.images = next;
+  };
+  // Reading is async: later additions build on the draft as it is then, not on this render's images.
+  const addFiles = async (files: ArrayLike<{ name: string; type: string; size: number }>) => {
+    const { images: added, problem } = await readImages(files, draft.images);
+    if (added.length) changeImages([...draft.images, ...added]);
+    if (problem) p.toast.error(problem);
+  };
   // Only a configured repository counts as selected: one no longer configured (Edit, or settings changed while open) shows as none.
   const repo = p.repo && p.repos.includes(p.repo) ? p.repo : null;
   const canSend = canSendRequest(repo, p.repos, text) && !p.blocked && p.signedIn;
-  const send = () => { if (canSend && repo) p.onSend(repo, text.trim()); };
+  const send = () => { if (canSend && repo) p.onSend(repo, text.trim(), images); };
   return (
     <Sheet title="New request" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 16, gap: 12 }}>
-      <ComposeBody {...p} repo={repo} fieldKey={field.key} initial={field.initial} picking={picking} canSend={canSend} onText={edit} onPicking={setPicking} onSendNow={send} />
+      <ComposeBody {...p} repo={repo} fieldKey={field.key} initial={field.initial} picking={picking} canSend={canSend} images={images}
+        onText={edit} onPicking={setPicking} onSendNow={send} onFiles={(f) => void addFiles(f)} onRemoveImage={(i) => changeImages(images.filter((_, j) => j !== i))} />
     </Sheet>
   );
 }
 
 function ComposeBody(p: {
   repo: string | null; repos: string[]; toast: ToastApi; blocked: string | null; signedIn: boolean; loading: boolean;
-  fieldKey: number; initial: string; picking: boolean; canSend: boolean;
+  fieldKey: number; initial: string; picking: boolean; canSend: boolean; images: RequestImage[];
   onRepo(repo: string): void; onText(v: string): void; onPicking(v: boolean): void; onSendNow(): void;
+  onFiles(files: ArrayLike<{ name: string; type: string; size: number }>): void; onRemoveImage(index: number): void;
 }) {
   const { c, compact } = useUi();
   const [focused, setFocused] = useState(false);
@@ -221,6 +246,7 @@ function ComposeBody(p: {
         ) : null}
       </View>
       {!p.signedIn ? <GhBanner toast={p.toast} /> : p.blocked ? <Banner text={p.blocked} /> : null}
+      <ImageTarget onFiles={p.onFiles}>
       <View style={{ borderRadius: 12, borderWidth: 1, borderColor: focused ? c.foregroundMuted : c.border, backgroundColor: c.surface0, padding: 12, gap: 8 }}>
         {/* On a phone the keyboard waits until a repository is chosen, so it does not cover the list. */}
         <TextInput key={p.fieldKey} ref={input} multiline autoFocus={!compact || !!p.repo} defaultValue={p.initial} onChangeText={p.onText} accessibilityLabel="Your request" textAlignVertical="top"
@@ -233,7 +259,18 @@ function ComposeBody(p: {
           }}
           style={{ minHeight: compact ? 120 : 132, fontSize: compact ? 16 : 14, lineHeight: compact ? 22 : 20, color: c.foreground, padding: 0,
             ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}) }} />
+        <Thumbnails images={p.images} onRemove={p.onRemoveImage} />
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          {canAttach ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Add images (or paste or drop them)" disabled={p.images.length >= MAX_IMAGES}
+              accessibilityState={{ disabled: p.images.length >= MAX_IMAGES }} onPress={() => pickImages(p.onFiles)}
+              style={(s) => ({
+                height: compact ? 44 : 32, width: compact ? 44 : 32, borderRadius: 8, alignItems: "center", justifyContent: "center",
+                backgroundColor: (s as { hovered?: boolean }).hovered || s.pressed ? c.surface2 : "transparent", opacity: p.images.length >= MAX_IMAGES ? 0.5 : 1,
+              })}>
+              <Icon name="ImagePlus" size={16} color={c.foregroundMuted} />
+            </Pressable>
+          ) : null}
           <Text style={{ flex: 1, fontSize: 12, color: c.foregroundMuted }}>
             {p.repo ? "Filed as an issue in a minute. Change it later in the agent's chat." : "Choose a repository to send."}
           </Text>
@@ -247,6 +284,7 @@ function ComposeBody(p: {
           </Pressable>
         </View>
       </View>
+      </ImageTarget>
     </View>
   );
 }
@@ -255,7 +293,7 @@ function ComposeBody(p: {
 
 function RequestToast(p: {
   toast: Toast; busy: string | null; canChange: boolean; onDismiss(): void; onChange(r: RequestRow): void; onUndo(r: RequestRow): void; onReopen(r: RequestRow): void;
-  onEdit(w: { repo: string; text: string }): void; onOpenList(): void;
+  onEdit(w: Words): void; onOpenList(): void;
 }) {
   const { c, compact, reduceMotion } = useUi();
   const t = p.toast;
