@@ -91,6 +91,8 @@ export const PROVIDERS = {
       skill: null,
       command: ["agy", "-p", "Review the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done.", "--model={model}", "--effort={effort}", "--mode", "plan"],
     },
+    // agy keeps no readable transcript, so the dispatcher asks for a JSON result and records its usage (stats.mjs).
+    result: { args: ["--output-format", "json"], parse: parseAgyResult },
     skillsDir: { user: () => path.join(home(), ".gemini", "config", "skills"), project: ".agents/skills" },
     // Antigravity CLI also discovers shared skills under ~/.agents/skills (checked read-only for designSkills).
     extraSkillsDirs: () => [path.join(home(), ".agents", "skills")],
@@ -193,6 +195,44 @@ export function expandCommand(template, vars) {
     if (!empty) out.push(value);
   }
   return out;
+}
+
+// The command with the provider's result-format flags appended, unless the command already sets --output-format.
+export function withResultFormat(args, provider) {
+  const extra = provider.result?.args || [];
+  if (!extra.length || args.some((a) => a === "--output-format" || a.startsWith("--output-format="))) return [...args];
+  return [...args, ...extra];
+}
+
+// `agy -p … --output-format json` ends with one line {conversation_id, status, response, duration_seconds, num_turns,
+// usage: {input_tokens, output_tokens, thinking_tokens, cache_read_tokens, total_tokens}}. input_tokens includes the
+// cache reads (total = input + output). Returns { text, run } where text is the output with that line replaced by the
+// response (the agent's own text, which carries its report), and run is the usage in stats.mjs token keys; thinking
+// tokens count as output. run is null when no such line is found (a run killed by the timeout prints none).
+export function parseAgyResult(raw) {
+  const lines = String(raw || "").split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (!line.startsWith("{")) continue;
+    let r;
+    try {
+      r = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!r || typeof r !== "object" || !("response" in r || "usage" in r)) continue;
+    const u = r.usage || {};
+    const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+    const cacheRead = n(u.cache_read_tokens);
+    const tokens = { input: Math.max(0, n(u.input_tokens) - cacheRead), output: n(u.output_tokens) + n(u.thinking_tokens), cacheRead, cacheWrite: 0, cacheWrite1h: 0 };
+    const rest = [...lines.slice(0, i), ...lines.slice(i + 1)].join("\n").trimEnd();
+    const response = typeof r.response === "string" ? r.response : "";
+    return {
+      text: rest ? `${rest}\n${response}` : response,
+      run: { id: r.conversation_id || null, status: r.status || null, durationSeconds: Number.isFinite(r.duration_seconds) ? r.duration_seconds : null, turns: Number.isFinite(r.num_turns) ? r.num_turns : null, tokens, usage: r.usage || null },
+    };
+  }
+  return { text: String(raw || ""), run: null };
 }
 
 // Quota: { windows: [{ name, usedPercent, resetsAt (epoch s) }], error } or null when unknown.

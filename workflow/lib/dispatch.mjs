@@ -9,8 +9,9 @@ import { WRAPPER_DIR } from "./identity.mjs";
 import { makeGh } from "./github.mjs";
 import { branchFor, effortForIssue, isBlockerNote, isRateLimited, marker, modelFor, parseRetryAt, phaseOf, STATES, stateAfter } from "./protocol.mjs";
 import { extractReport, reportComment, reportText, trustedReport } from "./report.mjs";
-import { applyPermissionMode, expandCommand, resolveProvider } from "./providers.mjs";
+import { applyPermissionMode, expandCommand, resolveProvider, withResultFormat } from "./providers.mjs";
 import { appendLog, readJson, stateDir, writeJson } from "./state.mjs";
+import { recordRun, RUN_LOG } from "./stats.mjs";
 import { promote } from "./ops.mjs";
 import { activeOverseer, describe as describeOverseer } from "./overseer.mjs";
 import { scan } from "./status.mjs";
@@ -180,6 +181,25 @@ export function runAgent(provider, args, cwd, logFile, timeoutMs, { bot = false 
   });
 }
 
+// A provider with a structured result (agy's --output-format json) prints the agent's text inside it. Returns the text
+// the run is judged by (its report, a rate limit) and the usage to record, or the plain output and null. The whole log
+// is parsed, since the result line can be longer than the tail runAgent returns.
+export function agentResult(provider, logFile, output) {
+  if (!provider.result?.parse) return { output, run: null };
+  let raw = output;
+  try {
+    raw = fs.readFileSync(logFile, "utf8");
+  } catch {}
+  const parsed = provider.result.parse(raw);
+  return parsed.run ? { output: parsed.text.slice(-40000), run: parsed.run } : { output, run: null };
+}
+
+// One runs.jsonl line (stats.mjs recordRun) for a dispatched run.
+export const usageRecord = (job, provider, run, { start, end, pr }) => ({
+  provider: provider.name, pool: provider.pool || null, model: job.model || null, role: roleFor(job), phase: job.phase, issue: job.issue, pr: job.pr ?? pr ?? null,
+  id: run.id, status: run.status, start, end, durationSeconds: run.durationSeconds, turns: run.turns, tokens: run.tokens, usage: run.usage,
+});
+
 // Desktop notification through config.notify, at most once an hour per key.
 export function notifier(config, state, log) {
   return (key, title, message) => {
@@ -294,10 +314,20 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const logFile = path.join(dir, "logs", `issue-${job.issue}-${job.phase}-${stamp}.log`);
   const cmdTemplate = applyPermissionMode(provider.command, provider, config.dispatch.permissionMode);
-  const args = expandCommand(cmdTemplate, { prompt: prompt(job, config, cwd), model: job.model || "", effort: job.effort || "", cwd });
-  const started = new Date().toISOString().replace(/\.\d+Z$/, "Z"); // GitHub timestamps have whole seconds
-  const { code, output } = await runAgent(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000, { bot: config.identity === "app" });
+  const args = withResultFormat(expandCommand(cmdTemplate, { prompt: prompt(job, config, cwd), model: job.model || "", effort: job.effort || "", cwd }), provider);
+  const startedAt = new Date().toISOString();
+  const started = startedAt.replace(/\.\d+Z$/, "Z"); // GitHub timestamps have whole seconds
+  const ran = await runAgent(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000, { bot: config.identity === "app" });
+  const { code } = ran;
+  const { output, run } = agentResult(provider, logFile, ran.output);
   const { report: result, errors } = reportFor(job, output);
+  if (run) {
+    try {
+      recordRun(path.join(dir, RUN_LOG), usageRecord(job, provider, run, { start: startedAt, end: new Date().toISOString(), pr: result?.pr }));
+    } catch (e) {
+      log(`could not record the usage of this run: ${e.message}`);
+    }
+  }
   // A land run may have merged, and so closed the issue, before it stopped: a closed issue never gets a state back.
   const closed = job.phase === "land" && gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`)?.state === "closed";
   if (!result) {
