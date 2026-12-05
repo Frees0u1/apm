@@ -147,6 +147,13 @@ export function prLabel(gh, pr, want) {
   return names(gh.json("api", `repos/{owner}/{repo}/issues/${pr}`)).join(", ");
 }
 
+// Moves an issue to one state label and drops its other state labels (setState adds first, so it is never left without).
+export function issueState(gh, issue, to) {
+  if (!STATES.includes(to)) throw new Error(`Use one of ${STATES.join(", ")}`);
+  gh.setState(issue, STATES, to);
+  return names(gh.json("api", `repos/{owner}/{repo}/issues/${issue}`)).join(", ");
+}
+
 // First configured maintainer if eligible to review this PR (GitHub forbids requesting review from the PR author).
 export function intendedReviewer(maintainers, prAuthor) {
   const reviewer = Array.isArray(maintainers) ? maintainers.find((m) => typeof m === "string" && m.trim())?.trim() || null : null;

@@ -8,17 +8,17 @@ import { gitCommonDir, primaryRoot } from "./config.mjs";
 import { applyLocalPermissions, readPermissions, supportsLocalPermissions } from "./permissions.mjs";
 import { WRAPPER_DIR } from "./identity.mjs";
 import { makeGh } from "./github.mjs";
-import { branchFor, effortForIssue, isBlockerNote, isRateLimited, marker, modelFor, parseRetryAt, phaseOf, STATES, stateAfter } from "./protocol.mjs";
+import { branchFor, effortForIssue, isBlockerNote, isRateLimited, marker, modelFor, parseRetryAt, phaseOf, rateLimitReason, STATES, stateAfter } from "./protocol.mjs";
 import { extractReport, reportComment, reportText, trustedReport } from "./report.mjs";
 import { isAgy, removeDirSettings, settingsFor, withSettings } from "./agysettings.mjs";
-import { applyPermissionMode, expandCommand, requestsResult, resolveProvider, withResultFormat } from "./providers.mjs";
+import { applyPermissionMode, expandCommand, requestsResult, resolveProvider, roleProviders, withResultFormat } from "./providers.mjs";
 import { appendLog, readJson, stateDir, writeJson } from "./state.mjs";
 import { recordRun, RUN_LOG } from "./stats.mjs";
 import { ensureReviewer, firstLine, promote } from "./ops.mjs";
 import { describeLock, fleetHold } from "./mergelock.mjs";
 import { claimDispatcher, describe as describeOverseer, DISPATCH_LOCK } from "./overseer.mjs";
 import { scan } from "./status.mjs";
-import { backlogBudget, quotaGate, selectProvider, sendNotify } from "./watch.mjs";
+import { backlogBudget, evaluateQuotaGate, pruneProviderCooldowns, selectProvider, sendNotify } from "./watch.mjs";
 
 // The next job, or null. handled: { key: signal time already acted on }.
 // Order: approved PRs first (fast, unblocks the maintainer), other PR signals, blocked issues answered, new work,
@@ -52,7 +52,7 @@ export function nextJob(s, handled, config) {
     const c = (s.backlog || []).find((x) => !x.plan);
     return c ? { phase: "promote", issue: c.issue.number, why: c.why } : null;
   }
-  const p = resolveProvider(config, config.dispatch.provider);
+  const p = resolveProvider(config, roleProviders(config, "implementer")[0]);
   return { phase: "implement", issue: next.number, model: modelFor(next, p.models, config.labels, p.tiers) };
 }
 
@@ -262,65 +262,109 @@ export const usageRecord = (job, provider, run, { start, end, pr }) => ({
 });
 
 // Desktop notification through config.notify, at most once an hour per key.
-export function notifier(config, state, log) {
+export function notifier(config, state, log, now = () => Date.now()) {
   return (key, title, message) => {
     state.notified ||= {};
-    if (Date.now() - (state.notified[key] || 0) < 3600_000) return;
-    state.notified[key] = Date.now();
+    if (now() - (state.notified[key] || 0) < 3600_000) return;
+    state.notified[key] = now();
     log(`notify: ${title}: ${message}`);
     sendNotify(config, title, message);
   };
 }
 
-export async function dispatch(config, { dryRun = false, doctor } = {}) {
+function pickDispatchProvider(config, dir, role, { now, exclude = null, force = false, allowSoftExceeded = false } = {}) {
+  const sel = selectProvider(config, dir, role, { now, exclude, ignoreQuota: force, ignoreCooldowns: force });
+  if (sel.provider || !allowSoftExceeded || force) return sel;
+  // Soft quota thresholds stop new work only; landing still uses any provider not in a hard runtime cooldown.
+  const soft = selectProvider(config, dir, role, { now, exclude, ignoreQuota: true, ignoreCooldowns: false });
+  return soft.provider ? soft : sel;
+}
+
+export async function dispatch(config, { dryRun = false, force = false, doctor, deps = {} } = {}) {
   const root = primaryRoot(config.root);
   const dir = stateDir(root);
-  const log = (line) => process.stdout.write(appendLog(dir, "dispatch", line));
+  const now = deps.now || (() => Date.now());
+  const log = deps.log || ((line) => process.stdout.write(appendLog(dir, "dispatch", line)));
   if (fs.existsSync(path.join(dir, "PAUSED_DISPATCH"))) return log(`paused (${path.join(dir, "PAUSED_DISPATCH")} exists)`);
-  const held = fleetHold(dir);
+  const held = (deps.fleetHold || fleetHold)(dir);
   if (held) return log(`not dispatching: ${describeLock(held)}`);
-  const claim = claimDispatcher(dir, { dryRun });
+  const claim = (deps.claimDispatcher || claimDispatcher)(dir, { dryRun });
   if (claim.overseer) return log(`not dispatching: ${describeOverseer(claim.overseer)} runs this repository`);
   if (claim.dispatcher) return log(`previous run (pid ${claim.dispatcher}) is still going`);
   if (!claim.ok) return log("not dispatching: ownership is changing");
   const statePath = path.join(dir, "dispatch.json");
-  const state = readJson(statePath, { handled: {}, cooldownUntil: 0, notified: {} });
-  const notify = notifier(config, state, log);
+  const state = readJson(statePath, { handled: {}, cooldownUntil: 0, providerCooldowns: {}, notified: {} });
+  state.providerCooldowns ||= {};
+  pruneProviderCooldowns(state, now());
+  const notify = deps.notify || notifier(config, state, log, now);
   try {
-    state.lastRunAt = Date.now();
-    if (Date.now() < state.cooldownUntil) return log(`cooling down until ${new Date(state.cooldownUntil).toISOString()}`);
+    state.lastRunAt = now();
+    if (now() < state.cooldownUntil && !Object.keys(state.providerCooldowns).length) {
+      if (!force) return log(`cooling down until ${new Date(state.cooldownUntil).toISOString()}`);
+      log(`forced dispatch (--force): bypassing cooldown until ${new Date(state.cooldownUntil).toISOString()}`);
+    }
     const problems = doctor ? doctor() : [];
     if (problems.length) {
       notify("doctor", "APM dispatcher cannot run", problems[0]);
       return log(`doctor failed, run the apm-setup skill: ${problems.join("; ")}`);
     }
-    const gh = makeGh(root);
+    const gh = deps.gh || makeGh(root);
     let promoted = 0;
+    let forcedLogged = false;
     for (;;) {
       const s = scan(config, gh, { withBacklog: config.dispatch.backlog.enabled });
       const job = nextJob(s, state.handled, config);
       if (!job) return log("nothing to do");
       if (job.phase === "promote") {
-        const why = promoteBlocked(s, promoted, backlogBudget(config, dir), config);
+        const why = promoteBlocked(s, promoted, backlogBudget(config, dir, { now: now() }), config);
         if (why) return log(`nothing to do; ${why}`);
         promoted++;
       }
-      if (dryRun) return log(`[dry-run] would run ${JSON.stringify(job)}`);
       const jobRole = agentRole(job);
+      const gated = !["land", "reject", "requeue"].includes(job.phase);
+      const readyIssue = job.phase === "implement" && !job.pr ? s.ready.find((i) => i.number === job.issue) || null : null;
+      if (dryRun) {
+        if (gated && !force) {
+          const gate = evaluateQuotaGate(config, dir, jobRole, { now: now(), writePaused: false });
+          if (gate.status !== "ok") return log(`[dry-run] quota guard: ${gate.message}`);
+        }
+        const picked = pickDispatchProvider(config, dir, jobRole, { now: now(), force, allowSoftExceeded: job.phase === "land" });
+        if (!picked.provider && !["reject", "requeue"].includes(job.phase)) return log(`[dry-run] quota guard: paused: ${picked.reason}`);
+        const previewTarget = picked.provider || roleProviders(config, jobRole)[0];
+        const previewProvider = resolveProvider(config, previewTarget);
+        const previewModel = readyIssue ? modelFor(readyIssue, previewProvider.models, config.labels, previewProvider.tiers) : job.model;
+        return log(`[dry-run] would run ${JSON.stringify({ ...job, provider: previewTarget, ...(previewModel ? { model: previewModel } : {}) })}`);
+      }
+      if (force && !forcedLogged && (fs.existsSync(path.join(dir, "PAUSED")) || Object.keys(state.providerCooldowns).length)) {
+        log("forced dispatch (--force): bypassing quota pause and cooldowns");
+        forcedLogged = true;
+      }
       // The quota guard stops new work only; landing and rejecting finish what the maintainer already decided.
-      if (!["land", "reject", "requeue"].includes(job.phase)) {
-        const q = quotaGate(config, dir, jobRole);
-        if (q !== "ok") {
-          notify("quota", "APM dispatcher paused", q);
-          return log(`quota guard: ${q}`);
+      let picked;
+      if (gated && !force) {
+        const gate = evaluateQuotaGate(config, dir, jobRole, { now: now(), writePaused: true });
+        if (gate.resumedFromPause) {
+          if (state.notified) delete state.notified.quota;
+          log(`quota recovered: PAUSED cleared, resuming dispatch on ${gate.provider}`);
+        }
+        if (gate.status !== "ok") {
+          notify("quota", "APM dispatcher paused", gate.message);
+          return log(`quota guard: ${gate.message}`);
+        }
+        picked = gate;
+      } else {
+        picked = pickDispatchProvider(config, dir, jobRole, { now: now(), force, allowSoftExceeded: job.phase === "land" });
+        if (!picked.provider && !["reject", "requeue"].includes(job.phase)) {
+          const gate = evaluateQuotaGate(config, dir, jobRole, { now: now(), writePaused: true });
+          const msg = gate.status === "paused" ? gate.message : `paused: ${picked.reason}`;
+          notify("quota", "APM dispatcher paused", msg);
+          return log(`quota guard: ${msg}`);
         }
       }
-      const picked = selectProvider(config, dir, jobRole);
-      const chosenName = picked.provider || config.dispatch.provider;
+      const chosenName = picked.provider || roleProviders(config, jobRole)[0];
       if (picked.fallback) log(`provider fallback (${jobRole}): ${picked.reason}`);
-      const provider = resolveProvider(config, chosenName);
-      const outcome = await handle(job, { config, root, dir, gh, provider, state, log, notify });
-      writeJson(statePath, state);
+      const outcome = await handle(job, { config, root, dir, gh, initialTarget: chosenName, readyIssue, force, state, statePath, log, notify, deps, now });
+      saveState(statePath, state);
       if (outcome === "cooldown" || fs.existsSync(path.join(dir, "PAUSED_DISPATCH"))) return;
     }
   } catch (e) {
@@ -328,9 +372,25 @@ export async function dispatch(config, { dryRun = false, doctor } = {}) {
     notify("crash", "APM dispatcher error", e.message.split("\n")[0]);
     process.exitCode = 1;
   } finally {
-    writeJson(statePath, state);
-    if (!dryRun) fs.rmSync(path.join(dir, DISPATCH_LOCK), { force: true });
+    if (!dryRun) {
+      saveState(statePath, state);
+      fs.rmSync(path.join(dir, DISPATCH_LOCK), { force: true });
+    }
   }
+}
+
+// Persist dispatch.json without undoing a concurrent `apm-flow quota resume`: a cooldown this process did not set in
+// this run (setAt before lastRunAt) survives only if it is still on disk; the legacy global cooldown follows the disk.
+function saveState(statePath, state) {
+  const disk = readJson(statePath, null);
+  if (disk) {
+    const onDisk = disk.providerCooldowns || {};
+    for (const [name, cd] of Object.entries(state.providerCooldowns || {})) {
+      if (!onDisk[name] && !(Number(cd?.setAt) >= Number(state.lastRunAt || 0))) delete state.providerCooldowns[name];
+    }
+    if (!(Number(disk.cooldownUntil) > 0)) state.cooldownUntil = 0;
+  }
+  writeJson(statePath, state);
 }
 
 // The provider's command line for a run: its permission mode, the prompt, model and effort, then agy's rules for the
@@ -358,14 +418,15 @@ export function workerEnv(bot = false, base = process.env) {
 // The role a dispatched run plays: a land run is the lander, every other phase the implementer (its agy rules differ).
 export const agentRole = (job) => (job.phase === "land" ? "lander" : "implementer");
 
-async function handle(job, { config, root, dir, gh, provider, state, log, notify }) {
-  const prefix = config.agentPrefix ? `${provider.prefix} ` : "";
+async function handle(job, { config, root, dir, gh, initialTarget, readyIssue = null, force = false, state, statePath, log, notify, deps = {}, now = () => Date.now() }) {
+  const initialProvider = resolveProvider(config, initialTarget);
+  const initialPrefix = config.agentPrefix ? `${initialProvider.prefix} ` : "";
   const standalone = job.phase === "land" && !job.issue;
   const subject = job.issue ?? job.pr;
   const target = standalone ? `PR #${job.pr}` : `issue #${job.issue}`;
   log(`start ${job.phase} ${target}${job.pr && !standalone ? ` PR #${job.pr}` : ""}`);
   if (job.phase === "promote") {
-    const c = promote(config, gh, job.issue, prefix);
+    const c = promote(config, gh, job.issue, initialPrefix);
     log(`promoted issue #${job.issue} from Backlog (${c.why})`);
     return "ok";
   }
@@ -375,31 +436,29 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
     return "ok";
   }
   if (job.phase === "reject") {
-    gh.gh("pr", "close", String(job.pr), "--delete-branch", "--comment", `${marker("rejected")}\n${prefix}Closed after /reject; the branch is deleted.`);
+    gh.gh("pr", "close", String(job.pr), "--delete-branch", "--comment", `${marker("rejected")}\n${initialPrefix}Closed after /reject; the branch is deleted.`);
     gh.setState(job.issue, STATES, "Triage"); // not Backlog: that would let the dispatcher pick it again
     removeWorktree(config, root, job.issue);
     state.handled[job.key] = job.at;
     return "ok";
   }
-  // A revise, land or accepted-design run is the implementer again: the same model the issue's labels chose for it.
-  let issue = null;
-  if (job.model === undefined || job.effort === undefined) {
+  // Read the issue once so each provider attempt resolves its own model and effort from the issue's labels.
+  let issue = readyIssue;
+  if (!issue && !standalone) {
     try {
       issue = gh.json("api", `repos/{owner}/{repo}/issues/${subject}`);
     } catch (e) {
       log(`could not read issue #${job.issue} for its model, using the default: ${String(e.stderr || "").trim().split("\n")[0] || "gh failed"}`);
     }
-    if (job.model === undefined) job.model = jobModel(job, issue, provider, config.labels);
-    if (job.effort === undefined) job.effort = issue ? effortForIssue(issue, provider, config.labels) : provider.efforts?.default || "";
   }
   let cwd;
   if (standalone) {
     try {
-      cwd = ensureLandWorktree(config, root, job);
+      cwd = (deps.ensureLandWorktree || ensureLandWorktree)(config, root, job);
     } catch (e) {
       const current = gh.json("pr", "view", String(job.pr), "--json", "state,headRefOid");
       if (current?.state === "OPEN" && current.headRefOid === job.headSha) {
-        gh.comment(subject, blockerFor({ role: "lander", status: "needs-user", summary: `Could not prepare the landing worktree for PR #${subject}.`, needs: `Resolve the error and approve the PR again: ${e.message}` }, prefix));
+        gh.comment(subject, blockerFor({ role: "lander", status: "needs-user", summary: `Could not prepare the landing worktree for PR #${subject}.`, needs: `Resolve the error and approve the PR again: ${e.message}` }, initialPrefix));
         gh.setState(subject, STATES, "Blocked");
         notify(`run${subject}`, "APM needs you", `PR #${subject} could not prepare its landing worktree`);
       }
@@ -407,9 +466,10 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
       return "ok";
     }
   } else {
-    cwd = ensureWorktree(config, root, job.issue);
+    cwd = (deps.ensureWorktree || ensureWorktree)(config, root, job.issue);
   }
   const cleanup = () => {
+    if (deps.cleanup) return deps.cleanup(cwd, job);
     if (!standalone) return removeWorktree(config, root, job.issue);
     try {
       sh("git", ["worktree", "remove", cwd], root);
@@ -417,83 +477,138 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
       log(`could not clean ${cwd}: ${e.message}`);
     }
   };
-  // Built before any label moves: agy's rules for this role (issue #58) can fail on a broken settings file.
-  const args = agentArgs(config, root, provider, job, cwd, prompt(job, config, cwd));
-  if (!standalone) gh.setState(job.issue, STATES, "Working");
-  // A revise works on the PR too: it leaves the maintainer's review list until it waits on approval again (issue #27).
-  if (job.phase === "revise" && job.pr) gh.setState(job.pr, STATES, "Working");
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const logFile = path.join(dir, "logs", `${standalone ? "pr" : "issue"}-${subject}-${job.phase}-${stamp}.log`);
-  const startedAt = new Date().toISOString();
-  const started = startedAt.replace(/\.\d+Z$/, "Z"); // GitHub timestamps have whole seconds
-  const ran = await runAgent(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000, { bot: config.identity === "app" });
-  const { code } = ran;
-  const { output, notes, run } = agentResult(provider, logFile, ran.output, args);
-  const { report: result, errors } = reportFor(job, output);
-  // A run that used no tokens (refused at once, e.g. on its quota) is not a run to count.
-  if (run && Object.values(run.tokens).some((n) => n > 0)) {
-    try {
-      recordRun(path.join(dir, RUN_LOG), usageRecord(job, provider, run, { start: startedAt, end: new Date().toISOString(), pr: result?.pr }));
-    } catch (e) {
-      log(`could not record the usage of this run: ${e.message}`);
+
+  const jobRole = agentRole(job);
+  const tried = new Set();
+  let activeTarget = initialTarget;
+  let prevLimitedTarget = null;
+  let movedToWorking = false;
+  let attempt = 0;
+
+  for (;;) {
+    attempt++;
+    tried.add(activeTarget);
+    const provider = resolveProvider(config, activeTarget);
+    const prefix = config.agentPrefix ? `${provider.prefix} ` : "";
+    const attemptJob = {
+      ...job,
+      model: modelFor(issue || {}, provider.models, config.labels, provider.tiers),
+      effort: issue ? effortForIssue(issue, provider, config.labels) : provider.efforts?.default || "",
+    };
+    const basePrompt = prompt(attemptJob, config, cwd);
+    const promptText = prevLimitedTarget
+      ? `${basePrompt}\nThe previous run on ${prevLimitedTarget} hit a usage limit; check git status and git log in this worktree and continue from where it stopped.`
+      : basePrompt;
+    // Built before any label moves: agy's rules for this role (issue #58) can fail on a broken settings file.
+    const args = (deps.agentArgs || agentArgs)(config, root, provider, attemptJob, cwd, promptText);
+    if (!movedToWorking) {
+      if (!standalone) gh.setState(job.issue, STATES, "Working");
+      // A revise works on the PR too: it leaves the maintainer's review list until it waits on approval again (issue #27).
+      if (job.phase === "revise" && job.pr) gh.setState(job.pr, STATES, "Working");
+      movedToWorking = true;
     }
-  }
-  // A land run may have merged, and so closed the issue, before it stopped: a closed issue never gets a state back.
-  const landingPr = job.phase === "land" ? gh.json("pr", "view", String(job.pr), "--json", "state,headRefOid") : null;
-  const closed = standalone ? landingPr?.state === "MERGED" : job.phase === "land" && gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`)?.state === "closed";
-  if (!result) {
-    const limited = isRateLimited(output) || isRateLimited(notes);
-    const pr = !closed ? landingPr : null;
-    const next = afterNoReport(job, { limited, closed, pr });
-    if (next.stranded) {
-      gh.comment(job.pr, strandedLandNote(job, pr, prefix));
-      settlePr(config, gh, job.pr, log);
-      notify(`reapprove${job.pr}`, "APM needs approval again", `PR #${job.pr} was rebased but not merged`);
+    const startedMs = now();
+    const stamp = new Date(startedMs).toISOString().replace(/[:.]/g, "-");
+    const trySuffix = attempt > 1 ? `-try${attempt}` : "";
+    const logFile = path.join(dir, "logs", `${standalone ? "pr" : "issue"}-${subject}-${job.phase}-${stamp}${trySuffix}.log`);
+    const startedAt = new Date(startedMs).toISOString();
+    const started = startedAt.replace(/\.\d+Z$/, "Z"); // GitHub timestamps have whole seconds
+    const ran = await (deps.runAgent || runAgent)(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000, { bot: config.identity === "app" });
+    const { code } = ran;
+    const { output, notes, run } = agentResult(provider, logFile, ran.output, args);
+    const { report: result, errors } = reportFor(attemptJob, output);
+    // A run that used no tokens (refused at once, e.g. on its quota) is not a run to count.
+    if (run && Object.values(run.tokens).some((n) => n > 0)) {
+      try {
+        recordRun(path.join(dir, RUN_LOG), usageRecord(attemptJob, provider, run, { start: startedAt, end: new Date(now()).toISOString(), pr: result?.pr }));
+      } catch (e) {
+        log(`could not record the usage of this run: ${e.message}`);
+      }
     }
-    if (next.removeWorktree) cleanup();
-    // The comment comes before the cooldown return: a closed issue is never retried, so it must get it now.
-    if (next.blocker) {
-      const snippet = output.split("\n").slice(-30).join("\n");
-      const needed = closed
-        ? "The PR is merged and the issue closed, so no run resumes it. Check which post-merge steps ran (deploy, the repository's post-merge steps, verification, cleanup) and finish them by hand."
-        : standalone ? "Look at the log, fix the cause, then approve the current PR head again." : "Look at the log, fix the cause, then reply here and the phase starts again.";
-      gh.comment(subject, `${marker("needs-user")}\n${prefix}The ${job.phase} run ended without a valid report (exit code ${code}: ${errors.join("; ")}).\n\n**Reason**\n\n\`\`\`\n${snippet}\n\`\`\`\nFull log on the dispatcher machine: \`${logFile}\`.\n\n**Needed**\n\n${needed}`);
-      notify(`run${subject}`, "APM run failed", `${target} ${job.phase} needs a look`);
-    }
-    // A revise moved its PR to Working; when the issue goes back to waiting (a retry after the cooldown), so does the PR.
-    // Blocked keeps it in Working: the maintainer answers on the issue and the revise resumes. The revise is still owed,
-    // so the review request is not restored yet.
-    if (job.phase === "revise" && job.pr && next.state === "PendingReview") settlePr(config, gh, job.pr, log, { request: false });
-    if (limited) {
-      state.cooldownUntil = parseRetryAt(notes) || parseRetryAt(output) || Date.now() + config.dispatch.cooldownMinutes * 60_000;
-      if (!standalone) gh.setState(subject, STATES, next.state);
-      log(`${provider.name} hit its limit; cooling down until ${new Date(state.cooldownUntil).toISOString()}`);
-      return "cooldown";
+    // A land run may have merged, and so closed the issue, before it stopped: a closed issue never gets a state back.
+    const landingPr = job.phase === "land" ? gh.json("pr", "view", String(job.pr), "--json", "state,headRefOid") : null;
+    const closed = standalone ? landingPr?.state === "MERGED" : job.phase === "land" && gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`)?.state === "closed";
+    if (!result) {
+      const limited = isRateLimited(output) || isRateLimited(notes);
+      const pr = !closed ? landingPr : null;
+      const next = afterNoReport(attemptJob, { limited, closed, pr });
+      if (limited) {
+        const atNow = now();
+        const parsedRetry = parseRetryAt(notes, new Date(atNow)) || parseRetryAt(output, new Date(atNow));
+        const retryAt = parsedRetry && parsedRetry > atNow ? Math.min(parsedRetry, atNow + 7 * 24 * 3600_000) : atNow + config.dispatch.cooldownMinutes * 60_000;
+        const reason = rateLimitReason(notes, output);
+        state.providerCooldowns ||= {};
+        state.providerCooldowns[activeTarget] = { until: retryAt, reason, setAt: atNow };
+        saveState(statePath, state);
+        log(`${activeTarget} hit its limit (${reason}); cooling down until ${new Date(retryAt).toISOString()}`);
+      }
+      if (next.stranded) {
+        gh.comment(job.pr, strandedLandNote(attemptJob, pr, prefix));
+        settlePr(config, gh, job.pr, log);
+        notify(`reapprove${job.pr}`, "APM needs approval again", `PR #${job.pr} was rebased but not merged`);
+        if (!standalone) gh.setState(subject, STATES, next.state);
+        if (job.key) state.handled[job.key] = job.at;
+        return "ok";
+      }
+      if (next.removeWorktree) cleanup();
+      // The comment comes before the cooldown return: a closed issue is never retried, so it must get it now.
+      if (next.blocker) {
+        const snippet = output.split("\n").slice(-30).join("\n");
+        const needed = closed
+          ? "The PR is merged and the issue closed, so no run resumes it. Check which post-merge steps ran (deploy, the repository's post-merge steps, verification, cleanup) and finish them by hand."
+          : standalone ? "Look at the log, fix the cause, then approve the current PR head again." : "Look at the log, fix the cause, then reply here and the phase starts again.";
+        gh.comment(subject, `${marker("needs-user")}\n${prefix}The ${job.phase} run ended without a valid report (exit code ${code}: ${errors.join("; ")}).\n\n**Reason**\n\n\`\`\`\n${snippet}\n\`\`\`\nFull log on the dispatcher machine: \`${logFile}\`.\n\n**Needed**\n\n${needed}`);
+        notify(`run${subject}`, "APM run failed", `${target} ${job.phase} needs a look`);
+      }
+      if (limited && !closed) {
+        const fallbackPick = pickDispatchProvider(config, dir, jobRole, { now: now(), exclude: tried, force, allowSoftExceeded: job.phase === "land" });
+        if (fallbackPick.provider) {
+          log(`provider fallback (${jobRole}, runtime limit): ${activeTarget} hit its limit; retrying ${target} on ${fallbackPick.provider}`);
+          prevLimitedTarget = activeTarget;
+          activeTarget = fallbackPick.provider;
+          continue;
+        }
+        const gate = evaluateQuotaGate(config, dir, jobRole, { now: now(), writePaused: true });
+        if (gate.status === "ok" && !tried.has(gate.provider)) {
+          log(`provider fallback (${jobRole}, recovered): retrying ${target} on ${gate.provider}`);
+          prevLimitedTarget = activeTarget;
+          activeTarget = gate.provider;
+          continue;
+        }
+        // A revise moved its PR to Working; when the issue goes back to waiting (retry after reset), so does the PR.
+        if (job.phase === "revise" && job.pr && next.state === "PendingReview") settlePr(config, gh, job.pr, log, { request: false });
+        if (!standalone) gh.setState(subject, STATES, next.state);
+        const msg = gate.status === "paused" ? gate.message : `paused: ${fallbackPick.reason}`;
+        notify("quota", "APM dispatcher paused", msg);
+        log(`quota guard: ${msg}`);
+        return "cooldown";
+      }
+      if (job.phase === "revise" && job.pr && next.state === "PendingReview") settlePr(config, gh, job.pr, log, { request: false });
+      if (job.key) state.handled[job.key] = job.at;
+      gh.setState(subject, STATES, next.state);
+      return "ok";
     }
     if (job.key) state.handled[job.key] = job.at;
-    gh.setState(subject, STATES, next.state);
+    log(`report ${target}: ${JSON.stringify(result)}`);
+    // The GitHub trail carries every report, whatever the agent posted itself.
+    const where = standalone ? subject : result.pr || job.issue;
+    if (!gh.issueItems(where).some((i) => i.at >= started && trustedReport(i, config))) {
+      const text = reportText(output);
+      gh.comment(where, reportComment(text.slice(text.lastIndexOf("```apm-report"))));
+    }
+    if (result.status === "needs-user") notify(`run${subject}`, "APM needs you", `${target}: ${result.needs}`);
+    const pr = result.pr ?? job.pr;
+    if (result.status === "awaiting-approval") {
+      if (result.role === "lander") notify(`reapprove${pr}`, "APM needs approval again", `PR #${pr} changed after your approval: ${result.summary}`);
+      else notify(`pr${pr}`, "APM opened a PR", `PR #${pr} waits for review: ${result.summary}`);
+    }
+    // After a merge the worktree has no further use, even when a post-merge step failed.
+    if (closed || (!standalone && result.status === "done")) cleanup();
+    if (needsBlocker(result, gh.issueItems(subject).filter((i) => i.at >= started))) gh.comment(subject, blockerFor(result, prefix));
+    // Safety net when the agent forgot its label: the issue never stays in Working, and a closed one keeps no state.
+    gh.setState(subject, STATES, closed ? null : stateAfter(result.status));
+    // The same for the PR, after a run that waits on the maintainer again.
+    if (!closed && pr && (result.status === "awaiting-approval" || result.status === "design-review")) settlePr(config, gh, pr, log);
     return "ok";
   }
-  if (job.key) state.handled[job.key] = job.at;
-  log(`report ${target}: ${JSON.stringify(result)}`);
-  // The GitHub trail carries every report, whatever the agent posted itself.
-  const where = standalone ? subject : result.pr || job.issue;
-  if (!gh.issueItems(where).some((i) => i.at >= started && trustedReport(i, config))) {
-    const text = reportText(output);
-    gh.comment(where, reportComment(text.slice(text.lastIndexOf("```apm-report"))));
-  }
-  if (result.status === "needs-user") notify(`run${subject}`, "APM needs you", `${target}: ${result.needs}`);
-  const pr = result.pr ?? job.pr;
-  if (result.status === "awaiting-approval") {
-    if (result.role === "lander") notify(`reapprove${pr}`, "APM needs approval again", `PR #${pr} changed after your approval: ${result.summary}`);
-    else notify(`pr${pr}`, "APM opened a PR", `PR #${pr} waits for review: ${result.summary}`);
-  }
-  // After a merge the worktree has no further use, even when a post-merge step failed.
-  if (closed || (!standalone && result.status === "done")) cleanup();
-  if (needsBlocker(result, gh.issueItems(subject).filter((i) => i.at >= started))) gh.comment(subject, blockerFor(result, prefix));
-  // Safety net when the agent forgot its label: the issue never stays in Working, and a closed one keeps no state.
-  gh.setState(subject, STATES, closed ? null : stateAfter(result.status));
-  // The same for the PR, after a run that waits on the maintainer again.
-  if (!closed && pr && (result.status === "awaiting-approval" || result.status === "design-review")) settlePr(config, gh, pr, log);
-  return "ok";
 }

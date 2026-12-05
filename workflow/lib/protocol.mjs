@@ -1,7 +1,7 @@
 // The workflow protocol as code: states, markers, signals and results. Normative text: workflow/spec/states.md.
 
 export const STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"];
-export const PR_STATES = ["Working", "PendingDesign", "PendingReview"];
+export const PR_STATES = ["Working", "PendingDesign", "PendingReview", "Blocked"];
 
 // Phase markers move the line after which maintainer input counts as new; the others only mark agent text.
 export const PHASES = ["plan", "design-review", "awaiting-approval", "needs-user", "done", "rejected"];
@@ -253,23 +253,42 @@ export function issueFromBranch(prefix, ref = "") {
 }
 
 // Only the run's last lines count: a log that merely discusses quotas or 429s must not trigger a cooldown.
-const RATE_LIMIT_RE = /usage limit reached|hit your (?:usage )?limit|rate[_ ]limit(?:ed|_error| exceeded| reached)|429 too many requests|quota exceeded/i;
-export const isRateLimited = (text) => String(text || "").trimEnd().split("\n").slice(-15).some((l) => RATE_LIMIT_RE.test(l));
+const RATE_LIMIT_RE = /usage limit reached|hit your (?:[a-z0-9-]+ ){0,2}limit\b|rate[_ ]limit(?:ed|_error| exceeded| reached)|429 too many requests|quota exceeded|resource_exhausted/i;
+const tailLines = (text) => String(text || "").trimEnd().split("\n").slice(-15);
+export const isRateLimited = (text) => tailLines(text).some((l) => RATE_LIMIT_RE.test(l));
+export function rateLimitReason(...texts) {
+  for (const text of texts) {
+    const line = tailLines(text).findLast((l) => RATE_LIMIT_RE.test(l));
+    if (line) return line.trim().replace(/\s+/g, " ").slice(0, 120);
+  }
+  return "usage limit reached";
+}
 
-// Provider messages such as "try again at 11:18 PM" or "try again at Dec 4th, 2026 11:09 PM" (local time).
+// Provider messages such as "try again at 11:18 PM", "try again at Dec 4th, 2026 11:09 PM" (local time),
+// "usage limit reached|<epoch>" or ISO-8601 "resets at 2026-12-05T15:00:00Z".
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const hour24 = (h, ap) => (ap.toLowerCase() === "p" ? (h % 12) + 12 : h % 12);
 export function parseRetryAt(text, now = new Date()) {
   const s = String(text || "");
-  const dated = s.match(/try again at ([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\s+(\d{1,2}):(\d{2})\s*([ap])m\b/i);
+  const epoch = s.match(/usage limit reached\|(\d{13}|\d{10})\b/i);
+  if (epoch) {
+    const n = Number(epoch[1]);
+    if (Number.isFinite(n) && n > 0) return epoch[1].length === 13 ? n : n * 1000;
+  }
+  const iso = s.match(/(?:try again at|resets? at|retry after)\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))/i);
+  if (iso) {
+    const ms = Date.parse(iso[1]);
+    if (Number.isFinite(ms)) return ms;
+  }
+  const dated = s.match(/(?:try again|resets?) at ([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\s+(\d{1,2}):(\d{2})\s*([ap])m\b/i);
   if (dated) {
     const month = MONTHS.indexOf(dated[1].slice(0, 3).toLowerCase());
     const [day, year, h, min] = [2, 3, 4, 5].map((i) => Number(dated[i]));
-    if (month < 0 || day < 1 || day > 31 || h > 12 || min > 59) return null;
+    if (month < 0 || day < 1 || day > 31 || h < 1 || h > 12 || min > 59) return null;
     return new Date(year, month, day, hour24(h, dated[6]), min).getTime();
   }
-  const m = s.match(/try again at (\d{1,2}):(\d{2})\s*([ap])m\b/i);
-  if (!m || Number(m[1]) > 12 || Number(m[2]) > 59) return null;
+  const m = s.match(/(?:try again|resets?) at (\d{1,2}):(\d{2})\s*([ap])m\b/i);
+  if (!m || Number(m[1]) < 1 || Number(m[1]) > 12 || Number(m[2]) > 59) return null;
   const at = new Date(now);
   at.setHours(hour24(Number(m[1]), m[3]), Number(m[2]), 0, 0);
   if (at <= now) at.setDate(at.getDate() + 1);
