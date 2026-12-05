@@ -12,7 +12,7 @@ Colors are bound to the variable collections `Paseo theme / Light` and `Paseo th
 
 APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by what they wait on), and **Settings**.
 
-This document is the visual and interaction spec. A static prototype that renders every frame described here is at `docs/design/prototype.html`, using real Paseo token values. Open it with query params: `?theme=light|dark&view=tasks|reviews|settings|onboard|states&compact=1&drag=1&sheet=1`; the New request views and their params are listed in section 6. The screenshots in `docs/design/` were taken from it.
+This document is the visual and interaction spec. A static prototype that renders every frame described here is at `docs/design/prototype.html`, using real Paseo token values. Open it with query params: `?theme=light|dark&view=tasks|reviews|settings|onboard|states&compact=1&drag=1&sheet=1`; the New request views and their params are listed in section 6, the agent statistics views in section 7. The screenshots in `docs/design/` were taken from it.
 
 The sidebar and screen header in the mockups approximate the host chrome; only the area under the header is ours.
 
@@ -593,3 +593,121 @@ Still open:
 4. `client/`: Request button and sheet, the toast, the Requests indicator and list, command center item and `/request` slash command, the timeline renderer for the issue card, `onNotificationOpen`, Settings rows.
 5. README, OVERVIEW and CHANGELOG: the feature, the setting, and what it touches (the agent sees only the prompt; the server files one issue and may update or close it on the maintainer's word).
 6. `workflow/spec/states.md` section 7: the no-prefix exception for requests filed from the board.
+
+## 7. Agent statistics (issue #50)
+
+Status: **design draft**, waiting for the maintainer. Nothing below is implemented yet.
+
+The maintainer wants to see what the agents spend: per role (overseer, implementer, verifier, lander, reviewer, planner, other) and per issue, the runs, active time, tokens and an estimated cost, for a chosen window. The numbers already exist: `apm-flow stats --json` (issue #44, `workflow/lib/stats.mjs`, research in `docs/reports/agent-stats.md`) reads the Claude Code and Codex transcripts on the machine that ran the agents. This section adds a **Stats** view to the board, an **Agents** section to the PR summary, and the path that gets the numbers from that machine to the board.
+
+Frames (`?view=stats&since=24h|7d|30d|all`, `?view=stats-pr`, `?view=stats-states`, each with `&theme` and `&compact=1` in `prototype.html`). All figures in them are made up.
+
+| Frame | File |
+| --- | --- |
+| Stats, wide | `stats-wide-light.png`, `stats-wide-dark.png` |
+| Stats, compact | `stats-compact-light.png`, `stats-compact-dark.png` |
+| States: loading, no checkout, no runs, error, partly priced, PR without runs | `stats-states-wide-light.png` |
+| PR summary with the Agents section | `stats-pr-summary-wide-dark.png` |
+
+The Figma file is not updated for this section; the prototype and its screenshots are the reference.
+
+### 7.1 Where it lives
+
+- **A third segment, `Stats`**, after Reviews and Tasks in the toolbar's segmented control (decision 1). It is a board-level view like the other two: it answers "what did the agents cost this week", which a maintainer checks more often than Settings and less often than Reviews. It carries no count.
+- The toolbar is otherwise unchanged: the repo link, Refresh (refetches the statistics, bypassing the server cache, 7.5) and Settings. On compact the segments are `Reviews | Tasks | Stats`, which fits 390 wide at 36 high.
+- From a PR: the **Agents** section in its expanded summary (7.4). From an issue: its row in **By issue** (decision 2).
+
+### 7.2 Stats view (wide)
+
+A single scrolling column, max width 960, centred, padding 16 top and 24 sides, 24 between blocks. Frames: `stats-wide-light.png`, `stats-wide-dark.png`.
+
+1. **Filter row.** The window as a segmented control (the toolbar's style): `24h | 7d | 30d | All`, default `7d` (decision 3), remembered per host like the board's column choice. Then the repository, as a `pickf` field (`acme/widgets ⌄`, opens a `PickRow` list), shown only when the board has more than one repository; the first one is the default and the choice is remembered. On the right, `Updated 2m ago` 12 muted, the age of the server's figures; while a refetch runs it reads `Updating…`, and the figures below stay as they are.
+2. **Totals.** Four figures in one row, 40 apart, no boxes: `$221.83` **Est. cost**, `18h29m` **Active time**, `184` **Runs**, `476.9M` **Tokens** (all five token kinds summed). Value 20/600 tabular, label 12/500 muted below. The cost comes first: it is the one number that compares roles and issues.
+3. **By role.** Heading 13/600 muted. A `surface1` group (1px `border`, radius 12, the Settings group style) with a header row (32 high, 12/500 muted) and one 44-high row per role that has runs, in the kit's order: Overseer, Implementer, Verifier, Lander, Reviewer, Planner, Other. Columns: the role (13/500), then right-aligned, 72 wide, tabular: **Runs**, **Time**, **Input**, **Output**, **Cache read**, **Cache write** (5-minute and 1-hour writes summed), **Est. cost** (13/600). Rows are not pressable.
+4. **By issue.** Heading with the number of issues (`By issue 14 issues`). The same table, the first column `#203` (muted) plus the issue title (13/500, one line, ellipsis); the row is a link that opens the issue (`openExternalUrl`, label "Open issue #203, estimated cost $27.10"). Sorted by cost, highest first; the first 5 rows, then **No issue** (muted: the overseer, and runs whose prompt names no issue) last, then `Show all 14 issues`, which expands the list in place (up to 100 rows).
+5. **Note.** 12 muted, three short lines under the tables, not a banner:
+   - "Est. cost is what these tokens would cost at API list prices. It is not a bill: a subscription is not charged per token."
+   - "Time is active time, without pauses over 30 minutes. Read from the Claude Code and Codex transcripts on this Paseo host; Antigravity (agy) runs are not counted yet."
+   - Only when a row is partly priced: "* Some tokens are for a model without a price. Add it under `stats.prices` in `.github/apm.yml`." The cost of such a row ends in `*`.
+
+**Number formats** are the CLI's, so the board and `apm-flow stats` read the same: tokens `0.7k`, `1.2M`, `1.1B`; time `32m`, `5h33m`; cost `$3.87`, and `<$0.01` for a cost that rounds to zero. The formatters move from `workflow/lib/stats.mjs` into an exported helper both use.
+
+No chart: the tables are sorted, the four totals carry the headline, and a chart would need a colour per role, which section 1.1 rules out (status colours are not categories).
+
+### 7.3 Compact
+
+Frames: `stats-compact-light.png`, `stats-compact-dark.png`.
+
+- The window is the compact pill row under the toolbar (as the board's column pills): `24h`, `7d`, `30d`, `All`.
+- The repository picker and `Updated …` share the first line; the totals are a 2×2 grid.
+- Each table becomes a list in the same `surface1` group: a two-line row, at least 56 high. Line 1: the role, or `#203` muted plus the title, with the cost (14/600) on the right. Line 2, 12 muted: `25 runs · 5h33m · 1.2M out · 215.6M cache read` (input and cache writes are left out on compact; they are small next to cache reads). Pull to refresh, as on the boards.
+
+### 7.4 The PR summary's Agents section
+
+Frame: `stats-pr-summary-wide-dark.png`.
+
+- After **Changes** and before **Description** in the expanded summary (section 2.3.3): heading **Agents**, then `$12.40 est. · 1h52m · 9 runs` 12 muted, then one line per role with runs: the role, `2 runs · 1h21m` muted, the cost right-aligned at 600, all 12.
+- The runs counted are those with this PR's number, plus those of the issue it closes (GitHub's `closingIssuesReferences`, read with the summary), all time: an issue's implementer, reviewers, verifier and lander are the PR's cost.
+- Left out entirely when there are no such runs, when the repository has no checkout on this host, or when reading fails: the summary is about the PR, and the Stats view says why figures are missing. It loads after the rest of the summary, so a slow read never holds back the verdict and checks.
+
+### 7.5 Where the numbers come from
+
+Only the machine that ran the agents has their transcripts, and the board's server runs on the Paseo host. So the server reads them there.
+
+1. **Find the checkout.** For each board repository, the server looks for a Paseo workspace on this host whose directory is a checkout of it: `paseo.workspaces.list()`, then `git remote get-url origin` per directory (the `remoteOf` the `/request` command already uses), then `git rev-parse --git-common-dir` to reach the primary checkout when the workspace is a linked worktree. A path set in Settings wins (7.6). None found: the no-checkout state (7.7).
+2. **Run the command.** The server runs the plugin's **own bundled** `bin/apm-flow.mjs stats --json --since <window>` with `node`, as a child process with the checkout as its working directory (decision 4). It reads that checkout's `.github/apm.example.yml` and `.github/apm.yml` for `worktreeDir` and `stats.prices`, exactly as the CLI does. A child process keeps the daemon responsive while it reads hundreds of megabytes of transcripts, and the bundled copy is the same version as the board, so the JSON contract cannot drift and nothing depends on `apm-flow` being on the daemon's `PATH`.
+3. **Group.** The command returns `{since, by, groups, runs}`. The server keeps only what the view needs: the role groups, the issue groups (`group(runs, "issue")`, imported from `workflow/lib/stats.mjs`, a pure function), and, for the PR summary, the runs per PR and issue number. Issue titles come from one GraphQL request for the issues shown (cached for an hour); an issue that cannot be read shows its number only.
+4. **Cache.** Results are cached per repository and window for 2 minutes, and one read per key runs at a time (a second caller waits for it). Refresh bypasses the cache. A read is killed after 60 seconds.
+
+New RPC in `shared/contracts.ts`:
+
+```
+agentStats({ repo, since: "24h" | "7d" | "30d" | "all", refresh? }) ->
+  { status: "ok", checkout, computedAt, since, totals, byRole: Row[], byIssue: (Row & { title })[], unpriced }
+| { status: "no-checkout" }
+| { status: "error", message }
+Row = { key, runs, activeMs, tokens: {input, output, cacheRead, cacheWrite, cacheWrite1h}, costUsd, unpriced }
+```
+
+and `prSummary` gains `agents: { totals, byRole } | null`.
+
+### 7.6 Settings
+
+Each repository's read-only **Workflow** card (section 6.9) gets one editable row, **Agent transcripts from**: the checkout found (mono, with the hint "Found from a Paseo workspace"), or an input with the placeholder `/path/to/checkout` when none was found. A path typed there is stored in the plugin settings (`stats.checkouts: { "<owner/name>": "<path>" }`, host scope) and checked on Save: it must be a git checkout whose origin is that repository ("Not a checkout of acme/widgets").
+
+### 7.7 States
+
+Frame: `stats-states-wide-light.png`.
+
+| State | Treatment |
+| --- | --- |
+| Loading (first read for this repository and window) | Totals show `–`; the headings stay, with three placeholder rows per table (`surface2` bars, no shimmer). |
+| Refetching (window changed, Refresh) | The previous figures stay; `Updated …` reads `Updating…`. |
+| No checkout on this host | In place of the figures: "No checkout of acme/widgets on this host" (16/600), "Agent statistics come from the agent transcripts on the machine that ran the agents. Open a checkout of acme/widgets as a Paseo workspace on this host, or set its path in Settings." (13 muted), and **Open Settings**. |
+| No runs in the window | "No agent runs in the last 24 hours", "Runs show here once an agent has worked in acme/widgets on this host. Try a longer window.", and **Show 7 days** (the next longer window; none for `All`). |
+| Reading failed (the command exited non-zero, timed out, or the checkout has no apm config) | The board's error banner (section 2.5) with the command's message ("Couldn't read agent statistics: apm-flow stats timed out after 60 s") and **Retry**; earlier figures stay below it. |
+| Partly priced | The cost ends in `*`; the note explains it (7.2). |
+| PR without runs | The summary's Agents section is left out (7.4). |
+
+### 7.8 Decisions
+
+1. **Where the view lives:** A. a third segment `Stats` (recommended: it is a board view and fits compact) / B. an icon button next to Settings (`ChartColumn`), keeping two segments.
+2. **Per issue:** A. the PR summary's Agents section plus the Stats view's By issue list (recommended: issue cards stay as they are) / B. also a muted cost (`$27.10`) in the meta row of every issue card that has runs.
+3. **Default window:** A. `7d` (recommended: a week of work, a fast read) / B. `30d`, the CLI's default.
+4. **How the server gets the numbers:** A. the plugin's bundled `bin/apm-flow.mjs stats --json` in a child process (recommended, 7.5) / B. import `workflow/lib/stats.mjs` into the plugin server (no process, but it reads the transcripts synchronously and would stall every other board request while it runs) / C. the `apm-flow` on the daemon's `PATH` (the version the maintainer installed, which may differ from the board's).
+5. **Finding the checkout:** A. from Paseo workspaces, with a Settings override (recommended) / B. a Settings path only.
+
+### 7.9 Not verified
+
+- Whether `paseo.workspaces.list()` returns workspaces of every project on the host to a plugin server, and their directories (the SDK types say so; not run).
+- Which `node` the child process should use: the daemon's `process.execPath` may be Paseo's bundled runtime rather than Node. The fallback is `node` from `PATH`, and the no-checkout or error state says which failed.
+- Read time on a host with months of transcripts. `apm-flow stats --since all` on this repository's overseer host (about two days of runs) was not timed for this draft.
+- Whether the daemon's `HOME` is the user's, so `~/.claude/projects` and `~/.codex/sessions` are the ones the agents wrote. It is for a daemon started by the user, which is the supported setup.
+
+### 7.10 Implementation checklist (after acceptance)
+
+1. `workflow/lib/stats.mjs`: export the number formatters; no change to the JSON contract.
+2. `shared/contracts.ts`: `agentStats` RPC, `prSummary.agents`, `stats.checkouts` in the plugin settings; a pure `statsView()` that turns the command's JSON into the RPC's rows, with tests.
+3. `server/stats.ts`: checkout discovery (workspaces, override), the child process with timeout, the cache and in-flight map, issue titles; tests with a fake `PaseoApi`, a fake runner and a fixture JSON.
+4. `client/`: the `Stats` segment and view (wide and compact), the PR summary section, the Settings row, the states in 7.7.
+5. README (the Stats view, what it reads, the estimate caveat), OVERVIEW, CHANGELOG; `docs/reports/agent-stats.md` slice 1 marked done.
