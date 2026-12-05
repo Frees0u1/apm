@@ -133,6 +133,16 @@ export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer",
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
 
+const MODEL_EFFORT_RE = new RegExp(`-(${EFFORT_LEVELS.join("|")})$`, "i");
+// Effort level encoded in a model name's depth suffix (e.g. "gemini-4-neon-medium" -> "medium"), or "".
+export const effortFromModel = (model) => {
+  const m = MODEL_EFFORT_RE.exec(String(model || "").trim());
+  return m ? m[1].toLowerCase() : "";
+};
+const usesEffortPlaceholder = (command) => Array.isArray(command) && command.some((a) => typeof a === "string" && a.includes("{effort}"));
+export const commandPassesEffort = (command) =>
+  Array.isArray(command) && command.some((a) => typeof a === "string" && (a === "--effort" || a.startsWith("--effort=")));
+
 // A tier name (providers.<name>.tiers) stands for its model; any other value is already a model id. "" means the
 // provider's (or the agent definition's) own default.
 export const resolveTier = (value, tiers = {}) => (value && Object.hasOwn(tiers || {}, value) ? tiers[value] : value || "");
@@ -145,18 +155,25 @@ export const modelListForRole = (provider, role) => toList(provider.roles?.[role
 // The primary model for a role, from providers.<name>.roles; "" when the role has none.
 export const modelForRole = (provider, role) => modelListForRole(provider, role)[0] || "";
 
-// Reasoning effort for a role (providers.<name>.efforts): explicit role -> tier of the role's primary model -> default -> "".
+// Reasoning effort for a role: explicit override -> when the command does not pass {effort}, the effort implied by the
+// role's primary model name -> explicit role -> tier of the role's primary model -> default -> "".
 export function effortForRole(provider, role, override = "") {
   if (override) return override;
+  const cmd = role === "reviewer" && Array.isArray(provider.review?.command) ? provider.review.command : provider.command;
+  if (Array.isArray(cmd) && !usesEffortPlaceholder(cmd)) return effortFromModel(modelForRole(provider, role));
   const e = provider.efforts || {};
   const rawModel = toList(provider.roles?.[role])[0] ?? "";
   return e[role] || (rawModel && Object.hasOwn(provider.tiers || {}, rawModel) ? e[rawModel] : "") || e.default || "";
 }
 
-// Reasoning effort for an issue: override -> explicit mode/size label in efforts -> the entry `models.default` names
-// (default: M takes efforts.M) -> tier of picked model -> default -> "".
+// Reasoning effort for an issue: override -> when the command does not pass {effort}, the effort implied by the chosen
+// model name -> explicit mode/size label in efforts -> the entry `models.default` names (default: M takes efforts.M) ->
+// tier of picked model -> default -> "".
 export function effortForIssue(issue, provider, catalog, override = "") {
   if (override) return override;
+  if (Array.isArray(provider.command) && !usesEffortPlaceholder(provider.command)) {
+    return effortFromModel(modelFor(issue, provider.models, catalog, provider.tiers));
+  }
   const e = provider.efforts || {};
   const { default: def, ...byLabel } = e;
   const labelHit = toList(pickModel(issue, byLabel, catalog))[0] || "";
@@ -241,6 +258,60 @@ export function defaultDepthProblem(provider) {
   const md = tierDepth(m, provider.tiers);
   if (dd < 0 || md < 0 || dd <= md) return null;
   return `models.default starts with ${def}, deeper than the M entry (${m}): unsized issues run on it`;
+}
+
+function literalModelsIn(command = []) {
+  if (!Array.isArray(command)) return [];
+  const out = [];
+  for (let i = 0; i < command.length; i++) {
+    const a = command[i];
+    if (typeof a !== "string") continue;
+    if (a === "--model" && typeof command[i + 1] === "string" && !command[i + 1].includes("{")) out.push(command[i + 1]);
+    else if (a.startsWith("--model=") && !a.includes("{")) out.push(a.slice("--model=".length));
+  }
+  return out;
+}
+
+// Doctor warning for an agy provider: command or review.command passes --effort together with a depth-suffixed model.
+// Returns { commands, models, detail } or null when fine.
+export function agyEffortProblem(provider) {
+  const tiers = provider.tiers || {};
+  const models = provider.models || {};
+  const workModels = [
+    ...Object.entries(models)
+      .filter(([k, v]) => !(k === "default" && typeof v === "string" && v !== "default" && models[v] !== undefined))
+      .flatMap(([, v]) => toList(v))
+      .map((v) => resolveTier(v, tiers)),
+    ...Object.values(provider.roles || {}).flatMap((v) => toList(v)).map((v) => resolveTier(v, tiers)),
+    ...literalModelsIn(provider.command),
+  ];
+  const reviewModels = [
+    ...modelListForRole(provider, "reviewer"),
+    ...literalModelsIn(provider.review?.command),
+  ];
+  const badCommands = [];
+  const suffixed = [];
+  if (commandPassesEffort(provider.command)) {
+    const hits = workModels.filter((m) => Boolean(effortFromModel(m)));
+    if (hits.length) {
+      badCommands.push("command");
+      suffixed.push(...hits);
+    }
+  }
+  if (commandPassesEffort(provider.review?.command)) {
+    const hits = reviewModels.filter((m) => Boolean(effortFromModel(m)));
+    if (hits.length) {
+      badCommands.push("review.command");
+      suffixed.push(...hits);
+    }
+  }
+  if (!badCommands.length) return null;
+  const unique = [...new Set(suffixed)];
+  return {
+    commands: badCommands,
+    models: unique,
+    detail: `${badCommands.join(" and ")} passes --effort together with depth-suffixed model ${unique[0]}: agy rejects --effort when the model name already carries a depth`,
+  };
 }
 
 // The state an issue ends in after a work-issue run (null: closed, no state).

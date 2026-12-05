@@ -143,9 +143,8 @@ providers: {}
 #    command: [claude, -p, "{prompt}", "--model={model}", "--effort={effort}", --dangerously-skip-permissions]
 #  agy:
 #    tiers: {light: gemini-4-carbon-low, standard: gemini-4-neon-medium, deep: gemini-4-neon-high}
-#    models: {S: standard, M: deep, Explore: standard, Design: deep, default: M}
+#    models: {S: [standard], M: [standard, deep], L: [gemini-4-neon-xhigh, deep], Explore: standard, Design: deep, default: M}
 #    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
-#    efforts: {light: low, standard: medium, deep: high, M: medium, default: medium}
 #  codex:            # list a provider here to make it a reviewer too; tiers name the model ids your account offers
 #    tiers: {standard: <a model id>, deep: <a larger model id>}   # replace both with real model ids
 #    models: {S: standard, M: deep, default: M}
