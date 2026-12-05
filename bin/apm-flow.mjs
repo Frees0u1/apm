@@ -11,6 +11,7 @@ import YAML from "yaml";
 import { dispatch } from "../workflow/lib/dispatch.mjs";
 import { failures, formatDoctor, runDoctor } from "../workflow/lib/doctor.mjs";
 import * as acks from "../workflow/lib/acks.mjs";
+import * as holds from "../workflow/lib/holds.mjs";
 import * as feedback from "../workflow/lib/feedback.mjs";
 import * as overseer from "../workflow/lib/overseer.mjs";
 import * as watchlock from "../workflow/lib/watchlock.mjs";
@@ -104,6 +105,13 @@ Work
                                             record handled signals in the state directory: every watch skips
                                             them until they leave GitHub. --id must hold the overseer claim, and
                                             is required while an overseer is online (exit 5)
+  hold <number:signal|number:comment@time>... --reason <text> [--for <dur>] [--id <overseer id>]
+                                            temporarily hold unhandled signals so watch keeps monitoring other
+                                            events while status still surfaces them with their reason (and optional
+                                            expiry, e.g. 30m, 2h, 1d). --id must hold the overseer claim (exit 5)
+  hold release <number:signal|number:comment@time>... [--id <overseer id>]
+                                            release held signals so watch reports them again
+  hold list [--json]                        list active held signals
   overseer claim [--id <yours>] [--force] | release <id> | status
                                             one overseer per repository: claim before the loop (refused while
                                             another is online; --force takes over), release at the end
@@ -220,6 +228,9 @@ const FLAGS = {
   promote: { "--provider": true },
   watch: { "--interval": true, "--id": true },
   ack: { "--id": true },
+  hold: { "--reason": true, "--for": true, "--id": true },
+  "hold release": { "--id": true },
+  "hold list": { "--json": false },
   overseer: { "--force": false, "--id": true },
   "merge-lock": { "--pr": true, "--issue": true, "--fleet": false, "--timeout": true },
   spawn: { "--id": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--brief-file": true, "--dry-run": false },
@@ -1092,9 +1103,11 @@ async function main() {
       // An overseer that is online without a live watch is not woken by anything: say so.
       const claim = overseer.activeOverseer(dir);
       const wl = readJson(path.join(dir, watchlock.WATCH_LOCK), null);
-      const noWatch = claim && (!wl || watchlock.lockGone(dir, wl)) ? `\n\nNo watch is running for overseer ${claim.id}: nothing wakes it for a maintainer comment, an approval or an ended agent. Start \`apm-flow watch --id ${claim.id}\` in the background. A signal you queued or handed to an agent is handled: ack it.` : "";
+      const noWatch = claim && (!wl || watchlock.lockGone(dir, wl)) ? `\n\nNo watch is running for overseer ${claim.id}: nothing wakes it for a maintainer comment, an approval or an ended agent. Start \`apm-flow watch --id ${claim.id}\` in the background. Ack handled signals (\`apm-flow ack\`) or hold unhandled ones (\`apm-flow hold <key> --reason ...\`), then keep the watch running.` : "";
+      const activeHolds = holds.readHolds(dir);
+      const heldText = activeHolds.length ? `\n\nHeld signals:\n${activeHolds.map((h) => `  ${holds.formatHold(h)}`).join("\n")}` : "";
       const endedText = ended.length ? `\n\nEnded without a recorded report (record each):\n${ended.map((a) => `  ${a.ref} ${a.role} (${a.why}): ${envelope.parseCommandFor(a)}`).join("\n")}` : "";
-      console.log(flag("--json") ? JSON.stringify({ ...sum, ended: ended.map(({ line, ...a }) => a), quota, needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}${quotaLine}${healedText}${endedText}${noWatch}`);
+      console.log(flag("--json") ? JSON.stringify({ ...sum, held: activeHolds, ended: ended.map(({ line, ...a }) => a), quota, needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}${quotaLine}${healedText}${heldText}${endedText}${noWatch}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
@@ -1166,7 +1179,59 @@ async function main() {
         return process.exit(watchlock.EXIT_NOT_CLAIM);
       }
       const keys = acks.addAcks(dir, [...new Set(entries.map(acks.parseAck))], { id });
+      holds.releaseHolds(dir, keys);
       return console.log(`acked ${keys.join(", ")}: every watch skips them until they leave GitHub`);
+    }
+    case "hold": {
+      const dir = stateDir(repoRoot());
+      if (sub === "list") {
+        const active = holds.readHolds(dir);
+        if (flag("--json")) return console.log(JSON.stringify(active, null, 2));
+        if (!active.length) return console.log("no held signals");
+        return active.forEach((h) => console.log(holds.formatHold(h)));
+      }
+      const checkClaim = (id, verb) => {
+        const c = overseer.currentClaim(dir);
+        if (id && c?.id !== id) {
+          console.error(`overseer ${id} does not hold the claim (${c ? `overseer ${c.id} does` : "no overseer is online"}); nothing ${verb}.`);
+          process.exit(watchlock.EXIT_NOT_CLAIM);
+        }
+        const online = !id && overseer.activeOverseer(dir);
+        if (online) {
+          console.error(`${overseer.describe(online)} is online; ${verb === "released" ? "release holds" : "hold"} with its --id. Nothing ${verb}.`);
+          process.exit(watchlock.EXIT_NOT_CLAIM);
+        }
+      };
+      if (sub === "release") {
+        const id = option("--id", null);
+        const entries = positional(2).flatMap((e) => e.split(/\s+/)).filter(Boolean);
+        const usageLine = "hold release <number:signal|number:comment@time>... [--id <overseer id>]";
+        if (!entries.length) fail(usageLine);
+        const bad = entries.filter((e) => !acks.parseAck(e));
+        if (bad.length) fail(`not number:signal or number:comment@time: ${bad.join(", ")}\n${usageLine}`);
+        checkClaim(id, "released");
+        const { released, missing } = holds.releaseHolds(dir, [...new Set(entries.map(acks.parseAck))]);
+        if (!released.length) return console.log(`not held: ${missing.join(", ")}`);
+        return console.log(`released ${released.join(", ")}${missing.length ? ` (not held: ${missing.join(", ")})` : ""}: watch will report them again if still live`);
+      }
+      const id = option("--id", null);
+      const reason = option("--reason", "");
+      const forRaw = option("--for", null);
+      const entries = positional(1).flatMap((e) => e.split(/\s+/)).filter(Boolean);
+      const usageLine = "hold <number:signal|number:comment@time>... --reason <text> [--for <dur>] [--id <overseer id>]";
+      if (!entries.length) fail(usageLine);
+      const bad = entries.filter((e) => !acks.parseAck(e));
+      if (bad.length) fail(`not number:signal or number:comment@time: ${bad.join(", ")}\n${usageLine}`);
+      if (!reason.trim()) fail(`hold requires --reason <text>\n${usageLine}`);
+      let forMs = null;
+      if (forRaw != null) {
+        forMs = holds.parseDuration(forRaw);
+        if (!forMs) fail(`invalid --for duration "${forRaw}" (use e.g. 30m, 2h, 1d)\n${usageLine}`);
+      }
+      checkClaim(id, "held");
+      const written = holds.addHolds(dir, [...new Set(entries.map(acks.parseAck))], { reason, forMs, id });
+      const until = written[0]?.until ? ` until ${written[0].until.replace(/\.\d+Z$/, "Z")}` : "";
+      return console.log(`held ${written.map((w) => w.key).join(", ")}${until}: every watch skips them while status surfaces the reason`);
     }
     case "verdict": {
       const { gh, config } = ctx();

@@ -12,9 +12,9 @@ import { readJson, writeJson } from "./state.mjs";
 export const LOCK = "overseer.json";
 export const STALE_MS = 60 * 60_000;
 export const DISPATCH_LOCK = "dispatch.lock";
-// An overseer's own records (acks/ is the signals it handled, see acks.mjs); dispatch.json (the dispatcher's),
-// deferred.txt (deferral decisions) and PAUSED* stay.
-export const OWN_RECORDS = ["agents.md", "handled.txt", "acks"];
+// An overseer's own records (acks/ is handled signals, holds/ is held signals); dispatch.json (the dispatcher's),
+// deferred.txt (issue deferral decisions) and PAUSED* stay.
+export const OWN_RECORDS = ["agents.md", "handled.txt", "acks", "holds"];
 // A claim in progress, so two claims at the same moment cannot both win; an older one was interrupted.
 const MUTEX = "overseer.claiming";
 // agents.md is changed under this one (bin/apm-flow.mjs editLedger).

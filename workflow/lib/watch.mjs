@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pruneAcks, readAcks } from "./acks.mjs";
+import { earliestHoldExpiry, pruneHolds, readHeldKeys } from "./holds.mjs";
 import { describeLock, fleetHold } from "./mergelock.mjs";
 import { audit, pool } from "./ops.mjs";
 import { isRateLimited, parseRetryAt } from "./protocol.mjs";
@@ -413,6 +414,11 @@ export async function watch(config, gh, exclude, { intervalMs = 120_000, guard =
   let lastBeat = now();
   let pausedState = fs.existsSync(path.join(dir, "PAUSED"));
   let held = null;
+  const holdWaitMs = (after) => {
+    const exp = earliestHoldExpiry(dir, after);
+    if (!exp || exp <= after) return intervalMs;
+    return Math.min(intervalMs, Math.max(1, exp - after + 50));
+  };
   for (;;) {
     guard();
     // The ledger's ghosts are closed, then the agents whose report is due are named: a spawned worker whose process
@@ -433,17 +439,19 @@ export async function watch(config, gh, exclude, { intervalMs = 120_000, guard =
     const scannedAt = now();
     const s = scan(config, gh, { withUnanswered: true });
     const sum = summarize(s);
-    pruneAcks(dir, new Set(signalKeys(sum).map((k) => k.key)), scannedAt);
-    const news = freshSignals(sum, [...exclude, ...readAcks(dir)]);
+    const liveKeys = new Set(signalKeys(sum).map((k) => k.key));
+    pruneAcks(dir, liveKeys, scannedAt);
+    pruneHolds(dir, liveKeys, scannedAt);
+    const news = freshSignals(sum, [...exclude, ...readAcks(dir), ...readHeldKeys(dir, scannedAt)]);
     if (news.length) return `new signal: ${news.join(", ")}`;
     const q = evaluateQuotaGate(config, dir, "implementer", { now: scannedAt });
     if (q.status === "paused") {
       if (!pausedState) return `quota guard: ${q.message}`;
       const minWait = Math.min(intervalMs, 5_000);
-      const waitMs = q.earliestResetAt && q.earliestResetAt > scannedAt
+      const qWait = q.earliestResetAt && q.earliestResetAt > scannedAt
         ? Math.min(intervalMs, Math.max(minWait, q.earliestResetAt - scannedAt + 1_000))
         : intervalMs;
-      await sleep(waitMs);
+      await sleep(Math.min(qWait, holdWaitMs(scannedAt)));
       continue;
     }
     const handled = new Set([...numbersIn(path.join(dir, "handled.txt")), ...numbersIn(path.join(dir, "deferred.txt"))]);
@@ -463,7 +471,7 @@ export async function watch(config, gh, exclude, { intervalMs = 120_000, guard =
       }
     }
     if (fresh.length) return `ready to dispatch: ${fresh.join(" ")}`;
-    await sleep(intervalMs);
+    await sleep(holdWaitMs(scannedAt));
   }
 }
 
