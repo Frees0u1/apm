@@ -9,7 +9,7 @@ import {
   agentStats, longerWindow, STATS_FIRST, STATS_PAGE, STATS_WINDOWS, statsCheckouts, tokenTotal, WINDOW_TEXT,
   type AgentStats, type IssueRow, type StatsRow, type StatsWindow,
 } from "../shared/contracts";
-import { human, minutes, money } from "../workflow/lib/stats-view.mjs";
+import { human, minutes, money } from "../shared/stats-view.mjs";
 import { age } from "./format";
 import { Banner, Btn, MONO, msg, open, PickRow, Sheet, TABULAR, useUi } from "./kit";
 

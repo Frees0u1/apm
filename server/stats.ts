@@ -173,8 +173,8 @@ const execFileP = promisify(execFile);
 const MAX_BUFFER = 64 * 1024 * 1024; // the JSON lists every run
 export const statsTimeout = (window: StatsWindow) => (window === "all" ? 120_000 : 60_000);
 
-// The plugin's own bin/apm-flow.mjs, the same version as the board: found by walking up from this module.
-export function bundledCli(from = dirname(fileURLToPath(import.meta.url))): string | null {
+// The plugin's own bin/apm-flow.mjs, the same version as the board: found by walking up from a directory.
+export function bundledCli(from: string): string | null {
   for (let dir = from, i = 0; i < 6; i++, dir = dirname(dir)) {
     const cli = join(dir, "bin", "apm-flow.mjs");
     if (existsSync(cli)) return cli;
@@ -182,10 +182,46 @@ export function bundledCli(from = dirname(fileURLToPath(import.meta.url))): stri
   return null;
 }
 
+// This module's directory, or null. Paseo bundles the plugin server and evaluates it from memory, where
+// import.meta.url is undefined (fileURLToPath(undefined) threw "The \"path\" argument must be of type string",
+// issue #50); it is set only when the file runs unbundled (tests, development).
+export function moduleDir(url: unknown): string | null {
+  try {
+    return typeof url === "string" || url instanceof URL ? dirname(fileURLToPath(url)) : null;
+  } catch {
+    return null;
+  }
+}
+
+// The installed plugin's directory, from Paseo itself: every plugin process gets PASEO_CLI (and PASEO_HOME, which
+// selects the same daemon home). "apm" is the id in paseo-plugin.json.
+export async function installedPluginDir(): Promise<string | null> {
+  const out = (await execFileP(process.env.PASEO_CLI || "paseo", ["plugin", "ls", "apm", "--json"], { timeout: 15_000 })).stdout;
+  const list = JSON.parse(out) as { path?: unknown }[] | { path?: unknown };
+  const dir = (Array.isArray(list) ? list[0] : list)?.path;
+  return typeof dir === "string" && dir ? dir : null;
+}
+
+// The bundled CLI: next to this module when it runs unbundled, else in the installed plugin's directory. A found path
+// is kept for the life of the process; a failed lookup is retried on the next request.
+let found: string | null = null;
+// opts.url replaces import.meta.url in tests, undefined included (a default parameter would ignore an undefined).
+export async function locateCli(opts: { url?: unknown; pluginDir?: () => Promise<string | null> } = {}): Promise<string | null> {
+  const pluginDir = opts.pluginDir ?? installedPluginDir;
+  const here = moduleDir("url" in opts ? opts.url : import.meta.url);
+  const local = here ? bundledCli(here) : null;
+  if (local) return local;
+  if (found && existsSync(found)) return found;
+  const dir = await pluginDir().catch(() => null);
+  found = dir ? bundledCli(dir) : null;
+  return found;
+}
+
 // Runs the bundled CLI with this process's runtime. Paseo's plugin process may be its Electron helper rather than Node;
 // ELECTRON_RUN_AS_NODE makes it act as Node (Node ignores it). If that runtime cannot start, `node` from PATH is tried.
-export async function runBundled(cwd: string, window: StatsWindow, cli = bundledCli()): Promise<string> {
-  if (!cli) throw new Error("Couldn't find the board's bundled apm-flow (bin/apm-flow.mjs).");
+export async function runBundled(cwd: string, window: StatsWindow, given?: string | null): Promise<string> {
+  const cli = given ?? (await locateCli());
+  if (!cli) throw new Error("Couldn't find the board's bundled apm-flow (bin/apm-flow.mjs): this module has no file URL, and `paseo plugin ls apm` did not name the plugin's directory.");
   const timeout = statsTimeout(window);
   const args = [cli, "stats", "--json", "--since", window];
   const opts = { cwd, timeout, maxBuffer: MAX_BUFFER, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } };
