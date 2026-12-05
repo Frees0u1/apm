@@ -159,17 +159,20 @@ export const pidAlive = (pid) => {
   }
 };
 
-// Agents recorded as running with a pid (started by `apm-flow spawn`) whose process has ended: their report is due.
-// [{ ref, role, number, pr, id, provider, pid, line }]
-export function endedAgents(text, alive = pidAlive) {
+// Running lines whose report is due: the agent's process (recorded by `apm-flow spawn`) is gone, or `reported(agent)`
+// finds a report of its role on GitHub newer than the line, which no one recorded yet. Lines without a pid (subagents)
+// are due only when reported. [{ ref, role, number, pr, id, provider, pid, since, why, line }]
+export function endedAgents(text, alive = pidAlive, reported = () => false) {
   return String(text || "")
     .split("\n")
-    .map((line) => ({ line, m: /^(PR #|#)(\d+) (\S+) running -> /.exec(line), pid: Number(/ · pid:(\d+)/.exec(line)?.[1]) }))
-    .filter((x) => x.m && x.pid > 0 && !alive(x.pid))
+    .map((line) => ({ line, m: /^(PR #|#)(\d+) (\S+) running -> .* · since (\S+)/.exec(line), pid: Number(/ · pid:(\d+)/.exec(line)?.[1]) || null }))
+    .filter((x) => x.m)
     .map(({ line, m, pid }) => ({
-      ref: `${m[1]}${m[2]}`, role: m[3], number: Number(m[2]), pr: m[1] === "PR #", pid, line,
+      ref: `${m[1]}${m[2]}`, role: m[3], number: Number(m[2]), pr: m[1] === "PR #", pid, since: m[4], line,
       id: / · id:(\S+)/.exec(line)?.[1] ?? null, provider: / · provider:(\S+)/.exec(line)?.[1] ?? null,
-    }));
+    }))
+    .map((a) => ({ ...a, why: a.pid && !alive(a.pid) ? `pid ${a.pid} gone` : reported(a) ? "report posted" : null }))
+    .filter((a) => a.why);
 }
 
 // The command that records an ended agent's report.

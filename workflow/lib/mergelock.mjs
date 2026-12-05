@@ -66,7 +66,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Waits for the lock (another lander's turn), then with fleet for the other agents to finish. Refreshes the lock
 // while it waits. { ok: true, lock } or, after timeoutMs, { ok: false, other } (another lander still holds it) or
 // { ok: false, busy } (agents still run; the fleet hold is dropped again, the lock kept for the lander to release).
-export async function acquire(dir, { pr, issue = null, fleet = false, timeoutMs = 30 * 60_000, intervalMs = 30_000, alive = pidAlive, log = () => {} }) {
+// ledger() returns the agents.md text the fleet wait judges (the CLI heals it and leaves out agents whose report is due).
+export async function acquire(dir, { pr, issue = null, fleet = false, timeoutMs = 30 * 60_000, intervalMs = 30_000, alive = pidAlive, log = () => {}, ledger = null }) {
   const until = Date.now() + timeoutMs;
   let t;
   for (;;) {
@@ -80,8 +81,9 @@ export async function acquire(dir, { pr, issue = null, fleet = false, timeoutMs 
   const before = t.lock;
   for (;;) {
     const held = takeLock(dir, { pr, fleet: true }).lock;
-    const ledger = path.join(dir, "agents.md");
-    const busy = busyAgents(fs.existsSync(ledger) ? fs.readFileSync(ledger, "utf8") : "", { pr, issue }, alive);
+    const agentsFile = path.join(dir, "agents.md");
+    const text = ledger ? await ledger() : fs.existsSync(agentsFile) ? fs.readFileSync(agentsFile, "utf8") : "";
+    const busy = busyAgents(text, { pr, issue }, alive);
     if (!busy.length) return { ok: true, lock: held };
     if (Date.now() >= until) {
       if (!before.fleet) writeJson(file(dir), { ...held, fleet: false });
