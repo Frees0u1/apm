@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: read
 
 concurrency:
   group: release
@@ -22,6 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Tag and publish v<version> if it is new
         env:
           GH_TOKEN: ${{ github.token }}
@@ -33,18 +36,20 @@ jobs:
             echo "$tag is already released"
             exit 0
           fi
+          release_commit=$(node scripts/check-release.mjs publish "$GITHUB_SHA")
           # The notes are the version's own CHANGELOG section; a bump without one is a mistake, not a release.
-          awk -v h="## [$v]" 'index($0, h) == 1 {found = 1; next} found && /^## \[/ {exit} found' CHANGELOG.md > notes.md
+          git show "$release_commit:CHANGELOG.md" | awk -v h="## [$v]" 'index($0, h) == 1 {found = 1; next} found && /^## \[/ {found = 0} found' > notes.md
           if ! grep -q '[^[:space:]]' notes.md; then
             echo "::error::CHANGELOG.md has no '## [$v]' section; move the entries under it before releasing"
             exit 1
           fi
           if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
-            echo "$tag exists; publishing its release"
+            if [ "$(git rev-parse "$tag^{commit}")" != "$release_commit" ]; then
+              echo "::error::$tag already points to a different commit"
+              exit 1
+            fi
           else
-            git tag "$tag" "$GITHUB_SHA"
+            git tag "$tag" "$release_commit"
             git push origin "refs/tags/$tag"
           fi
-          pre=()
-          case "$v" in *-*) pre=(--prerelease) ;; esac # 1.0.0-rc.1 is not the latest release
-          gh release create "$tag" --verify-tag ${pre[@]+"${pre[@]}"} --title "$tag" --notes-file notes.md
+          gh release create "$tag" --verify-tag --title "$tag" --notes-file notes.md

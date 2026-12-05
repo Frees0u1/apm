@@ -8,9 +8,14 @@ import { devVersion, SEMVER } from "../workflow/lib/devversion.mjs";
 
 test("dev version: major.minor of the latest release tag, commits since it, then the short hash", () => {
   assert.equal(devVersion({ tag: "v0.5.0", packageVersion: "0.5.0", count: 13, hash: "0211f54" }), "0.5.13-0211f54");
-  assert.equal(devVersion({ tag: "v0.6.2", packageVersion: "0.6.2", count: 0, hash: "ABCDEF1" }), "0.6.0-abcdef1");
+  assert.equal(devVersion({ tag: "v0.6.2", packageVersion: "0.6.2", count: 1, hash: "ABCDEF1" }), "0.6.1-abcdef1");
   // No release tag yet: package.json's version is the base.
   assert.equal(devVersion({ tag: null, packageVersion: "0.5.0", count: 40, hash: "1a2b3c4" }), "0.5.40-1a2b3c4");
+});
+
+test("dev version: the tagged release has a plain version", () => {
+  assert.equal(devVersion({ tag: "v0.6.2", packageVersion: "0.6.2", count: 0, hash: "abcdef1" }), "0.6.2");
+  assert.equal(devVersion({ tag: "v0.6.2", packageVersion: "0.6.3", count: 0, hash: "abcdef1" }), "0.6.0-abcdef1");
 });
 
 test("dev version: every result is valid semver, even when the hash is all digits with a leading zero", () => {
@@ -42,7 +47,10 @@ test("pack-main: stamps a copy of HEAD and leaves the working tree and package.j
   git("commit", "-qam", "three");
   const hash = git("rev-parse", "--short=7", "HEAD");
   const script = path.resolve(import.meta.dirname, "..", "scripts", "pack-main.mjs");
-  const tgz = execFileSync(process.execPath, [script], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const pack = () => execFileSync(process.execPath, [script], {
+    cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+  }).trim();
+  const tgz = pack();
   try {
     assert.match(tgz, new RegExp(`demo-0\\.5\\.2-${hash}\\.tgz$`));
     assert.ok(fs.existsSync(tgz));
@@ -50,5 +58,13 @@ test("pack-main: stamps a copy of HEAD and leaves the working tree and package.j
     assert.equal(git("status", "--porcelain"), "");
   } finally {
     fs.rmSync(path.dirname(path.dirname(tgz)), { recursive: true, force: true });
+  }
+  git("tag", "v0.5.0-preview");
+  git("checkout", "v0.5.0");
+  const release = pack();
+  try {
+    assert.equal(path.basename(release), "demo-0.5.0.tgz");
+  } finally {
+    fs.rmSync(path.dirname(path.dirname(release)), { recursive: true, force: true });
   }
 });

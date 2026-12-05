@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Packs the checked-out commit (HEAD of the primary checkout, after `git pull --ff-only`) as a build of
-// <major>.<minor>.<commits since the latest release tag>-<short hash> and prints the .tgz path. It exports a copy of
+// Packs HEAD of the primary checkout and prints the .tgz path. A tagged release gets its plain version.
+// Later builds use <major>.<minor>.<commits since the latest release tag>-<short hash>. It exports a copy of
 // the commit and stamps the copy, so the working tree and package.json stay untouched. Used by
 // .github/apm/post-merge.md; it needs only git, node and npm, not an installed apm-flow (which may be too old to
 // read the merged config).
@@ -21,7 +21,7 @@ try {
 }
 let tag = null;
 try {
-  tag = git("describe", "--tags", "--match", "v[0-9]*", "--abbrev=0", "HEAD");
+  tag = git("describe", "--tags", "--match", "v[0-9]*", "--exclude", "*-*", "--exclude", "*+*", "--abbrev=0", "HEAD");
 } catch {
   // No release tag reachable: package.json's version is the base, counted from the first commit.
 }

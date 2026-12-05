@@ -39,6 +39,8 @@ Skills and the verifier agent are installed into other people's agents, so a cha
 
 ## Release
 
-**Builds from `main` are not releases.** Nothing is committed per merge. After each merge, the repository's post-merge steps install a build named `<major>.<minor>.<x>-<short hash>`, for example `0.5.13-0211f54`: the latest release tag's major and minor, `x` the number of commits on `main` since that tag, and the merged commit's 7-character hash (`scripts/pack-main.mjs`; `workflow/lib/devversion.mjs`). `apm-flow version` and the installed skills carry it, so `apm-flow doctor` shows a machine that has not caught up. Only a release PR, below, moves the minor.
+**Builds from `main`.** The tagged release commit packs as its plain release version. Later commits pack as `<major>.<minor>.<x>-<short hash>`, for example `0.6.13-0211f54`, where `x` counts commits since the release tag. The pack step stamps a copy. `apm-flow version`, installed skills and doctor report that build version.
+
+**Choose the version.** Default to the next patch in the latest released series, starting from `0.6.0`. Only the repository owner can authorize the next minor by approving the release PR with the exact review body `/release-minor X.Y.0` (for example `/release-minor 0.7.0`). This approval must cover the proposed release head under the usual landing rules.
 
 In one PR, bump `version` in `package.json` (SemVer, `npm version <x.y.z> --no-git-tag-version`) and move the CHANGELOG entries under a new `## [<version>] - <date>` heading. When it merges, the Release workflow tags `v<version>` on that commit and publishes a GitHub Release with that CHANGELOG section; it fails if the section is missing, and skips a version already released (run it by hand from the Actions tab to retry). Never tag by hand. There is no npm publish; users install with `npm i -g github:<owner>/apm#v<version>`.

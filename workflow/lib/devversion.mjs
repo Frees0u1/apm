@@ -2,7 +2,7 @@
 // come from the latest release tag (v<major>.<minor>.<patch>), x is the number of commits on main since that tag, and
 // hash is the merged commit's short hash. Only a release PR (a version bump the Release workflow tags) moves the
 // minor; nothing is committed per merge, so concurrent PRs never conflict on package.json.
-// Pure: scripts/pack-main.mjs reads git and calls this.
+// At the release commit itself, use the stable version. scripts/pack-main.mjs supplies the tag and commit count.
 
 // A numeric prerelease identifier with a leading zero is not valid semver, and a short hash can be all digits.
 const identifier = (hash) => (/^0\d+$/.test(hash) ? `g${hash}` : hash);
@@ -13,6 +13,7 @@ export function devVersion({ tag = null, packageVersion, count, hash }) {
   if (!base) throw new Error(`no base version: tag ${tag}, package.json ${packageVersion}`);
   if (!Number.isInteger(count) || count < 0) throw new Error(`commit count must be a non-negative integer, got ${count}`);
   if (!/^[0-9a-f]{7,40}$/i.test(hash || "")) throw new Error(`hash must be a short git hash, got ${hash}`);
+  if (count === 0 && tag === `v${packageVersion}` && /^v\d+\.\d+\.\d+$/.test(tag)) return packageVersion;
   return `${base[1]}.${base[2]}.${count}-${identifier(hash.toLowerCase())}`;
 }
 

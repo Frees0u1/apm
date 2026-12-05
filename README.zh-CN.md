@@ -148,6 +148,8 @@ stateDiagram-v2
 | 用于设计评审的 Figma | [docs/figma-design-review.md](docs/figma-design-review.md) |
 | 反馈、开发、版本与发布 | [docs/development.md](docs/development.md) |
 
+正式版默认在 `0.6.x` 系列逐个递增补丁版本，版本号不带后缀。只有仓库所有者可以授权升到下一个次版本。发布标签之后的日常构建会带提交哈希。
+
 另见：[workflow/spec/](workflow/spec/)（协议）、[CONTRIBUTING.md](CONTRIBUTING.md)、[SECURITY.md](SECURITY.md)、[CHANGELOG.md](CHANGELOG.md)，以及设计记录 [docs/workflow-kit-plan.md](docs/workflow-kit-plan.md)。
 
 ## 反馈与贡献
