@@ -1,5 +1,6 @@
 // The report envelope every agent ends with, and the overseer's routing table. Spec: workflow/spec/report.md.
 // The overseer reads only formatLine() output and acts by ROUTES; it never opens transcripts or diffs.
+import { hasMarker } from "../../shared/markers.mjs";
 import { isTrustedActor, marker } from "./protocol.mjs";
 
 export const FENCE = "apm-report";
@@ -134,7 +135,7 @@ export const routeOf = (r) => ROUTES[r.role][r.status];
 
 // The comment that carries the report on GitHub: the marker, then the agent's message (details first, block last).
 export const reportComment = (text) => `${REPORT_MARKER}\n${String(text).trim()}\n`;
-export const isReportComment = (body = "") => body.trimStart().startsWith(REPORT_MARKER);
+export const isReportComment = (body = "") => hasMarker(body, "report");
 // Reports count only from a maintainer's login, or with identity: app the App's bot login; anyone else could forge one.
 export const trustedReport = (item, config) => isReportComment(item.body) && isTrustedActor(item.login, item.bot, config);
 // The newest trusted report among comment items ({ body, login, bot, at }), or "".

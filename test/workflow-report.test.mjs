@@ -5,7 +5,7 @@ import test from "node:test";
 import { decide } from "../workflow/hooks/overseer-guard.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { hasGuard, withGuard, withoutGuard } from "../workflow/lib/hooks.mjs";
-import { extractReport, formatLine, HEAD_PLACEHOLDER, latestReport, missEntry, needsHead, NEXTS, recordLine, reportComment, reportSchema, reportTemplate, ROUTES, routeOf, routingTable, statusOf } from "../workflow/lib/report.mjs";
+import { isReportComment, extractReport, formatLine, HEAD_PLACEHOLDER, latestReport, missEntry, needsHead, NEXTS, recordLine, reportComment, reportSchema, reportTemplate, ROUTES, routeOf, routingTable, statusOf } from "../workflow/lib/report.mjs";
 
 const PKG = path.join(KIT_ROOT, "..");
 const base = { v: 1, role: "implementer", issue: 12, pr: 34, status: "awaiting-approval", next: "verify", needs: null, summary: "Added the export button" };
@@ -282,4 +282,10 @@ test("report head: required on a verifier's pass and fail, a full lowercase SHA,
   assert.deepEqual(extractReport(block({ ...v, status: "failed", next: "retry" })).errors, []);
   const impl = { v: 1, role: "implementer", issue: 1, pr: 4, status: "awaiting-approval", next: "verify", needs: null, summary: "ok" };
   assert.match(extractReport(block({ ...impl, head: sha })).errors.join(), /head is only for the verifier/);
+});
+
+test("isReportComment: apm:report among the leading marker lines, not further down", () => {
+  assert.equal(isReportComment(reportComment("x")), true);
+  assert.equal(isReportComment("<!-- apm:design-review -->\n<!-- apm:report -->\nx"), true);
+  assert.equal(isReportComment("x\n<!-- apm:report -->"), false);
 });

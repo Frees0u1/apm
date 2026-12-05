@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  agyEffortProblem, blockedReply, branchFor, commandPassesEffort, defaultDepthProblem, describeSize, effortForIssue, effortFromModel, modelChoice, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, parseRetryAt, pickIssue, phaseOf, resumeSignal, stateAfter, tickChecklist, userSignal,
+  agyEffortProblem, blockedReply, branchFor, commandPassesEffort, defaultDepthProblem, describeSize, effortForIssue, effortFromModel, modelChoice, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, parseRetryAt, isBlockerNote, pickIssue, phaseOf, resumeSignal, stateAfter, tickChecklist, userSignal,
 } from "../workflow/lib/protocol.mjs";
 
 const opts = { maintainers: ["alice"], agents: ["claude", "codex"] };
@@ -324,4 +324,11 @@ test("phaseOf reads the leading run of marker lines; the last phase marker wins"
   assert.equal(phaseOf("see <!-- apm:design-review -->"), null);
   assert.equal(phaseOf("<!-- apm:note -->\ntext"), null);
   assert.equal(phaseOf(""), null);
+});
+
+test("isBlockerNote reads the leading marker lines too; CRLF is accepted", () => {
+  assert.equal(isBlockerNote("<!-- apm:blocked -->\ntext"), true);
+  assert.equal(isBlockerNote("<!-- apm:report -->\n<!-- apm:blocked -->\ntext"), true);
+  assert.equal(isBlockerNote("text\n<!-- apm:blocked -->"), false);
+  assert.equal(phaseOf("<!-- apm:report -->\r\n<!-- apm:design-review -->\r\n[claude] x"), "design-review");
 });

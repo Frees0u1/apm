@@ -1,6 +1,6 @@
 // The workflow protocol as code: states, markers, signals and results. Normative text: workflow/spec/states.md.
 
-import { PHASES, phaseOf } from "../../shared/markers.mjs";
+import { hasMarker, PHASES, phaseOf } from "../../shared/markers.mjs";
 
 export const STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"];
 export const PR_STATES = ["Working", "PendingDesign", "PendingReview", "Blocked"];
@@ -10,11 +10,10 @@ export const VERDICT_LABELS = { pass: "Verdict:Pass", fail: "Verdict:Fail" };
 // Phase markers (shared/markers.mjs) move the line after which maintainer input counts as new; the others only mark agent text.
 export { PHASES, phaseOf };
 export const marker = (name) => `<!-- apm:${name} -->`;
-const BLOCKED_RE = /^\s*<!-- apm:blocked -->/;
 // Any `<!-- tool:word -->` first line is an automation's comment, including a repository's own tools.
 const ANY_MARKER_RE = /^\s*<!-- [\w-]+:[\w-]+/;
 
-export const isBlockerNote = (body = "") => BLOCKED_RE.test(body);
+export const isBlockerNote = (body = "") => hasMarker(body, "blocked");
 
 // item: { body, at, login, bot, approved?, changes?, commit? } — a comment, review or inline comment, oldest first or
 // not; commit is the commit a review was given on.
