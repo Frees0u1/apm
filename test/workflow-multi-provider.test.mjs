@@ -258,6 +258,16 @@ test("cli: quota set edits .github/apm.yml directly and clears PAUSED; model --j
   assert.equal(parsed.effort, "xhigh");
   assert.equal(parsed.permissionMode, "accept-edits");
 
+  const gemPlan = run("model", "planner", "--provider", "agy:gemini", "--json");
+  assert.equal(gemPlan.status, 0, gemPlan.stderr);
+  const gp = JSON.parse(gemPlan.stdout);
+  assert.equal(gp.model, "gemini-4-neon-high");
+  assert.equal(gp.effort, "high", "agy model --json reports effort implied by chosen model name");
+
+  const gemSetup = run("model", "setup", "--provider", "agy:gemini", "--json");
+  assert.equal(gemSetup.status, 0, gemSetup.stderr);
+  assert.equal(JSON.parse(gemSetup.stdout).effort, "low");
+
   const rPool = run("quota", "set", "--provider", "agy:gemini", "--pause", "88");
   assert.equal(rPool.status, 0, rPool.stderr);
   assert.match(fs.readFileSync(path.join(repo, ".github", "apm.yml"), "utf8"), /agy:gemini[\s\S]*pausePercent:\s*88/);
@@ -346,4 +356,5 @@ test("doctor: warns when a configured agy command passes --effort with a depth-s
   assert.equal(w.level, "warn");
   assert.match(w.detail, /--effort/);
   assert.match(w.detail, /gemini-4-neon-/);
+  assert.match(w.fix, /providers\.agy\.command/, "fix points to the base providers.agy.command where --effort was set");
 });

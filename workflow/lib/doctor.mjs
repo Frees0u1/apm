@@ -9,7 +9,7 @@ import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, LEVEL, WRAPPE
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
 import { applyLocalPermissions, readPermissions, supportsLocalPermissions } from "./permissions.mjs";
-import { agyEffortProblem, defaultDepthProblem, isMaintainer } from "./protocol.mjs";
+import { agyEffortProblem, commandPassesEffort, defaultDepthProblem, isMaintainer } from "./protocol.mjs";
 import { allParticipatingProviders, allParticipatingTargets, applyPermissionMode, HEADLESS_ACCESS, isUnsandboxed, parseTarget, PROVIDERS, resolveProvider, roleProviders } from "./providers.mjs";
 import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
@@ -309,8 +309,13 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
     if (!isAgy(adapter)) continue;
     const problem = agyEffortProblem(adapter);
     if (problem) {
-      const where = `providers.${target.replace(":", ".pools.")}`;
-      add(check(`agy.effort.${target}`, false, problem.detail, `remove --effort from ${problem.commands.map((c) => `${where}.${c}`).join(" and ")} in ${CONFIG_PATH}; agy chooses effort from the model name`, "warn"));
+      const { provider: baseName, pool } = parseTarget(target);
+      const poolCfg = pool ? config.providers?.[baseName]?.pools?.[pool] : null;
+      const keyFor = (cmdKey) => {
+        const poolCmd = cmdKey === "review.command" ? poolCfg?.review?.command : poolCfg?.command;
+        return pool && commandPassesEffort(poolCmd) ? `providers.${baseName}.pools.${pool}.${cmdKey}` : `providers.${baseName}.${cmdKey}`;
+      };
+      add(check(`agy.effort.${target}`, false, problem.detail, `remove --effort from ${problem.commands.map(keyFor).join(" and ")} in ${CONFIG_PATH}; agy chooses effort from the model name`, "warn"));
     }
   }
 
