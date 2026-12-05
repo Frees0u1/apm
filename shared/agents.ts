@@ -224,3 +224,15 @@ export function agentLabel(a: CardAgent, ref: string, pressable: boolean): strin
 }
 export const rowLabel = (list: CardAgent[], ref: string) =>
   `Agents on ${ref}: ${list.map((a) => `${a.name} ${a.role} ${STATE_WORD[a.status]}`).join(", ")}. Open`;
+
+// The profile sheet's wording for the conversation button (issue #94): what it opens, or why there is nothing to open.
+// An agent that has no Paseo snapshot (archived, deleted, or only in the ledger) leads to the overseer's conversation, or to nothing.
+export type ProfileAction = { kind: "open"; label: string; note: string | null } | { kind: "none"; note: string };
+export function profileAction(a: Pick<CardAgent, "open">, pressable: boolean): ProfileAction {
+  if (a.open && pressable) {
+    return a.open === "overseer"
+      ? { kind: "open", label: "Open overseer conversation", note: "This agent runs inside the overseer's conversation, so the button opens that." }
+      : { kind: "open", label: "Open conversation", note: null };
+  }
+  return { kind: "none", note: a.open ? "Paseo navigation is not available here." : "No Paseo conversation: the agent is archived or gone, or was never a Paseo agent." };
+}

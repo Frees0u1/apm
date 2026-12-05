@@ -1,18 +1,18 @@
 // Agent avatars on PR and issue cards (docs/design.md 2.6): one avatar per current or past agent, the provider's own
 // shape and face, the role's shade of that provider's family and its badge, a Docker-style name. Active agents pulse
-// with a breathing ring in their own shade; past agents have no ring. Pressing opens the agent in Paseo.
+// with a breathing ring in their own shade; past agents have no ring. Pressing opens the agent's profile, whose button opens it in Paseo.
 import { useAgents, type Group, type AgentRef } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Animated, Easing, Platform, Pressable, Text, View, type ViewStyle } from "react-native";
 import {
-  AGENT_COLORS, AGENT_ROLES, agentLabel, cardAgents, issueCardAgents, ROLE_ICON, ROLE_LABEL, rowLabel, stateWord, statusRank, time, visibleAgents,
+  AGENT_COLORS, AGENT_ROLES, agentLabel, agentWho, cardAgents, issueCardAgents, profileAction, ROLE_ICON, ROLE_LABEL, rowLabel, stateWord, statusRank, time, visibleAgents,
   type AgentProvider, type CardAgent, type PaseoAgentInfo,
 } from "../shared/agents";
 import type { LedgerAgentView } from "../shared/contracts";
 import { age } from "./format";
-import { Sheet, TABULAR, useUi } from "./kit";
+import { Btn, Sheet, TABULAR, useUi } from "./kit";
 
 type AgentsCtx = { snapshots: Map<string, PaseoAgentInfo>; overseers: Map<string, string>; openAgent?: (agentId: string) => void };
 const AgentsContext = createContext<AgentsCtx | null>(null);
@@ -126,7 +126,10 @@ function Face({ provider, size: s, fill }: { provider: AgentProvider; size: numb
   }
 }
 
-// Slow breathing glow around an active (running) avatar, matched to its color scheme.
+// One half of a breath. Issue #94: the first version (0.4-1 opacity, 1.04 scale) was too faint to notice at a glance.
+const BREATH_MS = 1000;
+
+// Breathing glow around an active (running) avatar, matched to its color scheme.
 // Respects reduceMotion by rendering a static solid ring.
 function RunningRing({ size, radius, color }: { size: number; radius: ReturnType<Shape["radius"]>; color: string }) {
   const { reduceMotion } = useUi();
@@ -140,8 +143,8 @@ function RunningRing({ size, radius, color }: { size: number; radius: ReturnType
     const useNativeDriver = Platform.OS !== "web";
     const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(breath, { toValue: 1, duration: 1200, easing: Easing.inOut(Easing.sin), useNativeDriver }),
-        Animated.timing(breath, { toValue: 0, duration: 1200, easing: Easing.inOut(Easing.sin), useNativeDriver }),
+        Animated.timing(breath, { toValue: 1, duration: BREATH_MS, easing: Easing.inOut(Easing.sin), useNativeDriver }),
+        Animated.timing(breath, { toValue: 0, duration: BREATH_MS, easing: Easing.inOut(Easing.sin), useNativeDriver }),
       ]),
     );
     loop.start();
@@ -153,12 +156,15 @@ function RunningRing({ size, radius, color }: { size: number; radius: ReturnType
       <View pointerEvents="none" style={{ position: "absolute", left: -4, top: -4, width: size + 8, height: size + 8, borderWidth: 2, borderStyle: "solid", borderColor: color, ...grow(radius, 4) }} />
     );
   }
-  const ringOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] });
-  const ringScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.99, 1.04] });
-  const glowOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0.06, 0.36] });
-  const glowScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.98, 1.1] });
+  const ringOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0.2, 1] });
+  const ringScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1.14] });
+  const glowOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0, 0.75] });
+  const haloOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0, 0.22] });
+  const glowScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1.45] });
   return (
     <>
+      <Animated.View pointerEvents="none" style={{ position: "absolute", left: -6, top: -6, width: size + 12, height: size + 12, backgroundColor: color,
+        ...grow(radius, 6), opacity: haloOpacity, transform: [{ scale: glowScale }] }} />
       <Animated.View pointerEvents="none" style={{ position: "absolute", left: -6, top: -6, width: size + 12, height: size + 12, borderWidth: 2, borderStyle: "solid", borderColor: color,
         ...grow(radius, 6), opacity: glowOpacity, transform: [{ scale: glowScale }] }} />
       <Animated.View pointerEvents="none" style={{ position: "absolute", left: -4, top: -4, width: size + 8, height: size + 8, borderWidth: 2, borderStyle: "solid", borderColor: color,
@@ -198,6 +204,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
   const { c, touch } = useUi();
   const { list, press } = useCardAgents(item, activeOnly);
   const [listOpen, setListOpen] = useState(false);
+  const [profile, setProfile] = useState<CardAgent | null>(null);
   if (!list.length) return null;
   const { shown, hidden } = visibleAgents(list);
   const size = touch ? 28 : 24;
@@ -210,40 +217,36 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
     </View>
   ) : null;
   // Mounted only while open: every PR card would otherwise hold a closed host Modal.
+  const profileSheet = profile ? <AgentProfile agent={profile} refText={refText} onOpen={press(profile)} onClose={() => setProfile(null)} /> : null;
   const sheet = listOpen ? <AgentsSheet title={`Agents on ${refText}`} list={list} refText={refText} press={press} open onClose={() => setListOpen(false)} /> : null;
   // Touch: the whole row is one target of at least 44, opening the agent, or the list when there are several.
   if (touch) {
-    const one = list.length === 1 ? press(list[0]) : null;
-    const onPress = list.length === 1 ? one : () => setListOpen(true);
-    const label = list.length === 1 ? agentLabel(list[0], refText, !!one) : rowLabel(list, refText);
+    const only = list.length === 1 ? list[0] : null;
+    const onPress = only ? () => setProfile(only) : () => setListOpen(true);
+    const label = only ? profileLabel(only, refText) : rowLabel(list, refText);
     return (
       <>
-        <Pressable accessibilityRole={onPress ? "button" : "image"} accessibilityLabel={label} disabled={!onPress} onPress={onPress ?? undefined} hitSlop={8}
+        <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={8}
           style={({ pressed }) => ({ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 6, opacity: pressed ? 0.85 : 1 })}>
           {shown.map((a) => <AgentAvatar key={a.id} agent={a} size={size} cut={c.surface1} />)}
           {more}
         </Pressable>
         {sheet}
+        {profileSheet}
       </>
     );
   }
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 4, paddingRight: 6, paddingVertical: 4, flexShrink: 0 }}>
       {shown.map((a) => {
-        const onPress = press(a);
-        const label = agentLabel(a, refText, !!onPress);
-        return onPress ? (
-          <Pressable key={a.id} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={6}
+        const label = profileLabel(a, refText);
+        return (
+          <Pressable key={a.id} accessibilityRole="button" accessibilityLabel={label} onPress={() => setProfile(a)} hitSlop={6}
             // @ts-expect-error react-native-web renders `title` as the tooltip; RN's types do not declare it.
-            title={label}
+            title={agentLabel(a, refText, false)}
             style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}>
             <AgentAvatar agent={a} size={size} cut={c.surface1} />
           </Pressable>
-        ) : (
-          // @ts-expect-error see above
-          <View key={a.id} accessibilityRole="image" accessibilityLabel={label} title={label}>
-            <AgentAvatar agent={a} size={size} cut={c.surface1} />
-          </View>
         );
       })}
       {more ? (
@@ -253,7 +256,53 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
         </Pressable>
       ) : null}
       {sheet}
+      {profileSheet}
     </View>
+  );
+}
+
+/* ---------- The profile ---------- */
+
+const profileLabel = (a: CardAgent, ref: string) => `Profile of ${agentWho(a, ref)}${a.status === "idle" ? "" : `, ${stateWord(a)}`}`;
+
+// Opened by pressing an avatar. The one button opens the agent's Paseo conversation; with none, a line says why.
+function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (() => void) | null; onClose(): void }) {
+  const { c } = useUi();
+  const a = p.agent;
+  const action = profileAction(a, !!p.onOpen);
+  const facts: [string, string][] = [
+    ["Role", ROLE_LABEL[a.role]],
+    ["Provider", a.provider === "other" ? "Unknown" : a.provider],
+    ...(a.model ? [["Model", a.model] as [string, string]] : []),
+    ["State", STATE_TEXT(a)],
+    ...(a.since ? [["Since", `${age(a.since)} ago`] as [string, string]] : []),
+    ["Working on", p.refText],
+  ];
+  return (
+    <Sheet title="Agent profile" open onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 16, gap: 16 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+        <View style={{ padding: 8 }}><AgentAvatar agent={a} size={40} cut={c.surface0} /></View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: "600", color: c.foreground }}>{a.name}</Text>
+          <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{ROLE_LABEL[a.role]}</Text>
+        </View>
+      </View>
+      <View style={{ gap: 6 }}>
+        {facts.map(([k, v]) => (
+          <View key={k} style={{ flexDirection: "row", gap: 12 }}>
+            <Text style={{ width: 84, fontSize: 13, color: c.foregroundMuted }}>{k}</Text>
+            <Text style={{ flex: 1, fontSize: 13, fontWeight: "500", color: c.foreground }}>{v}</Text>
+          </View>
+        ))}
+      </View>
+      {action.kind === "open" ? (
+        <View style={{ gap: 8 }}>
+          <Btn kind="primary" full icon="MessageSquare" label={action.label} a11y={agentLabel(a, p.refText, true)}
+            onPress={() => { const go = p.onOpen; p.onClose(); go?.(); }} />
+          {action.note ? <Text style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted }}>{action.note}</Text> : null}
+        </View>
+      ) : <Text style={{ fontSize: 13, lineHeight: 18, color: c.foregroundMuted }}>{action.note}</Text>}
+    </Sheet>
   );
 }
 
