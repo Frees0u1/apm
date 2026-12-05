@@ -6,7 +6,7 @@
 maintainers: [octocat]
 
 # human: agents write through the maintainer's own gh login (comments are told apart by markers and prefixes).
-# app: agents write as a GitHub App; see the identity section of the README.
+# app: agents write as a GitHub App; see docs/bot-identity.md.
 identity: human
 # With identity: app, the App's slug (github.com/apps/<slug>); only <slug>[bot] is trusted besides maintainers.
 # appSlug: my-agent-app
@@ -125,7 +125,7 @@ review:
 # `command` lines below are an opt-in, at your own risk: headless agents act on issue and PR text, which anyone who
 # can comment can influence, and these flags turn off every permission check (claude) or the sandbox (codex). Use
 # them only on a machine and repository you trust, never with secrets the agent can reach. Without them, allow the
-# tools headless runs need in each provider's own settings (README, "Headless permissions").
+# tools headless runs need in each provider's own settings (docs/headless-permissions.md).
 # Model tiers (suggested): name a few models once, then say per label (implementers) and per role (verifier,
 # reviewer, planner, setup) how much model a job needs; any value may also be a model id. `apm-flow model <issue|role>`
 # prints the model an agent starts with; an implementer called back to revise or land keeps its own. Built in for

@@ -34,7 +34,7 @@ Skills and the verifier agent are installed into other people's agents, so a cha
 4. Mention every new `apm-flow` command in `CLI_COMMANDS` (`workflow/lib/lint.mjs`) and the help text.
 5. Run `node bin/apm-flow.mjs lint` and `npm test`.
 6. Try it: `apm-flow skills install --provider <name> --scope project` in a scratch repository, then `apm-flow doctor`.
-7. Update README.md for anything a user sees (commands, flags, config keys, skill behavior, the workflow, CI, install, release), in the same pull request.
+7. Update README.md (and README.zh-CN.md, plus the page in docs/ that holds the detail) for anything a user sees (commands, flags, config keys, skill behavior, the workflow, CI, install, release), in the same pull request.
 8. Add a CHANGELOG entry under "Unreleased". Users pick the change up with `apm-flow skills update`, and doctor tells them when they need to.
 
 ## Release

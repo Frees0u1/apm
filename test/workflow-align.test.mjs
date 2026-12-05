@@ -162,10 +162,10 @@ test("headless access: detected from the providers' own settings files", async (
   assert.deepEqual(PROVIDERS.codex.command.slice(0, 4), ["codex", "exec", "--sandbox", "workspace-write"]);
 });
 
-test("design review: README, spec, skills and verifier state the same requirements", () => {
+test("design review: docs, spec, skills and verifier state the same requirements", () => {
   const repoRoot = path.dirname(KIT_ROOT); // KIT_ROOT is <repo>/workflow
   const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
-  const files = ["README.md", "workflow/spec/states.md", "skills/apm-work-issue/SKILL.md", "skills/apm-overseer/SKILL.md", "agents/apm-verifier.md"];
+  const files = ["docs/workflow.md","workflow/spec/states.md", "skills/apm-work-issue/SKILL.md", "skills/apm-overseer/SKILL.md", "agents/apm-verifier.md"];
   for (const rel of files) {
     const text = read(rel);
     assert.match(text, /design-review\.md/, `${rel} links the design review spec`);
@@ -174,7 +174,7 @@ test("design review: README, spec, skills and verifier state the same requiremen
     assert.match(text, /reason|why there is none|why not/i, `${rel} keeps the no-Figma fallback`);
   }
   // Those who upload or check the images say why --attach is out, or name the hosted URL forms.
-  for (const rel of ["README.md", "skills/apm-work-issue/SKILL.md"]) assert.ok(read(rel).includes("--attach") && read(rel).includes("GitHub App"), `${rel} says --attach refuses GitHub App tokens`);
+  for (const rel of ["docs/workflow.md", "skills/apm-work-issue/SKILL.md"]) assert.ok(read(rel).includes("--attach") && read(rel).includes("GitHub App"), `${rel} says --attach refuses GitHub App tokens`);
   for (const form of ["blob/pr-assets/", "github.com/user-attachments/"]) assert.ok(read("agents/apm-verifier.md").includes(form), `verifier accepts ${form}`);
   const spec = read("workflow/spec/design-review.md");
   for (const term of ["every revision", "pr-assets", "?raw=true", "installation tokens", "no screenshot files", "Screenshots at <short sha>", "AI credits", "rate limits", "generate_figma_design", "Copy link to selection"]) assert.ok(spec.includes(term), `design-review.md covers ${term}`);

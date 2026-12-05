@@ -61,7 +61,7 @@ export function agySettingsCheck(text, source, rendered = [], commands = {}) {
     return check("agy.settings", false, `${where} does not parse: ${e.message}`, `fix the JSON in ${AGY_SETTINGS_PATH}`);
   }
   const problems = validateSettings(spec);
-  if (problems.length) return check("agy.settings", false, `${where}: ${problems.join("; ")}`, `fix ${AGY_SETTINGS_PATH} (README, "Headless permissions")`);
+  if (problems.length) return check("agy.settings", false, `${where}: ${problems.join("; ")}`, `fix ${AGY_SETTINGS_PATH} (docs/headless-permissions.md)`);
   if (rendered.length) return check("agy.settings", false, rendered.join("; "), `fix ${AGY_SETTINGS_PATH}, or set the command its placeholder names in your config`);
   const wild = wildcardRules(spec);
   const values = commandValueWarnings(spec, commands);
@@ -273,7 +273,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
     const adapter = resolveProvider(config, target);
     if (isUnsandboxed(adapter.command) || config.dispatch.permissionMode === "plan") continue;
     const id = `headless.${target}`;
-    const fix = `run apm-flow permissions init ${provider} and review the profile (README, "Headless permissions")`;
+    const fix = `run apm-flow permissions init ${provider} and review the profile (docs/headless-permissions.md)`;
     let profile;
     try {
       profile = readPermissions(root, provider, read);

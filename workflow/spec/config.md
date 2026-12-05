@@ -105,7 +105,7 @@ The kit includes one example JSON file per built-in provider under `workflow/tem
 - Headless dispatch resolves the profile for the actual worker provider before changing work state. The same applies when a pool or role fallback selects another provider. A missing profile keeps the provider's existing behavior. Malformed profiles report their path and fail the launch. `apm-flow doctor` checks dispatch and landing targets and reports malformed profiles or common missing prerequisites. The provider makes the final permission decision.
 - `apm-flow permissions run <claude|codex> -- <native arguments>` applies the same profile to a manually launched CLI in the current checkout. Custom executable wrappers, explicit plan-mode commands, and built-in review commands keep their own permission handling.
 
-The built-in commands retain native permission checks or the workspace-write sandbox. A run that needs a tool the provider does not allow reports `failed` or `needs-user`. See [SECURITY.md](../../SECURITY.md) for unsandboxed overrides and [the README](../../README.md#headless-permissions) for examples.
+The built-in commands retain native permission checks or the workspace-write sandbox. A run that needs a tool the provider does not allow reports `failed` or `needs-user`. See [SECURITY.md](../../SECURITY.md) for unsandboxed overrides and [the headless permissions guide](../../docs/headless-permissions.md) for examples.
 
 **agy permission rules.** `agy -p` cannot prompt: it denies every tool no rule allows. The rules come with the repository, not from one person's `~/.gemini/antigravity-cli/settings.json`:
 

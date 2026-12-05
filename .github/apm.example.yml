@@ -6,7 +6,7 @@
 maintainers: ["@owner"]
 
 # human: agents write through the maintainer's own gh login (comments are told apart by markers and prefixes).
-# app: agents write as a GitHub App; see the identity section of the README.
+# app: agents write as a GitHub App; see docs/bot-identity.md.
 identity: human
 
 # Agents start every title, body and comment with [<agent>], e.g. [claude].
