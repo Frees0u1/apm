@@ -47,7 +47,8 @@ export function RequestsProvider(p: {
   const reopen = useRpc(reopenRequest);
   const listProviders = useRpc(requestProviders);
   const [rows, setRows] = useState<RequestRow[]>([]);
-  const [sheet, setSheet] = useState<{ open: boolean; repo: string | null }>({ open: false, repo: null });
+  // `opened` counts compose() calls, so the form reloads the draft even when it is already open (Edit on a failed request).
+  const [sheet, setSheet] = useState<{ open: boolean; repo: string | null; opened: number }>({ open: false, repo: null, opened: 0 });
   const sheetOpen = useRef(false);
   sheetOpen.current = sheet.open;
   const [listOpen, setListOpen] = useState(false);
@@ -83,7 +84,7 @@ export function RequestsProvider(p: {
     // Edit brings back a failed request's words; words typed since for a new request stay below them, not lost.
     if (text !== undefined) draft.text = withEditedWords(draft.text, text);
     setListOpen(false);
-    setSheet({ open: true, repo: repo ?? null });
+    setSheet((s) => ({ open: true, repo: repo ?? null, opened: s.opened + 1 }));
   };
 
   const send = async (repo: string, text: string) => {
@@ -149,7 +150,7 @@ export function RequestsProvider(p: {
           onChange={change} onUndo={doUndo} onReopen={doReopen}
           onEdit={(w) => { setToast(null); compose(w.repo, w.text); }} onOpenList={() => { setToast(null); setListOpen(true); }} />
       ) : null}
-      <ComposeSheet open={sheet.open} repo={sheet.repo} repos={p.repos} compact={compact} toast={toastApi}
+      <ComposeSheet open={sheet.open} repo={sheet.repo} opened={sheet.opened} repos={p.repos} compact={compact} toast={toastApi}
         blocked={noProvider} signedIn={p.signedIn} loading={providers.isLoading}
         onRepo={(repo) => setSheet((s) => ({ ...s, repo }))} onClose={() => setSheet((s) => ({ ...s, open: false }))} onSend={send} />
       <RequestsList open={listOpen} rows={rows} busy={busy} canChange={!!p.openAgent} onClose={() => setListOpen(false)}
@@ -161,17 +162,20 @@ export function RequestsProvider(p: {
 /* ---------- Compose: the repository, one field and Send (6.3) ---------- */
 
 function ComposeSheet(p: {
-  open: boolean; repo: string | null; repos: string[]; compact: boolean; toast: ToastApi; blocked: string | null; signedIn: boolean; loading: boolean;
-  onRepo(repo: string): void; onClose(): void; onSend(repo: string, text: string): void;
+  open: boolean; repo: string | null; opened: number; repos: string[]; compact: boolean; toast: ToastApi; blocked: string | null;
+  signedIn: boolean; loading: boolean; onRepo(repo: string): void; onClose(): void; onSend(repo: string, text: string): void;
 }) {
   const [text, setText] = useState("");
   const [picking, setPicking] = useState(false);
-  useEffect(() => {
-    if (p.open) {
-      setText(draft.text);
-      setPicking(false);
-    }
-  }, [p.open]);
+  // The field is uncontrolled (see Multiline in Screen.tsx): a controlled `value` inside the sheet arrives a render
+  // late and overwrites newer typing, which breaks IME composition and moves the caret. Each open gives it a new key
+  // and the draft, set during render so it mounts once with the right text; `initial` stays fixed while it is mounted.
+  const [field, setField] = useState({ key: -1, initial: "" });
+  if (p.open && field.key !== p.opened) {
+    setField({ key: p.opened, initial: draft.text });
+    setText(draft.text);
+    setPicking(false);
+  }
   const edit = (v: string) => {
     setText(v);
     draft.text = v;
@@ -182,14 +186,14 @@ function ComposeSheet(p: {
   const send = () => { if (canSend && repo) p.onSend(repo, text.trim()); };
   return (
     <Sheet title="New request" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 16, gap: 12 }}>
-      <ComposeBody {...p} repo={repo} text={text} picking={picking} canSend={canSend} onText={edit} onPicking={setPicking} onSendNow={send} />
+      <ComposeBody {...p} repo={repo} fieldKey={field.key} initial={field.initial} picking={picking} canSend={canSend} onText={edit} onPicking={setPicking} onSendNow={send} />
     </Sheet>
   );
 }
 
 function ComposeBody(p: {
   repo: string | null; repos: string[]; toast: ToastApi; blocked: string | null; signedIn: boolean; loading: boolean;
-  text: string; picking: boolean; canSend: boolean;
+  fieldKey: number; initial: string; picking: boolean; canSend: boolean;
   onRepo(repo: string): void; onText(v: string): void; onPicking(v: boolean): void; onSendNow(): void;
 }) {
   const { c, compact } = useUi();
@@ -219,7 +223,7 @@ function ComposeBody(p: {
       {!p.signedIn ? <GhBanner toast={p.toast} /> : p.blocked ? <Banner text={p.blocked} /> : null}
       <View style={{ borderRadius: 12, borderWidth: 1, borderColor: focused ? c.foregroundMuted : c.border, backgroundColor: c.surface0, padding: 12, gap: 8 }}>
         {/* On a phone the keyboard waits until a repository is chosen, so it does not cover the list. */}
-        <TextInput ref={input} multiline autoFocus={!compact || !!p.repo} value={p.text} onChangeText={p.onText} accessibilityLabel="Your request" textAlignVertical="top"
+        <TextInput key={p.fieldKey} ref={input} multiline autoFocus={!compact || !!p.repo} defaultValue={p.initial} onChangeText={p.onText} accessibilityLabel="Your request" textAlignVertical="top"
           placeholder="Say what you need, in your own words." placeholderTextColor={c.foregroundMuted}
           onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
           onKeyPress={(e) => {
