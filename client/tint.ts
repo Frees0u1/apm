@@ -144,6 +144,12 @@ function luminance(c: Rgb): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+// True when a surface token parses and sits on the dark half of the luminance scale (same cutoff as tone()).
+export function isDarkSurface(surface0: string): boolean {
+  const rgb = parse(surface0);
+  return rgb ? luminance(rgb) < 0.4 : false;
+}
+
 export function contrast(a: Rgb, b: Rgb): number {
   const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
   return (x + 0.05) / (y + 0.05);

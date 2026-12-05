@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/apm-icon-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/apm-icon-light.svg">
-    <img alt="APM — Agent Program Manager" src="docs/assets/apm-icon-light.svg" width="96" height="96">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/svg/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/svg/logo-color.svg">
+    <img alt="APM — Agent Program Manager" src="docs/assets/brand/svg/logo-color.svg" width="319" height="80">
   </picture>
 </p>
 
@@ -397,7 +397,7 @@ Layout:
 - `client/`: the screen.
 - `bin/` and `workflow/`: the CLI, its library, specs and templates.
 - `skills/` and `agents/`: the kit's skills and agents.
-- `docs/`: design specs, reports, and README assets (`docs/assets/`).
+- `docs/`: design specs, reports, and brand/README assets (`docs/assets/`, `docs/assets/brand/`).
 
 CI runs typecheck, tests and lint on every pull request. `apm-flow labels check` (the repository's live issues and labels) runs on main, daily and on demand, not on pull requests, so an untyped issue elsewhere never turns a PR red.
 

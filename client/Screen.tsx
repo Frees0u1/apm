@@ -21,6 +21,7 @@ import { AgentRow, AgentsProvider } from "./Agents";
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
 import { age, enterChoice, firstLine, matchesRepo, neededPreview } from "./format";
+import { ApmBrandMark, ApmLockup } from "./brand";
 import { boardFamilies, cachedTone, columnFamily, stateFamily, type Family, type Tone } from "./tint";
 
 type BoardView = "tasks" | "reviews" | "stats";
@@ -199,6 +200,8 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
   };
   return (
     <View style={{ height: compact ? 52 : 48, paddingHorizontal: compact ? 12 : 16, flexDirection: "row", alignItems: "center", gap: 8, borderBottomWidth: 1, borderColor: c.border }}>
+      <ApmBrandMark size={compact ? 26 : 28} />
+      {compact ? null : <View style={{ width: 1, height: 18, backgroundColor: c.border }} />}
       <View accessibilityRole="tablist" style={{ flexDirection: "row", backgroundColor: c.surface2, borderRadius: 8, padding: 2 }}>
         {segment("reviews", "Reviews", p.toReview)}
         {segment("tasks", "Tasks")}
@@ -787,6 +790,7 @@ function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
   return (
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: compact ? 48 : 96, paddingHorizontal: 16, paddingBottom: 24 }}>
       <View style={{ width: "100%", maxWidth: 420, alignSelf: "center", gap: 16 }}>
+        <ApmLockup width={168} />
         <Text accessibilityRole="header" style={{ fontSize: 20, fontWeight: "600", color: c.foreground }}>Choose a repository</Text>
         <View style={{ gap: 8 }}>
           <RepoField value={repos} invalid={!!error} tall onChange={(r) => { setRepos(r); setError(null); }} />

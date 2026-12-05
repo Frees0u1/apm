@@ -1,0 +1,10 @@
+/* APM identity only; workflow status tokens are unchanged. */
+:root {
+  --apm-brand-midnight: #0F1F6B;
+  --apm-brand-blue: #3B82F6;
+  --apm-brand-ice: #A7C7FF;
+  --apm-brand-ink: #0B1933;
+  --apm-brand-dark: #0B1427;
+  --apm-brand-white: #FFFFFF;
+  --apm-brand-gradient: linear-gradient(135deg, #0F1F6B, #3B82F6 53%, #A7C7FF);
+}

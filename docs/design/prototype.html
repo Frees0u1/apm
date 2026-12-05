@@ -57,6 +57,12 @@
   /* plugin toolbar */
   .bar{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--border)}
   .compact .bar{padding:8px 12px}
+  .brand-tile{width:28px;height:28px;flex:none;display:grid;place-items:center}
+  .compact .brand-tile{width:26px;height:26px}
+  .brand-sep{width:1px;height:18px;background:var(--border);flex:none}
+  .compact .brand-sep{display:none}
+  .brand-lockup{width:168px;height:42px;display:block}
+  .host-row svg.brand-sb{width:16px;height:16px;flex:none}
   .seg{display:inline-grid;grid-auto-flow:column;background:var(--surface2);border-radius:8px;padding:2px}
   .seg button{height:28px;padding:0 12px;border-radius:6px;font-size:13px;font-weight:500;color:var(--foregroundMuted);display:flex;gap:6px;align-items:center;border:1px solid transparent}
   .compact .seg button{height:36px;padding:0 16px}
@@ -397,6 +403,7 @@ const q = new URLSearchParams(location.search);
 const theme = q.get('theme') || 'light', view = q.get('view') || 'tasks', compact = q.get('compact') === '1';
 const drag = q.get('drag') === '1', sheet = q.get('sheet') === '1';
 const col = q.get('col'), agentsSheet = q.get('agents') === '1';
+const branded = q.get('brand') !== '0'; // &brand=0 shows the pre-#105 UI for Before/After comparisons
 document.documentElement.dataset.theme = theme;
 if (compact) document.body.classList.add('compact');
 if (view.startsWith('request')) document.body.classList.add('req');
@@ -535,10 +542,31 @@ const issueCard = ([n,t,ago,tag], st, extra='') => `<article class="card ${extra
   ${st === 'Working' ? avatarRow(AGENTS[n], n) : ''}
   ${extra.includes('pending') ? '<span class="muted">Moving…</span>' : `<button class="move" aria-label="Move #${n}">Move${I('down','i14')}</button>`}</div></article>`;
 
+// Deep Space Blue three-peak brand SVGs (issue #105), matching client/brand-svg.ts.
+const APM_PEAKS = (dark, prefix, tr) => {
+  const [s0, s1, s2] = dark ? ['#3159C7', '#69A5FF', '#C2D8FF'] : ['#0F1F6B', '#3B82F6', '#A7C7FF'];
+  return `<g transform="${tr}"><defs>` +
+    `<linearGradient id="${prefix}l" x1="0" y1="0" x2=".72" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="${s0}"/><stop offset=".55" stop-color="${s1}"/><stop offset="1" stop-color="${s2}"/></linearGradient>` +
+    `<linearGradient id="${prefix}r" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${s1}"/><stop offset="1" stop-color="${s2}"/></linearGradient>` +
+    `<linearGradient id="${prefix}m" x1=".15" y1="0" x2=".8" y2="1"><stop stop-color="${s0}"/><stop offset=".53" stop-color="${s1}"/><stop offset="1" stop-color="${s2}"/></linearGradient>` +
+    `</defs><path d="M0 120 L47 62 Q66 37 85 62 L108 94 L93 120 Z" fill="url(#${prefix}l)"/>` +
+    `<path d="M227 120 L212 94 L235 62 Q254 37 273 62 L320 120 Z" fill="url(#${prefix}r)"/>` +
+    `<path d="M58 120 L125 23 Q160 -22 195 23 L262 120 H225 Q207 120 197 105 L169 64 Q160 51 151 64 L123 105 Q113 120 95 120 Z" fill="url(#${prefix}m)"/></g>`;
+};
+const apmSidebar = () => `<svg class="brand-sb" viewBox="0 0 32 32" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${APM_PEAKS(theme === 'dark', 'psb-', 'translate(1 10) scale(.09375)')}</svg>`;
+const apmTile = () => {
+  const dark = theme === 'dark', bg = dark ? '#0B1427' : '#F2F6FF', stroke = dark ? '#3159C7' : '#D6E4FF';
+  return `<span class="brand-tile" role="img" aria-label="APM"><svg viewBox="0 0 256 256" preserveAspectRatio="xMidYMid meet" width="100%" height="100%" aria-hidden="true"><rect x="4" y="4" width="248" height="248" rx="54" fill="${bg}" stroke="${stroke}" stroke-width="6"/>${APM_PEAKS(dark, 'ptb-', 'translate(24 89.5) scale(.65)')}</svg></span>`;
+};
+const apmLockup = () => {
+  const dark = theme === 'dark', fill = dark ? '#F5F8FF' : '#0B1933';
+  return `<svg class="brand-lockup" viewBox="0 0 638 160" preserveAspectRatio="xMidYMid meet" role="img" aria-label="APM — Agent Program Manager">${APM_PEAKS(dark, 'plk-', 'translate(20 20)')}<path transform="translate(362 44)" fill="${fill}" fill-rule="evenodd" d="M0 78 L31 0 H52 L83 78 H62 L56 62 H26 L20 78 Z M32 46 H50 L41 21 Z M94 0 H128 Q156 0 156 27 Q156 53 128 53 H114 V78 H94 Z M114 17 V36 H127 Q136 36 136 27 Q136 17 127 17 Z M168 0 H188 L210 31 L232 0 H252 V78 H232 V31 L210 60 L188 31 V78 H168 Z"/></svg>`;
+};
+
 const host = (body, title='APM') => `<div class="app">
   <nav class="host-side" aria-label="host sidebar (approximation)">
     <div class="host-row">${I('bot')}Agents</div>
-    <div class="host-row on">${I('kanban')}APM</div>
+    <div class="host-row on">${branded ? apmSidebar() : I('kanban')}APM</div>
     <div class="host-sep"></div>
     <div class="host-row">${I('folder')}acme/widgets</div>
     <div class="host-row">${I('folder')}docs-site</div>
@@ -549,10 +577,11 @@ let barExtra = '', reviewCount = 4; // the lanes views set reviewCount from thei
 let agentsSum = false; // the agent statistics views (issue #50) add the Agents section to the PR summary
 const statsTab = view.startsWith('stats'); // ...and a third segment, Stats; the original frames are unchanged
 const bar = (tab) => `<div class="bar" role="toolbar">
+  ${branded ? `${apmTile()}<span class="brand-sep" aria-hidden="true"></span>` : ''}
   <div class="seg" role="tablist">
-    <button role="tab" class="${tab==='tasks'?'on':''}" aria-selected="${tab==='tasks'}">Tasks</button>
     <button role="tab" class="${tab==='reviews'?'on':''}" aria-selected="${tab==='reviews'}">Reviews<span class="n">${reviewCount}</span></button>
-    ${statsTab ? `<button role="tab" class="${tab==='stats'?'on':''}" aria-selected="${tab==='stats'}">Stats</button>` : ''}
+    <button role="tab" class="${tab==='tasks'?'on':''}" aria-selected="${tab==='tasks'}">Tasks</button>
+    <button role="tab" class="${tab==='stats'?'on':''}" aria-selected="${tab==='stats'}">Stats</button>
   </div>
   <span class="grow"></span>
   <a class="repo">acme/widgets${I('ext','i14')}</a>
@@ -643,6 +672,7 @@ function settings() {
 
 function onboard() {
   return host(`<div class="onb">
+    ${branded ? apmLockup() : ''}
     <h2>Choose a repository</h2>
     <div><input class="in" placeholder="owner/name" aria-label="Repository" autocomplete="off"></div>
     <button class="btn primary" style="height:44px;justify-content:center">Connect</button>

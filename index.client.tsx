@@ -1,13 +1,14 @@
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { ISSUE_CARD_KIND, issueCardSchema, newRequestId, submitRequest } from "./shared/contracts";
+import { apmSidebarIcon } from "./client/brand";
 import { IssueCardItem } from "./client/Requests";
 import { ApmScreen } from "./client/Screen";
 
 const ID = "apm";
 
-function Item({ currentScreen, openScreen }: PluginSidebarItemProps) {
-  return <SidebarRow icon="SquareKanban" active={currentScreen?.screenId === ID} onPress={() => openScreen({ screenId: ID })} />;
+function Item({ theme, currentScreen, openScreen }: PluginSidebarItemProps) {
+  return <SidebarRow icon={apmSidebarIcon(theme.colors.surface0)} active={currentScreen?.screenId === ID} onPress={() => openScreen({ screenId: ID })} />;
 }
 
 // Screen params carry strings only; a nonce makes a repeated open act again.

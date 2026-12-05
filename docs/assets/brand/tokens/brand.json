@@ -1,0 +1,20 @@
+{
+  "brand": {
+    "midnight": "#0F1F6B",
+    "blue": "#3B82F6",
+    "ice": "#A7C7FF",
+    "ink": "#0B1933",
+    "dark": "#0B1427",
+    "white": "#FFFFFF"
+  },
+  "gradient": {
+    "start": "#0F1F6B",
+    "mid": "#3B82F6",
+    "end": "#A7C7FF"
+  },
+  "darkGradient": [
+    "#3159C7",
+    "#69A5FF",
+    "#C2D8FF"
+  ]
+}
