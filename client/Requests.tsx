@@ -15,10 +15,12 @@ import { Banner, Btn, GhBanner, InlineError, msg, open, PickRow, Sheet, TABULAR,
 
 // The words typed and the images added (web only), kept until they are sent, so closing the sheet by accident or changing
 // the repository loses nothing. The repository is not kept: every new form starts with none selected (6.3).
-const draft: { text: string; images: RequestImage[] } = { text: "", images: [] };
+// `sends` counts Sends, so an image still being read when its form is sent does not come back into the next draft.
+const draft: { text: string; images: RequestImage[]; sends: number } = { text: "", images: [], sends: 0 };
 // A Send whose answer was lost keeps its request id, so sending the same words and images again starts no second agent.
 const unsent = new Map<string, { text: string; images: string; id: string }>();
-const imagesKey = (images: readonly RequestImage[]) => images.map((i) => i.data).join("|");
+// A short fingerprint, not the whole base64 (up to 20 MB): length and both ends of each image.
+const imagesKey = (images: readonly RequestImage[]) => images.map((i) => `${i.data.length}:${i.data.slice(0, 64)}:${i.data.slice(-64)}`).join("|");
 type Words = { repo: string; text: string; images?: RequestImage[] };
 export const NO_PROVIDER = "No agent on this host can draft without tools. Choose one under Settings, Requests.";
 
@@ -98,10 +100,9 @@ export function RequestsProvider(p: {
     unsent.set(repo, { text, images: key, id: requestId });
     mine.current.add(requestId);
     // Sent words and images leave the draft at once, so a form opened while filing does not offer them again.
-    if (draft.text.trim() === text) {
-      draft.text = "";
-      draft.images = [];
-    }
+    draft.sends++;
+    if (draft.text.trim() === text) draft.text = "";
+    if (imagesKey(draft.images) === key) draft.images = [];
     setSheet((s) => ({ ...s, open: false }));
     setToast({ kind: "filing", repo });
     try {
@@ -197,11 +198,16 @@ function ComposeSheet(p: {
     setImages(next);
     draft.images = next;
   };
-  // Reading is async: later additions build on the draft as it is then, not on this render's images.
+  // Reading is async: the result joins the draft as it is then (another paste may have finished first), and is dropped
+  // if the form was sent meanwhile.
   const addFiles = async (files: ArrayLike<{ name: string; type: string; size: number }>) => {
+    const sends = draft.sends;
     const { images: added, problem } = await readImages(files, draft.images);
-    if (added.length) changeImages([...draft.images, ...added]);
-    if (problem) p.toast.error(problem);
+    if (draft.sends !== sends) return;
+    const next = withEditedImages(added, draft.images);
+    if (next.length > draft.images.length) changeImages(next);
+    const full = added.length > next.length - draft.images.length && next.length === MAX_IMAGES ? `Up to ${MAX_IMAGES} images per request` : null;
+    if (problem ?? full) p.toast.error((problem ?? full)!);
   };
   // Only a configured repository counts as selected: one no longer configured (Edit, or settings changed while open) shows as none.
   const repo = p.repo && p.repos.includes(p.repo) ? p.repo : null;

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import {
   answerJsonSchema, buildBody, canSendRequest, withEditedWords, changeLine, createLabels, draftPrompt, issueTypeOf, markerOf, parseAnswer, patchLabels, quoteOriginal,
   requestMarker, settingsSchema, stripMarkers, workflowSchema,
-  base64Bytes, imageProblem, MAX_IMAGE_BYTES, submitRequest, withEditedImages,
+  base64Bytes, imageProblem, imageTypeOf, MAX_IMAGE_BYTES, submitRequest, withEditedImages,
 } from "../shared/contracts.ts";
 import { loadImages, saveImages } from "../server/images.ts";
 import { fetchFormats, isFormFile, KIT_FORMS, kitFormats, parseForm } from "../server/formats.ts";
@@ -155,8 +155,22 @@ test("images: type, size and count limits; base64 checked on the server", () => 
   assert.ok(!input.safeParse({ ...base, images: Array(6).fill(img) }).success, "at most 5");
   assert.ok(!input.safeParse({ ...base, images: [{ ...img, mimeType: "image/svg+xml" }] }).success, "no SVG");
   assert.ok(!input.safeParse({ ...base, images: [{ ...img, data: "data:image/png;base64,iVBO" }] }).success, "bare base64 only");
-  const big = Buffer.alloc(MAX_IMAGE_BYTES + 1).toString("base64");
-  assert.ok(!input.safeParse({ ...base, images: [{ ...img, data: big }] }).success, "at most 3 MB");
+  const pngOf = (n: number) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(n - 8)]).toString("base64");
+  assert.ok(input.safeParse({ ...base, images: [{ ...img, data: pngOf(MAX_IMAGE_BYTES) }] }).success, "3 MB is allowed");
+  assert.ok(!input.safeParse({ ...base, images: [{ ...img, data: pngOf(MAX_IMAGE_BYTES + 1) }] }).success, "at most 3 MB");
+  assert.ok(!input.safeParse({ ...base, images: [{ ...img, mimeType: "image/jpeg" }] }).success, "the bytes must match the type");
+  assert.ok(!input.safeParse({ ...base, images: [{ ...img, data: "iVBORw0KGgo" }] }).success, "base64 comes in groups of four");
+});
+
+test("images: the type comes from the bytes", () => {
+  const b64 = (...parts: (string | number[])[]) => Buffer.concat(parts.map((p) => Buffer.from(p as never))).toString("base64");
+  assert.equal(imageTypeOf(b64([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])), "image/png");
+  assert.equal(imageTypeOf(b64([0xff, 0xd8, 0xff, 0xe1, 1, 2])), "image/jpeg");
+  assert.equal(imageTypeOf(b64("GIF87a", [1, 2])), "image/gif");
+  assert.equal(imageTypeOf(b64("GIF89a", [1, 2])), "image/gif");
+  assert.equal(imageTypeOf(b64("RIFF", [9, 8, 7, 6], "WEBPVP8 ")), "image/webp");
+  assert.equal(imageTypeOf(b64("RIFF", [9, 8, 7, 6], "WAVEfmt ")), null, "a RIFF that is not WebP");
+  assert.equal(imageTypeOf(b64("<svg xmlns")), null);
 });
 
 test("images: a failed send puts them back first, without doubles, at most 5", () => {

@@ -4,7 +4,7 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { createElement, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
-import { IMAGE_TYPES, imageProblem, MAX_IMAGES, type RequestImage } from "../shared/contracts";
+import { IMAGE_TYPES, imageProblem, imageTypeOf, MAX_IMAGES, type RequestImage } from "../shared/contracts";
 import { useUi } from "./kit";
 
 export const canAttach = Platform.OS === "web";
@@ -37,7 +37,11 @@ export async function readImages(files: FileListLike, held: readonly RequestImag
     }
     try {
       const data = await readFile(file);
-      if (![...held, ...images].some((i) => i.data === data)) images.push({ mimeType: file.type as RequestImage["mimeType"], data });
+      // The bytes decide the type: a file's type comes from its name, which can be wrong.
+      const mimeType = imageTypeOf(data);
+      if (!mimeType) problem ??= `${file.name || "That file"} is not a PNG, JPEG, WebP or GIF image`;
+      else if ([...held, ...images].some((i) => i.data === data)) problem ??= `${file.name || "That image"} is already added`;
+      else images.push({ mimeType, data });
     } catch (e) {
       problem ??= (e as Error).message;
     }
@@ -45,8 +49,8 @@ export async function readImages(files: FileListLike, held: readonly RequestImag
   return { images, problem };
 }
 
-// Files pasted into the field or dropped anywhere on the composer. A paste that also holds text (copied from a page or
-// a document) pastes the text only, so the field behaves as usual.
+// Files pasted into the field or dropped anywhere on the composer. A paste that also holds rich text (copied from a page
+// or a document) pastes the text only, so the field behaves as usual.
 export function ImageTarget(p: { onFiles(files: FileListLike): void; children: ReactNode }) {
   const { c } = useUi();
   const [over, setOver] = useState(false);
@@ -58,7 +62,9 @@ export function ImageTarget(p: { onFiles(files: FileListLike): void; children: R
       style: { display: "flex", flexDirection: "column", borderRadius: 12, outline: over ? `2px dashed ${c.foregroundMuted}` : "none", outlineOffset: 2 },
       onPaste: (e: PasteEvt) => {
         const data = e.clipboardData;
-        if (!data?.files.length || Array.from(data.types).includes("text/plain")) return;
+        // Copied from a page or a document (rich text): paste the text. A file copied in Finder or Explorer also
+        // carries its name as plain text; then the file is meant.
+        if (!data?.files.length || Array.from(data.types).includes("text/html")) return;
         e.preventDefault();
         // Copied now: the event's DataTransfer is locked once this handler returns.
         p.onFiles(Array.from(data.files));

@@ -122,6 +122,7 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
     discard: async (id) => { discarded.push(id); stored.delete(id); },
     saveImages: async (id, images) => { stored.set(id, images); },
     loadImages: async (id) => stored.get(id) ?? [],
+    dropImages: async (id) => { stored.delete(id); },
     remoteOf: async (cwd) => (cwd === "/src/widgets" ? "acme/widgets" : null),
     now: () => now,
   };
@@ -281,6 +282,7 @@ test("images go to the drafting agent, and again to a retried one; never to GitH
   assert.deepEqual((s.created[1].options as { images?: RequestImage[] }).images, first.images);
   const [post] = posts(s.calls);
   assert.doesNotMatch(post.input!, /iVBORw0KGgo/);
+  assert.equal(s.stored.has(ID), false, "removed once filed");
 });
 
 test("a request without images passes none and says nothing of them", async () => {

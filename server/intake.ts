@@ -29,6 +29,8 @@ export type IntakeDeps = {
   // A request's images, kept outside its scratch directory so Retry passes them to the next agent; [] when it has none.
   saveImages(id: string, images: RequestImage[]): Promise<void>;
   loadImages(id: string): Promise<RequestImage[]>;
+  // Removes them once the issue is filed: later changes go to the same agent, which already holds them.
+  dropImages(id: string): Promise<void>;
   // The owner/name of a checkout's origin remote, for /request typed in an agent's composer; null when none.
   remoteOf(cwd: string): Promise<string | null>;
   now(): number;
@@ -277,6 +279,7 @@ export function createIntake(deps: IntakeDeps) {
     Object.assign(meta, { filed: n.number, url: n.html_url, title: n.title, state, appliedTurnId: turnId });
     await save(h, meta);
     setRow(meta, h.id);
+    await deps.dropImages(meta.id).catch((e) => log(`images: ${(e as Error).message}`));
     meta.similar = await similar(meta.repo, n.title, n.number);
     if (meta.similar.length) {
       await save(h, meta);

@@ -44,6 +44,7 @@ export default function contribute(server: PluginServerContext) {
     },
     saveImages: (id, images) => saveImages(join(cache, "request-images", id), images),
     loadImages: (id) => loadImages(join(cache, "request-images", id)),
+    dropImages: (id) => rm(join(cache, "request-images", id), { recursive: true, force: true }),
     remoteOf: async (cwd) => {
       try {
         return remoteRepo((await run("git", ["-C", cwd, "remote", "get-url", "origin"])).stdout);
