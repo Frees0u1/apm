@@ -436,7 +436,7 @@ A host `Modal`: a bottom sheet on compact, a 560-wide dialog on wide.
   - Host `TextInput`, multiline, autofocused, min height 120 (compact) / 132 (wide), 16px on compact (no iOS zoom), grows with the text. Placeholder "Say what you need, in your own words."
   - Bottom row: helper 12 muted "Filed as an issue in a minute. Change it later in the agent's chat." and **Send** (`accent`, `ArrowUp` 14, 44 high and pill-shaped on compact, 36 on wide), disabled until the text has a non-space character and a repository is selected; while none is, the helper reads "Choose a repository to send." Cmd/Ctrl+Enter sends on wide, under the same conditions.
 - Nothing else: the phone keyboard's own dictation works in the field, and screenshots are a follow-up (6.13).
-- The typed text is kept until it is sent (it leaves the draft when Send is pressed and comes back if the send fails), so closing the sheet by accident loses nothing, and changing the repository keeps it. **Edit** on a failed request puts its words back, with any words typed since for another request kept below them.
+- The typed text is kept until it is sent (it leaves the draft when Send is pressed and comes back if the send fails; if a new form is open by then, the failure toast's **Edit** brings it back), so closing the sheet by accident loses nothing, and changing the repository keeps it. **Edit** on a failed request puts its words back, with any words typed since for another request kept below them.
 
 ### 6.4 Filing (no screen)
 

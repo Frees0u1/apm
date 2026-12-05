@@ -48,6 +48,8 @@ export function RequestsProvider(p: {
   const listProviders = useRpc(requestProviders);
   const [rows, setRows] = useState<RequestRow[]>([]);
   const [sheet, setSheet] = useState<{ open: boolean; repo: string | null }>({ open: false, repo: null });
+  const sheetOpen = useRef(false);
+  sheetOpen.current = sheet.open;
   const [listOpen, setListOpen] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -81,7 +83,7 @@ export function RequestsProvider(p: {
     // Edit brings back a failed request's words; words typed since for a new request stay below them, not lost.
     if (text !== undefined) draft.text = withEditedWords(draft.text, text);
     setListOpen(false);
-    setSheet({ open: true, repo: repo && p.repos.includes(repo) ? repo : null });
+    setSheet({ open: true, repo: repo ?? null });
   };
 
   const send = async (repo: string, text: string) => {
@@ -97,7 +99,8 @@ export function RequestsProvider(p: {
       await submit({ repo, text, requestId });
       unsent.delete(repo);
     } catch (e) {
-      draft.text = withEditedWords(draft.text, text);
+      // An open form owns the draft and would overwrite them; then the toast's Edit brings the words back.
+      if (!sheetOpen.current) draft.text = withEditedWords(draft.text, text);
       setToast({ kind: "failed", text: `Couldn't file your request: ${msg(e)}. Your words are kept.`, words: { repo, text } });
     }
   };
@@ -173,7 +176,7 @@ function ComposeSheet(p: {
     setText(v);
     draft.text = v;
   };
-  // A repository dropped from the settings while the form is open shows as not selected.
+  // Only a configured repository counts as selected: one no longer configured (Edit, or settings changed while open) shows as none.
   const repo = p.repo && p.repos.includes(p.repo) ? p.repo : null;
   const canSend = canSendRequest(repo, p.repos, text) && !p.blocked && p.signedIn;
   const send = () => { if (canSend && repo) p.onSend(repo, text.trim()); };
