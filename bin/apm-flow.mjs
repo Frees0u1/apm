@@ -28,6 +28,7 @@ import * as envelope from "../workflow/lib/report.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
+import { spawnWorker } from "../workflow/lib/spawn.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
 import { repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
@@ -98,6 +99,12 @@ Work
   overseer claim [--id <yours>] [--force] | release <id> | status
                                             one overseer per repository: claim before the loop (refused while
                                             another is online; --force takes over), release at the end
+  spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>]
+        [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run]
+                                            the overseer's way to start a worker from the shell: the run dispatch
+                                            would make (worktree, prompt, model, permissions), detached so it
+                                            outlives the shell call, logged in the state directory and recorded
+                                            in agents.md with its pid; watch wakes you when it ends
   pr-label <pr> <Working|PendingDesign|PendingReview|none>
   ci <pr> [--timeout <minutes>] [--head <sha>] [--json]
                                             wait for CI on the PR's head commit (default 30 min); exit 0 pass or
@@ -189,6 +196,7 @@ const FLAGS = {
   watch: { "--interval": true, "--id": true },
   ack: { "--id": true },
   overseer: { "--force": false, "--id": true },
+  spawn: { "--id": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--brief-file": true, "--dry-run": false },
   "identity facts": { "--slug": true },
   "identity guide": { "--name": true, "--org": true },
   "identity prompt": { "--name": true, "--org": true },
@@ -902,10 +910,41 @@ async function main() {
       }
       return fail("overseer claim [--id <yours>] [--force] | release <id> | status");
     }
+    case "spawn": {
+      const { config, gh } = ctx();
+      const num = (name) => {
+        const v = option(name, null);
+        if (v != null && !/^\d+$/.test(v)) fail(`${name} takes a number`);
+        return v == null ? null : Number(v);
+      };
+      const effort = option("--effort", null);
+      if (effort != null && !EFFORT_LEVELS.includes(effort)) fail(`--effort is one of ${EFFORT_LEVELS.join(", ")}`);
+      const briefFile = option("--brief-file", null);
+      const brief = briefFile == null ? "" : briefFile === "-" ? readStdin() : fs.readFileSync(briefFile, "utf8");
+      const usageLine = "spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>] [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run]";
+      try {
+        const r = await spawnWorker(config, gh, {
+          id: option("--id", null), issue: num("--issue"), pr: num("--pr"), phase: option("--phase", "implement"),
+          provider: option("--provider", null), model: option("--model", null), effort, brief, dryRun: flag("--dry-run"), editLedger,
+        });
+        if (r.pid == null) return console.log(`[dry-run] ${r.ref} ${r.role} on ${r.provider} (model ${r.model}, effort ${r.effort}) in ${r.cwd}\n${JSON.stringify(r.args)}`);
+        return console.log(`${r.ref} ${r.role} running · id:${r.id} · provider:${r.provider} · pid:${r.pid}\nlog: ${r.logFile}\nwhen it ends (watch says so): ${r.parse}`);
+      } catch (e) {
+        if (e.code === "NOT_CLAIM") {
+          console.error(e.message);
+          return process.exit(watchlock.EXIT_NOT_CLAIM);
+        }
+        if (/^--/.test(e.message)) fail(`${e.message}\n${usageLine}`);
+        throw e;
+      }
+    }
     case "status": {
       const { config, gh } = ctx();
       const sum = summarize(scan(config, gh, { withUnanswered: !flag("--fast") }));
-      console.log(flag("--json") ? JSON.stringify({ ...sum, needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}`);
+      const ledger = path.join(stateDir(config.root), "agents.md");
+      const ended = envelope.endedAgents(fs.existsSync(ledger) ? fs.readFileSync(ledger, "utf8") : "");
+      const endedText = ended.length ? `\n\nEnded without a recorded report (record each):\n${ended.map((a) => `  ${a.ref} ${a.role} (pid ${a.pid} gone): ${envelope.parseCommandFor(a)}`).join("\n")}` : "";
+      console.log(flag("--json") ? JSON.stringify({ ...sum, ended: ended.map(({ line, ...a }) => a), needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}${endedText}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
