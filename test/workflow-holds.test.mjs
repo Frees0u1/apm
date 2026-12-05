@@ -24,7 +24,7 @@ test("holds: duration parsing, add/update, expiry, pruning, release and overseer
   assert.equal(holds.parseDuration("1.5h"), 90 * 60_000);
   assert.equal(holds.parseDuration("1d"), 86_400_000);
   assert.equal(holds.parseDuration("2H"), 2 * 3_600_000);
-  for (const bad of ["", "0m", "-5m", "10", "10x", "abc", null]) assert.equal(holds.parseDuration(bad), null, String(bad));
+  for (const bad of ["", "0m", "-5m", "10", "10x", "abc", "100000000d", null]) assert.equal(holds.parseDuration(bad), null, String(bad));
 
   assert.throws(() => holds.addHolds(dir, ["77:land"], { reason: "   " }), /non-empty --reason/);
   assert.throws(() => holds.addHolds(dir, ["77:land"], { reason: "wait", forMs: 0 }), /positive duration/);
@@ -60,11 +60,13 @@ test("holds: duration parsing, add/update, expiry, pruning, release and overseer
   assert.deepEqual(holds.releaseHolds(dir, ["63:land", "404:land"]), { released: ["63:land"], missing: ["404:land"] });
   assert.deepEqual(holds.readHolds(dir, tExpired + 20_000), []);
 
-  // Corrupt hold file or invalid percent-encoded filename never crashes readHolds/pruneHolds.
+  // Corrupt hold file, non-string key, or invalid percent-encoded filename never crashes readHolds/pruneHolds.
   fs.mkdirSync(path.join(dir, holds.HOLDS), { recursive: true });
   fs.writeFileSync(path.join(dir, holds.HOLDS, "%bad"), "not-json");
+  fs.writeFileSync(path.join(dir, holds.HOLDS, encodeURIComponent("87:land")), JSON.stringify({ key: null, reason: "bad key field", at: new Date(t0).toISOString() }));
   fs.writeFileSync(path.join(dir, holds.HOLDS, encodeURIComponent("88:land")), JSON.stringify({ key: "88:land", reason: "corrupt until", at: new Date(t0).toISOString(), until: "not-a-date" }));
   assert.equal(holds.readHolds(dir, t0).some((h) => h.key === "88:land"), false, "corrupt until treated as expired");
+  assert.equal(holds.readHolds(dir, t0).some((h) => h.key === "87:land"), true, "filename key wins over corrupt JSON key");
   assert.equal(holds.readHolds(dir, t0).some((h) => h.key === "%bad"), true);
   holds.pruneHolds(dir, new Set(), t0 + 1000);
   assert.equal(holds.readHolds(dir, t0 + 1000).length, 0);

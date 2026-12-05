@@ -11,15 +11,16 @@ export const HOLDS = "holds";
 
 const DURATION_RE = /^(\d+(?:\.\d+)?)(s|m|h|d)$/i;
 const UNIT_MS = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+const MAX_DURATION_MS = 365 * 86_400_000;
 
-// Parses durations like "30s", "15m", "2h", "1d" into positive milliseconds, or null when invalid.
+// Parses durations like "30s", "15m", "2h", "1d" into positive milliseconds (up to 365d), or null when invalid.
 export function parseDuration(input) {
   const m = DURATION_RE.exec(String(input ?? "").trim());
   if (!m) return null;
   const n = Number(m[1]);
   if (!Number.isFinite(n) || n <= 0) return null;
   const ms = Math.round(n * UNIT_MS[m[2].toLowerCase()]);
-  return ms > 0 ? ms : null;
+  return ms > 0 && ms <= MAX_DURATION_MS ? ms : null;
 }
 
 const fileOf = (dir, key) => path.join(dir, HOLDS, encodeURIComponent(key));
@@ -58,7 +59,7 @@ function records(dir) {
       .map((f) => {
         const raw = readJson(path.join(dir, HOLDS, f), null);
         const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-        return { key: safeDecode(f), reason: "", id: null, at: null, until: null, ...obj, _file: f };
+        return { reason: "", id: null, at: null, until: null, ...obj, key: safeDecode(f), _file: f };
       })
       .sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")) || a.key.localeCompare(b.key));
   } catch {
