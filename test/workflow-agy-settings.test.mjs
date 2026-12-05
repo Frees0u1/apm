@@ -5,17 +5,18 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import YAML from "yaml";
-import { AGY_SETTINGS_PATH, AGY_SETTINGS_TEMPLATE, renderRules, settingsFor, settingsSource, validateSettings, wildcardRules, withSettings, writeRoleSettings } from "../workflow/lib/agysettings.mjs";
+import { AGY_SETTINGS_PATH, AGY_SETTINGS_TEMPLATE, isAgy, removeDirSettings, renderProblems, renderRules, settingsFor, settingsSource, validateSettings, wildcardRules, withSettings, writeRoleSettings } from "../workflow/lib/agysettings.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { agentRole } from "../workflow/lib/dispatch.mjs";
 import { agySettingsCheck } from "../workflow/lib/doctor.mjs";
-import { resolveProvider } from "../workflow/lib/providers.mjs";
+import { PROVIDERS, resolveProvider } from "../workflow/lib/providers.mjs";
 import { plan } from "../workflow/lib/review.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=octocat", "-c", "user.email=octocat@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
 const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const shipped = { kit: read(AGY_SETTINGS_TEMPLATE), repository: read(path.join(PACKAGE_ROOT, AGY_SETTINGS_PATH)) };
-const vars = { repo: "/r", worktree: "/r/.worktrees/issue-1", state: "/s", skills: "/k", test: "npm test" };
+const vars = { repo: "/r", worktree: "/r/.worktrees/issue-1", state: "/s", skills: "/k", test: "npm test", setup: "npm ci", deploy: "" };
 
 test("agy settings: the kit's defaults and this repository's file are valid, narrow, and keep the verifier read-only", () => {
   for (const [name, spec] of Object.entries(shipped)) {
@@ -35,6 +36,15 @@ test("agy settings: the kit's defaults and this repository's file are valid, nar
     assert.ok(!renderRules(spec, "implementer", vars).allow.includes("command(gh pr merge)"), `${name}: only the lander merges`);
     assert.ok(renderRules(spec, "lander", vars).allow.includes("command(gh pr merge)"), name);
     assert.ok(!renderRules(spec, "verifier", vars).allow.includes("command(apm-flow quota)"), `${name}: quota set writes`);
+    // An implementer runs its setup and starts the round-two reviewers review plan returns; the lander deploys.
+    const impl = renderRules(spec, "implementer", vars).allow;
+    assert.ok(impl.includes("command(npm ci)"), `${name}: setup`);
+    for (const p of ["agy", "claude", "codex"]) {
+      const [bin, sub] = PROVIDERS[p].review.command;
+      assert.ok(impl.includes(`command(${bin} ${sub})`), `${name}: ${p} reviewer`);
+    }
+    assert.ok(renderRules(spec, "lander", { ...vars, deploy: "./deploy.sh" }).allow.includes("command(./deploy.sh)"), `${name}: deploy`);
+    assert.ok(!renderRules(spec, "implementer", { ...vars, deploy: "./deploy.sh" }).allow.includes("command(./deploy.sh)"), `${name}: only the lander deploys`);
     // No real home paths, logins or emails in the committed files: paths are placeholders.
     assert.doesNotMatch(JSON.stringify(spec), /\/Users\/|\/home\/|@[a-z0-9-]+\.[a-z]/i, name);
   }
@@ -52,6 +62,8 @@ test("agy settings: placeholders fill in, a rule with an empty one is left out, 
 
 test("agy settings: validation names each problem; wildcards are found", () => {
   assert.deepEqual(validateSettings([]), ["the file must be a JSON object"]);
+  const all = Object.fromEntries(["implementer", "lander", "verifier", "reviewer", "planner"].map((r) => [r, ["toString"]]));
+  assert.ok(validateSettings({ groups: {}, roles: all }).includes('roles.verifier names an unknown group "toString"'));
   const bad = validateSettings({ groups: { a: { allow: "read_file(/x)" }, b: { allow: ["oops", "read_file({home})"] } }, roles: { verifier: ["c"], lander: "a", reviewer: [], planner: [] } });
   assert.ok(bad.includes("roles has no entry for implementer"));
   assert.ok(bad.includes("groups.a.allow must be a list of rules"));
@@ -70,7 +82,10 @@ test("agy settings: --settings is added once, never over a command's own", () =>
   assert.deepEqual(withSettings(["agy", "--settings", "/mine.json"], "/s/f.json"), ["agy", "--settings", "/mine.json"]);
   assert.deepEqual(withSettings(["agy", "--settings=/mine.json"], "/s/f.json"), ["agy", "--settings=/mine.json"]);
   assert.deepEqual(withSettings(["claude", "-p"], null), ["claude", "-p"]);
-  assert.equal(settingsFor({}, { name: "claude" }, "verifier", process.cwd()), null);
+  assert.equal(settingsFor({}, { name: "claude", command: ["claude", "-p"] }, "verifier", process.cwd()), null);
+  assert.ok(isAgy({ name: "gemini", command: ["agy", "-p", "{prompt}"] }));
+  assert.ok(!isAgy({ name: "claude", command: ["claude"] }));
+  assert.deepEqual(["implement", "revise", "land"].map((phase) => agentRole({ phase })), ["implementer", "implementer", "lander"]);
 });
 
 test("agy settings: review plan gives an agy reviewer the settings file, other providers none", () => {
@@ -119,6 +134,18 @@ test("agy settings: written per role and directory with real absolute paths, fro
     // A file without a role is refused before any run uses it.
     fs.writeFileSync(path.join(root, AGY_SETTINGS_PATH), JSON.stringify({ groups: { r: { allow: [] } }, roles: { verifier: ["r"] } }));
     assert.throws(() => writeRoleSettings(config, "verifier", wt), /roles has no entry for implementer, lander, reviewer, planner/);
+    // Doctor renders every role on this machine: a deny rule with an empty placeholder fails there, not mid-dispatch.
+    const roles = Object.fromEntries(["implementer", "lander", "verifier", "reviewer", "planner"].map((r) => [r, ["d"]]));
+    fs.writeFileSync(path.join(root, AGY_SETTINGS_PATH), JSON.stringify({ groups: { d: { allow: [], deny: ["command({deploy})"] } }, roles }));
+    assert.match(renderProblems(config, wt)[0], /deny rule "command\(\{deploy\}\)" has an empty placeholder/);
+    assert.deepEqual(renderProblems({ ...config, commands: { deploy: "./deploy.sh" } }, wt), []);
+    // Removing a worktree removes the files written for it, and only those.
+    const folder = path.dirname(file);
+    const before = fs.readdirSync(folder).length;
+    fs.writeFileSync(path.join(folder, "verifier-00000000.json"), "{}");
+    removeDirSettings(root, wt);
+    assert.deepEqual(fs.readdirSync(folder), ["verifier-00000000.json"]);
+    assert.ok(before >= 2);
   } finally {
     if (saved === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = saved;

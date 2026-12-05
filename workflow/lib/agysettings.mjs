@@ -16,7 +16,7 @@ import { stateDir } from "./state.mjs";
 
 export const AGY_SETTINGS_PATH = ".github/apm/agy-settings.json";
 export const AGY_SETTINGS_TEMPLATE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "agy-settings.json");
-const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "test"];
+const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "test", "setup", "deploy"];
 // Every role an agy run can have: a file without one would stop that run only once it starts.
 export const AGY_ROLES = ["implementer", "lander", "verifier", "reviewer", "planner"];
 
@@ -42,7 +42,7 @@ export function validateSettings(spec) {
     if (missing.length) problems.push(`roles has no entry for ${missing.join(", ")}`);
     for (const [role, list] of Object.entries(roles)) {
       if (!Array.isArray(list)) problems.push(`roles.${role} must be a list of group names`);
-      else for (const g of list) if (!groups?.[g]) problems.push(`roles.${role} names an unknown group "${g}"`);
+      else for (const g of list) if (!groups || !Object.hasOwn(groups, g)) problems.push(`roles.${role} names an unknown group "${g}"`);
     }
   }
   for (const rule of allRules(spec)) {
@@ -113,7 +113,32 @@ export function placeholderValues(config, cwd) {
     state: realPath(stateDir(root)),
     skills: realPath(skills),
     test: config.commands?.test || "",
+    setup: config.commands?.setup || "",
+    deploy: config.commands?.deploy || "",
   };
+}
+
+const dirKey = (realDir) => crypto.createHash("sha1").update(realDir).digest("hex").slice(0, 8);
+
+// Renders every role's rules with this machine's values: a file that parses can still fail here (a deny rule whose
+// placeholder is empty). Returns the problems, [] when every role renders.
+export function renderProblems(config, cwd = process.cwd()) {
+  try {
+    const { spec } = loadSettings(primaryRoot(cwd));
+    const vars = placeholderValues(config, cwd);
+    for (const role of Object.keys(spec.roles)) renderRules(spec, role, vars);
+    return [];
+  } catch (e) {
+    return [e.message];
+  }
+}
+
+// Removes the settings files written for runs in `dir` (a worktree about to be removed).
+export function removeDirSettings(root, dir) {
+  const folder = path.join(stateDir(root), "agy-settings");
+  const key = dirKey(realPath(dir));
+  if (!fs.existsSync(folder)) return;
+  for (const f of fs.readdirSync(folder)) if (f.endsWith(`-${key}.json`)) fs.rmSync(path.join(folder, f), { force: true });
 }
 
 // Writes the role's settings for a run in `cwd` into the state directory and returns the file's path.
@@ -124,7 +149,7 @@ export function writeRoleSettings(config, role, cwd = process.cwd()) {
   const { allow, deny } = renderRules(spec, role, vars);
   const dir = path.join(stateDir(root), "agy-settings");
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `${role}-${crypto.createHash("sha1").update(vars.worktree).digest("hex").slice(0, 8)}.json`);
+  const file = path.join(dir, `${role}-${dirKey(vars.worktree)}.json`);
   fs.writeFileSync(file, `${JSON.stringify({ permissions: { allow, ...(deny.length ? { deny } : {}) } }, null, 2)}\n`);
   return file;
 }
@@ -135,5 +160,8 @@ export function withSettings(args, file) {
   return [...args, "--settings", file];
 }
 
+// An agy run: the built-in provider, or another name whose command starts agy.
+export const isAgy = (provider) => provider?.name === "agy" || provider?.command?.[0] === "agy";
+
 // The agy settings file for a role's run, or null for another provider.
-export const settingsFor = (config, provider, role, cwd) => (provider?.name === "agy" ? writeRoleSettings(config, role, cwd) : null);
+export const settingsFor = (config, provider, role, cwd) => (isAgy(provider) ? writeRoleSettings(config, role, cwd) : null);

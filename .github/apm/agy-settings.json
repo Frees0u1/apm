@@ -2,7 +2,7 @@
   "$comment": [
     "Permission rules for headless agy runs in this repository: the kit's defaults (workflow/templates/agy-settings.json) plus this repository's tests and post-merge steps. apm-flow renders a role's groups into an agy settings file and passes it with --settings; while a run uses it, its allow list replaces the one in ~/.gemini/antigravity-cli/settings.json.",
     "Rules are action(target). A path covers everything inside it. agy needs absolute paths, so paths are placeholders apm-flow fills in on each machine:",
-    "{repo} the primary checkout, {worktree} the run's directory, {state} the apm-flow state directory, {skills} agy's user skills directory (the verifier and other skills), {test} commands.test.",
+    "{repo} the primary checkout, {worktree} the run's directory, {state} the apm-flow state directory, {skills} agy's user skills directory (the verifier and other skills), {test}, {setup} and {deploy} commands.test, commands.setup and commands.deploy; a rule whose value is empty is left out.",
     "A command rule matches word by word from the start: command(git diff) allows `git diff origin/main...HEAD`. command(gh api) also allows writes through gh api.",
     "Never add read_file(*), write_file(*) or command(*): apm-flow doctor warns about them."
   ],
@@ -21,6 +21,8 @@
         "command(git rev-parse)",
         "command(git merge-base)",
         "command(git diff-tree)",
+        "command(git ls-files)",
+        "command(git grep)",
         "command(gh api)",
         "command(gh pr view)",
         "command(gh pr diff)",
@@ -60,6 +62,10 @@
         "command(git pull)",
         "command(git merge)",
         "command(git rebase)",
+        "command(git cherry-pick)",
+        "command(git stash)",
+        "command(git checkout)",
+        "command(git switch)",
         "command(git reset)",
         "command(git restore)",
         "command(git rm)",
@@ -78,13 +84,22 @@
         "command(apm-flow pr-label)",
         "command(apm-flow report post)",
         "command(apm-flow review plan)",
-        "command(npm ci)"
+        "command({setup})"
+      ]
+    },
+    "review": {
+      "description": "Starts the round-two reviewers that apm-flow review plan returns (headless agy, claude or codex). Implementers already run code through their tests, so this adds no new reach.",
+      "allow": [
+        "command(agy -p)",
+        "command(claude -p)",
+        "command(codex exec)"
       ]
     },
     "land": {
       "description": "Landing: the merge and the post-merge steps in .github/apm/post-merge.md. Only the lander has it.",
       "allow": [
         "command(gh pr merge)",
+        "command({deploy})",
         "command(paseo plugin reload apm)"
       ]
     }
@@ -93,7 +108,7 @@
     "verifier": ["read"],
     "reviewer": ["read"],
     "planner": ["read"],
-    "implementer": ["read", "tests", "write"],
-    "lander": ["read", "tests", "write", "land"]
+    "implementer": ["read", "tests", "write", "review"],
+    "lander": ["read", "tests", "write", "review", "land"]
   }
 }
