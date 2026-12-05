@@ -254,9 +254,15 @@ export function quotaGate(config, dir, role = "implementer", opts = {}) {
 export function readQuotaState(config, dir, role = "implementer", { now = Date.now() } = {}) {
   const pausedPath = path.join(dir, "PAUSED");
   const pausedFile = fs.existsSync(pausedPath) ? fs.readFileSync(pausedPath, "utf8").trim() : null;
+  const dispatchState = readJson(path.join(dir, "dispatch.json"), null);
   const cooldownState = readProviderCooldowns(dir, now);
   const sel = selectProvider(config, dir, role, { maxAgeMs: Infinity, now, probe: false });
-  const hasEvidence = sel.checked.some((c) => c.quota !== null || c.cooldownUntil > 0 || c.overrideUntil > 0);
+  const pausedResetMatch = pausedFile ? /earliest reset (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z)/.exec(pausedFile) : null;
+  const pausedResetPassed = Boolean(pausedResetMatch && Number.isFinite(Date.parse(pausedResetMatch[1])) && Date.parse(pausedResetMatch[1]) <= now);
+  const hadRecordedCooldown = Boolean(
+    Object.keys(dispatchState?.providerCooldowns || {}).length || Number(dispatchState?.cooldownUntil) > 0,
+  );
+  const hasEvidence = pausedResetPassed || hadRecordedCooldown || sel.checked.some((c) => c.quota !== null || c.cooldownUntil > 0 || c.overrideUntil > 0);
   const paused = !sel.provider || (pausedFile !== null && !hasEvidence);
   const recovered = pausedFile !== null && !paused;
   const explanation = !sel.provider
@@ -416,8 +422,9 @@ export async function watch(config, gh, exclude, { intervalMs = 120_000, guard =
     const q = evaluateQuotaGate(config, dir, "implementer", { now: scannedAt });
     if (q.status === "paused") {
       if (!pausedState) return `quota guard: ${q.message}`;
+      const minWait = Math.min(intervalMs, 5_000);
       const waitMs = q.earliestResetAt && q.earliestResetAt > scannedAt
-        ? Math.min(intervalMs, Math.max(1, q.earliestResetAt - scannedAt + 500))
+        ? Math.min(intervalMs, Math.max(minWait, q.earliestResetAt - scannedAt + 1_000))
         : intervalMs;
       await sleep(waitMs);
       continue;

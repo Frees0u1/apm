@@ -697,6 +697,27 @@ test("resumeQuota and readQuotaState: clears PAUSED, cooldowns and cached probe 
     const full = resumeQuota(cfg, dir, { hours: 4, now: t0 + 5000 });
     assert.deepEqual(full.clearedCooldowns.sort(), ["claude", "global"]);
     assert.deepEqual(full.clearedErrors, ["quota-agy.json"]);
+
+    // When quota.enabled is false and all runtime cooldowns have expired while PAUSED still exists on disk,
+    // readQuotaState recognizes recovery instead of reporting paused forever.
+    const guardOff = makeConfig(root, { quota: { enabled: false, pausePercent: 90, providers: {} } });
+    writeJson(path.join(dir, "dispatch.json"), {
+      handled: {},
+      cooldownUntil: 0,
+      providerCooldowns: {
+        "agy:gemini": { until: t0 + 10 * 60_000, reason: "limit", setAt: t0 },
+        "agy:claude-gpt": { until: t0 + 10 * 60_000, reason: "limit", setAt: t0 },
+        claude: { until: t0 + 10 * 60_000, reason: "limit", setAt: t0 },
+      },
+    });
+    fs.writeFileSync(path.join(dir, "PAUSED"), `${new Date(t0).toISOString()} all providers unavailable — earliest reset 2026-12-05T14:10:00Z`);
+    const beforeExpiry = readQuotaState(guardOff, dir, "implementer", { now: t0 + 5 * 60_000 });
+    assert.equal(beforeExpiry.paused, true);
+    assert.equal(beforeExpiry.recovered, false);
+    const afterExpiry = readQuotaState(guardOff, dir, "implementer", { now: t0 + 15 * 60_000 });
+    assert.equal(afterExpiry.paused, false);
+    assert.equal(afterExpiry.recovered, true);
+    assert.equal(afterExpiry.provider, "agy:gemini");
   });
 });
 
@@ -775,6 +796,7 @@ esac
     const qcJson = JSON.parse(qc.stdout);
     assert.equal(qcJson.provider, null);
     assert.equal(qcJson.earliestResetAt, new Date(resetAt * 1000).toISOString().replace(/\.\d+Z$/, "Z"));
+    assert.equal(qcJson.checked[0].resetsAt, qcJson.earliestResetAt);
     assert.match(qcJson.gate, /all providers unavailable:.*agy:gemini.*claude.*earliest reset/);
 
     // 2. status (text and --json) surfaces PAUSED without running live probes.

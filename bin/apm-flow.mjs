@@ -1237,6 +1237,7 @@ async function main() {
         const msg = "quota guard is off (quota.enabled in .github/apm.yml)";
         return console.log(json ? JSON.stringify({ enabled: false, role, provider: candidates[0], fallback: false, checked: [] }) : msg);
       }
+      const formatCheckedJson = (c) => ({ ...c, resetsAt: c.resetsAt ? new Date(c.resetsAt).toISOString().replace(/\.\d+Z$/, "Z") : null });
       if (prov) {
         const st = providerQuotaStatus(config, dir, prov);
         const gate = st.available ? "ok" : `paused: ${prov} (${st.detail})`;
@@ -1244,7 +1245,7 @@ async function main() {
           console.log(JSON.stringify({
             role, gate, provider: st.available ? prov : null, fallback: false,
             earliestResetAt: st.resetsAt ? new Date(st.resetsAt).toISOString().replace(/\.\d+Z$/, "Z") : null,
-            checked: [st],
+            checked: [formatCheckedJson(st)],
           }, null, 2));
         } else {
           console.log(JSON.stringify(st.quota));
@@ -1259,7 +1260,7 @@ async function main() {
         console.log(JSON.stringify({
           role, gate: gate.message, resumedFromPause: gate.resumedFromPause,
           provider: gate.provider, fallback: gate.fallback, reason: gate.reason,
-          earliestResetAt: earliestIso, checked: gate.checked,
+          earliestResetAt: earliestIso, checked: gate.checked.map(formatCheckedJson),
         }, null, 2));
       } else {
         for (const c of gate.checked) console.log(`${c.available ? "ok  " : "FULL"} ${c.provider.padEnd(14)} ${c.detail} (limit ${c.pausePercent}%${c.enabled ? "" : ", guard off"})`);

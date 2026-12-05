@@ -340,6 +340,7 @@ export async function dispatch(config, { dryRun = false, force = false, doctor, 
         forcedLogged = true;
       }
       // The quota guard stops new work only; landing and rejecting finish what the maintainer already decided.
+      let picked;
       if (gated && !force) {
         const gate = evaluateQuotaGate(config, dir, jobRole, { now: now(), writePaused: true });
         if (gate.resumedFromPause) {
@@ -350,13 +351,15 @@ export async function dispatch(config, { dryRun = false, force = false, doctor, 
           notify("quota", "APM dispatcher paused", gate.message);
           return log(`quota guard: ${gate.message}`);
         }
-      }
-      const picked = pickDispatchProvider(config, dir, jobRole, { now: now(), force, allowSoftExceeded: job.phase === "land" });
-      if (!picked.provider && !["reject", "requeue"].includes(job.phase)) {
-        const gate = evaluateQuotaGate(config, dir, jobRole, { now: now(), writePaused: true });
-        const msg = gate.status === "paused" ? gate.message : `paused: ${picked.reason}`;
-        notify("quota", "APM dispatcher paused", msg);
-        return log(`quota guard: ${msg}`);
+        picked = gate;
+      } else {
+        picked = pickDispatchProvider(config, dir, jobRole, { now: now(), force, allowSoftExceeded: job.phase === "land" });
+        if (!picked.provider && !["reject", "requeue"].includes(job.phase)) {
+          const gate = evaluateQuotaGate(config, dir, jobRole, { now: now(), writePaused: true });
+          const msg = gate.status === "paused" ? gate.message : `paused: ${picked.reason}`;
+          notify("quota", "APM dispatcher paused", msg);
+          return log(`quota guard: ${msg}`);
+        }
       }
       const chosenName = picked.provider || roleProviders(config, jobRole)[0];
       if (picked.fallback) log(`provider fallback (${jobRole}): ${picked.reason}`);
@@ -551,10 +554,16 @@ async function handle(job, { config, root, dir, gh, initialTarget, readyIssue = 
           activeTarget = fallbackPick.provider;
           continue;
         }
+        const gate = evaluateQuotaGate(config, dir, jobRole, { now: now(), writePaused: true });
+        if (gate.status === "ok" && !tried.has(gate.provider)) {
+          log(`provider fallback (${jobRole}, recovered): retrying ${target} on ${gate.provider}`);
+          prevLimitedTarget = activeTarget;
+          activeTarget = gate.provider;
+          continue;
+        }
         // A revise moved its PR to Working; when the issue goes back to waiting (retry after reset), so does the PR.
         if (job.phase === "revise" && job.pr && next.state === "PendingReview") settlePr(config, gh, job.pr, log, { request: false });
         if (!standalone) gh.setState(subject, STATES, next.state);
-        const gate = evaluateQuotaGate(config, dir, jobRole, { now: now(), writePaused: true });
         const msg = gate.status === "paused" ? gate.message : `paused: ${fallbackPick.reason}`;
         notify("quota", "APM dispatcher paused", msg);
         log(`quota guard: ${msg}`);
