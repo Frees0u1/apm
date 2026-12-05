@@ -9,7 +9,12 @@ type Label = { name: string };
 const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels.some((l) => l.name === s)) ?? null;
 
 type RawIssue = { number: number; title: string; url: string; labels: Label[]; updatedAt: string; issueType?: { name: string } | string | null };
-const ISSUE_FIELDS = "number,title,url,labels,updatedAt,issueType";
+const ISSUE_FIELDS = "number,title,url,labels,updatedAt";
+// issueType needs a recent gh; an older one refuses the field, and the board then shows no type chip instead of no cards.
+const ghIssues = async <T>(args: string[]): Promise<T> => {
+  try { return await ghJson<T>([...args, "--json", `${ISSUE_FIELDS},issueType`]); }
+  catch (e) { if (!/unknown json field/i.test(String((e as Error).message))) throw e; return ghJson<T>([...args, "--json", ISSUE_FIELDS]); }
+};
 // The chips come from the same list read: labels and issue type, no call per card.
 const toIssue = (repo: string, config: Workflow, i: RawIssue): Issue => {
   const state = stateOf(config.stateLabels, i.labels);
@@ -52,7 +57,7 @@ export async function listIssues() {
 }
 
 async function repoIssues(repo: string, config: Workflow): Promise<Issue[]> {
-  const raw = await ghJson<RawIssue[]>(["issue", "list", "-R", repo, "--state", "open", "--limit", "200", "--json", ISSUE_FIELDS]);
+  const raw = await ghIssues<RawIssue[]>(["issue", "list", "-R", repo, "--state", "open", "--limit", "200"]);
   const issues = raw.map((i) => toIssue(repo, config, i));
   // Comments are fetched only for blocked issues, to show what is needed from the user.
   const blocked = blockedLabel(config);
@@ -96,7 +101,7 @@ export async function moveIssue(repo: string, number: number, to: string, note?:
   const config = (await repoWorkflow(repo)).workflow;
   const { stateLabels } = config;
   if (!stateLabels.includes(to)) throw new Error(`"${to}" is not a state in ${repo}'s workflow.`);
-  const view = () => ghJson<RawIssue>(["issue", "view", String(number), "-R", repo, "--json", ISSUE_FIELDS]);
+  const view = () => ghIssues<RawIssue>(["issue", "view", String(number), "-R", repo]);
   const have = (await view()).labels.map((l) => l.name);
   // Checked on the fresh labels, so a board that is behind cannot skip a step of the state machine.
   const refusal = moveRefusal(stateLabels, have, to);
