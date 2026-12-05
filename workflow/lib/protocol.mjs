@@ -270,10 +270,10 @@ const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 const hour24 = (h, ap) => (ap.toLowerCase() === "p" ? (h % 12) + 12 : h % 12);
 export function parseRetryAt(text, now = new Date()) {
   const s = String(text || "");
-  const epoch = s.match(/usage limit reached\|(\d{10,13})\b/i);
+  const epoch = s.match(/usage limit reached\|(\d{13}|\d{10})\b/i);
   if (epoch) {
     const n = Number(epoch[1]);
-    if (Number.isFinite(n) && n > 0) return epoch[1].length >= 13 ? n : n * 1000;
+    if (Number.isFinite(n) && n > 0) return epoch[1].length === 13 ? n : n * 1000;
   }
   const iso = s.match(/(?:try again at|resets? at|retry after)\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))/i);
   if (iso) {

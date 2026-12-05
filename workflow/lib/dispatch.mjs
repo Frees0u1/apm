@@ -364,7 +364,7 @@ export async function dispatch(config, { dryRun = false, force = false, doctor, 
       const chosenName = picked.provider || roleProviders(config, jobRole)[0];
       if (picked.fallback) log(`provider fallback (${jobRole}): ${picked.reason}`);
       const outcome = await handle(job, { config, root, dir, gh, initialTarget: chosenName, readyIssue, force, state, statePath, log, notify, deps, now });
-      writeJson(statePath, state);
+      saveState(statePath, state);
       if (outcome === "cooldown" || fs.existsSync(path.join(dir, "PAUSED_DISPATCH"))) return;
     }
   } catch (e) {
@@ -373,10 +373,24 @@ export async function dispatch(config, { dryRun = false, force = false, doctor, 
     process.exitCode = 1;
   } finally {
     if (!dryRun) {
-      writeJson(statePath, state);
+      saveState(statePath, state);
       fs.rmSync(path.join(dir, DISPATCH_LOCK), { force: true });
     }
   }
+}
+
+// Persist dispatch.json without undoing a concurrent `apm-flow quota resume`: a cooldown this process did not set in
+// this run (setAt before lastRunAt) survives only if it is still on disk; the legacy global cooldown follows the disk.
+function saveState(statePath, state) {
+  const disk = readJson(statePath, null);
+  if (disk) {
+    const onDisk = disk.providerCooldowns || {};
+    for (const [name, cd] of Object.entries(state.providerCooldowns || {})) {
+      if (!onDisk[name] && !(Number(cd?.setAt) >= Number(state.lastRunAt || 0))) delete state.providerCooldowns[name];
+    }
+    if (!(Number(disk.cooldownUntil) > 0)) state.cooldownUntil = 0;
+  }
+  writeJson(statePath, state);
 }
 
 // The provider's command line for a run: its permission mode, the prompt, model and effort, then agy's rules for the
@@ -521,11 +535,11 @@ async function handle(job, { config, root, dir, gh, initialTarget, readyIssue = 
       if (limited) {
         const atNow = now();
         const parsedRetry = parseRetryAt(notes, new Date(atNow)) || parseRetryAt(output, new Date(atNow));
-        const retryAt = parsedRetry && parsedRetry > atNow ? parsedRetry : atNow + config.dispatch.cooldownMinutes * 60_000;
+        const retryAt = parsedRetry && parsedRetry > atNow ? Math.min(parsedRetry, atNow + 7 * 24 * 3600_000) : atNow + config.dispatch.cooldownMinutes * 60_000;
         const reason = rateLimitReason(notes, output);
         state.providerCooldowns ||= {};
         state.providerCooldowns[activeTarget] = { until: retryAt, reason, setAt: atNow };
-        writeJson(statePath, state);
+        saveState(statePath, state);
         log(`${activeTarget} hit its limit (${reason}); cooling down until ${new Date(retryAt).toISOString()}`);
       }
       if (next.stranded) {
