@@ -1,8 +1,24 @@
 # The Paseo board in detail
 
-What the board shows and does. Install it and pick a setup in the [README](../README.md#pick-your-setup); its design is in [OVERVIEW.md](../OVERVIEW.md).
+The board is an optional visualization of the APM delivery pipeline. It currently runs in Paseo. You can run the pipeline from the terminal or on a schedule and review changes directly in GitHub. See [installation](../README.md#optional-visualization) and the [plugin overview](../OVERVIEW.md).
 
 The board is a [Paseo](https://paseo.sh) plugin: one lane per repository, headed by what that repository's overseer on this host is doing (running, scheduled, paused, stopped or off) and how many issues and PRs it has dispatched; issues in columns by state label (agent work first, moves limited to the state machine, each column and its cards in their own soft color family), a PR review board (To review, Revise, Working, Pending merge) with a facts-only summary, commit-pinned approve and design accept, an agent **Stats** view (runs, active time, tokens and estimated cost per role and per issue), and **New request**, which files an issue from a sentence, all through your own `gh` login.
+
+## Screenshots
+
+The screenshots show the Tasks and Reviews views. The Reviews example predates the Revise column.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/board-tasks-dark.png">
+  <img alt="Tasks board showing issues grouped by state" src="assets/board-tasks-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/board-reviews-dark.png">
+  <img alt="Reviews board with columns for work in progress and pull requests waiting for review or merge" src="assets/board-reviews-light.png">
+</picture>
+
+## Using the board
 
 **The overseer on the board.** Both boards show one lane per repository (in Settings order, collapsible, a card dragged only within its own lane; on a phone, one section per repository). Each lane header shows the state of the overseer working in this host's checkout of that repository, read from its state directory (`~/.local/state/apm/<owner>-<name>/`): **Running** (claim refreshed within the hour), **Scheduled** (no overseer, the scheduled `dispatch` ran within 30 minutes; with `schedule.intervalMinutes` above 30 it can read Off between runs), **Paused** (the quota guard's `PAUSED`), **Stopped** (`PAUSED_DISPATCH`), **Off**, or **Not on this host** when this machine has no state for it. The number beside it counts the issues and PRs dispatched there, from the records the overseer and the dispatcher already keep (`handled.txt`, `agents.md` and their copies under `previous/`, `dispatch.json`, `logs/dispatch.log`). It counts issues and PRs, not agent runs: for runs, active time and tokens per role, see `apm-flow stats` ([overseer.md](overseer.md)). Press it for the watch, the last dispatcher run, the cached quota and the dispatched items still open. The board only reads these files.
 
