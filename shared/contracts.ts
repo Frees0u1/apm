@@ -1,5 +1,6 @@
 import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { AGENT_ROLES } from "./agents.ts";
 import { intakeSchema, labelSchema, requestIdPattern, requestRowSchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -168,6 +169,16 @@ const ref = { repo: z.string(), number: z.number() };
 // One repository failing to load does not hide the others; it is reported here instead.
 const repoErrors = z.array(z.object({ repo: z.string(), message: z.string() }));
 
+// One agent from the overseer's ledger: status is "running" only for a dispatch line while the claim is fresh.
+export const ledgerAgentSchema = z.object({
+  id: z.string(),
+  role: z.enum(AGENT_ROLES),
+  status: z.enum(["running", "idle"]),
+  since: z.string().nullable(),
+  provider: z.string().nullable(),
+});
+export type LedgerAgentView = z.infer<typeof ledgerAgentSchema>;
+
 export const issueSchema = z.object({
   repo: z.string(),
   number: z.number(),
@@ -181,6 +192,8 @@ export const issueSchema = z.object({
   context: z.string().nullable(),
   // Blocked issues only: where "Reply & unblock" moves it in its repository; null when nowhere.
   unblockTo: z.string().nullable(),
+  // Working issues only: the agents the overseer's ledger records for it (docs/design.md 2.6.1); [] otherwise.
+  agents: z.array(ledgerAgentSchema).default([]),
 });
 export type Issue = z.infer<typeof issueSchema>;
 
@@ -200,6 +213,8 @@ export const prSchema = z.object({
   changes: z.boolean(),
   checks: z.enum(["pass", "fail", "pending", "none"]),
   state: z.string().nullable(),
+  // state is the repository's blocked label (board.blocked), whatever it is named.
+  blocked: z.boolean(),
   headSha: z.string(),
   updatedAt: z.string(),
   // Authored by the signed-in user: GitHub refuses to let you approve it.
@@ -245,9 +260,13 @@ export const repoWorkflows = defineRpc({ name: "apm.workflows", input: z.object(
 export const boardIssues = defineRpc({
   name: "apm.issues",
   input: z.object({}),
+  // overseers: per repository, the Paseo agent id of an overseer whose claim is fresh (2.6.1), where a subagent's avatar leads.
   output: z.object({
     issues: z.array(issueSchema), errors: repoErrors, states: z.array(z.string()),
     repoStates: z.record(z.string(), z.array(z.string())), blocked: z.string().nullable(),
+    // Every repository's blocked label, for the column colors when repositories name it differently.
+    blockedLabels: z.array(z.string()),
+    overseers: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
   }),
 });
 // reason and needed are required when `to` is the blocked label; the server posts the blocker comment before moving.

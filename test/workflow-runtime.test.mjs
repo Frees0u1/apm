@@ -273,6 +273,12 @@ test("overseer: one at a time; only the holder refreshes or releases; a fresh cl
   fs.writeFileSync(path.join(dir, "overseer.claiming"), String(t0 + 300 * min));
   assert.equal(o.claimOverseer(dir, { now: t0 + 300 * min + 1000, id: "dddd" }).busy, true);
   assert.equal(o.claimOverseer(dir, { now: t0 + 301 * min, id: "dddd" }).ok, true);
+  // Inside Paseo, the claim records the session's agent id; a refresh without one keeps it, a refresh with one replaces it.
+  const p1 = o.claimOverseer(dir, { now: t0 + 400 * min, id: "eeee", force: true, paseoAgentId: "pa1" });
+  assert.equal(p1.lock.paseoAgentId, "pa1");
+  assert.equal(o.claimOverseer(dir, { now: t0 + 401 * min, mine: "eeee" }).lock.paseoAgentId, "pa1");
+  assert.equal(o.claimOverseer(dir, { now: t0 + 402 * min, mine: "eeee", paseoAgentId: "pa2" }).lock.paseoAgentId, "pa2");
+  assert.equal(o.claimOverseer(dir, { now: t0 + 403 * min, id: "ffff", force: true }).lock.paseoAgentId, undefined, "a new claim outside Paseo has none");
   assert.ok(!fs.existsSync(path.join(dir, "overseer.claiming")), "the mutex is removed after a claim");
 });
 
