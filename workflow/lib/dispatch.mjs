@@ -13,7 +13,7 @@ import { extractReport, reportComment, reportText, trustedReport } from "./repor
 import { isAgy, removeDirSettings, settingsFor, withSettings } from "./agysettings.mjs";
 import { applyPermissionMode, expandCommand, resolveProvider } from "./providers.mjs";
 import { appendLog, readJson, stateDir, writeJson } from "./state.mjs";
-import { promote } from "./ops.mjs";
+import { ensureReviewer, promote } from "./ops.mjs";
 import { claimDispatcher, describe as describeOverseer, DISPATCH_LOCK } from "./overseer.mjs";
 import { scan } from "./status.mjs";
 import { backlogBudget, quotaGate, selectProvider, sendNotify } from "./watch.mjs";
@@ -77,15 +77,28 @@ export function reportFor(job, output) {
   return out;
 }
 
-// A PR's label once it waits on the maintainer again (issue #27): PendingReview, or PendingDesign for a design draft.
+// A PR's label and review request once it waits on the maintainer again (issues #27, #62): PendingReview, or
+// PendingDesign for a design draft, plus restoring a missing review request for the eligible first maintainer.
 // A PR closed during the run (e.g. /reject) keeps no state. The run is already over, so a failed call is logged
 // instead of ending the tick.
-function settlePr(gh, pr, log) {
+export function settlePr(config, gh, pr, log = () => {}) {
+  let view;
   try {
-    const view = gh.json("pr", "view", String(pr), "--json", "state,isDraft");
-    if (view?.state === "OPEN") gh.setState(pr, STATES, view.isDraft ? "PendingDesign" : "PendingReview");
+    view = gh.json("pr", "view", String(pr), "--json", "state,isDraft,author,reviewRequests");
   } catch (e) {
-    log(`could not set the state of PR #${pr}: ${String(e.stderr || e.message || "gh failed").trim().split("\n")[0]}`);
+    log(`could not read PR #${pr}: ${String(e.stderr || "").trim().split("\n")[0] || "gh failed"}`);
+    return;
+  }
+  if (view?.state !== "OPEN") return;
+  try {
+    gh.setState(pr, STATES, view.isDraft ? "PendingDesign" : "PendingReview");
+  } catch (e) {
+    log(`could not set the state of PR #${pr}: ${String(e.stderr || "").trim().split("\n")[0] || "gh failed"}`);
+  }
+  const rev = ensureReviewer(config, gh, pr, { view });
+  if (rev.status === "requested") log(`restored review request for ${rev.reviewer} on PR #${pr}`);
+  else if (rev.status === "ineligible" || rev.status === "unrecorded" || rev.status === "failed") {
+    log(`review request for PR #${pr} (${rev.status}): ${rev.reason}`);
   }
 }
 
@@ -377,6 +390,7 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
     const next = afterNoReport(job, { limited, closed, pr });
     if (next.stranded) {
       gh.comment(job.pr, strandedLandNote(job, pr, prefix));
+      settlePr(config, gh, job.pr, log);
       notify(`reapprove${job.pr}`, "APM needs approval again", `PR #${job.pr} was rebased but not merged`);
     }
     if (next.removeWorktree) cleanup();
@@ -391,7 +405,7 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
     }
     // A revise moved its PR to Working; when the issue goes back to waiting (a retry after the cooldown), so does the PR.
     // Blocked keeps it in Working: the maintainer answers on the issue and the revise resumes.
-    if (job.phase === "revise" && job.pr && next.state === "PendingReview") settlePr(gh, job.pr, log);
+    if (job.phase === "revise" && job.pr && next.state === "PendingReview") settlePr(config, gh, job.pr, log);
     if (limited) {
       state.cooldownUntil = parseRetryAt(output) || Date.now() + config.dispatch.cooldownMinutes * 60_000;
       if (!standalone) gh.setState(subject, STATES, next.state);
@@ -422,6 +436,6 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   // Safety net when the agent forgot its label: the issue never stays in Working, and a closed one keeps no state.
   gh.setState(subject, STATES, closed ? null : stateAfter(result.status));
   // The same for the PR, after a run that waits on the maintainer again.
-  if (!closed && pr && (result.status === "awaiting-approval" || result.status === "design-review")) settlePr(gh, pr, log);
+  if (!closed && pr && (result.status === "awaiting-approval" || result.status === "design-review")) settlePr(config, gh, pr, log);
   return "ok";
 }
