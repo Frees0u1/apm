@@ -143,7 +143,8 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
       draft: p.isDraft, changes: changesRequested(p.reviews, me),
       checks: checksOf(p.statusCheckRollup), state, blocked: !!state && state === blockedState, headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
       selfApprove: mine && selfApprove ? selfApprove : null,
-      issues: prLinkedIssues(repo, p.headRefName ?? "", p.body ?? "", branchPrefix),
+      // Closing keywords count only from a trusted author: anyone can write `Fixes #28` in a PR body.
+      issues: prLinkedIssues(repo, p.headRefName ?? "", mine || trusted(p.author.login) ? p.body ?? "" : "", branchPrefix),
       agents: [],
     };
   }));

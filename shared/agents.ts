@@ -121,7 +121,7 @@ export function parseLedger(text: string, claimFresh: boolean): LedgerAgent[] {
 
 // By time, not by string: the two shapes write different precision (`…:05Z` vs `…:05.300Z`). Unknown is oldest;
 // a tie goes to the later line.
-const time = (since: string | null) => { const t = since ? Date.parse(since) : NaN; return Number.isNaN(t) ? -Infinity : t; };
+export const time = (since: string | null) => { const t = since ? Date.parse(since) : NaN; return Number.isNaN(t) ? -Infinity : t; };
 const newer = (a: { since: string | null }, b: { since: string | null }) => time(a.since) >= time(b.since);
 
 // Agents for one item (a PR and its linked issues): dedupe by id (the newest line wins, and takes the provider of
@@ -163,7 +163,8 @@ const statusOfSnapshot = (s: PaseoAgentInfo): AgentStatus =>
   (s.requiresAttention && (s.attentionReason === "permission" || s.attentionReason === "error")) || s.status === "error" ? "attention"
     : s.status === "running" ? "running" : "idle";
 
-const rank = (a: { status: AgentStatus; role: AgentRole }) => (a.status === "attention" ? 0 : a.status === "running" ? 1 : 2) * 10 + AGENT_ROLES.indexOf(a.role);
+export const statusRank = (a: { status: AgentStatus }) => (a.status === "attention" ? 0 : a.status === "running" ? 1 : 2);
+const rank = (a: { status: AgentStatus; role: AgentRole }) => statusRank(a) * 10 + AGENT_ROLES.indexOf(a.role);
 
 // Merges the server's ledger agents with Paseo: a snapshot with the same id supplies status, provider and model;
 // agents labelled apm.issue=<repo>#<n> (or apm.pr=<repo>#<n>) and apm.role=<role> join for the PR and any linked

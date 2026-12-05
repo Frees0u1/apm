@@ -38,6 +38,9 @@ export function freshOverseer(claim: unknown, now = Date.now()): { fresh: boolea
   return { fresh, paseoAgentId: fresh && typeof c!.paseoAgentId === "string" && c!.paseoAgentId ? c!.paseoAgentId : null };
 }
 
+// The board re-reads these on every poll with blocking reads; only the newest archives are kept (names sort by time).
+export const MAX_ARCHIVES = 50;
+
 export type RepoAgents = { ledger: LedgerAgent[]; overseer: string | null };
 
 const subdirs = (dir: string): string[] => {
@@ -57,7 +60,7 @@ export function repoAgents(repo: string, base = stateBase(), now = Date.now()): 
   } catch {}
   const { fresh, paseoAgentId } = freshOverseer(claim, now);
   // Archived overseers' ledgers (previous/*/agents.md) supply past agents; they never count as running from disk.
-  const archived = subdirs(path.join(dir, "previous")).flatMap((d) => parseLedger(read(path.join(d, "agents.md")) ?? "", false));
+  const archived = subdirs(path.join(dir, "previous")).slice(-MAX_ARCHIVES).flatMap((d) => parseLedger(read(path.join(d, "agents.md")) ?? "", false));
   const current = parseLedger(read(path.join(dir, "agents.md")) ?? "", fresh);
   return { ledger: [...archived, ...current], overseer: paseoAgentId };
 }

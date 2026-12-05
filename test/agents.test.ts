@@ -7,7 +7,7 @@ import {
   ADJECTIVES, AGENT_COLORS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, itemAgents, namesFor, parseLedger, providerOf, rowLabel, SURNAMES, visibleAgents,
   type PaseoAgentInfo,
 } from "../shared/agents.ts";
-import { agentsOf, freshOverseer, repoAgents, stateDirOf } from "../server/agents.ts";
+import { agentsOf, freshOverseer, MAX_ARCHIVES, repoAgents, stateDirOf } from "../server/agents.ts";
 
 test("names: 64 x 64 Docker-style words, stable for an id, _2 on a clash", () => {
   assert.equal(ADJECTIVES.length, 64);
@@ -200,6 +200,23 @@ test("server: archived previous/*/agents.md supplies past agents as idle; agents
     assert.deepEqual(repoAgents("acme/none", base, now), { ledger: [], overseer: null });
     assert.deepEqual(freshOverseer({ seen: "2026-12-04T12:00:00Z" }, now), { fresh: true, paseoAgentId: null });
     assert.deepEqual(freshOverseer(null, now), { fresh: false, paseoAgentId: null });
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("server: only the newest MAX_ARCHIVES archived ledgers are read", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-agents-"));
+  try {
+    const dir = path.join(base, "Acme-Widgets");
+    for (let i = 0; i < MAX_ARCHIVES + 2; i++) {
+      const prev = path.join(dir, "previous", `2026-01-${String(i + 1).padStart(2, "0")}`);
+      fs.mkdirSync(prev, { recursive: true });
+      fs.writeFileSync(path.join(prev, "agents.md"), `#5 implementer x -> y · since 2026-01-01T00:00:00Z · id:a${i}\n`);
+    }
+    const ids = repoAgents("acme/widgets", base).ledger.map((a) => a.id);
+    assert.equal(ids.length, MAX_ARCHIVES);
+    assert.ok(!ids.includes("a0") && !ids.includes("a1") && ids.includes(`a${MAX_ARCHIVES + 1}`));
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

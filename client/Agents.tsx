@@ -7,7 +7,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Animated, Easing, Platform, Pressable, Text, View, type ViewStyle } from "react-native";
 import {
-  AGENT_COLORS, AGENT_ROLES, agentLabel, cardAgents, ROLE_ICON, ROLE_LABEL, rowLabel, stateWord, visibleAgents,
+  AGENT_COLORS, AGENT_ROLES, agentLabel, cardAgents, ROLE_ICON, ROLE_LABEL, rowLabel, stateWord, statusRank, time, visibleAgents,
   type AgentProvider, type CardAgent, type PaseoAgentInfo,
 } from "../shared/agents";
 import type { Pr } from "../shared/contracts";
@@ -257,7 +257,7 @@ export function AgentRow({ pr, refText }: { pr: Pr; refText: string }) {
 
 function AgentsSheet(p: { title: string; list: CardAgent[]; refText: string; press(a: CardAgent): (() => void) | null; open: boolean; onClose(): void }) {
   // Lifecycle order in the list (active before past within a role); the card's order (rings first) is for truncation.
-  const rows = [...p.list].sort((x, y) => lifecycle(x) - lifecycle(y) || activeRank(x) - activeRank(y) || sinceTime(y) - sinceTime(x));
+  const rows = [...p.list].sort((x, y) => lifecycle(x) - lifecycle(y) || statusRank(x) - statusRank(y) || time(y.since) - time(x.since));
   return (
     <Sheet title={p.title} open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ paddingVertical: 8, gap: 0 }}>
       {rows.map((a) => <AgentListRow key={a.id} agent={a} refText={p.refText} onPress={p.press(a)} onClose={p.onClose} />)}
@@ -265,8 +265,6 @@ function AgentsSheet(p: { title: string; list: CardAgent[]; refText: string; pre
   );
 }
 const lifecycle = (a: CardAgent) => AGENT_ROLES.indexOf(a.role);
-const activeRank = (a: CardAgent) => (a.status === "attention" ? 0 : a.status === "running" ? 1 : 2);
-const sinceTime = (a: CardAgent) => { const t = a.since ? Date.parse(a.since) : NaN; return Number.isNaN(t) ? -Infinity : t; };
 
 const STATE_TEXT = (a: CardAgent) => {
   const w = stateWord(a);

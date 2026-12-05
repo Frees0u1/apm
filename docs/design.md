@@ -333,7 +333,7 @@ Frames: `states-wide-light.png`, `states-wide-dark.png`.
 
 ### 2.6 Agent avatars on PR cards
 
-Frames: `avatars-wide-light.png`, `avatars-wide-dark.png` (1440×1000), `avatars-compact-dark-sheet.png`. Prototype: `?view=avatars`, and `?view=tasks&compact=1&col=Working&agents=1` for the sheet. Issues #28, #72.
+Frames (historical: they predate #72 and show avatars on Working issue cards, which now show none; the board shows them on PR cards): `avatars-wide-light.png`, `avatars-wide-dark.png` (1440×1000), `avatars-compact-dark-sheet.png`. Prototype: `?view=avatars`, and `?view=tasks&compact=1&col=Working&agents=1` for the sheet. Issues #28, #72.
 
 Every PR card on the Reviews board shows who is working on or worked on it: one small avatar per current or past agent recorded for the PR and its linked issues. Each agent has a Docker-style name (`brave_turing`), its provider's own avatar (Claude, Codex, agy), and its role's color within that provider's color family. Active (running) agents have a slow breathing ring in their avatar's shade; past (inactive) agents appear alongside them with no ring. Pressing an avatar (on touch, the avatar row) opens that agent's conversation in Paseo. Issue cards do not show agent avatars.
 
