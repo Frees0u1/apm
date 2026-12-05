@@ -17,12 +17,15 @@ export function permissionLocation(root, provider) {
   return { gitDir, file: path.resolve(base, "apm", "repositories", key, "permissions", `${provider}.json`) };
 }
 
-export function initPermissions(root, provider) {
+export function initPermissions(root, provider, { example = false } = {}) {
   const { file } = permissionLocation(root, provider);
-  const example = fs.readFileSync(path.join(KIT_ROOT, "templates", "permissions", `${provider}.example.json`));
+  const initial = provider === "codex" ? {} : { permissions: { allow: [] } };
+  const contents = example
+    ? fs.readFileSync(path.join(KIT_ROOT, "templates", "permissions", `${provider}.example.json`))
+    : JSON.stringify(initial, null, 2) + "\n";
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   try {
-    fs.writeFileSync(file, example, { flag: "wx", mode: 0o600 });
+    fs.writeFileSync(file, contents, { flag: "wx", mode: 0o600 });
   } catch (e) {
     if (e.code !== "EEXIST") throw e;
   }

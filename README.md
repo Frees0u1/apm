@@ -139,7 +139,7 @@ providers:
 
 ### Headless permissions
 
-From a repository that needs unattended runs, run `apm-flow permissions init agy` (or `claude` or `codex`) and edit the JSON file it prints. The kit ships [examples](workflow/templates/permissions) with no additional grants. Your copy lives under `${XDG_CONFIG_HOME:-~/.config}/apm/repositories/`, outside Git, so updating it needs no PR or ignore entry. The primary checkout and its linked worktrees share a profile. Each clone and each provider has its own. `apm-flow permissions path agy` prints the path again.
+From a repository that needs unattended runs, run `apm-flow permissions init agy` (or `claude` or `codex`) and edit the JSON file it prints. The default starts without extra grants. To start a new profile from the checked-in [APM workflow examples](workflow/templates/permissions), use `apm-flow permissions init agy --example` and review the listed permissions for your repository. Existing profiles are kept. Your copy lives under `${XDG_CONFIG_HOME:-~/.config}/apm/repositories/`, outside Git, so updating it needs no PR or ignore entry. The primary checkout and its linked worktrees share a profile. Each clone and each provider has its own. `apm-flow permissions path agy` prints the path again.
 
 - **Antigravity CLI:** use native `permissions.allow` rules such as `"command(git push)"`, `"command(gh pr create)"`, and your test command, such as `"command(npm test)"`. Add only the commands your workflow needs.
 - **Claude Code:** use native `permissions.allow` rules such as `"Bash(git push:*)"`, `"Bash(gh pr create:*)"`, and `"Bash(npm test:*)"`. Both JSON settings providers also support `deny` and `ask` lists.

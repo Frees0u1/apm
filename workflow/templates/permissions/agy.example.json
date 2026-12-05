@@ -1,5 +1,43 @@
 {
   "permissions": {
-    "allow": []
+    "allow": [
+      "command(git add)",
+      "command(git branch)",
+      "command(git checkout)",
+      "command(git commit)",
+      "command(git fetch)",
+      "command(git merge)",
+      "command(git pull)",
+      "command(git push)",
+      "command(git rebase)",
+      "command(git reset --hard)",
+      "command(git switch)",
+      "command(git worktree)",
+      "command(git status)",
+      "command(git diff)",
+      "command(git log)",
+      "command(git show)",
+      "command(git rev-parse)",
+      "command(git ls-remote)",
+      "command(gh api)",
+      "command(gh issue)",
+      "command(gh pr)",
+      "command(gh repo view)",
+      "command(npm ci)",
+      "command(npm test)",
+      "command(npm run typecheck)",
+      "command(node bin/apm-flow.mjs lint)",
+      "command(git diff-tree)",
+      "command(apm-flow ci)",
+      "command(apm-flow config)",
+      "command(apm-flow doctor)",
+      "command(apm-flow pr-label)",
+      "command(apm-flow report post)",
+      "command(apm-flow report template)",
+      "command(apm-flow review plan)",
+      "command(paseo plugin ls)",
+      "command(paseo plugin reload apm)",
+      "command(paseo plugin update apm)"
+    ]
   }
 }

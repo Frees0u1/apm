@@ -32,7 +32,7 @@ test("local provider profiles are shared by worktrees and isolated from other cl
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   const rules = JSON.stringify({ permissions: { allow: ["command(git push)"] } });
   fs.writeFileSync(file, rules);
-  apm(worktree, "init", "agy");
+  apm(worktree, "init", "agy", "--example");
   assert.equal(fs.readFileSync(file, "utf8"), rules);
   assert.equal(String(git(repo, "status", "--porcelain")), "");
   assert.equal(String(git(worktree, "status", "--porcelain")), "");
@@ -53,11 +53,22 @@ test("local provider profiles are shared by worktrees and isolated from other cl
   fs.copyFileSync(path.join(bin, "agy"), path.join(bin, "codex"));
   fs.chmodSync(path.join(bin, "codex"), 0o700);
   const codexProfile = apm(other, "init", "codex");
+  assert.deepEqual(JSON.parse(fs.readFileSync(codexProfile, "utf8")), {});
   fs.writeFileSync(codexProfile, '{"networkAccess":true}');
   const codexArgs = ["exec", "--sandbox", "workspace-write", "-C", other, "--", "prompt"];
   assert.deepEqual(JSON.parse(apm(repo, "run", "codex", "--", ...codexArgs)), [
     "-c", "sandbox_workspace_write.network_access=true", ...codexArgs,
   ]);
+  for (const [provider, key, value] of [
+    ["agy", "permissions", "command(git push)"],
+    ["claude", "permissions", "Bash(git push:*)"],
+    ["codex", "networkAccess", true],
+  ]) {
+    const target = provider === "agy" ? other : repo;
+    const sample = JSON.parse(fs.readFileSync(apm(target, "init", provider, "--example"), "utf8"));
+    if (key === "permissions") assert.ok(sample.permissions.allow.includes(value));
+    else assert.equal(sample[key], value);
+  }
 });
 
 test("provider options preserve sandbox mode and explicit overrides", () => {

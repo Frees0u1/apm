@@ -1,4 +1,4 @@
 {
-  "networkAccess": false,
-  "allowGitMetadata": false
+  "networkAccess": true,
+  "allowGitMetadata": true
 }
