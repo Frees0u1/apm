@@ -2,28 +2,24 @@
   "$comment": [
     "Permission rules for headless agy runs in this repository: the kit's defaults (workflow/templates/agy-settings.json) plus this repository's tests and post-merge steps. apm-flow renders a role's groups into an agy settings file and passes it with --settings; while a run uses it, its allow list replaces the one in ~/.gemini/antigravity-cli/settings.json.",
     "Rules are action(target). A path covers everything inside it. agy needs absolute paths, so paths are placeholders apm-flow fills in on each machine:",
-    "{repo} the primary checkout, {worktree} the run's directory, {state} the apm-flow state directory, {skills} agy's user skills directory (the verifier and other skills), {test}, {setup} and {deploy} commands.test, commands.setup and commands.deploy; a rule whose value is empty is left out.",
-    "A command rule matches word by word from the start: command(git diff) allows `git diff origin/main...HEAD`. command(gh api) also allows writes through gh api.",
+    "{repo} the primary checkout, {worktree} the run's directory, {state} the apm-flow state directory, {skills} agy's user skills directory (the verifier and other skills), {test}, {setup} and {deploy} commands.test, commands.setup and commands.deploy; an allow rule whose value is empty is left out.",
+    "A command rule matches word by word from the start: command(git status) allows `git status --short`, and also every flag after it. command(regex:...) matches the whole command line, which is how the read group refuses write flags.",
     "Never add read_file(*), write_file(*) or command(*): apm-flow doctor warns about them."
   ],
   "groups": {
     "read": {
-      "description": "Read only: the repository and its worktrees, apm-flow state, installed skills, git history and GitHub.",
+      "description": "Read only: the repository and its worktrees, apm-flow state, installed skills, git history and GitHub. git diff, show, log and diff-tree are one regex rule that refuses --output (which writes a file); gh api is one regex rule for GET requests on repos/ paths, refusing -X, --method, -f, -F and --input in any position. Neither lets a word carry ; & | < > $ or a backtick, so no chain, redirect or substitution matches.",
       "allow": [
         "read_file({repo})",
         "read_file({worktree})",
         "read_file({state})",
         "read_file({skills})",
-        "command(git diff)",
-        "command(git show)",
-        "command(git log)",
+        "command(regex:git (diff|show|log|diff-tree)( (--|[^-\\s;&|<>$`\\\\][^\\s;&|<>$`\\\\]*|-[^-\\s;&|<>$`\\\\][^\\s;&|<>$`\\\\]*|--[^o\\s;&|<>$`\\\\][^\\s;&|<>$`\\\\]*|--o[^u=\\s;&|<>$`\\\\][^\\s;&|<>$`\\\\]*|--ou[^t\\s;&|<>$`\\\\][^\\s;&|<>$`\\\\]*))*)",
         "command(git status)",
         "command(git rev-parse)",
         "command(git merge-base)",
-        "command(git diff-tree)",
         "command(git ls-files)",
-        "command(git grep)",
-        "command(gh api)",
+        "command(regex:gh api repos/[^\\s;&|<>$`\\\\]+( --paginate| --slurp| --jq [^\\s;&|<>$`\\\\]+| -q [^\\s;&|<>$`\\\\]+| --jq '[^']*'| -q '[^']*')*)",
         "command(gh pr view)",
         "command(gh pr diff)",
         "command(gh pr checks)",
@@ -73,6 +69,7 @@
         "command(git branch)",
         "command(git worktree)",
         "command(git ls-remote)",
+        "command(gh api)",
         "command(gh pr create)",
         "command(gh pr edit)",
         "command(gh pr comment)",
@@ -88,7 +85,7 @@
       ]
     },
     "review": {
-      "description": "Starts the round-two reviewers that apm-flow review plan returns (headless agy, claude or codex). Implementers already run code through their tests, so this adds no new reach.",
+      "description": "NOT given to any role by default; adding it is the maintainer's decision. It lets implementers and landers start the round-two reviewers apm-flow review plan returns (headless agy, claude or codex). These rules match by words from the start, so they also allow each CLI's flags that skip its own permission checks (agy --dangerously-skip-permissions, claude --dangerously-skip-permissions, codex exec --dangerously-bypass-approvals-and-sandbox): a run that has this group can leave these rules entirely. Deny rules for those flags do not close it, because a flag can be reordered or abbreviated. Without the group, an agy implementer marks the round-two slices it cannot start as not done.",
       "allow": [
         "command(agy -p)",
         "command(claude -p)",
@@ -108,7 +105,7 @@
     "verifier": ["read"],
     "reviewer": ["read"],
     "planner": ["read"],
-    "implementer": ["read", "tests", "write", "review"],
-    "lander": ["read", "tests", "write", "review", "land"]
+    "implementer": ["read", "tests", "write"],
+    "lander": ["read", "tests", "write", "land"]
   }
 }

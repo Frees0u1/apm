@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { AGY_SETTINGS_PATH, isAgy, renderProblems, settingsSource, validateSettings, wildcardRules } from "./agysettings.mjs";
+import { AGY_SETTINGS_PATH, commandValueWarnings, isAgy, renderProblems, settingsSource, validateSettings, wildcardRules } from "./agysettings.mjs";
 import { CONFIG_PATH, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
 import { GH_HELPER_RE, LEVEL, WRAPPER_DIR, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
@@ -47,7 +47,8 @@ export function postMergeCheck(rel, text, onDefault = null) {
 // agy's permission rules for headless runs (issue #58). text: the file's content; source: "repository" or "kit".
 // A file that does not parse stops every agy run, so it fails; a bare wildcard or the kit's defaults only warn.
 // rendered: problems rendering every role with this machine's values (renderProblems), [] when none.
-export function agySettingsCheck(text, source, rendered = []) {
+// commands: config.commands, whose values fill {test}, {setup} and {deploy}.
+export function agySettingsCheck(text, source, rendered = [], commands = {}) {
   const where = source === "kit" ? "the kit's default agy rules" : AGY_SETTINGS_PATH;
   let spec;
   try {
@@ -59,7 +60,9 @@ export function agySettingsCheck(text, source, rendered = []) {
   if (problems.length) return check("agy.settings", false, `${where}: ${problems.join("; ")}`, `fix ${AGY_SETTINGS_PATH} (README, "Headless permissions")`);
   if (rendered.length) return check("agy.settings", false, rendered.join("; "), `fix ${AGY_SETTINGS_PATH}, or set the command its placeholder names in your config`);
   const wild = wildcardRules(spec);
+  const values = commandValueWarnings(spec, commands);
   if (wild.length) return check("agy.settings", false, `${where} allows everything with ${wild.join(", ")}`, `replace each with narrow rules (a path, or a command and subcommand) in ${AGY_SETTINGS_PATH}`, "warn");
+  if (values.length) return check("agy.settings", false, values.join("; "), `split the command into plain commands, each its own rule in ${AGY_SETTINGS_PATH}`, "warn");
   if (source === "kit") return check("agy.settings", false, `no ${AGY_SETTINGS_PATH}; headless agy runs use the kit's default rules`, `optional: copy the kit's workflow/templates/agy-settings.json to ${AGY_SETTINGS_PATH}, add your test commands, and commit it`, "warn");
   return check("agy.settings", true, `${AGY_SETTINGS_PATH} valid, roles: ${Object.keys(spec.roles).join(", ")}`);
 }
@@ -254,7 +257,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   });
   if (runsAgy) {
     const { file, source } = settingsSource(root);
-    add(agySettingsCheck(read(file) ?? "", source, p.read ? [] : renderProblems(config, root)));
+    add(agySettingsCheck(read(file) ?? "", source, p.read ? [] : renderProblems(config, root), config.commands));
   }
 
   // Every provider that takes part in reviews needs its review tool.

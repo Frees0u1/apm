@@ -100,6 +100,13 @@ export function renderRules(spec, role, vars) {
   return { allow: pick("allow"), deny: pick("deny") };
 }
 
+// Commands filled into command({test}), command({setup}) or command({deploy}) that agy cannot match as one plain
+// command: a chain, a pipe, a redirect, a subshell or parentheses. Returns one line per such value.
+export function commandValueWarnings(spec, commands = {}) {
+  const used = new Set(allRules(spec).flatMap((r) => [...r.matchAll(/\{(test|setup|deploy)\}/g)].map((m) => m[1])));
+  return [...used].filter((k) => /&&|\|\||[;|`<>()\n]|\$\(/.test(commands[k] || "")).map((k) => `commands.${k} "${commands[k]}" is not one plain command, so command({${k}}) may never match; list each command in ${AGY_SETTINGS_PATH}`);
+}
+
 // Placeholder values on this machine for a run in `cwd`.
 export function placeholderValues(config, cwd) {
   const root = primaryRoot(cwd);

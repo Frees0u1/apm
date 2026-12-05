@@ -24,7 +24,9 @@ test("agy settings: the kit's defaults and this repository's file are valid, nar
     assert.deepEqual(wildcardRules(spec), [], name);
     for (const role of ["verifier", "reviewer", "planner"]) {
       const { allow } = renderRules(spec, role, vars);
-      assert.ok(allow.includes("read_file(/r)") && allow.includes("command(git diff)") && allow.includes("command(gh api)"), `${name} ${role}`);
+      assert.ok(allow.includes("read_file(/r)") && allow.includes("command(git status)") && allow.some((r) => r.startsWith("command(regex:gh api repos/")), `${name} ${role}`);
+      // Prefix rules that would also allow writes or running commands are not in the read set.
+      for (const wide of ["command(gh api)", "command(git diff)", "command(git show)", "command(git log)", "command(git grep)"]) assert.ok(!allow.includes(wide), `${name} ${role} ${wide}`);
       assert.ok(!allow.some((r) => r.startsWith("write_file(")), `${name} ${role} writes`);
       assert.ok(!allow.some((r) => /^command\((npm|node|git (push|commit)|gh pr (create|merge))\b/.test(r)), `${name} ${role} runs code or writes`);
     }
@@ -39,14 +41,35 @@ test("agy settings: the kit's defaults and this repository's file are valid, nar
     // An implementer runs its setup and starts the round-two reviewers review plan returns; the lander deploys.
     const impl = renderRules(spec, "implementer", vars).allow;
     assert.ok(impl.includes("command(npm ci)"), `${name}: setup`);
+    assert.ok(impl.includes("command(gh api)"), `${name}: implementers write through gh api`);
+    // Starting headless agents would also allow their permission-bypass flags: the review group is defined but no role
+    // has it by default; it still covers the reviewer commands review plan returns, for a maintainer who opts in.
+    for (const role of Object.keys(spec.roles)) assert.ok(!spec.roles[role].includes("review"), `${name}: ${role} has review`);
     for (const p of ["agy", "claude", "codex"]) {
       const [bin, sub] = PROVIDERS[p].review.command;
-      assert.ok(impl.includes(`command(${bin} ${sub})`), `${name}: ${p} reviewer`);
+      assert.ok(spec.groups.review.allow.includes(`command(${bin} ${sub})`), `${name}: ${p} reviewer`);
     }
     assert.ok(renderRules(spec, "lander", { ...vars, deploy: "./deploy.sh" }).allow.includes("command(./deploy.sh)"), `${name}: deploy`);
     assert.ok(!renderRules(spec, "implementer", { ...vars, deploy: "./deploy.sh" }).allow.includes("command(./deploy.sh)"), `${name}: only the lander deploys`);
     // No real home paths, logins or emails in the committed files: paths are placeholders.
     assert.doesNotMatch(JSON.stringify(spec), /\/Users\/|\/home\/|@[a-z0-9-]+\.[a-z]/i, name);
+  }
+});
+
+// agy matches a regex: rule against the whole command line (RE2; these patterns read the same in JavaScript).
+const lineRule = (spec, prefix) => {
+  const rule = spec.groups.read.allow.find((r) => r.startsWith(`command(regex:${prefix}`));
+  return new RegExp(`^(?:${rule.slice("command(regex:".length, -1)})$`);
+};
+
+test("agy settings: the read rules for git history and gh api refuse their write flags in any position", () => {
+  for (const [name, spec] of Object.entries(shipped)) {
+    const git = lineRule(spec, "git ");
+    for (const ok of ["git diff origin/main...HEAD", "git diff --stat HEAD~1 -- README.md", "git log -1 --oneline", "git log -1 --format='%h %s'", "git show HEAD:README.md", "git diff-tree --no-commit-id --name-only -r origin/main"]) assert.match(ok, git, `${name}: ${ok}`);
+    for (const no of ["git diff HEAD~1 --output=/tmp/x", "git show --out=/tmp/x HEAD", "git log --o=/tmp/x", "git grep -Ofoo x", "git diff HEAD; rm -rf x", "git log > /tmp/x", "git log $(rm x)", "git show `id`", "git diff HEAD|sh"]) assert.doesNotMatch(no, git, `${name}: ${no}`);
+    const gh = lineRule(spec, "gh api ");
+    for (const ok of ["gh api repos/{owner}/{repo}/issues/58/comments --paginate", "gh api repos/o/r/pulls/66/reviews --jq '.[] | .state'", "gh api repos/o/r/issues/58 --jq .number"]) assert.match(ok, gh, `${name}: ${ok}`);
+    for (const no of ["gh api -X POST repos/o/r/issues/1/comments", "gh api repos/o/r/issues/1/comments -f body=x", "gh api repos/o/r/pulls/1/merge --method PUT", "gh api repos/o/r/issues/1 --input f.json", "gh api graphql -f query=x", "gh api repos/o/r;rm x", "gh api repos/o/r --jq .x > /tmp/y", "gh api repos/o/r --jq '.x' ; rm x"]) assert.doesNotMatch(no, gh, `${name}: ${no}`);
   }
 });
 
@@ -169,6 +192,10 @@ test("doctor: agy.settings fails on a file that does not parse, warns on wildcar
   const wild = agySettingsCheck(JSON.stringify({ groups: { a: { allow: ["command(*)"] } }, roles }), "repository");
   assert.deepEqual([wild.ok, wild.level], [false, "warn"]);
   assert.match(wild.detail, /command\(\*\)/);
+  const chained = agySettingsCheck(ok, "repository", [], { setup: "npm ci && npm run build" });
+  assert.deepEqual([chained.ok, chained.level], [false, "warn"]);
+  assert.match(chained.detail, /commands\.setup "npm ci && npm run build" is not one plain command/);
+  assert.equal(agySettingsCheck(ok, "repository", [], { test: "npm test && npm run lint", setup: "npm ci" }).ok, true); // this file lists its tests, no {test}
   const kit = agySettingsCheck(JSON.stringify(shipped.kit), "kit");
   assert.deepEqual([kit.ok, kit.level], [false, "warn"]);
   assert.match(kit.detail, /kit's default rules/);
