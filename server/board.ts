@@ -1,4 +1,4 @@
-import { blockedLabel, markerRegex, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
+import { blockedLabel, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
 import { blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, DESIGN_STATE, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, prColumn, WORKING_STATE, renderTemplate, result, selfApproved, verdictPassed } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
@@ -16,7 +16,8 @@ const toIssue = (repo: string, states: string[], i: RawIssue): Issue => ({
 const configErrors = (workflows: PromiseSettledResult<RepoWorkflow>[]) =>
   workflows.flatMap((w) => (w.status === "fulfilled" && w.value.error ? [{ repo: w.value.repo, message: w.value.error }] : []));
 
-// Columns are every repository's states, in order of first appearance.
+// Every repository's states in order of first appearance, and each one's own; the board orders the columns
+// (shared/contracts.ts boardColumns).
 export async function listIssues() {
   const repos = await reposOf();
   const workflows = await Promise.allSettled(repos.map(repoWorkflow));
@@ -28,7 +29,9 @@ export async function listIssues() {
   const flows = workflows.flatMap((w) => (w.status === "fulfilled" ? [w.value.workflow] : []));
   const states = [...new Set(flows.flatMap((w) => w.stateLabels))];
   const blocked = flows.map(blockedLabel).find(Boolean) ?? null;
-  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, blocked };
+  // Each repository's own states, so the board folds columns and checks moves per issue.
+  const repoStates = Object.fromEntries(workflows.flatMap((w) => (w.status === "fulfilled" ? [[w.value.repo, w.value.workflow.stateLabels]] : [])));
+  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked };
 }
 
 async function repoIssues(repo: string, config: Workflow): Promise<Issue[]> {
@@ -78,6 +81,9 @@ export async function moveIssue(repo: string, number: number, to: string, note?:
   if (!stateLabels.includes(to)) throw new Error(`"${to}" is not a state in ${repo}'s workflow.`);
   const view = () => ghJson<RawIssue>(["issue", "view", String(number), "-R", repo, "--json", ISSUE_FIELDS]);
   const have = (await view()).labels.map((l) => l.name);
+  // Checked on the fresh labels, so a board that is behind cannot skip a step of the state machine.
+  const refusal = moveRefusal(stateLabels, have, to);
+  if (refusal) throw new Error(refusal);
   if (to === blockedLabel(config) && !have.includes(to)) {
     const reason = note?.reason?.trim(), needed = note?.needed?.trim();
     if (!reason || !needed) throw new Error("Reason and Needed are both required to block an issue.");

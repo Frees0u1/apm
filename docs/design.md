@@ -148,7 +148,7 @@ Frames: `tasks-wide-light-drag.png`, `tasks-wide-dark.png`, `tasks-compact-light
 - Width 272, gap 16, board padding 16, scrolling horizontally.
 - Each column scrolls vertically on its own, and the header stays visible.
 - Header: 28px tall. Label name 13/600 `foreground`, then count 12/500 `foregroundMuted` 8px to the right, tabular. No background, no box.
-- Columns follow config order. A leading **No state** column appears only when such issues exist. It is not a drop target, because removing the state label is not a move.
+- Columns follow the board order (issue #29; `shared/contracts.ts` `boardColumns`): `PendingPick`, `Working`, `Blocked`, `PendingReview`, `Backlog`, `Triage`, then any other state labels in config order (first appearance across repositories). `PendingDesign` has no column of its own: those issues show in `Working` (when their repository has it, judged per repository), chipped **Design**. A leading **No state** column appears only when such issues exist. It is not a drop target, because removing the state label is not a move.
 - Cards stack with 8px gaps.
 
 #### 2.2.2 Issue card
@@ -159,16 +159,16 @@ Top to bottom:
 | --- | --- |
 | Container | `surface1`, 1px `border`, radius 8, padding 12, gap 8. No shadow. |
 | Title | 14/500 `foreground`, line height 20, max 3 lines. Pressable as a link: opens the issue (`accessibilityRole="link"`, label "Open issue #N"). |
-| Meta row (min height 24) | `#188` · `6d` in 12/500 `foregroundMuted`, tabular. Age is `updatedAt` relative (`12m`, `5h`, `6d`, `2w`). Then a flexible spacer. |
+| Meta row (min height 24) | In the `Working` column only, a stage chip first: **Design** (labeled `PendingDesign`) or **Coding** (labeled `Working`), outlined like the Reviews stage chip (1px `border`, radius 4, padding 0×6, 12/600 `foreground`), 8px before the text. Then `#188` · `6d` in 12/500 `foregroundMuted`, tabular. Age is `updatedAt` relative (`12m`, `5h`, `6d`, `2w`). Then a flexible spacer. |
 | Move control | Right end of the meta row: `Move` 12/500 `foregroundMuted` plus `ChevronDown` 14. Visual 24 high with 6px padding and radius 6, pressed/hovered `surface2`. hitSlop to 44 on compact. Label "Move #188". |
 
-There is no state pill on issue cards because the column already says the state.
+There is no state pill on issue cards because the column already says the state; the Working chip tells its two states apart.
 
 #### 2.2.3 Move control
 
 1. Press Move. A host `Modal` opens titled `Move #214`. On compact it presents as a bottom sheet (assumed; see section 5).
-2. The body lists every configured state in column order as full-width rows, min height 44 (48 on compact), 14/500 `foreground`.
-3. The current state row is `foregroundMuted`, has a trailing `Check` icon, `accessibilityState={{ selected: true, disabled: true }}`, and does nothing on press.
+2. The body lists every column in board order as full-width rows, min height 44 (48 on compact), 14/500 `foreground`.
+3. The row of the card's state is `foregroundMuted`, has a trailing `Check` icon, `accessibilityState={{ selected: true, disabled: true }}`, and does nothing on press. A row the state machine does not allow from the card's state (`canMoveTo`, [states.md](../workflow/spec/states.md) section 1) is `foregroundMuted` and disabled the same way, without the check. A `PendingDesign` card has no checked row: it can move to `Working`, the column it shows in (the design accepted, or feedback), though a drop on that column is no move.
 4. Choosing a row closes the modal at once and runs the same optimistic move as a drop.
 5. Escape, the scrim, and the host close button dismiss it. Focus returns to the Move control.
 
@@ -179,8 +179,8 @@ There is no "Cancel" row; the host close is enough.
 | Phase | Visual |
 | --- | --- |
 | Pick up (`dragstart`) | The source card drops to opacity 0.4 and stays in place (keeps the gap). The browser draws the drag image; we add none. Cursor: `grab` at rest, `grabbing` while dragging. |
-| Over a valid target (`dragover` on another state column) | That column gets a `surface2` fill, a 1px `accent` outline, and radius 12 with 4px bleed. A 64px dashed 1px `accent` slot appears at the top of its list (where the card will land). The source column is never highlighted. |
-| Over an invalid area or the source column | No highlight; `dropEffect` stays `none`. |
+| Over a valid target (`dragover` on another state column the state machine allows from the card's state) | That column gets a `surface2` fill, a 1px `accent` outline, and radius 12 with 4px bleed. A 64px dashed 1px `accent` slot appears at the top of its list (where the card will land). The source column is never highlighted. |
+| Over an invalid area, the source column, or a column the state machine does not allow | No highlight; `dropEffect` stays `none`. |
 | Drop | Optimistic: the card leaves the source and appears first in the target, fading in (3). Its meta row shows `Moving…` (12 muted) in place of the Move control until the server answers. The rest of the card is unchanged. |
 | Success | Nothing extra; the card's new place is the confirmation. A background refetch reconciles order. |
 | Failure | The card returns to its original column (same insert motion). Then `toast.error("Couldn't move #203. Moved back to Working.")`. The toast carries the reason when the server gives one. |
