@@ -4,6 +4,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- The apm-work-issue, apm-polish-pr and apm-overseer skills changed (the reviewer is set when a PR is created): run `apm-flow skills update --provider <name>` and restart agent sessions.
+
+### Changed
+
+- Agents name the first maintainer as reviewer when they create a PR, drafts included (`gh pr create --reviewer <login>`), and check GitHub recorded it, instead of requesting review only after CI. CI and the `apm:awaiting-approval` marker still gate the approval handoff. A request GitHub refuses (the PR's own author, under `identity: human`, or any other reason) is explained in the PR body. Whenever a PR waits on the maintainer again, the agent restores a review request their earlier review removed, and so does the dispatcher after a run that ends waiting on them (`apm:awaiting-approval`, `apm:design-review`, or a land run stopped after its rebase) (issue #62).
+
 ## [0.5.0] - 2026-12-05
 
 ### Upgrade notes

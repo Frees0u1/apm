@@ -33,7 +33,7 @@ The protocol is in the kit's `workflow/spec/states.md`. Settings come from `apm-
 - `identity: human`: agents write through the maintainer's login, and their comments are told apart by `<!-- apm:… -->` markers and `[<agent>]` prefixes. The maintainer approves their own PRs with a `/approve` comment newer than the head commit. `identity: app`: agents write as a GitHub App, and maintainers use the Approve button.
 - Only maintainers give signals. A design draft converted to Ready for review means the design is accepted. `/reject` means close it. Any other maintainer text, Request changes or inline comment means rework.
 - Your own comments (verdict summaries, notes) start with `<!-- apm:note -->`. That marks them as agent text without hiding the maintainer's later approval.
-- Request the first maintainer as reviewer on every PR, and assign and mention them on every issue an agent opens, so the work shows up in their own GitHub views.
+- Every agent PR names the first maintainer as reviewer when it is created (`gh pr create --reviewer <login>`, drafts too), and every issue an agent opens assigns and mentions them, so the work shows up in their own GitHub views. CI and the `apm:awaiting-approval` marker still decide when it is ready. GitHub refuses the PR's author as reviewer, so with `identity: human` the PR has no request and the maintainer uses `/approve`. A maintainer's review removes their request: whenever a PR waits on them again, the agent (and the dispatcher, as a safety net) restores it.
 
 ## 2. The loop
 
@@ -88,7 +88,7 @@ Work issue #<n> in <repository path> with the apm-work-issue skill, phase implem
 - One command per shell call: never chain git or gh commands with &&, ; or |. Never retry a refused command in another form; name it in your report.
 - Before posting needs-user or writing "waiting for you", reread every comment on the issue.
 - <repository rules that apply: design process for UI, domain rules from AGENTS.md>
-- Open the PR (reviewer: <first maintainer>), do not merge; post <!-- apm:awaiting-approval --> and move the issue to PendingReview.
+- Open the PR with `gh pr create --reviewer <first maintainer>` and check GitHub recorded the request; do not merge; once CI is green, post <!-- apm:awaiting-approval --> and move the issue to PendingReview.
 Your last message: the findings and fixes per review round, then the apm-report block (role implementer), posted with `apm-flow report post`.
 ```
 
