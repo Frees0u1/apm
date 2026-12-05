@@ -39,8 +39,12 @@ export const canSendRequest = (repo: string | null, repos: readonly string[], te
   !!repo && repos.includes(repo) && text.trim().length > 0;
 // Edit on a failed request puts its words back in the one draft (6.3). Words typed since for another request are kept
 // below them, and an Edit tapped twice adds nothing.
-export const withEditedWords = (draft: string, words: string) =>
-  !draft.trim() || draft.includes(words.trim()) ? (draft.trim() ? draft : words) : `${words}\n\n${draft}`;
+export const withEditedWords = (draft: string, words: string) => {
+  const w = words.trim();
+  const d = draft.trim();
+  if (!d) return w;
+  return d === w || d.startsWith(`${w}\n\n`) ? draft : `${w}\n\n${draft}`;
+};
 export const firstLineOf = (text: string, max = 80) => {
   const line = text.trim().split("\n", 1)[0].trim();
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;

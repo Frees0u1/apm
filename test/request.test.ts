@@ -130,4 +130,7 @@ test("edit: a failed request's words come back without losing a newer draft", ()
   const both = withEditedWords("export as CSV", "the login button is grey");
   assert.equal(both, "the login button is grey\n\nexport as CSV");
   assert.equal(withEditedWords(both, "the login button is grey"), both, "a second Edit adds nothing");
+  assert.equal(withEditedWords("please add export as CSV", "export"), "export\n\nplease add export as CSV", "a word inside the draft is not a match");
+  assert.equal(withEditedWords("", "  hi\n\n"), "hi", "the words are trimmed");
+  assert.equal(withEditedWords("draft", "  hi \n"), "hi\n\ndraft");
 });

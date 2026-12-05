@@ -5,14 +5,15 @@ import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { Icon, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import {
   canSendRequest, firstLineOf, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, submitRequest, undoRequest,
   type IssueCard, type RequestRow,
 } from "../shared/contracts";
 import { Banner, Btn, GhBanner, InlineError, msg, open, PickRow, Sheet, TABULAR, useUi, type C } from "./kit";
 
-// The words typed, kept until they are sent, so closing the sheet by accident or changing the repository loses nothing.
+// The words typed, kept until they are sent, so closing the sheet by accident or changing the repository loses no words.
+// The repository is not kept: every new form starts with none selected (6.3).
 const draft = { text: "" };
 // A Send whose answer was lost keeps its request id, so sending the same words again starts no second agent.
 const unsent = new Map<string, { text: string; id: string }>();
@@ -88,13 +89,15 @@ export function RequestsProvider(p: {
     const requestId = prev && prev.text === text ? prev.id : newRequestId();
     unsent.set(repo, { text, id: requestId });
     mine.current.add(requestId);
+    // Sent words leave the draft at once, so a form opened while filing does not offer them again.
+    if (draft.text.trim() === text) draft.text = "";
     setSheet((s) => ({ ...s, open: false }));
     setToast({ kind: "filing", repo });
     try {
       await submit({ repo, text, requestId });
-      if (draft.text.trim() === text) draft.text = "";
       unsent.delete(repo);
     } catch (e) {
+      draft.text = withEditedWords(draft.text, text);
       setToast({ kind: "failed", text: `Couldn't file your request: ${msg(e)}. Your words are kept.`, words: { repo, text } });
     }
   };
@@ -170,11 +173,13 @@ function ComposeSheet(p: {
     setText(v);
     draft.text = v;
   };
-  const canSend = canSendRequest(p.repo, p.repos, text) && !p.blocked && p.signedIn;
-  const send = () => { if (canSend && p.repo) p.onSend(p.repo, text.trim()); };
+  // A repository dropped from the settings while the form is open shows as not selected.
+  const repo = p.repo && p.repos.includes(p.repo) ? p.repo : null;
+  const canSend = canSendRequest(repo, p.repos, text) && !p.blocked && p.signedIn;
+  const send = () => { if (canSend && repo) p.onSend(repo, text.trim()); };
   return (
     <Sheet title="New request" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 16, gap: 12 }}>
-      <ComposeBody {...p} text={text} picking={picking} canSend={canSend} onText={edit} onPicking={setPicking} onSendNow={send} />
+      <ComposeBody {...p} repo={repo} text={text} picking={picking} canSend={canSend} onText={edit} onPicking={setPicking} onSendNow={send} />
     </Sheet>
   );
 }
@@ -186,6 +191,7 @@ function ComposeBody(p: {
 }) {
   const { c, compact } = useUi();
   const [focused, setFocused] = useState(false);
+  const input = useRef<NativeTextInput>(null);
   return (
     <View style={{ gap: 12 }}>
       {/* Always shown, even with one configured repository: the user picks where the issue goes (6.3). */}
@@ -203,13 +209,14 @@ function ComposeBody(p: {
         </Pressable>
         {p.picking ? (
           <View>
-            {p.repos.map((r) => <PickRow key={r} label={r} current={r === p.repo} onPress={() => { p.onRepo(r); p.onPicking(false); }} />)}
+            {p.repos.map((r) => <PickRow key={r} label={r} current={r === p.repo} onPress={() => { p.onRepo(r); p.onPicking(false); input.current?.focus(); }} />)}
           </View>
         ) : null}
       </View>
       {!p.signedIn ? <GhBanner toast={p.toast} /> : p.blocked ? <Banner text={p.blocked} /> : null}
       <View style={{ borderRadius: 12, borderWidth: 1, borderColor: focused ? c.foregroundMuted : c.border, backgroundColor: c.surface0, padding: 12, gap: 8 }}>
-        <TextInput multiline autoFocus value={p.text} onChangeText={p.onText} accessibilityLabel="Your request" textAlignVertical="top"
+        {/* On a phone the keyboard waits until a repository is chosen, so it does not cover the list. */}
+        <TextInput ref={input} multiline autoFocus={!compact || !!p.repo} value={p.text} onChangeText={p.onText} accessibilityLabel="Your request" textAlignVertical="top"
           placeholder="Say what you need, in your own words." placeholderTextColor={c.foregroundMuted}
           onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
           onKeyPress={(e) => {
