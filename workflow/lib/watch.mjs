@@ -1,5 +1,6 @@
 // The overseer's wake-up loop and the scheduled report. Both poll GitHub with gh only: zero LLM tokens.
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pruneAcks, readAcks } from "./acks.mjs";
@@ -212,7 +213,9 @@ export function selectProvider(config, dir, role = "implementer", { maxAgeMs = 1
 function writePausedFile(pausedFile, why, now) {
   const existing = fs.existsSync(pausedFile) ? fs.readFileSync(pausedFile, "utf8").trim() : "";
   if (existing && existing.endsWith(` ${why}`)) return;
-  fs.writeFileSync(pausedFile, `${new Date(now).toISOString()} ${why}`);
+  const tmp = `${pausedFile}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  fs.writeFileSync(tmp, `${new Date(now).toISOString()} ${why}`);
+  fs.renameSync(tmp, pausedFile);
 }
 
 // Re-checks quotas and cooldowns even when PAUSED already exists: auto-clears PAUSED as soon as any provider recovers,
@@ -229,15 +232,15 @@ export function evaluateQuotaGate(config, dir, role = "implementer", { now = Dat
   }
   const sel = selectProvider(config, dir, role, { maxAgeMs, now });
   if (sel.provider) {
-    const canClearGlobal = role === "implementer" || Boolean(selectProvider(config, dir, "implementer", { maxAgeMs, now }).provider);
-    if (wasPaused && writePaused && canClearGlobal) fs.rmSync(pausedFile, { force: true });
+    const canClearGlobal = wasPaused && (role === "implementer" || Boolean(selectProvider(config, dir, "implementer", { maxAgeMs, now }).provider));
+    if (writePaused && canClearGlobal) fs.rmSync(pausedFile, { force: true });
     return {
       status: "ok", message: "ok", provider: sel.provider, fallback: sel.fallback,
-      resumedFromPause: wasPaused && canClearGlobal, earliestResetAt: null, reason: sel.reason, checked: sel.checked,
+      resumedFromPause: canClearGlobal, earliestResetAt: null, reason: sel.reason, checked: sel.checked,
     };
   }
-  const shouldWriteGlobal = role === "implementer" || !selectProvider(config, dir, "implementer", { maxAgeMs, now }).provider;
-  if (writePaused && shouldWriteGlobal) writePausedFile(pausedFile, sel.reason, now);
+  const shouldWriteGlobal = writePaused && (role === "implementer" || !selectProvider(config, dir, "implementer", { maxAgeMs, now }).provider);
+  if (shouldWriteGlobal) writePausedFile(pausedFile, sel.reason, now);
   return {
     status: "paused", message: `paused: ${sel.reason}`, provider: null, fallback: false,
     resumedFromPause: false, earliestResetAt: sel.earliestResetAt, reason: sel.reason, checked: sel.checked,
@@ -309,8 +312,8 @@ export function resumeQuota(config, dir, { provider = null, hours = 5, now = Dat
         }
       }
     }
-    if (Number(state.cooldownUntil) > now && (!provider || !Object.keys(state.providerCooldowns || {}).length)) {
-      clearedCooldowns.push("global");
+    if (!provider || !Object.keys(state.providerCooldowns || {}).length) {
+      if (Number(state.cooldownUntil) > now) clearedCooldowns.push("global");
       state.cooldownUntil = 0;
     }
     if (state.notified && typeof state.notified === "object") delete state.notified.quota;

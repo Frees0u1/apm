@@ -202,6 +202,17 @@ test("narrow role exhaustion does not clobber PAUSED when implementer still has 
     const plannerGate = evaluateQuotaGate(cfg, dir, "planner", { now: t0 });
     assert.equal(plannerGate.status, "paused");
     assert.ok(!fs.existsSync(path.join(dir, "PAUSED")), "planner exhaustion must not pause implementer");
+
+    // When planner is healthy and PAUSED does not exist, evaluating planner does not unnecessarily probe implementer providers.
+    let agyProbes = 0;
+    const probeCfg = makeConfig(root, {}, {
+      agy: () => { agyProbes++; return { windows: [{ name: "gemini:5h", group: "gemini", usedPercent: 10 }], error: null }; },
+      claude: () => ({ windows: [{ name: "5h", usedPercent: 10 }], error: null }),
+    });
+    fs.rmSync(path.join(dir, "quota-agy.json"), { force: true });
+    writeJson(path.join(dir, "quota-claude.json"), { provider: "claude", windows: [{ name: "5h", usedPercent: 10 }], error: null, readAt: t0 });
+    assert.equal(evaluateQuotaGate(probeCfg, dir, "planner", { now: t0 }).status, "ok");
+    assert.equal(agyProbes, 0);
   });
 });
 
