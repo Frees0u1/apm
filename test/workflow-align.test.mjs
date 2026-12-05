@@ -162,10 +162,23 @@ test("headless access: detected from the providers' own settings files", async (
   assert.deepEqual(PROVIDERS.codex.command.slice(0, 4), ["codex", "exec", "--sandbox", "workspace-write"]);
 });
 
+test("READMEs: switcher both ways, and both link every docs page", () => {
+  const repoRoot = path.dirname(KIT_ROOT);
+  const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
+  const en = read("README.md");
+  const zh = read("README.zh-CN.md");
+  assert.ok(en.includes("](README.zh-CN.md)") || en.includes('href="README.zh-CN.md"'), "README.md links the Chinese version");
+  assert.ok(zh.includes('href="README.md"'), "README.zh-CN.md links the English version");
+  for (const page of fs.readdirSync(path.join(repoRoot, "docs")).filter((f) => f.endsWith(".md") && !["design.md", "skill-kit-maintenance.md", "workflow-kit-plan.md"].includes(f))) {
+    assert.ok(en.includes(`docs/${page}`), `README.md links docs/${page}`);
+    assert.ok(zh.includes(`docs/${page}`), `README.zh-CN.md links docs/${page}`);
+  }
+});
+
 test("design review: docs, spec, skills and verifier state the same requirements", () => {
   const repoRoot = path.dirname(KIT_ROOT); // KIT_ROOT is <repo>/workflow
   const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
-  const files = ["docs/workflow.md","workflow/spec/states.md", "skills/apm-work-issue/SKILL.md", "skills/apm-overseer/SKILL.md", "agents/apm-verifier.md"];
+  const files = ["docs/workflow.md", "workflow/spec/states.md", "skills/apm-work-issue/SKILL.md", "skills/apm-overseer/SKILL.md", "agents/apm-verifier.md"];
   for (const rel of files) {
     const text = read(rel);
     assert.match(text, /design-review\.md/, `${rel} links the design review spec`);
