@@ -1,0 +1,124 @@
+// Permission rules for headless Antigravity CLI (agy) runs, shipped with the repository (issue #58).
+// `agy -p` cannot prompt, so every tool that needs a permission is denied unless a rule allows it. The repository's
+// .github/apm/agy-settings.json (else the kit's template) names rule groups and the groups each role gets; this module
+// renders a role's rules with this machine's absolute paths and writes them where `agy --settings <file>` reads them.
+// Tested with agy 1.5.24: `--settings` replaces the user's permissions.allow (lists are replaced, other keys merge),
+// rule paths must be absolute real paths (no `~`, no variables, no `..`), and a path rule covers everything inside it.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+// config.mjs imports review.mjs, which imports this module: take only functions from it, used after loading.
+import { primaryRoot } from "./config.mjs";
+import { PROVIDERS } from "./providers.mjs";
+import { stateDir } from "./state.mjs";
+
+export const AGY_SETTINGS_PATH = ".github/apm/agy-settings.json";
+export const AGY_SETTINGS_TEMPLATE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "agy-settings.json");
+const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "test"];
+
+// The repository's file when it has one, else the kit's defaults. { file, source: "repository" | "kit" }.
+export function settingsSource(root) {
+  const own = path.join(root, AGY_SETTINGS_PATH);
+  return fs.existsSync(own) ? { file: own, source: "repository" } : { file: AGY_SETTINGS_TEMPLATE, source: "kit" };
+}
+
+// Validates the file's shape; returns the problems ([] when usable).
+export function validateSettings(spec) {
+  const problems = [];
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) return ["the file must be a JSON object"];
+  const groups = spec.groups;
+  if (!groups || typeof groups !== "object" || Array.isArray(groups)) problems.push("groups must be an object of named rule groups");
+  else
+    for (const [name, g] of Object.entries(groups))
+      for (const key of ["allow", "deny"]) if (g?.[key] !== undefined && (!Array.isArray(g[key]) || g[key].some((r) => typeof r !== "string"))) problems.push(`groups.${name}.${key} must be a list of rules`);
+  const roles = spec.roles;
+  if (!roles || typeof roles !== "object" || Array.isArray(roles)) problems.push("roles must map each role to a list of group names");
+  else
+    for (const [role, list] of Object.entries(roles)) {
+      if (!Array.isArray(list)) problems.push(`roles.${role} must be a list of group names`);
+      else for (const g of list) if (!groups?.[g]) problems.push(`roles.${role} names an unknown group "${g}"`);
+    }
+  for (const rule of allRules(spec)) {
+    if (!/^[a-z_]+\(.+\)$/.test(rule)) problems.push(`"${rule}" is not an action(target) rule`);
+    for (const [, name] of rule.matchAll(/\{(\w+)\}/g)) if (!PLACEHOLDERS.includes(name)) problems.push(`"${rule}" uses an unknown placeholder {${name}}`);
+  }
+  return problems;
+}
+
+const allRules = (spec) => Object.values(spec?.groups || {}).flatMap((g) => [...(Array.isArray(g?.allow) ? g.allow : []), ...(Array.isArray(g?.deny) ? g.deny : [])]).filter((r) => typeof r === "string");
+
+// Rules that match everything in their namespace: agy's guidance forbids them, and so does the kit.
+export const wildcardRules = (spec) => [...new Set(allRules(spec).filter((r) => /^[a-z_]+\(\s*(\*|\/)\s*\)$/.test(r)))];
+
+export function loadSettings(root) {
+  const { file, source } = settingsSource(root);
+  const spec = JSON.parse(fs.readFileSync(file, "utf8"));
+  const problems = validateSettings(spec);
+  if (problems.length) throw new Error(`${source === "kit" ? file : AGY_SETTINGS_PATH}: ${problems.join("; ")}`);
+  return { spec, file, source };
+}
+
+// A path agy compares against: absolute and with symlinks resolved (/tmp is /private/tmp on macOS).
+export function realPath(p) {
+  const abs = path.resolve(p);
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
+
+// The role's { allow, deny } with placeholders filled in. A rule whose placeholder has no value is left out.
+export function renderRules(spec, role, vars) {
+  const groups = spec.roles?.[role];
+  if (!Array.isArray(groups)) throw new Error(`${AGY_SETTINGS_PATH}: no rules for role "${role}" (roles.${role})`);
+  const fill = (rule) => {
+    let empty = false;
+    const out = rule.replace(/\{(\w+)\}/g, (_, k) => {
+      const v = vars[k] ?? "";
+      if (v === "") empty = true;
+      return v;
+    });
+    return empty ? null : out;
+  };
+  const pick = (key) => [...new Set(groups.flatMap((g) => (spec.groups[g]?.[key] || []).map(fill)).filter(Boolean))];
+  return { allow: pick("allow"), deny: pick("deny") };
+}
+
+// Placeholder values on this machine for a run in `cwd`.
+export function placeholderValues(config, cwd) {
+  const root = primaryRoot(cwd);
+  // The user skills directory, where agy's apm-verifier and the other skills are installed (as in skills.mjs).
+  const own = config.providers?.agy?.skillsDir?.user;
+  const skills = typeof own === "string" && own ? (own.startsWith("~/") ? path.join(process.env.HOME || "", own.slice(2)) : own) : PROVIDERS.agy.skillsDir.user();
+  return {
+    repo: realPath(root),
+    worktree: realPath(cwd),
+    state: realPath(stateDir(root)),
+    skills: realPath(skills),
+    test: config.commands?.test || "",
+  };
+}
+
+// Writes the role's settings for a run in `cwd` into the state directory and returns the file's path.
+export function writeRoleSettings(config, role, cwd = process.cwd()) {
+  const root = primaryRoot(cwd);
+  const { spec } = loadSettings(root);
+  const vars = placeholderValues(config, cwd);
+  const { allow, deny } = renderRules(spec, role, vars);
+  const dir = path.join(stateDir(root), "agy-settings");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${role}-${crypto.createHash("sha1").update(vars.worktree).digest("hex").slice(0, 8)}.json`);
+  fs.writeFileSync(file, `${JSON.stringify({ permissions: { allow, ...(deny.length ? { deny } : {}) } }, null, 2)}\n`);
+  return file;
+}
+
+// Adds `--settings <file>` to an agy command, unless the command already names its own settings.
+export function withSettings(args, file) {
+  if (!file || args.some((a) => a === "--settings" || a.startsWith("--settings="))) return [...args];
+  return [...args, "--settings", file];
+}
+
+// The agy settings file for a role's run, or null for another provider.
+export const settingsFor = (config, provider, role, cwd) => (provider?.name === "agy" ? writeRoleSettings(config, role, cwd) : null);

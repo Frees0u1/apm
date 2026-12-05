@@ -1,0 +1,94 @@
+{
+  "$comment": [
+    "Permission rules for headless agy runs in this repository: the kit's defaults (workflow/templates/agy-settings.json) plus this repository's tests and post-merge steps. apm-flow renders a role's groups into an agy settings file and passes it with --settings; while a run uses it, its allow list replaces the one in ~/.gemini/antigravity-cli/settings.json.",
+    "Rules are action(target). A path covers everything inside it. agy needs absolute paths, so paths are placeholders apm-flow fills in on each machine:",
+    "{repo} the primary checkout, {worktree} the run's directory, {state} the apm-flow state directory, {skills} agy's user skills directory (the verifier and other skills), {test} commands.test.",
+    "A command rule matches word by word from the start: command(git diff) allows `git diff origin/main...HEAD`. command(gh api) also allows writes through gh api.",
+    "Never add read_file(*), write_file(*) or command(*): apm-flow doctor warns about them."
+  ],
+  "groups": {
+    "read": {
+      "description": "Read only: the repository and its worktrees, apm-flow state, installed skills, git history and GitHub.",
+      "allow": [
+        "read_file({repo})",
+        "read_file({worktree})",
+        "read_file({state})",
+        "read_file({skills})",
+        "command(git diff)",
+        "command(git show)",
+        "command(git log)",
+        "command(git status)",
+        "command(git rev-parse)",
+        "command(git merge-base)",
+        "command(git diff-tree)",
+        "command(gh api)",
+        "command(gh pr view)",
+        "command(gh pr diff)",
+        "command(gh pr checks)",
+        "command(gh issue view)",
+        "command(gh run view)",
+        "command(gh run list)",
+        "command(apm-flow status)",
+        "command(apm-flow pool)",
+        "command(apm-flow quota)",
+        "command(apm-flow model)",
+        "command(apm-flow config)",
+        "command(apm-flow state)",
+        "command(apm-flow memory path)",
+        "command(apm-flow report parse)",
+        "command(apm-flow report template)",
+        "command(apm-flow ci)"
+      ]
+    },
+    "tests": {
+      "description": "Runs repository code. Implementers and landers have it. Giving it to the verifier is a maintainer's decision: add \"tests\" to roles.verifier.",
+      "allow": [
+        "command(npm test)",
+        "command(npm run typecheck)",
+        "command(node bin/apm-flow.mjs lint)"
+      ]
+    },
+    "write": {
+      "description": "Changes code and GitHub: edits in the run's own worktree, and the git, gh and apm-flow writes the apm-work-issue and apm-polish-pr skills use. Also the post-merge steps in .github/apm/post-merge.md.",
+      "allow": [
+        "write_file({worktree})",
+        "command(git add)",
+        "command(git commit)",
+        "command(git push)",
+        "command(git fetch)",
+        "command(git pull)",
+        "command(git merge)",
+        "command(git rebase)",
+        "command(git reset)",
+        "command(git restore)",
+        "command(git rm)",
+        "command(git mv)",
+        "command(git branch)",
+        "command(git worktree)",
+        "command(git ls-remote)",
+        "command(gh pr create)",
+        "command(gh pr edit)",
+        "command(gh pr comment)",
+        "command(gh pr merge)",
+        "command(gh issue edit)",
+        "command(gh issue comment)",
+        "command(gh issue create)",
+        "command(gh issue close)",
+        "command(gh run rerun)",
+        "command(apm-flow pr-label)",
+        "command(apm-flow report post)",
+        "command(apm-flow review plan)",
+        "command(apm-flow doctor)",
+        "command(npm ci)",
+        "command(paseo plugin reload apm)"
+      ]
+    }
+  },
+  "roles": {
+    "verifier": ["read"],
+    "reviewer": ["read"],
+    "planner": ["read"],
+    "implementer": ["read", "tests", "write"],
+    "lander": ["read", "tests", "write"]
+  }
+}

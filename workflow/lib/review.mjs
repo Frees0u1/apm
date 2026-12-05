@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { effortForRole, modelForRole } from "./protocol.mjs";
+import { withSettings } from "./agysettings.mjs";
 import { expandCommand, resolveProvider } from "./providers.mjs";
 
 // Order matters: a file belongs to the first domain whose globs match. Tests follow their code (see testsFollow).
@@ -73,20 +74,21 @@ export const reviewProviders = (config) => {
 };
 
 // How a slice is reviewed: in-session skill (preferred inside that provider) and a headless command for anyone else.
-export function reviewTool(config, providerName, vars) {
+// settingsFor(provider) -> a settings file the headless command must load (agy's permission rules), or null.
+export function reviewTool(config, providerName, vars, settingsFor = () => null) {
   const p = resolveProvider(config, providerName);
   const r = p.review || {};
   // The reviewer's model and effort reach a subagent and any review command with {model}/{effort}.
   const model = modelForRole(p, "reviewer");
   const effort = effortForRole(p, "reviewer");
-  return { skill: r.skill || null, model, effort, command: r.command ? expandCommand(r.command, { ...vars, model, effort }) : null };
+  return { skill: r.skill || null, model, effort, command: r.command ? withSettings(expandCommand(r.command, { ...vars, model, effort }), settingsFor(p)) : null };
 }
 
-export function plan(config, files, { base, head = "HEAD" }) {
+export function plan(config, files, { base, head = "HEAD", settingsFor } = {}) {
   const providers = reviewProviders(config);
   return planSlices(files, config.review.domains, config.review.maxReviewers).map((s, i) => {
     const provider = providers[i % providers.length];
-    return { ...s, provider, ...reviewTool(config, provider, { base, head, files: s.files.join(" "), focus: s.focus }) };
+    return { ...s, provider, ...reviewTool(config, provider, { base, head, files: s.files.join(" "), focus: s.focus }, settingsFor) };
   });
 }
 

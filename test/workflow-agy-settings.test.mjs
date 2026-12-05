@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import YAML from "yaml";
+import { AGY_SETTINGS_PATH, AGY_SETTINGS_TEMPLATE, renderRules, settingsFor, settingsSource, validateSettings, wildcardRules, withSettings, writeRoleSettings } from "../workflow/lib/agysettings.mjs";
+import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { agySettingsCheck } from "../workflow/lib/doctor.mjs";
+import { resolveProvider } from "../workflow/lib/providers.mjs";
+import { plan } from "../workflow/lib/review.mjs";
+import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
+
+const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=octocat", "-c", "user.email=octocat@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+const shipped = { kit: read(AGY_SETTINGS_TEMPLATE), repository: read(path.join(PACKAGE_ROOT, AGY_SETTINGS_PATH)) };
+const vars = { repo: "/r", worktree: "/r/.worktrees/issue-1", state: "/s", skills: "/k", test: "npm test" };
+
+test("agy settings: the kit's defaults and this repository's file are valid, narrow, and keep the verifier read-only", () => {
+  for (const [name, spec] of Object.entries(shipped)) {
+    assert.deepEqual(validateSettings(spec), [], name);
+    assert.deepEqual(wildcardRules(spec), [], name);
+    for (const role of ["verifier", "reviewer", "planner"]) {
+      const { allow } = renderRules(spec, role, vars);
+      assert.ok(allow.includes("read_file(/r)") && allow.includes("command(git diff)") && allow.includes("command(gh api)"), `${name} ${role}`);
+      assert.ok(!allow.some((r) => r.startsWith("write_file(")), `${name} ${role} writes`);
+      assert.ok(!allow.some((r) => /^command\((npm|node|git (push|commit)|gh pr (create|merge))\b/.test(r)), `${name} ${role} runs code or writes`);
+    }
+    for (const role of ["implementer", "lander"]) {
+      const { allow } = renderRules(spec, role, vars);
+      assert.ok(allow.includes("write_file(/r/.worktrees/issue-1)") && allow.includes("command(git push)") && allow.some((r) => r.startsWith("command(npm test")), `${name} ${role}`);
+      assert.ok(!allow.includes("write_file(/r)"), `${name} ${role} writes only its worktree`);
+    }
+    // No real home paths, logins or emails in the committed files: paths are placeholders.
+    assert.doesNotMatch(JSON.stringify(spec), /\/Users\/|\/home\/|@[a-z0-9-]+\.[a-z]/i, name);
+  }
+});
+
+test("agy settings: placeholders fill in, a rule with an empty one is left out, an unknown role is an error", () => {
+  const spec = { groups: { a: { allow: ["read_file({repo})", "command({test})", "read_file({repo})"], deny: ["command(sudo)"] } }, roles: { verifier: ["a"] } };
+  assert.deepEqual(renderRules(spec, "verifier", vars), { allow: ["read_file(/r)", "command(npm test)"], deny: ["command(sudo)"] });
+  assert.deepEqual(renderRules(spec, "verifier", { ...vars, test: "" }).allow, ["read_file(/r)"]);
+  assert.throws(() => renderRules(spec, "lander", vars), /no rules for role "lander"/);
+});
+
+test("agy settings: validation names each problem; wildcards are found", () => {
+  assert.deepEqual(validateSettings([]), ["the file must be a JSON object"]);
+  const bad = validateSettings({ groups: { a: { allow: "read_file(/x)" }, b: { allow: ["oops", "read_file({home})"] } }, roles: { verifier: ["c"], lander: "a" } });
+  assert.ok(bad.includes("groups.a.allow must be a list of rules"));
+  assert.ok(bad.includes('roles.verifier names an unknown group "c"'));
+  assert.ok(bad.includes("roles.lander must be a list of group names"));
+  assert.ok(bad.includes('"oops" is not an action(target) rule'));
+  assert.ok(bad.includes('"read_file({home})" uses an unknown placeholder {home}'));
+  assert.deepEqual(wildcardRules({ groups: { a: { allow: ["read_file(*)", "command( * )", "write_file(/)", "command(git diff)"], deny: ["command(*)"] } } }), ["read_file(*)", "command( * )", "write_file(/)", "command(*)"]);
+});
+
+test("agy settings: --settings is added once, never over a command's own", () => {
+  assert.deepEqual(withSettings(["agy", "-p", "x"], "/s/f.json"), ["agy", "-p", "x", "--settings", "/s/f.json"]);
+  assert.deepEqual(withSettings(["agy", "--settings", "/mine.json"], "/s/f.json"), ["agy", "--settings", "/mine.json"]);
+  assert.deepEqual(withSettings(["agy", "--settings=/mine.json"], "/s/f.json"), ["agy", "--settings=/mine.json"]);
+  assert.deepEqual(withSettings(["claude", "-p"], null), ["claude", "-p"]);
+  assert.equal(settingsFor({}, { name: "claude" }, "verifier", process.cwd()), null);
+});
+
+test("agy settings: review plan gives an agy reviewer the settings file, other providers none", () => {
+  const template = YAML.parse(fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8"));
+  const { config } = parseConfig(YAML.stringify({ ...template, review: { ...template.review, providers: ["agy:gemini", "claude"], maxReviewers: 2 } }));
+  const asked = [];
+  const slices = plan(config, ["server/a.ts", "README.md"], { base: "origin/main", settingsFor: (p) => (asked.push(p.name), p.name === "agy" ? "/s/reviewer.json" : null) });
+  const agy = slices.find((s) => s.provider === "agy:gemini");
+  const claude = slices.find((s) => s.provider === "claude");
+  assert.deepEqual(agy.command.slice(-2), ["--settings", "/s/reviewer.json"]);
+  assert.ok(agy.command.includes("plan"));
+  assert.ok(!claude.command.includes("--settings"));
+  assert.deepEqual(asked.sort(), ["agy", "claude"]);
+  assert.equal(resolveProvider(config, "agy:gemini").name, "agy");
+});
+
+test("agy settings: written per role and directory with real absolute paths, from the repository's file or the kit's", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-agy-")); // /tmp is a symlink on macOS: agy checks real paths
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-agy-state-"));
+  const saved = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = state;
+  try {
+    git(root, "init", "-q");
+    git(root, "commit", "-q", "--allow-empty", "-m", "init");
+    git(root, "worktree", "add", "-q", "-b", "agent/issue-1", ".worktrees/issue-1");
+    const wt = path.join(root, ".worktrees", "issue-1");
+    const config = { commands: { test: "npm test" }, providers: {} };
+    assert.equal(settingsSource(root).source, "kit");
+    const file = writeRoleSettings(config, "implementer", wt);
+    const real = fs.realpathSync(root);
+    assert.ok(file.startsWith(fs.realpathSync(state)) || file.startsWith(state));
+    const { permissions } = read(file);
+    assert.ok(permissions.allow.includes(`read_file(${real})`));
+    assert.ok(permissions.allow.includes(`write_file(${path.join(real, ".worktrees", "issue-1")})`));
+    assert.ok(permissions.allow.includes("command(npm test)"));
+    assert.ok(permissions.allow.every((r) => !r.includes("{")));
+    assert.equal(permissions.deny, undefined);
+    // Another role in the same directory gets its own file; the repository's file wins over the kit's.
+    fs.mkdirSync(path.join(root, ".github", "apm"), { recursive: true });
+    fs.writeFileSync(path.join(root, AGY_SETTINGS_PATH), JSON.stringify({ groups: { r: { allow: ["read_file({worktree})"], deny: ["command(sudo)"] } }, roles: { verifier: ["r"] } }));
+    const verifier = writeRoleSettings(config, "verifier", wt);
+    assert.notEqual(verifier, file);
+    assert.deepEqual(read(verifier), { permissions: { allow: [`read_file(${path.join(real, ".worktrees", "issue-1")})`], deny: ["command(sudo)"] } });
+    assert.throws(() => writeRoleSettings(config, "implementer", wt), /no rules for role "implementer"/);
+  } finally {
+    if (saved === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = saved;
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(state, { recursive: true, force: true });
+  }
+});
+
+test("doctor: agy.settings fails on a file that does not parse, warns on wildcards and on the kit's defaults", () => {
+  const ok = JSON.stringify(shipped.repository);
+  assert.equal(agySettingsCheck(ok, "repository").ok, true);
+  const broken = agySettingsCheck("{", "repository");
+  assert.equal(broken.ok, false);
+  assert.equal(broken.level, "error");
+  assert.match(broken.detail, /does not parse/);
+  const wild = agySettingsCheck(JSON.stringify({ groups: { a: { allow: ["command(*)"] } }, roles: { verifier: ["a"] } }), "repository");
+  assert.deepEqual([wild.ok, wild.level], [false, "warn"]);
+  assert.match(wild.detail, /command\(\*\)/);
+  const kit = agySettingsCheck(JSON.stringify(shipped.kit), "kit");
+  assert.deepEqual([kit.ok, kit.level], [false, "warn"]);
+  assert.match(kit.detail, /kit's default rules/);
+  const shape = agySettingsCheck(JSON.stringify({ groups: {}, roles: { verifier: ["x"] } }), "repository");
+  assert.deepEqual([shape.ok, shape.level], [false, "error"]);
+});

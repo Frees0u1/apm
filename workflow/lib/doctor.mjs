@@ -3,6 +3,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { AGY_SETTINGS_PATH, settingsSource, validateSettings, wildcardRules } from "./agysettings.mjs";
 import { CONFIG_PATH, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
 import { GH_HELPER_RE, LEVEL, WRAPPER_DIR, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
@@ -41,6 +42,24 @@ export function postMergeCheck(rel, text, onDefault = null) {
   const ok = Boolean(text?.trim()) && onDefault !== false;
   const detail = !text?.trim() ? `${rel} is ${text === null ? "missing" : "empty"}` : onDefault === false ? `${rel} is not on the default branch yet` : `${rel} present`;
   return check("postMerge", ok, detail, `write the repository's post-merge steps there and commit them to the default branch (the lander reads them from there), or set postMerge: "" in ${CONFIG_PATH}`, "warn");
+}
+
+// agy's permission rules for headless runs (issue #58). text: the file's content; source: "repository" or "kit".
+// A file that does not parse stops every agy run, so it fails; a bare wildcard or the kit's defaults only warn.
+export function agySettingsCheck(text, source) {
+  const where = source === "kit" ? "the kit's default agy rules" : AGY_SETTINGS_PATH;
+  let spec;
+  try {
+    spec = JSON.parse(text);
+  } catch (e) {
+    return check("agy.settings", false, `${where} does not parse: ${e.message}`, `fix the JSON in ${AGY_SETTINGS_PATH}`);
+  }
+  const problems = validateSettings(spec);
+  if (problems.length) return check("agy.settings", false, `${where}: ${problems.join("; ")}`, `fix ${AGY_SETTINGS_PATH} (README, "Headless permissions")`);
+  const wild = wildcardRules(spec);
+  if (wild.length) return check("agy.settings", false, `${where} allows everything with ${wild.join(", ")}`, `replace each with narrow rules (a path, or a command and subcommand) in ${AGY_SETTINGS_PATH}`, "warn");
+  if (source === "kit") return check("agy.settings", false, `no ${AGY_SETTINGS_PATH}; headless agy runs use the kit's default rules`, `optional: copy the kit's workflow/templates/agy-settings.json to ${AGY_SETTINGS_PATH}, add your test commands, and commit it`, "warn");
+  return check("agy.settings", true, `${AGY_SETTINGS_PATH} valid, roles: ${Object.keys(spec.roles).join(", ")}`);
 }
 
 // Recommended design skills (designSkills): never required, so a missing one is a warning the overseer turns into a
@@ -222,6 +241,11 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   if (access && !isUnsandboxed(resolveProvider(config, dispatcher).command)) {
     const gaps = access(read, root);
     add(check(`headless.${dispatcher}`, !gaps.length, gaps.length ? gaps.join("; ") : "push and gh allowed for headless runs", `allow them in ${dispatcher}'s own settings (README, "Headless permissions"), or skip if agents only run interactively`, "warn"));
+  }
+
+  if (participating.includes("agy")) {
+    const { file, source } = settingsSource(root);
+    add(agySettingsCheck(read(file) ?? "", source));
   }
 
   // Every provider that takes part in reviews needs its review tool.
