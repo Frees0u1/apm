@@ -9,18 +9,18 @@
   ],
   "groups": {
     "read": {
-      "description": "Read only: the repository and its worktrees, apm-flow state, installed skills, git history and GitHub. git diff, show, log and diff-tree are one regex rule that refuses --output (which writes a file); gh api is one regex rule for GET requests on repos/ paths, refusing -X, --method, -f, -F and --input in any position. Neither lets a word carry ; & | < > $ or a backtick, so no chain, redirect or substitution matches.",
+      "description": "Read only: the repository and its worktrees, apm-flow state, installed skills, git history and GitHub. git diff, show, log and diff-tree are one regex rule that refuses --output (which writes a file); gh api is one regex rule for GET requests on repos/ paths, refusing -X, --method, -f, -F and --input in any position. agy matches a regex rule against the raw command line, before the shell expands it, so every word is limited to plain characters (letters, digits and _ . / : @ ~ % = + -): no quotes, braces, globs (* ? [, and ^, a glob in zsh's extended_glob) or backslashes the shell could use to rebuild a refused word (--o''utput, --o{u,u}tput), and no ; & | < > $ or backtick. The only exceptions are the literal {owner} and {repo} in a gh api path, which the shell leaves alone, and a single-quoted --jq filter.",
       "allow": [
         "read_file({repo})",
         "read_file({worktree})",
         "read_file({state})",
         "read_file({skills})",
-        "command(regex:git (diff|show|log|diff-tree)( (--|[^-\\s;&|<>$`\\\\][^\\s;&|<>$`\\\\]*|-[^-\\s;&|<>$`\\\\][^\\s;&|<>$`\\\\]*|--[^o\\s;&|<>$`\\\\][^\\s;&|<>$`\\\\]*|--o[^u=\\s;&|<>$`\\\\][^\\s;&|<>$`\\\\]*|--ou[^t\\s;&|<>$`\\\\][^\\s;&|<>$`\\\\]*))*)",
+        "command(regex:git (diff|show|log|diff-tree)( (--|[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|-[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|--[A-Za-np-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*|--o[A-Za-tv-z0-9_./:@~%+-][A-Za-z0-9_./:@~%=+-]*|--ou[A-Za-su-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*))*)",
         "command(git status)",
         "command(git rev-parse)",
         "command(git merge-base)",
         "command(git ls-files)",
-        "command(regex:gh api repos/[^\\s;&|<>$`\\\\]+( --paginate| --slurp| --jq [^\\s;&|<>$`\\\\]+| -q [^\\s;&|<>$`\\\\]+| --jq '[^']*'| -q '[^']*')*)",
+        "command(regex:gh api repos/(\\{owner\\}|\\{repo\\}|[A-Za-z0-9_./:@~%=+-])+( --paginate| --slurp| --jq [A-Za-z0-9_./:@~%=+-]+| -q [A-Za-z0-9_./:@~%=+-]+| --jq '[^']*'| -q '[^']*')*)",
         "command(gh pr view)",
         "command(gh pr diff)",
         "command(gh pr checks)",

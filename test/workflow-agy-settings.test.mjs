@@ -65,11 +65,14 @@ const lineRule = (spec, prefix) => {
 test("agy settings: the read rules for git history and gh api refuse their write flags in any position", () => {
   for (const [name, spec] of Object.entries(shipped)) {
     const git = lineRule(spec, "git ");
-    for (const ok of ["git diff origin/main...HEAD", "git diff --stat HEAD~1 -- README.md", "git log -1 --oneline", "git log -1 --format='%h %s'", "git show HEAD:README.md", "git diff-tree --no-commit-id --name-only -r origin/main"]) assert.match(ok, git, `${name}: ${ok}`);
-    for (const no of ["git diff HEAD~1 --output=/tmp/x", "git show --out=/tmp/x HEAD", "git log --o=/tmp/x", "git grep -Ofoo x", "git diff HEAD; rm -rf x", "git log > /tmp/x", "git log $(rm x)", "git show `id`", "git diff HEAD|sh"]) assert.doesNotMatch(no, git, `${name}: ${no}`);
+    for (const ok of ["git diff origin/main...HEAD", "git diff origin/main...HEAD --stat", "git diff --stat HEAD~1 -- README.md", "git log -1 --oneline", "git log -3 --format=%h%x09%s", "git show HEAD:README.md", "git diff-tree --no-commit-id --name-only -r origin/main"]) assert.match(ok, git, `${name}: ${ok}`);
+    // agy matches the raw line before the shell expands it: quotes, braces and globs could rebuild a refused word.
+    const rebuilt = ["git diff HEAD~1 --o''utput=/tmp/x", 'git diff "--out"put=/tmp/x', "git diff --o{u,u}tput=/tmp/x", "git diff --o\\utput=/tmp/x", "git diff --outp*=/tmp/x", "git diff --outp?t=/tmp/x", "git diff --outp[u]t=/tmp/x", "git diff ^nothing", "git log -1 --format='%h %s'"];
+    for (const no of ["git diff HEAD~1 --output=/tmp/x", "git show --out=/tmp/x HEAD", "git log --o=/tmp/x", "git grep -Ofoo x", "git diff HEAD; rm -rf x", "git log > /tmp/x", "git log $(rm x)", "git show `id`", "git diff HEAD|sh", ...rebuilt]) assert.doesNotMatch(no, git, `${name}: ${no}`);
     const gh = lineRule(spec, "gh api ");
-    for (const ok of ["gh api repos/{owner}/{repo}/issues/58/comments --paginate", "gh api repos/o/r/pulls/66/reviews --jq '.[] | .state'", "gh api repos/o/r/issues/58 --jq .number"]) assert.match(ok, gh, `${name}: ${ok}`);
-    for (const no of ["gh api -X POST repos/o/r/issues/1/comments", "gh api repos/o/r/issues/1/comments -f body=x", "gh api repos/o/r/pulls/1/merge --method PUT", "gh api repos/o/r/issues/1 --input f.json", "gh api graphql -f query=x", "gh api repos/o/r;rm x", "gh api repos/o/r --jq .x > /tmp/y", "gh api repos/o/r --jq '.x' ; rm x"]) assert.doesNotMatch(no, gh, `${name}: ${no}`);
+    for (const ok of ["gh api repos/{owner}/{repo}/issues/58/comments --paginate", "gh api repos/o/r/issues/58/comments --paginate", "gh api repos/o/r/pulls/66/reviews --jq '.[] | .state'", "gh api repos/o/r/issues/58 --jq .number"]) assert.match(ok, gh, `${name}: ${ok}`);
+    const expands = ["gh api repos/o/r --jq {.a,-XPOST}", "gh api repos/o/r --jq {.name,--include}", "gh api repos/{o,-XPOST}/r", "gh api repos/o/r --jq .a'' -XPOST", 'gh api repos/o/r --jq ".a" -XPOST', "gh api repos/o/r/* --paginate"];
+    for (const no of ["gh api -X POST repos/o/r/issues/1/comments", "gh api repos/o/r/issues/1/comments -f body=x", "gh api repos/o/r/pulls/1/merge --method PUT", "gh api repos/o/r/issues/1 --input f.json", "gh api graphql -f query=x", "gh api repos/o/r;rm x", "gh api repos/o/r --jq .x > /tmp/y", "gh api repos/o/r --jq '.x' ; rm x", ...expands]) assert.doesNotMatch(no, gh, `${name}: ${no}`);
   }
 });
 
@@ -148,7 +151,7 @@ test("agy settings: written per role and directory with real absolute paths, fro
     assert.ok(permissions.allow.includes(`read_file(${real})`));
     assert.ok(permissions.allow.includes(`write_file(${path.join(real, ".worktrees", "issue-1")})`));
     assert.ok(permissions.allow.includes("command(npm test)"));
-    assert.ok(permissions.allow.every((r) => !r.includes("{")));
+    assert.ok(permissions.allow.every((r) => !/\{(repo|worktree|state|skills|test|setup|deploy)\}/.test(r))); // a regex rule keeps its literal \{owner\}
     assert.equal(permissions.deny, undefined);
     // Another role in the same directory gets its own file; the repository's file wins over the kit's.
     fs.mkdirSync(path.join(root, ".github", "apm"), { recursive: true });
