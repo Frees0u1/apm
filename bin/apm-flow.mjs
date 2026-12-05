@@ -1076,15 +1076,26 @@ async function main() {
       const config = loadConfig(repoRoot());
       const base = option("--base", review.defaultBase(config.root));
       // A headless agy reviewer gets the repository's read-only rules for this checkout (issue #58).
-      const slices = review.plan(config, review.changedFiles(config.root, base), { base, settingsFor: (p) => agy.settingsFor(config, p, "reviewer", process.cwd()) });
+      let slices;
+      try {
+        slices = review.plan(config, review.changedFiles(config.root, base), { base, settingsFor: (p) => agy.settingsFor(config, p, "reviewer", process.cwd()) });
+      } catch (e) {
+        fail(e.message);
+      }
       return console.log(flag("--json") ? JSON.stringify({ base, slices }, null, 2) : review.formatPlan(slices));
     }
     case "agy-settings": {
       // For agy runs the overseer starts itself (a verifier, a planner): pass the printed file with --settings.
-      const config = loadConfig(repoRoot());
       const role = option("--role", "");
       if (!role) fail("agy-settings --role <role> [--cwd <dir>]");
       const cwd = path.resolve(option("--cwd", process.cwd()));
+      // The config, the rules and the paths all come from the repository <dir> belongs to.
+      let config;
+      try {
+        config = loadConfig(repoRoot(cwd));
+      } catch (e) {
+        fail(e.message);
+      }
       try {
         return console.log(agy.writeRoleSettings(config, role, cwd));
       } catch (e) {

@@ -347,14 +347,14 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
       log(`could not clean ${cwd}: ${e.message}`);
     }
   };
+  // Built before any label moves: agy's rules for this role (issue #58) can fail on a broken settings file.
+  const cmdTemplate = applyPermissionMode(provider.command, provider, config.dispatch.permissionMode);
+  const args = withSettings(expandCommand(cmdTemplate, { prompt: prompt(job, config, cwd), model: job.model || "", effort: job.effort || "", cwd }), settingsFor(config, provider, job.phase === "land" ? "lander" : "implementer", cwd));
   if (!standalone) gh.setState(job.issue, STATES, "Working");
   // A revise works on the PR too: it leaves the maintainer's review list until it waits on approval again (issue #27).
   if (job.phase === "revise" && job.pr) gh.setState(job.pr, STATES, "Working");
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const logFile = path.join(dir, "logs", `${standalone ? "pr" : "issue"}-${subject}-${job.phase}-${stamp}.log`);
-  const cmdTemplate = applyPermissionMode(provider.command, provider, config.dispatch.permissionMode);
-  // agy cannot ask for permissions headless: the repository's rules for this role come with the run (issue #58).
-  const args = withSettings(expandCommand(cmdTemplate, { prompt: prompt(job, config, cwd), model: job.model || "", effort: job.effort || "", cwd }), settingsFor(config, provider, job.phase === "land" ? "lander" : "implementer", cwd));
   const started = new Date().toISOString().replace(/\.\d+Z$/, "Z"); // GitHub timestamps have whole seconds
   const { code, output } = await runAgent(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000, { bot: config.identity === "app" });
   const { report: result, errors } = reportFor(job, output);

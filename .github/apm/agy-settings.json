@@ -30,7 +30,8 @@
         "command(gh run list)",
         "command(apm-flow status)",
         "command(apm-flow pool)",
-        "command(apm-flow quota)",
+        "command(apm-flow quota check)",
+        "command(apm-flow doctor)",
         "command(apm-flow model)",
         "command(apm-flow config)",
         "command(apm-flow state)",
@@ -78,7 +79,6 @@
         "command(apm-flow pr-label)",
         "command(apm-flow report post)",
         "command(apm-flow review plan)",
-        "command(apm-flow doctor)",
         "command(npm ci)",
         "command(paseo plugin reload apm)"
       ]

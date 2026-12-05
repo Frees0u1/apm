@@ -16,6 +16,8 @@ import { stateDir } from "./state.mjs";
 export const AGY_SETTINGS_PATH = ".github/apm/agy-settings.json";
 export const AGY_SETTINGS_TEMPLATE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "agy-settings.json");
 const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "test"];
+// Every role an agy run can have: a file without one would stop that run only once it starts.
+export const AGY_ROLES = ["implementer", "lander", "verifier", "reviewer", "planner"];
 
 // The repository's file when it has one, else the kit's defaults. { file, source: "repository" | "kit" }.
 export function settingsSource(root) {
@@ -34,11 +36,14 @@ export function validateSettings(spec) {
       for (const key of ["allow", "deny"]) if (g?.[key] !== undefined && (!Array.isArray(g[key]) || g[key].some((r) => typeof r !== "string"))) problems.push(`groups.${name}.${key} must be a list of rules`);
   const roles = spec.roles;
   if (!roles || typeof roles !== "object" || Array.isArray(roles)) problems.push("roles must map each role to a list of group names");
-  else
+  else {
+    const missing = AGY_ROLES.filter((r) => !(r in roles));
+    if (missing.length) problems.push(`roles has no entry for ${missing.join(", ")}`);
     for (const [role, list] of Object.entries(roles)) {
       if (!Array.isArray(list)) problems.push(`roles.${role} must be a list of group names`);
       else for (const g of list) if (!groups?.[g]) problems.push(`roles.${role} names an unknown group "${g}"`);
     }
+  }
   for (const rule of allRules(spec)) {
     if (!/^[a-z_]+\(.+\)$/.test(rule)) problems.push(`"${rule}" is not an action(target) rule`);
     for (const [, name] of rule.matchAll(/\{(\w+)\}/g)) if (!PLACEHOLDERS.includes(name)) problems.push(`"${rule}" uses an unknown placeholder {${name}}`);

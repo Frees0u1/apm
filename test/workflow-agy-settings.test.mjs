@@ -46,7 +46,8 @@ test("agy settings: placeholders fill in, a rule with an empty one is left out, 
 
 test("agy settings: validation names each problem; wildcards are found", () => {
   assert.deepEqual(validateSettings([]), ["the file must be a JSON object"]);
-  const bad = validateSettings({ groups: { a: { allow: "read_file(/x)" }, b: { allow: ["oops", "read_file({home})"] } }, roles: { verifier: ["c"], lander: "a" } });
+  const bad = validateSettings({ groups: { a: { allow: "read_file(/x)" }, b: { allow: ["oops", "read_file({home})"] } }, roles: { verifier: ["c"], lander: "a", reviewer: [], planner: [] } });
+  assert.ok(bad.includes("roles has no entry for implementer"));
   assert.ok(bad.includes("groups.a.allow must be a list of rules"));
   assert.ok(bad.includes('roles.verifier names an unknown group "c"'));
   assert.ok(bad.includes("roles.lander must be a list of group names"));
@@ -100,11 +101,15 @@ test("agy settings: written per role and directory with real absolute paths, fro
     assert.equal(permissions.deny, undefined);
     // Another role in the same directory gets its own file; the repository's file wins over the kit's.
     fs.mkdirSync(path.join(root, ".github", "apm"), { recursive: true });
-    fs.writeFileSync(path.join(root, AGY_SETTINGS_PATH), JSON.stringify({ groups: { r: { allow: ["read_file({worktree})"], deny: ["command(sudo)"] } }, roles: { verifier: ["r"] } }));
+    fs.writeFileSync(path.join(root, AGY_SETTINGS_PATH), JSON.stringify({ groups: { r: { allow: ["read_file({worktree})"], deny: ["command(sudo)"] } }, roles: { verifier: ["r"], reviewer: ["r"], planner: ["r"], implementer: [], lander: ["r"] } }));
     const verifier = writeRoleSettings(config, "verifier", wt);
     assert.notEqual(verifier, file);
     assert.deepEqual(read(verifier), { permissions: { allow: [`read_file(${path.join(real, ".worktrees", "issue-1")})`], deny: ["command(sudo)"] } });
-    assert.throws(() => writeRoleSettings(config, "implementer", wt), /no rules for role "implementer"/);
+    assert.deepEqual(read(writeRoleSettings(config, "implementer", wt)), { permissions: { allow: [] } });
+    assert.throws(() => writeRoleSettings(config, "setup", wt), /no rules for role "setup"/);
+    // A file without a role is refused before any run uses it.
+    fs.writeFileSync(path.join(root, AGY_SETTINGS_PATH), JSON.stringify({ groups: { r: { allow: [] } }, roles: { verifier: ["r"] } }));
+    assert.throws(() => writeRoleSettings(config, "verifier", wt), /roles has no entry for implementer, lander, reviewer, planner/);
   } finally {
     if (saved === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = saved;
@@ -120,7 +125,8 @@ test("doctor: agy.settings fails on a file that does not parse, warns on wildcar
   assert.equal(broken.ok, false);
   assert.equal(broken.level, "error");
   assert.match(broken.detail, /does not parse/);
-  const wild = agySettingsCheck(JSON.stringify({ groups: { a: { allow: ["command(*)"] } }, roles: { verifier: ["a"] } }), "repository");
+  const roles = Object.fromEntries(["implementer", "lander", "verifier", "reviewer", "planner"].map((r) => [r, ["a"]]));
+  const wild = agySettingsCheck(JSON.stringify({ groups: { a: { allow: ["command(*)"] } }, roles }), "repository");
   assert.deepEqual([wild.ok, wild.level], [false, "warn"]);
   assert.match(wild.detail, /command\(\*\)/);
   const kit = agySettingsCheck(JSON.stringify(shipped.kit), "kit");
