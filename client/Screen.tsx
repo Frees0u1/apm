@@ -412,22 +412,23 @@ function IssueCard(p: { issue: Issue; stage: string | null; working: boolean; bl
       <Card outlined={highlight === keyOf(issue)}>
         <TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} />
         {p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 24 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, minHeight: 24 }}>
           {stage ? <StageChip label={stage} /> : null}
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number} · {age(issue.updatedAt)}</Meta>
-          <View style={{ flex: 1 }} />
-          <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
-          {p.moving ? <Meta>Moving…</Meta> : (
-            <Pressable accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
-              hitSlop={compact ? 10 : 6}
-              style={(s) => ({
-                height: 24, paddingHorizontal: 6, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 2,
-                backgroundColor: (s as PressState).pressed || (s as PressState).hovered ? c.surface2 : "transparent",
-              })}>
-              <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Move</Text>
-              <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
-            </Pressable>
-          )}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginLeft: "auto" }}>
+            <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
+            {p.moving ? <Meta>Moving…</Meta> : (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
+                hitSlop={compact ? 10 : 6}
+                style={(s) => ({
+                  height: 24, paddingHorizontal: 6, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 2,
+                  backgroundColor: (s as PressState).pressed || (s as PressState).hovered ? c.surface2 : "transparent",
+                })}>
+                <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Move</Text>
+                <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+              </Pressable>
+            )}
+          </View>
         </View>
       </Card>
     </Draggable>
