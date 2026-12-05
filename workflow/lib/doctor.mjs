@@ -9,7 +9,7 @@ import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, LEVEL, WRAPPE
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
 import { applyLocalPermissions, readPermissions, supportsLocalPermissions } from "./permissions.mjs";
-import { defaultDepthProblem, isMaintainer } from "./protocol.mjs";
+import { agyEffortProblem, commandPassesEffort, defaultDepthProblem, isMaintainer } from "./protocol.mjs";
 import { allParticipatingProviders, allParticipatingTargets, applyPermissionMode, HEADLESS_ACCESS, isUnsandboxed, parseTarget, PROVIDERS, resolveProvider, roleProviders } from "./providers.mjs";
 import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
@@ -298,6 +298,25 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   if (runsAgy) {
     const { file, source } = settingsSource(root);
     add(agySettingsCheck(read(file) ?? "", source, p.read ? [] : renderProblems(config, root), config.commands));
+  }
+  for (const target of allParticipatingTargets(config)) {
+    let adapter;
+    try {
+      adapter = resolveProvider(config, target);
+    } catch {
+      continue;
+    }
+    if (!isAgy(adapter)) continue;
+    const problem = agyEffortProblem(adapter);
+    if (problem) {
+      const { provider: baseName, pool } = parseTarget(target);
+      const poolCfg = pool ? config.providers?.[baseName]?.pools?.[pool] : null;
+      const keyFor = (cmdKey) => {
+        const poolCmd = cmdKey === "review.command" ? poolCfg?.review?.command : poolCfg?.command;
+        return pool && commandPassesEffort(poolCmd) ? `providers.${baseName}.pools.${pool}.${cmdKey}` : `providers.${baseName}.${cmdKey}`;
+      };
+      add(check(`agy.effort.${target}`, false, problem.detail, `remove --effort from ${problem.commands.map(keyFor).join(" and ")} in ${CONFIG_PATH}; agy chooses effort from the model name`, "warn"));
+    }
   }
 
   // Every provider that takes part in reviews needs its review tool.

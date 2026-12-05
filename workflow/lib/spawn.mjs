@@ -11,7 +11,7 @@ import { agentArgs, agentRole, ensureWorktree, jobModel, prompt, workerEnv } fro
 import { primaryRoot } from "./config.mjs";
 import { describeLock, fleetHold } from "./mergelock.mjs";
 import { currentClaim } from "./overseer.mjs";
-import { describeSize, modelChoice, STATES } from "./protocol.mjs";
+import { describeSize, effortFromModel, modelChoice, STATES, usesEffortPlaceholder } from "./protocol.mjs";
 import { resolveProvider } from "./providers.mjs";
 import { recordLine } from "./report.mjs";
 import { stateDir } from "./state.mjs";
@@ -93,7 +93,7 @@ export async function spawnWorker(config, gh, opts, deps = {}) {
   // Where the issue's size came from (a label, or the default for unsized work), so an unlabeled issue shows.
   const choice = modelChoice(issue || {}, provider, config.labels, effort ?? "");
   job.model = model ?? jobModel(job, issue, provider, config.labels);
-  job.effort = choice.effort;
+  job.effort = model && !effort && !usesEffortPlaceholder(provider.command) ? effortFromModel(model) : choice.effort;
   const size = model ? `model given; ${describeSize(choice)}` : describeSize(choice);
   const cwd = dryRun ? path.join(root, config.worktreeDir, `issue-${job.issue}`) : (deps.ensureWorktree || ensureWorktree)(config, root, job.issue);
   const args = agentArgs(config, root, provider, job, cwd, withBrief(prompt(job, config, cwd, { spawned: true }), brief));

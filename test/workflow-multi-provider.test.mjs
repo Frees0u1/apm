@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { overlay, parseConfig, validateConfig } from "../workflow/lib/config.mjs";
-import { effortForIssue, effortForRole } from "../workflow/lib/protocol.mjs";
+import { agyEffortProblem, commandPassesEffort, effortForIssue, effortForRole, effortFromModel, modelChoice } from "../workflow/lib/protocol.mjs";
+import { runDoctor } from "../workflow/lib/doctor.mjs";
 import {
   allParticipatingProviders,
   applyPermissionMode,
@@ -25,6 +26,8 @@ const baseYaml = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates"
 test("agy provider: built-in safe defaults, permission mode mapping and quota parsing", () => {
   assert.ok(PROVIDERS.agy, "agy must be a built-in provider");
   assert.equal(isUnsandboxed(PROVIDERS.agy.command), false);
+  assert.equal(commandPassesEffort(PROVIDERS.agy.command), false, "built-in agy command must not pass --effort");
+  assert.equal(commandPassesEffort(PROVIDERS.agy.review.command), false, "built-in agy review command must not pass --effort");
   const autoAgy = applyPermissionMode(PROVIDERS.agy.command, PROVIDERS.agy, "auto");
   assert.equal(autoAgy[autoAgy.indexOf("--mode") + 1], "auto");
   const autoClaude = applyPermissionMode(PROVIDERS.claude.command, PROVIDERS.claude, "auto");
@@ -72,28 +75,49 @@ test("agy provider: built-in safe defaults, permission mode mapping and quota pa
   );
 });
 
-test("efforts: resolves override, role, label, tier and default cleanly", () => {
+test("efforts: resolves override, role, label, tier and default for --effort providers, and model-implied depth for agy", () => {
   const { config } = parseConfig(baseYaml);
-  const p = resolveProvider(
+  const claude = resolveProvider(
     {
       ...config,
       providers: {
-        agy: {
-          tiers: { light: "gemini-4-carbon-low", standard: "gemini-4-neon-medium", deep: "gemini-4-neon-high" },
+        claude: {
+          tiers: { light: "haiku", standard: "sonnet", deep: "opus" },
           models: { S: "standard", Design: "deep", default: "deep" },
           roles: { planner: "deep", verifier: "standard", reviewer: "standard" },
           efforts: { light: "low", standard: "medium", deep: "high", planner: "xhigh", default: "medium" },
         },
       },
     },
-    "agy",
+    "claude",
   );
-  assert.equal(effortForRole(p, "planner"), "xhigh");
-  assert.equal(effortForRole(p, "verifier"), "medium");
-  assert.equal(effortForRole(p, "verifier", "max"), "max");
-  assert.equal(effortForIssue({ labels: ["Size:S"] }, p, config.labels), "medium");
-  assert.equal(effortForIssue({ labels: ["Design"] }, p, config.labels), "high");
-  assert.equal(effortForIssue({ labels: ["Size:S"] }, p, config.labels, "low"), "low");
+  assert.equal(effortForRole(claude, "planner"), "xhigh");
+  assert.equal(effortForRole(claude, "verifier"), "medium");
+  assert.equal(effortForRole(claude, "verifier", "max"), "max");
+  assert.equal(effortForIssue({ labels: ["Size:S"] }, claude, config.labels), "medium");
+  assert.equal(effortForIssue({ labels: ["Design"] }, claude, config.labels), "high");
+  assert.equal(effortForIssue({ labels: ["Size:S"] }, claude, config.labels, "low"), "low");
+
+  // Built-in agy commands do not pass --effort: effort is implied by the chosen model name, not unused efforts entries.
+  const agy = resolveProvider(
+    {
+      ...config,
+      providers: {
+        agy: {
+          efforts: { light: "low", standard: "low", deep: "low", planner: "xhigh", M: "high", default: "low" },
+        },
+      },
+    },
+    "agy:gemini",
+  );
+  assert.equal(effortForRole(agy, "planner"), "high", "gemini-4-neon-high implies high, not unused efforts.planner");
+  assert.equal(effortForRole(agy, "verifier"), "medium", "gemini-4-neon-medium implies medium");
+  assert.equal(effortForRole(agy, "setup"), "low", "gemini-4-carbon-low implies low");
+  assert.equal(effortForRole(agy, "verifier", "max"), "max", "explicit override still wins");
+  assert.equal(effortForIssue({ labels: ["Size:M"] }, agy, config.labels), "medium", "gemini-4-neon-medium implies medium");
+  assert.equal(effortForIssue({ labels: ["Size:L"] }, agy, config.labels), "xhigh", "gemini-4-neon-xhigh implies xhigh");
+  assert.equal(effortForIssue({ labels: ["Design"] }, agy, config.labels), "high", "gemini-4-neon-high implies high");
+  assert.equal(effortForIssue({ labels: ["Size:S"] }, agy, config.labels, "low"), "low");
 });
 
 test("config validation: dispatch.providers, dispatch.roles, permissionMode, efforts and quota.providers", () => {
@@ -234,6 +258,16 @@ test("cli: quota set edits .github/apm.yml directly and clears PAUSED; model --j
   assert.equal(parsed.effort, "xhigh");
   assert.equal(parsed.permissionMode, "accept-edits");
 
+  const gemPlan = run("model", "planner", "--provider", "agy:gemini", "--json");
+  assert.equal(gemPlan.status, 0, gemPlan.stderr);
+  const gp = JSON.parse(gemPlan.stdout);
+  assert.equal(gp.model, "gemini-4-neon-high");
+  assert.equal(gp.effort, "high", "agy model --json reports effort implied by chosen model name");
+
+  const gemSetup = run("model", "setup", "--provider", "agy:gemini", "--json");
+  assert.equal(gemSetup.status, 0, gemSetup.stderr);
+  assert.equal(JSON.parse(gemSetup.stdout).effort, "low");
+
   const rPool = run("quota", "set", "--provider", "agy:gemini", "--pause", "88");
   assert.equal(rPool.status, 0, rPool.stderr);
   assert.match(fs.readFileSync(path.join(repo, ".github", "apm.yml"), "utf8"), /agy:gemini[\s\S]*pausePercent:\s*88/);
@@ -287,5 +321,40 @@ test("provider pools: agy:gemini and agy:claude-gpt track separate quota buckets
   // Model lists on pools resolve cleanly.
   const gem = resolveProvider(config, "agy:gemini");
   assert.deepEqual(gem.models.S, ["gemini-4-neon-medium", "gemini-4-carbon-high"]);
+  assert.deepEqual(gem.models.M, ["gemini-4-neon-medium", "gemini-4-neon-high"]);
   assert.deepEqual(gem.models.L, ["gemini-4-neon-xhigh", "gemini-4-neon-high"]);
+});
+
+test("doctor: warns when a configured agy command passes --effort with a depth-suffixed model", () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-doctor-agy-effort-"));
+  spawnSync("git", ["init", "-q"], { cwd: repo });
+  spawnSync("git", ["remote", "add", "origin", "https://github.com/octo/repo.git"], { cwd: repo });
+  fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
+  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), baseYaml);
+  const probe = {
+    run: (c) => (c === "git" ? { ok: true, out: "git version 2.45.0" } : c === "gh" ? { ok: true, out: "gh version 2.69.0" } : { ok: true, out: "1.0.0" }),
+    which: () => "/usr/local/bin/gh",
+    whichAll: () => [],
+    exists: () => false,
+    read: () => null,
+  };
+
+  // Built-in agy defaults: no agy.effort warning.
+  fs.writeFileSync(path.join(repo, ".github", "apm.yml"), "dispatch:\n  provider: agy:gemini\n");
+  const clean = runDoctor({ cwd: repo, offline: true, probe });
+  assert.equal(clean.some((c) => c.id.startsWith("agy.effort.")), false);
+
+  // Overriding agy command with --effort alongside depth-suffixed models triggers a warning.
+  fs.writeFileSync(
+    path.join(repo, ".github", "apm.yml"),
+    'dispatch:\n  provider: agy:gemini\nproviders:\n  agy:\n    command: [agy, -p, "{prompt}", "--model={model}", "--effort={effort}", --mode, accept-edits]\n',
+  );
+  const warned = runDoctor({ cwd: repo, offline: true, probe });
+  const w = warned.find((c) => c.id === "agy.effort.agy:gemini");
+  assert.ok(w, "expected agy.effort.agy:gemini warning");
+  assert.equal(w.ok, false);
+  assert.equal(w.level, "warn");
+  assert.match(w.detail, /--effort/);
+  assert.match(w.detail, /gemini-4-neon-/);
+  assert.match(w.fix, /providers\.agy\.command/, "fix points to the base providers.agy.command where --effort was set");
 });

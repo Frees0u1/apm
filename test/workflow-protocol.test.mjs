@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  blockedReply, branchFor, defaultDepthProblem, describeSize, effortForIssue, modelChoice, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, parseRetryAt, pickIssue, resumeSignal, stateAfter, tickChecklist, userSignal,
+  agyEffortProblem, blockedReply, branchFor, commandPassesEffort, defaultDepthProblem, describeSize, effortForIssue, effortFromModel, modelChoice, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, parseRetryAt, pickIssue, resumeSignal, stateAfter, tickChecklist, userSignal,
 } from "../workflow/lib/protocol.mjs";
 
 const opts = { maintainers: ["alice"], agents: ["claude", "codex"] };
@@ -232,4 +232,80 @@ test("doctor's depth check: a models.default deeper than the M entry is a proble
   assert.match(defaultDepthProblem({ tiers, models: { M: "sonnet", default: ["opus"] } }), /deeper/, "model ids count by their tier");
   assert.equal(defaultDepthProblem({ tiers, models: { default: "deep" } }), null, "no M entry: nothing to compare");
   assert.equal(defaultDepthProblem({ tiers, models: { M: "standard", default: "gpt-x" } }), null, "unknown depth: no warning");
+});
+
+test("built-in providers: an M-sized issue resolves to a model matching the depth of efforts.M", async () => {
+  const { PROVIDERS, resolveProvider } = await import("../workflow/lib/providers.mjs");
+  const full = [...catalog, { name: "Size:L", group: "size" }, { name: "Design", group: "mode" }];
+  const targets = [];
+  for (const [name, def] of Object.entries(PROVIDERS)) {
+    targets.push(name);
+    for (const pool of Object.keys(def.pools || {})) targets.push(`${name}:${pool}`);
+  }
+  for (const target of targets) {
+    const p = resolveProvider({ providers: {} }, target);
+    const mChoice = modelChoice({ labels: ["Size:M"] }, p, full);
+    const defaultChoice = modelChoice({ labels: [] }, p, full);
+    if (p.efforts?.M) {
+      assert.equal(mChoice.effort, p.efforts.M, `${target}: Size:M effort must match efforts.M`);
+      assert.equal(defaultChoice.effort, p.efforts.M, `${target}: default effort must match efforts.M`);
+      const suffix = effortFromModel(mChoice.model);
+      if (suffix) assert.equal(suffix, p.efforts.M, `${target}: resolved M model ${mChoice.model} must match efforts.M (${p.efforts.M})`);
+    }
+  }
+  // Gemini defaults specifically: M starts with medium, fallback high; L keeps xhigh first.
+  for (const target of ["agy", "agy:gemini"]) {
+    const p = resolveProvider({ providers: {} }, target);
+    assert.deepEqual(modelChoice({ labels: ["Size:M"] }, p, full).models, ["gemini-4-neon-medium", "gemini-4-neon-high"], target);
+    assert.deepEqual(modelChoice({ labels: [] }, p, full).models, ["gemini-4-neon-medium", "gemini-4-neon-high"], target);
+    assert.equal(modelChoice({ labels: ["Size:L"] }, p, full).model, "gemini-4-neon-xhigh", target);
+    assert.equal(modelChoice({ labels: ["Size:L"] }, p, full).effort, "xhigh", target);
+  }
+});
+
+test("agyEffortProblem: flags --effort with depth-suffixed models and allows clean configs", async () => {
+  const { resolveProvider } = await import("../workflow/lib/providers.mjs");
+  assert.equal(effortFromModel("gemini-4-neon-medium"), "medium");
+  assert.equal(effortFromModel("gemini-4-neon-xhigh"), "xhigh");
+  assert.equal(effortFromModel("opus"), "");
+  assert.equal(commandPassesEffort(["agy", "--effort={effort}"]), true);
+  assert.equal(commandPassesEffort(["agy", "--effort", "medium"]), true);
+  assert.equal(commandPassesEffort(["agy", "--model={model}"]), false);
+
+  for (const target of ["agy", "agy:gemini", "agy:claude-gpt"]) {
+    assert.equal(agyEffortProblem(resolveProvider({ providers: {} }, target)), null, `${target} built-in defaults are clean`);
+  }
+  const withWork = resolveProvider(
+    { providers: { agy: { command: ["agy", "-p", "{prompt}", "--model={model}", "--effort={effort}"] } } },
+    "agy:gemini",
+  );
+  assert.deepEqual(agyEffortProblem(withWork)?.commands, ["command"]);
+
+  const withReview = resolveProvider(
+    { providers: { agy: { review: { command: ["agy", "-p", "{files}", "--model={model}", "--effort", "{effort}"] } } } },
+    "agy:gemini",
+  );
+  assert.deepEqual(agyEffortProblem(withReview)?.commands, ["review.command"]);
+
+  const withoutSuffix = {
+    command: ["agy", "-p", "{prompt}", "--model={model}", "--effort={effort}"],
+    tiers: { deep: "gemini-4-neon-high" },
+    models: { M: ["gemini-pro-orchestrator"], default: "M" },
+    roles: { verifier: "gemini-pro-orchestrator", reviewer: "gemini-4-neon-medium" },
+    review: { command: ["agy", "-p", "{files}", "--model={model}", "--mode", "plan"] },
+  };
+  assert.equal(agyEffortProblem(withoutSuffix), null, "non-suffixed work models do not conflict even if reviewer has a depth suffix on a clean review.command");
+
+  const literalNonSuffixed = resolveProvider(
+    { providers: { agy: { command: ["agy", "-p", "{prompt}", "--model=gemini-pro-orchestrator", "--effort={effort}"] } } },
+    "agy:gemini",
+  );
+  assert.equal(agyEffortProblem(literalNonSuffixed), null, "literal non-suffixed --model without {model} does not conflict with inherited models");
+
+  const literalConflict = {
+    command: ["agy", "-p", "{prompt}", "--model=gemini-4-neon-high", "--effort=medium"],
+    models: {},
+    roles: {},
+  };
+  assert.deepEqual(agyEffortProblem(literalConflict)?.models, ["gemini-4-neon-high"]);
 });

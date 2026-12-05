@@ -52,10 +52,11 @@ export const PROVIDERS = {
   },
   agy: {
     // Antigravity CLI: accept-edits by default (safe); set dispatch.permissionMode: auto in .github/apm.yml for auto mode.
-    command: ["agy", "-p", "{prompt}", "--model={model}", "--effort={effort}", "--mode", "accept-edits"],
+    // Effort is encoded in the model name (e.g. gemini-4-neon-medium); agy rejects --effort alongside a depth-suffixed model.
+    command: ["agy", "-p", "{prompt}", "--model={model}", "--mode", "accept-edits"],
     permissionModes: { "accept-edits": "accept-edits", auto: "auto", plan: "plan" },
     tiers: { light: "gemini-4-carbon-low", standard: "gemini-4-neon-medium", deep: "gemini-4-neon-high" },
-    models: { S: ["standard"], M: ["deep", "standard"], L: ["gemini-4-neon-xhigh", "deep"], default: "M" },
+    models: { S: ["standard"], M: ["standard", "deep"], L: ["gemini-4-neon-xhigh", "deep"], default: "M" },
     roles: { verifier: "standard", reviewer: "standard", planner: "deep", setup: "light" },
     efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
     // agy tracks Gemini and Claude/GPT quotas in separate buckets; address them as agy:gemini and agy:claude-gpt.
@@ -65,7 +66,7 @@ export const PROVIDERS = {
         tiers: { light: "gemini-4-carbon-low", standard: "gemini-4-neon-medium", deep: "gemini-4-neon-high" },
         models: {
           S: ["gemini-4-neon-medium", "gemini-4-carbon-high"],
-          M: ["gemini-4-neon-high", "gemini-4-neon-medium"],
+          M: ["gemini-4-neon-medium", "gemini-4-neon-high"],
           L: ["gemini-4-neon-xhigh", "gemini-4-neon-high"],
           Explore: ["gemini-4-neon-medium"],
           Design: ["gemini-4-neon-high"],
@@ -79,7 +80,7 @@ export const PROVIDERS = {
         tiers: { light: "claude-sonnet-5-5-low", standard: "claude-sonnet-5-5-high", deep: "claude-opus-5-5-high" },
         models: {
           S: ["claude-sonnet-5-5-high", "claude-sonnet-5-5-medium"],
-          M: ["claude-opus-5-5-high", "claude-sonnet-5-5-high"],
+          M: ["claude-opus-5-5-medium", "claude-sonnet-5-5-high"],
           L: ["claude-opus-5-5-high"],
           Explore: ["claude-sonnet-5-5-high"],
           Design: ["claude-opus-5-5-high"],
@@ -91,7 +92,7 @@ export const PROVIDERS = {
     },
     review: {
       skill: null,
-      command: ["agy", "-p", "Review the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done.", "--model={model}", "--effort={effort}", "--mode", "plan"],
+      command: ["agy", "-p", "Review the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done.", "--model={model}", "--mode", "plan"],
     },
     // agy keeps no readable transcript, so the dispatcher asks for a JSON result and records its usage (stats.mjs).
     result: { args: ["--output-format", "json"], parse: parseAgyResult },
