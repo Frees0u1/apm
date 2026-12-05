@@ -40,7 +40,7 @@ export const agentStats = defineRpc({
     repo: z.string(),
     window: z.enum(STATS_WINDOWS),
     pr: z.number().int().positive().optional(),
-    issues: z.object({ offset: z.number().int().min(0), limit: z.number().int().min(0).max(500) }).optional(),
+    issues: z.object({ offset: z.number().int().min(0), limit: z.number().int().min(0).max(10_000) }).optional(),
     refresh: z.boolean().optional(),
   }),
   output: z.discriminatedUnion("status", [

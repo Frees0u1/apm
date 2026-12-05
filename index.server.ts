@@ -29,9 +29,20 @@ const remoteOf = async (cwd: string) => {
   }
 };
 
-// Issue and PR titles in one GraphQL request; the numbers are integers, the repository goes in as variables.
+// Issue and PR titles in one GraphQL request; the numbers are integers, the repository goes in as variables. GitHub
+// fails the whole request when one number does not exist (a run's prompt may name any number), so a failed batch is
+// asked again one number at a time, and only the unreadable ones go without a title.
 async function issueTitles(repo: string, numbers: number[]): Promise<Record<number, string>> {
   if (!numbers.length) return {};
+  try {
+    return await titleBatch(repo, numbers);
+  } catch (e) {
+    if (numbers.length === 1) throw e;
+    const each = await Promise.all(numbers.map((n) => titleBatch(repo, [n]).catch(() => ({}))));
+    return Object.assign({}, ...each);
+  }
+}
+async function titleBatch(repo: string, numbers: number[]): Promise<Record<number, string>> {
   const [owner, name] = repo.split("/");
   const fields = numbers.map((n) => `i${n}: issueOrPullRequest(number: ${Math.trunc(n)}) { ... on Issue { title } ... on PullRequest { title } }`).join(" ");
   const out = JSON.parse(await gh(["api", "graphql", "-f", `query=query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`,

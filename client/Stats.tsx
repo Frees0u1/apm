@@ -3,7 +3,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, SettingsCard, SettingsInput, SettingsSection } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Pressable, RefreshControl, Text, View } from "react-native";
 import {
   agentStats, longerWindow, STATS_FIRST, STATS_PAGE, STATS_WINDOWS, statsCheckouts, tokenTotal, WINDOW_TEXT,
@@ -40,6 +40,7 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
   const fetch = useRpc(agentStats);
   const [limit, setLimit] = useState(STATS_FIRST);
   const [picking, setPicking] = useState(false);
+  // Content width: the column's max 960 inside the side padding; narrower tables drop two columns (8.2).
   const [width, setWidth] = useState(960);
   const repo = p.repos.includes(p.repo) ? p.repo : p.repos[0];
   const q = useQuery({
@@ -50,14 +51,16 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
   });
   const choose = (w: StatsWindow) => { setLimit(STATS_FIRST); p.onWindow(w); };
   const data = q.data;
-  const ok = data?.status === "ok" ? data : null;
-  const shown = ok;
+  // The last figures read for this repository: they stay under the error banner when a later read fails (8.7).
+  const last = useRef<{ repo: string; data: AgentStats } | null>(null);
+  if (data?.status === "ok") last.current = { repo, data };
+  const shown = data?.status === "ok" ? data : data?.status === "error" && last.current?.repo === repo ? last.current.data : null;
   const loading = !data && q.isLoading;
   const updating = q.isFetching && !loading;
 
   let content: ReactNode;
   if (q.error && !data) content = <Banner text={`Couldn't read agent statistics: ${msg(q.error)}`} onRetry={() => void q.refetch()} />;
-  else if (data?.status === "no-checkout" && !q.isPlaceholderData) {
+  else if (data?.status === "no-checkout") {
     content = (
       <Empty title={`No checkout of ${repo} on this host`}
         text={`Agent statistics come from the agent transcripts on the machine that ran the agents. Open a checkout of ${repo} as a Paseo workspace on this host, or set its path in Settings.`}>
@@ -92,7 +95,7 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
   return (
     <View style={{ flex: 1 }}>
       {compact ? <WindowPills value={p.window} onPick={choose} /> : null}
-      <ScrollView style={{ flex: 1 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      <ScrollView style={{ flex: 1 }} onLayout={(e) => setWidth(Math.min(960, e.nativeEvent.layout.width - (compact ? 24 : 48)))}
         contentContainerStyle={{ paddingTop: compact ? 12 : 16, paddingHorizontal: compact ? 12 : 24, paddingBottom: 24 }}
         refreshControl={compact ? <RefreshControl refreshing={updating} onRefresh={() => void refreshStatsQuery(q.refetch)} tintColor={c.foregroundMuted} /> : undefined}>
         <View style={{ width: "100%", maxWidth: 960, alignSelf: "center", gap: 24 }}>
