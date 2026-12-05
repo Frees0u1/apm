@@ -60,7 +60,8 @@ export function ImageTarget(p: { onFiles(files: FileListLike): void; children: R
         const data = e.clipboardData;
         if (!data?.files.length || Array.from(data.types).includes("text/plain")) return;
         e.preventDefault();
-        p.onFiles(data.files);
+        // Copied now: the event's DataTransfer is locked once this handler returns.
+        p.onFiles(Array.from(data.files));
       },
       // Enter/leave fire at every child boundary, so count depth.
       onDragEnter: (e: DragEvt) => { if (hasFiles(e)) { depth.current++; setOver(true); } },
@@ -79,7 +80,7 @@ export function ImageTarget(p: { onFiles(files: FileListLike): void; children: R
         setOver(false);
         if (!e.dataTransfer?.files.length) return;
         e.preventDefault();
-        p.onFiles(e.dataTransfer.files);
+        p.onFiles(Array.from(e.dataTransfer.files));
       },
     },
     p.children,
