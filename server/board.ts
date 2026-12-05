@@ -1,5 +1,5 @@
 import { blockedLabel, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
-import { blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, DESIGN_STATE, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, prColumn, WORKING_STATE, renderTemplate, result, selfApproved, verdictPassed } from "./logic";
+import { acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, WORKING_STATE, renderTemplate, result } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
 
@@ -113,8 +113,6 @@ export async function listPrs() {
   return { ...merged, errors: [...merged.errors, ...configErrors(workflows)] };
 }
 
-type OwnDetail = { comments: { author: { login: string } | null; body: string; createdAt: string }[]; commits: { oid: string; committedDate: string }[] };
-
 async function repoPrs(repo: string, { stateLabels, selfApprove, maintainers }: Workflow, me: string): Promise<Pr[]> {
   const owner = repo.split("/")[0];
   const people = [me, ...maintainers.map((m) => (m === "@owner" ? owner : m))].map((m) => m.toLowerCase());
@@ -126,21 +124,10 @@ async function repoPrs(repo: string, { stateLabels, selfApprove, maintainers }: 
     const state = stateOf(stateLabels, p.labels);
     // Columns read the kit's PendingReview/PendingDesign labels; a workflow without PendingReview is placed as unlabeled.
     const states = stateLabels.includes(REVIEW_STATE) ? stateLabels.filter((s) => p.labels.some((l) => l.name === s)) : [];
-    let selfOk = false, passed = false;
-    // Comments and commits are fetched only where they can move the card: my own PRs, placed by my self-approve
-    // comment, and open PRs labeled Working, which a passing verifier verdict puts in To review. A failed verdict
-    // read leaves the card in Working, not the board empty.
-    const needSelf = mine && !!selfApprove && !p.isDraft;
-    const needVerdict = !p.isDraft && states.includes(WORKING_STATE) && prColumn({ ...p, states }, me) === "working";
-    if (needSelf || needVerdict) {
-      const read = ghJson<OwnDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]);
-      const d = needSelf ? await read : await read.catch(() => null);
-      const head = d && (d.commits.find((c) => c.oid === p.headRefOid) ?? d.commits.at(-1));
-      selfOk = needSelf && !!head && selfApproved(d.comments, me, selfApprove, head.committedDate);
-      passed = needVerdict && !!head && verdictPassed(d.comments, head.committedDate, trusted);
-    }
+    const column = await placePr({ ...p, states }, { me, mine, selfApprove: selfApprove || null, trusted },
+      () => ghJson<PrDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]));
     return {
-      repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column: prColumn({ ...p, states }, me, selfOk, passed),
+      repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
       draft: p.isDraft, changes: changesRequested(p.reviews, me),
       checks: checksOf(p.statusCheckRollup), state, headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
       selfApprove: mine && selfApprove ? selfApprove : null,
@@ -179,9 +166,10 @@ export async function approvePr(repo: string, number: number, headSha: string): 
 // Accepting a design is marking its draft PR Ready for review (workflow/spec/states.md: the maintainer converts it;
 // agents never do). Refused unless it is an open draft labeled PendingDesign or PendingReview at the head the user saw,
 // whose newest phase marker is apm:design-review: only then does the conversion count as accepting (design-ok).
-// `gh pr ready` takes no commit, so the head is read again after it: if a push slipped in, the PR goes back to draft.
-// Then the state label moves to Working. A retry after that label move failed only moves the label.
-const PHASE_MARKER = /^\s*<!-- apm:(plan|design-review|awaiting-approval|needs-user|done|rejected) -->/; // protocol.mjs PHASES
+// A PR already Ready for review is refused too (logic.ts acceptRefusal), except an accepted design whose label move
+// failed: then only the label moves. `gh pr ready` takes no commit, so the head is read again after it: if a push
+// slipped in, the PR goes back to draft. Then the state label moves to Working, tried twice: once accepted, the card
+// is in Working and offers no Accept to retry with.
 export async function acceptDesign(repo: string, number: number, headSha: string): Promise<void> {
   await checkRepo(repo);
   const { stateLabels } = (await repoWorkflow(repo)).workflow;
@@ -189,13 +177,9 @@ export async function acceptDesign(repo: string, number: number, headSha: string
   type View = { headRefOid: string; isDraft: boolean; state: string; labels: Label[]; comments: { body: string }[] };
   const view = () => ghJson<View>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,isDraft,state,labels,comments"]);
   const pr = await view();
-  const waiting = pr.labels.some((l) => l.name === DESIGN_STATE || l.name === REVIEW_STATE);
-  if (pr.state !== "OPEN") throw new Error(`#${number} is no longer open.`);
-  if (!waiting) throw new Error(pr.isDraft ? `#${number} is not waiting on design review any more. Refresh the board.` : `#${number} is already ready for review.`);
-  if (pr.headRefOid !== headSha) throw new Error(STALE_DESIGN);
+  const refused = acceptRefusal({ ...pr, number, labels: pr.labels.map((l) => l.name) }, headSha);
+  if (refused) throw new Error(refused);
   if (pr.isDraft) {
-    const phase = pr.comments.map((c) => PHASE_MARKER.exec(c.body)?.[1]).filter(Boolean).at(-1);
-    if (phase !== "design-review") throw new Error(`#${number} has no design draft posted for review (its newest agent marker is not apm:design-review), so accepting would not start the implementation.`);
     await gh(["pr", "ready", String(number), "-R", repo]);
     if ((await view()).headRefOid !== headSha) {
       try {
@@ -210,10 +194,11 @@ export async function acceptDesign(repo: string, number: number, headSha: string
   // than showing as a code review while still labeled PendingDesign or PendingReview.
   const edits = stateLabels.includes(WORKING_STATE) ? labelEdits(stateLabels, pr.labels.map((l) => l.name), WORKING_STATE) : [];
   if (edits.length) {
+    const move = () => gh(["pr", "edit", String(number), "-R", repo, ...edits]);
     try {
-      await gh(["pr", "edit", String(number), "-R", repo, ...edits]);
+      await move().catch(move);
     } catch (e) {
-      throw new Error(`Accepted #${number}, but its label could not be moved to ${WORKING_STATE} (${(e as Error).message}). Retry moves only the label.`);
+      throw new Error(`Accepted #${number}, but its label could not be moved to ${WORKING_STATE} (${(e as Error).message}). Move it to ${WORKING_STATE} on GitHub.`);
     }
   }
 }

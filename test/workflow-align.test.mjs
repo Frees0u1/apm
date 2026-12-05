@@ -80,6 +80,29 @@ test("config: the CLI and the board accept and reject the same intake, issueType
   assert.deepEqual(resolveWorkflow(template).workflow.intake, { state: "Triage", language: "", guidance: "" });
 });
 
+test("config: the CLI and the board accept and reject the same maintainers", () => {
+  const cases = [
+    ["maintainers: [alice]", false],
+    ["maintainers: [alice, \"@owner\"]", false],
+    ["maintainers: alice", true],
+    ["maintainers: []", true],
+    ["maintainers: [alice, 42]", true],
+    ["maintainers: {alice: true}", true],
+    ["maintainers: null", true],
+  ];
+  for (const [yaml, bad] of cases) {
+    const text = withKeys(yaml);
+    const cli = parseConfig(text).errors.some((e) => e.startsWith("maintainers"));
+    const { workflow, error } = resolveWorkflow(text);
+    assert.equal(cli, bad, `CLI on ${yaml}`);
+    assert.equal(!!error, bad, `board on ${yaml}`);
+    if (bad) {
+      assert.match(error, /maintainers: list at least one GitHub login/);
+      assert.deepEqual(workflow.maintainers, [], `board falls back to no maintainers on ${yaml}`);
+    }
+  }
+});
+
 test("config: types of dispatch times, template and memory path are checked without throwing", () => {
   const errs = (yaml) => parseConfig(withKeys(yaml)).errors;
   assert.ok(errs("dispatch: {timeoutMinutes: \"4h\"}").some((e) => e.startsWith("dispatch.timeoutMinutes")));

@@ -556,9 +556,12 @@ function PrCard({ pr }: { pr: Pr }) {
   const [confirming, setConfirming] = useState(false);
   const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), enabled: expanded });
   const sha = sum.data?.headSha ?? pr.headSha;
+  // The action and commit are fixed when confirmed, so Retry repeats exactly that: after the refetch an accepted
+  // design is no longer a draft, and Retry must not turn into Approve.
+  type Act = { kind: "accept" | "own" | "approve"; headSha: string };
   const mut = useMutation({
-    mutationFn: () => (design ? accept : own ? approveOwn : approve)({ repo: pr.repo, number: pr.number, headSha: sha }),
-    onSuccess: () => toast.show(design ? `Accepted #${pr.number}, now ready for review` : own ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`, { variant: "success" }),
+    mutationFn: ({ kind, headSha }: Act) => ({ accept, own: approveOwn, approve })[kind]({ repo: pr.repo, number: pr.number, headSha }),
+    onSuccess: (_, { kind }) => toast.show(kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`, { variant: "success" }),
     onError: (e) => { if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] }); },
     onSettled: () => { setConfirming(false); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
   });
@@ -599,7 +602,7 @@ function PrCard({ pr }: { pr: Pr }) {
           ) : null}
         </View>
       ) : null}
-      {mut.error ? <InlineError text={stale ? (design ? STALE_DESIGN : STALE_HEAD) : msg(mut.error)} onRetry={stale ? undefined : () => mut.mutate()} /> : null}
+      {mut.error && mut.variables ? <InlineError text={stale ? (mut.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(mut.error)} onRetry={stale ? undefined : () => mut.mutate(mut.variables!)} /> : null}
       <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 8 }}>
         {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirming(false)} />
           : <Btn kind="quiet" label="Summary" a11y={`Summary of PR #${pr.number}`} iconRight={expanded ? "ChevronUp" : "ChevronDown"} expanded={expanded} onPress={() => setExpanded(!expanded)} />}
@@ -607,10 +610,10 @@ function PrCard({ pr }: { pr: Pr }) {
           <Btn kind={confirming || mut.isPending ? "accent" : own ? "primary" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
             a11y={design ? (confirming ? `Accept design PR #${pr.number} at commit ${sha7}` : `Accept design PR #${pr.number}`)
               : confirming ? (own ? `Comment ${selfApprove} on your PR #${pr.number} at commit ${sha7}` : `Approve PR #${pr.number} at commit ${sha7}`) : `Approve PR #${pr.number}`}
-            label={mut.isPending ? (design ? "Accepting…" : own ? "Commenting…" : "Approving…")
+            label={mut.isPending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[mut.variables!.kind]
               : confirming ? (own && !design ? <>Comment <Text style={{ fontFamily: MONO }}>{selfApprove}</Text></> : <>{verb} <Text style={{ fontFamily: MONO }}>{sha7}</Text></>)
               : verb}
-            onPress={() => { if (confirming) mut.mutate(); else { mut.reset(); setConfirming(true); } }} />
+            onPress={() => { if (confirming) mut.mutate({ kind: design ? "accept" : own ? "own" : "approve", headSha: sha }); else { mut.reset(); setConfirming(true); } }} />
         ) : null}
       </View>
       {expanded ? (

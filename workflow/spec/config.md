@@ -17,7 +17,7 @@ Every key is optional except `maintainers` and `labels`.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `maintainers` | — | GitHub logins whose comments and reviews are signals ([states.md](states.md) §3). `"@owner"` means the repository owner, from the origin remote. The first entry is requested as reviewer on agent PRs and assigned to agent issues. |
+| `maintainers` | — | GitHub logins whose comments and reviews are signals ([states.md](states.md) §3). `"@owner"` means the repository owner, from the origin remote. The first entry is requested as reviewer on agent PRs and assigned to agent issues. The APM board reads it too, from the shared `.github/apm.example.yml` only: a verifier report comment by you or an entry here can move a PR labeled `Working` to To review. A value that is not a non-empty list of logins is shown as an error in the board's Settings, and the board then trusts only your own reports. |
 | `identity` | `human` | `human`: agents use the maintainer's `gh` login; `apm-flow doctor` warns `identity.bot` (a bot identity is strongly recommended). `app`: agents write as the maintainer's own GitHub App through the wrappers in `apm-flow identity path`; `apm-flow identity guide` walks through creating it, `identity keys` saves its key and sets this. |
 | `appSlug` | `""` | With `identity: app`, required: the App's slug (the part of `github.com/apps/<slug>`). Only its bot login `<appSlug>[bot]` and the maintainers are trusted: their `apm:report` comments count, and they may make `Backlog` work dispatchable. Other bots are not trusted. |
 | `agentPrefix` | `true` | Agents start titles, bodies and comments with `[<agent>]`. |
@@ -64,7 +64,7 @@ Every key is optional except `maintainers` and `labels`.
 | `notify` | `[]` | Desktop notification command, with `{title}` and `{message}`. Pass them as separate arguments, never inside a script string (the text can contain quotes). The template has the macOS `osascript` form. An argument that expands to an empty value is dropped and the rest shift, so read the message as the last argument (`item -1`). |
 | `labels` | — | The label list, see [labels.md](labels.md). Colors are quoted six-digit hex strings. The board's drafting agent may suggest labels of the `priority` and `area` groups. |
 
-The board checks `intake`, `issueTypes` and the label groups with the same rules as `apm-flow` (`server/workflow.ts` and `workflow/lib/config.mjs`, kept aligned by `test/workflow-align.test.mjs`); a bad key falls back to its default with the error shown in the board's Settings. The board's issue formats are the repository's own issue forms (`.github/ISSUE_TEMPLATE/*.yml`, `config.yml` excepted), else the kit's (`workflow/templates/github/ISSUE_TEMPLATE`).
+The board checks `maintainers` (when set; unset is an `apm-flow` error but not a board one), `intake`, `issueTypes` and the label groups with the same rules as `apm-flow` (`server/workflow.ts` and `workflow/lib/config.mjs`, kept aligned by `test/workflow-align.test.mjs`); a bad key falls back to its default with the error shown in the board's Settings. The board's issue formats are the repository's own issue forms (`.github/ISSUE_TEMPLATE/*.yml`, `config.yml` excepted), else the kit's (`workflow/templates/github/ISSUE_TEMPLATE`).
 
 ## Providers
 
