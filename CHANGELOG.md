@@ -12,7 +12,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
-- `apm-flow spawn --force` bypasses quota thresholds and cooldowns, like `apm-flow dispatch --force`. `apm-flow spawn --provider <p>` now checks `<p>`'s quota and cooldown and fails with the reason and the options instead of launching it, and never switches provider on its own. A spawned worker that ends on a rate limit (429, `RESOURCE_EXHAUSTED`) records a provider cooldown when the overseer runs `report parse --record --agent <id> --provider <p>`. All writes of the state file `dispatch.json` now take one mutex, so concurrent `spawn`, `dispatch` and worker exits cannot lose a cooldown. Existing quota configuration is unchanged (issue #116). `docs/configuration.md`, `docs/overseer.md`, `workflow/spec/config.md` and `report.md` changed.
+- `apm-flow spawn --force` bypasses quota thresholds and cooldowns, like `apm-flow dispatch --force`.
+- `apm-flow spawn --provider <p>` now checks `<p>`'s quota and cooldown and fails (exit 3) with the reason and the options instead of launching it; it never switches provider on its own.
+- A spawned worker that ends on a rate limit (429, `RESOURCE_EXHAUSTED`) records a provider cooldown when the overseer runs the `report parse --record` command that `watch` prints.
+- Dispatch, worker exits and `quota resume` change `dispatch.json` under one mutex, so concurrent runs cannot lose a cooldown. Existing quota configuration is unchanged (issue #116). Docs and the overseer skill changed: run `apm-flow skills update --provider <name>`.
 
 ### Changed
 

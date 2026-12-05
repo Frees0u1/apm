@@ -89,7 +89,7 @@ export async function spawnWorker(config, gh, opts, deps = {}) {
   // A provider named with --provider is held to the same quota and cooldown checks, and never swapped for another:
   // unavailable, it is an error that says why (landing ignores only the soft quota threshold, as in dispatch).
   if (providerName && !force) {
-    const st = providerQuotaStatus(config, dir, providerTarget, { ignoreQuota: job.phase === "land" });
+    const st = providerQuotaStatus(config, dir, providerTarget, { ignoreQuota: job.phase === "land", probe: !dryRun });
     if (!st.available) {
       const e = new Error(`cannot spawn ${role} on ${providerTarget}: ${st.detail}. Not switching to another provider. Wait for reset, run \`apm-flow quota resume --provider ${providerTarget}\`, pick another with \`--provider\`, omit \`--provider\` to choose automatically, or pass \`--force\` to ignore quota and cooldowns.`);
       e.code = "QUOTA_EXHAUSTED";

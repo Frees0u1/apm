@@ -53,9 +53,9 @@ export const STATE_MUTEX = "dispatch.json.lock";
 
 // Runs edit(state) on dispatch.json under the mutex and writes the result; retries for about 2 seconds while another
 // process holds it. edit may return false to leave the file as it is. Returns the state, or null when it stayed busy.
-export function withDispatchState(dir, edit, { now = Date.now() } = {}) {
+export function withDispatchState(dir, edit, { now = Date.now(), retries = 20 } = {}) {
   const file = path.join(dir, "dispatch.json");
-  for (let i = 0; i < 21; i++) {
+  for (let i = 0; i <= retries; i++) {
     const r = withMutex(dir, now, () => {
       const state = readJson(file, null) || { handled: {}, cooldownUntil: 0, providerCooldowns: {}, notified: {} };
       state.providerCooldowns ||= {};
@@ -94,7 +94,10 @@ export function recordWorkerExit(config, dir, { agent, provider, now = Date.now(
   const logs = path.join(dir, "logs");
   let name;
   try {
-    name = fs.readdirSync(logs).filter((f) => f.startsWith("spawn-issue-") && f.endsWith(".log") && f.includes(`-${agent}-`)).sort().pop();
+    name = fs.readdirSync(logs)
+      .filter((f) => f.startsWith("spawn-issue-") && f.endsWith(".log") && f.includes(`-${agent}-`))
+      .map((f) => ({ f, t: fs.statSync(path.join(logs, f)).mtimeMs }))
+      .sort((a, b) => a.t - b.t).pop()?.f;
   } catch {
     return null;
   }
@@ -374,9 +377,10 @@ export function resumeQuota(config, dir, { provider = null, hours = 5, now = Dat
 
   const statePath = path.join(dir, "dispatch.json");
   const stateExists = fs.existsSync(statePath);
-  const state = readJson(statePath, null);
   const clearedCooldowns = [];
-  if (state && typeof state === "object") {
+  // Under the same mutex as every other writer of dispatch.json, so a cooldown recorded meanwhile is not lost.
+  const edit = (state) => {
+    if (!state || typeof state !== "object") return false;
     const { provider: base, pool } = provider ? parseTarget(provider) : { provider: null, pool: null };
     if (state.providerCooldowns && typeof state.providerCooldowns === "object") {
       for (const key of Object.keys(state.providerCooldowns)) {
@@ -392,8 +396,9 @@ export function resumeQuota(config, dir, { provider = null, hours = 5, now = Dat
       state.cooldownUntil = 0;
     }
     if (state.notified && typeof state.notified === "object") delete state.notified.quota;
-    if (stateExists || clearedCooldowns.length) writeJson(statePath, state);
-  }
+    return stateExists || clearedCooldowns.length > 0;
+  };
+  if (stateExists) withDispatchState(dir, edit, { now });
 
   const clearedErrors = [];
   if (fs.existsSync(dir)) {

@@ -756,13 +756,14 @@ function reportCommand(sub) {
       entry = r ? { ref, role: who, status: r.status, next: r.next, id: agent, provider } : envelope.missEntry(envelope.statusOf(old, ref, who), ref, who, agent, provider);
       return { text: envelope.recordLine(old, entry) };
     });
+    // A spawned worker that ended on a rate limit without a report, or with a stuck or failed one: its provider
+    // cools down, as for a dispatched run.
+    if (agent && provider && (!r || ["needs-user", "failed"].includes(r.status))) {
+      const { config: cfg } = ctx();
+      const cd = recordWorkerExit(cfg, stateDir(repoRoot()), { agent, provider });
+      if (cd) console.log(`${provider} hit its limit (${cd.reason}); cooling down until ${new Date(cd.until).toISOString()}`);
+    }
     if (!r) {
-      // A spawned worker that ended on a rate limit: its provider cools down, as for a dispatched run.
-      if (agent && provider) {
-        const { config: cfg } = ctx();
-        const cd = recordWorkerExit(cfg, stateDir(repoRoot()), { agent, provider });
-        if (cd) console.log(`${provider} hit its limit (${cd.reason}); cooling down until ${new Date(cd.until).toISOString()}`);
-      }
       console.log(`${ref} ${who} ${entry.status} -> ${entry.next} · ${errors.join("; ")}`);
       return process.exit(entry.status === "stuck" ? 3 : 1);
     }

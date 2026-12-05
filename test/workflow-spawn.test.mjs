@@ -204,12 +204,14 @@ test("cooldowns: concurrent writers under the state lock keep every cooldown; a 
     // While another process holds the mutex the write waits for it, then lands.
     let inner;
     const held = withMutex(dir, Date.now(), () => {
-      inner = withDispatchState(dir, () => false, { now: Date.now() });
+      inner = withDispatchState(dir, (s) => { s.providerCooldowns.late = { until: Date.now() + 1000, reason: "x", setAt: Date.now() }; }, { now: Date.now(), retries: 1 });
       return { ok: true };
     }, "dispatch.json.lock");
     assert.ok(held.ok);
     assert.equal(inner, null, "busy while held");
-    assert.ok(withDispatchState(dir, () => false));
+    assert.equal(readProviderCooldowns(dir).cooldowns.late, undefined, "the blocked write did not land");
+    assert.ok(withDispatchState(dir, (s) => { s.providerCooldowns.late = { until: Date.now() + 1000, reason: "x", setAt: Date.now() }; }));
+    assert.ok(readProviderCooldowns(dir).cooldowns.late, "after release it does");
   });
 });
 

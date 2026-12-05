@@ -403,9 +403,9 @@ export async function dispatch(config, { dryRun = false, force = false, doctor, 
 export function saveState(statePath, state) {
   const dir = path.dirname(statePath);
   const lastRun = Number(state.lastRunAt || 0);
-  // Under the state mutex (watch.mjs withDispatchState), so a cooldown a spawned worker's exit records at the same
-  // moment is merged, not overwritten: one set after this run started (setAt >= lastRunAt) is kept.
-  const saved = withDispatchState(dir, (disk) => {
+  // Folds what is on disk into `state`: a cooldown set after this run started (setAt >= lastRunAt), such as one a
+  // spawned worker's exit recorded, is kept; one this run loaded and a resume removed stays removed.
+  const merge = (disk) => {
     const onDisk = disk.providerCooldowns || {};
     for (const [name, cd] of Object.entries(state.providerCooldowns || {})) {
       if (!onDisk[name] && !(Number(cd?.setAt) >= lastRun)) delete state.providerCooldowns[name];
@@ -415,10 +415,19 @@ export function saveState(statePath, state) {
       if (Number(cd?.setAt) >= lastRun && !(Number(mine?.setAt) >= Number(cd.setAt))) (state.providerCooldowns ||= {})[name] = cd;
     }
     if (!(Number(disk.cooldownUntil) > 0)) state.cooldownUntil = 0;
+  };
+  // Under the state mutex (watch.mjs withDispatchState). Should it stay busy, merge the same way and write anyway:
+  // dispatch's own record must land, and the merge still keeps a cooldown that arrived.
+  const saved = withDispatchState(dir, (disk) => {
+    merge(disk);
     Object.keys(disk).forEach((k) => delete disk[k]);
     Object.assign(disk, state);
   });
-  if (!saved) writeJson(statePath, state);
+  if (!saved) {
+    const disk = readJson(statePath, null);
+    if (disk) merge(disk);
+    writeJson(statePath, state);
+  }
 }
 
 // The provider's command line for a run: its permission mode, the prompt, model and effort, then agy's rules for the
