@@ -82,8 +82,8 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
         ) : (
           <View aria-busy={loading} accessibilityLabel={loading ? "Loading agent statistics" : undefined} style={{ gap: 24 }}>
             <Totals data={shown} />
-            <Table title="By role" rows={shown?.byRole.map((r) => ({ row: r, name: roleName(r.key) }))} width={width} />
-            <Table title="By issue" count={shown ? `${shown.byIssue.total} issue${shown.byIssue.total === 1 ? "" : "s"}` : undefined} width={width}
+            <Table title="By role" head="Role" rows={shown?.byRole.map((r) => ({ row: r, name: roleName(r.key) }))} width={width} />
+            <Table title="By issue" head="Issue" count={shown ? `${shown.byIssue.total} issue${shown.byIssue.total === 1 ? "" : "s"}` : undefined} width={width}
               rows={shown?.byIssue.rows.map((r) => issueCell(repo, r))}
               more={shown && shown.byIssue.total > limit ? { n: Math.min(STATS_PAGE, shown.byIssue.total - limit), onPress: () => setLimit(limit + STATS_PAGE) } : undefined} />
             {shown ? <Note unpriced={shown.unpriced} /> : null}
@@ -206,7 +206,7 @@ const COLUMNS: { head: string; value(r: StatsRow): string; wide?: boolean }[] = 
 ];
 
 // rows undefined: loading, three placeholder rows. Wide: a table; compact: two-line rows.
-function Table({ title, count, rows, width, more }: { title: string; count?: string; rows?: Cell[]; width: number; more?: { n: number; onPress(): void } }) {
+function Table({ title, head, count, rows, width, more }: { title: string; head: string; count?: string; rows?: Cell[]; width: number; more?: { n: number; onPress(): void } }) {
   const { c, compact } = useUi();
   const cols = COLUMNS.filter((col) => width >= 760 || !col.wide);
   if (rows && !rows.length) return null;
@@ -249,7 +249,7 @@ function Table({ title, count, rows, width, more }: { title: string; count?: str
       <View style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: 12, overflow: "hidden" }}>
         {compact ? null : (
           <View style={{ height: 32, paddingHorizontal: 12, flexDirection: "row", alignItems: "center" }}>
-            <View style={{ flex: 1, minWidth: 160 }} />
+            <Text numberOfLines={1} style={{ flex: 1, minWidth: 160, fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{head}</Text>
             {cols.map((col) => <Text key={col.head} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{col.head}</Text>)}
           </View>
         )}
