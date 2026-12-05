@@ -16,7 +16,7 @@ Every **open** issue carries exactly one state label. A **closed** issue carries
 | `PendingReview` | A PR waits for approval, or a merged change is being verified | The implementing agent |
 | `Blocked` | Waiting on a maintainer's input: a decision, a definition, access, configuration | Anyone, with a blocker comment (section 4) |
 
-Pull requests carry at most one of `Working`, `PendingDesign`, `PendingReview`, and none once merged or closed. Next to its state, an open PR may carry one verdict label, `Verdict:Pass` or `Verdict:Fail`: the verifier's verdict on its current head, set by the workflow and cleared when the head moves ([report.md](report.md#verdict-labels)).
+Pull requests carry at most one of `Working`, `PendingDesign`, `PendingReview`, `Blocked` (set via `apm-flow pr-label <pr> <state|none>`), and none once merged or closed. A `Blocked` issue's open PR is labeled `Blocked` too (`apm-flow pr-label <pr> Blocked`), and the board shows a `Blocked` PR in `Working`, not `Pending merge` (even if approved). When the maintainer unblocks the issue, the overseer clears `Blocked` on its open PR via `apm-flow pr-label <pr> <state>` (for example `Working` when resuming work, or `PendingReview` / `PendingDesign` when returning to review); `apm-flow audit` and `apm-flow labels check` report an open PR still labeled `Blocked` while its issue is not. Next to its state, an open PR may carry one verdict label, `Verdict:Pass` or `Verdict:Fail`: the verifier's verdict on its current head, set by the workflow and cleared when the head moves ([report.md](report.md#verdict-labels)).
 
 **The review request.** An agent names the first maintainer as reviewer when it creates a PR, draft or not (`gh pr create --reviewer <login>`), and checks that GitHub recorded it (`reviewRequests`). If not, it requests it through `POST repos/{owner}/{repo}/pulls/<pr>/requested_reviewers` and puts any refusal from GitHub in the PR body. GitHub never accepts a PR's author as its reviewer, so a PR opened under the maintainer's own login (`identity: human`) has no request, and the maintainer approves with `/approve`. The request does not make a PR ready: CI, `PendingReview` and the `apm:awaiting-approval` marker still decide that. A maintainer's review removes their request, so whenever a PR waits on them again (`apm:awaiting-approval` or `apm:design-review`) the agent restores a missing one, and the dispatcher does the same after such a run (`ensureReviewer` in [`ops.mjs`](../lib/ops.mjs), called from `settlePr` in [`dispatch.mjs`](../lib/dispatch.mjs)).
 
@@ -50,9 +50,9 @@ stateDiagram-v2
 | → `Working` | dispatcher or implementer | add `Working`, remove every other state; a revise moves its PR to `Working` too |
 | `Working` → `PendingDesign` | design agent | after updating the draft PR description per [design-review.md](design-review.md) and posting `apm:design-review` |
 | `Working` → `PendingReview` | implementer | after `apm-flow ci <pr>` passes on the PR head, then posting `apm:awaiting-approval`; never with red CI. The same after a revise, for the issue and the PR (a revised design draft posts `apm:design-review` and goes back to `PendingDesign` instead). As safety nets, the dispatcher moves both after a run that reports `awaiting-approval` or `design-review` (a draft PR to `PendingDesign`), and the overseer after a verifier `pass`. Until then the PR is labeled `Working` and is not listed for the maintainer's review (the board lists it once it carries `Verdict:Pass`, a verifier pass on its current head); if its agent dies there, the issue stays `Working` and the dispatcher's timeout recovers it like any stalled run |
-| any → `Blocked` | anyone | **first** post a blocker comment, then swap the label |
-| `Blocked` → `PendingPick` | dispatcher | a maintainer replied after the newest `apm:blocked` |
-| `Blocked` → resume | dispatcher | a maintainer replied after the newest `apm:needs-user` (an agent's phase marker) |
+| any → `Blocked` | anyone | **first** post a blocker comment, then swap the label (`apm-flow issue-state <n> Blocked`), and label its open PR `Blocked` (`apm-flow pr-label <pr> Blocked`) so the board shows it in `Working`, not `Pending merge` |
+| `Blocked` → `PendingPick` | dispatcher, overseer | a maintainer replied after the newest `apm:blocked`; the overseer clears `Blocked` on any open PR (`apm-flow pr-label <pr> <state>`) |
+| `Blocked` → resume | dispatcher, overseer | a maintainer replied after the newest `apm:needs-user` (an agent's phase marker); the overseer clears `Blocked` on its open PR (`apm-flow pr-label <pr> <state>`) |
 | `/reject` on a PR | dispatcher | close the PR, delete the branch, issue to `Triage` (the maintainer decides what next) |
 | close | lander | remove every state label |
 
@@ -153,7 +153,7 @@ Entering `Blocked` needs a comment posted **before** the label changes:
 <a question the maintainer can answer directly, or options: "A. … / B. …, reply A or B">
 ```
 
-An agent stuck mid-phase writes `<!-- apm:needs-user -->` instead, with the same two sections. The dispatcher then knows which phase to resume. `apm-flow labels check` reports a `Blocked` issue with neither comment.
+An agent stuck mid-phase writes `<!-- apm:needs-user -->` instead, with the same two sections. The dispatcher then knows which phase to resume. `apm-flow labels check` (and `apm-flow audit`) reports a `Blocked` issue with neither comment, and an open PR still labeled `Blocked` while its issue is not.
 
 ## 5. Agent hand-back
 

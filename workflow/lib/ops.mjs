@@ -30,12 +30,29 @@ export function labelsCheck(config, gh) {
   const live = gh.list("repos/{owner}/{repo}/labels?per_page=100");
   const { warnings } = planSync(live, config.labels);
   const all = gh.list("repos/{owner}/{repo}/issues?state=all&per_page=100");
+  const hasBlockedPr = all.some((i) => i.pull_request && i.state === "open" && names(i).includes("Blocked"));
+  const issueOfPr = new Map(
+    hasBlockedPr
+      ? (gh.openPrs() || [])
+          .filter((p) => !p.isCrossRepository)
+          .map((p) => [p.number, issueFromBranch(config.branchPrefix, p.headRefName)])
+          .filter(([, n]) => n != null)
+      : [],
+  );
   const items = all
     .filter((i) => !i.pull_request || i.state === "open")
     .map((i) => {
       const labels = names(i);
       const blocked = !i.pull_request && i.state === "open" && labels.includes("Blocked");
-      return { number: i.number, state: i.state, pr: Boolean(i.pull_request), labels, type: i.type?.name ?? null, comments: blocked ? gh.issueItems(i.number) : [] };
+      return {
+        number: i.number,
+        state: i.state,
+        pr: Boolean(i.pull_request),
+        issue: i.pull_request ? (issueOfPr.get(i.number) ?? null) : null,
+        labels,
+        type: i.type?.name ?? null,
+        comments: blocked ? gh.issueItems(i.number) : [],
+      };
     });
   return { problems: [...labelDrift(live, config.labels), ...checkIssues(items, config)], warnings };
 }

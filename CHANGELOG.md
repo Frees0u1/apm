@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- `apm-flow audit` and `apm-flow labels check` now report an open PR still labeled `Blocked` while its linked issue is not `Blocked`. `workflow/spec/states.md`, `README.md`, and the overseer skill document `Blocked` on PRs (board places them in Working, not Pending merge; overseer clears `Blocked` on unblock via `apm-flow pr-label <pr> <state>`) and the `apm-flow status` `No watch is running for overseer <id>` warning (issue #103). Skills changed: run `apm-flow skills update --provider <name>`.
+
 - New `apm-flow issue-state <issue> <state>` (one state label, the others dropped; the overseer and agent skills use it instead of `gh issue edit` for state changes), and `apm-flow pr-label` accepts `Blocked`. The board no longer shows a Blocked PR in Pending merge even when approved. `apm-flow status` warns when an overseer is online without a running watch, and the overseer skill now says a queued or handed-off signal is handled (ack it, restart the watch). Skills changed: run `apm-flow skills update --provider <name>`.
 
 - `apm-flow watch` knows the fleet hold: while an upgrade lands it stays quiet about signals, the pool and ready issues (nothing can be dispatched), still reports ended agents, and returns `fleet hold released: …` once when the hold ends. The overseer skill changed: run `apm-flow skills update --provider <name>`.
