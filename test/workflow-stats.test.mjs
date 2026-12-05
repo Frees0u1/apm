@@ -207,6 +207,7 @@ test("stats: agy's JSON result gives the agent's text and its usage", () => {
   assert.equal(pretty.text, `note\n${report}`);
   // A result after a stderr message without a newline, and a pretty result followed by more output.
   assert.equal(parseAgyResult(`Working...\r${agyLine(report)}`).run.id, "c-1");
+  assert.equal(parseAgyResult(`warn: config {x} ignored${agyLine(report)}`).text, `warn: config {x} ignored\n${report}`);
   const trailing = parseAgyResult(`${JSON.stringify({ status: "SUCCESS", response: report, usage: {} }, null, 2)}\nbye`);
   assert.equal(trailing.text, `bye\n${report}`);
   assert.equal(pretty.run.tokens.input, 5);
@@ -218,6 +219,7 @@ test("stats: agy's JSON result gives the agent's text and its usage", () => {
   assert.deepEqual(withResultFormat(["agy", "-otext", "-p", "x"], agy), ["agy", "-otext", "-p", "x"]);
   assert.deepEqual(withResultFormat(["/opt/bin/agy", "-p", "x"], agy), ["/opt/bin/agy", "-p", "x", "--output-format", "json"]);
   assert.deepEqual(withResultFormat(["my-agy-wrapper", "x"], agy), ["my-agy-wrapper", "x"]); // a wrapper script is left alone
+  assert.deepEqual(withResultFormat(["agy.cmd", "x"], agy), ["agy.cmd", "x", "--output-format", "json"]);
   assert.ok(requestsResult(["agy", "--output-format", "json"], agy) && requestsResult(["agy", "-o=json"], agy));
   assert.ok(!requestsResult(["agy", "-o", "text"], agy) && !requestsResult(["my-agy-wrapper", "x"], agy));
   assert.deepEqual(withResultFormat(["agy", "-p", "--", "x"], agy), ["agy", "-p", "--output-format", "json", "--", "x"]);

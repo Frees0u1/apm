@@ -204,7 +204,7 @@ export function withResultFormat(args, provider) {
   const end = args.indexOf("--");
   const options = end < 0 ? args : args.slice(0, end);
   const setsFormat = options.some((a) => a === "--output-format" || a.startsWith("--output-format=") || (a.startsWith("-o") && !a.startsWith("--")));
-  if (!extra.length || path.basename(args[0] || "") !== provider.name || setsFormat) return [...args];
+  if (!extra.length || path.basename(args[0] || "").replace(/\.(exe|cmd|bat)$/i, "") !== provider.name || setsFormat) return [...args];
   return end < 0 ? [...args, ...extra] : [...args.slice(0, end), ...extra, ...args.slice(end)];
 }
 
@@ -229,10 +229,11 @@ const resultObject = (text) => {
 // (a stderr message without a newline), or an object printed over several lines, from a line "{" to a line "}".
 function findResult(lines) {
   for (let i = lines.length - 1; i >= 0; i--) {
-    const at = lines[i].indexOf("{");
-    if (at < 0) continue;
-    const r = resultObject(lines[i].slice(at));
-    if (r) return { r, from: i, to: i + 1, before: lines[i].slice(0, at).trim() };
+    // Every place an object with a key starts: text before the result may hold braces of its own.
+    for (let at = lines[i].indexOf('{"'); at >= 0; at = lines[i].indexOf('{"', at + 1)) {
+      const r = resultObject(lines[i].slice(at));
+      if (r) return { r, from: i, to: i + 1, before: lines[i].slice(0, at).trim() };
+    }
     if (lines[i].trim() !== "{") continue;
     const close = lines.findIndex((l, j) => j > i && l.trimEnd() === "}");
     const multi = close > i ? resultObject(lines.slice(i, close + 1).join("\n")) : null;
