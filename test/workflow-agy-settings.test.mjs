@@ -257,7 +257,7 @@ test("agy settings: a repository file written before git-worktree still validate
   assert.deepEqual(renderRules(old, "implementer", { ...vars, gitdir: "/x", gitcommon: "/y" }).allow, ["read_file(/r)", "write_file(/r/.worktrees/issue-1)", "command(git commit)"]);
 });
 
-test("agy settings: a linked worktree's git directories are real paths, and git works there with them", () => {
+test("agy settings: a linked worktree's git directories are real paths (also in the primary checkout, and empty outside git)", () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-gitdirs-")));
   try {
     const main = path.join(dir, "main");
