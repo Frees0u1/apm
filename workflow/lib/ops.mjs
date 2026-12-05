@@ -148,62 +148,28 @@ export function intendedReviewer(maintainers, prAuthor) {
   return { reviewer, eligible: true, reason: null };
 }
 
-// Whether `login` appears in a PR's reviewRequests (gh pr view GraphQL) or requested_reviewers (GitHub REST).
-export function hasRequestedReviewer(reviewRequests, login) {
-  if (!login || !Array.isArray(reviewRequests)) return false;
-  const want = login.toLowerCase();
-  return reviewRequests.some((r) => {
-    const who = typeof r === "string" ? r : r?.login;
-    return typeof who === "string" && who.toLowerCase() === want;
-  });
+// Whether `login` is among a PR's requested reviewers: gh's reviewRequests or REST requested_reviewers (teams have no login).
+export function hasRequestedReviewer(requests, login) {
+  const want = login?.toLowerCase();
+  return Boolean(want) && Array.isArray(requests) && requests.some((r) => r?.login?.toLowerCase() === want);
 }
 
-// Checks whether the eligible first configured maintainer is requested on an open PR, and restores the request via
-// GitHub's REST API if missing (avoiding `gh pr edit`'s Projects classic GraphQL error). Never throws on GitHub
-// refusal; returns { status: "present" | "requested" | "ineligible" | "skipped" | "unrecorded" | "failed", reviewer, reason }.
-export function ensureReviewer(config, gh, pr, { view } = {}) {
-  let prView = view;
-  if (!prView) {
-    try {
-      prView = gh.json("pr", "view", String(pr), "--json", "state,isDraft,author,reviewRequests");
-    } catch (e) {
-      return { status: "failed", reviewer: config.maintainers?.[0] ?? null, reason: String(e.stderr || "").trim().split("\n")[0] || "gh failed" };
-    }
-  }
-  if (!prView) return { status: "failed", reviewer: config.maintainers?.[0] ?? null, reason: `PR #${pr} not found` };
-  if (prView.state && prView.state !== "OPEN") {
-    return { status: "skipped", reviewer: null, reason: `PR #${pr} is ${prView.state}` };
-  }
-  const check = intendedReviewer(config.maintainers, prView.author?.login);
+export const firstLine = (e) => String(e.stderr || "").trim().split("\n")[0] || "gh failed";
+
+// Restores a missing review request for the eligible first maintainer on an open PR (issue #62). `view` is
+// `gh pr view --json state,isDraft,author,reviewRequests`. Uses the REST endpoint, since `gh pr edit --add-reviewer`
+// fails on some gh versions (Projects classic), and checks the response. Never throws; returns
+// { status: "present" | "requested" | "ineligible" | "skipped" | "unrecorded" | "failed", reviewer, reason }.
+export function ensureReviewer(config, gh, pr, view) {
+  if (view?.state !== "OPEN") return { status: "skipped", reviewer: null, reason: `PR #${pr} is ${view?.state ?? "unknown"}` };
+  const check = intendedReviewer(config.maintainers, view.author?.login);
   if (!check.eligible) return { status: "ineligible", reviewer: check.reviewer, reason: check.reason };
-  if (hasRequestedReviewer(prView.reviewRequests ?? prView.requested_reviewers, check.reviewer)) {
-    return { status: "present", reviewer: check.reviewer, reason: null };
-  }
+  if (hasRequestedReviewer(view.reviewRequests, check.reviewer)) return { status: "present", reviewer: check.reviewer, reason: null };
   try {
-    const raw = gh.gh("api", "-X", "POST", `repos/{owner}/{repo}/pulls/${pr}/requested_reviewers`, "-f", `reviewers[]=${check.reviewer}`);
-    let recorded = null;
-    if (raw) {
-      try {
-        const res = JSON.parse(raw);
-        if (Array.isArray(res?.requested_reviewers)) recorded = hasRequestedReviewer(res.requested_reviewers, check.reviewer);
-      } catch {}
-    }
-    if (recorded === null) {
-      try {
-        const after = gh.json("pr", "view", String(pr), "--json", "reviewRequests");
-        recorded = hasRequestedReviewer(after?.reviewRequests, check.reviewer);
-      } catch {
-        recorded = false;
-      }
-    }
-    if (!recorded) {
-      const reason = prView.isDraft
-        ? "GitHub did not record the review request on this draft PR; request review again once it is marked Ready for review"
-        : "GitHub did not record the review request";
-      return { status: "unrecorded", reviewer: check.reviewer, reason };
-    }
-    return { status: "requested", reviewer: check.reviewer, reason: null };
+    const res = gh.json("api", "-X", "POST", `repos/{owner}/{repo}/pulls/${pr}/requested_reviewers`, "-f", `reviewers[]=${check.reviewer}`);
+    if (hasRequestedReviewer(res?.requested_reviewers, check.reviewer)) return { status: "requested", reviewer: check.reviewer, reason: null };
+    return { status: "unrecorded", reviewer: check.reviewer, reason: `GitHub did not record the review request${view.isDraft ? " on this draft PR" : ""}` };
   } catch (e) {
-    return { status: "failed", reviewer: check.reviewer, reason: String(e.stderr || "").trim().split("\n")[0] || "gh failed" };
+    return { status: "failed", reviewer: check.reviewer, reason: firstLine(e) };
   }
 }
