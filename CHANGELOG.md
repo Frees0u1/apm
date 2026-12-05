@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-05
+
 ### Upgrade notes
 
 - The overseer skill now starts shell workers with `apm-flow spawn`: run `apm-flow skills update --provider <name>` and restart overseer sessions.
