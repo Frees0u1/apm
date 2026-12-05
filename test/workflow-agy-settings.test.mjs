@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import YAML from "yaml";
-import { AGY_SETTINGS_PATH, AGY_SETTINGS_TEMPLATE, isAgy, removeDirSettings, renderProblems, renderRules, settingsFor, settingsSource, validateSettings, wildcardRules, withSettings, writeRoleSettings } from "../workflow/lib/agysettings.mjs";
+import { AGY_SETTINGS_PATH, AGY_SETTINGS_TEMPLATE, gitDirs, isAgy, removeDirSettings, renderProblems, renderRules, settingsFor, settingsSource, validateSettings, wildcardRules, withSettings, writeRoleSettings } from "../workflow/lib/agysettings.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { agentRole } from "../workflow/lib/dispatch.mjs";
 import { agySettingsCheck } from "../workflow/lib/doctor.mjs";
@@ -223,4 +223,65 @@ test("doctor: agy.settings fails on a file that does not parse, warns on wildcar
   assert.match(kit.detail, /kit's default rules/);
   const shape = agySettingsCheck(JSON.stringify({ groups: {}, roles: { verifier: ["x"] } }), "repository");
   assert.deepEqual([shape.ok, shape.level], [false, "error"]);
+});
+
+test("agy settings: command rules and filesystem rules are separate groups, and only writers get the git directories", () => {
+  const dirs = { ...vars, gitdir: "/r/.git/worktrees/issue-1", gitcommon: "/r/.git" };
+  for (const [name, spec] of Object.entries(shipped)) {
+    const fs_ = (allow) => allow.filter((r) => /^(read_file|write_file)\(/.test(r));
+    // The git-worktree group holds only write_file rules; the write group holds no filesystem path but the worktree.
+    assert.ok(spec.groups["git-worktree"].allow.every((r) => /^write_file\(\{git(dir|common)\}/.test(r)), name);
+    assert.ok(spec.groups.write.allow.filter((r) => r.startsWith("write_file(")).every((r) => r === "write_file({worktree})"), name);
+    for (const role of ["implementer", "lander"]) {
+      const { allow } = renderRules(spec, role, dirs);
+      for (const r of ["write_file(/r/.git/worktrees/issue-1)", "write_file(/r/.git/objects)", "write_file(/r/.git/refs)", "write_file(/r/.git/logs)", "write_file(/r/.git/packed-refs)", "command(apm-flow issue-state)"]) assert.ok(allow.includes(r), `${name} ${role} ${r}`);
+      // Not the whole .git (config and hooks run code outside the sandbox), and never an App key directory.
+      assert.ok(!allow.includes("write_file(/r/.git)") && !allow.some((r) => r.startsWith("write_file(") && /config|hooks|\.config\/apm/.test(r)), `${name} ${role}`);
+      assert.equal(allow.includes("command(apm-flow merge-lock)"), role === "lander", `${name} ${role} merge-lock`);
+    }
+    for (const role of ["verifier", "reviewer", "planner"]) {
+      const { allow } = renderRules(spec, role, dirs);
+      assert.deepEqual(fs_(allow).filter((r) => r.startsWith("write_file(")), [], `${name} ${role} writes`);
+      assert.ok(allow.includes("command(apm-flow identity check)"), `${name} ${role} identity check`);
+      for (const r of ["command(apm-flow issue-state)", "command(apm-flow merge-lock)", "command(apm-flow pr-label)"]) assert.ok(!allow.includes(r), `${name} ${role} ${r}`);
+    }
+    // Outside a git checkout the git rules are left out rather than rendered empty.
+    const none = renderRules(spec, "implementer", { ...dirs, gitdir: "", gitcommon: "" }).allow;
+    assert.ok(!none.some((r) => r.includes(".git")) && none.includes("write_file(/r/.worktrees/issue-1)"), name);
+  }
+});
+
+test("agy settings: a repository file written before git-worktree still validates and renders unchanged", () => {
+  const old = { groups: { read: { allow: ["read_file({repo})"] }, write: { allow: ["write_file({worktree})", "command(git commit)"] } }, roles: { verifier: ["read"], reviewer: ["read"], planner: ["read"], implementer: ["read", "write"], lander: ["read", "write"] } };
+  assert.deepEqual(validateSettings(old), []);
+  assert.deepEqual(renderRules(old, "implementer", { ...vars, gitdir: "/x", gitcommon: "/y" }).allow, ["read_file(/r)", "write_file(/r/.worktrees/issue-1)", "command(git commit)"]);
+});
+
+test("agy settings: a linked worktree's git directories are real paths (also in the primary checkout, and empty outside git)", () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-gitdirs-")));
+  try {
+    const main = path.join(dir, "main");
+    fs.mkdirSync(main);
+    git(main, "init", "-q", "-b", "main");
+    git(main, "commit", "-q", "--allow-empty", "-m", "init");
+    const wt = path.join(dir, "wt");
+    git(main, "worktree", "add", "-q", "-b", "agent/x", wt);
+    assert.deepEqual(gitDirs(wt), { gitdir: path.join(main, ".git", "worktrees", "wt"), gitcommon: path.join(main, ".git") });
+    // The primary checkout has no separate git directory: {gitdir} stays empty so .git/config and .git/hooks are not granted.
+    assert.deepEqual(gitDirs(main), { gitdir: "", gitcommon: path.join(main, ".git") });
+    assert.deepEqual(gitDirs(path.join(main, ".git")).gitdir, "");
+    assert.deepEqual(gitDirs(path.join(dir, "missing")), { gitdir: "", gitcommon: "" });
+    assert.deepEqual(gitDirs(dir), { gitdir: "", gitcommon: "" });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("doctor: an agy file without git-worktree warns that git commit fails in a linked worktree", () => {
+  const old = { groups: { read: { allow: ["read_file({repo})"] }, write: { allow: ["write_file({worktree})"] } }, roles: { verifier: ["read"], reviewer: ["read"], planner: ["read"], implementer: ["read", "write"], lander: ["read", "write"] } };
+  const c = agySettingsCheck(JSON.stringify(old), "repository");
+  assert.equal(c.ok, false);
+  assert.equal(c.level, "warn");
+  assert.match(c.detail, /implementer, lander can write the worktree/);
+  assert.equal(agySettingsCheck(JSON.stringify(shipped.repository), "repository").ok, true);
 });

@@ -67,6 +67,12 @@ export function agySettingsCheck(text, source, rendered = [], commands = {}) {
   const values = commandValueWarnings(spec, commands);
   if (wild.length) return check("agy.settings", false, `${where} allows everything with ${wild.join(", ")}`, `replace each with narrow rules (a path, or a command and subcommand) in ${AGY_SETTINGS_PATH}`, "warn");
   if (values.length) return check("agy.settings", false, values.join("; "), `split the command into plain commands, each its own rule in ${AGY_SETTINGS_PATH}`, "warn");
+  // A file from before the git-worktree group: its writers cannot run git add or commit in a linked worktree.
+  const noGit = Object.keys(spec.roles).filter((role) => {
+    const rules = spec.roles[role].flatMap((g) => spec.groups[g]?.allow || []);
+    return rules.includes("write_file({worktree})") && !rules.some((r) => r.startsWith("write_file(") && /\{git(dir|common)\}/.test(r));
+  });
+  if (noGit.length) return check("agy.settings", false, `${where}: ${noGit.join(", ")} can write the worktree but have no write_file({gitdir}) rule, so git add and git commit fail in a linked worktree`, `add the "git-worktree" group from the kit's workflow/templates/agy-settings.json to ${noGit.map((r) => `roles.${r}`).join(" and ")} in ${AGY_SETTINGS_PATH}`, "warn");
   if (source === "kit") return check("agy.settings", false, `no ${AGY_SETTINGS_PATH}; headless agy runs use the kit's default rules`, `optional: copy the kit's workflow/templates/agy-settings.json to ${AGY_SETTINGS_PATH}, add your test commands, and commit it`, "warn");
   return check("agy.settings", true, `${AGY_SETTINGS_PATH} valid, roles: ${Object.keys(spec.roles).join(", ")}`);
 }
