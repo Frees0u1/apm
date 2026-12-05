@@ -7,7 +7,7 @@ import { z } from "zod";
 export const INTAKE_STATES = ["Triage", "Backlog"] as const;
 export const LANGUAGE_TAG = /^[a-z]{2,3}(-[A-Za-z0-9]+)*$/;
 // Label groups (workflow/spec/labels.md) and the ones the drafting agent may suggest from.
-export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "area", "custom"] as const;
+export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "verdict", "area", "custom"] as const;
 export const SUGGESTED_GROUPS = ["priority", "area"];
 export const ACTIONS = ["file", "update", "close"] as const;
 // The agent has this long to answer a new request (6.4 step 4).

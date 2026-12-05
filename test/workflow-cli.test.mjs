@@ -170,7 +170,7 @@ test("cli: a verifier report on a PR replaces the running line of the issue --nu
     const run = (args, input) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env, input });
     const dir = run(["state"]).stdout.trim();
     assert.equal(run(["report", "start", "--issue", "28", "--role", "verifier", "--agent", "v1", "--provider", "claude"]).status, 0);
-    const msg = 'Verdict.\n\n```apm-report\n{"v":1,"role":"verifier","issue":null,"pr":30,"status":"pass","next":"maintainer","needs":null,"summary":"ok"}\n```\n';
+    const msg = 'Verdict.\n\n```apm-report\n{"v":1,"role":"verifier","issue":null,"pr":30,"status":"pass","next":"maintainer","needs":null,"summary":"ok","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}\n```\n';
     const r = run(["report", "parse", "--record", "--number", "28"], msg);
     assert.equal(r.status, 0, r.stderr + r.stdout);
     assert.match(fs.readFileSync(path.join(dir, "agents.md"), "utf8"), /^#28 verifier pass -> maintainer · since \S+ · id:v1 · provider:claude\n$/);

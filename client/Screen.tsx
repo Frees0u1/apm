@@ -545,9 +545,18 @@ function BlockedSheet({ issue, onClose, setState }: {
   );
 }
 
-/* ---------- Reviews: to review, working, pending merge (server/logic.ts prColumn) ---------- */
+/* ---------- Reviews: to review, revise, working, pending merge (server/logic.ts prColumn) ---------- */
 
-const PR_TITLES: Record<Pr["column"], string> = { review: "To review", working: "Working", merge: "Pending merge" };
+const PR_TITLES: Record<Pr["column"], string> = { review: "To review", revise: "Revise", working: "Working", merge: "Pending merge" };
+// The verifier's verdict on the head (its Verdict:* label), shown on code reviews in To review and Revise: a shield
+// in the status color, named for screen readers and on hover. None in a repository without verdict labels.
+const VERDICTS = {
+  pass: { icon: "ShieldCheck", color: "statusSuccess", label: "Verification passed" },
+  fail: { icon: "ShieldX", color: "statusDanger", label: "Verification failed" },
+  none: { icon: "Shield", color: "foregroundMuted", label: "No verdict" },
+} as const;
+// Code reviews only: a design review (a draft, or an accepted design still labeled PendingDesign) has no verdict.
+const verdictShown = (pr: Pr) => !pr.draft && pr.state !== "PendingDesign" && (pr.column === "review" || pr.column === "revise");
 // The stage chip: what the PR waits on (To review) or what is being done (Working). Pending merge needs none.
 // In Working the chip says what an agent is doing, so only for a PR in the workflow: none when blocked (the pill says
 // so), and an unlabeled PR is only marked when it is a draft.
@@ -611,18 +620,26 @@ function PrCard({ pr }: { pr: Pr }) {
   const stage = stageOf(pr);
   const verb = design ? "Accept" : "Approve";
   // The state pill is left out where the column already says it: PendingReview or PendingDesign in To review, and
-  // Pending merge. A PR in To review on a passing verdict while still labeled Working shows that label.
-  const pill = pr.column === "working" || (pr.column === "review" && pr.state !== "PendingReview" && pr.state !== "PendingDesign") ? pr.state : null;
+  // Pending merge. A PR in To review on a passing verdict while still labeled Working shows that label, and a PR in
+  // Revise shows whether it still waits on review or an agent is already revising it.
+  const pill = pr.column === "working" || pr.column === "revise" || (pr.column === "review" && pr.state !== "PendingReview" && pr.state !== "PendingDesign") ? pr.state : null;
   // The pill takes its own state's tone, not the column's: a revised PR in To review still reads as Working.
   const pillTone = toneFor(stateFamily(pill, pr.blocked ? pill : null));
+  const verdict = pr.verdict && verdictShown(pr) ? VERDICTS[pr.verdict] : null;
 
   return (
     <Card>
       <TitleLink title={pr.title} url={pr.url} label={`Open PR ${refOf(pr, multi)}`} />
       <Meta label={`${refOf(pr, multi)} by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>#{pr.number} · {pr.author} · {age(pr.updatedAt)}</Meta>
-      {stage || pr.mine || pill || check ? (
+      {stage || verdict || pr.mine || pill || check ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
           {stage ? <StageChip label={stage} /> : null}
+          {verdict ? (
+            // @ts-expect-error title is react-native-web's hover tooltip (as in Agents.tsx)
+            <View accessibilityRole="image" accessibilityLabel={verdict.label} title={verdict.label}>
+              <Icon name={verdict.icon} size={16} color={c[verdict.color]} />
+            </View>
+          ) : null}
           {pr.mine ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
           {pr.column === "review" && pr.changes ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
           {pill ? (

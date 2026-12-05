@@ -75,7 +75,7 @@ test("ledger: a running line is due once a trusted report of its role is newer t
     "#71 verifier running -> report · since 2026-12-05T06:30:00Z · id:v",
     "#70 verifier running -> report · since 2026-12-05T06:30:00Z · id:w",
   ].join("\n");
-  const block = (role) => "```apm-report\n" + JSON.stringify({ v: 1, role, issue: role === "lander" ? 72 : null, pr: role === "lander" ? null : 85, status: role === "lander" ? "done" : "pass", next: role === "lander" ? "none" : "maintainer", needs: null, summary: "ok" }) + "\n```";
+  const block = (role) => "```apm-report\n" + JSON.stringify({ v: 1, role, issue: role === "lander" ? 72 : null, pr: role === "lander" ? null : 85, status: role === "lander" ? "done" : "pass", next: role === "lander" ? "none" : "maintainer", needs: null, summary: "ok", ...(role === "verifier" ? { head: "a".repeat(40) } : {}) }) + "\n```";
   const items = {
     72: [{ body: `<!-- apm:report -->\n${block("lander")}`, at: "2026-12-05T06:34:08Z", login: "alice", bot: false }],
     71: [{ body: `<!-- apm:report -->\n${block("verifier")}`, at: "2026-12-05T06:32:02Z", login: "alice", bot: false }],

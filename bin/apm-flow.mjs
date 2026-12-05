@@ -32,6 +32,7 @@ import { spawnWorker } from "../workflow/lib/spawn.mjs";
 import * as mergelock from "../workflow/lib/mergelock.mjs";
 import * as agentsLedger from "../workflow/lib/ledger.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
+import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
 import { readJson, repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { backlogBudget, evaluateQuotaGate, providerQuotaStatus, quotaSettingsFor, readProviderCooldowns, readQuotaState, report, resumeQuota, watch } from "../workflow/lib/watch.mjs";
@@ -119,6 +120,11 @@ Work
                                             outlives the shell call, logged in the state directory and recorded
                                             in agents.md with its pid; watch wakes you when it ends
   pr-label <pr> <Working|PendingDesign|PendingReview|Blocked|none>
+                                            set the PR's state label, then its verdict label (Verdict:Pass or
+                                            Verdict:Fail only for a verifier report on its current head)
+  verdict [<pr>]                            set the PR's verdict label from the verifier reports on its
+                                            current head (Verdict:Pass, Verdict:Fail, or neither); without
+                                            <pr>, every open PR that carries a verdict label
   issue-state <issue> <state>               move an issue to one state label and drop its other state labels (the
                                             only way to change an issue's state; never add or remove them by hand)
   ci <pr> [--timeout <minutes>] [--head <sha>] [--json]
@@ -134,12 +140,14 @@ Work
                                             validate an agent's apm-report block (stdin, or the latest
                                             apm:report comment) and print one routing line
                                             (a missing v or next is filled in; a wrong next is an error)
-  report post --pr <n>|--issue <n>          post the message on stdin as an apm:report comment (strict)
+  report post --pr <n>|--issue <n>          post the message on stdin as an apm:report comment (strict); a
+                                            verifier's report then sets the PR's verdict label
   report start --issue <n>|--pr <n> --role <role> --agent <id> [--provider <p>]
                                             record in agents.md that an agent just started (running
                                             until its report is recorded on the same line)
-  report template --role <r> --status <s> [--issue <n>] [--pr <n>]
-                                            print a valid apm-report block to fill in
+  report template --role <r> --status <s> [--issue <n>] [--pr <n>] [--head <sha>]
+                                            print a valid apm-report block to fill in (--head: the PR head
+                                            a verifier checked; required in its pass and fail)
   quota [check] [--role <role>] [--provider <name>] [--json]
                                             check quota and cooldowns across participating providers and print the active (or fallback) provider
   quota set [--enabled true|false] [--pause <1-100>] [--backlog <1-100>] [--provider <name>]
@@ -230,7 +238,7 @@ const FLAGS = {
   "report parse": { "--pr": true, "--issue": true, "--number": true, "--record": false, "--json": false, "--role": true, "--agent": true, "--provider": true },
   "report post": { "--pr": true, "--issue": true },
   "report start": { "--issue": true, "--pr": true, "--role": true, "--agent": true, "--provider": true },
-  "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true },
+  "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true, "--head": true },
   quota: { "--role": true, "--provider": true, "--json": false },
   "quota check": { "--role": true, "--provider": true, "--json": false },
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
@@ -625,9 +633,9 @@ function reportCommand(sub) {
   for (const n of [target, number]) if (n && !/^\d+$/.test(n)) fail("--pr, --issue and --number take a number");
   if (sub === "template") {
     try {
-      return console.log(envelope.reportTemplate(option("--role"), option("--status"), { issue: issue ? Number(issue) : null, pr: pr ? Number(pr) : null }));
+      return console.log(envelope.reportTemplate(option("--role"), option("--status"), { issue: issue ? Number(issue) : null, pr: pr ? Number(pr) : null, head: option("--head") ?? null }));
     } catch (e) {
-      fail(`report template --role <role> --status <status> [--issue <n>] [--pr <n>]: ${e.message}`);
+      fail(`report template --role <role> --status <status> [--issue <n>] [--pr <n>] [--head <sha>]: ${e.message}`);
     }
   }
   // At dispatch: the agent's line says running until its report replaces it (the APM board draws a running ring).
@@ -663,10 +671,28 @@ function reportCommand(sub) {
   if (sub === "post") {
     if (!target) fail("report post --pr <n>|--issue <n> < message");
     const text = readStdin();
-    const { errors } = envelope.extractReport(text);
+    const { report: posted, errors } = envelope.extractReport(text);
     if (errors.length) fail(`not posted: ${errors.join("; ")}`);
-    ctx().gh.comment(Number(target), envelope.reportComment(text));
-    return console.log(`posted on ${pr ? "PR" : "issue"} #${target}`);
+    const { gh, config } = ctx();
+    gh.comment(Number(target), envelope.reportComment(text));
+    console.log(`posted on ${pr ? "PR" : "issue"} #${target}`);
+    // The verifier is read-only: the workflow sets the verdict label from the report it just posted (trusted when
+    // posted by a maintainer or the App), and only for the PR head the report names. The sync reads the PR's own
+    // comments, so a verifier report posted on the issue sets nothing.
+    if (posted.role === "verifier" && !pr) console.error("a verifier report sets the verdict label only when posted on its PR (report post --pr <n>)");
+    const onPr = pr ? Number(pr) : null;
+    if (posted.role === "verifier" && onPr) {
+      try {
+        const r = syncVerdict(gh, config, onPr);
+        if (r) console.log(describeVerdict(onPr, r));
+        // A report for an older head labels nothing: say so, so nobody takes the PR's current head as verified.
+        if (r && posted.head && r.head && posted.head !== r.head) console.error(`the report checked ${posted.head.slice(0, 7)}, but PR #${onPr} is now at ${r.head.slice(0, 7)}: it sets no verdict label; verify the current head`);
+      } catch (e) {
+        // Posted all the same: say so, so the report is not posted twice.
+        console.error(`posted, but the verdict label was not synced (run apm-flow verdict ${onPr}): ${String(e.stderr || e.message || "gh failed").trim().split("\n")[0]}`);
+      }
+    }
+    return;
   }
   const record = flag("--record");
   const json = flag("--json");
@@ -1142,10 +1168,23 @@ async function main() {
       const keys = acks.addAcks(dir, [...new Set(entries.map(acks.parseAck))], { id });
       return console.log(`acked ${keys.join(", ")}: every watch skips them until they leave GitHub`);
     }
+    case "verdict": {
+      const { gh, config } = ctx();
+      if (sub === undefined) {
+        // Every open PR that carries a verdict label (what the dispatcher does at the start of each run).
+        const all = sweepVerdicts(gh, config);
+        for (const r of all) console.log(r.error ? `PR #${r.pr}: not synced: ${r.error}` : describeVerdict(r.pr, r.result ?? { verdict: null, label: null }));
+        if (all.some((r) => r.error)) process.exitCode = 1;
+        return all.length ? undefined : console.log("no open PR carries a verdict label");
+      }
+      if (!/^\d+$/.test(sub)) fail("verdict [<pr>]");
+      const r = syncVerdict(gh, config, Number(sub));
+      return console.log(r ? describeVerdict(Number(sub), r) : `PR #${sub}: skipped (not open, or no verdict labels listed in labels)`);
+    }
     case "pr-label": {
-      const { gh } = ctx();
+      const { gh, config } = ctx();
       if (!/^\d+$/.test(sub || "") || !rest[0]) fail("pr-label <pr> <state|none>");
-      return console.log(`PR #${sub}: ${prLabel(gh, Number(sub), rest[0])}`);
+      return console.log(`PR #${sub}: ${prLabel(gh, Number(sub), rest[0], config)}`);
     }
     case "issue-state": {
       const { gh } = ctx();

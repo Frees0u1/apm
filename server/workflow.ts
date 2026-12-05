@@ -35,7 +35,7 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     errors.push("board.blockedTemplate: starts with <!-- apm:blocked -->");
     delete board.blockedTemplate;
   }
-  // Unset is quiet here (the board then trusts only the signed-in user's reports); the CLI requires the key.
+  // Unset is quiet here (the board then trusts only the signed-in user as a PR author); the CLI requires the key.
   if (doc.maintainers !== undefined && !(Array.isArray(doc.maintainers) && doc.maintainers.length && doc.maintainers.every((m) => typeof m === "string"))) {
     errors.push("maintainers: list at least one GitHub login");
     delete doc.maintainers;

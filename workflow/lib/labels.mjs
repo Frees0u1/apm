@@ -55,10 +55,13 @@ export function checkIssues(issues, config) {
     const states = count("state");
     // Labels not in the list are the repository's own: never interpreted, never a problem.
     for (const g of ["priority", "size", "mode"]) if (count(g).length > 1) problems.push(`${ref}: more than one ${g}: ${count(g).join(", ")}`);
+    const verdicts = count("verdict");
     if (i.pr) {
       if (i.state === "open" && states.length > 1) problems.push(`${ref}: more than one state: ${states.join(", ")}`);
+      if (i.state === "open" && verdicts.length > 1) problems.push(`${ref}: more than one verdict: ${verdicts.join(", ")} (run apm-flow verdict ${i.number})`);
       continue;
     }
+    if (verdicts.length) problems.push(`${ref}: a verdict label is for PRs only: ${verdicts.join(", ")}`);
     if (i.state === "open" && states.length !== 1) problems.push(`${ref}: needs exactly one state label, has ${states.length ? states.join(", ") : "none"}`);
     if (i.state === "closed" && states.length) problems.push(`${ref}: closed but still has state ${states.join(", ")}`);
     if (types.length && !types.includes(i.type)) problems.push(`${ref}: issue type ${i.type ? `"${i.type}" is not one of ${types.join(", ")}` : "missing"}`);

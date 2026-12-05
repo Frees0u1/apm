@@ -20,5 +20,5 @@ test("issueState leaves exactly one state label and keeps the others", () => {
 });
 
 test("a PR can be labeled Blocked", () => {
-  assert.equal(prLabel(fake(["PendingReview"]), 87, "Blocked"), "Blocked");
+  assert.equal(prLabel(fake(["PendingReview"]), 87, "Blocked", { labels: [] }), "Blocked");
 });

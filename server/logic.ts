@@ -1,4 +1,4 @@
-import { type Pr, type Repo, STALE_DESIGN } from "../shared/contracts.ts";
+import { type Pr, type Repo, STALE_DESIGN, VERDICT_LABELS } from "../shared/contracts.ts";
 
 // Pure functions with no gh dependency, so they are testable.
 
@@ -41,65 +41,56 @@ export function prLinkedIssues(repo: string, headRefName: string, body: string, 
 }
 
 type Review = { author: { login: string } | null; state: string; commit?: { oid: string } | null };
-const verdictOf = (reviews: Review[], me: string) =>
+const myVerdict = (reviews: Review[], me: string) =>
   reviews.filter((r) => r.author?.login.toLowerCase() === me.toLowerCase() && (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED")).at(-1);
 
 // My latest verdict is Changes requested (comments are not verdicts).
-export const changesRequested = (reviews: Review[], me: string) => verdictOf(reviews, me)?.state === "CHANGES_REQUESTED";
+export const changesRequested = (reviews: Review[], me: string) => myVerdict(reviews, me)?.state === "CHANGES_REQUESTED";
 
-// The Reviews column (issue #27). `states` are the PR's state labels; empty in a repository whose workflow does not
-// use the kit's PendingReview label (the caller decides), so its PRs are placed as outside the workflow.
+// The verifier's verdict from a PR's labels (VERDICT_LABELS): pass, fail, or null for neither. Both labels (a
+// half-done relabel) count as fail, so a failure is never hidden.
+export function verdictOf(labels: string[]): "pass" | "fail" | null {
+  if (labels.includes(VERDICT_LABELS.fail)) return "fail";
+  return labels.includes(VERDICT_LABELS.pass) ? "pass" : null;
+}
+
+// A card's verdict (Pr.verdict): null when the repository lists no verdict label, which turns verdicts off
+// (workflow/spec/labels.md), so stray labels place nothing and no shield shows; else pass, fail or none.
+export const cardVerdict = (repoLabels: { group: string }[], labels: string[]) =>
+  repoLabels.some((l) => l.group === "verdict") ? verdictOf(labels) ?? "none" : null;
+
+// The Reviews column (issues #27, #64). `states` are the PR's state labels; empty in a repository whose workflow does
+// not use the kit's PendingReview label (the caller decides), so its PRs are placed as outside the workflow.
 // Pending merge: approved at the head commit, by my Approve review or, on my own PR, my approve comment (selfOk). An
 // approval covers the commit it was given on (workflow/spec/states.md §3.1): once the head moves, the PR waits on
 // review again. Without a head, or a review without a commit field (older data), an approval counts as before.
-// To review: an open PR labeled PendingReview (code review), a draft labeled PendingDesign or PendingReview (design
-// review), or an open PR with no state label. A Changes requested verdict does not hold a PR labeled PendingReview
-// back: the label says when it waits again. Otherwise it waits on the author until new commits arrive. A PR whose
-// latest verifier verdict passed after its head commit (passed, see verdictPassed) and still labeled Working waits on
-// review too: a revise that did not move its label (issue #27). Other labels (PendingDesign after Accept, Blocked)
-// keep their meaning. Working: the rest.
+// Drafts: a draft labeled PendingDesign or PendingReview is a design review (To review), any other is Working; the
+// verdict does not move them.
+// The verdict (its Verdict:* label, which the workflow keeps to the head commit) places a PR that waits on review or
+// on a revision: one labeled PendingReview or Working, or with no state label. Fail: Revise. Pass: To review, unless
+// my change request is on the head. Neither: PendingReview or no state label is To review. A Changes requested
+// verdict does not hold a PR labeled PendingReview back: the label says when it waits again. Otherwise it waits on
+// the author until new commits arrive. Other labels (Blocked, PendingDesign after Accept) keep their meaning:
+// Working.
 export function prColumn(
   p: { isDraft: boolean; reviews: Review[]; headRefOid?: string; states?: string[] },
-  me: string, selfOk = false, passed = false,
+  me: string, selfOk = false, verdict: "pass" | "fail" | null = null,
 ): Pr["column"] {
   const states = p.states ?? [];
-  const mine = verdictOf(p.reviews, me);
+  const mine = myVerdict(p.reviews, me);
   const current = !p.headRefOid || mine?.commit === undefined || mine.commit?.oid === p.headRefOid;
   if (p.isDraft) return states.includes(DESIGN_STATE) || states.includes(REVIEW_STATE) ? "review" : "working";
   // Blocked: the work waits on a maintainer decision, so an approval does not make it ready to merge.
   if (states.includes(BLOCKED_STATE)) return "working";
   if (selfOk || (mine?.state === "APPROVED" && current)) return "merge";
+  const waiting = !states.length || states.includes(REVIEW_STATE) || states.includes(WORKING_STATE);
+  if (waiting && verdict === "fail") return "revise";
   if (states.includes(REVIEW_STATE)) return "review";
   // My change request on the head still waits on the author (a review without a commit counts as on it), even
-  // after an earlier passing verdict.
+  // after a passing verdict.
   const unrevised = mine?.state === "CHANGES_REQUESTED" && (!p.headRefOid || !mine.commit || mine.commit.oid === p.headRefOid);
   if (unrevised) return "working";
-  return (passed && states.includes(WORKING_STATE)) || !states.length ? "review" : "working";
-}
-
-// The verifier's verdict is its report, a comment starting with `<!-- apm:report -->` whose ```apm-report block has role
-// verifier (workflow/spec/report.md). Only trusted authors count, as in the kit's trustedReport; anyone else could
-// forge one. The latest verdict (pass, fail or needs-user; `failed` means it could not finish) counts only when it is
-// newer than the head commit, like an approval. Comments come oldest first; the last block in a comment counts.
-// shortcut: "newer" compares with the head's commit date, as selfApproved does; the report names no commit to match.
-const VERDICTS = ["pass", "fail", "needs-user"];
-export function verdictPassed(
-  comments: { body: string; createdAt: string; author: { login: string } | null }[],
-  headDate: string, trusted: (login: string) => boolean,
-): boolean {
-  let last: { status: string; at: string } | null = null;
-  for (const c of comments) {
-    if (!c.author || !trusted(c.author.login) || !c.body.trimStart().startsWith("<!-- apm:report -->")) continue;
-    const block = [...c.body.replace(/\r\n?/g, "\n").matchAll(/```apm-report[ \t]*\n([\s\S]*?)\n?```/g)].at(-1);
-    if (!block) continue;
-    try {
-      const r = JSON.parse(block[1]);
-      if (r?.role === "verifier" && VERDICTS.includes(r.status)) last = { status: r.status, at: c.createdAt };
-    } catch {
-      // not a valid report
-    }
-  }
-  return last?.status === "pass" && Date.parse(last.at) > Date.parse(headDate);
+  return (verdict === "pass" && states.includes(WORKING_STATE)) || !states.length ? "review" : "working";
 }
 
 // gh's stderr when there is no usable login: no account at all, or the configured ghUser is not logged in.
@@ -188,25 +179,20 @@ type Comment = { author: { login: string } | null; body: string; createdAt: stri
 export type PrDetail = { comments: Comment[]; commits: { oid: string; committedDate: string }[] };
 
 // A PR's Reviews column (repoPrs). Comments and commits are read only where they can move the card: my own PRs,
-// placed by my self-approve comment, and open PRs labeled Working, which a passing verifier verdict puts in To review.
-// A failed read of either leaves the card where its labels and reviews put it, not the repository's board empty.
+// placed by my self-approve comment. The verdict comes from the PR's labels, so it needs no read. A failed read
+// leaves the card where its labels and reviews put it, not the repository's board empty.
 export async function placePr(
-  p: { isDraft: boolean; headRefOid: string; reviews: Review[]; states: string[] },
-  { me, mine, selfApprove, trusted }: { me: string; mine: boolean; selfApprove: string | null; trusted: (login: string) => boolean },
+  p: { isDraft: boolean; headRefOid: string; reviews: Review[]; states: string[]; verdict: "pass" | "fail" | null },
+  { me, mine, selfApprove }: { me: string; mine: boolean; selfApprove: string | null },
   read: () => Promise<PrDetail>,
 ): Promise<Pr["column"]> {
-  const needSelf = mine && !!selfApprove && !p.isDraft;
-  const needVerdict = !p.isDraft && p.states.includes(WORKING_STATE) && prColumn(p, me) === "working";
-  let selfOk = false, passed = false;
-  if (needSelf || needVerdict) {
+  let selfOk = false;
+  if (mine && !!selfApprove && !p.isDraft) {
     const d = await read().catch(() => null);
     const head = d && (d.commits.find((c) => c.oid === p.headRefOid) ?? d.commits.at(-1));
-    if (d && head) {
-      selfOk = needSelf && selfApproved(d.comments, me, selfApprove!, head.committedDate);
-      passed = needVerdict && verdictPassed(d.comments, head.committedDate, trusted);
-    }
+    if (d && head) selfOk = selfApproved(d.comments, me, selfApprove, head.committedDate);
   }
-  return prColumn(p, me, selfOk, passed);
+  return prColumn(p, me, selfOk, p.verdict);
 }
 
 // The agent phase markers (workflow/lib/protocol.mjs PHASES); the newest one on a PR says which phase it is in.

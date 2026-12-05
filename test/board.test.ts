@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acceptRefusal, blockerOf, bodyExcerpt, changesRequested, checksOf, verdictPassed, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
+import { acceptRefusal, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
 import { BLOCKED_TEMPLATE, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, issueStage, moveRefusal, importLegacy, markerRegex, settingsSchema, STALE_DESIGN, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema } from "../shared/contracts.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
@@ -61,40 +61,54 @@ test("without a state label, a change request waits on the author until new comm
   assert.equal(prColumn({ isDraft: false, states: ["PendingReview"], headRefOid: "bbb", reviews: [asked("bbb")] }, "me"), "review");
 });
 
-test("the latest trusted verifier verdict, newer than the head commit, says whether it passed", () => {
-  const report = (role: string, status: string) => "<!-- apm:report -->\nDetails\n\n```apm-report\n" + JSON.stringify({ v: 1, role, status }) + "\n```";
-  const c = (body: string, createdAt: string, login = "me") => ({ body, createdAt, author: { login } });
-  const trusted = (login: string) => ["me", "alice"].includes(login.toLowerCase());
-  const passed = (comments: ReturnType<typeof c>[]) => verdictPassed(comments, "2026-12-04T10:00:00Z", trusted);
-  assert.equal(passed([c(report("verifier", "pass"), "2026-12-04T11:00:00Z")]), true);
-  assert.equal(passed([c(report("verifier", "pass"), "2026-12-04T11:00:00Z", "Alice")]), true);
-  assert.equal(passed([c(report("verifier", "pass"), "2026-12-04T09:00:00Z")]), false); // before the head
-  assert.equal(passed([c(report("verifier", "pass"), "2026-12-04T11:00:00Z"), c(report("verifier", "fail"), "2026-12-04T12:00:00Z")]), false);
-  assert.equal(passed([c(report("verifier", "fail"), "2026-12-04T11:00:00Z"), c(report("verifier", "pass"), "2026-12-04T12:00:00Z")]), true);
-  // Other roles' reports and a run that could not finish are not verdicts.
-  assert.equal(passed([c(report("verifier", "pass"), "2026-12-04T11:00:00Z"), c(report("implementer", "awaiting-approval"), "2026-12-04T12:00:00Z"), c(report("verifier", "failed"), "2026-12-04T13:00:00Z")]), true);
-  assert.equal(passed([c("<!-- apm:report -->\n```apm-report\nnot json\n```", "2026-12-04T11:00:00Z"), c("pass", "2026-12-04T11:00:00Z")]), false);
-  assert.equal(passed([c(report("verifier", "pass").replace(/\n/g, "\r\n"), "2026-12-04T11:00:00Z")]), true);
-  // Forged or quoted: a stranger's report, a report without the marker, a ghost author.
-  assert.equal(passed([c(report("verifier", "pass"), "2026-12-04T11:00:00Z", "stranger")]), false);
-  assert.equal(passed([c(report("verifier", "pass").replace("<!-- apm:report -->\n", "As quoted:\n"), "2026-12-04T11:00:00Z")]), false);
-  assert.equal(verdictPassed([{ body: report("verifier", "pass"), createdAt: "2026-12-04T11:00:00Z", author: null }], "2026-12-04T10:00:00Z", trusted), false);
+test("the verdict comes from the PR's Verdict labels; both labels count as fail", () => {
+  assert.equal(verdictOf(["Working", "Verdict:Pass"]), "pass");
+  assert.equal(verdictOf(["Verdict:Fail"]), "fail");
+  assert.equal(verdictOf(["Verdict:Pass", "Verdict:Fail"]), "fail");
+  assert.equal(verdictOf(["PendingReview", "verdict:pass"]), null); // exact names, as the workflow sets them
+  assert.equal(verdictOf([]), null);
 });
 
-test("a passing verdict puts an open PR in to review whatever its label; never a draft, never past pending merge", () => {
-  const approved = { author: { login: "me" }, state: "APPROVED" };
-  assert.equal(prColumn({ isDraft: false, states: ["Working"], reviews: [] }, "me", false, true), "review");
-  assert.equal(prColumn({ isDraft: true, states: ["Working"], reviews: [] }, "me", false, true), "working");
-  // Only Working: PendingDesign (a design just accepted) and Blocked keep their meaning.
-  assert.equal(prColumn({ isDraft: false, states: ["PendingDesign"], reviews: [] }, "me", false, true), "working");
-  assert.equal(prColumn({ isDraft: false, states: ["Blocked"], reviews: [] }, "me", false, true), "working");
+test("a card's verdict is null (no shield, placed as before) when the repository lists no verdict label", () => {
+  const listed = [{ group: "state" }, { group: "verdict" }];
+  assert.equal(cardVerdict(listed, ["Verdict:Fail"]), "fail");
+  assert.equal(cardVerdict(listed, ["Verdict:Pass"]), "pass");
+  assert.equal(cardVerdict(listed, ["PendingReview"]), "none");
+  assert.equal(cardVerdict([{ group: "state" }], ["Verdict:Fail"]), null);
+  assert.equal(cardVerdict([], []), null);
+});
+
+test("the verdict places a PR waiting on review or revision: fail in Revise, pass in To review", () => {
+  type R = { author: { login: string }; state: string; commit?: { oid: string } };
+  const col = (states: string[], verdict: "pass" | "fail" | null, extra: { isDraft?: boolean; reviews?: R[]; headRefOid?: string } = {}) =>
+    prColumn({ isDraft: extra.isDraft ?? false, states, reviews: extra.reviews ?? [], headRefOid: extra.headRefOid }, "me", false, verdict);
+  // The issue's table, for PRs awaiting review or revision.
+  for (const states of [["PendingReview"], ["Working"], []]) assert.equal(col(states, "fail"), "revise", `fail on ${states}`);
+  for (const states of [["PendingReview"], ["Working"], []]) assert.equal(col(states, "pass"), "review", `pass on ${states}`);
+  assert.equal(col(["PendingReview"], null), "review");
+  assert.equal(col([], null), "review");
+  // Still being worked on without a verdict (a new head, or no verification yet): Working, as before.
+  assert.equal(col(["Working"], null), "working");
+  // Drafts, Blocked and an accepted design keep their meaning.
+  assert.equal(col(["PendingDesign"], "fail", { isDraft: true }), "review");
+  assert.equal(col(["Working"], "fail", { isDraft: true }), "working");
+  assert.equal(col(["Working"], "pass", { isDraft: true }), "working");
+  assert.equal(col(["Blocked"], "fail"), "working");
+  assert.equal(col(["Blocked"], "pass"), "working");
+  assert.equal(col(["PendingDesign"], "pass"), "working");
+  // Pending merge is unchanged: approved at the head wins over any verdict.
+  const approved = { author: { login: "me" }, state: "APPROVED", commit: { oid: "bbb" } };
+  assert.equal(col(["PendingReview"], "fail", { reviews: [approved], headRefOid: "bbb" }), "merge");
+  assert.equal(col(["Working"], "pass", { reviews: [approved], headRefOid: "bbb" }), "merge");
+  assert.equal(col(["PendingReview"], "fail", { reviews: [approved], headRefOid: "ccc" }), "revise"); // approval on an old head
   // Logins compare in any case.
   assert.equal(prColumn({ isDraft: false, states: ["PendingReview"], reviews: [{ author: { login: "Me" }, state: "APPROVED" }] }, "me"), "merge");
-  assert.equal(prColumn({ isDraft: false, states: ["Working"], reviews: [approved] }, "me", false, true), "merge");
-  // My change request on the head outweighs an earlier pass; once new commits arrive, the pass counts again.
+  // My change request on the head outweighs a pass; once new commits arrive, the pass counts again. A fail still
+  // shows in Revise.
   const asked = (oid: string) => ({ author: { login: "me" }, state: "CHANGES_REQUESTED", commit: { oid } });
-  assert.equal(prColumn({ isDraft: false, states: ["Working"], headRefOid: "bbb", reviews: [asked("bbb")] }, "me", false, true), "working");
-  assert.equal(prColumn({ isDraft: false, states: ["Working"], headRefOid: "bbb", reviews: [asked("aaa")] }, "me", false, true), "review");
+  assert.equal(col(["Working"], "pass", { headRefOid: "bbb", reviews: [asked("bbb")] }), "working");
+  assert.equal(col(["Working"], "pass", { headRefOid: "bbb", reviews: [asked("aaa")] }), "review");
+  assert.equal(col(["Working"], "fail", { headRefOid: "bbb", reviews: [asked("bbb")] }), "revise");
 });
 
 test("changes requested follows my latest verdict; comments are not verdicts", () => {
@@ -213,7 +227,6 @@ test("repository workflow: a partial file overrides only what it sets", () => {
   assert.equal(unblockTarget(workflow), "Todo");
   assert.equal(workflow.verdictPattern, DEFAULT_WORKFLOW.verdictPattern);
   assert.equal(workflow.blocked.template, BLOCKED_TEMPLATE);
-  assert.deepEqual(workflow.maintainers, ["alice"]);
 });
 
 test("repository workflow: invalid values fall back per key with a visible error; broken YAML falls back entirely", () => {
@@ -327,22 +340,22 @@ test("Accept: only a design draft, or an accepted design whose label move failed
 
 test("Reviews placement: a failed read of a PR's comments leaves the card where its labels put it", async () => {
   const fail = () => Promise.reject(new Error("HTTP 502"));
-  const ctx = { me: "me", mine: true, selfApprove: "/approve", trusted: (l: string) => l === "me" };
-  const p = (states: string[], isDraft = false) => ({ isDraft, headRefOid: "h1", reviews: [], states });
+  const ctx = { me: "me", mine: true, selfApprove: "/approve" };
+  const p = (states: string[], isDraft = false, verdict: "pass" | "fail" | null = null) => ({ isDraft, headRefOid: "h1", reviews: [], states, verdict });
   // My own PR: the self-approve read fails, both for a PR in review and one labeled Working.
   assert.equal(await placePr(p(["PendingReview"]), ctx, fail), "review");
   assert.equal(await placePr(p(["Working"]), ctx, fail), "working");
-  // Someone else's PR labeled Working: the verdict read fails.
-  assert.equal(await placePr(p(["Working"]), { ...ctx, mine: false }, fail), "working");
-  // The reads still place the card when they succeed.
+  assert.equal(await placePr(p(["Working"], false, "fail"), ctx, fail), "revise");
+  // The read still places the card when it succeeds.
   const at = (createdAt: string, body: string, login = "me") => ({ author: { login }, body, createdAt });
   const detail = (comments: ReturnType<typeof at>[]) => async () => ({ comments, commits: [{ oid: "h1", committedDate: "2026-12-04T10:00:00Z" }] });
   assert.equal(await placePr(p(["PendingReview"]), ctx, detail([at("2026-12-04T11:00:00Z", "/approve")])), "merge");
-  const pass = "<!-- apm:report -->\n```apm-report\n{\"v\":1,\"role\":\"verifier\",\"status\":\"pass\"}\n```";
-  assert.equal(await placePr(p(["Working"]), { ...ctx, mine: false }, detail([at("2026-12-04T11:00:00Z", pass)])), "review");
-  // No read where it cannot move the card: a draft, or someone else's PR in review.
+  assert.equal(await placePr(p(["PendingReview"], false, "fail"), ctx, detail([at("2026-12-04T11:00:00Z", "/approve")])), "merge");
+  // The verdict is the label: someone else's PR needs no read at all, nor does a draft.
   let reads = 0;
   const counted = async () => { reads++; return { comments: [], commits: [] }; };
+  assert.equal(await placePr(p(["Working"], false, "pass"), { ...ctx, mine: false }, counted), "review");
+  await placePr(p(["Working"]), { ...ctx, mine: false }, counted);
   await placePr(p(["PendingDesign"], true), ctx, counted);
   await placePr(p(["PendingReview"]), { ...ctx, mine: false }, counted);
   assert.equal(reads, 0);

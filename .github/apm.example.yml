@@ -132,5 +132,8 @@ labels:
   - {name: "Size:L", group: size, color: "CD7BDE", description: "Larger; split it first"}
   - {name: Explore, group: mode, color: "C2E0C6", description: "Delivers a research report"}
   - {name: Design, group: mode, color: "7057FF", description: "Design draft first, on a draft PR"}
+  # The verifier's verdict on a PR's current head, set by the workflow from its report; drop both to turn it off.
+  - {name: "Verdict:Pass", group: verdict, color: "0E8A16", description: "The verifier passed the PR's current head"}
+  - {name: "Verdict:Fail", group: verdict, color: "B60205", description: "The verifier failed the PR's current head; revise"}
   - {name: "Area:Board", group: area, color: "5319E7", description: "The Paseo board plugin"}
   - {name: "Area:Kit", group: area, color: "5319E7", description: "The workflow kit: spec, CLI, skills"}

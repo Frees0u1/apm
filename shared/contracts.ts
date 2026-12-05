@@ -181,8 +181,7 @@ export const workflowSchema = z.object({
   issueTypes: z.array(z.string()).default([]),
   // The repository's labels with their groups (workflow/spec/labels.md); the agent suggests from priority and area.
   labels: z.array(labelSchema).default([]),
-  // Whose verifier reports place a card, with the signed-in user: maintainers ("@owner" = the repository owner), as in
-  // the kit's trustedReport (workflow/lib/report.mjs). An App's bot is not trusted here: gh shows no bot flag.
+  // Whose closing keywords link a PR to its issue, with the signed-in user: maintainers ("@owner" = the repository owner).
   maintainers: z.array(z.string()).default([]),
   // Branch prefix that maps a PR branch back to its issue (e.g. "agent/issue-72" -> #72).
   branchPrefix: z.string().min(1).default("agent/issue-"),
@@ -239,9 +238,11 @@ export const issueSchema = z.object({
 });
 export type Issue = z.infer<typeof issueSchema>;
 
-// review: waits on me (a code review, or a design review on a draft); working: an agent or author is still on it;
-// merge: approved at the head commit, not merged yet.
-export const PR_COLUMNS = ["review", "working", "merge"] as const;
+// review: waits on me (a code review, or a design review on a draft); revise: the verifier failed its head, so it
+// waits on a revision; working: an agent or author is still on it; merge: approved at the head commit, not merged yet.
+export const PR_COLUMNS = ["review", "revise", "working", "merge"] as const;
+// The verifier's verdict on a PR's current head, as the workflow labels it (workflow/spec/labels.md, group verdict).
+export const VERDICT_LABELS = { pass: "Verdict:Pass", fail: "Verdict:Fail" } as const;
 export const prSchema = z.object({
   repo: z.string(),
   number: z.number(),
@@ -253,6 +254,9 @@ export const prSchema = z.object({
   draft: z.boolean(),
   // My latest verdict on it is Changes requested.
   changes: z.boolean(),
+  // The verifier's verdict on the head, from its Verdict:Pass or Verdict:Fail label, "none" for neither; null when the
+  // repository lists no verdict labels (verdicts off: no shield, and stray labels place nothing).
+  verdict: z.enum(["pass", "fail", "none"]).nullable(),
   checks: z.enum(["pass", "fail", "pending", "none"]),
   state: z.string().nullable(),
   // state is the repository's blocked label (board.blocked), whatever it is named.

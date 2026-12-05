@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
-import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES } from "./protocol.mjs";
+import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, VERDICT_LABELS } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
 
@@ -16,7 +16,7 @@ export const SCHEDULE_JOBS = ["dispatch", "report", "audit"];
 const KNOWN_PROVIDERS = ["claude", "codex", "agy"];
 const BUILTIN_POOLS = { agy: ["gemini", "claude-gpt"] };
 // Groups the kit interprets (rules in workflow/spec/labels.md); `area` and `custom` belong to the repository.
-export const KIT_GROUPS = ["state", "priority", "size", "mode", "source"];
+export const KIT_GROUPS = ["state", "priority", "size", "mode", "source", "verdict"];
 export const GROUPS = [...KIT_GROUPS, "area", "custom"];
 const keyOf = (name) => (name.includes(":") ? name.slice(0, name.indexOf(":")).toLowerCase() : null);
 
@@ -234,6 +234,7 @@ export function validateConfig(raw) {
       if (seen.has(l.name.toLowerCase())) errors.push(`${at}: duplicate name`);
       seen.add(l.name.toLowerCase());
       if (!GROUPS.includes(l.group)) errors.push(`${at}: group must be one of ${GROUPS.join(", ")}`);
+      else if (l.group === "verdict" && !Object.values(VERDICT_LABELS).includes(l.name)) errors.push(`${at}: a verdict label is ${Object.values(VERDICT_LABELS).join(" or ")}`);
       // Unquoted colors such as 000000 arrive as numbers from YAML.
       if (typeof l.color !== "string" || !/^[0-9a-f]{6}$/i.test(l.color)) errors.push(`${at}: color must be a quoted six-digit hex string`);
       if (l.aliases !== undefined && !strList(l.aliases)) errors.push(`${at}: aliases must be a list of names`);

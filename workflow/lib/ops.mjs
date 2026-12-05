@@ -4,6 +4,7 @@ import { checkIssues, describeStep, labelDrift, planSync } from "./labels.mjs";
 import { branchFor, issueFromBranch, marker, pickIssue, PR_STATES, STATES, tickChecklist } from "./protocol.mjs";
 import { numbersIn, stateDir } from "./state.mjs";
 import { backlogOf } from "./status.mjs";
+import { syncVerdict } from "./verdict.mjs";
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
@@ -141,10 +142,18 @@ export function promote(config, gh, n, prefix = "") {
   return c;
 }
 
-export function prLabel(gh, pr, want) {
+// Sets the PR's state, then its verdict label: every implementer and revise ends with this after a push, so a verdict
+// for an older head is cleared here. A failed verdict sync is named, never fatal: the state label is set.
+export function prLabel(gh, pr, want, config) {
   if (want !== "none" && !PR_STATES.includes(want)) throw new Error(`Use one of ${PR_STATES.join(", ")} or none`);
   gh.setState(pr, STATES, want === "none" ? null : want);
-  return names(gh.json("api", `repos/{owner}/{repo}/issues/${pr}`)).join(", ");
+  let note = "";
+  try {
+    syncVerdict(gh, config, pr);
+  } catch (e) {
+    note = ` (verdict label not synced: ${String(e.stderr || e.message || "gh failed").trim().split("\n")[0]})`;
+  }
+  return names(gh.json("api", `repos/{owner}/{repo}/issues/${pr}`)).join(", ") + note;
 }
 
 // Moves an issue to one state label and drops its other state labels (setState adds first, so it is never left without).

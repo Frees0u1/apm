@@ -5,7 +5,7 @@ import test from "node:test";
 import { decide } from "../workflow/hooks/overseer-guard.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { hasGuard, withGuard, withoutGuard } from "../workflow/lib/hooks.mjs";
-import { extractReport, formatLine, latestReport, missEntry, NEXTS, recordLine, reportComment, reportSchema, reportTemplate, ROUTES, routeOf, routingTable, statusOf } from "../workflow/lib/report.mjs";
+import { extractReport, formatLine, HEAD_PLACEHOLDER, latestReport, missEntry, needsHead, NEXTS, recordLine, reportComment, reportSchema, reportTemplate, ROUTES, routeOf, routingTable, statusOf } from "../workflow/lib/report.mjs";
 
 const PKG = path.join(KIT_ROOT, "..");
 const base = { v: 1, role: "implementer", issue: 12, pr: 34, status: "awaiting-approval", next: "verify", needs: null, summary: "Added the export button" };
@@ -242,7 +242,7 @@ test("guard: diffs through git global options and log -p are denied too", () => 
 
 test("report parse fills in v and next; post stays strict", () => {
   const block = (r) => "```apm-report\n" + JSON.stringify(r) + "\n```";
-  const bare = { role: "verifier", issue: 3, pr: 4, status: "pass", needs: null, summary: "ok" };
+  const bare = { role: "verifier", issue: 3, pr: 4, status: "pass", needs: null, summary: "ok", head: "a".repeat(40) };
   assert.match(extractReport(block(bare)).errors.join(), /missing keys: v, next/);
   assert.deepEqual(extractReport(block(bare), { lenient: true }).report, { v: 1, next: "maintainer", ...bare });
   assert.match(extractReport(block({ ...bare, next: "implementer" }), { lenient: true }).errors.join(), /next for verifier pass must be maintainer/);
@@ -252,11 +252,34 @@ test("report parse fills in v and next; post stays strict", () => {
 test("report template prints a valid block for every role and status", () => {
   for (const [role, statuses] of Object.entries(ROUTES))
     for (const status of Object.keys(statuses)) {
-      const out = extractReport(reportTemplate(role, status, role === "setup" ? {} : { issue: 7 }));
+      const head = needsHead({ role, status }) ? { head: "b".repeat(40) } : {};
+      const out = extractReport(reportTemplate(role, status, role === "setup" ? {} : { issue: 7, ...head }));
       assert.deepEqual(out.errors, [], `${role} ${status}`);
       assert.equal(out.report.next, statuses[status].next);
     }
   assert.throws(() => reportTemplate("implementer", "pass", { issue: 1 }), /status for implementer/);
   assert.throws(() => reportTemplate("boss", "done"), /role must be one of/);
   assert.throws(() => reportTemplate("implementer", "failed"), /issue or pr is required/);
+  // Without --head a verifier's pass or fail gets a placeholder to replace, which is not a valid block yet.
+  const filled = reportTemplate("verifier", "fail", { pr: 4 });
+  assert.ok(filled.includes(HEAD_PLACEHOLDER));
+  assert.match(extractReport(filled).errors.join(), /head is the full SHA/);
+  assert.ok(!reportTemplate("verifier", "needs-user", { pr: 4 }).includes('"head"'));
+  assert.throws(() => reportTemplate("implementer", "awaiting-approval", { issue: 1, head: "c".repeat(40) }), /only for the verifier/);
+});
+
+test("report head: required on a verifier's pass and fail, a full lowercase SHA, and only for the verifier", () => {
+  const block = (r) => "```apm-report\n" + JSON.stringify(r) + "\n```";
+  const v = { v: 1, role: "verifier", issue: null, pr: 4, next: "maintainer", needs: null, summary: "ok" };
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  assert.deepEqual(extractReport(block({ ...v, status: "pass", head: sha })).errors, []);
+  assert.deepEqual(extractReport(block({ ...v, status: "fail", next: "implementer", head: sha })).errors, []);
+  assert.match(extractReport(block({ ...v, status: "pass" })).errors.join(), /head is the full SHA/);
+  assert.match(extractReport(block({ ...v, status: "fail", next: "implementer" })).errors.join(), /head is the full SHA/);
+  for (const bad of [sha.slice(0, 7), sha.toUpperCase(), `${sha}0`, 42, null]) assert.match(extractReport(block({ ...v, status: "pass", head: bad })).errors.join(), /head is the full SHA/, String(bad));
+  // Optional on the verifier's other statuses; never on another role.
+  assert.deepEqual(extractReport(block({ ...v, status: "needs-user", needs: "which?", head: sha })).errors, []);
+  assert.deepEqual(extractReport(block({ ...v, status: "failed", next: "retry" })).errors, []);
+  const impl = { v: 1, role: "implementer", issue: 1, pr: 4, status: "awaiting-approval", next: "verify", needs: null, summary: "ok" };
+  assert.match(extractReport(block({ ...impl, head: sha })).errors.join(), /head is only for the verifier/);
 });
