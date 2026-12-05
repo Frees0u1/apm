@@ -86,7 +86,7 @@
       ]
     },
     "git-worktree": {
-      "description": "Filesystem authorization for git in a linked worktree (separate from the command rules in write): git add, commit, merge and rebase write the worktree's own git directory ({gitdir}, <primary>/.git/worktrees/<name>) and the shared objects, refs, logs and packed-refs of {gitcommon} (<primary>/.git). Nothing else of .git: not config or hooks (a hook or core.hooksPath would run outside the sandbox), and not the primary checkout's files. Implementers and landers only; read-only roles never get a write_file rule. A rule whose directory is unknown is left out.",
+      "description": "Filesystem authorization for git in a linked worktree (separate from the command rules in write): git add, commit, merge and rebase write the worktree's own git directory ({gitdir}, <primary>/.git/worktrees/<name>) and the shared objects, refs, logs and packed-refs of {gitcommon} (<primary>/.git). Nothing else of the shared .git: not its config or hooks (a hook or core.hooksPath would run outside the sandbox). In the primary checkout {gitdir} is the shared .git itself, so that rule is left out there. The refs rule lets a run rewrite local branch refs; GitHub still protects the remote. Implementers and landers only; read-only roles never get a write_file rule. A rule whose directory is unknown is left out.",
       "allow": [
         "write_file({gitdir})",
         "write_file({gitcommon}/objects)",

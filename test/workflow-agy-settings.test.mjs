@@ -267,7 +267,9 @@ test("agy settings: a linked worktree's git directories are real paths (also in 
     const wt = path.join(dir, "wt");
     git(main, "worktree", "add", "-q", "-b", "agent/x", wt);
     assert.deepEqual(gitDirs(wt), { gitdir: path.join(main, ".git", "worktrees", "wt"), gitcommon: path.join(main, ".git") });
-    assert.deepEqual(gitDirs(main), { gitdir: path.join(main, ".git"), gitcommon: path.join(main, ".git") });
+    // The primary checkout has no separate git directory: {gitdir} stays empty so .git/config and .git/hooks are not granted.
+    assert.deepEqual(gitDirs(main), { gitdir: "", gitcommon: path.join(main, ".git") });
+    assert.deepEqual(gitDirs(path.join(main, ".git")).gitdir, "");
     assert.deepEqual(gitDirs(path.join(dir, "missing")), { gitdir: "", gitcommon: "" });
     assert.deepEqual(gitDirs(dir), { gitdir: "", gitcommon: "" });
   } finally {
