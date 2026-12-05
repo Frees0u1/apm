@@ -1,6 +1,7 @@
 // Runtime state per repository, outside any checkout: ${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<repo>/.
 // Files: dispatch.json, quota.json, report.json, handled.txt, deferred.txt, agents.md, overseer.json, watch.json,
-// acks/, PAUSED, PAUSED_DISPATCH, logs/, previous/ (a former overseer's records).
+// runs.jsonl (usage of dispatched runs whose CLI keeps no readable transcript), acks/, PAUSED, PAUSED_DISPATCH, logs/,
+// previous/ (a former overseer's records).
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -17,9 +18,14 @@ export function repoSlug(root) {
   return `local/${path.basename(root)}`;
 }
 
-export function stateDir(root) {
+// The directory's path, without creating it (for readers such as `apm-flow stats`).
+export function statePath(root) {
   const base = process.env.XDG_STATE_HOME || path.join(process.env.HOME || os.homedir(), ".local", "state");
-  const dir = path.join(base, "apm", repoSlug(root).replace("/", "-"));
+  return path.join(base, "apm", repoSlug(root).replace("/", "-"));
+}
+
+export function stateDir(root) {
+  const dir = statePath(root);
   fs.mkdirSync(path.join(dir, "logs"), { recursive: true });
   return dir;
 }
