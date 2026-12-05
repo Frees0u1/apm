@@ -10,8 +10,8 @@ Issue #107 (and follow-up comment `#7435142660`) investigates two related failur
 
 ## Conclusions
 
-1. **The two spawned `agy:gemini` landers failed for two completely different reasons — neither was a symlink bug from the `Frees0u1/paseo-apm` -> `Frees0u1/apm` rename:**
-   - **Worker `a5965e01` (08:33–08:35Z, ~2.5 min) hit a silent fail-open bug in `apm-flow identity token --optional`.** The globally installed wrapper (`0.5.20`) ran `loadConfig(root)` inside a bare `try { ... } catch { return; }` (`bin/apm-flow.mjs:1436-1445`). Because PR #77's worktree added the new `verdict` label group to `.github/apm.example.yml`, `0.5.20`'s validator threw, `--optional` swallowed the error and exited `0` with empty stdout, and `workflow/identity/bin/gh` left `GH_TOKEN` unset — silently falling back to the human `Frees0u1` login. `a5965e01` caught this during preflight (`gh api user -q .login` printed `Frees0u1`), intentionally refused to post `apm-flow report post` under the human account, and exited with its `needs-user` report only in its local log.
+1. **The two spawned `agy:gemini` landers failed for two completely different reasons — neither was a symlink bug from the `acme/old-repo` -> `acme/new-repo` rename:**
+   - **Worker `a5965e01` (08:33–08:35Z, ~2.5 min) hit a silent fail-open bug in `apm-flow identity token --optional`.** The globally installed wrapper (`0.5.20`) ran `loadConfig(root)` inside a bare `try { ... } catch { return; }` (`bin/apm-flow.mjs:1436-1445`). Because PR #77's worktree added the new `verdict` label group to `.github/apm.example.yml`, `0.5.20`'s validator threw, `--optional` swallowed the error and exited `0` with empty stdout, and `workflow/identity/bin/gh` left `GH_TOKEN` unset — silently falling back to the human `octocat` login. `a5965e01` caught this during preflight (`gh api user -q .login` printed `octocat`), intentionally refused to post `apm-flow report post` under the human account, and exited with its `needs-user` report only in its local log.
    - **Worker `931db92e` (08:43–08:44Z) died immediately on `agy` HTTP 429 `RESOURCE_EXHAUSTED`** ("Individual quota reached... Resets in 1h57m34s"). `apm-flow spawn` skips `selectProvider()` and quota checks whenever `--provider` is passed explicitly (`workflow/lib/spawn.mjs:72-85`), and unlike `apm-flow dispatch`, never inspects detached worker logs to record a runtime cooldown in `dispatch.json`.
 2. **`apm-flow report parse` matched the stale report (`#7434859811`) because it ignores `--role`, `--agent`, and the agent's start timestamp (`since`).** When reading from GitHub (`bin/apm-flow.mjs:704-714`), `report parse` calls `latestReport(items, config)` (`workflow/lib/report.mjs:142-143`), which returns the newest trusted `<!-- apm:report -->` comment *ever* posted on the issue or its PRs. Even though `workflow/lib/ledger.mjs:43-56` (`reportedSince`) already filters by `Date.parse(i.at) >= since - 1000` and `r.role === agent.role`, `report parse` does neither. As a result, when both `a5965e01` and `931db92e` exited without posting, `report parse` re-read the earlier `claude` lander `b259ec4b`'s report from 08:24:15Z.
 3. **Three systemic `agy` worker environment gaps were also confirmed live during this investigation (in spawned `agy:gemini` worker `cfdea9eb`):**
@@ -26,19 +26,19 @@ Issue #107 (and follow-up comment `#7435142660`) investigates two related failur
 
 ### 1. Timeline of PR #77 (issue #64) land attempts
 
-All logs were inspected in `~/.local/state/apm/Frees0u1-apm/logs/` (symlinked to `Frees0u1-paseo-apm/logs/`):
+All logs were inspected in `~/.local/state/apm/acme-new-repo/logs/` (symlinked to `acme-old-repo/logs/`):
 
 | Time (UTC) | Worker ID | Provider | Log file | What actually happened | Posted to GitHub? |
 |---|---|---|---|---|---|
-| `08:23:21Z` | `b259ec4b` | `claude` | `spawn-issue-64-land-b259ec4b-2026-12-05T08-23-21-889Z.log` | `which gh` hit installed `0.5.20` wrapper, which got empty token on PR #77's config; `gh api /installation/repositories` returned HTTP 403; worker stopped with `needs-user`. | Yes (`#7434859811` at `08:24:15Z`, posted as `Frees0u1`) |
-| `08:33:08Z` | `a5965e01` | `agy:gemini` | `spawn-issue-64-land-a5965e01-2026-12-05T08-33-08-097Z.log` | Same `0.5.20` `identity token --optional` empty-token fallback -> `gh api user -q .login` printed `Frees0u1`. Worker refused to write to GitHub as `Frees0u1` and printed `apm-report` only to log. | **No** |
+| `08:23:21Z` | `b259ec4b` | `claude` | `spawn-issue-64-land-b259ec4b-2026-12-05T08-23-21-889Z.log` | `which gh` hit installed `0.5.20` wrapper, which got empty token on PR #77's config; `gh api /installation/repositories` returned HTTP 403; worker stopped with `needs-user`. | Yes (`#7434859811` at `08:24:15Z`, posted as `octocat`) |
+| `08:33:08Z` | `a5965e01` | `agy:gemini` | `spawn-issue-64-land-a5965e01-2026-12-05T08-33-08-097Z.log` | Same `0.5.20` `identity token --optional` empty-token fallback -> `gh api user -q .login` printed `octocat`. Worker refused to write to GitHub as `octocat` and printed `apm-report` only to log. | **No** |
 | `08:43:19Z` | `931db92e` | `agy:gemini` | `spawn-issue-64-land-931db92e-2026-12-05T08-43-19-783Z.log` | Exited immediately with `AGY_ERROR: RESOURCE_EXHAUSTED (code 429): Individual quota reached... Resets in 1h57m34s.` | **No** |
-| `09:01:00Z` | (later lander) | — | — | Merged PR #77 (`6c314e6`), upgraded `apm-flow` to `0.5.22-6c314e6`, posted `#7435325737` as `apm-bot-frees0u1[bot]`. | Yes (`#7435325737`) |
+| `09:01:00Z` | (later lander) | — | — | Merged PR #77 (`6c314e6`), upgraded `apm-flow` to `0.5.22-6c314e6`, posted `#7435325737` as `apm-bot[bot]`. | Yes (`#7435325737`) |
 
 Key excerpt from `spawn-issue-64-land-a5965e01-2026-12-05T08-33-08-097Z.log`:
 ```text
 warning: --mode auto is not available for this account; continuing in the default mode.
-Stopped immediately during the mandatory bot-identity check. No GitHub writes or repository/state changes were made (including no `apm-flow report post`, to avoid writing to GitHub as `Frees0u1`).
+Stopped immediately during the mandatory bot-identity check. No GitHub writes or repository/state changes were made (including no `apm-flow report post`, to avoid writing to GitHub as `octocat`).
 ...
 - Line 10 of gh runs `APM_IDENTITY=human node "$self/../../../bin/apm-flow.mjs" identity token --optional`.
 - In this worktree, `apm-flow identity token --optional` (installed `0.5.20`) exits `0` with empty output (because `0.5.20` rejects PR #77's `.github/apm.example.yml` `Verdict` label group and `--optional` swallows the config error).
@@ -86,7 +86,7 @@ if (sub === "token") {
 Why this failed in the worktree while passing in the overseer shell:
 - The overseer ran in the primary checkout (`main`, before PR #77 merged), where `.github/apm.example.yml` did not yet contain `group: verdict`. `0.5.20`'s `loadConfig(root)` succeeded there, so `apm-flow doctor` and `apm-flow identity token --optional` both passed.
 - Spawned workers ran in `.worktrees/issue-64`, whose `.github/apm.example.yml` contained `group: verdict`. `0.5.20`'s `loadConfig(root)` threw a schema validation error, which `catch { return; }` silently swallowed, returning exit code `0` and empty stdout.
-- Because `tok` was empty and exit code was `0`, `workflow/identity/bin/gh` did not trigger `|| exit 1` and silently fell through to `exec "$real" "$@"` with the human `Frees0u1` keyring credentials — **even though `workerEnv(true)` (`workflow/lib/dispatch.mjs:430-433`) had explicitly set `APM_IDENTITY=app`**.
+- Because `tok` was empty and exit code was `0`, `workflow/identity/bin/gh` did not trigger `|| exit 1` and silently fell through to `exec "$real" "$@"` with the human `octocat` keyring credentials — **even though `workerEnv(true)` (`workflow/lib/dispatch.mjs:430-433`) had explicitly set `APM_IDENTITY=app`**.
 - Notably, actual key/network errors inside `token(repoSlug(root))` are *outside* the `try/catch` and already fail closed (`exit 1`). Only `repoRoot()` and `loadConfig(root)` are swallowed.
 
 ### 3. Root cause in `apm-flow spawn` quota/cooldown handling
@@ -137,20 +137,20 @@ Three compounding defects:
 
 Commands run inside this spawned `agy:gemini` worker (`cfdea9eb`, worktree `.worktrees/issue-107`):
 
-- **Symlinks after repo rename (`Frees0u1/paseo-apm` -> `Frees0u1/apm`):**
+- **Symlinks after repo rename (`acme/old-repo` -> `acme/new-repo`):**
   ```sh
   ls -la ~/.config/apm/app ~/.local/state/apm
-  # ~/.config/apm/app/Frees0u1-apm -> Frees0u1-paseo-apm
-  # ~/.local/state/apm/Frees0u1-apm -> Frees0u1-paseo-apm
+  # ~/.config/apm/app/acme-new-repo -> acme-old-repo
+  # ~/.local/state/apm/acme-new-repo -> acme-old-repo
   ```
-  `agysettings.mjs:127` calls `realPath(stateDir(root))`, resolving the symlink cleanly (`lander-527aff91.json:6` contains `read_file(/Users/.../.local/state/apm/Frees0u1-paseo-apm)`). `identity.mjs` reads keys through `fs.readFileSync`, which follows symlinks. Symlinks did **not** break token minting.
+  `agysettings.mjs:127` calls `realPath(stateDir(root))`, resolving the symlink cleanly (`lander-527aff91.json:6` contains `read_file(<home>/.local/state/apm/acme-old-repo)`). `identity.mjs` reads keys through `fs.readFileSync`, which follows symlinks. Symlinks did **not** break token minting.
 - **Standard sandbox (`BypassSandbox: false`) vs unsandboxed (`BypassSandbox: true`):**
-  - Sandboxed `gh issue view 107 --comments`: failed with `open /Users/.../.config/gh/config.yml: operation not permitted`.
-  - Sandboxed `apm-flow doctor --offline`: failed 5 checks (`gh` not found / blocked, `identity.keys` missing/unreadable, `skills.claude` EPERM, `agy.settings` EPERM on `~/.local/state/apm/Frees0u1-apm/logs`, `review.claude` not callable).
+  - Sandboxed `gh issue view 107 --comments`: failed with `open <home>/.config/gh/config.yml: operation not permitted`.
+  - Sandboxed `apm-flow doctor --offline`: failed 5 checks (`gh` not found / blocked, `identity.keys` missing/unreadable, `skills.claude` EPERM, `agy.settings` EPERM on `~/.local/state/apm/acme-new-repo/logs`, `review.claude` not callable).
   - Sandboxed `git add` in the linked worktree: failed with `Unable to create '.../.git/worktrees/issue-107/index.lock': Operation not permitted` because linked worktree metadata lives under the primary checkout's `.git/worktrees/` directory outside the worktree root.
   - Sandboxed `npm test`: 2 of 380 tests failed with `EPERM` (`test/workflow-mergelock.test.mjs` accessing `~/.local/state/apm` and `test/workflow-devversion.test.mjs` packing a tarball); unsandboxed `npm test` passed 380/380.
   - Unsandboxed `apm-flow doctor --offline`: exited `0`, all 22 checks passed, including `identity.wrappers` (`bot active in this agent session`) and `identity.keys`.
-  - Unsandboxed `gh api -X POST repos/Frees0u1/apm/issues/107/comments`: succeeded and posted as `apm-bot-frees0u1[bot]`.
+  - Unsandboxed `gh api -X POST repos/acme/new-repo/issues/107/comments`: succeeded and posted as `apm-bot[bot]`.
 - **`agy-settings.json` command gaps:** Both `.github/apm/agy-settings.json` and `workflow/templates/agy-settings.json` omit `command(apm-flow issue-state)` (used in `write` by implementers/landers) and `command(apm-flow merge-lock)` (used in `land` by landers).
 - **`doctor` `identity.wrappers` false failure in dev/worktree CLIs:** `workflow/lib/doctor.mjs:177` checks `path.dirname(ghPath) === WRAPPER_DIR`. When a worker runs `node bin/apm-flow.mjs doctor` from a worktree while `PATH` uses the globally installed wrapper, `WRAPPER_DIR` points to the worktree and `doctor` false-fails `identity.wrappers` (observed in `b259ec4b`'s log), even though `workflow/lib/identity.mjs:13` already defines `isWrapperDir(d)` to recognize any `workflow/identity/bin` wrapper.
 
@@ -176,7 +176,7 @@ Commands run inside this spawned `agy:gemini` worker (`cfdea9eb`, worktree `.wor
 
 | Option | Design | Trade-offs |
 |---|---|---|
-| **A (Recommended): Add `apm-flow identity check` (and allow it in `agy-settings.json` `read`)** | Add `apm-flow identity check [--json]` that: (1) checks `which gh` against `isWrapperDir(path.dirname(ghPath))` (also update `doctor.mjs:177` to use `isWrapperDir` instead of exact `WRAPPER_DIR` equality); (2) verifies `identity: app` token minting works; (3) runs a single canonical GitHub check through the active `gh` wrapper (`GET /installation/repositories?per_page=1` or `GET /repos/{owner}/{repo}` asserting `permissions == null` + HTTP 200) and fails closed if `gh` authenticates as a human user. Add `command(apm-flow identity check)` to `agy-settings.json` `read` group. | **Pros:** Gives every skill/worker and `doctor` one authoritative, fast, read-only check that works inside `agy-settings.json` without needing `--jq` or negative 403 heuristics on `gh api user`. **Cons:** Adds one subcommand (requires README, spec, and CHANGELOG updates). |
+| **A (Recommended): Add `apm-flow identity check` (and allow it in `agy-settings.json` `read`)** | Add `apm-flow identity check [--json]` that: (1) checks `which gh` against `isWrapperDir(path.dirname(ghPath))` (also update `doctor.mjs:177` to use `isWrapperDir` instead of exact `WRAPPER_DIR` equality); (2) verifies `identity: app` token minting works; (3) runs a single canonical GitHub check through the active `gh` wrapper (`GET /installation/repositories?per_page=1`, which succeeds only for GitHub App installation tokens and reliably distinguishes them from human PATs/OAuth tokens) and fails closed if `gh` authenticates as a human user. Add `command(apm-flow identity check)` to `agy-settings.json` `read` group. | **Pros:** Gives every skill/worker and `doctor` one authoritative, fast, read-only check that works inside `agy-settings.json` without needing `--jq` or negative 403 heuristics on `gh api user`. **Cons:** Adds one subcommand (requires README, spec, and CHANGELOG updates). |
 | **B: Keep using `gh api /installation/repositories` in skills** | Allow `gh api /installation/repositories` in `agy-settings.json` `read` regex and document it. | **Pros:** No new CLI subcommand. **Cons:** Still leaks raw `gh` heuristics into prompts/skills and does not fix `doctor`'s `WRAPPER_DIR` false failure in worktrees. |
 
 ### Priority 4 (P1): Fix `apm-flow spawn` quota/429 handling and `agy` settings gaps
