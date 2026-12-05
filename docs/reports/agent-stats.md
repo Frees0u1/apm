@@ -57,7 +57,7 @@ What this already shows: cache reads dominate the token count, and implementers 
 
 ## Limits
 
-- Only the machine that ran the agents has their transcripts. A board on another host sees nothing unless that machine runs the command.
+- Only the machine that ran the agents has their transcripts. The board reads them only when its Paseo host is that machine and has a checkout of the repository.
 - The transcripts are the CLIs' own files, not a documented API. A format change shows up as runs with zero tokens, and the tests pin the fields used.
 - Claude Code may prune old transcripts (its `cleanupPeriodDays` setting), so "all time" means as long as they are kept.
 - Classification is by prompt text. A run whose prompt does not follow the kit's wording counts as `other`, and a reviewer whose parent is unknown has no issue. A subagent started by another subagent counts as a reviewer unless its description names a role, so helpers a reviewer fans out to count as reviewer runs too.
@@ -69,5 +69,5 @@ What this already shows: cache reads dominate the token count, and implementers 
 
 ## Follow-up slices
 
-1. **Board: agent statistics view.** Show `apm-flow stats --json` in the Paseo board: per role and per issue, with time, tokens and estimated cost, plus a per-issue figure on its card or detail. Priority P2, size M. Depends on this PR.
+1. **Board: agent statistics view.** Done in issue #50 (PR #63): the board's Stats view, per role and per issue, and the PR summary's Agents section, from `apm-flow stats --json` run by the board's server in a checkout on the Paseo host (`docs/design.md` section 8).
 2. **Dispatcher: record Antigravity usage.** Done in issue #51: agy runs with `--output-format json`, the report comes from its `response` field, and `runs.jsonl` in the state directory holds one line per run, read by `apm-flow stats` for providers without transcripts.

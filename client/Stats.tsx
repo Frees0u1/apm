@@ -1,0 +1,348 @@
+// Agent statistics (docs/design.md section 8): the Stats view, the PR summary's Agents section and the Settings section.
+// Figures come from the server's agentStats RPC, which runs `apm-flow stats --json` in a checkout on the Paseo host.
+import { useRpc } from "@getpaseo/plugin/client";
+import { Icon, ScrollView, SettingsCard, SettingsInput, SettingsSection } from "@getpaseo/plugin/client/ui";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState, type ReactNode } from "react";
+import { Pressable, RefreshControl, Text, View } from "react-native";
+import {
+  agentStats, longerWindow, STATS_FIRST, STATS_PAGE, STATS_WINDOWS, statsCheckouts, tokenTotal, WINDOW_TEXT,
+  type AgentStats, type IssueRow, type StatsRow, type StatsWindow,
+} from "../shared/contracts";
+import { human, minutes, money } from "../workflow/lib/stats-view.mjs";
+import { age } from "./format";
+import { Banner, Btn, MONO, msg, open, PickRow, Sheet, TABULAR, useUi } from "./kit";
+
+export const STATS_KEY = ["apm", "stats"];
+type Result = AgentStats | { status: "no-checkout" } | { status: "error"; message: string };
+
+// Refresh bypasses the server's 2-minute cache: the next read of each active statistics query asks for a fresh one.
+let forceNext = false;
+export function refreshStats(qc: QueryClient) {
+  forceNext = true;
+  return qc.invalidateQueries({ queryKey: STATS_KEY }).finally(() => { forceNext = false; });
+}
+
+const roleName = (k: string) => k.charAt(0).toUpperCase() + k.slice(1);
+const spokenTime = (ms: number) => {
+  const m = Math.round(ms / 60_000);
+  const h = Math.floor(m / 60);
+  const part = (n: number, u: string) => `${n} ${u}${n === 1 ? "" : "s"}`;
+  return h ? `${part(h, "hour")} ${part(m % 60, "minute")}` : part(m, "minute");
+};
+const spokenCost = (r: StatsRow) => `estimated cost ${money(r.costUsd).replace("*", "")}${r.unpriced ? ", partly priced" : ""}`;
+const rowLabel = (name: string, r: StatsRow) => `${name}: ${r.runs} run${r.runs === 1 ? "" : "s"}, ${spokenTime(r.activeMs)}, ${spokenCost(r)}`;
+
+/* ---------- The Stats view ---------- */
+
+export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w: StatsWindow): void; repo: string; onRepo(r: string): void; onOpenSettings(): void }) {
+  const { c, compact } = useUi();
+  const fetch = useRpc(agentStats);
+  const [limit, setLimit] = useState(STATS_FIRST);
+  const [picking, setPicking] = useState(false);
+  // Content width: the column's max 960 inside the side padding; narrower tables drop two columns (8.2).
+  const [width, setWidth] = useState(960);
+  const repo = p.repos.includes(p.repo) ? p.repo : p.repos[0];
+  const q = useQuery({
+    queryKey: [...STATS_KEY, repo, p.window, limit],
+    queryFn: () => fetch({ repo, window: p.window, issues: { offset: 0, limit }, refresh: forceNext || undefined }),
+    // While a new window or page loads the previous figures stay; another repository's never stand in.
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === repo ? prev : undefined),
+  });
+  const choose = (w: StatsWindow) => { setLimit(STATS_FIRST); p.onWindow(w); };
+  const data = q.data;
+  // The last figures read for this repository: they stay under the error banner when a later read fails (8.7).
+  const last = useRef<{ key: string; data: AgentStats } | null>(null);
+  const lastKey = `${repo} ${p.window}`;
+  if (data?.status === "ok" && !q.isPlaceholderData) last.current = { key: lastKey, data };
+  const shown = data?.status === "ok" ? data : data?.status === "error" && last.current?.key === lastKey ? last.current.data : null;
+  const loading = !data && q.isLoading;
+  const updating = q.isFetching && !loading;
+
+  let content: ReactNode;
+  if (q.error && !data) content = <Banner text={`Couldn't read agent statistics: ${msg(q.error)}`} onRetry={() => void q.refetch()} />;
+  else if (data?.status === "no-checkout") {
+    content = (
+      <Empty title={`No checkout of ${repo} on this host`}
+        text={`Agent statistics come from the agent transcripts on the machine that ran the agents. Open a checkout of ${repo} as a Paseo workspace on this host, or set its path in Settings.`}>
+        <Btn kind="secondary" label="Open Settings" a11y="Open Settings" onPress={p.onOpenSettings} />
+      </Empty>
+    );
+  } else {
+    const failed = data?.status === "error" ? data.message : q.error ? msg(q.error) : null;
+    const none = shown && shown.totals.runs === 0;
+    const next = longerWindow(p.window);
+    content = (
+      <>
+        {failed ? <Banner text={`Couldn't read agent statistics: ${failed}`} onRetry={() => void q.refetch()} /> : null}
+        {failed && !shown ? null : none ? (
+          <Empty title={`No agent runs ${WINDOW_TEXT[p.window].last}`} text={`Runs show here once an agent has worked in ${repo} on this host. Try a longer window.`}>
+            {next ? <Btn kind="secondary" label={WINDOW_TEXT[next].show} a11y={WINDOW_TEXT[next].show} onPress={() => choose(next)} /> : null}
+          </Empty>
+        ) : (
+          <View aria-busy={loading} accessibilityLabel={loading ? "Loading agent statistics" : undefined} style={{ gap: 24 }}>
+            <Totals data={shown} />
+            <Table title="By role" head="Role" rows={shown?.byRole.map((r) => ({ row: r, name: roleName(r.key) }))} width={width} />
+            <Table title="By issue" head="Issue" count={shown ? `${shown.byIssue.total} issue${shown.byIssue.total === 1 ? "" : "s"}` : undefined} width={width}
+              rows={shown?.byIssue.rows.map((r) => issueCell(repo, r))}
+              more={shown && shown.byIssue.total > limit ? { n: Math.min(STATS_PAGE, shown.byIssue.total - limit), onPress: () => setLimit(limit + STATS_PAGE) } : undefined} />
+            {shown ? <Note unpriced={shown.unpriced} /> : null}
+          </View>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <View style={{ flex: 1 }}>
+      {compact ? <WindowPills value={p.window} onPick={choose} /> : null}
+      <ScrollView style={{ flex: 1 }} onLayout={(e) => setWidth(Math.min(960, e.nativeEvent.layout.width - (compact ? 24 : 48)))}
+        contentContainerStyle={{ paddingTop: compact ? 12 : 16, paddingHorizontal: compact ? 12 : 24, paddingBottom: 24 }}
+        refreshControl={compact ? <RefreshControl refreshing={updating} onRefresh={() => void refreshStatsQuery(q.refetch)} tintColor={c.foregroundMuted} /> : undefined}>
+        <View style={{ width: "100%", maxWidth: 960, alignSelf: "center", gap: 24 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            {compact ? null : <WindowSegments value={p.window} onPick={choose} />}
+            {p.repos.length > 1 ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)}
+                style={({ pressed }) => ({ minHeight: 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6, opacity: pressed ? 0.85 : 1 })}>
+                <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: "500", color: c.foreground }}>{repo}</Text>
+                <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+              </Pressable>
+            ) : null}
+            <View style={{ flex: 1 }} />
+            {shown || updating ? (
+              <Text aria-live="polite" style={{ fontSize: 12, color: c.foregroundMuted }}>{updating ? "Updating…" : `Updated ${age(shown!.computedAt)} ago`}</Text>
+            ) : null}
+          </View>
+          {content}
+        </View>
+      </ScrollView>
+      <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: 8 }}>
+        {p.repos.map((r) => <PickRow key={r} label={r} current={r === repo} onPress={() => { setPicking(false); setLimit(STATS_FIRST); p.onRepo(r); }} />)}
+      </Sheet>
+    </View>
+  );
+}
+
+// Pull to refresh asks the server for a fresh read too.
+const refreshStatsQuery = async (refetch: () => Promise<unknown>) => {
+  forceNext = true;
+  try { await refetch(); } finally { forceNext = false; }
+};
+
+function issueCell(repo: string, r: IssueRow) {
+  if (r.issue === null) return { row: r, name: "No issue", muted: true };
+  const url = `https://github.com/${repo}/issues/${r.issue}`;
+  return { row: r, name: r.title ?? "", ref: `#${r.issue}`, url, label: `Open issue #${r.issue}, ${spokenCost(r)}` };
+}
+
+function WindowSegments({ value, onPick }: { value: StatsWindow; onPick(w: StatsWindow): void }) {
+  const { c } = useUi();
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel="Window" style={{ flexDirection: "row", backgroundColor: c.surface2, borderRadius: 8, padding: 2 }}>
+      {STATS_WINDOWS.map((w) => {
+        const on = w === value;
+        return (
+          <Pressable key={w} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onPick(w)} hitSlop={{ top: 4, bottom: 4 }}
+            style={({ pressed }) => ({
+              height: 28, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, justifyContent: "center",
+              borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent", opacity: pressed ? 0.85 : 1,
+            })}>
+            <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{w === "all" ? "All" : w}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function WindowPills({ value, onPick }: { value: StatsWindow; onPick(w: StatsWindow): void }) {
+  const { c } = useUi();
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel="Window" style={{ flexDirection: "row", gap: 8, padding: 12, borderBottomWidth: 1, borderColor: c.border }}>
+      {STATS_WINDOWS.map((w) => {
+        const on = w === value;
+        return (
+          <Pressable key={w} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onPick(w)} hitSlop={6}
+            style={({ pressed }) => ({ height: 32, paddingHorizontal: 12, borderRadius: 16, justifyContent: "center", backgroundColor: on ? c.foreground : c.surface2, opacity: pressed ? 0.85 : 1 })}>
+            <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.surface0 : c.foreground }}>{w === "all" ? "All" : w}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function Totals({ data }: { data: AgentStats | null }) {
+  const { c, compact } = useUi();
+  const t = data?.totals;
+  const items: [string, string][] = [
+    ["Est. cost", t ? money(t.costUsd, t.unpriced) : "–"],
+    ["Active time", t ? minutes(t.activeMs) : "–"],
+    ["Runs", t ? String(t.runs) : "–"],
+    ["Tokens", t ? human(tokenTotal(t)) : "–"],
+  ];
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: compact ? 0 : 40, rowGap: 12 }}>
+      {items.map(([label, value]) => (
+        <View key={label} accessible accessibilityLabel={data ? `${label} ${value}` : undefined} style={{ width: compact ? "50%" : undefined, gap: 2 }}>
+          <Text style={{ fontSize: 20, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{value}</Text>
+          <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{label}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+type Cell = { row: StatsRow; name: string; ref?: string; url?: string; label?: string; muted?: boolean };
+const COLUMNS: { head: string; value(r: StatsRow): string; wide?: boolean }[] = [
+  { head: "Runs", value: (r) => String(r.runs) },
+  { head: "Time", value: (r) => minutes(r.activeMs) },
+  { head: "Input", value: (r) => human(r.tokens.input), wide: true },
+  { head: "Output", value: (r) => human(r.tokens.output) },
+  { head: "Cache read", value: (r) => human(r.tokens.cacheRead) },
+  { head: "Cache write", value: (r) => human(r.tokens.cacheWrite + r.tokens.cacheWrite1h), wide: true },
+  { head: "Est. cost", value: (r) => money(r.costUsd, r.unpriced) },
+];
+
+// rows undefined: loading, three placeholder rows. Wide: a table; compact: two-line rows.
+function Table({ title, head, count, rows, width, more }: { title: string; head: string; count?: string; rows?: Cell[]; width: number; more?: { n: number; onPress(): void } }) {
+  const { c, compact } = useUi();
+  const cols = COLUMNS.filter((col) => width >= 760 || !col.wide);
+  if (rows && !rows.length) return null;
+  const cellText = (t: string, i: number) => (
+    <Text key={i} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: 13, fontWeight: i === cols.length - 1 ? "600" : "400", color: c.foreground, fontVariant: TABULAR }}>{t}</Text>
+  );
+  const name = (cell: Cell) => (
+    <View style={{ flex: 1, minWidth: compact ? 0 : 160, flexDirection: "row", gap: 6 }}>
+      {cell.ref ? <Text style={{ fontSize: 13, color: c.foregroundMuted, fontVariant: TABULAR }}>{cell.ref}</Text> : null}
+      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, fontWeight: "500", color: cell.muted ? c.foregroundMuted : c.foreground }}>{cell.name}</Text>
+    </View>
+  );
+  const line = (cell: Cell, i: number) => {
+    const r = cell.row;
+    const body = compact ? (
+      <View style={{ gap: 2 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {name(cell)}
+          <Text style={{ fontSize: 14, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{money(r.costUsd, r.unpriced)}</Text>
+        </View>
+        <Text numberOfLines={1} style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>
+          {`${r.runs} run${r.runs === 1 ? "" : "s"} · ${minutes(r.activeMs)} · ${human(r.tokens.output)} out · ${human(r.tokens.cacheRead)} cache read`}
+        </Text>
+      </View>
+    ) : (
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 0 }}>{name(cell)}{cols.map((col, j) => cellText(col.value(r), j))}</View>
+    );
+    const style = { minHeight: compact ? 56 : 44, paddingHorizontal: 12, justifyContent: "center" as const, borderTopWidth: i || !compact ? 1 : 0, borderColor: c.border };
+    const label = cell.label ?? rowLabel(cell.ref ? `Issue ${cell.ref} ${cell.name}` : cell.name, r);
+    return cell.url ? (
+      <Pressable key={r.key} accessibilityRole="link" accessibilityLabel={label} onPress={() => open(cell.url!)} style={({ pressed }) => ({ ...style, opacity: pressed ? 0.85 : 1 })}>{body}</Pressable>
+    ) : <View key={r.key} accessible accessibilityLabel={label} style={style}>{body}</View>;
+  };
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
+        <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>
+        {count ? <Text style={{ fontSize: 13, color: c.foregroundMuted, fontVariant: TABULAR }}>{count}</Text> : null}
+      </View>
+      <View style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: 12, overflow: "hidden" }}>
+        {compact ? null : (
+          <View style={{ height: 32, paddingHorizontal: 12, flexDirection: "row", alignItems: "center" }}>
+            <Text numberOfLines={1} style={{ flex: 1, minWidth: 160, fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{head}</Text>
+            {cols.map((col) => <Text key={col.head} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{col.head}</Text>)}
+          </View>
+        )}
+        {rows ? rows.map(line) : [0, 1, 2].map((i) => (
+          <View key={i} style={{ height: compact ? 56 : 44, paddingHorizontal: 12, justifyContent: "center", borderTopWidth: i || !compact ? 1 : 0, borderColor: c.border }}>
+            <View style={{ height: 12, width: `${60 - i * 10}%`, borderRadius: 4, backgroundColor: c.surface2 }} />
+          </View>
+        ))}
+      </View>
+      {more ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={`Show ${more.n} more issues`} onPress={more.onPress} style={{ alignSelf: "flex-start", minHeight: 32, justifyContent: "center" }}>
+          <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Show {more.n} more</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+function Note({ unpriced }: { unpriced: boolean }) {
+  const { c } = useUi();
+  const line = (t: ReactNode) => <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{t}</Text>;
+  return (
+    <View style={{ gap: 4 }}>
+      {line("Est. cost is what these tokens would cost at API list prices. It is not a bill: a subscription is not charged per token.")}
+      {line("Time is active time, without pauses over 30 minutes. Read from the Claude Code and Codex transcripts on this Paseo host and the Antigravity (agy) runs the dispatcher recorded; other agy runs are not counted.")}
+      {unpriced ? line(<>* Some tokens are for a model without a price. Add it under <Text style={{ fontFamily: MONO }}>stats.prices</Text> in <Text style={{ fontFamily: MONO }}>.github/apm.yml</Text>.</>) : null}
+    </View>
+  );
+}
+
+function Empty({ title, text, children }: { title: string; text: string; children?: ReactNode }) {
+  const { c } = useUi();
+  return (
+    <View style={{ paddingVertical: 32, alignItems: "center", gap: 8 }}>
+      <Text accessibilityRole="header" style={{ fontSize: 16, fontWeight: "600", color: c.foreground, textAlign: "center" }}>{title}</Text>
+      <Text style={{ maxWidth: 480, fontSize: 13, color: c.foregroundMuted, textAlign: "center" }}>{text}</Text>
+      {children ? <View style={{ marginTop: 8 }}>{children}</View> : null}
+    </View>
+  );
+}
+
+/* ---------- The PR summary's Agents section (8.4) ---------- */
+
+// Started when the summary opens, beside the summary's own query, so a slow read never holds it back.
+export function usePrAgents(repo: string, pr: number, enabled: boolean) {
+  const fetch = useRpc(agentStats);
+  return useQuery({ queryKey: [...STATS_KEY, "pr", repo, pr], queryFn: () => fetch({ repo, window: "all", pr, refresh: forceNext || undefined }), enabled, retry: false });
+}
+
+// Left out when there are no runs, no checkout or an error: the Stats view says why figures are missing.
+export function PrAgents({ data }: { data: Result | undefined }) {
+  const { c } = useUi();
+  if (data?.status !== "ok" || data.totals.runs === 0) return null;
+  const t = data.totals;
+  const small = { fontSize: 12, fontVariant: TABULAR } as const;
+  return (
+    <View style={{ gap: 4 }}>
+      <Text accessibilityRole="header" style={{ fontSize: 12, fontWeight: "600", color: c.foregroundMuted }}>Agents</Text>
+      <Text style={{ ...small, color: c.foregroundMuted }}>{`${money(t.costUsd, t.unpriced)} est. · ${minutes(t.activeMs)} · ${t.runs} run${t.runs === 1 ? "" : "s"}`}</Text>
+      {data.byRole.map((r) => (
+        <View key={r.key} accessible accessibilityLabel={rowLabel(roleName(r.key), r)} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text style={{ ...small, color: c.foreground }}>{roleName(r.key)}</Text>
+          <Text style={{ ...small, flex: 1, color: c.foregroundMuted }}>{`${r.runs} run${r.runs === 1 ? "" : "s"} · ${minutes(r.activeMs)}`}</Text>
+          <Text style={{ ...small, fontWeight: "600", color: c.foreground }}>{money(r.costUsd, r.unpriced)}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/* ---------- Settings: Agent statistics (8.6) ---------- */
+
+export function StatsSettings({ repos, value, errors, onChange }: { repos: string[]; value: Record<string, string>; errors: Record<string, string>; onChange(v: Record<string, string>): void }) {
+  const fetch = useRpc(statsCheckouts);
+  const q = useQuery({ queryKey: ["apm", "stats-checkouts", repos.join()], queryFn: () => fetch({}) });
+  const hint = (repo: string) => {
+    const found = q.data?.checkouts.find((x) => x.repo === repo);
+    if (!found) return q.isLoading ? "Looking for a checkout…" : undefined;
+    if (!found.path) return "No checkout found on this host";
+    return found.source === "settings" ? `Using ${found.path}` : `From the Paseo workspace ${found.path}`;
+  };
+  return (
+    <SettingsSection title="Agent statistics">
+      <SettingsCard>
+        {repos.map((repo) => (
+          <SettingsInput key={repo} label={repo} hint={hint(repo)} error={errors[repo]} placeholder="Found automatically" initialValue={value[repo] ?? ""}
+            onChangeText={(t) => onChange({ ...value, [repo]: t })} />
+        ))}
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
+// Unused paths are dropped, so a removed repository leaves nothing behind.
+export const cleanCheckouts = (value: Record<string, string>, repos: string[]) =>
+  Object.fromEntries(Object.entries(value).map(([r, p]) => [r, p.trim()] as const).filter(([r, p]) => p && repos.includes(r)));

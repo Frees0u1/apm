@@ -9,6 +9,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { statePath } from "./state.mjs";
+import { addTokens, GROUP_BY, group, human, minutes, money, ROLES, TOKEN_KEYS, zeroTokens as zero } from "./stats-view.mjs";
+
+export { GROUP_BY, group, human, minutes, money, ROLES };
 
 export const RUN_LOG = "runs.jsonl";
 
@@ -29,16 +32,11 @@ export const PRICES = {
   "claude-haiku-5-5": { input: 0.1, output: 0.5 },
   "claude-haiku-4-5": { input: 1, output: 5 },
 };
-export const ROLES = ["overseer", "implementer", "verifier", "lander", "reviewer", "planner", "other"];
-export const GROUP_BY = ["role", "issue", "provider", "model", "run"];
 // A pause longer than this between two transcript entries is idle time (waiting for a maintainer or a call-back),
 // not work. Long tool calls such as the CI gate stay under it.
 export const IDLE_MS = 30 * 60_000;
 
 const home = () => process.env.HOME || os.homedir();
-const TOKEN_KEYS = ["input", "output", "cacheRead", "cacheWrite", "cacheWrite1h"];
-const zero = () => Object.fromEntries(TOKEN_KEYS.map((k) => [k, 0]));
-const addTokens = (a, b) => TOKEN_KEYS.forEach((k) => (a[k] += b[k] || 0));
 
 // Fills the cache prices from the input price where a model lists none (read 0.1x, write 1.25x, 1-hour write 2x).
 const fullPrice = (p) => ({ cacheRead: p.input * 0.1, cacheWrite: p.input * 1.25, cacheWrite1h: p.input * 2, ...p });
@@ -397,47 +395,14 @@ export function collect(config, { root = config.root, since = 0, projects, sessi
   return runs.sort((a, b) => String(a.start).localeCompare(String(b.start)));
 }
 
-// One agent can make several runs (an implementer called back to land), so the role and issue are part of the key.
-const runKey = (r) => `${r.provider}:${r.id.slice(0, 12)} ${r.role}${r.phase ? `/${r.phase}` : ""}${r.issue ? ` #${r.issue}` : ""}`;
-
-// Totals per group. by: role, issue, provider, model (a run that used several models counts in each) or run.
-export function group(runs, by = "role") {
-  const rows = new Map();
-  const add = (key, run, tokens, cost, unpriced) => {
-    const row = rows.get(key) || { key, runs: 0, activeMs: 0, messages: 0, tokens: zero(), costUsd: 0, unpriced: false };
-    row.runs++;
-    row.activeMs += run.activeMs;
-    row.messages += run.messages;
-    addTokens(row.tokens, tokens);
-    row.costUsd += cost || 0;
-    row.unpriced ||= unpriced;
-    rows.set(key, row);
-  };
-  for (const r of runs) {
-    if (by === "model") for (const [m, x] of Object.entries(r.models)) add(m, r, x.tokens, x.costUsd, x.costUsd === null);
-    else {
-      const key = by === "issue" ? (r.issue ? `#${r.issue}` : "-") : by === "run" ? runKey(r) : r[by] || "-";
-      add(key, r, r.tokens, r.costUsd, r.unpriced.length > 0);
-    }
-  }
-  const order = (k) => (by === "role" ? ROLES.indexOf(k) : 0);
-  return [...rows.values()].sort((a, b) => order(a.key) - order(b.key) || b.costUsd - a.costUsd || String(a.key).localeCompare(String(b.key)));
-}
-
-const human = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
-const minutes = (ms) => {
-  const m = Math.round(ms / 60_000);
-  return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m` : `${m}m`;
-};
-
 export function format(rows, by, { runs = [], since = 0 } = {}) {
   const head = [by, "runs", "time", "input", "output", "cache read", "cache write", "est. cost"];
-  const body = rows.map((r) => [r.key, String(r.runs), minutes(r.activeMs), human(r.tokens.input), human(r.tokens.output), human(r.tokens.cacheRead), human(r.tokens.cacheWrite + r.tokens.cacheWrite1h), `$${r.costUsd.toFixed(2)}${r.unpriced ? "*" : ""}`]);
+  const body = rows.map((r) => [r.key, String(r.runs), minutes(r.activeMs), human(r.tokens.input), human(r.tokens.output), human(r.tokens.cacheRead), human(r.tokens.cacheWrite + r.tokens.cacheWrite1h), money(r.costUsd, r.unpriced)]);
   const w = head.map((h, i) => Math.max(h.length, ...body.map((b) => b[i].length)));
   const line = (cells) => cells.map((c, i) => (i ? c.padStart(w[i]) : c.padEnd(w[i]))).join("  ");
   const total = rows.reduce((s, r) => s + r.costUsd, 0);
   const notes = [
-    `${since ? `Since ${new Date(since).toISOString().slice(0, 16).replace("T", " ")}Z` : "All time"}; ${runs.length} run(s); est. cost $${total.toFixed(2)} at API list prices (a subscription is not billed per token).`,
+    `${since ? `Since ${new Date(since).toISOString().slice(0, 16).replace("T", " ")}Z` : "All time"}; ${runs.length} run(s); est. cost ${money(total)} at API list prices (a subscription is not billed per token).`,
     "time: active time, without pauses over 30 minutes. Antigravity (agy) runs count only when the dispatcher started them.",
     ...(rows.some((r) => r.unpriced) ? ["*: some tokens are for a model without a price; add it under stats.prices in .github/apm.yml."] : []),
   ];

@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  acceptDesign, apmSettings, apmView, approvePr, boardIssues, boardPrs, checkRepos, commentIssue, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, overseerItems, overseers, prSummary,
-  reopenRequest, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, selfApprovePr, submitRequest, undoRequest, whoami,
+  acceptDesign, agentStats, apmSettings, apmView, approvePr, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, overseerItems, overseers, prSummary,
+  reopenRequest, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, selfApprovePr, statsCheckouts, submitRequest, undoRequest, whoami,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -17,14 +17,59 @@ import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
 import { remoteRepo } from "./server/logic";
 import { readOverseers } from "./server/overseer";
+import { createStats, primaryOf, runBundled } from "./server/stats";
 
 const run = promisify(execFile);
 const cache = join(homedir(), ".cache", "apm");
+
+// owner/name of a directory's origin, or null when it is not a git checkout with one.
+const remoteOf = async (cwd: string) => {
+  try {
+    return remoteRepo((await run("git", ["-C", cwd, "remote", "get-url", "origin"])).stdout);
+  } catch {
+    return null;
+  }
+};
+
+// Issue and PR titles in one GraphQL request; the numbers are integers, the repository goes in as variables. GitHub
+// fails the whole request when one number does not exist (a run's prompt may name any number), so a failed batch is
+// asked again one number at a time, and only the unreadable ones go without a title.
+async function issueTitles(repo: string, numbers: number[]): Promise<Record<number, string>> {
+  if (!numbers.length) return {};
+  try {
+    return await titleBatch(repo, numbers);
+  } catch (e) {
+    if (numbers.length === 1) throw e;
+    const each = await Promise.all(numbers.map((n) => titleBatch(repo, [n]).catch(() => ({}))));
+    return Object.assign({}, ...each);
+  }
+}
+async function titleBatch(repo: string, numbers: number[]): Promise<Record<number, string>> {
+  const [owner, name] = repo.split("/");
+  const fields = numbers.map((n) => `i${n}: issueOrPullRequest(number: ${Math.trunc(n)}) { ... on Issue { title } ... on PullRequest { title } }`).join(" ");
+  const out = JSON.parse(await gh(["api", "graphql", "-f", `query=query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`,
+    "-f", `owner=${owner}`, "-f", `name=${name}`])) as { data?: { repository?: Record<string, { title?: string } | null> } };
+  const found = out.data?.repository ?? {};
+  return Object.fromEntries(numbers.flatMap((n) => (found[`i${n}`]?.title ? [[n, found[`i${n}`]!.title!]] : [])));
+}
 
 export default function contribute(server: PluginServerContext) {
   useStore(server.registerSettings(apmSettings));
   // Board view choices (collapsed lanes), stored apart from the settings the Settings form edits.
   server.registerSettings(apmView);
+  // Agent statistics (docs/design.md section 8).
+  const stats = createStats({
+    settings: readSettings,
+    remoteOf,
+    primaryOf,
+    run: (cwd, window) => runBundled(cwd, window),
+    titles: issueTitles,
+    closingIssues: async (repo, pr) => {
+      const out = await gh(["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences", "--jq", "[.closingIssuesReferences[].number]"]);
+      return (JSON.parse(out) as number[]).filter((n) => Number.isInteger(n));
+    },
+    now: Date.now,
+  });
   // New request (docs/design.md section 6).
   const intake = createIntake({
     gh: (args, input) => gh(args, input),
@@ -45,13 +90,7 @@ export default function contribute(server: PluginServerContext) {
     saveImages: (id, images) => saveImages(join(cache, "request-images", id), images),
     loadImages: (id) => loadImages(join(cache, "request-images", id)),
     dropImages: (id) => rm(join(cache, "request-images", id), { recursive: true, force: true }),
-    remoteOf: async (cwd) => {
-      try {
-        return remoteRepo((await run("git", ["-C", cwd, "remote", "get-url", "origin"])).stdout);
-      } catch {
-        return null;
-      }
-    },
+    remoteOf,
     now: Date.now,
     log: (m) => console.warn(m),
   });
@@ -139,5 +178,8 @@ export default function contribute(server: PluginServerContext) {
     const [o] = await readOverseers([repo]);
     return { open: await board.openDispatched(repo, o.dispatched) };
   });
+  server.handle(agentStats, (input, { paseo }) => stats.agentStats(paseo, input));
+  server.handle(statsCheckouts, (_input, { paseo }) => stats.checkouts(paseo));
+  server.handle(checkCheckouts, ({ checkouts }) => stats.check(checkouts));
   return () => stopHook();
 }
