@@ -144,6 +144,7 @@ test("images: type, size and count limits; base64 checked on the server", () => 
   assert.match(imageProblem({ ...png, name: "a.pdf", type: "application/pdf" }, 0)!, /a\.pdf is not a PNG, JPEG, WebP or GIF/);
   assert.match(imageProblem({ ...png, size: MAX_IMAGE_BYTES + 1 }, 0)!, /larger than 3 MB/);
   assert.equal(imageProblem({ ...png, size: MAX_IMAGE_BYTES }, 4), null);
+  assert.equal(imageProblem({ ...png, name: "shot", type: "" }, 0), null, "no extension: the bytes decide");
   assert.equal(base64Bytes(Buffer.from("abcd").toString("base64")), 4);
   assert.equal(base64Bytes(Buffer.from("abcde").toString("base64")), 5);
   assert.equal(base64Bytes(Buffer.from("abcdef").toString("base64")), 6);

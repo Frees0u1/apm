@@ -70,7 +70,8 @@ export type RequestImage = z.infer<typeof requestImageSchema>;
 // Why a file cannot join a request that already holds `held` images, or null when it can.
 export function imageProblem(file: { name: string; type: string; size: number }, held: number): string | null {
   if (held >= MAX_IMAGES) return `Up to ${MAX_IMAGES} images per request`;
-  if (!(IMAGE_TYPES as readonly string[]).includes(file.type)) return `${file.name || "That file"} is not a PNG, JPEG, WebP or GIF image`;
+  // An empty type (no file extension) is left to the bytes (imageTypeOf), read next.
+  if (file.type && !(IMAGE_TYPES as readonly string[]).includes(file.type)) return `${file.name || "That file"} is not a PNG, JPEG, WebP or GIF image`;
   if (file.size > MAX_IMAGE_BYTES) return `${file.name || "That image"} is larger than 3 MB`;
   return null;
 }
