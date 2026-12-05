@@ -2,7 +2,7 @@
 // `apm-flow stats --json` into the rows the Stats view and the PR summary show. No Node imports: the client loads it.
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { group, type StatsRow, type StatsRun } from "../workflow/lib/stats-view.mjs";
+import { group, type StatsRow, type StatsRun } from "./stats-view.mjs";
 
 export type { StatsRow, StatsRun };
 export const STATS_WINDOWS = ["24h", "7d", "30d", "all"] as const;
