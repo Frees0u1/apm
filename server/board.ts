@@ -178,8 +178,9 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
     const shown = cardVerdict(config.labels, p.labels.map((l) => l.name));
     const column = await placePr({ ...p, states, verdict: shown === "none" ? null : shown }, { me, mine, selfApprove: selfApprove || null },
       () => ghJson<PrDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]));
-    // The Needed text comes from the blocking issue's newest blocker comment; a PR labeled Blocked alone reads its first linked issue.
-    const reasonOf = blockingIssue ?? (isBlocked ? issues[0] : undefined);
+    // The Needed text comes from the blocking issue's newest blocker comment. A PR labeled Blocked whose issue is not
+    // blocked has none (an older comment there would be stale); `apm-flow audit` flags that mismatch.
+    const reasonOf = blockingIssue;
     const blocker = reasonOf === undefined ? null : await ghJson<{ comments: { body: string }[] }>(["issue", "view", String(reasonOf), "-R", repo, "--json", "comments"])
       .then((v) => blockerOf(v.comments, marker)?.body ?? null).catch(() => null);
     return {
