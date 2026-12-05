@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import {
-  answerJsonSchema, buildBody, canSendRequest, withEditedWords, changeLine, createLabels, draftPrompt, issueTypeOf, markerOf, parseAnswer, patchLabels, quoteOriginal,
-  requestMarker, settingsSchema, stripMarkers, workflowSchema,
-  base64Bytes, imageProblem, imageTypeOf, MAX_IMAGE_BYTES, submitRequest, withEditedImages,
+  answerJsonSchema, buildBody, canSendRequest, withEditedWords, changeLine, createLabels, draftPrompt, issueTypeOf, markerOf, paginate, parseAnswer, partitionRequests, patchLabels, quoteOriginal,
+  requestChips, requestMarker, requestRowSchema, settingsSchema, stripMarkers, SUBMITTED_PAGE_SIZE, workflowSchema,
+  base64Bytes, imageProblem, imageTypeOf, MAX_IMAGE_BYTES, submitRequest, withEditedImages, type RequestRow,
 } from "../shared/contracts.ts";
 import { loadImages, saveImages } from "../server/images.ts";
 import { fetchFormats, isFormFile, KIT_FORMS, kitFormats, parseForm } from "../server/formats.ts";
@@ -196,4 +196,51 @@ test("images: stored on the host in order and read back; none when never stored"
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("requests list: partition attention vs submitted, paginate submitted, and build status chips", () => {
+  const row = (id: string, status: RequestRow["status"], extra: Partial<RequestRow> = {}): RequestRow => requestRowSchema.parse({
+    id, repo: "acme/widgets", text: id, status, startedAt: "2026-12-04T10:00:00Z", agentId: "a1", archived: false,
+    number: status === "filed" || status === "closed" ? 10 : null, url: null, title: null, state: null, similar: [], error: null, retry: null,
+    updatedAt: "2026-12-04T10:00:00Z", ...extra,
+  });
+  const rows = [
+    row("r1", "filing"),
+    row("r2", "filed", { number: 11, issueType: "Feature", githubState: "open", state: "Working" }),
+    row("r3", "failed", { error: "timeout" }),
+    row("r4", "closed", { number: 12, issueType: "Bug", githubState: "closed", state: null }),
+  ];
+  const { attention, submitted } = partitionRequests(rows);
+  assert.deepEqual(attention.map((r) => r.id), ["r1", "r3"]);
+  assert.deepEqual(submitted.map((r) => r.id), ["r2", "r4"]);
+
+  // A request waiting for the user's preview (or being drafted) is unfinished: it shows with the pending items, and has no chips.
+  const withPreview = partitionRequests([row("p1", "preview"), row("p2", "drafting"), row("p3", "filed", { number: 13 }), row("p4", "closed", { number: null })]);
+  assert.deepEqual(withPreview.attention.map((r) => r.id), ["p1", "p2"]);
+  assert.deepEqual(withPreview.submitted.map((r) => r.id), ["p3", "p4"]);
+  assert.deepEqual(requestChips(row("p1", "preview")), []);
+  assert.deepEqual(requestChips(row("p4", "closed", { number: null })), []);
+
+  const many = Array.from({ length: SUBMITTED_PAGE_SIZE * 2 + 1 }, (_, i) => i + 1);
+  assert.deepEqual(paginate(many, 1), { items: many.slice(0, SUBMITTED_PAGE_SIZE), page: 1, totalPages: 3, hasPrev: false, hasNext: true });
+  assert.deepEqual(paginate(many, 2), { items: many.slice(SUBMITTED_PAGE_SIZE, SUBMITTED_PAGE_SIZE * 2), page: 2, totalPages: 3, hasPrev: true, hasNext: true });
+  assert.deepEqual(paginate(many, 99), { items: [many.at(-1)!], page: 3, totalPages: 3, hasPrev: true, hasNext: false });
+  assert.deepEqual(paginate(many, 0).page, 1);
+  assert.deepEqual(paginate([], 2), { items: [], page: 1, totalPages: 1, hasPrev: false, hasNext: false });
+
+  assert.deepEqual(requestChips(rows[0]), []);
+  assert.deepEqual(requestChips(rows[2]), []);
+  assert.deepEqual(requestChips(rows[1]), [
+    { kind: "type", label: "Feature" },
+    { kind: "github", label: "Open" },
+    { kind: "apm", label: "Working" },
+  ]);
+  assert.deepEqual(requestChips(rows[3]), [
+    { kind: "type", label: "Bug" },
+    { kind: "github", label: "Closed" },
+  ]);
+  assert.deepEqual(requestChips(row("r5", "filed", { state: "Triage" })), [
+    { kind: "github", label: "Open" },
+    { kind: "apm", label: "Triage" },
+  ]);
 });

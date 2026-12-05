@@ -1,5 +1,5 @@
 import { blockedLabel, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
-import { acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, WORKING_STATE, renderTemplate, result } from "./logic";
+import { acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
 import { agentsOf, repoAgents } from "./agents";
@@ -10,7 +10,7 @@ const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels
 type RawIssue = { number: number; title: string; url: string; labels: Label[]; updatedAt: string };
 const ISSUE_FIELDS = "number,title,url,labels,updatedAt";
 const toIssue = (repo: string, states: string[], i: RawIssue): Issue => ({
-  repo, number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null, agents: [],
+  repo, number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null,
 });
 
 // A repository's workflow file problems are shown with the board errors; its cards still load with defaults.
@@ -31,18 +31,9 @@ export async function listIssues() {
   const states = [...new Set(flows.flatMap((w) => w.stateLabels))];
   const blockedLabels = [...new Set(flows.map(blockedLabel).filter((b): b is string => !!b))];
   const blocked = blockedLabels[0] ?? null;
-  // Agent avatars (docs/design.md 2.6): the overseer's ledger on this host, for Working issues only.
-  const overseers: { repo: string; agentId: string }[] = [];
-  for (const repo of repos) {
-    // Only repositories with a Working issue read their state directory.
-    if (!merged.items.some((i) => i.repo === repo && i.state === WORKING_STATE)) continue;
-    const r = repoAgents(repo);
-    if (r.overseer) overseers.push({ repo, agentId: r.overseer });
-    for (const i of merged.items) if (i.repo === repo && i.state === WORKING_STATE) i.agents = agentsOf(r, i.number);
-  }
   // Each repository's own states, so the board folds columns and checks moves per issue.
   const repoStates = Object.fromEntries(workflows.flatMap((w) => (w.status === "fulfilled" ? [[w.value.repo, w.value.workflow.stateLabels]] : [])));
-  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels, overseers };
+  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels };
 }
 
 async function repoIssues(repo: string, config: Workflow): Promise<Issue[]> {
@@ -107,7 +98,7 @@ export async function moveIssue(repo: string, number: number, to: string, note?:
 
 
 type RawPr = {
-  number: number; title: string; url: string; isDraft: boolean; updatedAt: string; headRefOid: string;
+  number: number; title: string; url: string; isDraft: boolean; updatedAt: string; headRefName?: string; headRefOid: string; body?: string;
   author: { login: string }; labels: Label[]; statusCheckRollup: Check[];
   reviews: { author: { login: string } | null; state: string; commit?: { oid: string } | null }[];
 };
@@ -121,17 +112,25 @@ export async function listPrs() {
     if (w.status === "rejected") throw w.reason;
     return repoPrs(repo, w.value.workflow, me);
   })));
-  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)] };
+  // Agent avatars (docs/design.md 2.6): current and archived overseer ledgers on this host, for every open PR.
+  const overseers: { repo: string; agentId: string }[] = [];
+  for (const repo of repos) {
+    if (!merged.items.some((p) => p.repo === repo)) continue;
+    const r = repoAgents(repo);
+    if (r.overseer) overseers.push({ repo, agentId: r.overseer });
+    for (const p of merged.items) if (p.repo === repo) p.agents = agentsOf(r, [p.number, ...p.issues]);
+  }
+  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], overseers };
 }
 
 async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]> {
-  const { stateLabels, selfApprove, maintainers } = config;
+  const { stateLabels, selfApprove, maintainers, branchPrefix } = config;
   const blockedState = blockedLabel(config);
   const owner = repo.split("/")[0];
   const people = [me, ...maintainers.map((m) => (m === "@owner" ? owner : m))].map((m) => m.toLowerCase());
   const trusted = (login: string) => people.includes(login.toLowerCase());
   const raw = await ghJson<RawPr[]>(["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json",
-    "number,title,url,isDraft,updatedAt,headRefOid,author,labels,statusCheckRollup,reviews"]);
+    "number,title,url,isDraft,updatedAt,headRefName,headRefOid,body,author,labels,statusCheckRollup,reviews"]);
   return Promise.all(raw.map(async (p): Promise<Pr> => {
     const mine = p.author.login.toLowerCase() === me.toLowerCase();
     const state = stateOf(stateLabels, p.labels);
@@ -144,6 +143,9 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
       draft: p.isDraft, changes: changesRequested(p.reviews, me),
       checks: checksOf(p.statusCheckRollup), state, blocked: !!state && state === blockedState, headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
       selfApprove: mine && selfApprove ? selfApprove : null,
+      // Closing keywords count only from a trusted author: anyone can write `Fixes #28` in a PR body.
+      issues: prLinkedIssues(repo, p.headRefName ?? "", mine || trusted(p.author.login) ? p.body ?? "" : "", branchPrefix),
+      agents: [],
     };
   }));
 }

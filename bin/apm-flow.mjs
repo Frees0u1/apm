@@ -29,6 +29,8 @@ import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
 import { spawnWorker } from "../workflow/lib/spawn.mjs";
+import * as mergelock from "../workflow/lib/mergelock.mjs";
+import * as agentsLedger from "../workflow/lib/ledger.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
 import { repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
@@ -104,6 +106,12 @@ Work
   overseer claim [--id <yours>] [--force] | release <id> | status
                                             one overseer per repository: claim before the loop (refused while
                                             another is online; --force takes over), release at the end
+  merge-lock acquire --pr <n> [--issue <n>] [--fleet] [--timeout <minutes>] | release --pr <n> | status
+                                            one landing at a time: a lander acquires before its rebase (waiting
+                                            for another lander's turn) and releases after its post-merge steps or
+                                            whenever it stops; --fleet (from the preMerge steps) also stops spawn
+                                            and dispatch and waits until no other agent runs. Exit 3 on timeout
+                                            (default 30); a lock not refreshed for 2 hours is ignored
   spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>]
         [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run]
                                             the overseer's way to start a worker from the shell: the run dispatch
@@ -201,6 +209,7 @@ const FLAGS = {
   watch: { "--interval": true, "--id": true },
   ack: { "--id": true },
   overseer: { "--force": false, "--id": true },
+  "merge-lock": { "--pr": true, "--issue": true, "--fleet": false, "--timeout": true },
   spawn: { "--id": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--brief-file": true, "--dry-run": false },
   "identity facts": { "--slug": true },
   "identity guide": { "--name": true, "--org": true },
@@ -622,7 +631,16 @@ function reportCommand(sub) {
     if (!target || (issue && pr) || !role || !agent) fail("report start --issue <n>|--pr <n> --role <role> --agent <id> [--provider <p>]");
     if (!envelope.ROLES.includes(role)) fail(`--role is one of ${envelope.ROLES.join(", ")}`);
     if (!/^[\w.:-]+$/.test(agent) || (provider != null && !/^[\w.:-]+$/.test(provider))) fail("--agent and --provider take a single word");
-    const ref = issue ? `#${issue}` : `PR #${pr}`;
+    // An agent PR belongs to its issue: the verifier works on the PR, but its report is recorded on the issue (ledger.mjs).
+    let ref = `#${issue}`;
+    if (!issue) {
+      try {
+        const { config: cfg, gh: ghc } = ctx();
+        ref = agentsLedger.refFor(cfg, ghc, { pr });
+      } catch {
+        ref = `PR #${pr}`; // GitHub unreachable: the healing (ledger.mjs) moves the line to its issue later
+      }
+    }
     const kept = editLedger((old) => {
       // A missed report stays counted for the same agent: a resend keeps invalid/stuck, so the second miss still becomes
       // stuck. A different agent (a replacement) starts a fresh line.
@@ -667,9 +685,8 @@ function reportCommand(sub) {
     // `report start --issue` wrote: the issue is --issue/--number, else the one the PR's agent branch names.
     if (r && !r.issue && r.pr && !key) {
       const { config, gh } = ctx();
-      const head = gh.json("pr", "view", String(r.pr), "--json", "headRefName")?.headRefName ?? "";
-      const n = head.startsWith(config.branchPrefix) ? head.slice(config.branchPrefix.length) : "";
-      if (/^\d+$/.test(n)) key = n;
+      const n = agentsLedger.issueOfPr(config, gh, r.pr);
+      if (n) key = String(n);
     }
     const ref = r ? (r.issue ? `#${r.issue}` : r.pr && key ? `#${key}` : r.pr ? `PR #${r.pr}` : "setup") : key ? `#${key}` : pr ? `PR #${pr}` : null;
     const who = r?.role ?? role;
@@ -944,6 +961,45 @@ async function main() {
       }
       return fail("overseer claim [--id <yours>] [--force] | release <id> | status");
     }
+    case "merge-lock": {
+      const dir = stateDir(repoRoot());
+      const usageLine = "merge-lock acquire --pr <n> [--issue <n>] [--fleet] [--timeout <minutes>] | release --pr <n> | status";
+      const num = (name) => {
+        const v = option(name, null);
+        if (v != null && !/^\d+$/.test(v)) fail(`${name} takes a number\n${usageLine}`);
+        return v == null ? null : Number(v);
+      };
+      if (sub === "status" || !sub) {
+        const l = mergelock.activeLock(dir);
+        return console.log(l ? mergelock.describeLock(l) : "no landing holds the merge lock");
+      }
+      const pr = num("--pr");
+      if (!pr) fail(usageLine);
+      if (sub === "release") {
+        const err = mergelock.releaseLock(dir, pr);
+        if (err) fail(err);
+        return console.log(`merge lock released by PR #${pr}`);
+      }
+      if (sub === "acquire") {
+        const timeout = Number(option("--timeout", "30"));
+        if (!(timeout > 0)) fail(usageLine);
+        const { config, gh } = ctx();
+        const file = path.join(dir, "agents.md");
+        // The fleet wait judges a healed ledger without the agents whose report is due: they are finished, not busy.
+        const current = async () => {
+          agentsLedger.syncLedger(dir, config, gh);
+          const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+          const due = new Set(envelope.endedAgents(text, undefined, (a) => Boolean(agentsLedger.reportedSince(config, gh, a))).map((a) => a.line));
+          return text.split("\n").filter((l) => !due.has(l)).join("\n");
+        };
+        const r = await mergelock.acquire(dir, { pr, issue: num("--issue"), fleet: flag("--fleet"), timeoutMs: timeout * 60_000, log: (l) => console.error(l), ledger: current });
+        if (r.ok) return console.log(`merge lock held by PR #${pr}${r.lock.fleet ? "; the fleet is held: spawn and dispatch start nothing until release" : ""}`);
+        if (r.other) console.error(`still waiting after ${timeout} min: ${mergelock.describeLock(r.other)}. Do not merge; hand back and land later.`);
+        else console.error(`agents still running after ${timeout} min: ${r.busy.join(", ")}. Do not merge; the fleet hold is dropped. Release the lock and hand back.`);
+        return process.exit(3);
+      }
+      return fail(usageLine);
+    }
     case "spawn": {
       const { config, gh } = ctx();
       const num = (name) => {
@@ -964,6 +1020,10 @@ async function main() {
         if (r.pid == null) return console.log(`[dry-run] ${r.ref} ${r.role} on ${r.provider} (model ${r.model}, effort ${r.effort}; ${r.size}) in ${r.cwd}\n${JSON.stringify(r.args)}`);
         return console.log(`${r.ref} ${r.role} running · id:${r.id} · provider:${r.provider} · model:${r.model} · effort:${r.effort} · ${r.size} · pid:${r.pid}\nlog: ${r.logFile}\nwhen it ends (watch says so): ${r.parse}`);
       } catch (e) {
+        if (e.code === "HELD") {
+          console.error(e.message);
+          return process.exit(3);
+        }
         if (e.code === "NOT_CLAIM") {
           console.error(e.message);
           return process.exit(watchlock.EXIT_NOT_CLAIM);
@@ -975,10 +1035,14 @@ async function main() {
     case "status": {
       const { config, gh } = ctx();
       const sum = summarize(scan(config, gh, { withUnanswered: !flag("--fast") }));
-      const ledger = path.join(stateDir(config.root), "agents.md");
-      const ended = envelope.endedAgents(fs.existsSync(ledger) ? fs.readFileSync(ledger, "utf8") : "");
-      const endedText = ended.length ? `\n\nEnded without a recorded report (record each):\n${ended.map((a) => `  ${a.ref} ${a.role} (pid ${a.pid} gone): ${envelope.parseCommandFor(a)}`).join("\n")}` : "";
-      console.log(flag("--json") ? JSON.stringify({ ...sum, ended: ended.map(({ line, ...a }) => a), needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}${endedText}`);
+      const dir = stateDir(config.root);
+      // Ghosts are closed first (ledger.mjs), then the agents whose report is due are listed.
+      const healed = agentsLedger.syncLedger(dir, config, gh);
+      const file = path.join(dir, "agents.md");
+      const ended = envelope.endedAgents(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "", undefined, (a) => Boolean(agentsLedger.reportedSince(config, gh, a)));
+      const healedText = healed.length ? `\n\nLedger healed:\n${healed.map((n) => `  ${n}`).join("\n")}` : "";
+      const endedText = ended.length ? `\n\nEnded without a recorded report (record each):\n${ended.map((a) => `  ${a.ref} ${a.role} (${a.why}): ${envelope.parseCommandFor(a)}`).join("\n")}` : "";
+      console.log(flag("--json") ? JSON.stringify({ ...sum, ended: ended.map(({ line, ...a }) => a), needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}${healedText}${endedText}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {

@@ -152,9 +152,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         <HighlightContext.Provider value={highlight}>
           <ReposContext.Provider value={repos}>
           {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
-            : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} />
+            : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} />
             : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => setSettingsOpen(true)} />
-            : <ReviewBoard picked={picked.reviews} onPick={pick} />}
+            : <ReviewBoard picked={picked.reviews} onPick={pick} openAgent={openAgent} />}
           </ReposContext.Provider>
         </HighlightContext.Provider>
         {ui.compact && !settingsOpen ? <RequestFab /> : null}
@@ -228,7 +228,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
 
 const NONE = "__none__";
 
-function TaskBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void }) {
+function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): void }) {
   const { c } = useUi();
   const toast = useToast();
   const qc = useQueryClient();
@@ -296,7 +296,7 @@ function TaskBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: s
   };
 
   return (
-    <AgentsProvider issues={q.data?.issues ?? NO_ISSUES} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
+    <>
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick}
         cols={columns.map(([state, items]) => ({
@@ -332,10 +332,10 @@ function TaskBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: s
       <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} setState={setState} onClose={() => setDetail(null)} />
       <BlockDialog target={blocking} onClose={() => setBlocking(null)}
         submit={(reason, needed) => mut.mutateAsync({ ...blocking!, to: blocked!, reason, needed, inDialog: true })} />
-    </AgentsProvider>
+    </>
   );
 }
-const NO_ISSUES: Issue[] = [];
+const NO_PRS: Pr[] = [];
 const NO_OVERSEERS: { repo: string; agentId: string }[] = [];
 
 // Moves and replies both change cards optimistically. Refetch only when the last of them settles; an earlier
@@ -345,7 +345,7 @@ const ISSUE_REPLY = ["apm", "issue-write", "reply"];
 const refetchAfterLastWrite = (qc: QueryClient) =>
   qc.isMutating({ mutationKey: ["apm", "issue-write"] }) <= 1 ? qc.invalidateQueries({ queryKey: ["apm", "issues"] }) : undefined;
 
-type IssueList = { issues: Issue[]; errors: RepoError[]; states: string[]; repoStates: Record<string, string[]>; blocked: string | null; blockedLabels: string[]; overseers: { repo: string; agentId: string }[] };
+type IssueList = { issues: Issue[]; errors: RepoError[]; states: string[]; repoStates: Record<string, string[]>; blocked: string | null; blockedLabels: string[] };
 type RepoError = { repo: string; message: string };
 type MoveVars = { repo: string; number: number; to: string; from: string | null; reason?: string; needed?: string; inDialog?: boolean };
 
@@ -415,7 +415,6 @@ function IssueCard(p: { issue: Issue; stage: string | null; blocked: boolean; mo
           {stage ? <StageChip label={stage} /> : null}
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number} · {age(issue.updatedAt)}</Meta>
           <View style={{ flex: 1 }} />
-          {issue.state === WORKING ? <AgentRow issue={issue} refText={refOf(issue, multi)} /> : null}
           {p.moving ? <Meta>Moving…</Meta> : (
             <Pressable accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
               hitSlop={compact ? 10 : 6}
@@ -559,13 +558,15 @@ const stageOf = (pr: Pr) =>
   : pr.blocked ? null
   : pr.draft ? "Designing" : "Coding";
 
-function ReviewBoard({ picked, onPick }: { picked?: string; onPick(k: string): void }) {
+function ReviewBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void }) {
   const q = usePrs();
-  const prs = q.data?.prs ?? [];
+  const prs = q.data?.prs ?? NO_PRS;
   return (
-    <Board noun="pull requests" width={304} query={q} picked={picked} onPick={onPick}
-      cols={(Object.keys(PR_TITLES) as Pr["column"][]).map((col) => ({ key: col, title: PR_TITLES[col], family: columnFamily(col), items: prs.filter((p) => p.column === col) }))}
-      render={(p: Pr) => <PrCard pr={p} />} />
+    <AgentsProvider prs={prs} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
+      <Board noun="pull requests" width={304} query={q} picked={picked} onPick={onPick}
+        cols={(Object.keys(PR_TITLES) as Pr["column"][]).map((col) => ({ key: col, title: PR_TITLES[col], family: columnFamily(col), items: prs.filter((p) => p.column === col) }))}
+        render={(p: Pr) => <PrCard pr={p} />} />
+    </AgentsProvider>
   );
 }
 
@@ -638,18 +639,21 @@ function PrCard({ pr }: { pr: Pr }) {
         </View>
       ) : null}
       {mut.error && mut.variables ? <InlineError text={stale ? (mut.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(mut.error)} onRetry={stale ? undefined : () => mut.mutate(mut.variables!)} /> : null}
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 8 }}>
-        {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirming(false)} />
-          : <Btn kind="quiet" label="Summary" a11y={`Summary of PR #${pr.number}`} iconRight={expanded ? "ChevronUp" : "ChevronDown"} expanded={expanded} onPress={() => setExpanded(!expanded)} />}
-        {canAct ? (
-          <Btn kind={confirming || mut.isPending ? "accent" : own ? "primary" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
-            a11y={design ? (confirming ? `Accept design PR #${pr.number} at commit ${sha7}` : `Accept design PR #${pr.number}`)
-              : confirming ? (own ? `Comment ${selfApprove} on your PR #${pr.number} at commit ${sha7}` : `Approve PR #${pr.number} at commit ${sha7}`) : `Approve PR #${pr.number}`}
-            label={mut.isPending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[mut.variables!.kind]
-              : confirming ? (own && !design ? <>Comment <Text style={{ fontFamily: MONO }}>{selfApprove}</Text></> : <>{verb} <Text style={{ fontFamily: MONO }}>{sha7}</Text></>)
-              : verb}
-            onPress={() => { if (confirming) mut.mutate({ kind: design ? "accept" : own ? "own" : "approve", headSha: sha }); else { mut.reset(); setConfirming(true); } }} />
-        ) : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+        <AgentRow pr={pr} refText={refOf(pr, multi)} />
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 8, marginLeft: "auto" }}>
+          {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirming(false)} />
+            : <Btn kind="quiet" label="Summary" a11y={`Summary of PR #${pr.number}`} iconRight={expanded ? "ChevronUp" : "ChevronDown"} expanded={expanded} onPress={() => setExpanded(!expanded)} />}
+          {canAct ? (
+            <Btn kind={confirming || mut.isPending ? "accent" : own ? "primary" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
+              a11y={design ? (confirming ? `Accept design PR #${pr.number} at commit ${sha7}` : `Accept design PR #${pr.number}`)
+                : confirming ? (own ? `Comment ${selfApprove} on your PR #${pr.number} at commit ${sha7}` : `Approve PR #${pr.number} at commit ${sha7}`) : `Approve PR #${pr.number}`}
+              label={mut.isPending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[mut.variables!.kind]
+                : confirming ? (own && !design ? <>Comment <Text style={{ fontFamily: MONO }}>{selfApprove}</Text></> : <>{verb} <Text style={{ fontFamily: MONO }}>{sha7}</Text></>)
+                : verb}
+              onPress={() => { if (confirming) mut.mutate({ kind: design ? "accept" : own ? "own" : "approve", headSha: sha }); else { mut.reset(); setConfirming(true); } }} />
+          ) : null}
+        </View>
       </View>
       {expanded ? (
         <View style={{ borderTopWidth: 1, borderColor: c.border, paddingTop: 12, gap: 12 }}>
@@ -1374,8 +1378,6 @@ function Meta({ children, label, shrink }: { children: ReactNode; label?: string
     </Text>
   );
 }
-// The kit's working state (server/logic.ts WORKING_STATE): only these cards show agent avatars.
-const WORKING = "Working";
 
 // A card's lane names its repository; with several, screen readers still hear owner/name with the number.
 const refOf = (x: { repo: string; number: number }, multi: boolean) => (multi ? `${x.repo}#${x.number}` : `#${x.number}`);

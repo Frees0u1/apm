@@ -48,6 +48,11 @@ commands:
   # Run in the primary checkout after a merge; empty means no deploy step.
   deploy: ""
 
+# The repository's own pre-merge steps: a Markdown file the merging agent follows after the CI gate and right
+# before the merge, e.g. holding the agent fleet when the merge changes what running agents use (workflow/spec/landing.md).
+# "" means none.
+preMerge: .github/apm/pre-merge.md
+
 # The repository's own post-merge steps (deploy, smoke tests, release notes ...): a Markdown file the merging agent
 # follows after the common post-merge flow and commands.deploy (workflow/spec/landing.md). "" means none.
 postMerge: .github/apm/post-merge.md
