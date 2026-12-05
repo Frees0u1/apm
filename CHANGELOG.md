@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-05
+
 ### Upgrade notes
 
 - Landing now takes the merge lock and follows `preMerge` steps (apm-work-issue, apm-polish-pr, the overseer skill): run `apm-flow skills update --provider <name>` and restart overseer sessions. A lander on older skills does not take the lock, so upgrade every machine that lands.
