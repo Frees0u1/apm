@@ -2,6 +2,7 @@ import { blockedLabel, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblo
 import { acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, WORKING_STATE, renderTemplate, result } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
+import { agentsOf, repoAgents } from "./agents";
 
 type Label = { name: string };
 const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels.some((l) => l.name === s)) ?? null;
@@ -9,7 +10,7 @@ const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels
 type RawIssue = { number: number; title: string; url: string; labels: Label[]; updatedAt: string };
 const ISSUE_FIELDS = "number,title,url,labels,updatedAt";
 const toIssue = (repo: string, states: string[], i: RawIssue): Issue => ({
-  repo, number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null,
+  repo, number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null, agents: [],
 });
 
 // A repository's workflow file problems are shown with the board errors; its cards still load with defaults.
@@ -30,9 +31,18 @@ export async function listIssues() {
   const states = [...new Set(flows.flatMap((w) => w.stateLabels))];
   const blockedLabels = [...new Set(flows.map(blockedLabel).filter((b): b is string => !!b))];
   const blocked = blockedLabels[0] ?? null;
+  // Agent avatars (docs/design.md 2.6): the overseer's ledger on this host, for Working issues only.
+  const overseers: { repo: string; agentId: string }[] = [];
+  for (const repo of repos) {
+    // Only repositories with a Working issue read their state directory.
+    if (!merged.items.some((i) => i.repo === repo && i.state === WORKING_STATE)) continue;
+    const r = repoAgents(repo);
+    if (r.overseer) overseers.push({ repo, agentId: r.overseer });
+    for (const i of merged.items) if (i.repo === repo && i.state === WORKING_STATE) i.agents = agentsOf(r, i.number);
+  }
   // Each repository's own states, so the board folds columns and checks moves per issue.
   const repoStates = Object.fromEntries(workflows.flatMap((w) => (w.status === "fulfilled" ? [[w.value.repo, w.value.workflow.stateLabels]] : [])));
-  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels };
+  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels, overseers };
 }
 
 async function repoIssues(repo: string, config: Workflow): Promise<Issue[]> {

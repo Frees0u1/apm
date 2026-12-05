@@ -12,7 +12,7 @@ Colors are bound to the variable collections `Paseo theme / Light` and `Paseo th
 
 APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by what they wait on), and **Settings**.
 
-This document is the visual and interaction spec. A static prototype that renders every frame described here is at `docs/design/prototype.html`, using real Paseo token values. Open it with query params: `?theme=light|dark&view=tasks|reviews|settings|onboard|states&compact=1&drag=1&sheet=1`; the New request views and their params are listed in section 6. The screenshots in `docs/design/` were taken from it.
+This document is the visual and interaction spec. A static prototype that renders every frame described here is at `docs/design/prototype.html`, using real Paseo token values. Open it with query params: `?theme=light|dark&view=tasks|reviews|settings|onboard|states|avatars&compact=1&drag=1&sheet=1&col=<state>&agents=1`; the New request views and their params are listed in section 6. The screenshots in `docs/design/` were taken from it.
 
 The sidebar and screen header in the mockups approximate the host chrome; only the area under the header is ours.
 
@@ -331,6 +331,105 @@ Frames: `states-wide-light.png`, `states-wide-dark.png`.
 | Everything empty | The same per column. No special hero. |
 | Moving / approving / summary | See 2.2.4, 2.3.2, 2.3.3. |
 
+### 2.6 Agent avatars on Working cards
+
+Frames: `avatars-wide-light.png`, `avatars-wide-dark.png` (1440×1000), `avatars-compact-dark-sheet.png`. Prototype: `?view=avatars`, and `?view=tasks&compact=1&col=Working&agents=1` for the sheet. Issue #28.
+
+A Working card shows who is on it: one small avatar per agent recorded for the issue. Each agent has a Docker-style name (`brave_turing`), its provider's own avatar (Claude, Codex, agy), and its role's color within that provider's color family. Pressing an avatar (on touch, the avatar row) opens that agent's conversation in Paseo. Only Working cards get avatars, because on every other column no agent is running for the issue.
+
+Revised after the maintainer's comment on PR #30: agents get generated names like Docker's, the three providers get their own avatars, and the roles of one provider use different colors from one family. This replaces the first draft's random robot faces and per-role color families.
+
+Status: **accepted** (the draft was converted to Ready for review with no further comments, so the open decisions in 2.6.6 take their recommended options) and implemented in PR #30: `shared/agents.ts` (names, palette, ledger parsing, merge), `server/agents.ts` (the state directory), `client/Agents.tsx` (avatar, row, list). Three departures from the spec, found in review: `apm-flow report start` (new) writes the running line at dispatch, since nothing in the kit wrote one before; the host `Icon` takes no stroke width, so the badge icon uses the host's default stroke; ledger lines keyed by a PR (`PR #30 verifier …`, written when a report names no issue) are skipped, since the board cannot map a PR to its issue without another GitHub read.
+
+#### 2.6.1 Which agents, and what a press opens
+
+The board merges two sources, keyed by agent id:
+
+1. **The overseer's ledger**, `agents.md` in the repository's state directory (`${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<repo>/`, what `apm-flow state` prints). One line per agent: issue number, role, status, id, and (new, 2.6.2) the provider. The plugin server reads it for each configured repository and returns `agents: { role, id, status, since, provider }[]` on Working issues only (`shared/contracts.ts`; `provider` may be null). It accepts both line shapes found today (`#28 implementer awaiting-approval -> verify · since <iso> · id:<id>` and `28 implementer implement running <iso> <id>`), each with an optional `· provider:<name>` field. Only the overseer writes this file, for agents it starts. The headless `apm-flow dispatch` never writes it, so its runs do not appear on cards. A new overseer claim moves the previous overseer's ledger to `previous/`, so every line belongs to the current overseer. Roles outside the five below are ignored.
+2. **Paseo agents labelled for APM**: `useAgents()` filtered on the labels `apm.issue=<owner>/<repo>#<n>` and `apm.role=<role>`. These labels are what `paseo run --label` sets. Nothing sets them yet; see 2.6.6.
+
+**Merge:** first, a ledger line without an id takes the id of the newest earlier line for the same issue and role. `recordLine` keys on `#28 implementer `, so it neither replaces a hand-written `28 implementer …` line nor inherits its id. Then dedupe by id. Where both sources have the same id, the Paseo snapshot supplies status, provider and model. Then keep one agent per role, the newest by `since` (ledger) or `createdAt` (Paseo), so a finished implementer from an earlier round does not sit next to the current one.
+
+Each avatar resolves its press target on the client:
+
+| The agent is | Press opens | How it is found |
+| --- | --- | --- |
+| A Paseo agent | Its own conversation: `navigation.openAgent({ agentId })` | `useAgent(id)` returns a snapshot, or it came from the labels |
+| A subagent inside the overseer's Paseo conversation (how the overseer runs implementers today) | The overseer's conversation, where the subagent's work shows as a sub-agent item | The overseer's Paseo agent id, which `apm-flow overseer claim` records in `overseer.json` as `paseoAgentId` (from `PASEO_AGENT_ID`). Used only while the claim is fresh (refreshed within the last hour, the claim's own rule) and `useAgent(paseoAgentId)` resolves |
+| A ledger agent with neither (the overseer ran in a terminal, its claim is stale or released, or `paseoAgentId` is missing) | Nothing. The avatar is not pressable and its label says "no Paseo conversation" | Neither of the above |
+
+When `navigation` is undefined (an older host), no avatar is pressable. The avatars still show who is on the card.
+
+#### 2.6.2 The avatar
+
+Three things identify an agent, each with its own cue: the **provider** by the avatar's shape and face, the **role** by the badge icon and the shade, and the **agent itself** by its name. Nobody uploads or picks a picture.
+
+**Provider avatars.** One fixed avatar per provider, drawn with `View`s (white features on a filled shape; positions are fractions of the size, so it scales). The shape differs per provider, so the provider reads without color.
+
+| Provider | Shape | Face | Color family |
+| --- | --- | --- | --- |
+| `claude` | Circle | Two round dot eyes and a smile (the bottom half of a ring, a bordered `View`) | Terracotta |
+| `codex` | Rounded square (corner radius 22% of the size) | Two square eyes and a short underscore at lower left, a terminal cursor | Green-teal |
+| `agy` | Helmet: top corners fully round, bottom corners 18% | A white visor bar across the face with two eye dots in the fill color showing through it | Blue-indigo |
+| anything else, or unknown | Circle | Two dot eyes, no mouth | Neutral gray |
+
+The provider comes from the Paseo snapshot (`provider`) or the ledger's `provider:` field (2.6.1). A pool name is cut at the colon, so `agy:gemini` and `agy:claude-gpt` are both `agy`: the model is in the list's second line, not in the avatar. A ledger line without a provider (lines written before the kit change, checklist item 25) draws the neutral avatar.
+
+**Names, like Docker's.** Every agent gets a name `<adjective>_<surname>`, such as `brave_turing` or `quirky_hopper`, picked from two fixed word lists in `shared/agents.ts`: 64 friendly adjectives (Docker's list without its negative words: no `angry`, `sad`, `boring`) and 64 surnames of notable scientists and engineers (from Docker's list). That gives 4,096 names. The name is computed, not stored: `ADJECTIVES[h % 64] + "_" + SURNAMES[(h >>> 8) % 64]`, where `h` is 32-bit FNV-1a over the agent id's UTF-16 code units (`charCodeAt(i)`; ids are ASCII today). So the same agent has the same name on every device and in every refetch, and nothing needs a new file. If two agents on one card get the same name, the later one in the order below gets `_2` (Docker does the same on a clash). The name shows in the accessible label, the tooltip and the agents list (2.6.4); the card itself has no room for it.
+
+| Part | Spec |
+| --- | --- |
+| Size | 24 with a pointer (hitSlop 6, a 36 target), 28 on touch. 28 in the agents list. |
+| Fill | The shade for the provider and role, from the table below. |
+| Badge | A disk at the bottom right, offset −4: 14 with a 10 icon on the 24 avatar, 16 with an 11 icon on 28. It is in the same shade as the fill, with a 2px `surface1` ring (`surface0` in the list) that cuts it out of the avatar, and holds the role's Lucide icon, white, stroke 2.75. The badge icon is the role cue; the shade only supports it, since five shades of one family are close. The label and the list name the role in words. |
+| Order | Needs input first, then running, then by lifecycle: planner, implementer, verifier, lander, setup. So when the row truncates, the agents with a ring stay visible. |
+| Overflow | Up to 3 avatars, 12px apart with a pointer, so the 36 targets, the 4px badge overhang and the ring never touch the neighbour. From 4 agents up: the first 2 in the order above, then a `+N` chip (24/28 high, radius 12/14, `surface2`, 12/500 `foreground`, tabular) that opens the agents list. If a hidden agent needs input, the chip gets the same dashed `statusWarning` ring. |
+| Touch | On touch, the whole avatar row is one press target, at least 44 high, with hitSlop to 44. With one agent, it opens that agent. With several, it opens the agents list, where each row is 56 high. Avatars sit 10px apart (rings never touch) and are not separate targets, so small targets never crowd. |
+| Place | In the meta row, after the flexible spacer and 8px before Move, so Move stays at the same spot on every card. The meta text gives way (`numberOfLines={1}`, `flexShrink: 1`) before the avatars do, which matters for long `owner/name#n` tags on multi-repo boards. The avatars are their own press targets; the card itself has none (the title is the link). |
+| None recorded | Nothing is drawn: no placeholder, and the row looks as it does today. |
+
+Colors: one family per provider (its hue), one shade per role within it. Within a family the planner is the deepest and the lander the lightest, with the hue turning slightly from step to step; setup is the family's muted shade. Every shade is at least 3.1:1 against `surface1` in both bundled themes (`#fafafa` and `#1E2120`), and the white features and badge icon are at least 3.5:1 on it (WCAG 1.4.11 for graphics: they are shapes, never text). So one palette serves both themes and there is no theme detection.
+
+| Role | Badge icon | `claude` | `codex` | `agy` | other |
+| --- | --- | --- | --- | --- | --- |
+| Planner | `ListTree` | `#C3412E` | `#167E4D` | `#2C6FBB` | `#6E6E6E` |
+| Implementer | `Hammer` | `#C0592D` | `#188766` | `#4A73D4` | `#777777` |
+| Verifier | `ShieldCheck` | `#BD6B2C` | `#19907C` | `#6578DB` | `#808080` |
+| Lander | `PlaneLanding` | `#B87B2B` | `#1B9793` | `#7B7EE0` | `#888888` |
+| Setup | `Wrench` | `#906856` | `#4A7B6C` | `#5E719C` | `#717171` |
+
+Lowest ratios: 3.17:1 (`codex` planner on `#1E2120`), 3.41:1 (the landers on `#fafafa`), 3.56:1 (white on the landers).
+
+**This is a deliberate exception to 1.1 ("never hardcode").** The theme gives 11 colors and none of them can name three providers and five roles. These colors are identity data, like GitHub label colors, not theme surfaces: they are never text, never a surface the theme owns, and they always come with the provider's shape and the badge icon, so color is never the only cue. Implement them as one `AGENT_COLORS[provider][role]` table (`shared/agents.ts`), not scattered literals.
+
+#### 2.6.3 States
+
+| State | Source | Treatment |
+| --- | --- | --- |
+| Idle | Paseo `status` idle, `initializing` or `closed`; or a ledger line without `running` | No ring. |
+| Running | Paseo `status === "running"`. For an agent with no Paseo snapshot: a ledger line that says `running`, and only while the overseer's claim is fresh, so a crashed run does not keep its ring. The overseer writes it with `apm-flow report start` when it starts the agent (`#28 implementer running -> report · …`; a hand-written `28 implementer implement running …` counts too), and the agent's report replaces it on the same line | A solid 2px ring in the avatar's shade, 2px outside the avatar (gap in `surface1`). The ring follows the provider's shape: a circle, a rounded square or a helmet, each corner radius grown by 4. |
+| Needs input | Paseo `requiresAttention` with reason `permission` or `error`, or Paseo `status === "error"` (so only agents with a Paseo snapshot) | A dashed 2px ring in `statusWarning`, dashes about 3 long with 2 gaps (RN `borderStyle: "dashed"`). Dashed, so it differs from Running by shape, not only color. React Native draws dashed borders only with one radius, so this ring uses the shape's largest corner radius plus 4 (the helmet's ring is round). |
+| No conversation | 2.6.1, third row | Drawn as idle or running (it has no Paseo status, so never Needs input), not pressable, no pressed or hover fill. |
+
+The ring is the one status signal on the card. Words are in the accessible label and in the agents list.
+
+#### 2.6.4 Press, label, list
+
+- **Press** (pressable avatars): opens the target from 2.6.1. Pressed opacity 0.85. On web, hover adds no fill, because the avatar is already a filled shape.
+- **Accessible label**: "Open brave_turing, claude implementer for #28, running"; for a subagent, whose press opens the overseer, "Open the overseer's conversation for brave_turing, …". For an agent without a conversation, role "image" and "brave_turing, claude implementer for #28, no Paseo conversation". An agent of unknown provider drops the provider word ("brave_turing, implementer …"). On touch, the row's label lists them: "Agents on #28: brave_turing implementer running, quirky_hopper verifier idle. Open". On web, the same text is the `title` tooltip. Nothing depends on hover.
+- **Agents list** (the `+N` chip, or the row on touch): a host `Modal` titled `Agents on #198`, the same component as the Move picker, so it is a bottom sheet on compact. One row per agent, min height 56: avatar 28, then the name at 14/500 `foreground` with the role after it at 14/400 muted (`brave_turing · Implementer`), under it `claude · opus · Running · 6m` at 12 muted (the provider, from the snapshot or the ledger, omitted when unknown; the model from the Paseo snapshot when there is one; then the state word, always; then the time since the status changed), and a trailing `ChevronRight`. A long name truncates at the end, never the role. A row for an agent without a conversation keeps the name, role and avatar at full color, ends its second line with `· no Paseo conversation`, has no chevron, and does nothing. Choosing a row closes the modal and opens the agent.
+
+#### 2.6.5 Motion
+
+None of its own. An avatar appears and disappears with the board refetch, with no transition. A ring appears or changes instantly: it is state, not motion. The list modal is host-owned.
+
+#### 2.6.6 Decisions (resolved: the draft was accepted without comments, so each takes its recommended option)
+
+1. **Where a subagent's avatar leads.** Today the overseer runs implementers as subagents of its own Paseo conversation, so only the overseer's conversation exists in Paseo. Recommended: **A.** Ship as specified: a subagent avatar opens the overseer's conversation, and per-agent conversations follow as soon as agents are launched as Paseo agents. **B.** In a separate kit issue, have the overseer and `apm-flow dispatch` launch every agent with `paseo run --label apm.issue=… --label apm.role=…`, so every avatar opens its own conversation. A is useful on its own and B changes nothing in this design, so they can land in either order.
+2. **The ledger format.** `agents.md` holds two line shapes today: the specified `recordLine` shape and hand-written overseer lines. The board parses both. They use different keys (`28 implementer ` and `#28 implementer `), so a report never replaces the dispatch line, and the report line carries no id. The board copes (2.6.1, Merge). A small kit fix could make the overseer always write through `apm-flow report parse --record`, with the id, which leaves a single shape.
+3. **How the colors are read.** The comment asks that one provider's roles use different colors from one family. This draft reads it as: the hue says the provider, the shade says the role (2.6.2). The other reading, one hue per role shared across providers with the shape alone telling providers apart, is a swap of the table's rows and columns and changes nothing else; say so if that is what you meant.
+4. **Names outside the board.** The name is computed from the id in `shared/`, so the kit could print the same names (`apm-flow status`, the overseer's report, a Paseo agent's title once agents are launched as Paseo agents, decision 1B) by importing the same lists. Recommended: board only in this PR, the kit as a follow-up issue, so the board ships without a kit release.
+
 ## 3. Motion
 
 Motion here is feedback only. Use RN `Animated` with `useNativeDriver: true`, animate only opacity and transform, and add no new library.
@@ -405,6 +504,15 @@ Everything stays inside `client/`; `shared/contracts.ts` changes are marked as s
 22. Sidebar: `SidebarRow` `trailing` showing the To review count (12/500 muted, hidden at 0).
 23. Settings validation that each state label exists in the repo. Needs a server RPC listing labels; the mockup shows the error copy.
 
+### Agent avatars (issue #28, section 2.6)
+
+24. Server: read `agents.md` from each repository's state directory (both line shapes, the optional `provider:` field) and `overseer.json` (`paseoAgentId`, claim freshness). Return `agents: { role, id, status, since, provider }[]` on Working issues (`shared/contracts.ts`). A missing or unreadable file means no agents, never an error banner.
+25. Kit: `apm-flow overseer claim` records `paseoAgentId` from `PASEO_AGENT_ID` in `overseer.json`, and the server passes it on only while the claim is fresh. Without it, subagent avatars are simply not pressable. `apm-flow report parse --record` takes `--provider <name>` and writes `· provider:<name>` on the line (kept, like the id, when a later report omits it), and the overseer skill passes the provider it launched the agent with. Without it, avatars use the neutral one.
+26. Shared: `shared/agents.ts` with the two 64-word lists, FNV-1a, `agentName(id)` and the `_2` clash rule.
+27. Client: an `AgentAvatar` drawn with `View`s (no SVG dependency): the three provider avatars plus the neutral one, an `AGENT_COLORS[provider][role]` table, the role badge, and rings for running and needs-input that follow the shape. The avatar row in the Working card meta row, with a `+N` chip and the agents list (name, role, provider) in the host `Modal`.
+28. Press target from 2.6.1: Paseo agent, then the overseer, then not pressable. Hide presses when `navigation` is undefined.
+29. Tests: line parsing (both shapes, the `provider:` field, unknown roles dropped, an id-less report line inheriting the dispatch line's id), the merge (dedupe by id, newest per role), provider normalisation (`agy:gemini` is `agy`, unknown is other), names stable for an id (the same `charCodeAt(i)` loop) and the clash suffix, ordering and truncation (rings first), press-target resolution including a stale claim. README, `workflow/spec/` (the `overseer.json` field, the ledger's `provider:` field and `--provider` in `report.md`) and CHANGELOG in the same PR.
+
 ## 5. Not verified
 
 - **No screenshots of the real Paseo app.** macOS screen capture was not permitted for this session, and driving the web client would have meant pairing with the local daemon's credentials. The sidebar and header in the mockups are approximations.
@@ -412,6 +520,7 @@ Everything stays inside `client/`; `shared/contracts.ts` changes are marked as s
 - **Host `Modal` behaviour on compact** (bottom sheet versus centred dialog) and the exact host header height were not observed.
 - **Whether `Icon name="KanbanSquare"` still resolves.** Lucide renamed it `SquareKanban`; check that the sidebar icon renders and prefer `SquareKanban`.
 - **The prototype is static HTML.** Motion timings, real HTML5 drag behaviour in react-native-web, and screen-reader output were not run.
+- **Agent avatars (2.6)** are drawn in the static prototype only. `PASEO_AGENT_ID` was seen set to the overseer's id inside a Claude Code subagent the overseer started; a codex or agy overseer was not checked. Whether `openAgent` on a subagent's parent conversation scrolls to the sub-agent item, how 10px badge icons render on a 1x non-retina screen, and the `View`-drawn provider avatars (the smile arc and the helmet's per-corner radii) in react-native-web were not run. Whether the five shades of one family stay apart for color-blind users was not checked with a simulator; the badge icon carries the role regardless. The Docker word lists are not yet chosen word by word; the prototype uses a 16 by 16 sample.
 
 ## 6. New request (issue #6)
 

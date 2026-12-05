@@ -1,0 +1,55 @@
+// The overseer's records for a repository, read from the kit's state directory on this host
+// (${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<name>/, workflow/lib/state.mjs): agents.md and overseer.json.
+// Read-only. A missing or unreadable file means no agents, never an error on the board.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { issueAgents, parseLedger, type LedgerAgent } from "../shared/agents.ts";
+
+// workflow/lib/overseer.mjs STALE_MS: a claim not refreshed for an hour belongs to an overseer that is gone.
+export const CLAIM_STALE_MS = 60 * 60_000;
+
+export const stateBase = (env: NodeJS.ProcessEnv = process.env) =>
+  path.join(env.XDG_STATE_HOME || path.join(env.HOME || os.homedir(), ".local", "state"), "apm");
+
+// The kit names the directory from the origin remote's spelling; the board's may differ in case.
+export function stateDirOf(repo: string, base = stateBase()): string | null {
+  const want = repo.replace("/", "-").toLowerCase();
+  try {
+    const hit = fs.readdirSync(base).find((d) => d.toLowerCase() === want);
+    return hit ? path.join(base, hit) : null;
+  } catch {
+    return null;
+  }
+}
+
+const read = (file: string) => {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+};
+
+// The fresh claim's Paseo agent id, or null (no claim, stale, or claimed outside Paseo).
+export function freshOverseer(claim: unknown, now = Date.now()): { fresh: boolean; paseoAgentId: string | null } {
+  const c = claim as { seen?: unknown; paseoAgentId?: unknown } | null;
+  const fresh = !!c && typeof c.seen === "string" && now - Date.parse(c.seen) < CLAIM_STALE_MS;
+  return { fresh, paseoAgentId: fresh && typeof c!.paseoAgentId === "string" && c!.paseoAgentId ? c!.paseoAgentId : null };
+}
+
+export type RepoAgents = { ledger: LedgerAgent[]; overseer: string | null };
+
+export function repoAgents(repo: string, base = stateBase(), now = Date.now()): RepoAgents {
+  const dir = stateDirOf(repo, base);
+  if (!dir) return { ledger: [], overseer: null };
+  let claim: unknown = null;
+  try {
+    claim = JSON.parse(read(path.join(dir, "overseer.json")) ?? "null");
+  } catch {}
+  const { fresh, paseoAgentId } = freshOverseer(claim, now);
+  return { ledger: parseLedger(read(path.join(dir, "agents.md")) ?? "", fresh), overseer: paseoAgentId };
+}
+
+export const agentsOf = (r: RepoAgents, issue: number) =>
+  issueAgents(r.ledger, issue).map((a) => ({ id: a.id!, role: a.role, status: a.status, since: a.since, provider: a.provider }));

@@ -16,6 +16,7 @@ import {
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
 import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type PressState, type Ui } from "./kit";
+import { AgentRow, AgentsProvider } from "./Agents";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
 import { age, enterChoice, firstLine, matchesRepo, neededPreview } from "./format";
 import { boardFamilies, cachedTone, columnFamily, stateFamily, type Family, type Tone } from "./tint";
@@ -98,6 +99,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     },
   } : null;
   const retry = () => { void store.reload(); void who.refetch(); };
+  const openAgent = useMemo(() => (navigation ? (agentId: string) => navigation.openAgent({ agentId }) : undefined), [navigation]);
   // Show a filed issue: the Tasks board, the card outlined, the list fetched again so the card is there.
   const showIssue = (repo: string, number: number) => {
     setView("tasks");
@@ -134,14 +136,14 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     const pick = (k: string) => setPicked((p) => ({ ...p, [view]: k }));
     body = (
       <RequestsProvider repos={repos} signedIn={!!data.user}
-        openAgent={navigation ? (agentId) => navigation.openAgent({ agentId }) : undefined}
+        openAgent={openAgent}
         onFiled={(row) => { if (row.number) showIssue(row.repo, row.number); }}>
         <OpenRequests signal={compose} />
         <Toolbar view={settingsOpen ? null : view} repos={repos} toReview={toReview} settings={settingsOpen}
           onView={(v) => { setView(v); setSettingsOpen(false); }} onSettings={() => setSettingsOpen(!settingsOpen)} />
         <HighlightContext.Provider value={highlight}>
           {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
-            : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} />
+            : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} />
             : <ReviewBoard picked={picked.reviews} onPick={pick} />}
         </HighlightContext.Provider>
         {ui.compact && !settingsOpen ? <RequestFab /> : null}
@@ -212,7 +214,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
 
 const NONE = "__none__";
 
-function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): void }) {
+function TaskBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void }) {
   const { c } = useUi();
   const toast = useToast();
   const qc = useQueryClient();
@@ -279,7 +281,7 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
   };
 
   return (
-    <>
+    <AgentsProvider issues={q.data?.issues ?? NO_ISSUES} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick}
         cols={columns.map(([state, items]) => ({
@@ -307,9 +309,11 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
       <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} setState={setState} onClose={() => setDetail(null)} />
       <BlockDialog target={blocking} onClose={() => setBlocking(null)}
         submit={(reason, needed) => mut.mutateAsync({ ...blocking!, to: blocked!, reason, needed, inDialog: true })} />
-    </>
+    </AgentsProvider>
   );
 }
+const NO_ISSUES: Issue[] = [];
+const NO_OVERSEERS: { repo: string; agentId: string }[] = [];
 
 // Moves and replies both change cards optimistically. Refetch only when the last of them settles; an earlier
 // refetch would overwrite cards still moving. Keys share the ["apm", "issue-write"] prefix for that count.
@@ -318,7 +322,7 @@ const ISSUE_REPLY = ["apm", "issue-write", "reply"];
 const refetchAfterLastWrite = (qc: QueryClient) =>
   qc.isMutating({ mutationKey: ["apm", "issue-write"] }) <= 1 ? qc.invalidateQueries({ queryKey: ["apm", "issues"] }) : undefined;
 
-type IssueList = { issues: Issue[]; errors: RepoError[]; states: string[]; repoStates: Record<string, string[]>; blocked: string | null; blockedLabels: string[] };
+type IssueList = { issues: Issue[]; errors: RepoError[]; states: string[]; repoStates: Record<string, string[]>; blocked: string | null; blockedLabels: string[]; overseers: { repo: string; agentId: string }[] };
 type RepoError = { repo: string; message: string };
 type MoveVars = { repo: string; number: number; to: string; from: string | null; reason?: string; needed?: string; inDialog?: boolean };
 
@@ -386,8 +390,9 @@ function IssueCard(p: { issue: Issue; stage: string | null; blocked: boolean; mo
         {p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 24 }}>
           {stage ? <StageChip label={stage} /> : null}
-          <Meta label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>{tagOf(issue, multi)}#{issue.number} · {age(issue.updatedAt)}</Meta>
+          <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>{tagOf(issue, multi)}#{issue.number} · {age(issue.updatedAt)}</Meta>
           <View style={{ flex: 1 }} />
+          {issue.state === WORKING ? <AgentRow issue={issue} refText={refOf(issue, multi)} /> : null}
           {p.moving ? <Meta>Moving…</Meta> : (
             <Pressable accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
               hitSlop={compact ? 10 : 6}
@@ -1193,10 +1198,18 @@ function StageChip({ label }: { label: string }) {
   );
 }
 
-function Meta({ children, label }: { children: ReactNode; label?: string }) {
+// shrink: one line that gives way before the controls beside it (a long owner/name tag next to agent avatars).
+function Meta({ children, label, shrink }: { children: ReactNode; label?: string; shrink?: boolean }) {
   const { c } = useUi();
-  return <Text accessibilityLabel={label} style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{children}</Text>;
+  return (
+    <Text accessibilityLabel={label} numberOfLines={shrink ? 1 : undefined}
+      style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR, flexShrink: shrink ? 1 : undefined }}>
+      {children}
+    </Text>
+  );
 }
+// The kit's working state (server/logic.ts WORKING_STATE): only these cards show agent avatars.
+const WORKING = "Working";
 
 // With several repositories a card names its repository: short in the text, owner/name for screen readers.
 const refOf = (x: { repo: string; number: number }, multi: boolean) => (multi ? `${x.repo}#${x.number}` : `#${x.number}`);
