@@ -1,0 +1,45 @@
+# Setup in detail
+
+The three commands to start are in the [README quick start](../README.md#quick-start). This page covers what `apm-flow setup` does, what is left afterwards, and how to keep the install healthy. Configuration is in [configuration.md](configuration.md).
+
+## Adopt the kit
+
+You need [Node.js](https://nodejs.org) 22+ and [git](https://git-scm.com/downloads). `apm-flow setup` tells you about anything else it needs: the [GitHub CLI](https://cli.github.com) 2.48+ signed in with `gh auth login`, and an agent CLI ([Claude Code](https://claude.com/claude-code), [Codex](https://github.com/openai/codex), or Antigravity CLI (`agy`)). Then three commands:
+
+```sh
+npm install -g github:Frees0u1/apm           # the newest code; pin a release with #v<version> (see Releases); a fork uses its own owner
+cd your-repo                                 # the folder you cloned your GitHub repository into
+apm-flow setup
+```
+
+If `npm install -g` fails with a permissions error (EACCES), your Node.js was installed for all users: install it with a version manager such as [nvm](https://github.com/nvm-sh/nvm) or [fnm](https://github.com/Schniz/fnm) instead, or run `npm config set prefix ~/.npm-global` and put `~/.npm-global/bin` on your PATH.
+
+`apm-flow setup` does the rest in order:
+1. It checks the tools, your `gh` sign-in and your push access.
+2. It writes the config (`apm-flow init`), syncs the labels (`apm-flow labels sync`, or `--prune` with `--prune-labels`), and installs the skills for the agent CLIs it finds (`--provider` to choose).
+3. It runs `apm-flow doctor`.
+
+When something needs you, it stops with `STOP` and says exactly what to do. Do it, then run `apm-flow setup` again; what it already did is kept.
+
+When it passes, it ends with **What is left**, only the items that apply, in order:
+1. Restart your agent sessions, so they load the new skills.
+2. In a new session, say "Run the apm-setup skill". It confirms the repository's settings with you and fills in the verifier memory from your `AGENTS.md`.
+3. Commit the new `.github` files on a branch and open a PR; the apm-setup skill does this. Your own `.github/apm.yml` stays uncommitted.
+4. Optional: remove unused unlisted GitHub labels if any were kept (`apm-flow labels sync --prune`, or rerun `apm-flow setup --prune-labels`).
+5. Give your agents a [bot identity](bot-identity.md).
+
+`apm-flow setup --dry-run` previews what it would write. The doctor checks and "What is left" come only with the real run.
+
+You can also hand all of it to your agent. Paste this into Claude Code, Codex, or Antigravity CLI, opened in your repository:
+
+> Set up the APM workflow kit in this repository: run `npm install -g github:Frees0u1/apm`, then `apm-flow setup`. If it prints STOP, do what it says when it is a command you can run here, or tell me exactly what I must do; then run it again. When it passes, tell me to restart this session. In the new session I will ask you to run the apm-setup skill, which does the rest.
+
+The global npm package is named `apm`. If you installed the older `paseo-apm` package, remove it with `npm uninstall -g paseo-apm` before installing the new package. If you configured the GitHub App wrappers, run `apm-flow identity session --shell` again after installing. For repository-local Claude Code wrappers, also run `apm-flow identity session --provider claude`. Restart sessions so they load the new wrapper path.
+
+If your GitHub repository was renamed, see the [local migration steps](../workflow/spec/config.md).
+
+The steps `apm-flow setup` runs, by hand: `apm-flow init`, `apm-flow labels sync`, `apm-flow skills install --provider claude` (and/or `codex`, `agy`), `apm-flow doctor`.
+
+Keep exactly one `apm-flow` on PATH (`which -a apm-flow`): agents may run with another PATH than your shell, for example with a tool's own Node first, and would pick up an older copy. Doctor warns about extra copies (`cli.copies`). After upgrading, run `apm-flow skills update --provider <name>` and restart agent sessions.
+
+The **apm-setup** skill does all of the above idempotently as well, starting with `apm-flow setup`, and finishes when `apm-flow doctor` passes. Settings are documented in [workflow/spec/config.md](../workflow/spec/config.md).
