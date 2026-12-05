@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { AGY_SETTINGS_PATH, commandValueWarnings, isAgy, renderProblems, settingsSource, validateSettings, wildcardRules } from "./agysettings.mjs";
 import { CONFIG_PATH, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
-import { GH_HELPER_RE, LEVEL, WRAPPER_DIR, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
+import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, LEVEL, WRAPPER_DIR, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
 import { applyLocalPermissions, readPermissions, supportsLocalPermissions } from "./permissions.mjs";
@@ -170,7 +170,20 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   if (config.identity === "human") add(botRecommendation());
   if (config.identity === "app") {
     const ghPath = p.which("gh");
-    add(check("identity.wrappers", path.dirname(ghPath) === WRAPPER_DIR, `gh resolves to ${ghPath || "nothing"}`, `put \`apm-flow identity path\` first on PATH for agent sessions: apm-flow identity session --provider <name> (${SETUP}, step 9)`));
+    const wrapped = path.dirname(ghPath) === WRAPPER_DIR;
+    const inAgent = p.isAgentSession ? p.isAgentSession() : isAgentSession();
+    if (wrapped) {
+      add(check("identity.wrappers", true, `gh resolves to ${ghPath} (${inAgent ? "bot active in this agent session" : "transparent in human shell; bot active in agent sessions"})`));
+    } else if (!inAgent) {
+      const configured = p.wrapperLocations ? p.wrapperLocations(root) : configuredWrapperLocations(root);
+      if (configured.length) {
+        add(check("identity.wrappers", true, `human shell uses ${ghPath || "nothing"} (expected); agent wrapper configured in ${configured.join(", ")} (verify inside an agent session)`));
+      } else {
+        add(check("identity.wrappers", false, `human shell uses ${ghPath || "nothing"} (expected here), but no agent-session wrapper config found`, `configure all providers (shell + Paseo): apm-flow identity session --shell (or --provider claude for Claude Code only), then restart agent sessions (${SETUP}, step 9)`));
+      }
+    } else {
+      add(check("identity.wrappers", false, `gh resolves to ${ghPath || "nothing"} inside an agent session (would write as human login)`, `run apm-flow identity session --shell (or --provider claude for Claude Code only), then restart this agent session / Paseo daemon (${SETUP}, step 9)`));
+    }
     const keys = ["client-id", "app.pem"].every((f) => p.exists(path.join(appDir(slug), f)));
     add(check("identity.keys", keys, keys ? `App keys in ${appDir(slug)}` : `missing ${appDir(slug)}/{client-id,app.pem}`, `apm-flow identity keys --slug <app slug> (${SETUP}, step 9)`));
     // git pushes take the token from gh only through gh's credential helper.

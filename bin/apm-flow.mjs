@@ -73,8 +73,13 @@ Setup
                                             600) and set identity: app in your .github/apm.yml; pass --client-id for
                                             private Apps (GitHub only serves public Apps at GET /apps/<slug>), and
                                             the newest <app>.*.private-key.pem in Downloads is found by default
-  identity session --provider <name>        put the gh wrapper first on PATH for that provider's agent sessions
-  identity path|token                       the GitHub App wrapper dir, or a token (identity: app)
+  identity session [--shell [--profile <file>]] [--provider <name>]
+                                            put the agent-aware gh/git wrapper first on PATH: --shell configures your
+                                            shell profile (and Paseo launcher) for all providers (claude, agy, codex),
+                                            staying transparent in human shells; --provider claude also writes
+                                            .claude/settings.local.json
+  identity run -- <command...>              run any agent CLI with the gh/git wrapper first on PATH and APM_IDENTITY=app
+  identity path|token [--optional]          the GitHub App wrapper dir, or a token (identity: app)
   memory path|check                         the verifier memory file, and its size and sections
   memory add --section <${Object.keys(SECTIONS).join("|")}> [--] "<entry>"
   memory collect --pr <n>|--issue <n>       add the lessons a verifier proposed in its latest apm:report comment
@@ -202,7 +207,9 @@ const FLAGS = {
   "identity prompt": { "--name": true, "--org": true },
   "identity keys": { "--client-id": true, "--pem": true, "--slug": true },
   setup: { "--provider": true, "--prune-labels": false, "--dry-run": false },
-  "identity session": { "--provider": true },
+  "identity session": { "--provider": true, "--shell": false, "--profile": true },
+  "identity token": { "--optional": false },
+  "identity run": {},
   audit: { "--dry-run": false },
   ci: { "--timeout": true, "--head": true, "--json": false },
   dispatch: { "--dry-run": false },
@@ -409,7 +416,7 @@ async function identityCommand(sub) {
     try {
       claudePath = JSON.parse(fs.readFileSync(path.join(root, ".claude", "settings.local.json"), "utf8")).env?.PATH;
     } catch {}
-    const ghFirst = first(process.env.PATH) || first(claudePath);
+    const ghFirst = first(process.env.PATH) || first(claudePath) || ident.shellHasWrapper();
     const done = (b) => (b ? "[x]" : "[ ]");
     const keyNote = !keys ? "" : facts.error === "keys" ? ` (keys saved, but ${facts.detail})` : !facts.app ? ` (keys saved, not checked: ${facts.detail})` : "";
     const perms = facts?.installation ? ident.missingPermissions(facts.installation.permissions, ident.requiredPermissions({ hasWorkflows })) : null;
@@ -430,7 +437,7 @@ async function identityCommand(sub) {
         `${done(facts?.installed)} 3. Install the App on ${slug} only (before or after step 2)${facts?.installUrl ? `: ${facts.installUrl}` : " (\"Install App\" on the App's page)"}.`,
         `${done(perms && !perms.length)} 4. The installation has accepted those permissions${perms?.length ? ` (missing: ${ident.permissionLines(Object.fromEntries(perms.map((m) => [m.name, m.want]))).join(", ")}; when you change an App's permissions later, its owner accepts them on the installation's page)` : ""}.`,
         `${done(config.identity === "app")} 5. identity: app and appSlug in your .github/apm.yml (automatic: step 2 sets them).`,
-        `${done(ghFirst)} 6. Agent sessions run the gh wrapper first: apm-flow identity session --provider <claude|codex>.`,
+        `${done(ghFirst)} 6. Agent sessions run the gh wrapper first: apm-flow identity session --shell (all providers) or --provider claude.`,
         `${done(gitViaGh)} 7. git pushes with gh's credentials: gh auth setup-git.`,
         "",
         `Next: ${next}`,
@@ -496,9 +503,25 @@ async function identityCommand(sub) {
   }
   if (sub === "session") {
     const provider = option("--provider", null);
+    const useShell = flag("--shell");
+    const profile = option("--profile", null);
+    if (!provider && !useShell && !profile) fail("identity session --shell [--profile <file>] | --provider <claude|agy|codex|…>");
+    if (useShell || profile || (provider && provider !== "claude")) {
+      const targets = profile ? [profile] : ident.defaultShellProfiles();
+      for (const f of targets) {
+        const { changed } = ident.upsertShellWrapper(f, WRAPPER_DIR);
+        console.log(`${changed ? "updated" : "already set"} ${f} (${WRAPPER_DIR})`);
+      }
+      if (!profile) {
+        const paseoCfg = ident.updatePaseoConfigWrapper(undefined, WRAPPER_DIR);
+        if (paseoCfg.updated.length) console.log(`updated ${paseoCfg.file} (agents.providers.${paseoCfg.updated.join(", ")}.env.PATH)`);
+      }
+      console.log("The wrapper activates only inside agent sessions (claude, agy, codex, Paseo, APM_ROLE) on `identity: app` repos; your own human shell is unaffected. Restart agent sessions (and Paseo daemon if used) to pick it up.");
+      if (!provider || provider !== "claude") return;
+    }
     if (provider === "claude") {
       const file = path.join(root, ".claude", "settings.local.json");
-      if (isTracked(root, ".claude/settings.local.json")) fail(".claude/settings.local.json is committed in this repository; a local PATH does not belong there. Start Claude Code with the wrapper first on PATH instead.");
+      if (isTracked(root, ".claude/settings.local.json")) fail(".claude/settings.local.json is committed in this repository; a local PATH does not belong there. Run apm-flow identity session --shell instead.");
       let settings = {};
       if (fs.existsSync(file)) {
         try {
@@ -508,9 +531,9 @@ async function identityCommand(sub) {
         }
       }
       // Claude Code does not expand variables in env, so without an env.PATH already there this is a copy of the
-      // current PATH: rerun after changing it.
+      // current PATH: rerun after changing it. Strip any stale */workflow/identity/bin entries before prepending.
       const snapshot = !settings.env?.PATH;
-      const rest = (settings.env?.PATH || process.env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR);
+      const rest = (settings.env?.PATH || process.env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR && !ident.isWrapperDir(d));
       settings.env = { ...(settings.env || {}), PATH: [WRAPPER_DIR, ...rest].join(path.delimiter) };
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
@@ -519,10 +542,19 @@ async function identityCommand(sub) {
       if (snapshot) console.log("env.PATH is a copy of your current PATH (Claude Code does not expand $PATH there): run this again after you change PATH.");
       return;
     }
-    if (provider) return console.log(`Start ${provider} with ${WRAPPER_DIR} first on PATH, for example: PATH="${WRAPPER_DIR}:$PATH" ${provider}. Put it in the environment that launches ${provider} for this repository (a wrapper script, launchd unit or terminal profile), not in your own shell for everything.`);
-    fail("identity session --provider <claude|codex|…>");
   }
-  fail("identity guide|prompt|keys|session|path|token");
+  if (sub === "run") {
+    const cmd = positional(2);
+    if (!cmd.length) fail("identity run -- <command...>");
+    const rest = (process.env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR && !ident.isWrapperDir(d));
+    const r = spawnSync(cmd[0], cmd.slice(1), {
+      stdio: "inherit",
+      env: { ...process.env, PATH: [WRAPPER_DIR, ...rest].join(path.delimiter), APM_IDENTITY: "app" },
+    });
+    if (r.error) fail(`${cmd[0]}: ${r.error.message}`);
+    process.exit(r.status ?? 1);
+  }
+  fail("identity guide|prompt|keys|session|run|path|token");
 }
 
 // Sets keys ("a.b" for nested ones) in the maintainer's own .github/apm.yml, keeping its comments and the rest.
@@ -1227,7 +1259,20 @@ async function main() {
 
     case "identity": {
       if (sub === "path") return console.log(WRAPPER_DIR);
-      if (sub === "token") return process.stdout.write(await token(repoSlug(repoRoot())));
+      if (sub === "token") {
+        if (flag("--optional")) {
+          let root;
+          try {
+            root = repoRoot();
+            const cfg = loadConfig(root);
+            if (cfg.identity !== "app") return;
+          } catch {
+            return;
+          }
+          return process.stdout.write(await token(repoSlug(root)));
+        }
+        return process.stdout.write(await token(repoSlug(repoRoot())));
+      }
       if (sub === "facts") return console.log(JSON.stringify(await ident.appFacts(option("--slug", null) || repoSlug(repoRoot()))));
       return identityCommand(sub);
     }

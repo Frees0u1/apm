@@ -23,6 +23,7 @@ With `agentPrefix: true` in `apm-flow config`, every title, body and comment on 
 - Run the repository's test command (`commands.test`) and get it fully passing before committing. Follow the repository's own release steps (e.g. asset version bumps) from its `AGENTS.md`.
 - After every push, CI runs on the PR. `apm-flow ci <n>` waits for it on the head commit: exit 0 is green (or no CI), 1 a failed check to fix like a review finding (`gh run view <run id> --log-failed`), 3 still running. Never weaken or skip a check to make it pass.
 - The PR body has four parts: what users will notice, how it works, how far it is verified (tests only vs. real environment), and known limits. Reuse the existing PR if there is one.
+- Open it with its human reviewer, the first entry of `maintainers` in `apm-flow config`: `gh pr create … --reviewer <login>` (with `--draft` too). Check GitHub recorded it with `gh pr view <pr> --json author,reviewRequests`; if not, request it with `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/requested_reviewers -f 'reviewers[]=<login>'`. GitHub refuses the PR's own author as reviewer: when you are signed in as that maintainer, leave it out and say so in the PR body. Put any other refusal's exact message in the PR body.
 
 ## 1. Round one: self-review with ponytail-review
 

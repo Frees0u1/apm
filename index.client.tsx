@@ -19,7 +19,7 @@ export default function contribute(client: PluginClientContext) {
     client.addSidebarHeaderItem({ id: ID, title: "APM", Component: Item }),
     // New request (docs/design.md 6.1): from the command center, and as /request in a board repository's checkout.
     client.addCommandCenterItem({
-      id: "apm.request", title: "New request", icon: "Plus", context: "global", keywords: ["issue", "request", "apm", "file"],
+      id: "apm-request", title: "New request", icon: "Plus", context: "global", keywords: ["issue", "request", "apm", "file"],
       onSelect: ({ openScreen }) => openScreen({ screenId: ID, params: { compose: nonce() } }),
     }),
     client.addSlashCommand({

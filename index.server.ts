@@ -5,16 +5,17 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  acceptDesign, agentStats, apmSettings, approvePr, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
+  acceptDesign, agentStats, apmSettings, apmView, approvePr, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, overseerItems, overseers, prSummary,
   reopenRequest, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, selfApprovePr, statsCheckouts, submitRequest, undoRequest, whoami,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
-import { gh, whoami as ghWhoami } from "./server/gh";
+import { checkRepo, gh, whoami as ghWhoami } from "./server/gh";
 import { allWorkflows, clearWorkflowCache, repoWorkflow } from "./server/workflow";
 import { clearFormatCache, repoFormats as formatsOf } from "./server/formats";
 import { createIntake } from "./server/intake";
 import { remoteRepo } from "./server/logic";
+import { readOverseers } from "./server/overseer";
 import { createStats, primaryOf, runBundled } from "./server/stats";
 
 const run = promisify(execFile);
@@ -41,7 +42,9 @@ async function issueTitles(repo: string, numbers: number[]): Promise<Record<numb
 
 export default function contribute(server: PluginServerContext) {
   useStore(server.registerSettings(apmSettings));
-  // Agent statistics (docs/design.md section 7).
+  // Board view choices (collapsed lanes), stored apart from the settings the Settings form edits.
+  server.registerSettings(apmView);
+  // Agent statistics (docs/design.md section 8).
   const stats = createStats({
     settings: readSettings,
     remoteOf,
@@ -146,6 +149,16 @@ export default function contribute(server: PluginServerContext) {
     return { ok: true as const };
   });
   server.handle(prSummary, ({ repo, number }) => board.summarize(repo, number));
+  // Each repository's overseer, from this host's state directory (docs/design.md section 7).
+  server.handle(overseers, async () => {
+    const { repos } = await readSettings();
+    return { overseers: await readOverseers(repos) };
+  });
+  server.handle(overseerItems, async ({ repo }) => {
+    await checkRepo(repo); // only configured repositories, before touching the state directory
+    const [o] = await readOverseers([repo]);
+    return { open: await board.openDispatched(repo, o.dispatched) };
+  });
   server.handle(agentStats, (input, { paseo }) => stats.agentStats(paseo, input));
   server.handle(statsCheckouts, (_input, { paseo }) => stats.checkouts(paseo));
   server.handle(checkCheckouts, ({ checkouts }) => stats.check(checkouts));
