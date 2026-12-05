@@ -210,7 +210,8 @@ export function withResultFormat(args, provider) {
 const resultObject = (text) => {
   try {
     const r = JSON.parse(text);
-    return r && typeof r === "object" && !Array.isArray(r) && ("response" in r || "usage" in r) ? r : null;
+    // agy's result carries its conversation id or status beside the response or usage; a stray JSON line does not.
+    return r && typeof r === "object" && !Array.isArray(r) && ("response" in r || "usage" in r) && ("conversation_id" in r || "status" in r) ? r : null;
   } catch {
     return null;
   }

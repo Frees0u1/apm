@@ -196,12 +196,13 @@ test("stats: agy's JSON result gives the agent's text and its usage", () => {
   assert.deepEqual([r.run.id, r.run.status, r.run.durationSeconds, r.run.turns], ["c-1", "SUCCESS", 125.5, 7]);
   assert.equal(parseAgyResult("killed by the timeout\n{not json").run, null);
   assert.equal(parseAgyResult('{"other": 1}').run, null);
+  assert.equal(parseAgyResult(`${agyLine(report)}\n{"usage": {"input_tokens": 1}}`).run.id, "c-1"); // a stray JSON line after the result is not it
   // A failed run: the status and error come last, where the rate-limit check looks.
   const limited = parseAgyResult(JSON.stringify({ status: "ERROR", response: "", error: "Quota exceeded, try again at 11:18 PM", usage: {} }));
   assert.equal(limited.text, "agy status ERROR: Quota exceeded, try again at 11:18 PM");
   assert.ok(isRateLimited(limited.text));
   // A result printed over several lines.
-  const pretty = parseAgyResult(`note\n${JSON.stringify({ response: report, usage: { input_tokens: 5, output_tokens: 1 } }, null, 2)}`);
+  const pretty = parseAgyResult(`note\n${JSON.stringify({ status: "SUCCESS", response: report, usage: { input_tokens: 5, output_tokens: 1 } }, null, 2)}`);
   assert.equal(pretty.text, `${report}\nnote`);
   assert.equal(pretty.run.tokens.input, 5);
   // The flag is added once, and not over a command that already sets it.
@@ -228,7 +229,7 @@ test("stats: the dispatcher records an agy run in runs.jsonl, and stats counts i
   assert.match(fs.readFileSync(logFile, "utf8"), /--- agy response ---\n/); // the log reads as text too
   const killed = path.join(tmp, "killed.log");
   fs.writeFileSync(killed, "working\n");
-  assert.deepEqual(agentResult(agy, killed, "working"), { output: "working\nagy printed no result (killed by the timeout, or it crashed), so its text and usage are unknown.", run: null });
+  assert.deepEqual(agentResult(agy, killed, "working"), { output: "working\nagy printed no JSON result (killed by the timeout, crashed, or its command sets another output format); its usage is not recorded.", run: null });
   const job = { phase: "implement", issue: 51, model: "gemini-4-neon-high" };
   const rec = usageRecord(job, agy, run, { start: "2026-12-05T10:00:00.000Z", end: "2026-12-05T10:03:00.000Z", pr: 60 });
   assert.deepEqual([rec.provider, rec.pool, rec.model, rec.role, rec.phase, rec.issue, rec.pr], ["agy", "gemini", "gemini-4-neon-high", "implementer", "implement", 51, 60]);

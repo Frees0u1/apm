@@ -192,7 +192,7 @@ export function agentResult(provider, logFile, output) {
     raw = fs.readFileSync(logFile, "utf8");
   } catch {}
   const parsed = provider.result.parse(raw);
-  if (!parsed.run) return { output: `${output}\n${provider.name} printed no result (killed by the timeout, or it crashed), so its text and usage are unknown.`, run: null };
+  if (!parsed.run) return { output: `${output}\n${provider.name} printed no JSON result (killed by the timeout, crashed, or its command sets another output format); its usage is not recorded.`, run: null };
   try {
     fs.appendFileSync(logFile, `\n--- ${provider.name} response ---\n${parsed.text}\n`);
   } catch {}
@@ -326,7 +326,8 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   const { code } = ran;
   const { output, run } = agentResult(provider, logFile, ran.output);
   const { report: result, errors } = reportFor(job, output);
-  if (run) {
+  // A run that used no tokens (refused at once, e.g. on its quota) is not a run to count.
+  if (run && Object.values(run.tokens).some((n) => n > 0)) {
     try {
       recordRun(path.join(dir, RUN_LOG), usageRecord(job, provider, run, { start: startedAt, end: new Date().toISOString(), pr: result?.pr }));
     } catch (e) {

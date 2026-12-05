@@ -7,7 +7,7 @@ Issue #44 asks, for the overseer and each kind of agent it dispatches, for stati
 1. **No new storage is needed for Claude Code and Codex.** Both CLIs already write a full transcript on the machine that ran the agent, with the model, token usage and a timestamp per model call. `apm-flow stats` reads those transcripts. It records nothing and costs nothing until it runs, which is what keeps it optional.
 2. **Role, issue and phase can be recovered reliably** from the prompts the kit itself writes ("phase implement", "run its "land" phase for PR #14 (issue #6)") and from Claude Code's subagent metadata (`agentType: apm-verifier`, `description`, `spawnDepth`, `parentAgentId`). An implementer the overseer calls back to land is a separate lander run, because the call-back arrives as a new prompt. A reviewer started by an implementer inherits the implementer's issue.
 3. **Cost is an estimate at API list prices.** On a subscription nothing is billed per token, so the figure compares roles and issues, it is not a bill. The built-in list covers current Claude models. Other models (Codex) are priced through `stats.prices`, or shown as unpriced (`*`). Gemini models (agy runs the dispatcher recorded) are priced through `stats.prices` too.
-4. **Antigravity (`agy`) is the gap.** Its conversations are protobuf blobs in SQLite (`~/.gemini/antigravity-cli/conversations/*.db`), which is not a format to depend on. `agy -p --output-format json` does report `usage`, `duration_seconds` and `num_turns` at the end of a run. The dispatcher now runs agy with that flag and records each run's usage in `runs.jsonl` (issue #51); agy agents started any other way are still not counted.
+4. **Antigravity (`agy`) needs a recorder.** Its conversations are protobuf blobs in SQLite (`~/.gemini/antigravity-cli/conversations/*.db`), which is not a format to depend on. `agy -p --output-format json` does report `usage`, `duration_seconds` and `num_turns` at the end of a run. The dispatcher now runs agy with that flag and records each run's usage in `runs.jsonl` (issue #51); agy agents started any other way are still not counted.
 5. **"Time" is active time:** the sum of the gaps between transcript entries, leaving out any gap over 30 minutes (waiting for a maintainer or a call-back). Long tool calls such as the CI gate stay in.
 
 ## What each source holds
@@ -65,7 +65,7 @@ What this already shows: cache reads dominate the token count, and implementers 
 - `--since` counts only activity inside the window, also for a session that started before it. A bare date (`2026-12-01`) is UTC midnight.
 - Fast mode (`usage.speed: "fast"`, a higher price) is priced at the standard rate.
 - Codex totals are per session. A Codex session that worked on two issues counts once, under the first.
-- An agy run counts only when `apm-flow dispatch` started it, as a whole, when it ended inside `--since`; its time is agy's own `duration_seconds`. A run killed by the timeout prints no result and is not recorded. A run on the provider's default model (no `{model}`) is recorded without a model and stays unpriced.
+- An agy run counts only when `apm-flow dispatch` started it, as a whole, when it ended inside `--since`; its time is agy's own `duration_seconds`. agy prints its result only at the end, so its log fills only then, and a run killed by the timeout prints no result and is not recorded; nor is a run that used no tokens (refused on its quota). A run on the provider's default model (no `{model}`) is recorded without a model and stays unpriced.
 
 ## Follow-up slices
 
