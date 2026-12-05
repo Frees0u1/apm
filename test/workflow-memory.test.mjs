@@ -51,7 +51,7 @@ test("memory: verifier proposals are read from the Memory section only, known se
 });
 
 test("doctor: more than one apm-flow on PATH is a warning, symlinks to one copy are not", () => {
-  const real = { "/a/bin/apm-flow": "/a/lib/paseo-apm/bin/apm-flow.mjs", "/b/bin/apm-flow": "/b/lib/paseo-apm/bin/apm-flow.mjs", "/c/apm-flow": "/a/lib/paseo-apm/bin/apm-flow.mjs" };
+  const real = { "/a/bin/apm-flow": "/a/lib/apm/bin/apm-flow.mjs", "/b/bin/apm-flow": "/b/lib/apm/bin/apm-flow.mjs", "/c/apm-flow": "/a/lib/apm/bin/apm-flow.mjs" };
   const rp = (f) => real[f];
   assert.equal(cliCopiesCheck(["/a/bin/apm-flow", "/c/apm-flow", ""], rp).ok, true);
   const two = cliCopiesCheck(["/a/bin/apm-flow", "/b/bin/apm-flow"], rp);

@@ -1,4 +1,4 @@
-# paseo-apm
+# apm
 
 APM (Agent Program Manager) is two things that share one spec, for GitHub repositories where people and AI agents share the work:
 
@@ -48,7 +48,7 @@ The overseer skill runs the loop: it dispatches implementers, sends an independe
 You need [Node.js](https://nodejs.org) 22+ and [git](https://git-scm.com/downloads). `apm-flow setup` tells you about anything else it needs: the [GitHub CLI](https://cli.github.com) 2.48+ signed in with `gh auth login`, and an agent CLI ([Claude Code](https://claude.com/claude-code) or [Codex](https://github.com/openai/codex)). Then three commands:
 
 ```sh
-npm install -g github:Frees0u1/paseo-apm     # the newest code; pin a release with #v<version> (see Releases); a fork uses its own owner
+npm install -g github:Frees0u1/apm           # the newest code; pin a release with #v<version> (see Releases); a fork uses its own owner
 cd your-repo                                 # the folder you cloned your GitHub repository into
 apm-flow setup
 ```
@@ -73,7 +73,11 @@ When it passes, it ends with **What is left**, only the items that apply, in ord
 
 You can also hand all of it to your agent. Paste this into Claude Code or Codex, opened in your repository:
 
-> Set up the APM workflow kit in this repository: run `npm install -g github:Frees0u1/paseo-apm`, then `apm-flow setup`. If it prints STOP, do what it says when it is a command you can run here, or tell me exactly what I must do; then run it again. When it passes, tell me to restart this session. In the new session I will ask you to run the apm-setup skill, which does the rest.
+> Set up the APM workflow kit in this repository: run `npm install -g github:Frees0u1/apm`, then `apm-flow setup`. If it prints STOP, do what it says when it is a command you can run here, or tell me exactly what I must do; then run it again. When it passes, tell me to restart this session. In the new session I will ask you to run the apm-setup skill, which does the rest.
+
+The global npm package is named `apm`. If you installed the older `paseo-apm` package, remove it with `npm uninstall -g paseo-apm` before installing the new package. If you configured the GitHub App wrappers, run `apm-flow identity session --shell` again after installing. For repository-local Claude Code wrappers, also run `apm-flow identity session --provider claude`. Restart sessions so they load the new wrapper path.
+
+If your GitHub repository was renamed, see the [local migration steps](workflow/spec/config.md).
 
 The steps `apm-flow setup` runs, by hand: `apm-flow init`, `apm-flow labels sync`, `apm-flow skills install --provider claude` (and/or `codex`), `apm-flow doctor`.
 
@@ -188,8 +192,8 @@ Agents act as your `gh` login by default. **Give them a bot identity**: with `id
 
 | You want | Install | Then |
 |---|---|---|
-| The board only | `paseo plugin install git:<owner>/paseo-apm` | choose repositories in the board; no workflow CLI needed |
-| An interactive overseer in Claude Code | `npm i -g github:<owner>/paseo-apm` | `apm-flow skills install --provider claude`; start `APM_ROLE=overseer claude`, then "run the overseer" |
+| The board only | `paseo plugin install git:<owner>/apm` | choose repositories in the board; no workflow CLI needed |
+| An interactive overseer in Claude Code | `npm i -g github:<owner>/apm` | `apm-flow skills install --provider claude`; start `APM_ROLE=overseer claude`, then "run the overseer" |
 | Codex | the same CLI | `apm-flow skills install --provider codex`; Codex runs work-issue, polish-pr and the verifier |
 | Unattended runs | the same CLI | `schedule.jobs: [dispatch]` in `.github/apm.yml`, then `apm-flow schedule install` |
 
@@ -301,7 +305,7 @@ CI runs typecheck, tests and lint on every pull request. `apm-flow labels check`
 
 **Versions.** `main` is installed as a build named `<major>.<minor>.<x>-<short hash>`, for example `0.5.13-0211f54`: the latest release tag's major and minor, `x` the commits on `main` since that tag, and the merged commit's short hash. This repository's post-merge steps install it with `node scripts/pack-main.mjs` (a copy of the merged commit is stamped; nothing is committed per merge, so concurrent PRs never conflict on `package.json`), and `apm-flow version`, the installed skills and `apm-flow doctor` (skills built for another version) show which merge a machine runs. Only a manual release moves the minor.
 
-**Release.** One PR bumps `version` in `package.json` and moves the CHANGELOG entries under `## [<version>] - <date>`. When it merges, the Release workflow tags `v<version>` and publishes a GitHub Release with that section; users then install `github:<owner>/paseo-apm#v<version>`. Never tag by hand ([CONTRIBUTING.md](CONTRIBUTING.md#release)).
+**Release.** One PR bumps `version` in `package.json` and moves the CHANGELOG entries under `## [<version>] - <date>`. When it merges, the Release workflow tags `v<version>` and publishes a GitHub Release with that section; users then install `github:<owner>/apm#v<version>`. Never tag by hand ([CONTRIBUTING.md](CONTRIBUTING.md#release)).
 
 **Keep the README in step.** A change to anything a user sees (a command or flag, a config key, a skill's behavior, the workflow, CI, install or release) updates this README in the same pull request, along with the CHANGELOG and the spec. Agents follow the same rule from [AGENTS.md](AGENTS.md).
 

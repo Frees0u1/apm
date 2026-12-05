@@ -12,6 +12,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Upgrade notes
 
+- The GitHub repository is now `Frees0u1/apm`. Install the CLI with `npm install -g github:Frees0u1/apm` and the Paseo board with `paseo plugin install git:Frees0u1/apm`. The npm package is also renamed to `apm`. Uninstall the old global package before installing the new one, then refresh any configured GitHub App wrapper paths. Existing checkouts can update `origin` with `git remote set-url origin https://github.com/Frees0u1/apm.git` and follow the [repository rename instructions](workflow/spec/config.md) to migrate local state, GitHub App keys and board settings.
 - Landing now takes the merge lock and follows `preMerge` steps (apm-work-issue, apm-polish-pr, the overseer skill): run `apm-flow skills update --provider <name>` and restart overseer sessions. A lander on older skills does not take the lock, so upgrade every machine that lands.
 - The apm-work-issue, apm-polish-pr and apm-overseer skills changed (the reviewer is set when a PR is created): run `apm-flow skills update --provider <name>` and restart agent sessions.
 - The apm-work-issue, apm-overseer and verifier instructions changed for design review: run `apm-flow skills update --provider <name>` and restart overseer sessions. Design agents upload screenshots with `gh pr create --attach` / `gh pr edit --attach`, so their machine needs GitHub CLI 2.99.0 or newer.

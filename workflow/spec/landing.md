@@ -55,6 +55,8 @@ A repository adds its own post-merge steps (deploy, smoke tests, cache purges, r
 - **Limits:** the steps add to the kit's rules and never loosen them. A step never pushes to the default branch, approves anything or skips the cleanup.
 - **Failure:** stop at the failed step and follow "When a step fails" in section 2: "merged, post-merge step <n> failed: <reason>".
 
+When a merge renames the global npm package that supplies `apm-flow`, remove the previous package before installing the replacement. Refresh any configured GitHub App wrapper paths because they are inside the installed package directory.
+
 The APM repository's [post-merge steps](../../.github/apm/post-merge.md) update the board on the landing host when its files change. Git installs update through Paseo. Directory installs pull and reload from the configured plugin checkout. Paseo stages Git installs and updates with the build declared in `paseo-plugin.json`.
 - **Missing file:** with `postMerge` set and the file absent on the default branch, that is a failed step too. `apm-flow doctor` warns ahead of time when the file is missing from the checkout it runs in.
 
