@@ -1075,10 +1075,12 @@ async function main() {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
       const config = loadConfig(repoRoot());
       const base = option("--base", review.defaultBase(config.root));
-      // A headless agy reviewer gets the repository's read-only rules for this checkout (issue #58).
+      // A headless agy reviewer gets the repository's read-only rules for this checkout (issue #58), filled in from
+      // the primary checkout's config, not the branch's.
       let slices;
       try {
-        slices = review.plan(config, review.changedFiles(config.root, base), { base, settingsFor: (p) => agy.settingsFor(config, p, "reviewer", config.root) });
+        const primary = loadConfig(primaryRoot(config.root));
+        slices = review.plan(config, review.changedFiles(config.root, base), { base, settingsFor: (p) => agy.settingsFor(primary, p, "reviewer", config.root) });
       } catch (e) {
         fail(e.message);
       }
@@ -1089,10 +1091,11 @@ async function main() {
       const role = option("--role", "");
       if (!role) fail("agy-settings --role <role> [--cwd <dir>]");
       const cwd = path.resolve(option("--cwd", process.cwd()));
-      // The config, the rules and the paths all come from the repository <dir> belongs to.
+      // The rules, the paths and the commands all come from the primary checkout of <dir>'s repository, never from a
+      // PR branch's own config, which could widen what its verifier may read.
       let config;
       try {
-        config = loadConfig(repoRoot(cwd));
+        config = loadConfig(primaryRoot(cwd));
       } catch (e) {
         fail(e.message);
       }

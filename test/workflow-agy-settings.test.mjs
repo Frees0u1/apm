@@ -82,8 +82,10 @@ test("agy settings: --settings is added once, never over a command's own", () =>
   assert.deepEqual(withSettings(["agy", "--settings", "/mine.json"], "/s/f.json"), ["agy", "--settings", "/mine.json"]);
   assert.deepEqual(withSettings(["agy", "--settings=/mine.json"], "/s/f.json"), ["agy", "--settings=/mine.json"]);
   assert.deepEqual(withSettings(["claude", "-p"], null), ["claude", "-p"]);
+  assert.deepEqual(withSettings(["agy", "-p", "--", "the prompt"], "/s/f.json"), ["agy", "-p", "--settings", "/s/f.json", "--", "the prompt"]);
   assert.equal(settingsFor({}, { name: "claude", command: ["claude", "-p"] }, "verifier", process.cwd()), null);
   assert.ok(isAgy({ name: "gemini", command: ["agy", "-p", "{prompt}"] }));
+  assert.ok(isAgy({ name: "gemini", command: ["/opt/bin/agy", "-p"] }));
   assert.ok(!isAgy({ name: "claude", command: ["claude"] }));
   assert.deepEqual(["implement", "revise", "land"].map((phase) => agentRole({ phase })), ["implementer", "implementer", "lander"]);
 });
@@ -115,6 +117,8 @@ test("agy settings: written per role and directory with real absolute paths, fro
     const config = { commands: { test: "npm test" }, providers: {} };
     assert.equal(settingsSource(root).source, "kit");
     const file = writeRoleSettings(config, "implementer", wt);
+    // A filled-in value that opens everything is refused: a skills directory of "/" or the home directory.
+    for (const user of ["/", "~"]) assert.throws(() => writeRoleSettings({ ...config, providers: { agy: { skillsDir: { user } } } }, "implementer", wt), /would allow everything on this machine/);
     const real = fs.realpathSync(root);
     assert.ok(file.startsWith(fs.realpathSync(state)) || file.startsWith(state));
     const { permissions } = read(file);

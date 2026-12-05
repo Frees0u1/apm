@@ -147,6 +147,10 @@ export function writeRoleSettings(config, role, cwd = process.cwd()) {
   const { spec } = loadSettings(root);
   const vars = placeholderValues(config, cwd);
   const { allow, deny } = renderRules(spec, role, vars);
+  // A filled-in value can still open everything (a skills directory of "/" or the home directory): refuse it.
+  const home = realPath(process.env.HOME || os.homedir());
+  const wide = [...wildcardRules({ groups: { r: { allow } } }), ...allow.filter((r) => /^(read_file|write_file)\(/.test(r) && r.slice(r.indexOf("(") + 1, -1) === home)];
+  if (wide.length) throw new Error(`${AGY_SETTINGS_PATH}: role "${role}" would allow everything on this machine: ${wide.join(", ")}`);
   const dir = path.join(stateDir(root), "agy-settings");
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${role}-${dirKey(vars.worktree)}.json`);
@@ -157,11 +161,13 @@ export function writeRoleSettings(config, role, cwd = process.cwd()) {
 // Adds `--settings <file>` to an agy command, unless the command already names its own settings.
 export function withSettings(args, file) {
   if (!file || args.some((a) => a === "--settings" || a.startsWith("--settings="))) return [...args];
-  return [...args, "--settings", file];
+  // Before a `--`, after which agy would read it as part of the prompt.
+  const end = args.indexOf("--");
+  return end < 0 ? [...args, "--settings", file] : [...args.slice(0, end), "--settings", file, ...args.slice(end)];
 }
 
 // An agy run: the built-in provider, or another name whose command starts agy.
-export const isAgy = (provider) => provider?.name === "agy" || provider?.command?.[0] === "agy";
+export const isAgy = (provider) => provider?.name === "agy" || (typeof provider?.command?.[0] === "string" && path.basename(provider.command[0]) === "agy");
 
 // The agy settings file for a role's run, or null for another provider.
 export const settingsFor = (config, provider, role, cwd) => (isAgy(provider) ? writeRoleSettings(config, role, cwd) : null);
