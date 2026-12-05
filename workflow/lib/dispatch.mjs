@@ -181,9 +181,10 @@ export function runAgent(provider, args, cwd, logFile, timeoutMs, { bot = false 
   });
 }
 
-// A provider with a structured result (agy's --output-format json) prints the agent's text inside it. Returns the text
-// the run is judged by (its report, a rate limit) and the usage to record, or the plain output and null. The whole log
-// is parsed, since the result line can be longer than the tail runAgent returns.
+// A provider with a structured result (agy's --output-format json) prints the agent's text inside it, only at the end.
+// Returns the text the run is judged by (its report, a rate limit) and the usage to record, or the plain output and
+// null. The whole log is parsed, since the result line can be longer than the tail runAgent returns. The text is also
+// appended to the log, so the log a blocker comment points to reads as text.
 export function agentResult(provider, logFile, output) {
   if (!provider.result?.parse) return { output, run: null };
   let raw = output;
@@ -191,7 +192,11 @@ export function agentResult(provider, logFile, output) {
     raw = fs.readFileSync(logFile, "utf8");
   } catch {}
   const parsed = provider.result.parse(raw);
-  return parsed.run ? { output: parsed.text.slice(-40000), run: parsed.run } : { output, run: null };
+  if (!parsed.run) return { output: `${output}\n${provider.name} printed no result (killed by the timeout, or it crashed), so its text and usage are unknown.`, run: null };
+  try {
+    fs.appendFileSync(logFile, `\n--- ${provider.name} response ---\n${parsed.text}\n`);
+  } catch {}
+  return { output: parsed.text.slice(-40000), run: parsed.run };
 }
 
 // One runs.jsonl line (stats.mjs recordRun) for a dispatched run.

@@ -7,6 +7,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, issueFromDir, parseSince, priceFor, readClaude, readRunLog, recordRun } from "../workflow/lib/stats.mjs";
 import { agentResult, usageRecord } from "../workflow/lib/dispatch.mjs";
 import { parseAgyResult, resolveProvider, withResultFormat } from "../workflow/lib/providers.mjs";
+import { isRateLimited } from "../workflow/lib/protocol.mjs";
 
 const user = (t, text, extra = {}) => ({ type: "user", timestamp: t, message: { role: "user", content: text }, ...extra });
 const toolResult = (t) => ({ type: "user", timestamp: t, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "x", content: "ok" }] } });
@@ -190,15 +191,25 @@ const agyLine = (response, usage = { input_tokens: 20000, output_tokens: 300, th
 test("stats: agy's JSON result gives the agent's text and its usage", () => {
   const report = 'Done.\n```apm-report\n{"v":1}\n```';
   const r = parseAgyResult(`warming up\n${agyLine(report)}\n`);
-  assert.equal(r.text, `warming up\n${report}`);
+  assert.equal(r.text, `${report}\nwarming up`); // the response first, the other output after it
   assert.deepEqual(r.run.tokens, { input: 4000, output: 350, cacheRead: 16000, cacheWrite: 0, cacheWrite1h: 0 }); // cache reads are inside input_tokens
   assert.deepEqual([r.run.id, r.run.status, r.run.durationSeconds, r.run.turns], ["c-1", "SUCCESS", 125.5, 7]);
   assert.equal(parseAgyResult("killed by the timeout\n{not json").run, null);
   assert.equal(parseAgyResult('{"other": 1}').run, null);
+  // A failed run: the status and error come last, where the rate-limit check looks.
+  const limited = parseAgyResult(JSON.stringify({ status: "ERROR", response: "", error: "Quota exceeded, try again at 11:18 PM", usage: {} }));
+  assert.equal(limited.text, "agy status ERROR: Quota exceeded, try again at 11:18 PM");
+  assert.ok(isRateLimited(limited.text));
+  // A result printed over several lines.
+  const pretty = parseAgyResult(`note\n${JSON.stringify({ response: report, usage: { input_tokens: 5, output_tokens: 1 } }, null, 2)}`);
+  assert.equal(pretty.text, `${report}\nnote`);
+  assert.equal(pretty.run.tokens.input, 5);
   // The flag is added once, and not over a command that already sets it.
   const agy = resolveProvider({ providers: {} }, "agy:gemini");
   assert.deepEqual(withResultFormat(["agy", "-p", "x"], agy), ["agy", "-p", "x", "--output-format", "json"]);
   assert.deepEqual(withResultFormat(["agy", "-p", "x", "--output-format=text"], agy), ["agy", "-p", "x", "--output-format=text"]);
+  assert.deepEqual(withResultFormat(["agy", "-o", "text", "-p", "x"], agy), ["agy", "-o", "text", "-p", "x"]);
+  assert.deepEqual(withResultFormat(["agy", "-p", "--", "x"], agy), ["agy", "-p", "--output-format", "json", "--", "x"]);
   assert.deepEqual(withResultFormat(["claude", "-p", "x"], resolveProvider({ providers: {} }, "claude")), ["claude", "-p", "x"]);
   // A user's command override keeps the built-in result format.
   assert.ok(resolveProvider({ providers: { agy: { command: ["agy", "-p", "{prompt}"] } } }, "agy").result.parse);
@@ -214,6 +225,10 @@ test("stats: the dispatcher records an agy run in runs.jsonl, and stats counts i
   const { output, run } = agentResult(agy, logFile, "tail only");
   assert.ok(output.endsWith(report));
   assert.equal(agentResult(resolveProvider({ providers: {} }, "claude"), logFile, "plain").output, "plain");
+  assert.match(fs.readFileSync(logFile, "utf8"), /--- agy response ---\n/); // the log reads as text too
+  const killed = path.join(tmp, "killed.log");
+  fs.writeFileSync(killed, "working\n");
+  assert.deepEqual(agentResult(agy, killed, "working"), { output: "working\nagy printed no result (killed by the timeout, or it crashed), so its text and usage are unknown.", run: null });
   const job = { phase: "implement", issue: 51, model: "gemini-4-neon-high" };
   const rec = usageRecord(job, agy, run, { start: "2026-12-05T10:00:00.000Z", end: "2026-12-05T10:03:00.000Z", pr: 60 });
   assert.deepEqual([rec.provider, rec.pool, rec.model, rec.role, rec.phase, rec.issue, rec.pr], ["agy", "gemini", "gemini-4-neon-high", "implementer", "implement", 51, 60]);

@@ -197,38 +197,50 @@ export function expandCommand(template, vars) {
   return out;
 }
 
-// The command with the provider's result-format flags appended, unless the command already sets --output-format.
+// The command with the provider's result-format flags added, unless it already sets the format (--output-format or
+// -o). They go before a `--` that ends the options, else at the end.
 export function withResultFormat(args, provider) {
   const extra = provider.result?.args || [];
-  if (!extra.length || args.some((a) => a === "--output-format" || a.startsWith("--output-format="))) return [...args];
-  return [...args, ...extra];
+  const end = args.indexOf("--");
+  const options = end < 0 ? args : args.slice(0, end);
+  if (!extra.length || options.some((a) => a === "--output-format" || a.startsWith("--output-format=") || a === "-o")) return [...args];
+  return end < 0 ? [...args, ...extra] : [...args.slice(0, end), ...extra, ...args.slice(end)];
 }
+
+const resultObject = (text) => {
+  try {
+    const r = JSON.parse(text);
+    return r && typeof r === "object" && !Array.isArray(r) && ("response" in r || "usage" in r) ? r : null;
+  } catch {
+    return null;
+  }
+};
 
 // `agy -p … --output-format json` ends with one line {conversation_id, status, response, duration_seconds, num_turns,
 // usage: {input_tokens, output_tokens, thinking_tokens, cache_read_tokens, total_tokens}}. input_tokens includes the
-// cache reads (total = input + output). Returns { text, run } where text is the output with that line replaced by the
-// response (the agent's own text, which carries its report), and run is the usage in stats.mjs token keys; thinking
-// tokens count as output. run is null when no such line is found (a run killed by the timeout prints none).
+// cache reads (total = input + output). Returns { text, run }. text is the response (the agent's own text, which carries
+// its report), then the other output lines (stderr), then the status and error when the status is not SUCCESS, so a
+// rate-limit message stays within the tail the dispatcher checks. run is the usage in stats.mjs token keys (thinking
+// tokens count as output). run is null when no result is found: a run killed by the timeout prints none.
 export function parseAgyResult(raw) {
   const lines = String(raw || "").split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i].trim();
-    if (!line.startsWith("{")) continue;
-    let r;
-    try {
-      r = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (!r || typeof r !== "object" || !("response" in r || "usage" in r)) continue;
-    const u = r.usage || {};
+    if (!lines[i].trim().startsWith("{")) continue;
+    // One line, or an object printed over several lines that ends the output.
+    let r = resultObject(lines[i]);
+    let next = i + 1;
+    if (!r && (r = resultObject(lines.slice(i).join("\n")))) next = lines.length;
+    if (!r) continue;
+    const u = r.usage && typeof r.usage === "object" ? r.usage : {};
     const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
     const cacheRead = n(u.cache_read_tokens);
     const tokens = { input: Math.max(0, n(u.input_tokens) - cacheRead), output: n(u.output_tokens) + n(u.thinking_tokens), cacheRead, cacheWrite: 0, cacheWrite1h: 0 };
-    const rest = [...lines.slice(0, i), ...lines.slice(i + 1)].join("\n").trimEnd();
-    const response = typeof r.response === "string" ? r.response : "";
+    const rest = [...lines.slice(0, i), ...lines.slice(next)].join("\n").trim();
+    const response = typeof r.response === "string" ? r.response.trimEnd() : "";
+    const error = [r.error?.message, r.error, r.message].find((x) => typeof x === "string" && x);
+    const status = r.status && r.status !== "SUCCESS" ? `agy status ${r.status}${error ? `: ${error}` : ""}` : error || "";
     return {
-      text: rest ? `${rest}\n${response}` : response,
+      text: [response, rest, status].filter(Boolean).join("\n"),
       run: { id: r.conversation_id || null, status: r.status || null, durationSeconds: Number.isFinite(r.duration_seconds) ? r.duration_seconds : null, turns: Number.isFinite(r.num_turns) ? r.num_turns : null, tokens, usage: r.usage || null },
     };
   }

@@ -1,5 +1,6 @@
 // Per-agent statistics (`apm-flow stats`): runs, time, tokens and an API-equivalent cost for each role, read from the
-// transcripts the agent CLIs already keep on this machine. Nothing is recorded by the kit and nothing runs unless asked.
+// transcripts the agent CLIs already keep on this machine, and the dispatcher's runs.jsonl for agy. Only that file is
+// recorded by the kit, and nothing here runs unless asked.
 //   Claude Code: ~/.claude/projects/<cwd as slug>/<session>.jsonl and <session>/subagents/agent-<id>.jsonl (+ .meta.json)
 //   Codex:       ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl (session_meta.cwd, cumulative token_count events)
 //   Antigravity: its conversations are binary (docs/reports/agent-stats.md), so the dispatcher records the usage agy

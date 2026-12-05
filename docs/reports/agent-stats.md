@@ -65,7 +65,7 @@ What this already shows: cache reads dominate the token count, and implementers 
 - `--since` counts only activity inside the window, also for a session that started before it. A bare date (`2026-12-01`) is UTC midnight.
 - Fast mode (`usage.speed: "fast"`, a higher price) is priced at the standard rate.
 - Codex totals are per session. A Codex session that worked on two issues counts once, under the first.
-- An agy run counts only when `apm-flow dispatch` started it, as a whole, when it ended inside `--since`; its time is agy's own `duration_seconds`. A run killed by the timeout prints no result and is not recorded.
+- An agy run counts only when `apm-flow dispatch` started it, as a whole, when it ended inside `--since`; its time is agy's own `duration_seconds`. A run killed by the timeout prints no result and is not recorded. A run on the provider's default model (no `{model}`) is recorded without a model and stays unpriced.
 
 ## Follow-up slices
 
