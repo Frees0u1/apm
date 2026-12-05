@@ -33,7 +33,7 @@ test("stats: classify reads the role, phase, issue and PR from a prompt", () => 
   assert.equal(classify("Run the code-review skill (/code-review) on the changes a...b").role, "reviewer");
   assert.equal(classify("Round 2 code review: docs slice").role, "reviewer");
   assert.equal(classify("Please verify the dashboard loads"), null);
-  assert.equal(classify("The verifier passed PR #45 on abc; Frees0u1 approved. Land it.").role, "lander");
+  assert.equal(classify("The verifier passed PR #45 on abc; alice approved. Land it.").role, "lander");
   assert.equal(classify("Implement issue #3; the verifier checks it after.").role, "implementer");
   assert.equal(issueFromDir("/repo/.worktrees/issue-9"), 9);
   assert.equal(issueFromDir("-repo--worktrees-issue-12"), 12);
@@ -49,7 +49,7 @@ test("stats: one Claude message counts once, and a call-back to land starts a la
     assistant("2026-12-04T10:00:30Z", "m2", "claude-sonnet-5-5"),
     assistant("2026-12-04T10:00:31Z", "m3", "<synthetic>"),
     // Idle for three hours, then the overseer calls it back.
-    user("2026-12-04T13:00:00Z", "The coordinator sent a message while you were working:\nFrees0u1 approved PR #14 (issue #6). Run apm-work-issue, phase land.", { isMeta: true }),
+    user("2026-12-04T13:00:00Z", "The coordinator sent a message while you were working:\nalice approved PR #14 (issue #6). Run apm-work-issue, phase land.", { isMeta: true }),
     user("2026-12-04T13:00:00Z", "<system-reminder>Your final report is delivered through SubagentHandback</system-reminder>", { isMeta: true }),
     assistant("2026-12-04T13:01:00Z", "m4"),
   ];
