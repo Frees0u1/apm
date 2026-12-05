@@ -163,6 +163,8 @@ Every agent run ends with the report envelope defined in [report.md](report.md):
 
 An implementer works in `<worktreeDir>/issue-<n>` on branch `<branchPrefix><n>` (defaults `.worktrees` and `agent/issue-`). The branch name is how a PR maps back to its issue, so agents never rename it. While a PR is worked on and reviewed, its pushed branch is never rebased or force-pushed: reviewers and the verifier refer to its commits. To catch up with the default branch, merge it.
 
+A ready, approved, same-repository PR targeting the default branch without an issue branch enters the land queue by PR number. The lander follows [the stand-alone landing flow](landing.md#stand-alone-approved-prs).
+
 The one exception is landing. Every PR is rebased onto the default branch right before it merges, and pushed with `--force-with-lease` against the approved commit, so the push fails if anything else arrived. The rebased head is what the tests ran on and what is merged ([landing.md](landing.md)).
 
 ## 7. Agent prefix

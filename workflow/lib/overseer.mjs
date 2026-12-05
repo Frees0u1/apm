@@ -11,6 +11,7 @@ import { readJson, writeJson } from "./state.mjs";
 
 export const LOCK = "overseer.json";
 export const STALE_MS = 60 * 60_000;
+export const DISPATCH_LOCK = "dispatch.lock";
 // An overseer's own records (acks/ is the signals it handled, see acks.mjs); dispatch.json (the dispatcher's),
 // deferred.txt (deferral decisions) and PAUSED* stay.
 export const OWN_RECORDS = ["agents.md", "handled.txt", "acks"];
@@ -26,6 +27,29 @@ const lockFile = (dir) => path.join(dir, LOCK);
 export function activeOverseer(dir, now = Date.now()) {
   const lock = readJson(lockFile(dir), null);
   return lock && now - Date.parse(lock.seen) < STALE_MS ? lock : null;
+}
+
+export function activeDispatcher(dir) {
+  let pid;
+  try {
+    pid = Number(fs.readFileSync(path.join(dir, DISPATCH_LOCK), "utf8"));
+    if (!Number.isInteger(pid) || pid <= 0) return null;
+    process.kill(pid, 0);
+    return pid;
+  } catch (e) {
+    return e.code === "EPERM" ? pid : null;
+  }
+}
+
+// Serialize the transition between an overseer and a scheduled dispatcher on this host.
+export function claimDispatcher(dir, { dryRun = false, now = Date.now() } = {}) {
+  return withMutex(dir, now, () => {
+    const overseer = activeOverseer(dir, now);
+    const dispatcher = activeDispatcher(dir);
+    if (overseer || dispatcher) return { ok: false, overseer, dispatcher };
+    if (!dryRun) fs.writeFileSync(path.join(dir, DISPATCH_LOCK), String(process.pid));
+    return { ok: true };
+  });
 }
 
 // The current claim as written, fresh or stale, or null: the id a holder's refresh (and watch --id) must match.
@@ -72,6 +96,8 @@ export function withMutex(dir, now, fn, name = MUTEX) {
 // maintainer's take-over); it gets a new id, which the overseer must use from then on.
 export function claimOverseer(dir, { force = false, mine = null, now = Date.now(), host = os.hostname(), id = crypto.randomBytes(4).toString("hex"), paseoAgentId = null } = {}) {
   return withMutex(dir, now, () => {
+    const dispatcher = activeDispatcher(dir);
+    if (dispatcher) return { ok: false, dispatcher };
     const current = readJson(lockFile(dir), null);
     const at = new Date(now).toISOString();
     if (mine && current?.id === mine) {
@@ -107,6 +133,7 @@ export function claimOverseer(dir, { force = false, mine = null, now = Date.now(
 // does not refresh and answers from the lock as it stands; the next refresh decides.
 export function touchOverseer(dir, id, now = Date.now()) {
   const r = withMutex(dir, now, () => {
+    if (activeDispatcher(dir)) return false;
     const lock = readJson(lockFile(dir), null);
     if (!lock || lock.id !== id) return false;
     writeJson(lockFile(dir), { ...lock, seen: new Date(now).toISOString() });

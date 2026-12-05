@@ -344,15 +344,6 @@ export const HEADLESS_ACCESS = {
       ...(has(/^Bash\(gh\b/) ? [] : ["`gh` is not allowed (permissions.allow: \"Bash(gh:*)\")"]),
     ];
   },
-  agy(read, root, local = {}) {
-    const allow = [...allowFrom(read, path.join(home(), ".gemini", "antigravity-cli", "settings.json")), ...(local.permissions?.allow || [])];
-    const has = (rule) => allow.includes(rule) || allow.includes("command(*)") ||
-      (rule === "command(git push)" && allow.includes("command(git)"));
-    return [
-      ...(has("command(git push)") ? [] : ["missing a known push allow rule (command(git push))"]),
-      ...(has("command(gh)") || allow.some((rule) => rule.startsWith("command(gh ")) ? [] : ["missing a known gh allow rule (command(gh …))"]),
-    ];
-  },
   codex(read, root, local = {}) {
     const config = read(path.join(codexHome(), "config.toml")) || "";
     // The section runs up to the next header line; values such as `writable_roots = [...]` may contain brackets.

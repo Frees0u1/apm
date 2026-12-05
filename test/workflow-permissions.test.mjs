@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { applyLocalPermissions, initPermissions, permissionLocation, readPermissions } from "../workflow/lib/permissions.mjs";
+import { applyLocalPermissions, permissionLocation, readPermissions } from "../workflow/lib/permissions.mjs";
 
 const cli = fileURLToPath(new URL("../bin/apm-flow.mjs", import.meta.url));
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, stdio: "pipe" });
@@ -13,7 +13,7 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, stdio: "pipe" });
 test("local provider profiles are shared by worktrees and isolated from other clones", (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-permissions-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-  const env = { ...process.env, XDG_CONFIG_HOME: path.join(tmp, "local config") };
+  const env = { ...process.env, XDG_CONFIG_HOME: path.join(tmp, "local config"), XDG_STATE_HOME: path.join(tmp, "local state") };
   const repo = path.join(tmp, "repo");
   const other = path.join(tmp, "other clone");
   const worktree = path.join(tmp, "worktree");
@@ -23,34 +23,34 @@ test("local provider profiles are shared by worktrees and isolated from other cl
   git(tmp, "clone", repo, other);
   const apm = (cwd, ...args) => execFileSync(process.execPath, [cli, "permissions", ...args], { cwd, env, encoding: "utf8" }).trim();
 
-  const file = apm(worktree, "path", "agy");
-  assert.equal(apm(repo, "path", "agy"), file);
-  assert.notEqual(apm(other, "path", "agy"), file);
+  const file = apm(worktree, "path", "claude");
+  assert.equal(apm(repo, "path", "claude"), file);
+  assert.notEqual(apm(other, "path", "claude"), file);
   assert.equal(fs.existsSync(file), false);
-  assert.equal(apm(repo, "init", "agy"), file);
+  assert.equal(apm(repo, "init", "claude"), file);
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { permissions: { allow: [] } });
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-  const rules = JSON.stringify({ permissions: { allow: ["command(git push)"] } });
+  const rules = JSON.stringify({ permissions: { allow: ["Bash(git push:*)"] } });
   fs.writeFileSync(file, rules);
-  apm(worktree, "init", "agy", "--example");
+  apm(worktree, "init", "claude", "--example");
   assert.equal(fs.readFileSync(file, "utf8"), rules);
   assert.equal(String(git(repo, "status", "--porcelain")), "");
   assert.equal(String(git(worktree, "status", "--porcelain")), "");
 
   const bin = path.join(tmp, "bin");
   fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, "agy"), `#!${process.execPath}\nconsole.log(JSON.stringify(process.argv.slice(2)));\n`, { mode: 0o700 });
+  fs.writeFileSync(path.join(bin, "claude"), `#!${process.execPath}\nconsole.log(JSON.stringify(process.argv.slice(2)));\n`, { mode: 0o700 });
   env.PATH = bin + path.delimiter + env.PATH;
   const args = ["-p", "literal argument with spaces"];
-  assert.deepEqual(JSON.parse(apm(worktree, "run", "agy", "--", ...args)), ["--settings", file, ...args]);
-  assert.deepEqual(JSON.parse(apm(other, "run", "agy", "--", ...args)), args);
+  assert.deepEqual(JSON.parse(apm(worktree, "run", "claude", "--", ...args)), ["--settings", file, ...args]);
+  assert.deepEqual(JSON.parse(apm(other, "run", "claude", "--", ...args)), args);
   fs.writeFileSync(file, '{"plugins":[]}');
-  const bad = spawnSync(process.execPath, [cli, "permissions", "run", "agy", "--", ...args], { cwd: worktree, env, encoding: "utf8" });
+  const bad = spawnSync(process.execPath, [cli, "permissions", "run", "claude", "--", ...args], { cwd: worktree, env, encoding: "utf8" });
   assert.notEqual(bad.status, 0);
   assert.ok(bad.stderr.includes(file));
   assert.equal(bad.stdout, "");
 
-  fs.copyFileSync(path.join(bin, "agy"), path.join(bin, "codex"));
+  fs.copyFileSync(path.join(bin, "claude"), path.join(bin, "codex"));
   fs.chmodSync(path.join(bin, "codex"), 0o700);
   const codexProfile = apm(other, "init", "codex");
   assert.deepEqual(JSON.parse(fs.readFileSync(codexProfile, "utf8")), {});
@@ -59,16 +59,31 @@ test("local provider profiles are shared by worktrees and isolated from other cl
   assert.deepEqual(JSON.parse(apm(repo, "run", "codex", "--", ...codexArgs)), [
     "-c", "sandbox_workspace_write.network_access=true", ...codexArgs,
   ]);
-  for (const [provider, key, value] of [
-    ["agy", "permissions", "command(git push)"],
-    ["claude", "permissions", "Bash(git push:*)"],
-    ["codex", "networkAccess", true],
-  ]) {
-    const target = provider === "agy" ? other : repo;
-    const sample = JSON.parse(fs.readFileSync(apm(target, "init", provider, "--example"), "utf8"));
-    if (key === "permissions") assert.ok(sample.permissions.allow.includes(value));
-    else assert.equal(sample[key], value);
+  const agy = apm(repo, "init", "agy", "--example");
+  assert.ok(JSON.parse(fs.readFileSync(agy)).roles.implementer.allow.includes("command(npm run typecheck)"));
+  const claude = JSON.parse(fs.readFileSync(apm(other, "init", "claude", "--example")));
+  assert.ok(claude.permissions.allow.includes("Bash(git push:*)"));
+  assert.equal(JSON.parse(fs.readFileSync(apm(repo, "init", "codex", "--example"))).networkAccess, true);
+
+  fs.writeFileSync(agy, JSON.stringify({ roles: { implementer: { allow: ["command(npm run apm-local-test)"], deny: ["command(git push)"] } } }));
+  const agyModule = new URL("../workflow/lib/agysettings.mjs", import.meta.url).href;
+  const render = (role) => spawnSync(process.execPath, ["--input-type=module", "-e",
+    `import { writeRoleSettings } from ${JSON.stringify(agyModule)}; console.log(writeRoleSettings({ commands: { test: 'npm test' } }, process.argv[1]));`,
+    role], { cwd: worktree, env, encoding: "utf8" });
+  const impl = render("implementer");
+  assert.equal(impl.status, 0, impl.stderr);
+  const active = JSON.parse(fs.readFileSync(impl.stdout.trim())).permissions;
+  assert.ok(active.allow.includes("command(npm test)"));
+  assert.ok(active.allow.includes("command(npm run apm-local-test)"));
+  assert.ok(active.deny.includes("command(git push)"));
+  for (const role of ["lander", "verifier", "reviewer", "planner"]) {
+    const run = render(role);
+    assert.equal(run.status, 0, run.stderr);
+    assert.ok(!JSON.parse(fs.readFileSync(run.stdout.trim())).permissions.allow.includes("command(npm run apm-local-test)"));
   }
+  fs.writeFileSync(agy, '{"roles":{"verifier":{"allow":["command(npm test)"]}}}');
+  assert.notEqual(render("implementer").status, 0);
+  assert.equal(render("verifier").status, 0);
 });
 
 test("provider options preserve sandbox mode and explicit overrides", () => {

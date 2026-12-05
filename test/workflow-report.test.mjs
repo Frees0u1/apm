@@ -147,6 +147,10 @@ test("dispatcher: a report must come from the role of the phase that ran", async
   assert.equal(r.report, null);
   assert.match(r.errors[0], /role implementer does not match the land phase \(expected lander\)/);
   assert.ok(reportFor({ phase: "land" }, msg({ ...base, role: "lander", status: "done", next: "none" })).report);
+  const standalone = { phase: "land", issue: null, pr: 53 };
+  const done = { ...base, role: "lander", status: "done", next: "none", issue: null, pr: 53 };
+  assert.ok(reportFor(standalone, msg(done)).report);
+  assert.equal(reportFor(standalone, msg({ ...done, pr: 54 })).report, null);
 });
 
 test("dispatcher: a lander that changed the PR after approval hands it back for approval", async () => {

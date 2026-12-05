@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
+import * as agy from "../workflow/lib/agysettings.mjs";
 import * as ci from "../workflow/lib/ci.mjs";
 import { CONFIG_PATH, ensureIgnored, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
 import YAML from "yaml";
@@ -52,7 +53,7 @@ Setup
   permissions init <agy|claude|codex> [--example]
                                             create an empty local permission profile or copy the example explicitly
   permissions path <agy|claude|codex>        locate this repository's local permission profile
-  permissions run <agy|claude|codex> -- <native arguments...>
+  permissions run <claude|codex> -- <native arguments...>
                                             launch that provider with this repository's local profile
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
   labels sync [--prune] [--dry-run]         make GitHub labels match the config
@@ -111,7 +112,7 @@ Work
                                             apm:report comment) and print one routing line
                                             (a missing v or next is filled in; a wrong next is an error)
   report post --pr <n>|--issue <n>          post the message on stdin as an apm:report comment (strict)
-  report start --issue <n> --role <role> --agent <id> [--provider <p>]
+  report start --issue <n>|--pr <n> --role <role> --agent <id> [--provider <p>]
                                             record in agents.md that an agent just started (running
                                             until its report is recorded on the same line)
   report template --role <r> --status <s> [--issue <n>] [--pr <n>]
@@ -123,6 +124,9 @@ Work
   quota resume [--hours <n>] [--provider <name>]
                                             clear PAUSED and ignore usage temporarily (globally or for one provider)
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
+  agy-settings --role <role> [--cwd <dir>]  write the agy permission rules for a role's headless run in <dir>
+                                            (default: here) from .github/apm/agy-settings.json (else the kit's
+                                            defaults) and print the file to pass as agy --settings <file>
   state                                     print this repository's state directory
   stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--json]
                                             runs, active time, tokens and an API-equivalent cost per agent role
@@ -197,10 +201,11 @@ const FLAGS = {
   report: { "--force": false, "--dry-run": false },
   "report parse": { "--pr": true, "--issue": true, "--number": true, "--record": false, "--json": false, "--role": true, "--agent": true, "--provider": true },
   "report post": { "--pr": true, "--issue": true },
-  "report start": { "--issue": true, "--role": true, "--agent": true, "--provider": true },
+  "report start": { "--issue": true, "--pr": true, "--role": true, "--agent": true, "--provider": true },
   "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true },
   quota: { "--hours": true, "--role": true, "--provider": true, "--enabled": true, "--pause": true, "--backlog": true, "--json": false },
   review: { "--base": true, "--json": false },
+  "agy-settings": { "--role": true, "--cwd": true },
   stats: { "--since": true, "--by": true, "--json": false },
   schedule: { "--format": true },
   hooks: { "--provider": true, "--scope": true },
@@ -574,10 +579,10 @@ function reportCommand(sub) {
     const role = option("--role");
     const agent = option("--agent");
     const provider = option("--provider");
-    if (!issue || !role || !agent) fail("report start --issue <n> --role <role> --agent <id> [--provider <p>]");
+    if (!target || (issue && pr) || !role || !agent) fail("report start --issue <n>|--pr <n> --role <role> --agent <id> [--provider <p>]");
     if (!envelope.ROLES.includes(role)) fail(`--role is one of ${envelope.ROLES.join(", ")}`);
     if (!/^[\w.:-]+$/.test(agent) || (provider != null && !/^[\w.:-]+$/.test(provider))) fail("--agent and --provider take a single word");
-    const ref = `#${issue}`;
+    const ref = issue ? `#${issue}` : `PR #${pr}`;
     const kept = editLedger((old) => {
       // A missed report stays counted for the same agent: a resend keeps invalid/stuck, so the second miss still becomes
       // stuck. A different agent (a replacement) starts a fresh line.
@@ -726,6 +731,7 @@ async function main() {
       const example = sub === "init" && flag("--example");
       const args = sub === "init" ? argv.slice(2) : rest;
       const [provider, separator, ...nativeArgs] = args;
+      if (sub === "run" && provider === "agy") fail("Use apm-flow agy-settings --role <role> for AGY.");
       if (!PERMISSION_PROVIDERS.includes(provider) || !["init", "path", "run"].includes(sub) ||
           (sub === "run" ? separator !== "--" || !nativeArgs.length : args.length !== 1)) fail(usage(cmd));
       const root = repoRoot(sub === "run" ? permissionRunCwd(provider, nativeArgs) : undefined);
@@ -871,6 +877,10 @@ async function main() {
           return process.exit(1);
         }
         if (!r.ok) {
+          if (r.dispatcher) {
+            console.error(`dispatcher is running (pid ${r.dispatcher}). Retry the overseer claim when it finishes.`);
+            return process.exit(1);
+          }
           console.error(`another overseer is online: ${overseer.describe(r.other)}. Stop, or take over with --force if the maintainer says so.`);
           return process.exit(1);
         }
@@ -887,7 +897,8 @@ async function main() {
       }
       if (sub === "status" || !sub) {
         const lock = overseer.activeOverseer(dir);
-        return console.log(lock ? overseer.describe(lock) : "no overseer online");
+        const dispatcher = overseer.activeDispatcher(dir);
+        return console.log(lock ? overseer.describe(lock) : dispatcher ? `dispatcher running (pid ${dispatcher})` : "no overseer or dispatcher online");
       }
       return fail("overseer claim [--id <yours>] [--force] | release <id> | status");
     }
@@ -1090,8 +1101,35 @@ async function main() {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
       const config = loadConfig(repoRoot());
       const base = option("--base", review.defaultBase(config.root));
-      const slices = review.plan(config, review.changedFiles(config.root, base), { base });
+      // A headless agy reviewer gets the repository's read-only rules for this checkout (issue #58), filled in from
+      // the primary checkout's config, not the branch's.
+      let slices;
+      try {
+        const primary = loadConfig(primaryRoot(config.root));
+        slices = review.plan(config, review.changedFiles(config.root, base), { base, settingsFor: (p) => agy.settingsFor(primary, p, "reviewer", config.root) });
+      } catch (e) {
+        fail(e.message);
+      }
       return console.log(flag("--json") ? JSON.stringify({ base, slices }, null, 2) : review.formatPlan(slices));
+    }
+    case "agy-settings": {
+      // For agy runs the overseer starts itself (a verifier, a planner): pass the printed file with --settings.
+      const role = option("--role", "");
+      if (!role) fail("agy-settings --role <role> [--cwd <dir>]");
+      const cwd = path.resolve(option("--cwd", process.cwd()));
+      // The rules, the paths and the commands all come from the primary checkout of <dir>'s repository, never from a
+      // PR branch's own config, which could widen what its verifier may read.
+      let config;
+      try {
+        config = loadConfig(primaryRoot(cwd));
+      } catch (e) {
+        fail(e.message);
+      }
+      try {
+        return console.log(agy.writeRoleSettings(config, role, cwd));
+      } catch (e) {
+        fail(e.message);
+      }
     }
     case "state": {
       return console.log(stateDir(repoRoot()));

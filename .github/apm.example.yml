@@ -67,7 +67,7 @@ dispatch:
   cooldownMinutes: 30
 
 # Jobs `apm-flow schedule install` sets up (launchd on macOS, systemd user timers on Linux): dispatch, report, audit.
-# Do not schedule dispatch while an interactive overseer works the same repository.
+# Scheduled dispatch on the overseer's host skips a fresh claim and can take over after it expires.
 schedule:
   jobs: []
   intervalMinutes: 10

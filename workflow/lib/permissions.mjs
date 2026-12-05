@@ -6,20 +6,22 @@ import { gitCommonDir, KIT_ROOT } from "./config.mjs";
 import { isUnsandboxed } from "./providers.mjs";
 
 export const PERMISSION_PROVIDERS = ["agy", "claude", "codex"];
-const native = { agy: "agy", claude: "claude", codex: "codex" };
+const native = { claude: "claude", codex: "codex" };
+export const AGY_LOCAL_ROLES = ["implementer", "lander"];
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 export function permissionLocation(root, provider) {
   if (!PERMISSION_PROVIDERS.includes(provider)) throw new Error(`No local permission profile for ${provider}. Choose ${PERMISSION_PROVIDERS.join(", ")}.`);
   const gitDir = fs.realpathSync(gitCommonDir(root));
   const key = createHash("sha256").update(gitDir).digest("hex");
-  const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+  const configHome = process.env.XDG_CONFIG_HOME || "";
+  const base = path.isAbsolute(configHome) ? configHome : path.join(os.homedir(), ".config");
   return { gitDir, file: path.resolve(base, "apm", "repositories", key, "permissions", `${provider}.json`) };
 }
 
 export function initPermissions(root, provider, { example = false } = {}) {
   const { file } = permissionLocation(root, provider);
-  const initial = provider === "codex" ? {} : { permissions: { allow: [] } };
+  const initial = provider === "agy" ? { roles: {} } : provider === "claude" ? { permissions: { allow: [] } } : {};
   const contents = example
     ? fs.readFileSync(path.join(KIT_ROOT, "templates", "permissions", `${provider}.example.json`))
     : JSON.stringify(initial, null, 2) + "\n";
@@ -53,12 +55,18 @@ export function readPermissions(root, provider, read = readFile) {
   }
   const booleanKeys = ["networkAccess", "allowGitMetadata"];
   const isRuleList = (rules) => Array.isArray(rules) && rules.every((r) => typeof r === "string" && r.trim());
+  const lists = (value, keys) => isObject(value) &&
+    Object.entries(value).every(([key, rules]) => keys.includes(key) && isRuleList(rules));
   const valid = isObject(settings) && (provider === "codex"
     ? Object.entries(settings).every(([key, value]) => booleanKeys.includes(key) && typeof value === "boolean")
-    : Object.keys(settings).length === 1 && isObject(settings.permissions) &&
-      Object.entries(settings.permissions).every(([key, value]) => ["allow", "deny", "ask"].includes(key) && isRuleList(value)));
+    : Object.keys(settings).length === 1 && (provider === "agy"
+      ? isObject(settings.roles) && Object.entries(settings.roles).every(([role, value]) =>
+        AGY_LOCAL_ROLES.includes(role) && lists(value, ["allow", "deny"]))
+      : lists(settings.permissions, ["allow", "deny", "ask"])));
   if (!valid) {
-    const expected = provider === "codex" ? "networkAccess and allowGitMetadata booleans" : "permissions with allow, deny or ask lists of strings";
+    const expected = provider === "codex" ? "networkAccess and allowGitMetadata booleans"
+      : provider === "agy" ? "roles.implementer or roles.lander with allow or deny lists of strings"
+        : "permissions with allow, deny or ask lists of strings";
     throw new Error(`${location.file}: expected ${expected}`);
   }
   return { ...location, settings };
