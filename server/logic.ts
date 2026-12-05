@@ -31,9 +31,10 @@ export function prLinkedIssues(repo: string, headRefName: string, body: string, 
     if (/^\d+$/.test(rest)) add(Number(rest));
   }
   const want = repo.toLowerCase();
-  for (const m of body.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:([\w.-]+\/[\w.-]+))?#(\d+)\b/gi)) {
-    if (m[1] && m[1].toLowerCase() !== want) continue;
-    add(Number(m[2]));
+  for (const m of body.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:(?:([\w.-]+\/[\w.-]+))?#(\d+)|https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+))\b/gi)) {
+    const targetRepo = m[1] || m[3];
+    if (targetRepo && targetRepo.toLowerCase() !== want) continue;
+    add(Number(m[2] || m[4]));
   }
   return out;
 }

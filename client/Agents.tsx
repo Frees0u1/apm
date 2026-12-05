@@ -132,6 +132,7 @@ function RunningRing({ size, radius, color }: { size: number; radius: ReturnType
       breath.setValue(1);
       return;
     }
+    breath.setValue(0);
     const useNativeDriver = Platform.OS !== "web";
     const loop = Animated.loop(
       Animated.sequence([

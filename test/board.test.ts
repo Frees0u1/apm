@@ -17,6 +17,7 @@ test("moving swaps only the state label and keeps the others", () => {
 test("prLinkedIssues extracts issue numbers from branch prefix and same-repo closing keywords", () => {
   assert.deepEqual(prLinkedIssues("acme/widgets", "agent/issue-72", "Summary\n\nCloses #72\nFixes #10", "agent/issue-"), [72, 10]);
   assert.deepEqual(prLinkedIssues("acme/widgets", "feat/other", "Resolves: Acme/Widgets#15 and closes other/repo#99", "agent/issue-"), [15]);
+  assert.deepEqual(prLinkedIssues("acme/widgets", "feat/url", "Fixes https://github.com/acme/widgets/issues/21 and closes https://github.com/other/repo/issues/22", "agent/issue-"), [21]);
   assert.deepEqual(prLinkedIssues("acme/widgets", "agent/issue-72-extra", "", "agent/issue-"), []);
   assert.deepEqual(prLinkedIssues("acme/widgets", "custom/5", "", "custom/"), [5]);
 });
