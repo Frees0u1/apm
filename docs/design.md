@@ -430,12 +430,13 @@ Not used, and why: Paseo's own composer cannot be opened as a "new agent draft" 
 
 A host `Modal`: a bottom sheet on compact, a 560-wide dialog on wide.
 
-- **Header:** `New request`, with the repository as the subtitle. With more than one repository on the board the subtitle has a `ChevronDown` and opens a `PickRow` list; default is the repository the board shows, else the last one used.
+- **Header:** `New request`.
+- **Repository** (issue #56): a label `Repository` (12, semibold, muted) over a selector (radius 8, 1px `border`, 44 high on compact, 36 on wide, `ChevronDown`) that opens a `PickRow` list of the board's configured repositories. It is always shown, even with one configured repository, and a new form (toolbar, floating button, command center, `/request` without words) opens with **no repository selected**: the selector reads "Choose a repository" in `foregroundMuted`, then `owner/name` once one is picked. Nothing is preselected, not the repository the board shows, not the board's only repository and not the last one used, so a request cannot land in a repository the user did not choose. **Edit** on a failed request reopens it with the repository it was sent to, or with none if that repository is no longer configured; a repository removed from the settings while the form is open shows as not selected. On compact the text field is focused only once a repository is chosen, so the keyboard does not cover the list; on wide it is focused at once.
 - **Composer box** (radius 12, 1px `border`, `foregroundMuted` border when focused), styled like Paseo's chat input so it reads as "send a message", not "fill in a form":
   - Host `TextInput`, multiline, autofocused, min height 120 (compact) / 132 (wide), 16px on compact (no iOS zoom), grows with the text. Placeholder "Say what you need, in your own words."
-  - Bottom row: helper 12 muted "Filed as an issue in a minute. Change it later in the agent's chat." and **Send** (`accent`, `ArrowUp` 14, 44 high and pill-shaped on compact, 36 on wide), disabled until the text has a non-space character. Cmd/Ctrl+Enter sends on wide.
+  - Bottom row: helper 12 muted "Filed as an issue in a minute. Change it later in the agent's chat." and **Send** (`accent`, `ArrowUp` 14, 44 high and pill-shaped on compact, 36 on wide), disabled until the text has a non-space character and a repository is selected; while none is, the helper reads "Choose a repository to send." Cmd/Ctrl+Enter sends on wide, under the same conditions.
 - Nothing else: the phone keyboard's own dictation works in the field, and screenshots are a follow-up (6.13).
-- The typed text is kept per repository until it is sent, so closing the sheet by accident loses nothing.
+- The typed text is kept until it is sent (it leaves the draft when Send is pressed and comes back if the send fails; if a new form is open by then, the failure toast's **Edit** brings it back), so closing the sheet by accident loses nothing, and changing the repository keeps it. **Edit** on a failed request puts its words back, with any words typed since for another request kept below them.
 
 ### 6.4 Filing (no screen)
 
