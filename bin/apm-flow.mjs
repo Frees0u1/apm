@@ -105,7 +105,7 @@ Work
                                             apm:report comment) and print one routing line
                                             (a missing v or next is filled in; a wrong next is an error)
   report post --pr <n>|--issue <n>          post the message on stdin as an apm:report comment (strict)
-  report start --issue <n> --role <role> --agent <id> [--provider <p>]
+  report start --issue <n>|--pr <n> --role <role> --agent <id> [--provider <p>]
                                             record in agents.md that an agent just started (running
                                             until its report is recorded on the same line)
   report template --role <r> --status <s> [--issue <n>] [--pr <n>]
@@ -190,7 +190,7 @@ const FLAGS = {
   report: { "--force": false, "--dry-run": false },
   "report parse": { "--pr": true, "--issue": true, "--number": true, "--record": false, "--json": false, "--role": true, "--agent": true, "--provider": true },
   "report post": { "--pr": true, "--issue": true },
-  "report start": { "--issue": true, "--role": true, "--agent": true, "--provider": true },
+  "report start": { "--issue": true, "--pr": true, "--role": true, "--agent": true, "--provider": true },
   "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true },
   quota: { "--hours": true, "--role": true, "--provider": true, "--enabled": true, "--pause": true, "--backlog": true, "--json": false },
   review: { "--base": true, "--json": false },
@@ -567,10 +567,10 @@ function reportCommand(sub) {
     const role = option("--role");
     const agent = option("--agent");
     const provider = option("--provider");
-    if (!issue || !role || !agent) fail("report start --issue <n> --role <role> --agent <id> [--provider <p>]");
+    if (!target || (issue && pr) || !role || !agent) fail("report start --issue <n>|--pr <n> --role <role> --agent <id> [--provider <p>]");
     if (!envelope.ROLES.includes(role)) fail(`--role is one of ${envelope.ROLES.join(", ")}`);
     if (!/^[\w.:-]+$/.test(agent) || (provider != null && !/^[\w.:-]+$/.test(provider))) fail("--agent and --provider take a single word");
-    const ref = `#${issue}`;
+    const ref = issue ? `#${issue}` : `PR #${pr}`;
     const kept = editLedger((old) => {
       // A missed report stays counted for the same agent: a resend keeps invalid/stuck, so the second miss still becomes
       // stuck. A different agent (a replacement) starts a fresh line.
@@ -846,6 +846,10 @@ async function main() {
           return process.exit(1);
         }
         if (!r.ok) {
+          if (r.dispatcher) {
+            console.error(`dispatcher is running (pid ${r.dispatcher}). Retry the overseer claim when it finishes.`);
+            return process.exit(1);
+          }
           console.error(`another overseer is online: ${overseer.describe(r.other)}. Stop, or take over with --force if the maintainer says so.`);
           return process.exit(1);
         }
@@ -862,7 +866,8 @@ async function main() {
       }
       if (sub === "status" || !sub) {
         const lock = overseer.activeOverseer(dir);
-        return console.log(lock ? overseer.describe(lock) : "no overseer online");
+        const dispatcher = overseer.activeDispatcher(dir);
+        return console.log(lock ? overseer.describe(lock) : dispatcher ? `dispatcher running (pid ${dispatcher})` : "no overseer or dispatcher online");
       }
       return fail("overseer claim [--id <yours>] [--force] | release <id> | status");
     }

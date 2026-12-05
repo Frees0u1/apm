@@ -102,7 +102,7 @@ Only if the maintainer wants unattended runs:
 - run `apm-flow schedule install`. It writes launchd agents on macOS and systemd user timers on Linux, with PATH set explicitly. Elsewhere it prints a crontab line for the maintainer;
 - for desktop notifications, set `notify` (see the comments in the config file).
 
-Never schedule `dispatch` for a repository where an interactive overseer also runs.
+Scheduled dispatch can serve as a fallback on the overseer's host. While the interactive overseer has a fresh claim, dispatch skips the repository. After release or expiration, the next scheduled tick may take over and will hold ownership until it finishes.
 
 ## 9. Bot identity (strongly recommended, `identity: app`)
 
