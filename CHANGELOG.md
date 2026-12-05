@@ -18,6 +18,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- Board, Reviews: agent avatars moved from `Working` issue cards to every PR card (issue #72). PR cards show both current and past agents across the PR and its linked issues (from current `agents.md`, archived `previous/*/agents.md`, `PR #<n>` lines, and Paseo snapshots, without collapsing earlier agents of the same role). Active (running) agents have a slow breathing ring in their avatar's color scheme (static when Reduce Motion is enabled), while past (inactive) agents appear next to them with no ring.
 - The overseer runs `apm-flow model <issue> --provider <p> --json` for every issue before it starts an implementer and compares the result with the task; an issue without a Size label is read and labeled S, M or L first, and the overseer's report names the issues it sized (issue #75).
 
 - Agents name the first maintainer as reviewer when they create a PR, drafts included (`gh pr create --reviewer <login>`), and check GitHub recorded it, instead of requesting review only after CI. CI and the `apm:awaiting-approval` marker still gate the approval handoff. A request GitHub refuses (the PR's own author, under `identity: human`, or any other reason) is explained in the PR body. Whenever a PR waits on the maintainer again, the agent restores a review request their earlier review removed, and so does the dispatcher after a run that ends waiting on them (`apm:awaiting-approval`, `apm:design-review`, or a land run stopped after its rebase) (issue #62).

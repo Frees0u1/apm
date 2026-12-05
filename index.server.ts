@@ -144,16 +144,16 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(listRepos, async () => ({ repos: await board.listRepos() }));
   server.handle(boardIssues, async () => {
-    const { items, errors, states, repoStates, blocked, blockedLabels, overseers } = await board.listIssues();
-    return { issues: items, errors, states, repoStates, blocked, blockedLabels, overseers };
+    const { items, errors, states, repoStates, blocked, blockedLabels } = await board.listIssues();
+    return { issues: items, errors, states, repoStates, blocked, blockedLabels };
   });
   server.handle(moveIssue, ({ repo, number, to, reason, needed }) => board.moveIssue(repo, number, to, { reason, needed }));
   server.handle(commentIssue, async ({ repo, number, body, unblock }) => ({
     movedTo: await board.replyBlocked(repo, number, body, !!unblock),
   }));
   server.handle(boardPrs, async () => {
-    const { items, errors } = await board.listPrs();
-    return { prs: items, errors };
+    const { items, errors, overseers } = await board.listPrs();
+    return { prs: items, errors, overseers };
   });
   server.handle(approvePr, async ({ repo, number, headSha }) => {
     await board.approvePr(repo, number, headSha);

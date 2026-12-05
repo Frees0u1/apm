@@ -4,10 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  ADJECTIVES, AGENT_COLORS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, namesFor, parseLedger, providerOf, rowLabel, SURNAMES, visibleAgents,
+  ADJECTIVES, AGENT_COLORS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, itemAgents, namesFor, parseLedger, providerOf, rowLabel, SURNAMES, visibleAgents,
   type PaseoAgentInfo,
 } from "../shared/agents.ts";
-import { agentsOf, freshOverseer, repoAgents, stateDirOf } from "../server/agents.ts";
+import { agentsOf, freshOverseer, MAX_ARCHIVES, repoAgents, stateDirOf } from "../server/agents.ts";
 
 test("names: 64 x 64 Docker-style words, stable for an id, _2 on a clash", () => {
   assert.equal(ADJECTIVES.length, 64);
@@ -49,18 +49,19 @@ const LEDGER = [
   "#28 implementer awaiting-approval -> verify · since 2026-12-04T11:00:00.000Z", // a report line: no id, inherits a1
   "#28 verifier pass -> land · since 2026-12-04T12:00:00.000Z · id:v1 · provider:claude",
   "#28 reviewer pass -> land · since 2026-12-04T12:00:00.000Z · id:r1", // not a board role
-  "PR #30 verifier pass -> land · since 2026-12-04T12:00:00.000Z · id:v9", // keyed by a PR: skipped
+  "PR #30 verifier pass -> land · since 2026-12-04T12:00:00.000Z · id:v9", // keyed by a PR: parsed too
   "setup setup done -> none · since 2026-12-04T12:00:00.000Z · id:s1",
   "29 planner plan running 2026-12-04T09:00:00Z p1",
   "",
 ].join("\n");
 
-test("ledger: both line shapes, provider, id inheritance, running only while the claim is fresh", () => {
+test("ledger: both line shapes, PR lines, provider, id inheritance, running only while the claim is fresh", () => {
   const fresh = parseLedger(LEDGER, true);
   assert.deepEqual(fresh.map((a) => [a.issue, a.role, a.id, a.status, a.provider]), [
     [28, "implementer", "a1", "running", "agy:gemini"],
     [28, "implementer", "a1", "idle", null],
     [28, "verifier", "v1", "idle", "claude"],
+    [30, "verifier", "v9", "idle", null],
     [29, "planner", "p1", "running", null],
   ]);
   assert.equal(parseLedger(LEDGER, false)[0].status, "idle"); // a crashed run does not keep its ring
@@ -69,9 +70,15 @@ test("ledger: both line shapes, provider, id inheritance, running only while the
     ["implementer", "a1", "idle", "agy:gemini"],
     ["verifier", "v1", "idle", "claude"],
   ]);
-  // Newest per role: an earlier round's implementer gives way.
+  // itemAgents combines the PR number and its linked issue(s).
+  assert.deepEqual(itemAgents(fresh, [30, 28]).map((a) => [a.role, a.id]), [
+    ["implementer", "a1"],
+    ["verifier", "v1"],
+    ["verifier", "v9"],
+  ]);
+  // Past agents of the same role are kept alongside newer ones, newest first.
   const two = parseLedger("#5 implementer x -> y · since 2026-01-01T00:00:00Z · id:old\n#5 implementer x -> y · since 2026-02-01T00:00:00Z · id:new\n", false);
-  assert.deepEqual(issueAgents(two, 5).map((a) => a.id), ["new"]);
+  assert.deepEqual(issueAgents(two, 5).map((a) => a.id), ["new", "old"]);
   assert.deepEqual(issueAgents(parseLedger("#6 lander x -> y · since 2026-01-01T00:00:00Z\n", false), 6), []); // no id: cannot be shown
 });
 
@@ -146,11 +153,32 @@ test("card: up to three avatars, else two and a +N chip", () => {
   assert.deepEqual(visibleAgents([1, 2, 3, 4]), { shown: [1, 2], hidden: [3, 4] });
 });
 
-test("server: the state directory is matched case-insensitively; a stale claim drops running and the overseer", () => {
+test("card: past agents stay next to active ones; PR matches its own number and linked issues", () => {
+  const ledger = [
+    { id: "old-impl", role: "implementer", status: "idle" as const, since: "2026-12-04T09:00:00Z", provider: "claude" },
+    { id: "cur-impl", role: "implementer", status: "running" as const, since: "2026-12-04T11:00:00Z", provider: "agy:gemini" },
+  ];
+  const snapshots = new Map([
+    ["pr-ver", snap("pr-ver", { provider: "codex", status: "idle", labels: { "apm.pr": "acme/widgets#80", "apm.role": "verifier" } })],
+    ["iss-plan", snap("iss-plan", { provider: "claude", status: "idle", labels: { "apm.issue": "acme/widgets#72", "apm.role": "planner" } })],
+  ]);
+  const list = cardAgents({ repo: "acme/widgets", number: 80, numbers: [80, 72], ledger, snapshots, overseer: null });
+  assert.deepEqual(list.map((a) => [a.id, a.role, a.status]), [
+    ["cur-impl", "implementer", "running"],
+    ["iss-plan", "planner", "idle"],
+    ["old-impl", "implementer", "idle"],
+    ["pr-ver", "verifier", "idle"],
+  ]);
+});
+
+test("server: archived previous/*/agents.md supplies past agents as idle; agentsOf combines PR and linked issues", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-agents-"));
   try {
     const dir = path.join(base, "Acme-Widgets");
-    fs.mkdirSync(dir);
+    const prev = path.join(dir, "previous", "2026-12-03T10-00-00Z");
+    fs.mkdirSync(prev, { recursive: true });
+    // Even if an archived overseer left a running line, archived entries are always idle.
+    fs.writeFileSync(path.join(prev, "agents.md"), "#28 implementer running -> report · since 2026-12-03T09:00:00Z · id:old1 · provider:claude\n");
     fs.writeFileSync(path.join(dir, "agents.md"), LEDGER);
     const now = Date.parse("2026-12-04T12:30:00Z");
     fs.writeFileSync(path.join(dir, "overseer.json"), JSON.stringify({ id: "o", seen: "2026-12-04T12:00:00Z", paseoAgentId: "ov" }));
@@ -159,12 +187,36 @@ test("server: the state directory is matched case-insensitively; a stale claim d
     const r = repoAgents("acme/widgets", base, now);
     assert.equal(r.overseer, "ov");
     assert.deepEqual(agentsOf(r, 29), [{ id: "p1", role: "planner", status: "running", since: "2026-12-04T09:00:00Z", provider: null }]);
+    // PR #30 linked to issue #28: includes past archived agent old1 (idle), current a1, v1, and PR #30's v9.
+    assert.deepEqual(agentsOf(r, [30, 28]).map((a) => [a.id, a.role, a.status, a.provider]), [
+      ["a1", "implementer", "idle", "agy:gemini"],
+      ["old1", "implementer", "idle", "claude"],
+      ["v1", "verifier", "idle", "claude"],
+      ["v9", "verifier", "idle", null],
+    ]);
     const stale = repoAgents("acme/widgets", base, now + 2 * 60 * 60_000);
     assert.equal(stale.overseer, null);
     assert.equal(agentsOf(stale, 29)[0].status, "idle");
     assert.deepEqual(repoAgents("acme/none", base, now), { ledger: [], overseer: null });
     assert.deepEqual(freshOverseer({ seen: "2026-12-04T12:00:00Z" }, now), { fresh: true, paseoAgentId: null });
     assert.deepEqual(freshOverseer(null, now), { fresh: false, paseoAgentId: null });
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("server: only the newest MAX_ARCHIVES archived ledgers are read", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-agents-"));
+  try {
+    const dir = path.join(base, "Acme-Widgets");
+    for (let i = 0; i < MAX_ARCHIVES + 2; i++) {
+      const prev = path.join(dir, "previous", `2026-01-${String(i + 1).padStart(2, "0")}`);
+      fs.mkdirSync(prev, { recursive: true });
+      fs.writeFileSync(path.join(prev, "agents.md"), `#5 implementer x -> y · since 2026-01-01T00:00:00Z · id:a${i}\n`);
+    }
+    const ids = repoAgents("acme/widgets", base).ledger.map((a) => a.id);
+    assert.equal(ids.length, MAX_ARCHIVES);
+    assert.ok(!ids.includes("a0") && !ids.includes("a1") && ids.includes(`a${MAX_ARCHIVES + 1}`));
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

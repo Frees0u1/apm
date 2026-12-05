@@ -1,4 +1,4 @@
-// Agent avatars on Working cards (docs/design.md 2.6): who works on an issue, as the overseer's ledger and Paseo see it.
+// Agent avatars on PR cards (docs/design.md 2.6): who works or worked on a PR and its linked issues, as the overseer's ledger and Paseo see it.
 // Pure, so the server (ledger), the client (Paseo snapshots) and the tests share one definition.
 
 export const AGENT_ROLES = ["planner", "implementer", "verifier", "lander", "setup"] as const;
@@ -83,14 +83,15 @@ const ISO = /^\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?$/;
 // Two line shapes are found today:
 //   `#28 implementer awaiting-approval -> verify · since <iso> · id:<id>`   (apm-flow report parse --record)
 //   `#28 implementer running -> report · since <iso> · id:<id>`           (apm-flow report start, at dispatch)
+//   `PR #30 verifier pass -> land · since <iso> · id:<id>`                (a report keyed by a PR)
 //   `28 implementer implement running <iso> <id>`                         (written by hand by an overseer)
-// Each may carry `provider:<name>`. Lines keyed by a PR (`PR #30 …`) or `setup`, and unknown roles, are skipped.
+// Each may carry `provider:<name>`. `setup` lines and unknown roles are skipped.
 // A dispatch line (`report start`'s `running`, or a hand-written one) counts as running only while the overseer's
 // claim is fresh (claimFresh), so a crashed run does not keep its ring; a report replaces it on the same line.
 export function parseLedger(text: string, claimFresh: boolean): LedgerAgent[] {
   const out: LedgerAgent[] = [];
   for (const raw of String(text ?? "").split("\n")) {
-    const m = /^(#?)(\d+)\s+([a-z]+)\s*(.*)$/i.exec(raw.trim());
+    const m = /^(?:PR\s+)?(#?)(\d+)\s+([a-z]+)\s*(.*)$/i.exec(raw.trim());
     if (!m || !isAgentRole(m[3].toLowerCase())) continue;
     // The recorded shape is told by its arrow, not by the leading #: a hand-written line may start with # too.
     const recorded = / -> /.test(m[4]);
@@ -120,28 +121,26 @@ export function parseLedger(text: string, claimFresh: boolean): LedgerAgent[] {
 
 // By time, not by string: the two shapes write different precision (`…:05Z` vs `…:05.300Z`). Unknown is oldest;
 // a tie goes to the later line.
-const time = (since: string | null) => { const t = since ? Date.parse(since) : NaN; return Number.isNaN(t) ? -Infinity : t; };
+export const time = (since: string | null) => { const t = since ? Date.parse(since) : NaN; return Number.isNaN(t) ? -Infinity : t; };
 const newer = (a: { since: string | null }, b: { since: string | null }) => time(a.since) >= time(b.since);
 
-// One issue's agents: dedupe by id (the newest line wins, and takes the provider of another line for the same id when
-// it has none, in whichever order they come), then the newest per
-// role, so a finished implementer from an earlier round does not sit next to the current one. Id-less lines are
-// dropped: they cannot be named or opened.
-export function issueAgents(ledger: LedgerAgent[], issue: number): LedgerAgent[] {
+// Agents for one item (a PR and its linked issues): dedupe by id (the newest line wins, and takes the provider of
+// another line for the same id when it has none, in whichever order they come). Distinct ids of the same role are
+// kept so past agents stay visible alongside current ones. Id-less lines are dropped: they cannot be named or opened.
+export function itemAgents(ledger: LedgerAgent[], numbers: number[]): LedgerAgent[] {
+  const want = new Set(numbers);
   const byId = new Map<string, LedgerAgent>();
   for (const a of ledger) {
-    if (a.issue !== issue || !a.id) continue;
+    if (!want.has(a.issue) || !a.id) continue;
     const old = byId.get(a.id);
     const keep = !old || newer(a, old) ? a : old;
     byId.set(a.id, { ...keep, provider: keep.provider ?? (keep === a ? old?.provider : a.provider) ?? null });
   }
-  const byRole = new Map<AgentRole, LedgerAgent>();
-  for (const a of byId.values()) {
-    const old = byRole.get(a.role);
-    if (!old || newer(a, old)) byRole.set(a.role, a);
-  }
-  return AGENT_ROLES.flatMap((r) => (byRole.has(r) ? [byRole.get(r)!] : []));
+  return [...byId.values()].sort(
+    (x, y) => AGENT_ROLES.indexOf(x.role) - AGENT_ROLES.indexOf(y.role) || time(y.since) - time(x.since) || x.id!.localeCompare(y.id!),
+  );
 }
+export const issueAgents = (ledger: LedgerAgent[], issue: number): LedgerAgent[] => itemAgents(ledger, [issue]);
 
 /* ---------- What a card shows: the ledger merged with Paseo snapshots ---------- */
 
@@ -164,39 +163,44 @@ const statusOfSnapshot = (s: PaseoAgentInfo): AgentStatus =>
   (s.requiresAttention && (s.attentionReason === "permission" || s.attentionReason === "error")) || s.status === "error" ? "attention"
     : s.status === "running" ? "running" : "idle";
 
-const rank = (a: { status: AgentStatus; role: AgentRole }) => (a.status === "attention" ? 0 : a.status === "running" ? 1 : 2) * 10 + AGENT_ROLES.indexOf(a.role);
+export const statusRank = (a: { status: AgentStatus }) => (a.status === "attention" ? 0 : a.status === "running" ? 1 : 2);
+const rank = (a: { status: AgentStatus; role: AgentRole }) => statusRank(a) * 10 + AGENT_ROLES.indexOf(a.role);
 
 // Merges the server's ledger agents with Paseo: a snapshot with the same id supplies status, provider and model;
-// agents labelled apm.issue=<repo>#<n> and apm.role=<role> join. Then dedupe by id, the newest per role, and order:
-// needs input, then running, then by lifecycle, so when a row truncates the agents with a ring stay visible.
+// agents labelled apm.issue=<repo>#<n> (or apm.pr=<repo>#<n>) and apm.role=<role> join for the PR and any linked
+// issues. Dedupe by id only (keeping past agents of the same role), and order: needs input, then running, then idle,
+// by lifecycle and newest first, so when a row truncates the active agents stay visible.
 // overseer: the overseer's Paseo agent id when its claim is fresh and the snapshot resolves, else null.
 export function cardAgents(p: {
-  repo: string; number: number; ledger: { id: string; role: string; status: "running" | "idle"; since: string | null; provider: string | null }[];
+  repo: string; number: number; numbers?: number[];
+  ledger: { id: string; role: string; status: "running" | "idle"; since: string | null; provider: string | null }[];
   snapshots: Map<string, PaseoAgentInfo>; overseer: string | null;
 }): CardAgent[] {
-  const all: Omit<CardAgent, "name">[] = [];
+  const byId = new Map<string, Omit<CardAgent, "name">>();
   for (const a of p.ledger) {
     if (!isAgentRole(a.role)) continue;
     const s = p.snapshots.get(a.id);
-    all.push(s
+    const entry: Omit<CardAgent, "name"> = s
       ? { id: a.id, role: a.role, provider: providerOf(s.provider), model: s.model, status: statusOfSnapshot(s), since: a.since, open: "self" }
-      : { id: a.id, role: a.role, provider: providerOf(a.provider), model: null, status: a.status, since: a.since, open: p.overseer && p.snapshots.has(p.overseer) ? "overseer" : null });
+      : { id: a.id, role: a.role, provider: providerOf(a.provider), model: null, status: a.status, since: a.since, open: p.overseer && p.snapshots.has(p.overseer) ? "overseer" : null };
+    const old = byId.get(a.id);
+    if (!old || newer(entry, old)) byId.set(a.id, entry);
   }
-  const key = issueLabel(p.repo, p.number).toLowerCase();
+  const refs = p.numbers?.length ? p.numbers : [p.number];
+  const keys = new Set(refs.map((n) => issueLabel(p.repo, n).toLowerCase()));
   for (const s of p.snapshots.values()) {
     const role = s.labels["apm.role"];
-    if (s.labels["apm.issue"]?.toLowerCase() !== key || !role || !isAgentRole(role) || all.some((a) => a.id === s.id)) continue;
-    all.push({ id: s.id, role, provider: providerOf(s.provider), model: s.model, status: statusOfSnapshot(s), since: s.createdAt, open: "self" });
-  }
-  const byRole = new Map<AgentRole, Omit<CardAgent, "name">>();
-  for (const a of all) {
-    const old = byRole.get(a.role);
-    if (!old || newer(a, old)) byRole.set(a.role, a);
+    const tag = s.labels["apm.issue"]?.toLowerCase() ?? "";
+    const prTag = s.labels["apm.pr"]?.toLowerCase() ?? "";
+    if ((!keys.has(tag) && !keys.has(prTag)) || !role || !isAgentRole(role) || byId.has(s.id)) continue;
+    byId.set(s.id, { id: s.id, role, provider: providerOf(s.provider), model: s.model, status: statusOfSnapshot(s), since: s.createdAt, open: "self" });
   }
   // Clash suffixes go by id, not by display order, so a name does not move when statuses change.
-  const ids = [...byRole.values()].map((a) => a.id).sort();
+  const ids = [...byId.keys()].sort();
   const names = new Map(namesFor(ids).map((n, i) => [ids[i], n]));
-  return [...byRole.values()].sort((x, y) => rank(x) - rank(y)).map((a) => ({ ...a, name: names.get(a.id)! }));
+  return [...byId.values()]
+    .sort((x, y) => rank(x) - rank(y) || time(y.since) - time(x.since) || x.id.localeCompare(y.id))
+    .map((a) => ({ ...a, name: names.get(a.id)! }));
 }
 
 // Up to 3 avatars; from 4 agents, the first 2 and a +N chip.
