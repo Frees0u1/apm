@@ -43,6 +43,9 @@ test("Reviews columns: to review by state label and draft, working otherwise, pe
   assert.equal(col(false, "PendingReview", [{ author: null, state: "APPROVED" }]), "review");
   assert.equal(col(false, "PendingReview", [], true), "merge"); // my own PR, approved with the comment
   assert.equal(col(true, "PendingDesign", [r("me", "APPROVED")], true), "review"); // a draft is never pending merge
+  // Blocked: waiting on a maintainer decision, so an approval does not make it ready to merge.
+  assert.equal(col(false, "Blocked", [r("me", "APPROVED")]), "working");
+  assert.equal(col(false, "Blocked", [], true), "working");
   // Two state labels (a half-done swap): waiting on review wins.
   assert.equal(prColumn({ isDraft: false, states: ["Working", "PendingReview"], reviews: [] }, "me"), "review");
 });

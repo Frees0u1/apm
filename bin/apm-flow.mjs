@@ -20,7 +20,7 @@ import * as ident from "../workflow/lib/identity.mjs";
 import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
 import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, readPermissions, supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
-import { audit, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
+import { audit, issueState, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
 import { allParticipatingProviders, isUnsandboxed, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
 import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, MODEL_ROLES, modelChoice, modelForRole, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
 import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
@@ -32,7 +32,7 @@ import { spawnWorker } from "../workflow/lib/spawn.mjs";
 import * as mergelock from "../workflow/lib/mergelock.mjs";
 import * as agentsLedger from "../workflow/lib/ledger.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
-import { repoSlug, stateDir } from "../workflow/lib/state.mjs";
+import { readJson, repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { backlogBudget, evaluateQuotaGate, providerQuotaStatus, quotaSettingsFor, readProviderCooldowns, readQuotaState, report, resumeQuota, watch } from "../workflow/lib/watch.mjs";
 
@@ -118,7 +118,9 @@ Work
                                             would make (worktree, prompt, model, permissions), detached so it
                                             outlives the shell call, logged in the state directory and recorded
                                             in agents.md with its pid; watch wakes you when it ends
-  pr-label <pr> <Working|PendingDesign|PendingReview|none>
+  pr-label <pr> <Working|PendingDesign|PendingReview|Blocked|none>
+  issue-state <issue> <state>               move an issue to one state label and drop its other state labels (the
+                                            only way to change an issue's state; never add or remove them by hand)
   ci <pr> [--timeout <minutes>] [--head <sha>] [--json]
                                             wait for CI on the PR's head commit (default 30 min); exit 0 pass or
                                             no CI (seen after 3 min), 1 failed, 3 still running. The gate before
@@ -1061,8 +1063,12 @@ async function main() {
               ? `\nQuota        cooling down until ${quota.legacyCooldownUntil} (run apm-flow quota resume or apm-flow dispatch --force)`
               : "";
       const healedText = healed.length ? `\n\nLedger healed:\n${healed.map((n) => `  ${n}`).join("\n")}` : "";
+      // An overseer that is online without a live watch is not woken by anything: say so.
+      const claim = overseer.activeOverseer(dir);
+      const wl = readJson(path.join(dir, watchlock.WATCH_LOCK), null);
+      const noWatch = claim && (!wl || watchlock.lockGone(dir, wl)) ? `\n\nNo watch is running for overseer ${claim.id}: nothing wakes it for a maintainer comment, an approval or an ended agent. Start \`apm-flow watch --id ${claim.id}\` in the background. A signal you queued or handed to an agent is handled: ack it.` : "";
       const endedText = ended.length ? `\n\nEnded without a recorded report (record each):\n${ended.map((a) => `  ${a.ref} ${a.role} (${a.why}): ${envelope.parseCommandFor(a)}`).join("\n")}` : "";
-      console.log(flag("--json") ? JSON.stringify({ ...sum, ended: ended.map(({ line, ...a }) => a), quota, needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}${quotaLine}${healedText}${endedText}`);
+      console.log(flag("--json") ? JSON.stringify({ ...sum, ended: ended.map(({ line, ...a }) => a), quota, needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}${quotaLine}${healedText}${endedText}${noWatch}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
@@ -1140,6 +1146,11 @@ async function main() {
       const { gh } = ctx();
       if (!/^\d+$/.test(sub || "") || !rest[0]) fail("pr-label <pr> <state|none>");
       return console.log(`PR #${sub}: ${prLabel(gh, Number(sub), rest[0])}`);
+    }
+    case "issue-state": {
+      const { gh } = ctx();
+      if (!/^\d+$/.test(sub || "") || !rest[0]) fail("issue-state <issue> <state>");
+      return console.log(`#${sub}: ${issueState(gh, Number(sub), rest[0])}`);
     }
     case "ci": {
       const timeout = Number(option("--timeout", "30"));

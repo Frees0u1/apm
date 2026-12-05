@@ -60,7 +60,7 @@ Post the comment first, then move the label:
 <a question the maintainer can answer directly, or options "A. … / B. …, reply A or B">
 ```
 
-`gh issue edit <n> --add-label Blocked --remove-label Working`. Keep the worktree and branch for the next run, then hand back `needs-user`.
+`apm-flow issue-state <n> Blocked`. Keep the worktree and branch for the next run, then hand back `needs-user`.
 
 ## CI gate
 
@@ -74,7 +74,7 @@ A failure that is not caused by this change: check whether the same check fails 
 
 ## Phase 1: implement #<issue>
 
-1. **Claim and read.** `gh issue edit <n> --add-label Working --remove-label PendingPick,Blocked,Backlog,Triage`. Read the body and every comment. If the body says `Depends on #m` and #m is open, block.
+1. **Claim and read.** `apm-flow issue-state <n> Working`. Read the body and every comment. If the body says `Depends on #m` and #m is open, block.
 2. **Recheck a block.** If the issue was blocked before (an `apm:blocked` or `apm:needs-user` comment exists), a reply only made it eligible again. Check every maintainer input against the newest **Needed**. If it is still unanswered, move back to `Blocked` with a fresh `<!-- apm:blocked -->` comment saying what you read and what is still missing, and stop.
 3. **Confirm the problem** against the code and data, not just the issue text. For a bug, find the line that causes it and, where possible, write a test that fails first. For an improvement, confirm the current behavior. For `Explore`, list the questions and the sources to check. If the problem is not real, block and describe what you found.
 4. **Plan.** Post the plan and continue without waiting:
@@ -95,7 +95,7 @@ A failure that is not caused by this change: check whether the same check fails 
    <!-- apm:awaiting-approval -->
    [<agent>] Ready for review, CI green on <short sha>. Approve (or comment `/approve` if you opened this PR yourself) and I rebase, merge, run the post-merge steps and verify. Comment and I revise. `/reject` closes it.
    ```
-   `gh issue edit <n> --add-label PendingReview --remove-label Working` and `apm-flow pr-label <pr> PendingReview`.
+   `apm-flow issue-state <n> PendingReview` and `apm-flow pr-label <pr> PendingReview`.
 
 ## Phase 2: revise #<pr>
 
@@ -108,7 +108,7 @@ A failure that is not caused by this change: check whether the same check fails 
    [<agent>] Revised:
    - <point> -> <what changed, or why not>
    ```
-   Then move both back: `gh issue edit <n> --add-label PendingReview --remove-label Working` and `apm-flow pr-label <pr> PendingReview`. A revised PR left in `Working` is not listed for the maintainer's review until a verifier passes it. On a design draft (the PR is still a draft), first update its description so the **Before** and **After** screenshots and the Figma link (or the reason for none) show the current proposal, then post `<!-- apm:design-review -->` with the same list instead, move both to `PendingDesign` (`gh issue edit <n> --add-label PendingDesign --remove-label Working`, `apm-flow pr-label <pr> PendingDesign`) and hand back `design-review`: the maintainer accepts by converting the draft, and only that marker makes it count.
+   Then move both back: `apm-flow issue-state <n> PendingReview` and `apm-flow pr-label <pr> PendingReview`. A revised PR left in `Working` is not listed for the maintainer's review until a verifier passes it. On a design draft (the PR is still a draft), first update its description so the **Before** and **After** screenshots and the Figma link (or the reason for none) show the current proposal, then post `<!-- apm:design-review -->` with the same list instead, move both to `PendingDesign` (`apm-flow issue-state <n> PendingDesign`, `apm-flow pr-label <pr> PendingDesign`) and hand back `design-review`: the maintainer accepts by converting the draft, and only that marker makes it count.
 
 ## Phase 3: land #<pr>
 
