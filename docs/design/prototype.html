@@ -575,7 +575,7 @@ const host = (body, title='APM') => `<div class="app">
 
 let barExtra = '', reviewCount = 4; // the lanes views set reviewCount from their own fixture; the New request views add their toolbar entry to barExtra
 let agentsSum = false; // the agent statistics views (issue #50) add the Agents section to the PR summary
-const statsTab = view.startsWith('stats'); // ...and a third segment, Stats; the original frames are unchanged
+const statsTab = view.startsWith('stats'); // (the Stats segment and the Reviews | Tasks | Stats order now match client/Screen.tsx in every frame)
 const bar = (tab) => `<div class="bar" role="toolbar">
   ${branded ? `${apmTile()}<span class="brand-sep" aria-hidden="true"></span>` : ''}
   <div class="seg" role="tablist">

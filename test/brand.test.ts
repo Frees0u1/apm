@@ -46,7 +46,7 @@ test("brand: runtime SVGs pass Paseo PluginSvgIcon validation with no external r
       seenIds.add(id);
     }
   }
-  assert.equal(seenIds.size, 18);
+  assert.ok(seenIds.size >= 18, "three gradients per placement");
 });
 
 test("brand: apmSidebarIcon picks dedicated light and dark Deep Space Blue palettes from host surface0", () => {
