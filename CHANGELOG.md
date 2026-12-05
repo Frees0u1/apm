@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-05
+
 ### Changed
 
 - The README is now short and aimed at new users: highlights, a quick start, screenshots, the workflow diagram and a documentation index. The detail moved, unchanged, into `docs/` (`setup.md`, `configuration.md`, `workflow.md`, `overseer.md`, `board.md`, `headless-permissions.md`, `bot-identity.md`, `figma-design-review.md`, `development.md`). A Simplified Chinese README, `README.zh-CN.md`, mirrors the English structure (the `docs/` pages stay English), and both READMEs start with a language switcher. Links from `workflow/spec/`, `OVERVIEW.md`, the config templates and `apm-flow doctor` hints to README sections now point at the docs pages (issue #97).
