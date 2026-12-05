@@ -152,6 +152,8 @@ test("pool: PendingPick, then ranked Backlog up to the capacity left, with the r
   assert.deepEqual(out.notes, ["capacity: 3 of 4 free (1 Working)", "Backlog: up to 2, quota guard off, cap only"]);
   assert.deepEqual(pool(small, gh, { ok: false, note: "quota 5h 80%, at or above 70%" }).items, ["#1 t1 [no Size label]"]);
   assert.match(pool({ ...config, dispatch: { ...config.dispatch, maxImplementers: 2 } }, gh, { ok: true, note: "x" }).notes[1], /no capacity left after PendingPick/);
+  // A mode label picks the model alone, so it is not marked.
+  assert.deepEqual(pool(small, fakeGh([issue(1, ["PendingPick", "Design"])]), { ok: true, note: "x" }).items, ["#1 t1"]);
   // A PendingPick issue waiting on an open one holds no capacity.
   const waiting = fakeGh([issue(1, ["PendingPick"], "Bug", "Depends on #2"), issue(2, ["Working"]), issue(3, ["Backlog"])]);
   assert.deepEqual(pool({ ...config, dispatch: { ...config.dispatch, maxImplementers: 2 } }, waiting, { ok: true, note: "x" }).items, ["#1 t1 [no Size label]", "#3 (from Backlog: Bug) t3 [no Size label]"]);

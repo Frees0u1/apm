@@ -260,10 +260,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   // Unsized work runs on models.default: warn when that is deeper than the M entry (it once ran everything on the
   // deepest tier).
   for (const target of workerTargets) {
-    let problem = null;
-    try {
-      problem = defaultDepthProblem(resolveProvider(config, target));
-    } catch {}
+    const problem = defaultDepthProblem(resolveProvider(config, target));
     if (problem) add(check(`models.${target}`, false, problem, `set providers.${target.replace(":", ".pools.")}.models.default: M in ${CONFIG_PATH} (size picks the model list, efforts the depth), or label every issue with a size`, "warn"));
   }
   for (const target of workerTargets) {

@@ -94,11 +94,13 @@ export function audit(config, gh, { dryRun = false } = {}) {
   return out;
 }
 
-// " [no Size label]" for an issue without a label of the size group: its model comes from models.default, so the
-// overseer sizes it before dispatching.
+// " [no Size label]" for an issue without a label of the size group or the mode group (a mode label picks the model
+// alone): its model comes from models.default, so the overseer sizes it before dispatching.
 export const sizeMark = (issue, catalog) => {
-  const sizes = new Set((catalog || []).filter((l) => l.group === "size").map((l) => l.name));
-  return sizes.size && !names(issue).some((n) => sizes.has(n)) ? " [no Size label]" : "";
+  const group = (g) => new Set((catalog || []).filter((l) => l.group === g).map((l) => l.name));
+  const sizes = group("size");
+  const decided = new Set([...sizes, ...group("mode")]);
+  return sizes.size && !names(issue).some((n) => decided.has(n)) ? " [no Size label]" : "";
 };
 
 // What the overseer may dispatch: PendingPick issues not yet dispatched or deferred, then, with capacity left over

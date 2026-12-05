@@ -9,7 +9,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The apm-work-issue, apm-polish-pr and apm-overseer skills changed (the reviewer is set when a PR is created): run `apm-flow skills update --provider <name>` and restart agent sessions.
 - The apm-work-issue, apm-overseer and verifier instructions changed for design review: run `apm-flow skills update --provider <name>` and restart overseer sessions. Design agents upload screenshots with `gh pr create --attach` / `gh pr edit --attach`, so their machine needs GitHub CLI 2.99.0 or newer.
 - The overseer skill changed again (it checks every issue's model before dispatch and sizes unlabeled issues first): run `apm-flow skills update --provider <name>` and restart overseer sessions.
-- Unsized work no longer runs on the deepest setting: the built-in `models.default` is now `M` (Claude: opus, then sonnet, at medium effort; agy and its pools likewise). A Size:M issue now also runs at medium effort (`efforts.M: medium`). To keep the old behavior, set `providers.<name>.models.default: deep` (and `efforts.M: high`) in your `.github/apm.yml`; `apm-flow doctor` then warns.
+- Unsized work no longer runs on the deepest setting: the built-in `models.default` is now `M` (Claude: opus, then sonnet, at medium effort; agy and its pools likewise). A Size:M issue now also runs at medium effort (`efforts.M: medium`). To keep the old behavior, set `providers.<name>.models.default: deep` (and `efforts.M: high`) in your `.github/apm.yml` (doctor warns only when `models.default` starts with a deeper tier than the `M` entry).
 
 ### Added
 
