@@ -100,6 +100,20 @@ test("spawn: starts detached, records running with its pid, moves the issue to W
   });
 });
 
+test("spawn: the dry run names the model, effort and where the size came from, so an unlabeled issue shows", async () => {
+  await withState(async (root) => {
+    const config = configFor(root);
+    const run = (labels, extra = {}) => spawnWorker(config, { json: () => ({ number: 5, labels }) }, { id: "ov1", issue: 5, phase: "implement", provider: "claude", dryRun: true, ...extra }, { currentClaim: () => ({ id: "ov1" }) });
+    const none = await run([]);
+    assert.equal(none.pid, null);
+    assert.deepEqual([none.model, none.effort, none.sizeFrom, none.size], ["opus", "medium", "default", "no Size label: models.default -> M"]);
+    const small = await run([{ name: "Size:S" }]);
+    assert.deepEqual([small.model, small.effort, small.sizeFrom, small.size], ["sonnet", "medium", "label", "size from label Size:S"]);
+    const given = await run([], { model: "haiku", effort: "low" });
+    assert.deepEqual([given.model, given.effort, given.size], ["haiku", "low", "model given; no Size label: models.default -> M"]);
+  });
+});
+
 test("spawn: a detached process outlives its starter and writes to the log; a missing CLI is an error", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-spawn-"));
   const logFile = path.join(dir, "run.log");

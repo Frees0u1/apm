@@ -94,6 +94,15 @@ export function audit(config, gh, { dryRun = false } = {}) {
   return out;
 }
 
+// " [no Size label]" for an issue without a label of the size group or the mode group (a mode label picks the model
+// alone): its model comes from models.default, so the overseer sizes it before dispatching.
+export const sizeMark = (issue, catalog) => {
+  const group = (g) => new Set((catalog || []).filter((l) => l.group === g).map((l) => l.name));
+  const sizes = group("size");
+  const decided = new Set([...sizes, ...group("mode")]);
+  return sizes.size && !names(issue).some((n) => decided.has(n)) ? " [no Size label]" : "";
+};
+
 // What the overseer may dispatch: PendingPick issues not yet dispatched or deferred, then, with capacity left over
 // and budget ({ ok, note } from backlogBudget), ranked Backlog candidates. Returns { items, notes }.
 export function pool(config, gh, budget) {
@@ -101,7 +110,7 @@ export function pool(config, gh, budget) {
   const skip = new Set([...numbersIn(path.join(dir, "handled.txt")), ...numbersIn(path.join(dir, "deferred.txt"))]);
   const issues = gh.openIssues();
   const pending = issues.filter((i) => names(i).includes("PendingPick") && !skip.has(i.number));
-  const picks = pending.map((i) => `#${i.number} ${i.title}`);
+  const picks = pending.map((i) => `#${i.number} ${i.title}${sizeMark(i, config.labels)}`);
   // Only dispatchable PendingPick issues hold capacity; one waiting on an open issue does not keep Backlog out.
   const open = new Set(issues.map((i) => i.number));
   const ready = pending.filter((i) => pickIssue([i], open, config.dependsPattern, config.labels)).length;
@@ -116,7 +125,7 @@ export function pool(config, gh, budget) {
     const linked = new Set(gh.openPrs().map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
     const found = backlogOf(config, gh, issues, linked).slice(0, room);
     notes.push(`Backlog: up to ${room}, ${budget.note}${found.length ? "" : "; no eligible issue"}`);
-    for (const c of found) picks.push(`#${c.issue.number} (from Backlog${c.plan ? ", plan and split first" : ""}: ${c.why}) ${c.issue.title}`);
+    for (const c of found) picks.push(`#${c.issue.number} (from Backlog${c.plan ? ", plan and split first" : ""}: ${c.why}) ${c.issue.title}${sizeMark(c.issue, config.labels)}`);
   }
   return { items: picks, notes };
 }

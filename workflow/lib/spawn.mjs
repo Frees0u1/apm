@@ -10,7 +10,7 @@ import path from "node:path";
 import { agentArgs, agentRole, ensureWorktree, jobModel, prompt, workerEnv } from "./dispatch.mjs";
 import { primaryRoot } from "./config.mjs";
 import { currentClaim } from "./overseer.mjs";
-import { effortForIssue, STATES } from "./protocol.mjs";
+import { describeSize, modelChoice, STATES } from "./protocol.mjs";
 import { resolveProvider } from "./providers.mjs";
 import { recordLine } from "./report.mjs";
 import { stateDir } from "./state.mjs";
@@ -67,8 +67,11 @@ export async function spawnWorker(config, gh, opts, deps = {}) {
     if (view?.headRefOid) job.headSha = view.headRefOid;
   }
   const issue = gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`);
+  // Where the issue's size came from (a label, or the default for unsized work), so an unlabeled issue shows.
+  const choice = modelChoice(issue || {}, provider, config.labels, effort ?? "");
   job.model = model ?? jobModel(job, issue, provider, config.labels);
-  job.effort = effort ?? effortForIssue(issue, provider, config.labels);
+  job.effort = choice.effort;
+  const size = model ? `model given; ${describeSize(choice)}` : describeSize(choice);
   const cwd = dryRun ? path.join(root, config.worktreeDir, `issue-${job.issue}`) : (deps.ensureWorktree || ensureWorktree)(config, root, job.issue);
   const args = agentArgs(config, root, provider, job, cwd, withBrief(prompt(job, config, cwd, { spawned: true }), brief));
   const agent = crypto.randomBytes(4).toString("hex");
@@ -76,7 +79,7 @@ export async function spawnWorker(config, gh, opts, deps = {}) {
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const logFile = path.join(dir, "logs", `spawn-issue-${job.issue}-${job.phase}-${agent}-${stamp}.log`);
   const parse = `apm-flow report parse --issue ${job.issue} --record --role ${role} --agent ${agent} --provider ${provider.name}`;
-  const result = { ref, role, id: agent, provider: provider.name, model: job.model || "(default)", effort: job.effort || "(default)", logFile, cwd, parse, args };
+  const result = { ref, role, id: agent, provider: provider.name, model: job.model || "(default)", effort: job.effort || "(default)", size, sizeFrom: choice.sizeFrom, logFile, cwd, parse, args };
   if (dryRun) return { ...result, pid: null };
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const pid = await (deps.startDetached || startDetached)(args, { cwd, env: workerEnv(config.identity === "app"), logFile });
