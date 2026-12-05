@@ -7,7 +7,7 @@ import { CONFIG_PATH, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile,
 import { GH_HELPER_RE, LEVEL, WRAPPER_DIR, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
-import { applyLocalPermissions, readPermissions } from "./permissions.mjs";
+import { applyLocalPermissions, readPermissions, supportsLocalPermissions } from "./permissions.mjs";
 import { isMaintainer } from "./protocol.mjs";
 import { allParticipatingProviders, allParticipatingTargets, applyPermissionMode, HEADLESS_ACCESS, isUnsandboxed, parseTarget, PROVIDERS, resolveProvider, roleProviders } from "./providers.mjs";
 import { reviewProviders } from "./review.mjs";
@@ -237,7 +237,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
     const command = applyPermissionMode(adapter.command, adapter, config.dispatch.permissionMode);
     const attached = applyLocalPermissions(command, provider, profile) !== command;
     const gaps = HEADLESS_ACCESS[provider](read, root, attached ? profile.settings : undefined);
-    if (profile && !attached) gaps.unshift("the configured command does not load the local profile");
+    if (profile && !supportsLocalPermissions(command, provider)) gaps.unshift("the configured command does not load the local profile");
     add(check(id, !gaps.length, gaps.length ? gaps.join("; ") : "settings contain the usual headless prerequisites", fix, "warn"));
   }
 

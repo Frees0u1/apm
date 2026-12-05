@@ -87,6 +87,7 @@ test("provider options preserve sandbox mode and explicit overrides", () => {
   const claude = ["claude", "-p", "implement", "--permission-mode", "acceptEdits"];
   const claudeProfile = readPermissions(root, "claude", () => '{"permissions":{"allow":["Bash(npm test:*)"]}}');
   assert.deepEqual(applyLocalPermissions(claude, "claude", claudeProfile), ["claude", "--settings", claudeProfile.file, ...claude.slice(1)]);
+  assert.equal(applyLocalPermissions(claude, "claude", { ...claudeProfile, settings: { permissions: { allow: [] } } }), claude);
   const explicit = [...claude, "--settings=other.json"];
   assert.equal(applyLocalPermissions(explicit, "claude", claudeProfile), explicit);
   const plan = ["claude", "--permission-mode=plan"];

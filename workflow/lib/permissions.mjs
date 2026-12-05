@@ -96,7 +96,7 @@ export function applyLocalPermissions(command, provider, profile) {
   if (!profile || !supportsLocalPermissions(command, provider)) return command;
   const args = [];
   if (provider !== "codex") {
-    args.push("--settings", profile.file);
+    if (Object.values(profile.settings.permissions).some((rules) => rules.length)) args.push("--settings", profile.file);
   } else {
     if (Object.hasOwn(profile.settings, "networkAccess")) args.push("-c", `sandbox_workspace_write.network_access=${profile.settings.networkAccess}`);
     if (profile.settings.allowGitMetadata) args.push("-c", `sandbox_workspace_write.writable_roots=${JSON.stringify([profile.gitDir])}`);
