@@ -263,6 +263,8 @@ export type IssueCard = z.infer<typeof issueCardSchema>;
 
 // One request as the board shows it (Requests indicator and list), rebuilt from the agents' metadata.
 export const REQUEST_STATUSES = ["filing", "filed", "failed", "closed"] as const;
+export const GITHUB_STATES = ["open", "closed"] as const;
+export const SUBMITTED_PAGE_SIZE = 5;
 export const requestRowSchema = z.object({
   id: z.string(),
   repo: z.string(),
@@ -275,7 +277,12 @@ export const requestRowSchema = z.object({
   number: z.number().nullable(),
   url: z.string().nullable(),
   title: z.string().nullable(),
+  // Current APM workflow state label (synced from GitHub for submitted issues).
   state: z.string().nullable(),
+  // Native GitHub issue type (e.g. Bug, Feature, Task), synced from GitHub for submitted issues.
+  issueType: z.string().nullable().default(null),
+  // GitHub issue open/closed state, synced from GitHub for submitted issues.
+  githubState: z.enum(GITHUB_STATES).nullable().default(null),
   similar: z.array(z.number()),
   error: z.string().nullable(),
   // agent: Retry starts a new agent; github: Retry files the stored draft again.
@@ -283,3 +290,41 @@ export const requestRowSchema = z.object({
   updatedAt: z.string(),
 });
 export type RequestRow = z.infer<typeof requestRowSchema>;
+
+// Split requests into items needing attention (filing/failed, shown first) and submitted items (filed/closed, collapsed by default).
+export function partitionRequests(rows: readonly RequestRow[]): { attention: RequestRow[]; submitted: RequestRow[] } {
+  const attention: RequestRow[] = [];
+  const submitted: RequestRow[] = [];
+  for (const row of rows) {
+    if (row.status === "filing" || row.status === "failed") attention.push(row);
+    else submitted.push(row);
+  }
+  return { attention, submitted };
+}
+
+export type Page<T> = { items: T[]; page: number; totalPages: number; hasPrev: boolean; hasNext: boolean };
+export function paginate<T>(items: readonly T[], page: number, pageSize = SUBMITTED_PAGE_SIZE): Page<T> {
+  const size = Math.max(1, Math.trunc(pageSize));
+  const totalPages = Math.max(1, Math.ceil(items.length / size));
+  const current = Math.min(Math.max(1, Math.trunc(page) || 1), totalPages);
+  const start = (current - 1) * size;
+  return {
+    items: items.slice(start, start + size),
+    page: current,
+    totalPages,
+    hasPrev: current > 1,
+    hasNext: current < totalPages,
+  };
+}
+
+export type RequestChip = { kind: "type" | "github" | "apm"; label: string };
+// Chips for a submitted request: native issue type, GitHub status (Open/Closed), and current APM state label.
+export function requestChips(row: Pick<RequestRow, "status" | "issueType" | "githubState" | "state">): RequestChip[] {
+  if (row.status !== "filed" && row.status !== "closed") return [];
+  const chips: RequestChip[] = [];
+  if (row.issueType) chips.push({ kind: "type", label: row.issueType });
+  const gh = row.githubState ?? (row.status === "closed" ? "closed" : "open");
+  chips.push({ kind: "github", label: gh === "closed" ? "Closed" : "Open" });
+  if (row.state) chips.push({ kind: "apm", label: row.state });
+  return chips;
+}

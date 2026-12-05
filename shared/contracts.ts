@@ -404,3 +404,5 @@ export const repoFormats = defineRpc({
 });
 // Live list of requests; each event is the whole list. The server also reconciles when a subscriber arrives.
 export const requestsFeed = defineSubscription({ name: "apm.requests", input: z.object({}), event: z.object({ requests: z.array(requestRowSchema) }) });
+// Refreshes the Requests list and syncs submitted issues' type, GitHub status and APM state from GitHub.
+export const refreshRequests = defineRpc({ name: "apm.requests.refresh", input: z.object({}), output: z.object({ ok: z.literal(true) }) });

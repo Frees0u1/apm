@@ -90,7 +90,18 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
     calls.push({ args, input });
     const custom = opts.gh?.(args, input);
     if (custom !== undefined) return custom;
-    const path = args.find((a) => a.startsWith("repos/") || a === "search/issues") ?? "";
+    const path = args.find((a) => a.startsWith("repos/") || a === "search/issues" || a === "graphql") ?? "";
+    if (path === "graphql") {
+      const q = args.find((a) => a.startsWith("query=")) ?? "";
+      const nums = [...q.matchAll(/i(\d+):\s*issue\(number:\s*(\d+)\)/g)].map((m) => Number(m[2]));
+      const missing = nums.filter((n) => !issues.has(n));
+      if (missing.length) throw new Error(missing.map((n) => `Could not resolve to an issue or pull request with the number of ${n}.`).join("\n"));
+      const repository = Object.fromEntries(nums.map((n) => {
+        const i = issues.get(n)!;
+        return [`i${n}`, { number: i.number, title: i.title, state: i.state.toUpperCase(), issueType: i.type, labels: { nodes: i.labels } }];
+      }));
+      return JSON.stringify({ data: { repository } });
+    }
     if (path.includes("/issues?creator=")) return JSON.stringify([...issues.values()]);
     if (args.includes("POST")) {
       const b = JSON.parse(input!);
@@ -510,4 +521,52 @@ test("round 3: the marker lookup allows for a fast local clock; a failed listing
   await s.intake.reconcile(s.paseo);
   assert.equal(s.intake.rows().length, 0);
   assert.deepEqual(s.discarded, [ID]);
+});
+
+test("refresh syncs submitted issues' type, GitHub status and APM state without overwriting the start-state guard", async () => {
+  const s = await filed();
+  assert.equal(s.intake.rows()[0].issueType, "Bug");
+  assert.equal(s.intake.rows()[0].githubState, "open");
+  assert.equal(s.intake.rows()[0].state, "Triage");
+
+  // Mutate the linked issue on GitHub: new type, new APM state label, updated title.
+  const issue = s.issues.get(240)!;
+  issue.type = { name: "Feature" };
+  issue.labels = [{ name: "Working" }, { name: "Priority:P1" }];
+  issue.title = "Login button contrast in dark mode";
+  await s.intake.refresh(s.paseo);
+
+  const [afterMove] = s.intake.rows();
+  assert.equal(afterMove.issueType, "Feature");
+  assert.equal(afterMove.githubState, "open");
+  assert.equal(afterMove.state, "Working");
+  assert.equal(afterMove.title, "Login button contrast in dark mode");
+  // meta.state stays at the start state so Close still refuses an issue that moved on.
+  assert.equal(s.agent.meta.state, "Triage");
+  await assert.rejects(s.intake.undo(s.paseo, ID), /#240 is in Working now; change it on GitHub/);
+
+  // Close the issue on GitHub (state label removed).
+  issue.state = "closed";
+  issue.labels = [];
+  await s.intake.refresh(s.paseo);
+  const [afterClose] = s.intake.rows();
+  assert.equal(afterClose.githubState, "closed");
+  assert.equal(afterClose.state, null);
+  assert.equal(afterClose.issueType, "Feature");
+});
+
+test("refresh skips missing/deleted GitHub issues in a GraphQL batch and still syncs the rest", async () => {
+  const s = setup({ script: (a) => { a.entries = [say("t1", answer())]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "first", requestId: "req-0001-aaaa" });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "second", requestId: "req-0002-bbbb" });
+  await s.drain();
+  // Delete the first filed issue (#240) from GitHub; update the second (#241).
+  s.issues.delete(240);
+  s.issues.get(241)!.labels = [{ name: "Working" }];
+  s.issues.get(241)!.type = { name: "Task" };
+  await s.intake.refresh(s.paseo);
+  const second = s.intake.rows().find((r) => r.number === 241)!;
+  assert.equal(second.issueType, "Task");
+  assert.equal(second.githubState, "open");
+  assert.equal(second.state, "Working");
 });
