@@ -415,7 +415,7 @@ function IssueCard(p: { issue: Issue; stage: string | null; working: boolean; bl
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, minHeight: 24 }}>
           {stage ? <StageChip label={stage} /> : null}
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number} · {age(issue.updatedAt)}</Meta>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginLeft: "auto" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 18 : 12, marginLeft: "auto" }}>
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
             {p.moving ? <Meta>Moving…</Meta> : (
               <Pressable accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}

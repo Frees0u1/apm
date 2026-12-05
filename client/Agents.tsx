@@ -219,7 +219,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
     return (
       <>
         <Pressable accessibilityRole={onPress ? "button" : "image"} accessibilityLabel={label} disabled={!onPress} onPress={onPress ?? undefined} hitSlop={8}
-          style={({ pressed }) => ({ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, opacity: pressed ? 0.85 : 1 })}>
+          style={({ pressed }) => ({ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 6, opacity: pressed ? 0.85 : 1 })}>
           {shown.map((a) => <AgentAvatar key={a.id} agent={a} size={size} cut={c.surface1} />)}
           {more}
         </Pressable>
@@ -228,7 +228,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
     );
   }
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 4, paddingVertical: 4, flexShrink: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 4, paddingRight: 6, paddingVertical: 4, flexShrink: 0 }}>
       {shown.map((a) => {
         const onPress = press(a);
         const label = agentLabel(a, refText, !!onPress);
