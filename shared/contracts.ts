@@ -200,6 +200,8 @@ export const prSchema = z.object({
   changes: z.boolean(),
   checks: z.enum(["pass", "fail", "pending", "none"]),
   state: z.string().nullable(),
+  // state is the repository's blocked label (board.blocked), whatever it is named.
+  blocked: z.boolean(),
   headSha: z.string(),
   updatedAt: z.string(),
   // Authored by the signed-in user: GitHub refuses to let you approve it.
@@ -248,6 +250,8 @@ export const boardIssues = defineRpc({
   output: z.object({
     issues: z.array(issueSchema), errors: repoErrors, states: z.array(z.string()),
     repoStates: z.record(z.string(), z.array(z.string())), blocked: z.string().nullable(),
+    // Every repository's blocked label, for the column colors when repositories name it differently.
+    blockedLabels: z.array(z.string()),
   }),
 });
 // reason and needed are required when `to` is the blocked label; the server posts the blocker comment before moving.

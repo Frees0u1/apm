@@ -18,6 +18,7 @@ import { Draggable, DropZone } from "./dnd";
 import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type PressState, type Ui } from "./kit";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
 import { age, enterChoice, firstLine, matchesRepo, neededPreview } from "./format";
+import { boardFamilies, cachedTone, columnFamily, stateFamily, type Family, type Tone } from "./tint";
 
 type BoardView = "tasks" | "reviews";
 // Plugin settings as loaded, the gh login, and a save that throws so mutations can show why it failed.
@@ -78,7 +79,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const configured = repos.length > 0;
   const multi = repos.length > 1;
   const ui = useMemo<Ui>(
-    () => ({ c: theme.colors, compact: layout.compact, touch: layout.compact || layout.platform !== "web", reduceMotion, multi }),
+    () => ({ c: theme.colors, base: theme.colors, compact: layout.compact, touch: layout.compact || layout.platform !== "web", reduceMotion, multi }),
     [theme.colors, layout.compact, layout.platform, reduceMotion, multi],
   );
   const c = ui.c;
@@ -263,6 +264,8 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
     for (const i of q.data?.issues ?? []) by.get(i.state === null ? NONE : columnOf(i.state, q.data?.repoStates[i.repo] ?? states))?.push(i);
     return [...by].filter(([s, items]) => s !== NONE || items.length > 0);
   }, [q.data, states, cols]);
+  const blockedLabels = useMemo(() => q.data?.blockedLabels ?? [], [q.data]);
+  const families = useMemo(() => boardFamilies(cols, blockedLabels), [cols, blockedLabels]);
   // Drag and Move offer only the steps the issue's workflow allows from its state (shared/contracts.ts canMove).
   const moveTo = (k: string, to: string) => {
     setDrag(null);
@@ -280,7 +283,7 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick}
         cols={columns.map(([state, items]) => ({
-          key: state, title: state === NONE ? "No state" : state, items,
+          key: state, title: state === NONE ? "No state" : state, items, family: families.get(state) ?? null,
           target: !!drag && hover === state && dropTarget(drag.from, state, drag.states),
           zone: state === NONE ? undefined : (children: ReactNode) => (
             <DropZone accept={!!drag && dropTarget(drag.from, state, drag.states)} onDrop={(n) => moveTo(n, state)}
@@ -315,7 +318,7 @@ const ISSUE_REPLY = ["apm", "issue-write", "reply"];
 const refetchAfterLastWrite = (qc: QueryClient) =>
   qc.isMutating({ mutationKey: ["apm", "issue-write"] }) <= 1 ? qc.invalidateQueries({ queryKey: ["apm", "issues"] }) : undefined;
 
-type IssueList = { issues: Issue[]; errors: RepoError[]; states: string[]; repoStates: Record<string, string[]>; blocked: string | null };
+type IssueList = { issues: Issue[]; errors: RepoError[]; states: string[]; repoStates: Record<string, string[]>; blocked: string | null; blockedLabels: string[] };
 type RepoError = { repo: string; message: string };
 type MoveVars = { repo: string; number: number; to: string; from: string | null; reason?: string; needed?: string; inDialog?: boolean };
 
@@ -525,7 +528,7 @@ const stageOf = (pr: Pr) =>
   pr.column === "review" ? (pr.draft ? "Design review" : "Code review")
   : pr.column !== "working" ? null
   : !pr.state ? (pr.draft ? "Draft" : null)
-  : pr.state === "Blocked" ? null
+  : pr.blocked ? null
   : pr.draft ? "Designing" : "Coding";
 
 function ReviewBoard({ picked, onPick }: { picked?: string; onPick(k: string): void }) {
@@ -533,7 +536,7 @@ function ReviewBoard({ picked, onPick }: { picked?: string; onPick(k: string): v
   const prs = q.data?.prs ?? [];
   return (
     <Board noun="pull requests" width={304} query={q} picked={picked} onPick={onPick}
-      cols={(Object.keys(PR_TITLES) as Pr["column"][]).map((col) => ({ key: col, title: PR_TITLES[col], items: prs.filter((p) => p.column === col) }))}
+      cols={(Object.keys(PR_TITLES) as Pr["column"][]).map((col) => ({ key: col, title: PR_TITLES[col], family: columnFamily(col), items: prs.filter((p) => p.column === col) }))}
       render={(p: Pr) => <PrCard pr={p} />} />
   );
 }
@@ -547,6 +550,7 @@ function PrCard({ pr }: { pr: Pr }) {
   const qc = useQueryClient();
   const toast = useToast();
   const summarize = useRpc(prSummary);
+  const toneFor = useTone();
   const approve = useRpc(approvePr);
   const approveOwn = useRpc(selfApprovePr);
   const accept = useRpc(acceptDesign);
@@ -579,6 +583,8 @@ function PrCard({ pr }: { pr: Pr }) {
   // The state pill is left out where the column already says it: PendingReview or PendingDesign in To review, and
   // Pending merge. A PR in To review on a passing verdict while still labeled Working shows that label.
   const pill = pr.column === "working" || (pr.column === "review" && pr.state !== "PendingReview" && pr.state !== "PendingDesign") ? pr.state : null;
+  // The pill takes its own state's tone, not the column's: a revised PR in To review still reads as Working.
+  const pillTone = toneFor(stateFamily(pill, pr.blocked ? pill : null));
 
   return (
     <Card>
@@ -590,8 +596,8 @@ function PrCard({ pr }: { pr: Pr }) {
           {pr.mine ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
           {pr.column === "review" && pr.changes ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
           {pill ? (
-            <View style={{ backgroundColor: c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
-              <Text style={{ fontSize: 12, fontWeight: "500", lineHeight: 20, color: c.foregroundMuted }}>{pill}</Text>
+            <View style={{ backgroundColor: pillTone?.chip ?? c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
+              <Text style={{ fontSize: 12, fontWeight: "500", lineHeight: 20, color: pillTone?.muted ?? c.foregroundMuted }}>{pill}</Text>
             </View>
           ) : null}
           {check ? (
@@ -1021,13 +1027,15 @@ function CheckRow({ label, checked, onPress, detail }: { label: string; checked:
 
 /* ---------- Board layout: columns side by side (wide) or one column with a pill switcher (compact) ---------- */
 
-type Col<T> = { key: string; title: string; items: T[]; target?: boolean; zone?(children: ReactNode): ReactNode };
+// family: the column's state color family (client/tint.ts), null for a neutral column.
+type Col<T> = { key: string; title: string; items: T[]; family: Family | null; target?: boolean; zone?(children: ReactNode): ReactNode };
 type BoardQuery = { isLoading: boolean; isRefetching: boolean; error: unknown; data: { errors: RepoError[] } | undefined; refetch(): unknown };
 
 function Board<T extends { repo: string; number: number }>(p: {
   cols: Col<T>[]; width: number; noun: string; query: BoardQuery; picked?: string; onPick(k: string): void; render(t: T): ReactNode;
 }) {
   const { c, compact } = useUi();
+  const toneFor = useTone();
   const q = p.query;
   const loading = q.isLoading;
   const repoErrors = q.data?.errors ?? [];
@@ -1042,22 +1050,25 @@ function Board<T extends { repo: string; number: number }>(p: {
 
   if (compact) {
     const sel = p.cols.find((col) => col.key === p.picked) ?? p.cols[0];
+    const t = toneFor(sel?.family ?? null);
     return (
       <View style={{ flex: 1 }}>
         {error}
         <Pills cols={p.cols} selected={sel?.key} count={count} onPick={p.onPick} />
+        <ToneScope t={t}>
         <FlatList
-          style={{ flex: 1 }}
+          style={{ flex: 1, backgroundColor: t?.lane }}
           data={loading ? [] : sel?.items ?? []}
           keyExtractor={keyOf}
           renderItem={({ item }) => <>{p.render(item)}</>}
           ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
           contentContainerStyle={{ padding: 12 }}
           ListEmptyComponent={loading ? <Skeleton /> : (
-            <Text style={{ marginTop: 48, textAlign: "center", fontSize: 13, color: c.foregroundMuted }}>No {p.noun} in {sel?.title}</Text>
+            <Text style={{ marginTop: 48, textAlign: "center", fontSize: 13, color: t?.muted ?? c.foregroundMuted }}>No {p.noun} in {sel?.title}</Text>
           )}
           refreshControl={<RefreshControl refreshing={q.isRefetching && !loading} onRefresh={() => void q.refetch()} tintColor={c.foregroundMuted} />}
         />
+        </ToneScope>
       </View>
     );
   }
@@ -1065,25 +1076,27 @@ function Board<T extends { repo: string; number: number }>(p: {
   return (
     <View style={{ flex: 1 }}>
       {error}
-      <ScrollView horizontal style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 16, alignItems: "stretch" }}>
+      <ScrollView horizontal style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 12, alignItems: "stretch" }}>
         {p.cols.map((col) => {
+          const t = toneFor(col.family);
           const content = (
-            <>
+            <ToneScope t={t}>
               <View style={{ height: 28, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 }}>
+                {t ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.dot }} /> : null}
                 <Text accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, fontWeight: "600", color: c.foreground }}>{col.title}</Text>
-                <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{count(col)}</Text>
+                <Text style={{ fontSize: 12, fontWeight: "500", color: t?.muted ?? c.foregroundMuted, fontVariant: TABULAR }}>{count(col)}</Text>
               </View>
               <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 8, paddingTop: 4, paddingBottom: 16 }}>
                 {loading ? <Skeleton /> : null}
-                {col.target ? <Slot color={c.accent} /> : !loading && !col.items.length ? <Slot color={c.border} /> : null}
-                {col.items.map((t) => <View key={keyOf(t)}>{p.render(t)}</View>)}
+                {col.target ? <Slot color={c.accent} /> : !loading && !col.items.length ? <Slot color={t?.border ?? c.border} /> : null}
+                {col.items.map((item) => <View key={keyOf(item)}>{p.render(item)}</View>)}
               </ScrollView>
-            </>
+            </ToneScope>
           );
-          // The 4px bleed and transparent outline are always there, so highlighting never shifts the layout.
+          // The lane is the column's state color; the outline is always there, so highlighting never shifts the layout.
           const style: ViewStyle = {
-            width: p.width + 8, margin: -4, padding: 3, borderRadius: 12, borderWidth: 1,
-            borderColor: col.target ? c.accent : "transparent", backgroundColor: col.target ? c.surface2 : "transparent",
+            width: p.width + 16, padding: 7, borderRadius: 12, borderWidth: 1,
+            borderColor: col.target ? c.accent : "transparent", backgroundColor: col.target ? c.surface2 : t?.lane ?? "transparent",
           };
           return <View key={col.key} style={style}>{col.zone ? col.zone(content) : content}</View>;
         })}
@@ -1094,6 +1107,7 @@ function Board<T extends { repo: string; number: number }>(p: {
 
 function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?: string; count(c: Col<T>): string; onPick(k: string): void }) {
   const { c, reduceMotion } = useUi();
+  const toneFor = useTone();
   const ref = useRef<NativeScrollView>(null);
   const xs = useRef<Record<string, number>>({});
   const reveal = (animated: boolean) => {
@@ -1106,21 +1120,47 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
       <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 12, gap: 8 }}>
         {cols.map((col) => {
           const on = col.key === selected;
+          // The selected pill takes its state's tone with a colored outline and bold text; a neutral column keeps
+          // the inverted pill. Others stay neutral, marked only by their dot.
+          const t = toneFor(col.family);
+          const fg = on && !t ? c.surface0 : c.foreground;
           return (
             <Pressable key={col.key} accessibilityRole="tab" aria-selected={on} onPress={() => onPick(col.key)} hitSlop={6}
               onLayout={(e) => { xs.current[col.key] = e.nativeEvent.layout.x; if (on) reveal(false); }}
               style={({ pressed }) => ({
-                height: 32, paddingHorizontal: 12, borderRadius: 16, flexDirection: "row", alignItems: "center", gap: 6,
-                backgroundColor: on ? c.foreground : c.surface2, opacity: pressed ? 0.85 : 1,
+                height: 32, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 6,
+                borderColor: on && t ? t.dot : "transparent", backgroundColor: on ? t?.strong ?? c.foreground : c.surface2, opacity: pressed ? 0.85 : 1,
               })}>
-              <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.surface0 : c.foreground }}>{col.title}</Text>
-              <Text style={{ fontSize: 12, fontWeight: "500", color: on ? c.surface0 : c.foregroundMuted, opacity: on ? 0.7 : 1, fontVariant: TABULAR }}>{count(col)}</Text>
+              {t ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.dot }} /> : null}
+              <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: fg }}>{col.title}</Text>
+              <Text style={{ fontSize: 12, fontWeight: "500", color: on && !t ? c.surface0 : on ? t!.muted : c.foregroundMuted, opacity: on && !t ? 0.7 : 1, fontVariant: TABULAR }}>{count(col)}</Text>
             </Pressable>
           );
         })}
       </ScrollView>
     </View>
   );
+}
+
+/* ---------- State tones (issue #39, client/tint.ts) ---------- */
+
+// The tone of a family on the host theme; the same object per theme and family, so ToneScope's context stays stable.
+function useTone(): (f: Family | null) => Tone | null {
+  const { base } = useUi();
+  return (f) => cachedTone(base, f);
+}
+
+// Draws its children in a column's tone: cards, pills, hovers and muted text inside take the state's colors.
+function ToneScope({ t, children }: { t: Tone | null; children: ReactNode }) {
+  const ui = useUi();
+  const value = useMemo(
+    () => (t ? { ...ui, c: {
+        ...ui.base, surface1: t.card, surface2: t.chip, border: t.border, foregroundMuted: t.muted,
+        statusSuccess: t.success, statusWarning: t.warning, statusDanger: t.danger,
+      } } : ui),
+    [ui, t],
+  );
+  return <UiContext.Provider value={value}>{children}</UiContext.Provider>;
 }
 
 /* ---------- Small components ---------- */

@@ -2,7 +2,7 @@
 
 APM (Agent Program Manager) is two things that share one spec, for GitHub repositories where people and AI agents share the work:
 
-- **The board**, a [Paseo](https://paseo.sh) plugin: issues in columns by state label (agent work first, moves limited to the state machine), a PR review board (to review, working, pending merge) with a facts-only summary, commit-pinned approve and design accept, and **New request**, which files an issue from a sentence, all through your own `gh` login. See [OVERVIEW.md](OVERVIEW.md).
+- **The board**, a [Paseo](https://paseo.sh) plugin: issues in columns by state label (agent work first, moves limited to the state machine, each column and its cards in their own soft color family), a PR review board (to review, working, pending merge) with a facts-only summary, commit-pinned approve and design accept, and **New request**, which files an issue from a sentence, all through your own `gh` login. See [OVERVIEW.md](OVERVIEW.md).
 - **The workflow kit**, `apm-flow` plus agent skills: a label-driven state machine, a comment protocol, and skills that let agents pick up issues, open reviewed PRs and land them once a maintainer approves. It works with Claude Code, Antigravity CLI (`agy`), Codex, or any agent CLI you configure.
 
 ## The workflow
