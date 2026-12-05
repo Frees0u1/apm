@@ -60,6 +60,7 @@ export function RequestsProvider(p: {
   sheetOpen.current = sheet.open;
   const [listOpen, setListOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const refreshSeq = useRef(0);
   const [toast, setToast] = useState<Toast | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const mine = useRef(new Set<string>());
@@ -155,24 +156,26 @@ export function RequestsProvider(p: {
     }
   };
 
-  // Sync submitted issues' live type, GitHub status and APM state whenever the Requests list opens.
-  useEffect(() => {
-    if (!listOpen) return;
-    let active = true;
-    setRefreshing(true);
-    void refresh({}).catch(() => {}).finally(() => { if (active) setRefreshing(false); });
-    return () => { active = false; };
-  }, [listOpen]); // eslint-disable-line react-hooks/exhaustive-deps -- sync on open
-
-  const doRefresh = async () => {
+  const runRefresh = async (silent: boolean) => {
+    const seq = ++refreshSeq.current;
     setRefreshing(true);
     try {
       await refresh({});
     } catch (e) {
-      toastApi.error(msg(e));
+      if (!silent) toastApi.error(msg(e));
     } finally {
-      setRefreshing(false);
+      if (refreshSeq.current === seq) setRefreshing(false);
     }
+  };
+
+  // Sync submitted issues' live type, GitHub status and APM state whenever the Requests list opens.
+  useEffect(() => {
+    if (!listOpen) return;
+    void runRefresh(true);
+  }, [listOpen]); // eslint-disable-line react-hooks/exhaustive-deps -- sync on open
+
+  const doRefresh = () => {
+    if (!refreshing) void runRefresh(false);
   };
 
   const noProvider = sheet.open && providers.data && !providers.data.current ? NO_PROVIDER : null;
@@ -566,7 +569,7 @@ function RequestsListBody(p: {
         <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No pending or failed requests.</Text>
       )}
       {submitted.length ? (
-        <View style={{ gap: 8 }}>
+        <View style={{ gap: 8, ...(attention.length ? { borderTopWidth: 1, borderTopColor: c.border, paddingTop: 10 } : {}) }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
             <Pressable accessibilityRole="button" aria-expanded={p.submittedOpen}
               accessibilityLabel={`Submitted requests, ${submitted.length}`} onPress={p.onToggleSubmitted}
