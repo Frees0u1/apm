@@ -7,7 +7,8 @@ import { pruneAcks, readAcks } from "./acks.mjs";
 import { earliestHoldExpiry, pruneHolds, readHeldKeys } from "./holds.mjs";
 import { describeLock, fleetHold } from "./mergelock.mjs";
 import { audit, pool } from "./ops.mjs";
-import { isRateLimited, parseRetryAt } from "./protocol.mjs";
+import { withMutex } from "./overseer.mjs";
+import { isRateLimited, parseRetryAt, rateLimitReason } from "./protocol.mjs";
 import { effectiveUsed, expandCommand, filterAgyQuota, parseTarget, quotaExceeded, resolveProvider, roleProviders } from "./providers.mjs";
 import { reportedSince, syncLedger } from "./ledger.mjs";
 import { endedAgents, parseCommandFor, pidAlive } from "./report.mjs";
@@ -44,6 +45,80 @@ export function readProviderCooldowns(dir, now = Date.now()) {
   const legacyRaw = Number(state?.cooldownUntil);
   const legacyUntil = !Object.keys(cooldowns).length && Number.isFinite(legacyRaw) && legacyRaw > now ? legacyRaw : 0;
   return { cooldowns, legacyUntil };
+}
+
+// dispatch.json holds the runtime cooldowns. Dispatch, spawn and a detached worker's exit all change it, so every
+// change is a read-modify-write under this mutex (the same one-file mutex the ledger uses).
+export const STATE_MUTEX = "dispatch.json.lock";
+
+// Runs edit(state) on dispatch.json under the mutex and writes the result; retries for about 2 seconds while another
+// process holds it. edit may return false to leave the file as it is. Returns the state, or null when it stayed busy.
+export function withDispatchState(dir, edit, { now = Date.now(), retries = 20 } = {}) {
+  const file = path.join(dir, "dispatch.json");
+  for (let i = 0; i <= retries; i++) {
+    const r = withMutex(dir, now, () => {
+      const state = readJson(file, null) || { handled: {}, cooldownUntil: 0, providerCooldowns: {}, notified: {} };
+      state.providerCooldowns ||= {};
+      if (edit(state) !== false) writeJson(file, state);
+      return { ok: true, state };
+    }, STATE_MUTEX);
+    if (!r?.busy) return r.state;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+  return null;
+}
+
+// The cooldown a rate-limited run earns: until the time its output names, else dispatch.cooldownMinutes from now.
+export function cooldownEntry(config, texts, now = Date.now()) {
+  const at = new Date(now);
+  const parsed = texts.map((t) => parseRetryAt(t, at)).find(Boolean);
+  const until = parsed && parsed > now ? Math.min(parsed, now + 7 * 24 * 3600_000) : now + config.dispatch.cooldownMinutes * 60_000;
+  return { until, reason: rateLimitReason(...texts), setAt: now };
+}
+
+// Records a cooldown for `target` when any of the run's texts ends in a rate limit; { target, until, reason } or null.
+// The patterns (protocol.mjs RATE_LIMIT_RE) are provider-neutral; nothing here knows one provider's wording.
+export function recordRateLimit(config, dir, target, texts, { now = Date.now() } = {}) {
+  if (!target || !texts.some((t) => isRateLimited(t))) return null;
+  const entry = cooldownEntry(config, texts, now);
+  const saved = withDispatchState(dir, (state) => {
+    state.providerCooldowns[target] = entry;
+  }, { now });
+  return saved ? { target, ...entry } : null;
+}
+
+// A detached worker (`apm-flow spawn`) has ended without a report: when its log ends in a rate limit, the provider
+// it ran on cools down, as it does for a dispatched run. The log's name carries the agent id.
+export function recordWorkerExit(config, dir, { agent, provider, now = Date.now() }) {
+  if (!agent || !provider) return null;
+  const logs = path.join(dir, "logs");
+  let name;
+  try {
+    name = fs.readdirSync(logs)
+      .filter((f) => f.startsWith("spawn-issue-") && f.endsWith(".log") && f.includes(`-${agent}-`))
+      .map((f) => ({ f, t: fs.statSync(path.join(logs, f)).mtimeMs }))
+      .sort((a, b) => a.t - b.t).pop()?.f;
+  } catch {
+    return null;
+  }
+  if (!name) return null;
+  const file = path.join(logs, name);
+  let tail;
+  try {
+    const size = fs.statSync(file).size;
+    const fd = fs.openSync(file, "r");
+    try {
+      const len = Math.min(size, 40000);
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, size - len);
+      tail = buf.toString("utf8");
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+  return recordRateLimit(config, dir, provider, [tail], { now });
 }
 
 export function activeCooldownFor(cooldownState, target) {
@@ -302,9 +377,10 @@ export function resumeQuota(config, dir, { provider = null, hours = 5, now = Dat
 
   const statePath = path.join(dir, "dispatch.json");
   const stateExists = fs.existsSync(statePath);
-  const state = readJson(statePath, null);
   const clearedCooldowns = [];
-  if (state && typeof state === "object") {
+  // Under the same mutex as every other writer of dispatch.json, so a cooldown recorded meanwhile is not lost.
+  const edit = (state) => {
+    if (!state || typeof state !== "object") return false;
     const { provider: base, pool } = provider ? parseTarget(provider) : { provider: null, pool: null };
     if (state.providerCooldowns && typeof state.providerCooldowns === "object") {
       for (const key of Object.keys(state.providerCooldowns)) {
@@ -320,8 +396,9 @@ export function resumeQuota(config, dir, { provider = null, hours = 5, now = Dat
       state.cooldownUntil = 0;
     }
     if (state.notified && typeof state.notified === "object") delete state.notified.quota;
-    if (stateExists || clearedCooldowns.length) writeJson(statePath, state);
-  }
+    return stateExists || clearedCooldowns.length > 0;
+  };
+  if (stateExists) withDispatchState(dir, edit, { now });
 
   const clearedErrors = [];
   if (fs.existsSync(dir)) {

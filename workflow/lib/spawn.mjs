@@ -15,7 +15,7 @@ import { describeSize, effortFromModel, modelChoice, STATES, usesEffortPlacehold
 import { resolveProvider } from "./providers.mjs";
 import { recordLine } from "./report.mjs";
 import { stateDir } from "./state.mjs";
-import { evaluateQuotaGate, selectProvider } from "./watch.mjs";
+import { evaluateQuotaGate, providerQuotaStatus, selectProvider } from "./watch.mjs";
 
 export const SPAWN_PHASES = ["implement", "revise", "land"];
 
@@ -50,7 +50,7 @@ export function startDetached(args, { cwd, env, logFile }) {
 
 // { ref, role, id, provider, pid, logFile, cwd, parse } or throws. deps are replaced in tests.
 export async function spawnWorker(config, gh, opts, deps = {}) {
-  const { id: overseerId, provider: providerName, model, effort, brief = "", dryRun = false, editLedger } = opts;
+  const { id: overseerId, provider: providerName, model, effort, brief = "", dryRun = false, force = false, editLedger } = opts;
   const root = primaryRoot(config.root);
   const dir = stateDir(root);
   const claim = (deps.currentClaim || currentClaim)(dir);
@@ -70,14 +70,15 @@ export async function spawnWorker(config, gh, opts, deps = {}) {
   let picked = null;
   let name = providerName;
   if (!name) {
-    picked = selectProvider(config, dir, role);
-    if (!picked.provider && job.phase === "land") {
+    // --force ignores quota thresholds and cooldowns, the same as `apm-flow dispatch --force`.
+    picked = selectProvider(config, dir, role, { ignoreQuota: force, ignoreCooldowns: force });
+    if (!picked.provider && job.phase === "land" && !force) {
       const soft = selectProvider(config, dir, role, { ignoreQuota: true, ignoreCooldowns: false });
       if (soft.provider) picked = soft;
     }
     if (!picked.provider) {
       if (!dryRun) evaluateQuotaGate(config, dir, role, { writePaused: true });
-      const e = new Error(`cannot spawn ${role}: ${picked.reason}. Wait for reset, run \`apm-flow quota resume\`, or pass \`--provider <name>\`.`);
+      const e = new Error(`cannot spawn ${role}: ${picked.reason}. Wait for reset, run \`apm-flow quota resume\`, pass \`--provider <name>\`, or pass \`--force\` to ignore quota and cooldowns.`);
       e.code = "QUOTA_EXHAUSTED";
       throw e;
     }
@@ -85,6 +86,16 @@ export async function spawnWorker(config, gh, opts, deps = {}) {
   }
   const provider = resolveProvider(config, name);
   const providerTarget = provider.target || provider.name;
+  // A provider named with --provider is held to the same quota and cooldown checks, and never swapped for another:
+  // unavailable, it is an error that says why (landing ignores only the soft quota threshold, as in dispatch).
+  if (providerName && !force) {
+    const st = providerQuotaStatus(config, dir, providerTarget, { ignoreQuota: job.phase === "land", probe: !dryRun });
+    if (!st.available) {
+      const e = new Error(`cannot spawn ${role} on ${providerTarget}: ${st.detail}. Not switching to another provider. Wait for reset, run \`apm-flow quota resume --provider ${providerTarget}\`, pick another with \`--provider\`, omit \`--provider\` to choose automatically, or pass \`--force\` to ignore quota and cooldowns.`);
+      e.code = "QUOTA_EXHAUSTED";
+      throw e;
+    }
+  }
   if (job.phase === "land") {
     const view = gh.json("pr", "view", String(job.pr), "--json", "headRefOid");
     if (view?.headRefOid) job.headSha = view.headRefOid;

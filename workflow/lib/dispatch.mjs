@@ -8,7 +8,7 @@ import { gitCommonDir, primaryRoot } from "./config.mjs";
 import { applyLocalPermissions, readPermissions, supportsLocalPermissions } from "./permissions.mjs";
 import { WRAPPER_DIR } from "./identity.mjs";
 import { makeGh } from "./github.mjs";
-import { branchFor, effortForIssue, isBlockerNote, isRateLimited, marker, modelFor, parseRetryAt, phaseOf, rateLimitReason, STATES, stateAfter } from "./protocol.mjs";
+import { branchFor, effortForIssue, isBlockerNote, isRateLimited, marker, modelFor, phaseOf, STATES, stateAfter } from "./protocol.mjs";
 import { extractReport, reportComment, reportText, trustedReport } from "./report.mjs";
 import { isAgy, removeDirSettings, settingsFor, withSettings } from "./agysettings.mjs";
 import { applyPermissionMode, expandCommand, requestsResult, resolveProvider, roleProviders, withResultFormat } from "./providers.mjs";
@@ -19,7 +19,7 @@ import { describeLock, fleetHold } from "./mergelock.mjs";
 import { claimDispatcher, describe as describeOverseer, DISPATCH_LOCK } from "./overseer.mjs";
 import { scan } from "./status.mjs";
 import { sweepVerdicts, syncVerdict } from "./verdict.mjs";
-import { backlogBudget, evaluateQuotaGate, pruneProviderCooldowns, selectProvider, sendNotify } from "./watch.mjs";
+import { backlogBudget, cooldownEntry, evaluateQuotaGate, pruneProviderCooldowns, selectProvider, sendNotify, withDispatchState } from "./watch.mjs";
 
 // The next job, or null. handled: { key: signal time already acted on }.
 // Order: approved PRs first (fast, unblocks the maintainer), other PR signals, blocked issues answered, new work,
@@ -400,16 +400,34 @@ export async function dispatch(config, { dryRun = false, force = false, doctor, 
 
 // Persist dispatch.json without undoing a concurrent `apm-flow quota resume`: a cooldown this process did not set in
 // this run (setAt before lastRunAt) survives only if it is still on disk; the legacy global cooldown follows the disk.
-function saveState(statePath, state) {
-  const disk = readJson(statePath, null);
-  if (disk) {
+export function saveState(statePath, state) {
+  const dir = path.dirname(statePath);
+  const lastRun = Number(state.lastRunAt || 0);
+  // Folds what is on disk into `state`: a cooldown set after this run started (setAt >= lastRunAt), such as one a
+  // spawned worker's exit recorded, is kept; one this run loaded and a resume removed stays removed.
+  const merge = (disk) => {
     const onDisk = disk.providerCooldowns || {};
     for (const [name, cd] of Object.entries(state.providerCooldowns || {})) {
-      if (!onDisk[name] && !(Number(cd?.setAt) >= Number(state.lastRunAt || 0))) delete state.providerCooldowns[name];
+      if (!onDisk[name] && !(Number(cd?.setAt) >= lastRun)) delete state.providerCooldowns[name];
+    }
+    for (const [name, cd] of Object.entries(onDisk)) {
+      const mine = state.providerCooldowns?.[name];
+      if (Number(cd?.setAt) >= lastRun && !(Number(mine?.setAt) >= Number(cd.setAt))) (state.providerCooldowns ||= {})[name] = cd;
     }
     if (!(Number(disk.cooldownUntil) > 0)) state.cooldownUntil = 0;
+  };
+  // Under the state mutex (watch.mjs withDispatchState). Should it stay busy, merge the same way and write anyway:
+  // dispatch's own record must land, and the merge still keeps a cooldown that arrived.
+  const saved = withDispatchState(dir, (disk) => {
+    merge(disk);
+    Object.keys(disk).forEach((k) => delete disk[k]);
+    Object.assign(disk, state);
+  });
+  if (!saved) {
+    const disk = readJson(statePath, null);
+    if (disk) merge(disk);
+    writeJson(statePath, state);
   }
-  writeJson(statePath, state);
 }
 
 // The provider's command line for a run: its permission mode, the prompt, model and effort, then agy's rules for the
@@ -557,11 +575,10 @@ async function handle(job, { config, root, dir, gh, initialTarget, readyIssue = 
       const next = afterNoReport(attemptJob, { limited, closed, pr });
       if (limited) {
         const atNow = now();
-        const parsedRetry = parseRetryAt(notes, new Date(atNow)) || parseRetryAt(output, new Date(atNow));
-        const retryAt = parsedRetry && parsedRetry > atNow ? Math.min(parsedRetry, atNow + 7 * 24 * 3600_000) : atNow + config.dispatch.cooldownMinutes * 60_000;
-        const reason = rateLimitReason(notes, output);
+        const entry = cooldownEntry(config, [notes, output], atNow);
+        const { until: retryAt, reason } = entry;
         state.providerCooldowns ||= {};
-        state.providerCooldowns[activeTarget] = { until: retryAt, reason, setAt: atNow };
+        state.providerCooldowns[activeTarget] = entry;
         saveState(statePath, state);
         log(`${activeTarget} hit its limit (${reason}); cooling down until ${new Date(retryAt).toISOString()}`);
       }
