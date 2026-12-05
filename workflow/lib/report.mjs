@@ -141,12 +141,40 @@ export function recordLine(text, entry, now = new Date().toISOString()) {
   // The old provider belongs to the old agent: kept only while the id stays the same.
   const oldId = / · id:(\S+)/.exec(old || "")?.[1];
   const provider = entry.provider ?? (entry.id == null || entry.id === oldId ? / · provider:(\S+)/.exec(old || "")?.[1] : undefined);
-  const line = `${key}${entry.status} -> ${entry.next} · since ${now}${id ? ` · id:${id}` : ""}${provider ? ` · provider:${provider}` : ""}`;
+  // pid: the process `apm-flow spawn` started, only on its running line (a report replaces the line without it).
+  const line = `${key}${entry.status} -> ${entry.next} · since ${now}${id ? ` · id:${id}` : ""}${provider ? ` · provider:${provider}` : ""}${entry.pid ? ` · pid:${entry.pid}` : ""}`;
   return [...lines.filter((l) => !l.startsWith(key)), line].join("\n") + "\n";
 }
 // The ledger entry for a missing or invalid report: resend the first time, stuck from then on.
 export const missEntry = (previous, ref, role, id, provider) =>
   previous === "invalid" || previous === "stuck" ? { ref, role, status: "stuck", next: "maintainer", id, provider } : { ref, role, status: "invalid", next: "resend", id, provider };
+
+// Whether a process still runs on this machine (EPERM: it runs under another user).
+export const pidAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+};
+
+// Agents recorded as running with a pid (started by `apm-flow spawn`) whose process has ended: their report is due.
+// [{ ref, role, number, pr, id, provider, pid, line }]
+export function endedAgents(text, alive = pidAlive) {
+  return String(text || "")
+    .split("\n")
+    .map((line) => ({ line, m: /^(PR #|#)(\d+) (\S+) running -> /.exec(line), pid: Number(/ · pid:(\d+)/.exec(line)?.[1]) }))
+    .filter((x) => x.m && x.pid > 0 && !alive(x.pid))
+    .map(({ line, m, pid }) => ({
+      ref: `${m[1]}${m[2]}`, role: m[3], number: Number(m[2]), pr: m[1] === "PR #", pid, line,
+      id: / · id:(\S+)/.exec(line)?.[1] ?? null, provider: / · provider:(\S+)/.exec(line)?.[1] ?? null,
+    }));
+}
+
+// The command that records an ended agent's report.
+export const parseCommandFor = (a) =>
+  `apm-flow report parse ${a.pr ? "--pr" : "--issue"} ${a.number} --record --role ${a.role}${a.id ? ` --agent ${a.id}` : ""}${a.provider ? ` --provider ${a.provider}` : ""}`;
 
 // The recorded status of an agent, or null.
 export const statusOf = (text, ref, role) => {

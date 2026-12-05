@@ -5,6 +5,7 @@ import path from "node:path";
 import { pruneAcks, readAcks } from "./acks.mjs";
 import { audit, pool } from "./ops.mjs";
 import { expandCommand, filterAgyQuota, parseTarget, quotaExceeded, resolveProvider, roleProviders } from "./providers.mjs";
+import { endedAgents, parseCommandFor } from "./report.mjs";
 import { numbersIn, readJson, stateDir, writeJson } from "./state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "./status.mjs";
 
@@ -146,6 +147,10 @@ export async function watch(config, gh, exclude, { intervalMs = 120_000, guard =
   let lastBeat = Date.now();
   for (;;) {
     guard();
+    // A worker `apm-flow spawn` started has exited: its report is due, whatever GitHub shows.
+    const ledger = path.join(dir, "agents.md");
+    const ended = endedAgents(fs.existsSync(ledger) ? fs.readFileSync(ledger, "utf8") : "");
+    if (ended.length) return `agent ended: ${ended.map((a) => `${a.ref} ${a.role} (pid ${a.pid}); record it: ${parseCommandFor(a)}`).join("; ")}`;
     const scannedAt = Date.now();
     const s = scan(config, gh, { withUnanswered: true });
     const sum = summarize(s);
