@@ -4,14 +4,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { pruneAcks, readAcks } from "./acks.mjs";
 import { audit, pool } from "./ops.mjs";
-import { expandCommand, filterAgyQuota, parseTarget, quotaExceeded, resolveProvider, roleProviders } from "./providers.mjs";
+import { isRateLimited, parseRetryAt } from "./protocol.mjs";
+import { effectiveUsed, expandCommand, filterAgyQuota, parseTarget, quotaExceeded, resolveProvider, roleProviders } from "./providers.mjs";
 import { endedAgents, parseCommandFor } from "./report.mjs";
 import { numbersIn, readJson, stateDir, writeJson } from "./state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "./status.mjs";
 
 const safeFile = (s) => String(s || "").replace(/[^a-z0-9._-]+/gi, "_");
 const quotaFile = (dir, baseProvider) => path.join(dir, `quota-${safeFile(baseProvider)}.json`);
-const formatUsage = (q) => (!q ? "unreadable" : q.error || q.windows.map((w) => `${w.name} ${w.usedPercent}%`).join(", ") || "empty");
+const isoTime = (ms) => (Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString().replace(/\.\d+Z$/, "Z") : null);
+const formatUsage = (q, now = Date.now()) => (!q ? "unreadable" : q.error || q.windows.map((w) => `${w.name} ${effectiveUsed(w, now)}%`).join(", ") || "empty");
 
 export function quotaSettingsFor(config, target) {
   const { provider: base } = parseTarget(target);
@@ -23,20 +25,91 @@ export function quotaSettingsFor(config, target) {
   };
 }
 
+// Active per-provider runtime cooldowns from dispatch.json (`providerCooldowns`), plus legacy global `cooldownUntil`
+// when no per-provider cooldowns are present.
+export function readProviderCooldowns(dir, now = Date.now()) {
+  const state = readJson(path.join(dir, "dispatch.json"), null);
+  const raw = state?.providerCooldowns && typeof state.providerCooldowns === "object" ? state.providerCooldowns : {};
+  const cooldowns = {};
+  for (const [target, entry] of Object.entries(raw)) {
+    const until = Number(entry?.until);
+    if (Number.isFinite(until) && until > now) {
+      cooldowns[target] = { until, reason: String(entry?.reason || "usage limit reached"), setAt: Number(entry?.setAt) || 0 };
+    }
+  }
+  const legacyRaw = Number(state?.cooldownUntil);
+  const legacyUntil = !Object.keys(cooldowns).length && Number.isFinite(legacyRaw) && legacyRaw > now ? legacyRaw : 0;
+  return { cooldowns, legacyUntil };
+}
+
+export function activeCooldownFor(cooldownState, target) {
+  if (!cooldownState) return null;
+  if (cooldownState.cooldowns?.[target]) return cooldownState.cooldowns[target];
+  if (cooldownState.legacyUntil > 0) return { until: cooldownState.legacyUntil, reason: "rate limit cooldown", setAt: 0, legacy: true };
+  return null;
+}
+
+export function pruneProviderCooldowns(state, now = Date.now()) {
+  if (!state || typeof state !== "object") return;
+  if (state.providerCooldowns && typeof state.providerCooldowns === "object") {
+    for (const [k, v] of Object.entries(state.providerCooldowns)) {
+      if (!(Number(v?.until) > now)) delete state.providerCooldowns[k];
+    }
+  }
+  if (!(Number(state.cooldownUntil) > now)) state.cooldownUntil = 0;
+}
+
+// When all currently-exceeded quota windows for a provider will have reset (epoch ms), or null when unknown.
+export function quotaResetAt(q, pausePercent, now = Date.now()) {
+  if (!q) return null;
+  if (q.error) {
+    const parsed = parseRetryAt(q.error, new Date(q.readAt || now));
+    return parsed && parsed > now ? parsed : null;
+  }
+  const exceeded = (q.windows || []).filter((w) => effectiveUsed(w, now) >= pausePercent);
+  if (!exceeded.length) return null;
+  const resets = exceeded.map((w) => (Number.isFinite(w.resetsAt) && w.resetsAt * 1000 > now ? w.resetsAt * 1000 : null));
+  if (resets.some((r) => r === null)) return null;
+  return Math.max(...resets);
+}
+
+export function earliestReset(checked, now = Date.now()) {
+  const times = (checked || []).map((c) => c.resetsAt).filter((t) => Number.isFinite(t) && t > now);
+  return times.length ? Math.min(...times) : null;
+}
+
+function readOverrideFor(dir, target, now = Date.now()) {
+  const { provider: base } = parseTarget(target);
+  const files = ["override.json", `override-${safeFile(base)}.json`, ...(target !== base ? [`override-${safeFile(target)}.json`] : [])];
+  let best = { until: 0, at: 0 };
+  for (const name of files) {
+    const o = readJson(path.join(dir, name), null);
+    const until = Number(o?.until) || 0;
+    if (until > best.until) best = { until, at: Number(o?.at) || 0 };
+  }
+  return best.until > now ? best : { until: 0, at: 0 };
+}
+
 // Quota for one target ("claude", "agy:gemini", "agy:claude-gpt"): caches raw probe per base provider
 // (`quota-<provider>.json`, falling back to legacy `quota.json` for dispatch.provider) and filters to the pool's bucket.
-export function currentQuota(config, dir, maxAgeMs = 10 * 60_000, target = config.dispatch.provider) {
+export function currentQuota(config, dir, maxAgeMs = 10 * 60_000, target = config.dispatch.provider, { now = Date.now(), probe = true } = {}) {
   const { provider: base } = parseTarget(target);
   const perFile = quotaFile(dir, base);
   const legacyFile = path.join(dir, "quota.json");
   const primary = base === parseTarget(config.dispatch.provider).provider;
   const p = resolveProvider(config, target);
   const cached = readJson(perFile, null) ?? (primary ? readJson(legacyFile, null) : null);
-  let raw = cached && Date.now() - cached.readAt < maxAgeMs ? cached : null;
-  if (!raw) {
+  let raw = null;
+  if (cached) {
+    const fresh = maxAgeMs === Infinity || now - (cached.readAt || 0) < maxAgeMs;
+    const errRetryAt = cached.error ? parseRetryAt(cached.error, new Date(cached.readAt || now)) : null;
+    const errExpired = probe && Boolean(errRetryAt && errRetryAt > (cached.readAt || 0) && now >= errRetryAt);
+    if (fresh && !errExpired) raw = cached;
+  }
+  if (!raw && probe) {
     const probed = p.quota ? p.quota(p) : null;
     if (probed) {
-      raw = { ...probed, provider: base, readAt: Date.now() };
+      raw = { ...probed, provider: base, readAt: now };
       writeJson(perFile, raw);
       if (primary) writeJson(legacyFile, raw);
     }
@@ -45,67 +118,249 @@ export function currentQuota(config, dir, maxAgeMs = 10 * 60_000, target = confi
   return base === "agy" || p.quotaGroup ? filterAgyQuota(raw, p) : raw;
 }
 
-export function providerQuotaStatus(config, dir, target, { maxAgeMs = 10 * 60_000, now = Date.now() } = {}) {
-  const { provider: base } = parseTarget(target);
+export function providerQuotaStatus(config, dir, target, { maxAgeMs = 10 * 60_000, now = Date.now(), probe = true, ignoreQuota = false, ignoreCooldowns = false, cooldownState = null } = {}) {
   const { enabled, pausePercent } = quotaSettingsFor(config, target);
-  if (!enabled) return { provider: target, enabled: false, pausePercent, quota: null, exceeded: false, available: true, usage: "guard off" };
-  const q = currentQuota(config, dir, maxAgeMs, target);
-  const globalOverride = Number(readJson(path.join(dir, "override.json"), { until: 0 }).until);
-  const baseOverride = Number(readJson(path.join(dir, `override-${safeFile(base)}.json`), { until: 0 }).until);
-  const targetOverride = target !== base ? Number(readJson(path.join(dir, `override-${safeFile(target)}.json`), { until: 0 }).until) : 0;
-  const override = Math.max(globalOverride, baseOverride, targetOverride);
-  const exceeded = Boolean(q) && (Boolean(q.error) || (now >= override && quotaExceeded(q, pausePercent, now)));
-  return { provider: target, enabled: true, pausePercent, quota: q, exceeded, available: !exceeded, usage: formatUsage(q) };
+  const cd = ignoreCooldowns ? null : activeCooldownFor(cooldownState ?? readProviderCooldowns(dir, now), target);
+  if (!enabled) {
+    if (cd) {
+      const detail = `rate-limited (${cd.reason}), cooldown until ${isoTime(cd.until)}`;
+      return {
+        provider: target, enabled: false, pausePercent, quota: null, overrideUntil: 0,
+        cooldownUntil: cd.until, cooldownReason: cd.reason, exceeded: true, available: false,
+        skipKind: "cooldown", resetsAt: cd.until, usage: "guard off", detail,
+      };
+    }
+    return {
+      provider: target, enabled: false, pausePercent, quota: null, overrideUntil: 0,
+      cooldownUntil: 0, cooldownReason: null, exceeded: false, available: true,
+      skipKind: null, resetsAt: null, usage: "guard off", detail: "guard off",
+    };
+  }
+  const q = currentQuota(config, dir, maxAgeMs, target, { now, probe });
+  const usage = formatUsage(q, now);
+  const ov = readOverrideFor(dir, target, now);
+  const overrideActive = ov.until > now;
+  // An active override ignores quota thresholds and generic probe failures; a fresh hard rate-limit refusal still counts.
+  const probeErrorExceeded = !ignoreQuota && Boolean(q?.error) && (!overrideActive || isRateLimited(q.error));
+  const thresholdExceeded = !ignoreQuota && Boolean(q) && !q.error && !overrideActive && quotaExceeded(q, pausePercent, now);
+  const cooldownActive = Boolean(cd);
+  const exceeded = cooldownActive || probeErrorExceeded || thresholdExceeded;
+  const qReset = thresholdExceeded || probeErrorExceeded ? quotaResetAt(q, pausePercent, now) : null;
+  let skipKind = null;
+  let resetsAt = null;
+  let detail = overrideActive ? `${usage} (override until ${isoTime(ov.until)})` : usage;
+  if (cooldownActive) {
+    skipKind = "cooldown";
+    resetsAt = qReset ? Math.max(cd.until, qReset) : cd.until;
+    const extra = thresholdExceeded ? `; quota ${usage} >= ${pausePercent}%` : probeErrorExceeded ? `; probe error: ${q.error}` : "";
+    detail = `rate-limited (${cd.reason}), cooldown until ${isoTime(cd.until)}${extra}`;
+  } else if (probeErrorExceeded) {
+    skipKind = "error";
+    resetsAt = qReset;
+    detail = `probe error: ${q.error}${resetsAt ? `, resets ${isoTime(resetsAt)}` : ""}`;
+  } else if (thresholdExceeded) {
+    skipKind = "threshold";
+    resetsAt = qReset;
+    detail = `${usage} >= ${pausePercent}%${resetsAt ? `, resets ${isoTime(resetsAt)}` : ""}`;
+  }
+  return {
+    provider: target, enabled: true, pausePercent, quota: q,
+    overrideUntil: overrideActive ? ov.until : 0,
+    cooldownUntil: cd ? cd.until : 0, cooldownReason: cd ? cd.reason : null,
+    exceeded, available: !exceeded, skipKind, resetsAt, usage, detail,
+  };
 }
 
-// Picks the first participating provider for `role` that has quota headroom; falls back down the role's provider list
-// before pausing. Returns { provider, fallback, reason, checked }.
-export function selectProvider(config, dir, role = "implementer", { maxAgeMs = 10 * 60_000, now = Date.now() } = {}) {
+export function formatExhaustion(checked, now = Date.now()) {
+  const earliest = earliestReset(checked, now);
+  const parts = checked.map((c) => `${c.provider} (${c.detail})`).join("; ");
+  return `all providers unavailable: ${parts} — ${earliest ? `earliest reset ${isoTime(earliest)}` : "reset time unknown"}`;
+}
+
+// Picks the first participating provider for `role` that has quota headroom and no active cooldown; falls back down
+// the role's configured provider list before pausing. Returns { provider, fallback, reason, earliestResetAt, checked }.
+export function selectProvider(config, dir, role = "implementer", { maxAgeMs = 10 * 60_000, now = Date.now(), probe = true, exclude = null, ignoreQuota = false, ignoreCooldowns = false } = {}) {
   const candidates = roleProviders(config, role);
-  const checked = candidates.map((name) => providerQuotaStatus(config, dir, name, { maxAgeMs, now }));
+  const skipSet = exclude ? new Set(exclude) : null;
+  const liveCooldowns = readProviderCooldowns(dir, now);
+  const checked = candidates.map((name) => {
+    const excluded = Boolean(skipSet?.has(name));
+    const st = providerQuotaStatus(config, dir, name, {
+      maxAgeMs, now, probe,
+      ignoreQuota: excluded ? false : ignoreQuota,
+      ignoreCooldowns: excluded ? false : ignoreCooldowns,
+      cooldownState: excluded || !ignoreCooldowns ? liveCooldowns : { cooldowns: {}, legacyUntil: 0 },
+    });
+    if (excluded && st.available) {
+      return { ...st, exceeded: true, available: false, skipKind: "cooldown", detail: "tried and hit limit in this run" };
+    }
+    return st;
+  });
   const chosen = checked.find((c) => c.available) || null;
-  if (!chosen) return { provider: null, fallback: false, reason: checked.map((c) => `${c.provider}: ${c.usage}`).join("; "), checked };
+  if (!chosen) {
+    return { provider: null, fallback: false, reason: formatExhaustion(checked, now), earliestResetAt: earliestReset(checked, now), checked };
+  }
   const fallback = chosen.provider !== checked[0].provider;
-  const reason = fallback ? `${checked[0].provider} exceeded (${checked[0].usage}); falling back to ${chosen.provider}` : "primary";
-  return { provider: chosen.provider, fallback, reason, checked };
+  const skipped = checked
+    .slice(0, checked.indexOf(chosen))
+    .map((c) => (c.skipKind === "cooldown" ? `${c.provider} ${c.detail}` : `${c.provider} exceeded (${c.detail})`))
+    .join("; ");
+  const reason = fallback ? `${skipped}; falling back to ${chosen.provider}` : "primary";
+  return { provider: chosen.provider, fallback, reason, earliestResetAt: null, checked };
 }
 
-// "ok" | "paused: …". Writes PAUSED only when every participating provider for the role is over quota; a maintainer's
-// `quota resume` override wins until it ends, except when the provider already refuses work.
-export function quotaGate(config, dir, role = "implementer") {
+function writePausedFile(pausedFile, why, now) {
+  const existing = fs.existsSync(pausedFile) ? fs.readFileSync(pausedFile, "utf8").trim() : "";
+  if (existing && existing.endsWith(` ${why}`)) return;
+  fs.writeFileSync(pausedFile, `${new Date(now).toISOString()} ${why}`);
+}
+
+// Re-checks quotas and cooldowns even when PAUSED already exists: auto-clears PAUSED as soon as any provider recovers,
+// and writes/updates PAUSED with every provider tried, why each was skipped, and the earliest reset time when exhausted.
+export function evaluateQuotaGate(config, dir, role = "implementer", { now = Date.now(), maxAgeMs = 10 * 60_000, writePaused = true } = {}) {
+  const pausedFile = path.join(dir, "PAUSED");
+  const wasPaused = fs.existsSync(pausedFile);
   const candidates = roleProviders(config, role);
+  const cooldownState = readProviderCooldowns(dir, now);
   const anyEnabled = config.quota.enabled || candidates.some((p) => quotaSettingsFor(config, p).enabled);
-  if (!anyEnabled) return "ok";
-  const paused = path.join(dir, "PAUSED");
-  if (fs.existsSync(paused)) return `paused: ${fs.readFileSync(paused, "utf8").trim()} (apm-flow quota resume to continue)`;
-  const sel = selectProvider(config, dir, role);
-  if (sel.provider) return "ok";
-  const why = sel.checked.length === 1 ? sel.checked[0].usage : sel.reason;
-  fs.writeFileSync(paused, `${new Date().toISOString()} ${why}`);
-  return `paused: ${why}`;
+  const anyCooldown = cooldownState.legacyUntil > 0 || candidates.some((p) => Boolean(cooldownState.cooldowns[p]));
+  if (!anyEnabled && !anyCooldown && !wasPaused) {
+    return { status: "ok", message: "ok", provider: candidates[0], fallback: false, resumedFromPause: false, earliestResetAt: null, reason: "primary", checked: [] };
+  }
+  const sel = selectProvider(config, dir, role, { maxAgeMs, now });
+  if (sel.provider) {
+    const canClearGlobal = role === "implementer" || Boolean(selectProvider(config, dir, "implementer", { maxAgeMs, now }).provider);
+    if (wasPaused && writePaused && canClearGlobal) fs.rmSync(pausedFile, { force: true });
+    return {
+      status: "ok", message: "ok", provider: sel.provider, fallback: sel.fallback,
+      resumedFromPause: wasPaused && canClearGlobal, earliestResetAt: null, reason: sel.reason, checked: sel.checked,
+    };
+  }
+  const shouldWriteGlobal = role === "implementer" || !selectProvider(config, dir, "implementer", { maxAgeMs, now }).provider;
+  if (writePaused && shouldWriteGlobal) writePausedFile(pausedFile, sel.reason, now);
+  return {
+    status: "paused", message: `paused: ${sel.reason}`, provider: null, fallback: false,
+    resumedFromPause: false, earliestResetAt: sel.earliestResetAt, reason: sel.reason, checked: sel.checked,
+  };
+}
+
+// "ok" | "paused: …". Writes PAUSED only when every participating provider for the role is over quota or in cooldown,
+// and clears PAUSED automatically once any provider's window or cooldown resets.
+export function quotaGate(config, dir, role = "implementer", opts = {}) {
+  return evaluateQuotaGate(config, dir, role, opts).message;
+}
+
+// Read-only quota/pause/cooldown summary from files on disk (zero live probes), for `apm-flow status`.
+export function readQuotaState(config, dir, role = "implementer", { now = Date.now() } = {}) {
+  const pausedPath = path.join(dir, "PAUSED");
+  const pausedFile = fs.existsSync(pausedPath) ? fs.readFileSync(pausedPath, "utf8").trim() : null;
+  const cooldownState = readProviderCooldowns(dir, now);
+  const sel = selectProvider(config, dir, role, { maxAgeMs: Infinity, now, probe: false });
+  const hasEvidence = sel.checked.some((c) => c.quota !== null || c.cooldownUntil > 0 || c.overrideUntil > 0);
+  const paused = !sel.provider || (pausedFile !== null && !hasEvidence);
+  const recovered = pausedFile !== null && !paused;
+  const explanation = !sel.provider
+    ? sel.reason
+    : paused
+      ? pausedFile
+      : recovered
+        ? `reset passed; next dispatch or watch will clear PAUSED and resume on ${sel.provider}`
+        : sel.fallback
+          ? sel.reason
+          : null;
+  return {
+    paused,
+    recovered,
+    provider: sel.provider,
+    fallback: sel.fallback,
+    earliestResetAt: sel.earliestResetAt ? isoTime(sel.earliestResetAt) : null,
+    explanation,
+    pausedFile,
+    cooldowns: Object.fromEntries(Object.entries(cooldownState.cooldowns).map(([k, v]) => [k, { until: isoTime(v.until), reason: v.reason }])),
+    legacyCooldownUntil: cooldownState.legacyUntil ? isoTime(cooldownState.legacyUntil) : null,
+    providers: sel.checked.map(({ quota, ...rest }) => ({ ...rest, resetsAt: rest.resetsAt ? isoTime(rest.resetsAt) : null })),
+  };
+}
+
+// Clears PAUSED, runtime cooldowns in dispatch.json, and cached probe errors in quota-*.json, then writes an override.
+export function resumeQuota(config, dir, { provider = null, hours = 5, now = Date.now() } = {}) {
+  const pausedPath = path.join(dir, "PAUSED");
+  const clearedPause = fs.existsSync(pausedPath);
+  fs.rmSync(pausedPath, { force: true });
+
+  const statePath = path.join(dir, "dispatch.json");
+  const stateExists = fs.existsSync(statePath);
+  const state = readJson(statePath, null);
+  const clearedCooldowns = [];
+  if (state && typeof state === "object") {
+    const { provider: base, pool } = provider ? parseTarget(provider) : { provider: null, pool: null };
+    if (state.providerCooldowns && typeof state.providerCooldowns === "object") {
+      for (const key of Object.keys(state.providerCooldowns)) {
+        const match = !provider || key === provider || (!pool && parseTarget(key).provider === base);
+        if (match) {
+          if (Number(state.providerCooldowns[key]?.until) > now) clearedCooldowns.push(key);
+          delete state.providerCooldowns[key];
+        }
+      }
+    }
+    if (Number(state.cooldownUntil) > now && (!provider || !Object.keys(state.providerCooldowns || {}).length)) {
+      clearedCooldowns.push("global");
+      state.cooldownUntil = 0;
+    }
+    if (state.notified && typeof state.notified === "object") delete state.notified.quota;
+    if (stateExists || clearedCooldowns.length) writeJson(statePath, state);
+  }
+
+  const clearedErrors = [];
+  if (fs.existsSync(dir)) {
+    const primaryBase = parseTarget(config.dispatch.provider).provider;
+    const targetBase = provider ? parseTarget(provider).provider : null;
+    const files = fs.readdirSync(dir).filter((f) => f === "quota.json" || /^quota-.+\.json$/.test(f));
+    for (const file of files) {
+      const match = !provider || file === `quota-${safeFile(targetBase)}.json` || (file === "quota.json" && targetBase === primaryBase);
+      if (!match) continue;
+      const full = path.join(dir, file);
+      const cached = readJson(full, null);
+      if (cached?.error) {
+        fs.rmSync(full, { force: true });
+        clearedErrors.push(file);
+      }
+    }
+  }
+
+  const until = now + hours * 3600_000;
+  const overrideFile = provider ? `override-${safeFile(provider)}.json` : "override.json";
+  writeJson(path.join(dir, overrideFile), { until, at: now });
+  return { provider, hours, until, untilIso: isoTime(until), clearedPause, clearedCooldowns, clearedErrors };
 }
 
 // Whether Backlog work may start now: { ok, note }. Below dispatch.backlog.quotaPercent (under quota.pausePercent) so
 // work already in flight keeps headroom. With the quota guard off or the quota unreadable, only the cap applies.
-export function backlogBudget(config, dir) {
+export function backlogBudget(config, dir, { now = Date.now() } = {}) {
   const b = config.dispatch.backlog;
   if (!b.enabled) return { ok: false, note: "dispatch.backlog.enabled is false" };
   const candidates = roleProviders(config, "implementer");
+  const cooldownState = readProviderCooldowns(dir, now);
   const anyEnabled = config.quota.enabled || candidates.some((p) => quotaSettingsFor(config, p).enabled);
-  if (!anyEnabled) return { ok: true, note: "quota guard off, cap only" };
+  const anyCooldown = cooldownState.legacyUntil > 0 || candidates.some((p) => Boolean(cooldownState.cooldowns[p]));
+  if (!anyEnabled && !anyCooldown) return { ok: true, note: "quota guard off, cap only" };
   if (candidates.length === 1) {
-    const q = currentQuota(config, dir, 10 * 60_000, candidates[0]);
+    const cd = activeCooldownFor(cooldownState, candidates[0]);
+    if (cd) return { ok: false, note: `${candidates[0]} rate-limited until ${isoTime(cd.until)}` };
+    const q = currentQuota(config, dir, 10 * 60_000, candidates[0], { now });
     if (!q) return { ok: true, note: "quota unreadable, cap only" };
-    const usage = formatUsage(q);
-    return quotaExceeded(q, b.quotaPercent) ? { ok: false, note: `quota ${usage}, at or above ${b.quotaPercent}%` } : { ok: true, note: `quota ${usage}, below ${b.quotaPercent}%` };
+    const usage = formatUsage(q, now);
+    return quotaExceeded(q, b.quotaPercent, now) ? { ok: false, note: `quota ${usage}, at or above ${b.quotaPercent}%` } : { ok: true, note: `quota ${usage}, below ${b.quotaPercent}%` };
   }
   const checks = candidates.map((name) => {
+    const cd = activeCooldownFor(cooldownState, name);
+    if (cd) return { name, ok: false, usage: `cooldown until ${isoTime(cd.until)}` };
     const settings = quotaSettingsFor(config, name);
     if (!settings.enabled) return { name, ok: true, usage: "guard off" };
-    const q = currentQuota(config, dir, 10 * 60_000, name);
+    const q = currentQuota(config, dir, 10 * 60_000, name, { now });
     if (!q) return { name, ok: true, usage: "unreadable" };
-    const usage = formatUsage(q);
-    return { name, ok: !quotaExceeded(q, b.quotaPercent), usage };
+    const usage = formatUsage(q, now);
+    return { name, ok: !quotaExceeded(q, b.quotaPercent, now), usage };
   });
   const avail = checks.find((c) => c.ok);
   if (avail) return { ok: true, note: `${avail.name} quota ${avail.usage}, below ${b.quotaPercent}%` };
@@ -142,26 +397,39 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Returns the reason to wake the overseer. Restart it after every wake-up. `guard` runs before every pass and throws
 // (a WatchStop) to end the watch, e.g. when it lost its lock or its overseer claim. Acked signals (acks.mjs) are
 // reread on every pass; `exclude` (the positional entries) is the older, fixed form of the same thing.
-export async function watch(config, gh, exclude, { intervalMs = 120_000, guard = () => {} } = {}) {
+export async function watch(config, gh, exclude, { intervalMs = 120_000, guard = () => {}, now = () => Date.now() } = {}) {
   const dir = stateDir(config.root);
-  let lastBeat = Date.now();
+  let lastBeat = now();
+  let pausedState = fs.existsSync(path.join(dir, "PAUSED"));
   for (;;) {
     guard();
     // A worker `apm-flow spawn` started has exited: its report is due, whatever GitHub shows.
     const ledger = path.join(dir, "agents.md");
     const ended = endedAgents(fs.existsSync(ledger) ? fs.readFileSync(ledger, "utf8") : "");
     if (ended.length) return `agent ended: ${ended.map((a) => `${a.ref} ${a.role} (pid ${a.pid}); record it: ${parseCommandFor(a)}`).join("; ")}`;
-    const scannedAt = Date.now();
+    const scannedAt = now();
     const s = scan(config, gh, { withUnanswered: true });
     const sum = summarize(s);
     pruneAcks(dir, new Set(signalKeys(sum).map((k) => k.key)), scannedAt);
     const news = freshSignals(sum, [...exclude, ...readAcks(dir)]);
     if (news.length) return `new signal: ${news.join(", ")}`;
-    const q = quotaGate(config, dir);
-    if (q !== "ok") return `quota guard: ${q}`;
-    if (Date.now() - lastBeat >= 15 * 60_000) {
-      lastBeat = Date.now();
-      const left = pool(config, gh, backlogBudget(config, dir)).items;
+    const q = evaluateQuotaGate(config, dir, "implementer", { now: scannedAt });
+    if (q.status === "paused") {
+      if (!pausedState) return `quota guard: ${q.message}`;
+      const waitMs = q.earliestResetAt && q.earliestResetAt > scannedAt
+        ? Math.min(intervalMs, Math.max(1, q.earliestResetAt - scannedAt + 500))
+        : intervalMs;
+      await sleep(waitMs);
+      continue;
+    }
+    const handled = new Set([...numbersIn(path.join(dir, "handled.txt")), ...numbersIn(path.join(dir, "deferred.txt"))]);
+    const fresh = s.ready.filter((i) => !handled.has(i.number)).map((i) => `#${i.number}`);
+    if (pausedState) {
+      return `quota recovered: ${q.provider} available${fresh.length ? `; ready to dispatch: ${fresh.join(" ")}` : ""}`;
+    }
+    if (scannedAt - lastBeat >= 15 * 60_000) {
+      lastBeat = scannedAt;
+      const left = pool(config, gh, backlogBudget(config, dir, { now: scannedAt })).items;
       if (left.length) return `pool not empty: ${left.join("; ")}`;
       const found = audit(config, gh).filter((l) => !l.includes("checklist ticked"));
       const last = path.join(dir, "audit-last.txt");
@@ -170,8 +438,6 @@ export async function watch(config, gh, exclude, { intervalMs = 120_000, guard =
         return `audit: ${found.join("; ")}`;
       }
     }
-    const handled = new Set([...numbersIn(path.join(dir, "handled.txt")), ...numbersIn(path.join(dir, "deferred.txt"))]);
-    const fresh = s.ready.filter((i) => !handled.has(i.number)).map((i) => `#${i.number}`);
     if (fresh.length) return `ready to dispatch: ${fresh.join(" ")}`;
     await sleep(intervalMs);
   }

@@ -14,7 +14,7 @@ import { describeSize, modelChoice, STATES } from "./protocol.mjs";
 import { resolveProvider } from "./providers.mjs";
 import { recordLine } from "./report.mjs";
 import { stateDir } from "./state.mjs";
-import { selectProvider } from "./watch.mjs";
+import { evaluateQuotaGate, selectProvider } from "./watch.mjs";
 
 export const SPAWN_PHASES = ["implement", "revise", "land"];
 
@@ -60,8 +60,24 @@ export async function spawnWorker(config, gh, opts, deps = {}) {
   }
   const job = spawnJob(opts);
   const role = agentRole(job);
-  const name = providerName || selectProvider(config, dir, role).provider || config.dispatch.provider;
+  let picked = null;
+  let name = providerName;
+  if (!name) {
+    picked = selectProvider(config, dir, role);
+    if (!picked.provider && job.phase === "land") {
+      const soft = selectProvider(config, dir, role, { ignoreQuota: true, ignoreCooldowns: false });
+      if (soft.provider) picked = soft;
+    }
+    if (!picked.provider) {
+      if (!dryRun) evaluateQuotaGate(config, dir, role, { writePaused: true });
+      const e = new Error(`cannot spawn ${role}: ${picked.reason}. Wait for reset, run \`apm-flow quota resume\`, or pass \`--provider <name>\`.`);
+      e.code = "QUOTA_EXHAUSTED";
+      throw e;
+    }
+    name = picked.provider;
+  }
   const provider = resolveProvider(config, name);
+  const providerTarget = provider.target || provider.name;
   if (job.phase === "land") {
     const view = gh.json("pr", "view", String(job.pr), "--json", "headRefOid");
     if (view?.headRefOid) job.headSha = view.headRefOid;
@@ -78,12 +94,15 @@ export async function spawnWorker(config, gh, opts, deps = {}) {
   const ref = `#${job.issue}`;
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const logFile = path.join(dir, "logs", `spawn-issue-${job.issue}-${job.phase}-${agent}-${stamp}.log`);
-  const parse = `apm-flow report parse --issue ${job.issue} --record --role ${role} --agent ${agent} --provider ${provider.name}`;
-  const result = { ref, role, id: agent, provider: provider.name, model: job.model || "(default)", effort: job.effort || "(default)", size, sizeFrom: choice.sizeFrom, logFile, cwd, parse, args };
+  const parse = `apm-flow report parse --issue ${job.issue} --record --role ${role} --agent ${agent} --provider ${providerTarget}`;
+  const result = {
+    ref, role, id: agent, provider: providerTarget, fallback: Boolean(picked?.fallback), fallbackReason: picked?.fallback ? picked.reason : null,
+    model: job.model || "(default)", effort: job.effort || "(default)", size, sizeFrom: choice.sizeFrom, logFile, cwd, parse, args,
+  };
   if (dryRun) return { ...result, pid: null };
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const pid = await (deps.startDetached || startDetached)(args, { cwd, env: workerEnv(config.identity === "app"), logFile });
-  editLedger((old) => ({ text: recordLine(old, { ref, role, status: "running", next: "report", id: agent, provider: provider.name, pid }) }));
+  editLedger((old) => ({ text: recordLine(old, { ref, role, status: "running", next: "report", id: agent, provider: providerTarget, pid }) }));
   // The same states dispatch sets: the issue is Working, and a revise takes its PR off the maintainer's review list.
   gh.setState(job.issue, STATES, "Working");
   if (job.phase === "revise") gh.setState(job.pr, STATES, "Working");
