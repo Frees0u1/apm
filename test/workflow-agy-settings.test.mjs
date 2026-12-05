@@ -67,12 +67,30 @@ test("agy settings: the read rules for git history and gh api refuse their write
     const git = lineRule(spec, "git ");
     for (const ok of ["git diff origin/main...HEAD", "git diff origin/main...HEAD --stat", "git diff --stat HEAD~1 -- README.md", "git log -1 --oneline", "git log -3 --format=%h%x09%s", "git show HEAD:README.md", "git diff-tree --no-commit-id --name-only -r origin/main"]) assert.match(ok, git, `${name}: ${ok}`);
     // agy matches the raw line before the shell expands it: quotes, braces and globs could rebuild a refused word.
-    const rebuilt = ["git diff HEAD~1 --o''utput=/tmp/x", 'git diff "--out"put=/tmp/x', "git diff --o{u,u}tput=/tmp/x", "git diff --o\\utput=/tmp/x", "git diff --outp*=/tmp/x", "git diff --outp?t=/tmp/x", "git diff --outp[u]t=/tmp/x", "git diff ^nothing", "git log -1 --format='%h %s'"];
+    const rebuilt = ["git diff HEAD~1 --o''utput=/tmp/x", 'git diff "--out"put=/tmp/x', "git diff --o{u,u}tput=/tmp/x", "git diff --o\\utput=/tmp/x", "git diff --outp*=/tmp/x", "git diff --outp?t=/tmp/x", "git diff --outp[u]t=/tmp/x", "git diff ^nothing", "git diff HEAD^..HEAD", "git log -1 --format='%h %s'"];
     for (const no of ["git diff HEAD~1 --output=/tmp/x", "git show --out=/tmp/x HEAD", "git log --o=/tmp/x", "git grep -Ofoo x", "git diff HEAD; rm -rf x", "git log > /tmp/x", "git log $(rm x)", "git show `id`", "git diff HEAD|sh", ...rebuilt]) assert.doesNotMatch(no, git, `${name}: ${no}`);
-    const gh = lineRule(spec, "gh api ");
-    for (const ok of ["gh api repos/{owner}/{repo}/issues/58/comments --paginate", "gh api repos/o/r/issues/58/comments --paginate", "gh api repos/o/r/pulls/66/reviews --jq '.[] | .state'", "gh api repos/o/r/issues/58 --jq .number"]) assert.match(ok, gh, `${name}: ${ok}`);
-    const expands = ["gh api repos/o/r --jq {.a,-XPOST}", "gh api repos/o/r --jq {.name,--include}", "gh api repos/{o,-XPOST}/r", "gh api repos/o/r --jq .a'' -XPOST", 'gh api repos/o/r --jq ".a" -XPOST', "gh api repos/o/r/* --paginate"];
-    for (const no of ["gh api -X POST repos/o/r/issues/1/comments", "gh api repos/o/r/issues/1/comments -f body=x", "gh api repos/o/r/pulls/1/merge --method PUT", "gh api repos/o/r/issues/1 --input f.json", "gh api graphql -f query=x", "gh api repos/o/r;rm x", "gh api repos/o/r --jq .x > /tmp/y", "gh api repos/o/r --jq '.x' ; rm x", ...expands]) assert.doesNotMatch(no, gh, `${name}: ${no}`);
+    // Every gh read command, matched as one line; none takes --jq, -q, --template or --web.
+    const ghRules = spec.groups.read.allow.filter((r) => r.startsWith("command(regex:gh ")).map((r) => new RegExp(`^(?:${r.slice("command(regex:".length, -1)})$`));
+    const anyGh = (line) => ghRules.some((re) => re.test(line));
+    const allowed = [
+      "gh api repos/{owner}/{repo}/issues/58/comments --paginate",
+      "gh api repos/o/r/pulls/66/reviews --paginate",
+      "gh api repos/o/r/pulls/66/comments",
+      "gh api repos/o/r/contents/.github/apm.example.yml",
+      "gh pr view 66 --json state,headRefOid",
+      "gh pr view 66 --comments",
+      "gh issue view 58 --json body,comments",
+      "gh pr diff 66 --name-only",
+      "gh pr checks 66",
+      "gh run view 123 --log-failed",
+      "gh run list --branch main --limit 3",
+    ];
+    for (const ok of allowed) assert.ok(anyGh(ok), `${name}: ${ok}`);
+    // gh's jq and templates read the environment, where the identity wrapper puts the App token (GH_TOKEN).
+    const leaks = ["gh api repos/o/r --jq env", "gh api repos/o/r -q env", "gh api repos/o/r --jq '$ENV'", "gh api repos/o/r --jq 'env.GH_TOKEN'", "gh api repos/o/r --jq .number", "gh pr view 66 --json state --jq env", "gh pr view 66 --json state -q env", "gh pr view 66 --json state --template x", "gh issue view 58 --json body --jq env", "gh pr checks 66 --json name --jq env", "gh run view 1 --json jobs --jq env", "gh run list --json name --jq env", "gh run list --branch --jq=env", "gh run list --branch=x --jq env", "gh api repos/o/r --include", "gh auth token", "gh pr view 66 --web"];
+    const expands = ["gh api repos/o/r --jq {.a,-XPOST}", "gh api repos/{o,-XPOST}/r", "gh api repos/o/r/* --paginate", "gh pr view {66,--web}"];
+    const writes = ["gh api -X POST repos/o/r/issues/1/comments", "gh api repos/o/r/issues/1/comments -f body=x", "gh api repos/o/r/pulls/1/merge --method PUT", "gh api repos/o/r/issues/1 --input f.json", "gh api graphql -f query=x", "gh api repos/o/r;rm x", "gh api repos/../user", "gh api repos/o/r/../../user", "gh pr view 66 > /tmp/y"];
+    for (const no of [...leaks, ...expands, ...writes]) assert.ok(!anyGh(no), `${name}: ${no}`);
   }
 });
 
