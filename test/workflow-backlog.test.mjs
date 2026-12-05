@@ -147,13 +147,14 @@ test("pool: PendingPick, then ranked Backlog up to the capacity left, with the r
   const gh = fakeGh(issues, [{ headRefName: `${config.branchPrefix}6` }]);
   const small = { ...config, dispatch: { ...config.dispatch, maxImplementers: 4 } };
   const out = pool(small, gh, { ok: true, note: "quota guard off, cap only" });
-  assert.deepEqual(out.items, ["#1 t1", "#4 (from Backlog, plan and split first: Priority:P0, Bug, Size:L) t4", "#3 (from Backlog: Bug, Size:S) t3"]);
+  // An issue without a Size label is marked: its model would come from models.default.
+  assert.deepEqual(out.items, ["#1 t1 [no Size label]", "#4 (from Backlog, plan and split first: Priority:P0, Bug, Size:L) t4", "#3 (from Backlog: Bug, Size:S) t3"]);
   assert.deepEqual(out.notes, ["capacity: 3 of 4 free (1 Working)", "Backlog: up to 2, quota guard off, cap only"]);
-  assert.deepEqual(pool(small, gh, { ok: false, note: "quota 5h 80%, at or above 70%" }).items, ["#1 t1"]);
+  assert.deepEqual(pool(small, gh, { ok: false, note: "quota 5h 80%, at or above 70%" }).items, ["#1 t1 [no Size label]"]);
   assert.match(pool({ ...config, dispatch: { ...config.dispatch, maxImplementers: 2 } }, gh, { ok: true, note: "x" }).notes[1], /no capacity left after PendingPick/);
   // A PendingPick issue waiting on an open one holds no capacity.
   const waiting = fakeGh([issue(1, ["PendingPick"], "Bug", "Depends on #2"), issue(2, ["Working"]), issue(3, ["Backlog"])]);
-  assert.deepEqual(pool({ ...config, dispatch: { ...config.dispatch, maxImplementers: 2 } }, waiting, { ok: true, note: "x" }).items, ["#1 t1", "#3 (from Backlog: Bug) t3"]);
+  assert.deepEqual(pool({ ...config, dispatch: { ...config.dispatch, maxImplementers: 2 } }, waiting, { ok: true, note: "x" }).items, ["#1 t1 [no Size label]", "#3 (from Backlog: Bug) t3 [no Size label]"]);
 });
 
 test("promote: label move plus one apm:promoted line, candidates only", () => {

@@ -9,7 +9,7 @@ import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, LEVEL, WRAPPE
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
 import { applyLocalPermissions, readPermissions, supportsLocalPermissions } from "./permissions.mjs";
-import { isMaintainer } from "./protocol.mjs";
+import { defaultDepthProblem, isMaintainer } from "./protocol.mjs";
 import { allParticipatingProviders, allParticipatingTargets, applyPermissionMode, HEADLESS_ACCESS, isUnsandboxed, parseTarget, PROVIDERS, resolveProvider, roleProviders } from "./providers.mjs";
 import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
@@ -257,6 +257,15 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
 
   // Check the actual dispatch and landing targets, including their fallbacks. Review commands stay read-only.
   const workerTargets = new Set([...roleProviders(config, "implementer"), ...roleProviders(config, "lander")]);
+  // Unsized work runs on models.default: warn when that is deeper than the M entry (it once ran everything on the
+  // deepest tier).
+  for (const target of workerTargets) {
+    let problem = null;
+    try {
+      problem = defaultDepthProblem(resolveProvider(config, target));
+    } catch {}
+    if (problem) add(check(`models.${target}`, false, problem, `set providers.${target.replace(":", ".pools.")}.models.default: M in ${CONFIG_PATH} (size picks the model list, efforts the depth), or label every issue with a size`, "warn"));
+  }
   for (const target of workerTargets) {
     const { provider } = parseTarget(target);
     if (!Object.hasOwn(HEADLESS_ACCESS, provider)) continue;

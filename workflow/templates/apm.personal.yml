@@ -17,14 +17,14 @@
 # providers:
 #   claude:
 #     tiers: { light: haiku, standard: sonnet, deep: opus }
-#     models: { S: standard, default: deep }
+#     models: { S: standard, M: [deep, standard], L: deep, default: M }
 #     roles: { verifier: standard, reviewer: standard, planner: deep, setup: light }
-#     efforts: { light: low, standard: medium, deep: high, default: medium }
+#     efforts: { light: low, standard: medium, deep: high, M: medium, default: medium }
 #   agy:
 #     tiers: { light: gemini-4-carbon-low, standard: gemini-4-neon-medium, deep: gemini-4-neon-high }
-#     models: { S: standard, default: deep }
+#     models: { S: standard, M: [deep, standard], L: deep, default: M }
 #     roles: { verifier: standard, reviewer: standard, planner: deep, setup: light }
-#     efforts: { light: low, standard: medium, deep: high, default: medium }
+#     efforts: { light: low, standard: medium, deep: high, M: medium, default: medium }
 # notify: [notify-send, "{title}", "{message}"]
 # schedule:
 #   jobs: [report]

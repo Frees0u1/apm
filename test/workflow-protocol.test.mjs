@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  blockedReply, branchFor, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, parseRetryAt, pickIssue, resumeSignal, stateAfter, tickChecklist, userSignal,
+  blockedReply, branchFor, defaultDepthProblem, describeSize, effortForIssue, modelChoice, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, parseRetryAt, pickIssue, resumeSignal, stateAfter, tickChecklist, userSignal,
 } from "../workflow/lib/protocol.mjs";
 
 const opts = { maintainers: ["alice"], agents: ["claude", "codex"] };
@@ -178,4 +178,58 @@ test("model tiers: labels and roles name a tier or a model id; a revise or land 
   assert.equal(jobModel({ phase: "implement", model: "haiku" }, { labels: [{ name: "Size:M" }] }, claude, catalog), "haiku");
   assert.equal(jobModel({ phase: "land" }, { labels: [{ name: "Size:S" }] }, claude, catalog), "sonnet");
   assert.equal(jobModel({ phase: "revise" }, null, claude, catalog), "opus");
+});
+
+test("models.default may name another entry: unsized work runs as M, at M's effort, and says where its size came from", async () => {
+  const { resolveProvider } = await import("../workflow/lib/providers.mjs");
+  const models = { S: "small", M: ["mid", "small"], default: "M" };
+  assert.equal(modelFor({ labels: [] }, models, catalog), "mid");
+  assert.equal(modelFor({ labels: ["Size:M"] }, { S: "small", default: "S" }, catalog), "small", "a size without an entry takes the default's entry");
+  assert.equal(modelFor({ labels: ["Explore"] }, models, catalog), "mid");
+  assert.equal(modelFor({ labels: [] }, { default: "Size:M", "Size:M": "exact" }, catalog), "exact", "the full label name works too");
+  assert.equal(modelFor({ labels: [] }, { default: "deep" }, catalog, { deep: "opus" }), "opus", "a value that is no entry stays a tier or model id");
+  assert.equal(modelFor({ labels: [] }, { default: "default" }, catalog), "default");
+  assert.deepEqual(sizeChoice({ labels: [] }, models, catalog), { entry: "M", from: "default", label: null });
+  assert.deepEqual(sizeChoice({ labels: ["Size:M"] }, { S: "small", default: "S" }, catalog), { entry: "S", from: "default", label: "Size:M" });
+  assert.deepEqual(sizeChoice({ labels: ["Size:S"] }, models, catalog), { entry: "S", from: "label", label: "Size:S" });
+  assert.deepEqual(sizeChoice({ labels: ["Explore", "Size:S"] }, models, catalog), { entry: "M", from: "mode", label: "Explore" });
+  assert.deepEqual(sizeChoice({ labels: [] }, {}, catalog), { entry: null, from: "default", label: null });
+
+  const full = [...catalog, { name: "Size:L", group: "size" }, { name: "Design", group: "mode" }];
+  // Built-in claude: unsized work is M (opus first, sonnet next) at medium effort, not the deepest setting.
+  const claude = resolveProvider({ providers: {} }, "claude");
+  const none = modelChoice({ labels: [] }, claude, full);
+  assert.deepEqual([none.model, none.models, none.effort, none.sizeFrom, none.entry], ["opus", ["opus", "sonnet"], "medium", "default", "M"]);
+  assert.equal(describeSize(none), "no Size label: models.default -> M");
+  const s = modelChoice({ labels: ["Size:S"] }, claude, full);
+  assert.deepEqual([s.model, s.effort, describeSize(s)], ["sonnet", "medium", "size from label Size:S"]);
+  assert.equal(modelChoice({ labels: ["Size:L"] }, claude, full).effort, "high");
+  assert.equal(modelChoice({ labels: ["Design"] }, claude, full).effort, "high");
+  assert.equal(describeSize(modelChoice({ labels: ["Design"] }, claude, full)), "mode label Design");
+  assert.equal(describeSize(modelChoice({ labels: ["Explore"] }, claude, full)), "mode label Explore (no entry: models.default -> M)");
+  assert.equal(describeSize({ sizeFrom: "default", label: "Size:X", entry: "default" }), "Size:X has no models entry: models.default");
+  assert.equal(modelChoice({ labels: [] }, claude, full, "low").effort, "low", "the overseer's override wins");
+  // efforts follow the entry the default names, unless a label has its own.
+  const p = { tiers: { deep: "opus" }, models: { M: "deep", default: "M" }, efforts: { deep: "high", M: "low", default: "medium" } };
+  assert.equal(effortForIssue({ labels: [] }, p, catalog), "low");
+  assert.equal(effortForIssue({ labels: [] }, { ...p, efforts: { deep: "high", default: "medium" } }, catalog), "high", "no efforts.M: the tier's");
+  // The agy adapter and its pools share the default.
+  for (const target of ["agy", "agy:gemini", "agy:claude-gpt"]) {
+    const a = resolveProvider({ providers: {} }, target);
+    assert.equal(modelChoice({ labels: [] }, a, catalog).entry, "M", target);
+    assert.equal(modelChoice({ labels: [] }, a, catalog).effort, "medium", target);
+  }
+});
+
+test("doctor's depth check: a models.default deeper than the M entry is a problem", () => {
+  const tiers = { light: "haiku", standard: "sonnet", deep: "opus" };
+  assert.equal(tierDepth("deep", tiers), 2);
+  assert.equal(tierDepth("sonnet", tiers), 1);
+  assert.equal(tierDepth("gpt-x", tiers), -1);
+  assert.equal(defaultDepthProblem({ tiers, models: { M: "standard", default: "M" } }), null);
+  assert.equal(defaultDepthProblem({ tiers, models: { M: ["deep", "standard"], default: ["deep", "standard"] } }), null);
+  assert.match(defaultDepthProblem({ tiers, models: { M: "standard", default: "deep" } }), /models\.default starts with deep, deeper than the M entry \(standard\)/);
+  assert.match(defaultDepthProblem({ tiers, models: { M: "sonnet", default: ["opus"] } }), /deeper/, "model ids count by their tier");
+  assert.equal(defaultDepthProblem({ tiers, models: { default: "deep" } }), null, "no M entry: nothing to compare");
+  assert.equal(defaultDepthProblem({ tiers, models: { M: "standard", default: "gpt-x" } }), null, "unknown depth: no warning");
 });

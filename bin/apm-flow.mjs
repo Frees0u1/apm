@@ -22,7 +22,7 @@ import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
 import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, readPermissions, supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
 import { audit, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
 import { allParticipatingProviders, isUnsandboxed, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
-import { DISPATCH_ROLES, EFFORT_LEVELS, effortForIssue, effortForRole, MODEL_ROLES, modelFor, modelForRole, modelListFor, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
+import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, MODEL_ROLES, modelChoice, modelForRole, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
 import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
 import * as review from "../workflow/lib/review.mjs";
@@ -839,6 +839,7 @@ async function main() {
       let model;
       let models;
       let effort;
+      let size = null;
       if (/^\d+$/.test(what)) {
         const { gh } = ctx();
         let issue;
@@ -849,15 +850,16 @@ async function main() {
           process.exit(1);
         }
         if (issue?.pull_request) fail(`#${what} is a pull request; give its issue's number`);
-        models = modelListFor(issue || {}, p.models, config.labels, p.tiers);
-        model = models[0] || "";
-        effort = effortForIssue(issue || {}, p, config.labels, effortOver);
+        const choice = modelChoice(issue || {}, p, config.labels, effortOver);
+        ({ models, model, effort } = choice);
+        size = { sizeFrom: choice.sizeFrom, label: choice.label, entry: choice.entry, note: describeSize(choice) };
       } else if (MODEL_ROLES.includes(what)) {
         models = modelListForRole(p, what);
         model = models[0] || "";
         effort = effortForRole(p, what, effortOver);
       } else fail(usage);
-      return console.log(json ? JSON.stringify({ provider: p.target || name, pool: p.pool || null, for: what, model, models, effort, permissionMode: config.dispatch.permissionMode }) : model || "(default)");
+      if (json) return console.log(JSON.stringify({ provider: p.target || name, pool: p.pool || null, for: what, model, models, effort, permissionMode: config.dispatch.permissionMode, ...(size || {}) }));
+      return console.log(model || "(default)");
     }
     case "doctor": {
       const results = runDoctor({ offline: flag("--offline") });
@@ -959,8 +961,8 @@ async function main() {
           id: option("--id", null), issue: num("--issue"), pr: num("--pr"), phase: option("--phase", "implement"),
           provider: option("--provider", null), model: option("--model", null), effort, brief, dryRun: flag("--dry-run"), editLedger,
         });
-        if (r.pid == null) return console.log(`[dry-run] ${r.ref} ${r.role} on ${r.provider} (model ${r.model}, effort ${r.effort}) in ${r.cwd}\n${JSON.stringify(r.args)}`);
-        return console.log(`${r.ref} ${r.role} running · id:${r.id} · provider:${r.provider} · pid:${r.pid}\nlog: ${r.logFile}\nwhen it ends (watch says so): ${r.parse}`);
+        if (r.pid == null) return console.log(`[dry-run] ${r.ref} ${r.role} on ${r.provider} (model ${r.model}, effort ${r.effort}; ${r.size}) in ${r.cwd}\n${JSON.stringify(r.args)}`);
+        return console.log(`${r.ref} ${r.role} running · id:${r.id} · provider:${r.provider} · model:${r.model} · effort:${r.effort} · ${r.size} · pid:${r.pid}\nlog: ${r.logFile}\nwhen it ends (watch says so): ${r.parse}`);
       } catch (e) {
         if (e.code === "NOT_CLAIM") {
           console.error(e.message);

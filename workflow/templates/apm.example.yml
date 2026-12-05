@@ -124,24 +124,26 @@ review:
 # Model tiers (suggested): name a few models once, then say per label (implementers) and per role (verifier,
 # reviewer, planner, setup) how much model a job needs; any value may also be a model id. `apm-flow model <issue|role>`
 # prints the model an agent starts with; an implementer called back to revise or land keeps its own. Built in for
-# claude: these tiers, models {S: standard, default: deep}, roles {verifier: standard}. Tiers are usually a personal
+# claude: these tiers, models {S: standard, M: [deep, standard], L: deep, Design: deep, default: M}, efforts
+# {M: medium, ...}, roles {verifier: standard}. Size picks the model list, efforts the depth: unsized work runs as M
+# (default: M names that entry), and doctor warns when models.default is deeper than M. Tiers are usually a personal
 # choice: copy what you want into your .github/apm.yml.
 providers: {}
 #  claude:
 #    tiers: {light: haiku, standard: sonnet, deep: opus}
-#    models: {S: standard, M: deep, Explore: standard, Design: deep, default: deep}
+#    models: {S: standard, M: deep, Explore: standard, Design: deep, default: M}
 #    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
-#    efforts: {light: low, standard: medium, deep: high, default: medium}
+#    efforts: {light: low, standard: medium, deep: high, M: medium, default: medium}
 #    review: {skill: code-review, command: [claude, -p, "--model={model}", "--effort={effort}", "Review {base}...{head}, files {files}, focus {focus}"]}
 #    command: [claude, -p, "{prompt}", "--model={model}", "--effort={effort}", --dangerously-skip-permissions]
 #  agy:
 #    tiers: {light: gemini-4-carbon-low, standard: gemini-4-neon-medium, deep: gemini-4-neon-high}
-#    models: {S: standard, M: deep, Explore: standard, Design: deep, default: deep}
+#    models: {S: standard, M: deep, Explore: standard, Design: deep, default: M}
 #    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
-#    efforts: {light: low, standard: medium, deep: high, default: medium}
+#    efforts: {light: low, standard: medium, deep: high, M: medium, default: medium}
 #  codex:            # list a provider here to make it a reviewer too; tiers name the model ids your account offers
 #    tiers: {standard: <a model id>, deep: <a larger model id>}   # replace both with real model ids
-#    models: {S: standard, default: deep}
+#    models: {S: standard, M: deep, default: M}
 #    command: [codex, exec, --dangerously-bypass-approvals-and-sandbox, -C, "{cwd}", "--model={model}", "{prompt}"]
 
 # Desktop notifications from the dispatcher and the report job. Placeholders: {title} {message}.

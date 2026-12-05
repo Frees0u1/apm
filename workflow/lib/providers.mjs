@@ -16,9 +16,11 @@ export const PROVIDERS = {
     permissionModes: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" },
     // Tiers name models, so models and roles can say how much model a job needs; any value may also be a model id.
     tiers: { light: "haiku", standard: "sonnet", deep: "opus" },
-    models: { S: "standard", default: "deep" },
+    // Unsized work (no Size label) runs as M: medium effort, not the deepest setting. Size picks the model list,
+    // efforts picks the reasoning depth.
+    models: { S: "standard", M: ["deep", "standard"], L: "deep", Design: "deep", default: "M" },
     roles: { verifier: "standard" },
-    efforts: { light: "low", standard: "medium", deep: "high", default: "medium" },
+    efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
     // Read-only review: the code-review skill inside a session, or headless through the CLI.
     review: {
       skill: "code-review",
@@ -53,9 +55,9 @@ export const PROVIDERS = {
     command: ["agy", "-p", "{prompt}", "--model={model}", "--effort={effort}", "--mode", "accept-edits"],
     permissionModes: { "accept-edits": "accept-edits", auto: "auto", plan: "plan" },
     tiers: { light: "gemini-4-carbon-low", standard: "gemini-4-neon-medium", deep: "gemini-4-neon-high" },
-    models: { S: ["standard"], M: ["deep", "standard"], L: ["gemini-4-neon-xhigh", "deep"], default: ["deep"] },
+    models: { S: ["standard"], M: ["deep", "standard"], L: ["gemini-4-neon-xhigh", "deep"], default: "M" },
     roles: { verifier: "standard", reviewer: "standard", planner: "deep", setup: "light" },
-    efforts: { light: "low", standard: "medium", deep: "high", default: "medium" },
+    efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
     // agy tracks Gemini and Claude/GPT quotas in separate buckets; address them as agy:gemini and agy:claude-gpt.
     pools: {
       gemini: {
@@ -67,10 +69,10 @@ export const PROVIDERS = {
           L: ["gemini-4-neon-xhigh", "gemini-4-neon-high"],
           Explore: ["gemini-4-neon-medium"],
           Design: ["gemini-4-neon-high"],
-          default: ["gemini-4-neon-high"],
+          default: "M",
         },
         roles: { verifier: ["gemini-4-neon-medium"], reviewer: ["gemini-4-neon-medium"], planner: ["gemini-4-neon-high"], setup: ["gemini-4-carbon-low"] },
-        efforts: { light: "low", standard: "medium", deep: "high", default: "medium" },
+        efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
       },
       "claude-gpt": {
         quotaGroup: "claude-gpt",
@@ -81,10 +83,10 @@ export const PROVIDERS = {
           L: ["claude-opus-5-5-high"],
           Explore: ["claude-sonnet-5-5-high"],
           Design: ["claude-opus-5-5-high"],
-          default: ["claude-opus-5-5-high"],
+          default: "M",
         },
         roles: { verifier: ["claude-sonnet-5-5-high"], reviewer: ["claude-sonnet-5-5-high"], planner: ["claude-opus-5-5-high"], setup: ["claude-sonnet-5-5-low"] },
-        efforts: { light: "low", standard: "medium", deep: "high", default: "medium" },
+        efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
       },
     },
     review: {

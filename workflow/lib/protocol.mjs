@@ -151,13 +151,17 @@ export function effortForRole(provider, role, override = "") {
   return e[role] || (rawModel && Object.hasOwn(provider.tiers || {}, rawModel) ? e[rawModel] : "") || e.default || "";
 }
 
-// Reasoning effort for an issue: override -> explicit mode/size label in efforts -> tier of picked model -> default -> "".
+// Reasoning effort for an issue: override -> explicit mode/size label in efforts -> the entry `models.default` names
+// (default: M takes efforts.M) -> tier of picked model -> default -> "".
 export function effortForIssue(issue, provider, catalog, override = "") {
   if (override) return override;
   const e = provider.efforts || {};
   const { default: def, ...byLabel } = e;
   const labelHit = toList(pickModel(issue, byLabel, catalog))[0] || "";
   if (labelHit && EFFORT_LEVELS.includes(labelHit)) return labelHit;
+  const { entry } = sizeChoice(issue, provider.models, catalog);
+  const entryHit = entry && entry !== "default" ? toList(e[entry])[0] || "" : "";
+  if (entryHit && EFFORT_LEVELS.includes(entryHit)) return entryHit;
   const rawModel = toList(pickModel(issue, provider.models, catalog))[0] ?? "";
   return (rawModel && Object.hasOwn(provider.tiers || {}, rawModel) ? e[rawModel] : "") || def || "";
 }
@@ -169,19 +173,72 @@ export function modelListFor(issue, models, catalog, tiers = {}) {
 
 // The primary model for an issue. A mode label decides alone: its model, else `default` (size is not consulted). Without a
 // mode label, the size label's model, else `default`. Labels are looked up in `models` by full name or by the part
-// after `Key:` (so `Size:S` matches `S`). A value may name a tier or a list of tiers/models. "" means provider default.
+// after `Key:` (so `Size:S` matches `S`). A value may name a tier or a list of tiers/models; `default` may also name
+// another entry (`default: M`). "" means provider default.
 export function modelFor(issue, models, catalog, tiers = {}) {
   return modelListFor(issue, models, catalog, tiers)[0] || "";
 }
 
-function pickModel(issue, models, catalog) {
+// Which entry of `models` decides an issue's model, and why: { entry, from, label }. from is "mode" (a mode label
+// decides alone: its entry, else the default), "label" (a size label with an entry) or "default" (no size label, or
+// none with an entry; label then names the size label without an entry, else null). A `default` that names another
+// entry (default: M) stands for that entry, one level; entry is then that key. entry is null when nothing matches.
+export function sizeChoice(issue, models, catalog) {
   if (!Array.isArray(catalog)) throw new Error("modelFor needs the label catalog (config.labels)");
   models ||= {};
-  const lookup = (name) => models[name] ?? models[name.slice(name.indexOf(":") + 1)];
+  const keyOf = (name) => [name, name.slice(name.indexOf(":") + 1)].find((k) => models[k] !== undefined && models[k] !== null) ?? null;
+  const fallback = () => {
+    const d = models.default;
+    const alias = typeof d === "string" && d !== "default" ? keyOf(d) : null;
+    return alias && alias !== "default" ? alias : d !== undefined && d !== null ? "default" : null;
+  };
   const [mode] = inGroup(issue, catalog, "mode");
-  if (mode) return lookup(mode) ?? models.default ?? "";
-  const hit = inGroup(issue, catalog, "size").map(lookup).find((m) => m !== undefined);
-  return hit ?? models.default ?? "";
+  if (mode) return { entry: keyOf(mode) ?? fallback(), from: "mode", label: mode };
+  const sizes = inGroup(issue, catalog, "size");
+  const hit = sizes.find((s) => keyOf(s));
+  if (hit) return { entry: keyOf(hit), from: "label", label: hit };
+  return { entry: fallback(), from: "default", label: sizes[0] || null };
+}
+
+function pickModel(issue, models, catalog) {
+  const { entry } = sizeChoice(issue, models, catalog);
+  return entry ? models[entry] : "";
+}
+
+// Everything an implementer starts with, and where its size came from: { model, models, effort, sizeFrom, label, entry }.
+export function modelChoice(issue, provider, catalog, effortOverride = "") {
+  const { entry, from, label } = sizeChoice(issue, provider.models, catalog);
+  const models = modelListFor(issue, provider.models, catalog, provider.tiers);
+  return { model: models[0] || "", models, effort: effortForIssue(issue, provider, catalog, effortOverride), sizeFrom: from, label, entry };
+}
+
+// One line on where an issue's size came from, for spawn and model output.
+export function describeSize({ sizeFrom, label, entry }) {
+  const via = entry && entry !== "default" ? `models.default -> ${entry}` : "models.default";
+  if (sizeFrom === "label") return `size from label ${label}`;
+  if (sizeFrom === "mode") return entry === label || (label && entry === label.slice(label.indexOf(":") + 1)) ? `mode label ${label}` : `mode label ${label} (no entry: ${via})`;
+  return label ? `${label} has no models entry: ${via}` : `no Size label: ${via}`;
+}
+
+// Depth of a tier name or model id by its tier's position (providers.<name>.tiers, lightest first); -1 when unknown.
+export function tierDepth(value, tiers = {}) {
+  const names = Object.keys(tiers || {});
+  const byName = names.indexOf(value);
+  return byName >= 0 ? byName : names.findIndex((t) => tiers[t] === value);
+}
+
+// The doctor warning for a provider: models.default resolves to a deeper first model than the M entry. null when fine.
+export function defaultDepthProblem(provider) {
+  const models = provider.models || {};
+  const first = (key) => toList(models[key])[0];
+  if (models.default === undefined || models.M === undefined) return null;
+  const alias = typeof models.default === "string" && models.default !== "default" && models[models.default] !== undefined ? models.default : null;
+  const def = first(alias || "default");
+  const m = first("M");
+  const dd = tierDepth(def, provider.tiers);
+  const md = tierDepth(m, provider.tiers);
+  if (dd < 0 || md < 0 || dd <= md) return null;
+  return `models.default starts with ${def}, deeper than the M entry (${m}): unsized issues run on it`;
 }
 
 // The state an issue ends in after a work-issue run (null: closed, no state).

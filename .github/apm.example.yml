@@ -93,11 +93,14 @@ review:
 # An argument whose placeholder expands to an empty value is dropped.
 # Model tiers (suggested; copy what you want into your .github/apm.yml): `apm-flow model <issue|role>` prints the
 # model an agent starts with. Built in for claude: tiers light/standard/deep = haiku/sonnet/opus, models
-# {S: standard, default: deep}, roles {verifier: standard}.
+# {S: standard, M: [deep, standard], L: deep, Design: deep, default: M}, efforts {M: medium, ...}, roles
+# {verifier: standard}. Size picks the model list, efforts the depth; unsized work runs as M (default: M names that
+# entry), and doctor warns when models.default is deeper than M.
 providers: {}
 #  claude:
 #    tiers: {light: haiku, standard: sonnet, deep: opus}
-#    models: {S: standard, M: deep, Explore: standard, Design: deep, default: deep}
+#    models: {S: standard, M: deep, Explore: standard, Design: deep, default: M}
+#    efforts: {M: medium}
 #    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
 #    review: {skill: code-review, command: [claude, -p, "--model={model}", "Review {base}...{head}, files {files}, focus {focus}"]}
 #  codex: {}        # list a provider here to make it a reviewer too
