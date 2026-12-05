@@ -67,18 +67,18 @@ The overseer follows this table. It is generated from `ROUTES` in `workflow/lib/
 | implementer | `awaiting-approval` | verify | Dispatch the verifier on the PR (the PR's own verifier if it has one). |
 | implementer | `design-review` | maintainer | Tell the maintainer the design draft PR waits for them. |
 | implementer | `split` | dispatch | Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first. |
-| implementer | `needs-user` | maintainer | Put the issue in Blocked if it is open and not there yet, then pass `needs` to the maintainer verbatim (implementation question). |
+| implementer | `needs-user` | maintainer | Put the issue in Blocked if it is open and not there yet (`apm-flow issue-state <issue> Blocked`, and `apm-flow pr-label <pr> Blocked` for its open PR), then pass `needs` to the maintainer verbatim (implementation question). |
 | implementer | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
-| verifier | `pass` | maintainer | Post the report on the PR. If the PR is not a draft, its head is still the commit the verifier checked, no implementer is running for the issue, and the issue or the PR is still in `Working` (a revise left it there), move that one to `PendingReview` (`gh issue edit <n> --add-label PendingReview --remove-label Working` for the issue, `apm-flow pr-label <pr> PendingReview` for the PR). Then tell the maintainer the PR is ready for their approval. |
+| verifier | `pass` | maintainer | Post the report on the PR. If the PR is not a draft, its head is still the commit the verifier checked, no implementer is running for the issue, and the issue or the PR is still in `Working` (a revise left it there), move that one to `PendingReview` (`apm-flow issue-state <n> PendingReview` for the issue, `apm-flow pr-label <pr> PendingReview` for the PR). Then tell the maintainer the PR is ready for their approval. |
 | verifier | `fail` | implementer | Post the report on the PR, then call the PR's implementer back: "Fix every blocking item and nit in the latest apm:report comment on the PR." |
-| verifier | `needs-user` | maintainer | Put the issue in Blocked if it is open and not there yet, then pass `needs` to the maintainer verbatim (the verdict needs a decision). |
+| verifier | `needs-user` | maintainer | Put the issue in Blocked if it is open and not there yet (`apm-flow issue-state <issue> Blocked`, and `apm-flow pr-label <pr> Blocked` for its open PR), then pass `needs` to the maintainer verbatim (the verdict needs a decision). |
 | verifier | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
 | lander | `done` | none | Run `apm-flow audit`; the issue is done. |
 | lander | `awaiting-approval` | verify | The lander changed the PR after approval, so the approval no longer counts. Dispatch the PR's verifier again; the maintainer approves anew. |
-| lander | `needs-user` | maintainer | Put the issue in Blocked if it is open and not there yet, then pass `needs` to the maintainer verbatim (landing needs approval or a decision). |
+| lander | `needs-user` | maintainer | Put the issue in Blocked if it is open and not there yet (`apm-flow issue-state <issue> Blocked`, and `apm-flow pr-label <pr> Blocked` for its open PR), then pass `needs` to the maintainer verbatim (landing needs approval or a decision). |
 | lander | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
 | planner | `planned` | dispatch | Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first. |
-| planner | `needs-user` | maintainer | Put the issue in Blocked if it is open and not there yet, then pass `needs` to the maintainer verbatim (scope decision). |
+| planner | `needs-user` | maintainer | Put the issue in Blocked if it is open and not there yet (`apm-flow issue-state <issue> Blocked`, and `apm-flow pr-label <pr> Blocked` for its open PR), then pass `needs` to the maintainer verbatim (scope decision). |
 | planner | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
 | setup | `ready` | none | Continue the loop. |
 | setup | `needs-user` | maintainer | Stop the loop and pass `needs` to the maintainer verbatim. |

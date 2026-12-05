@@ -1,7 +1,7 @@
 // The workflow protocol as code: states, markers, signals and results. Normative text: workflow/spec/states.md.
 
 export const STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"];
-export const PR_STATES = ["Working", "PendingDesign", "PendingReview"];
+export const PR_STATES = ["Working", "PendingDesign", "PendingReview", "Blocked"];
 
 // Phase markers move the line after which maintainer input counts as new; the others only mark agent text.
 export const PHASES = ["plan", "design-review", "awaiting-approval", "needs-user", "done", "rejected"];

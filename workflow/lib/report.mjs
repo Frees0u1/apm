@@ -6,7 +6,7 @@ export const FENCE = "apm-report";
 export const REPORT_MARKER = marker("report");
 export const SUMMARY_MAX = 120;
 
-const MAINTAINER = (what) => ({ next: "maintainer", action: `Put the issue in Blocked if it is open and not there yet, then pass \`needs\` to the maintainer verbatim (${what}).` });
+const MAINTAINER = (what) => ({ next: "maintainer", action: `Put the issue in Blocked if it is open and not there yet (\`apm-flow issue-state <issue> Blocked\`, and \`apm-flow pr-label <pr> Blocked\` for its open PR), then pass \`needs\` to the maintainer verbatim (${what}).` });
 const RETRY = { next: "retry", action: "Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer." };
 
 // role -> status -> { next, action }. `next` is fixed by the status; the action is what the overseer does, nothing more.
@@ -20,7 +20,7 @@ export const ROUTES = {
     failed: RETRY,
   },
   verifier: {
-    pass: { next: "maintainer", action: "Post the report on the PR. If the PR is not a draft, its head is still the commit the verifier checked, no implementer is running for the issue, and the issue or the PR is still in `Working` (a revise left it there), move that one to `PendingReview` (`gh issue edit <n> --add-label PendingReview --remove-label Working` for the issue, `apm-flow pr-label <pr> PendingReview` for the PR). Then tell the maintainer the PR is ready for their approval." },
+    pass: { next: "maintainer", action: "Post the report on the PR. If the PR is not a draft, its head is still the commit the verifier checked, no implementer is running for the issue, and the issue or the PR is still in `Working` (a revise left it there), move that one to `PendingReview` (`apm-flow issue-state <n> PendingReview` for the issue, `apm-flow pr-label <pr> PendingReview` for the PR). Then tell the maintainer the PR is ready for their approval." },
     fail: { next: "implementer", action: "Post the report on the PR, then call the PR's implementer back: \"Fix every blocking item and nit in the latest apm:report comment on the PR.\"" },
     "needs-user": MAINTAINER("the verdict needs a decision"),
     failed: RETRY,

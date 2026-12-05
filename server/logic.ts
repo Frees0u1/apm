@@ -18,6 +18,7 @@ export function labelEdits(states: string[], have: string[], to: string): string
 // The kit's state labels that mean "waiting on a maintainer" on a PR (workflow/spec/states.md): a code review, or a
 // design draft. A draft carrying either one is a design review.
 export const REVIEW_STATE = "PendingReview";
+export const BLOCKED_STATE = "Blocked";
 export const DESIGN_STATE = "PendingDesign";
 export const WORKING_STATE = "Working";
 
@@ -65,6 +66,8 @@ export function prColumn(
   const mine = verdictOf(p.reviews, me);
   const current = !p.headRefOid || mine?.commit === undefined || mine.commit?.oid === p.headRefOid;
   if (p.isDraft) return states.includes(DESIGN_STATE) || states.includes(REVIEW_STATE) ? "review" : "working";
+  // Blocked: the work waits on a maintainer decision, so an approval does not make it ready to merge.
+  if (states.includes(BLOCKED_STATE)) return "working";
   if (selfOk || (mine?.state === "APPROVED" && current)) return "merge";
   if (states.includes(REVIEW_STATE)) return "review";
   // My change request on the head still waits on the author (a review without a commit counts as on it), even
