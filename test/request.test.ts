@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import {
-  answerJsonSchema, buildBody, canSendRequest, changeLine, createLabels, draftPrompt, issueTypeOf, markerOf, parseAnswer, patchLabels, quoteOriginal,
+  answerJsonSchema, buildBody, canSendRequest, withEditedWords, changeLine, createLabels, draftPrompt, issueTypeOf, markerOf, parseAnswer, patchLabels, quoteOriginal,
   requestMarker, settingsSchema, stripMarkers, workflowSchema,
 } from "../shared/contracts.ts";
 import { fetchFormats, isFormFile, KIT_FORMS, kitFormats, parseForm } from "../server/formats.ts";
@@ -121,4 +121,13 @@ test("send gate: words and a chosen, configured repository; nothing preselected"
   assert.equal(canSendRequest("acme/widgets", repos, "  \n "), false, "blank words");
   assert.equal(canSendRequest("acme/gadgets", repos, "x"), false, "not a configured repository");
   assert.equal(canSendRequest("acme/widgets", repos, "x"), true);
+});
+
+test("edit: a failed request's words come back without losing a newer draft", () => {
+  assert.equal(withEditedWords("", "the login button is grey"), "the login button is grey");
+  assert.equal(withEditedWords("  ", "the login button is grey"), "the login button is grey");
+  assert.equal(withEditedWords("the login button is grey", "the login button is grey"), "the login button is grey");
+  const both = withEditedWords("export as CSV", "the login button is grey");
+  assert.equal(both, "the login button is grey\n\nexport as CSV");
+  assert.equal(withEditedWords(both, "the login button is grey"), both, "a second Edit adds nothing");
 });

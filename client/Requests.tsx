@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
 import {
-  canSendRequest, firstLineOf, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, submitRequest, undoRequest,
+  canSendRequest, firstLineOf, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, submitRequest, undoRequest,
   type IssueCard, type RequestRow,
 } from "../shared/contracts";
 import { Banner, Btn, GhBanner, InlineError, msg, open, PickRow, Sheet, TABULAR, useUi, type C } from "./kit";
@@ -77,7 +77,8 @@ export function RequestsProvider(p: {
   }, [toast]);
 
   const compose = (repo?: string, text?: string) => {
-    if (text !== undefined) draft.text = text;
+    // Edit brings back a failed request's words; words typed since for a new request stay below them, not lost.
+    if (text !== undefined) draft.text = withEditedWords(draft.text, text);
     setListOpen(false);
     setSheet({ open: true, repo: repo && p.repos.includes(repo) ? repo : null });
   };
