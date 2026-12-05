@@ -4,7 +4,9 @@ import { test } from "node:test";
 import {
   answerJsonSchema, buildBody, canSendRequest, withEditedWords, changeLine, createLabels, draftPrompt, issueTypeOf, markerOf, parseAnswer, patchLabels, quoteOriginal,
   requestMarker, settingsSchema, stripMarkers, workflowSchema,
+  base64Bytes, imageProblem, imageTypeOf, MAX_IMAGE_BYTES, submitRequest, withEditedImages,
 } from "../shared/contracts.ts";
+import { loadImages, saveImages } from "../server/images.ts";
 import { fetchFormats, isFormFile, KIT_FORMS, kitFormats, parseForm } from "../server/formats.ts";
 import { remoteRepo } from "../server/logic.ts";
 
@@ -133,4 +135,65 @@ test("edit: a failed request's words come back without losing a newer draft", ()
   assert.equal(withEditedWords("please add export as CSV", "export"), "export\n\nplease add export as CSV", "a word inside the draft is not a match");
   assert.equal(withEditedWords("", "  hi\n\n"), "hi", "the words are trimmed");
   assert.equal(withEditedWords("draft", "  hi \n"), "hi\n\ndraft");
+});
+
+test("images: type, size and count limits; base64 checked on the server", () => {
+  const png = { name: "a.png", type: "image/png", size: 1000 };
+  assert.equal(imageProblem(png, 0), null);
+  assert.match(imageProblem(png, 5)!, /Up to 5 images/);
+  assert.match(imageProblem({ ...png, name: "a.pdf", type: "application/pdf" }, 0)!, /a\.pdf is not a PNG, JPEG, WebP or GIF/);
+  assert.match(imageProblem({ ...png, size: MAX_IMAGE_BYTES + 1 }, 0)!, /larger than 3 MB/);
+  assert.equal(imageProblem({ ...png, size: MAX_IMAGE_BYTES }, 4), null);
+  assert.equal(imageProblem({ ...png, name: "shot", type: "" }, 0), null, "no extension: the bytes decide");
+  assert.equal(base64Bytes(Buffer.from("abcd").toString("base64")), 4);
+  assert.equal(base64Bytes(Buffer.from("abcde").toString("base64")), 5);
+  assert.equal(base64Bytes(Buffer.from("abcdef").toString("base64")), 6);
+  const input = submitRequest.input;
+  const base = { repo: "acme/widgets", text: "x", requestId: "req-0001-abcd" };
+  const img = { mimeType: "image/png", data: "iVBORw0KGgo=" };
+  assert.ok(input.safeParse(base).success, "images are optional");
+  assert.ok(input.safeParse({ ...base, images: [img] }).success);
+  assert.ok(!input.safeParse({ ...base, images: Array(6).fill(img) }).success, "at most 5");
+  assert.ok(!input.safeParse({ ...base, images: [{ ...img, mimeType: "image/svg+xml" }] }).success, "no SVG");
+  assert.ok(!input.safeParse({ ...base, images: [{ ...img, data: "data:image/png;base64,iVBO" }] }).success, "bare base64 only");
+  const pngOf = (n: number) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(n - 8)]).toString("base64");
+  assert.ok(input.safeParse({ ...base, images: [{ ...img, data: pngOf(MAX_IMAGE_BYTES) }] }).success, "3 MB is allowed");
+  assert.ok(!input.safeParse({ ...base, images: [{ ...img, data: pngOf(MAX_IMAGE_BYTES + 1) }] }).success, "at most 3 MB");
+  assert.ok(!input.safeParse({ ...base, images: [{ ...img, mimeType: "image/jpeg" }] }).success, "the bytes must match the type");
+  assert.ok(!input.safeParse({ ...base, images: [{ ...img, data: "iVBORw0KGgo" }] }).success, "base64 comes in groups of four");
+});
+
+test("images: the type comes from the bytes", () => {
+  const b64 = (...parts: (string | number[])[]) => Buffer.concat(parts.map((p) => Buffer.from(p as never))).toString("base64");
+  assert.equal(imageTypeOf(b64([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])), "image/png");
+  assert.equal(imageTypeOf(b64([0xff, 0xd8, 0xff, 0xe1, 1, 2])), "image/jpeg");
+  assert.equal(imageTypeOf(b64("GIF87a", [1, 2])), "image/gif");
+  assert.equal(imageTypeOf(b64("GIF89a", [1, 2])), "image/gif");
+  assert.equal(imageTypeOf(b64("RIFF", [9, 8, 7, 6], "WEBPVP8 ")), "image/webp");
+  assert.equal(imageTypeOf(b64("RIFF", [9, 8, 7, 6], "WAVEfmt ")), null, "a RIFF that is not WebP");
+  assert.equal(imageTypeOf(b64("<svg xmlns")), null);
+});
+
+test("images: a failed send puts them back first, without doubles, at most 5", () => {
+  const im = (d: string) => ({ data: d });
+  assert.deepEqual(withEditedImages([], [im("a")]), [im("a")]);
+  assert.deepEqual(withEditedImages([im("b"), im("a")], [im("a")]), [im("a"), im("b")]);
+  assert.deepEqual(withEditedImages([im("c"), im("d"), im("e")], [im("a"), im("b"), im("x")]).map((i) => i.data), ["a", "b", "x", "c", "d"]);
+});
+
+test("images: stored on the host in order and read back; none when never stored", async () => {
+  const dir = fs.mkdtempSync(`${(await import("node:os")).tmpdir()}/apm-images-`);
+  try {
+    const imgs = [
+      { mimeType: "image/png" as const, data: Buffer.from("one").toString("base64") },
+      ...Array.from({ length: 10 }, (_, i) => ({ mimeType: "image/jpeg" as const, data: Buffer.from(`img${i}`).toString("base64") })),
+    ];
+    await saveImages(`${dir}/r`, imgs);
+    assert.deepEqual(await loadImages(`${dir}/r`), imgs, "numeric order, 10 after 9");
+    await saveImages(`${dir}/r`, imgs.slice(0, 1));
+    assert.deepEqual(await loadImages(`${dir}/r`), imgs.slice(0, 1), "a resend replaces the earlier images");
+    assert.deepEqual(await loadImages(`${dir}/none`), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { REQUEST_TTL_MS, settingsSchema, workflowSchema, type Workflow } from "../shared/contracts.ts";
+import { REQUEST_TTL_MS, settingsSchema, workflowSchema, type RequestImage, type Workflow } from "../shared/contracts.ts";
 import { kitFormats } from "../server/formats.ts";
 import { createIntake, META_KEY, NOT_APPLIED, USED_TOOL, type IntakeDeps } from "../server/intake.ts";
 
@@ -111,6 +111,7 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
   };
   let now = Date.parse("2026-12-04T10:00:00Z");
   const discarded: string[] = [];
+  const stored = new Map<string, RequestImage[]>();
   const deps: IntakeDeps = {
     gh, login: async () => "maint",
     settings: async () => settingsSchema.parse({ repos: ["acme/widgets"] }),
@@ -118,14 +119,17 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
     formats: async () => ({ formats: kitFormats(), source: "kit", error: null }),
     notify: async (n) => { notes.push(n); return { status: "sent" }; },
     scratch: async (id) => `/tmp/apm-requests/${id}`,
-    discard: async (id) => { discarded.push(id); },
+    discard: async (id) => { discarded.push(id); stored.delete(id); },
+    saveImages: async (id, images) => { stored.set(id, images); },
+    loadImages: async (id) => stored.get(id) ?? [],
+    dropImages: async (id) => { stored.delete(id); },
     remoteOf: async (cwd) => (cwd === "/src/widgets" ? "acme/widgets" : null),
     now: () => now,
   };
   const intake = createIntake(deps);
   const drain = async () => { while (intake.inflight.size) await Promise.all([...intake.inflight.values()]); };
   const paseo = api as never;
-  return { intake, paseo, agents, created, calls, notes, issues, drain, discarded, tick: (ms: number) => { now += ms; } };
+  return { intake, paseo, agents, created, calls, notes, issues, drain, discarded, stored, tick: (ms: number) => { now += ms; } };
 }
 
 const ID = "req-0001-abcd";
@@ -261,6 +265,40 @@ test("Retry after an agent failure starts the next attempt with the same words",
   assert.equal((s.created[1].options as { idempotencyKey: string }).idempotencyKey, `${ID}:2`);
   assert.equal(s.created[1].meta.text, "same words");
   assert.equal(s.intake.rows()[0].status, "filed");
+});
+
+const PNG: RequestImage = { mimeType: "image/png", data: "iVBORw0KGgo=" };
+
+test("images go to the drafting agent, and again to a retried one; never to GitHub", async () => {
+  let n = 0;
+  const s = setup({ script: (a) => { a.entries = n++ === 0 ? [tool("t1", "WebFetch")] : [say("t9", answer())]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "see the screenshot", requestId: ID, images: [PNG, { ...PNG, mimeType: "image/jpeg" }] });
+  await s.drain();
+  const first = s.created[0].options as { images?: RequestImage[]; prompt: string };
+  assert.deepEqual(first.images, [PNG, { ...PNG, mimeType: "image/jpeg" }]);
+  assert.match(first.prompt, /2 images with the request/);
+  await s.intake.retry(s.paseo, ID);
+  await s.drain();
+  assert.deepEqual((s.created[1].options as { images?: RequestImage[] }).images, first.images);
+  const [post] = posts(s.calls);
+  assert.doesNotMatch(post.input!, /iVBORw0KGgo/);
+  assert.equal(s.stored.has(ID), false, "removed once filed");
+});
+
+test("a request without images passes none and says nothing of them", async () => {
+  const s = setup({ script: (a) => { a.entries = [say("t1", answer())]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  const o = s.created[0].options as { images?: unknown; prompt: string };
+  assert.equal(o.images, undefined);
+  assert.doesNotMatch(o.prompt, /# Images/);
+});
+
+test("images of a request whose agent could not start are removed", async () => {
+  const s = setup({ modes: { codex: [{ id: "auto" }] } });
+  await assert.rejects(s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID, images: [PNG] }), /No agent on this host/);
+  assert.equal(s.stored.has(ID), false);
+  assert.deepEqual(s.discarded, [ID]);
 });
 
 async function filed() {
