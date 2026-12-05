@@ -1,6 +1,6 @@
 # The workflow in detail
 
-The state diagram and the one-minute version are in the [README](../README.md#the-workflow). This page has the rules behind it. The full protocol is in [workflow/spec/states.md](../workflow/spec/states.md).
+The [README](../README.md#how-a-change-ships) shows how APM coordinates delivery as a technical program manager. This page covers the handoffs and checks that keep the work moving. The full protocol is in [workflow/spec/states.md](../workflow/spec/states.md).
 
 Before asking for review, an implementer reviews its work in three rounds (a self-review, independent reviewers in parallel, whom it waits for, and a final self-review), then passes the CI gate: `apm-flow ci <pr>` waits until GitHub shows the commit just pushed as the PR's head and its checks are green. Red CI is the implementer's to fix. A revise moves the PR to `Working` while it runs, then the implementer moves the issue and the PR back to `PendingReview` (a design draft back to `PendingDesign`). The dispatcher (after a run that waits on the maintainer) and, for a PR that is not a draft, the overseer (after a verifier pass on the current head) do it too if it did not.
 
@@ -21,3 +21,22 @@ Only maintainers give signals: an Approve review on the newest commit, `/approve
 The overseer skill runs the loop: it dispatches implementers, sends an independent read-only verifier, and lands work after approval. Landing takes the repository's merge lock (`apm-flow merge-lock`: one landing at a time, a second lander waits its turn), runs the repository's own `preMerge` steps, rebases the PR onto the default branch, merges it, runs the post-merge flow (deploy, the repository's own `postMerge` steps, verification and cleanup) and releases the lock ([landing.md](../workflow/spec/landing.md)). A merge that changes what running agents use (in this repository: the CLI, the workflow library, skills, agents, the package or the shared config) holds the fleet: its `preMerge` steps run `apm-flow merge-lock acquire --pr <n> --fleet`, which stops `apm-flow spawn` and `apm-flow dispatch` from starting agents and waits until no other agent runs, and its `postMerge` steps reinstall `apm-flow`, update the installed skills, sync labels and run doctor before the lock is released, so no agent runs on a version that no longer matches the merged config or report format. It routes every agent by a one-line report envelope and a fixed table ([report.md](../workflow/spec/report.md)), and never reads diffs or transcripts itself. Without an interactive session, `apm-flow dispatch` runs the same work headless on a schedule.
 
 **Landing.** A ready, same-repository PR targeting the default branch without an issue branch enters the land queue when a maintainer approves its current head. The lander rebases in a separate worktree, gates the new commit on CI and reports on the PR. `apm-flow report start --pr <n>` records stand-alone runs.
+
+
+## Throughput
+
+### Repository snapshot
+
+The README snapshot counts merges in the public GitHub history for the half-open interval from 2026-12-04 14:00 UTC to 2026-12-05 14:00 UTC. It includes 51 merged PRs, 41 authored by the APM GitHub App. The window counts by merge time, so it can include PRs opened earlier. App authorship identifies who opened a PR. It does not attribute the work to one provider or establish the quota used. Examples include [provider quota fallback](https://github.com/Frees0u1/apm/pull/93), [deferring watch signals](https://github.com/Frees0u1/apm/pull/113), and [design review screenshots](https://github.com/Frees0u1/apm/pull/121).
+
+To reproduce the count, query the repository's merged PRs and filter `mergedAt` exactly:
+
+```sh
+gh pr list -R Frees0u1/apm --state merged --limit 150 \
+  --json author,mergedAt --search 'merged:2026-12-04..2026-12-05' \
+  --jq '[.[] | select(.mergedAt >= "2026-12-04T14:00:00Z" and .mergedAt < "2026-12-05T14:00:00Z")] | {merged: length, appAuthored: ([.[] | select(.author.login == "app/apm-bot-frees0u1")] | length)}'
+```
+
+### Estimating your own throughput
+
+For a planning estimate, divide the cumulative agent time your account can sustain by the agent time spent per merged PR. Use implementation, review, verification and landing time, including rework. The README example uses six agent-hours and 45–90 minutes per PR, so it implies 4–8 small PRs before bottlenecks such as CI queues or approvals. It assumes the same effective budget for any provider and makes no claim about subscription entitlements. Compare [local usage statistics](overseer.md) with actual merges. Local coverage varies by provider and launch mode, so measure only the runs your setup records.
