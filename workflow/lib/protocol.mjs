@@ -2,6 +2,8 @@
 
 export const STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"];
 export const PR_STATES = ["Working", "PendingDesign", "PendingReview", "Blocked"];
+// The verifier's verdict on a PR's current head (group verdict, workflow/spec/labels.md); fixed names, like the states.
+export const VERDICT_LABELS = { pass: "Verdict:Pass", fail: "Verdict:Fail" };
 
 // Phase markers move the line after which maintainer input counts as new; the others only mark agent text.
 export const PHASES = ["plan", "design-review", "awaiting-approval", "needs-user", "done", "rejected"];

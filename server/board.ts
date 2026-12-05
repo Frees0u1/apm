@@ -1,5 +1,5 @@
 import { blockedLabel, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
-import { acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result } from "./logic";
+import { acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
 import { agentsOf, repoAgents } from "./agents";
@@ -103,7 +103,8 @@ type RawPr = {
   reviews: { author: { login: string } | null; state: string; commit?: { oid: string } | null }[];
 };
 
-// Columns: to review / working / pending merge, from the state label, the draft flag and my approval (logic.ts prColumn).
+// Columns: to review / revise / working / pending merge, from the state and verdict labels, the draft flag and my
+// approval (logic.ts prColumn).
 export async function listPrs() {
   const [repos, me] = await Promise.all([reposOf(), whoami()]);
   const workflows = await Promise.allSettled(repos.map(repoWorkflow));
@@ -136,11 +137,12 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
     const state = stateOf(stateLabels, p.labels);
     // Columns read the kit's PendingReview/PendingDesign labels; a workflow without PendingReview is placed as unlabeled.
     const states = stateLabels.includes(REVIEW_STATE) ? stateLabels.filter((s) => p.labels.some((l) => l.name === s)) : [];
-    const column = await placePr({ ...p, states }, { me, mine, selfApprove: selfApprove || null, trusted },
+    const shown = cardVerdict(config.labels, p.labels.map((l) => l.name));
+    const column = await placePr({ ...p, states, verdict: shown === "none" ? null : shown }, { me, mine, selfApprove: selfApprove || null },
       () => ghJson<PrDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]));
     return {
       repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
-      draft: p.isDraft, changes: changesRequested(p.reviews, me),
+      draft: p.isDraft, changes: changesRequested(p.reviews, me), verdict: shown,
       checks: checksOf(p.statusCheckRollup), state, blocked: !!state && state === blockedState, headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
       selfApprove: mine && selfApprove ? selfApprove : null,
       // Closing keywords count only from a trusted author: anyone can write `Fixes #28` in a PR body.

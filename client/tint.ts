@@ -17,7 +17,9 @@ const STATES: Record<string, Family> = {
   triage: family(46), // amber: the maintainer decides
 };
 // The Reviews board's columns (server/logic.ts prColumn): the same family as the state they hold.
-const COLUMNS: Record<string, Family> = { review: STATES.pendingreview, working: STATES.working, merge: family(188) /* cyan */ };
+// Revise (the verifier failed the head) takes Triage's amber, which never shows on the Reviews board: 44° from the
+// red of a Blocked PR's card and 94° from Working's green (docs/design.md 1.1.1).
+const COLUMNS: Record<string, Family> = { review: STATES.pendingreview, revise: STATES.triage, working: STATES.working, merge: family(188) /* cyan */ };
 
 // The family of a kit state label, or null (no state, or a label the kit does not define: see boardFamilies).
 // `blocked` is the repository's own blocked label, which may be named differently.

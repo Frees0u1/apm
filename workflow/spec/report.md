@@ -23,8 +23,9 @@ The agent's final message ends with exactly one fenced block. Readers take the *
 | `next` | fixed by `role` and `status` (table below); a mismatch is invalid |
 | `needs` | the question for the maintainer when `status` is `needs-user`, otherwise `null` |
 | `summary` | one line, at most 120 characters |
+| `head` | the verifier only: the full SHA (40 lowercase hex characters) of the PR head commit it checked. Required on its `pass` and `fail`, optional on its other statuses, and not allowed for other roles |
 
-No other keys. `apm-flow report template --role <role> --status <status> --issue <n>` (or `--pr <n>`) prints a valid block to fill in. The JSON Schema is [report.schema.json](report.schema.json), generated from the table in `workflow/lib/report.mjs`. Text above the block is for the GitHub trail, not for the overseer.
+No other keys. A verifier gets the head from `gh pr view <pr> --json headRefOid`; its verdict label is set for that commit only (below). `apm-flow report template --role <role> --status <status> --issue <n>` (or `--pr <n>`, and `--head <sha>` for a verifier) prints a valid block to fill in; without `--head`, a verifier's `pass` or `fail` gets a placeholder to replace. The JSON Schema is [report.schema.json](report.schema.json), generated from the table in `workflow/lib/report.mjs`. Text above the block is for the GitHub trail, not for the overseer.
 
 ## The GitHub trail
 
@@ -35,6 +36,18 @@ The same message is posted on the PR (or the issue when there is no PR) as a com
 - the headless dispatcher posts the block when the agent did not.
 
 The comment is agent text (states.md §2): it moves no phase line and is never a maintainer signal.
+
+### Verdict labels
+
+The verifier writes nothing to GitHub, so the workflow labels its verdict. After `apm-flow report post --pr <n>` puts a verifier report on a PR, it runs the same sync as `apm-flow verdict <pr>` (a verifier report posted with `--issue` sets nothing, and the command says so):
+- It reads the open PR's current head and its trusted `apm:report` comments.
+- The newest verifier report whose `head` is exactly that commit decides; a `needs-user` without a `head` counts too, since it can only clear a verdict. `pass` means `Verdict:Pass`, `fail` means `Verdict:Fail`, and `needs-user` means neither. `failed` is no verdict and changes nothing.
+- The other verdict label is removed. With no such report, both are removed.
+- A draft carries neither: the verifier's verdict on a design draft is about the design. Once the draft is Ready for review (accepted, often at the same head), only reports posted after that count.
+
+The same sync runs in `apm-flow pr-label` (every implementer and revise ends with it after pushing) and in the dispatcher after each run on a PR (a revise, the lander's rebase). So a push clears a verdict for an older head, and a report for an older head that arrives late never sets one. Only labels listed with group `verdict` are set (labels.md); a closed PR is left as it is. A failed sync after posting is reported, and the report stays posted: run `apm-flow verdict <pr>`. A report whose `head` is no longer the PR's head sets no label, and `report post` says so. A push made outside the workflow is caught at the start of each dispatcher run, which re-syncs every open PR that carries a verdict label (`apm-flow verdict` with no PR does the same).
+
+The board trusts the label as it finds it: anyone who can label PRs can set one by hand. Only the workflow should; `apm-flow verdict <pr>` puts it back from the reports.
 
 ## Parsing
 

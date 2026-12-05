@@ -45,6 +45,12 @@ export const ROUTES = {
 export const ROLES = Object.keys(ROUTES);
 export const NEXTS = [...new Set(Object.values(ROUTES).flatMap((r) => Object.values(r).map((x) => x.next)))];
 const KEYS = ["v", "role", "issue", "pr", "status", "next", "needs", "summary"];
+// The verifier's `head`: the PR head commit it checked, so its verdict labels that commit only (workflow/lib/verdict.mjs).
+// Required on its pass and fail, allowed on its other statuses, and no other role has it.
+const OPTIONAL = ["head"];
+export const HEAD_STATUSES = ["pass", "fail"];
+const SHA = /^[0-9a-f]{40}$/;
+export const needsHead = (r) => r?.role === "verifier" && HEAD_STATUSES.includes(r.status);
 
 // What the overseer does when a report is missing or invalid: `resend` once, then `stuck` (see workflow/spec/report.md).
 export const MISSING = {
@@ -57,7 +63,7 @@ const isNum = (v) => v === null || (Number.isInteger(v) && v > 0);
 export function validateReport(r) {
   if (!r || typeof r !== "object" || Array.isArray(r)) return ["the block is not a JSON object"];
   const errors = [];
-  const extra = Object.keys(r).filter((k) => !KEYS.includes(k));
+  const extra = Object.keys(r).filter((k) => !KEYS.includes(k) && !OPTIONAL.includes(k));
   if (extra.length) errors.push(`unknown keys: ${extra.join(", ")}`);
   const missing = KEYS.filter((k) => !(k in r));
   if (missing.length) errors.push(`missing keys: ${missing.join(", ")}`);
@@ -70,6 +76,8 @@ export function validateReport(r) {
   if (r.issue === null && r.pr === null && r.role !== "setup") errors.push("issue or pr is required");
   if (r.status === "needs-user" ? typeof r.needs !== "string" || !r.needs.trim() : r.needs !== null) errors.push("needs is the maintainer question when status is needs-user, otherwise null");
   if (typeof r.summary !== "string" || !r.summary.trim() || r.summary.length > SUMMARY_MAX || /\n/.test(r.summary)) errors.push(`summary is one line of 1-${SUMMARY_MAX} characters`);
+  if ("head" in r && r.role !== "verifier") errors.push("head is only for the verifier");
+  else if ("head" in r ? typeof r.head !== "string" || !SHA.test(r.head) : needsHead(r)) errors.push("head is the full SHA of the PR head commit the verifier checked (lowercase hex)");
   return errors;
 }
 
@@ -81,12 +89,16 @@ export function completeReport(r) {
   return { v: 1, ...(route ? { next: route.next } : {}), ...r };
 }
 
-// A valid block to fill in, for `apm-flow report template`.
-export function reportTemplate(role, status, { issue = null, pr = null } = {}) {
+// A valid block to fill in, for `apm-flow report template`. A verifier's pass or fail carries `head`: the given SHA,
+// else a placeholder to replace (validated as if filled in).
+export const HEAD_PLACEHOLDER = "<the full SHA of the PR head you checked>";
+export function reportTemplate(role, status, { issue = null, pr = null, head = null } = {}) {
   const route = ROUTES[role]?.[status];
   if (!route) throw new Error(ROUTES[role] ? `status for ${role} must be one of ${Object.keys(ROUTES[role]).join(", ")}` : `role must be one of ${ROLES.join(", ")}`);
   const r = { v: 1, role, issue, pr, status, next: route.next, needs: status === "needs-user" ? "<the question for the maintainer>" : null, summary: "<one line: what happened>" };
-  const errors = validateReport(r);
+  if (head !== null && role !== "verifier") throw new Error("--head is only for the verifier");
+  if (head !== null || needsHead(r)) r.head = head ?? HEAD_PLACEHOLDER;
+  const errors = validateReport(r.head === HEAD_PLACEHOLDER ? { ...r, head: "0".repeat(40) } : r);
   if (errors.length) throw new Error(errors.join("; "));
   return "```" + FENCE + "\n" + JSON.stringify(r, null, 2) + "\n```";
 }
@@ -210,12 +222,15 @@ export function reportSchema() {
       next: { enum: NEXTS },
       needs: { anyOf: [{ type: "string", minLength: 1 }, { type: "null" }] },
       summary: { type: "string", minLength: 1, maxLength: SUMMARY_MAX, pattern: "^[^\\n]*$" },
+      head: { type: "string", pattern: SHA.source },
     },
     allOf: ROLES.map((role) => ({
       if: { properties: { role: { const: role } } },
       then: {
+        ...(role === "verifier" ? {} : { not: { required: ["head"] } }),
         oneOf: Object.entries(ROUTES[role]).map(([status, r]) => ({
           properties: { status: { const: status }, next: { const: r.next }, needs: status === "needs-user" ? { type: "string", minLength: 1 } : { type: "null" } },
+          ...(needsHead({ role, status }) ? { required: ["head"] } : {}),
         })),
       },
     })),

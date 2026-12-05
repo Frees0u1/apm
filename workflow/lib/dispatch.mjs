@@ -18,6 +18,7 @@ import { ensureReviewer, firstLine, promote } from "./ops.mjs";
 import { describeLock, fleetHold } from "./mergelock.mjs";
 import { claimDispatcher, describe as describeOverseer, DISPATCH_LOCK } from "./overseer.mjs";
 import { scan } from "./status.mjs";
+import { sweepVerdicts, syncVerdict } from "./verdict.mjs";
 import { backlogBudget, evaluateQuotaGate, pruneProviderCooldowns, selectProvider, sendNotify } from "./watch.mjs";
 
 // The next job, or null. handled: { key: signal time already acted on }.
@@ -102,6 +103,16 @@ export function settlePr(config, gh, pr, log = () => {}, { request = true } = {}
   const rev = ensureReviewer(config, gh, pr, view);
   if (rev.status === "requested") log(`restored review request for ${rev.reviewer} on PR #${pr}`);
   else if (rev.status !== "present") log(`review request for PR #${pr} (${rev.status}): ${rev.reason}`);
+}
+
+// The PR's verdict label after a run: a push (a revise, the lander's rebase) leaves a verdict for an older head, which
+// is cleared here. Logged instead of ending the tick, like settlePr.
+function settleVerdict(gh, config, pr, log) {
+  try {
+    syncVerdict(gh, config, pr);
+  } catch (e) {
+    log(`could not sync the verdict label of PR #${pr}: ${String(e.stderr || e.message || "gh failed").trim().split("\n")[0]}`);
+  }
 }
 
 // A land run that stopped without a report after its rebase moved the head leaves the approval on an older commit, so
@@ -309,6 +320,14 @@ export async function dispatch(config, { dryRun = false, force = false, doctor, 
       return log(`doctor failed, run the apm-setup skill: ${problems.join("; ")}`);
     }
     const gh = deps.gh || makeGh(root);
+    if (!dryRun) {
+      // A push made outside the workflow leaves a verdict for an older head; clear it before anything else.
+      try {
+        for (const r of sweepVerdicts(gh, config)) if (r.error) log(`could not sync the verdict label of PR #${r.pr}: ${r.error}`);
+      } catch (e) {
+        log(`could not list the PRs with a verdict label: ${String(e.stderr || e.message || "gh failed").trim().split("\n")[0]}`);
+      }
+    }
     let promoted = 0;
     let forcedLogged = false;
     for (;;) {
@@ -528,6 +547,10 @@ async function handle(job, { config, root, dir, gh, initialTarget, readyIssue = 
     // A land run may have merged, and so closed the issue, before it stopped: a closed issue never gets a state back.
     const landingPr = job.phase === "land" ? gh.json("pr", "view", String(job.pr), "--json", "state,headRefOid") : null;
     const closed = standalone ? landingPr?.state === "MERGED" : job.phase === "land" && gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`)?.state === "closed";
+    // The run may have pushed: re-derive the verdict label for the PR's head now, whatever the attempt's outcome.
+    // The job's own PR decides; the PR number in the agent's report only names a PR the run opened (implement).
+    const runPr = job.pr ?? result?.pr;
+    if (runPr && !closed) settleVerdict(gh, config, runPr, log);
     if (!result) {
       const limited = isRateLimited(output) || isRateLimited(notes);
       const pr = !closed ? landingPr : null;
