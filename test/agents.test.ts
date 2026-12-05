@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  ADJECTIVES, AGENT_COLORS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, itemAgents, namesFor, parseLedger, providerOf, rowLabel, SURNAMES, visibleAgents,
+  ADJECTIVES, AGENT_COLORS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, issueCardAgents, itemAgents, namesFor, parseLedger, providerOf, rowLabel, SURNAMES, visibleAgents,
   type PaseoAgentInfo,
 } from "../shared/agents.ts";
 import { agentsOf, freshOverseer, MAX_ARCHIVES, repoAgents, stateDirOf } from "../server/agents.ts";
@@ -217,6 +217,54 @@ test("server: only the newest MAX_ARCHIVES archived ledgers are read", () => {
     const ids = repoAgents("acme/widgets", base).ledger.map((a) => a.id);
     assert.equal(ids.length, MAX_ARCHIVES);
     assert.ok(!ids.includes("a0") && !ids.includes("a1") && ids.includes(`a${MAX_ARCHIVES + 1}`));
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("issue cards: lookup by #<issue>, Working shows active and past, other columns only when active", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-agents-"));
+  try {
+    const dir = path.join(base, "Acme-Widgets");
+    const prev = path.join(dir, "previous", "2026-12-03T10-00-00Z");
+    fs.mkdirSync(prev, { recursive: true });
+    fs.writeFileSync(path.join(prev, "agents.md"), "#101 implementer awaiting-approval -> verify · since 2026-12-03T09:00:00Z · id:old1 · provider:claude\n");
+    fs.writeFileSync(path.join(dir, "agents.md"), [
+      "#101 implementer running -> report · since 2026-12-04T11:00:00Z · id:cur1 · provider:agy:gemini",
+      "#102 implementer awaiting-approval -> verify · since 2026-12-04T10:00:00Z · id:done1 · provider:codex",
+      "",
+    ].join("\n"));
+    const now = Date.parse("2026-12-04T11:30:00Z");
+    fs.writeFileSync(path.join(dir, "overseer.json"), JSON.stringify({ id: "o", seen: "2026-12-04T11:20:00Z", paseoAgentId: "ov" }));
+
+    const r = repoAgents("acme/widgets", base, now);
+    const snapshots = new Map([["ov", snap("ov")]]);
+
+    // Issue #101 has a running agent and an archived past agent.
+    const activeIssue = cardAgents({ repo: "acme/widgets", number: 101, ledger: agentsOf(r, 101), snapshots, overseer: r.overseer });
+    assert.deepEqual(activeIssue.map((a) => [a.id, a.status, a.provider, a.open]), [
+      ["cur1", "running", "agy", "overseer"],
+      ["old1", "idle", "claude", "overseer"],
+    ]);
+    assert.deepEqual(issueCardAgents(activeIssue, true).map((a) => a.id), ["cur1", "old1"]);
+    assert.deepEqual(issueCardAgents(activeIssue, false).map((a) => a.id), ["cur1", "old1"]);
+
+    // Issue #102 has only an idle (past) agent: shown in Working, hidden in other columns.
+    const idleIssue = cardAgents({ repo: "acme/widgets", number: 102, ledger: agentsOf(r, 102), snapshots, overseer: r.overseer });
+    assert.deepEqual(idleIssue.map((a) => [a.id, a.status]), [["done1", "idle"]]);
+    assert.deepEqual(issueCardAgents(idleIssue, true).map((a) => a.id), ["done1"]);
+    assert.deepEqual(issueCardAgents(idleIssue, false), []);
+
+    // Issue #103 has no agents in the ledger or Paseo: hidden everywhere.
+    const emptyIssue = cardAgents({ repo: "acme/widgets", number: 103, ledger: agentsOf(r, 103), snapshots, overseer: r.overseer });
+    assert.deepEqual(emptyIssue, []);
+    assert.deepEqual(issueCardAgents(emptyIssue, true), []);
+    assert.deepEqual(issueCardAgents(emptyIssue, false), []);
+
+    // An attention (needs input) Paseo agent outside Working still shows the card's agents.
+    const attnSnap = new Map([["att1", snap("att1", { requiresAttention: true, attentionReason: "permission", labels: { "apm.issue": "acme/widgets#102", "apm.role": "verifier" } })]]);
+    const attnIssue = cardAgents({ repo: "acme/widgets", number: 102, ledger: agentsOf(r, 102), snapshots: attnSnap, overseer: null });
+    assert.deepEqual(issueCardAgents(attnIssue, false).map((a) => [a.id, a.status]), [["att1", "attention"], ["done1", "idle"]]);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

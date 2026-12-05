@@ -152,7 +152,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         <HighlightContext.Provider value={highlight}>
           <ReposContext.Provider value={repos}>
           {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
-            : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} />
+            : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} />
             : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => setSettingsOpen(true)} />
             : <ReviewBoard picked={picked.reviews} onPick={pick} openAgent={openAgent} />}
           </ReposContext.Provider>
@@ -228,7 +228,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
 
 const NONE = "__none__";
 
-function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): void }) {
+function TaskBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void }) {
   const { c } = useUi();
   const toast = useToast();
   const qc = useQueryClient();
@@ -296,7 +296,7 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
   };
 
   return (
-    <>
+    <AgentsProvider items={q.data?.issues ?? NO_ISSUES} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick}
         cols={columns.map(([state, items]) => ({
@@ -318,7 +318,7 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
           },
         }))}
         render={(i: Issue) => (
-          <IssueCard issue={i} stage={issueStage(i.state, statesOf(i))} blocked={!!blocked && i.state === blocked} moving={moving.includes(keyOf(i))} onMove={() => setPicking(keyOf(i))} onOpenBlocked={() => setDetail(keyOf(i))}
+          <IssueCard issue={i} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!!blocked && i.state === blocked} moving={moving.includes(keyOf(i))} onMove={() => setPicking(keyOf(i))} onOpenBlocked={() => setDetail(keyOf(i))}
             onDragStart={() => setDrag({ key: keyOf(i), repo: i.repo, from: i.state, states: statesOf(i) })} onDragEnd={() => { setDrag(null); setHover(null); }} />
         )}
       />
@@ -332,9 +332,10 @@ function TaskBoard({ picked, onPick }: { picked?: string; onPick(k: string): voi
       <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} setState={setState} onClose={() => setDetail(null)} />
       <BlockDialog target={blocking} onClose={() => setBlocking(null)}
         submit={(reason, needed) => mut.mutateAsync({ ...blocking!, to: blocked!, reason, needed, inDialog: true })} />
-    </>
+    </AgentsProvider>
   );
 }
+const NO_ISSUES: Issue[] = [];
 const NO_PRS: Pr[] = [];
 const NO_OVERSEERS: { repo: string; agentId: string }[] = [];
 
@@ -345,7 +346,7 @@ const ISSUE_REPLY = ["apm", "issue-write", "reply"];
 const refetchAfterLastWrite = (qc: QueryClient) =>
   qc.isMutating({ mutationKey: ["apm", "issue-write"] }) <= 1 ? qc.invalidateQueries({ queryKey: ["apm", "issues"] }) : undefined;
 
-type IssueList = { issues: Issue[]; errors: RepoError[]; states: string[]; repoStates: Record<string, string[]>; blocked: string | null; blockedLabels: string[] };
+type IssueList = { issues: Issue[]; errors: RepoError[]; states: string[]; repoStates: Record<string, string[]>; blocked: string | null; blockedLabels: string[]; overseers: { repo: string; agentId: string }[] };
 type RepoError = { repo: string; message: string };
 type MoveVars = { repo: string; number: number; to: string; from: string | null; reason?: string; needed?: string; inDialog?: boolean };
 
@@ -401,7 +402,7 @@ function Multiline({ label, initial, onChange, hideLabel, mono, minHeight = 88, 
   );
 }
 
-function IssueCard(p: { issue: Issue; stage: string | null; blocked: boolean; moving: boolean; onMove(): void; onOpenBlocked(): void; onDragStart(): void; onDragEnd(): void }) {
+function IssueCard(p: { issue: Issue; stage: string | null; working: boolean; blocked: boolean; moving: boolean; onMove(): void; onOpenBlocked(): void; onDragStart(): void; onDragEnd(): void }) {
   const { c, compact, reduceMotion, multi } = useUi();
   const { issue } = p;
   const highlight = useContext(HighlightContext);
@@ -415,6 +416,7 @@ function IssueCard(p: { issue: Issue; stage: string | null; blocked: boolean; mo
           {stage ? <StageChip label={stage} /> : null}
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number} · {age(issue.updatedAt)}</Meta>
           <View style={{ flex: 1 }} />
+          <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
           {p.moving ? <Meta>Moving…</Meta> : (
             <Pressable accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
               hitSlop={compact ? 10 : 6}
@@ -571,7 +573,7 @@ function ReviewBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k:
   const q = usePrs();
   const prs = q.data?.prs ?? NO_PRS;
   return (
-    <AgentsProvider prs={prs} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
+    <AgentsProvider items={prs} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
       <Board noun="pull requests" width={304} query={q} picked={picked} onPick={onPick}
         cols={(Object.keys(PR_TITLES) as Pr["column"][]).map((col) => ({ key: col, title: PR_TITLES[col], family: columnFamily(col), items: prs.filter((p) => p.column === col) }))}
         render={(p: Pr) => <PrCard pr={p} />} />
@@ -657,7 +659,7 @@ function PrCard({ pr }: { pr: Pr }) {
       ) : null}
       {mut.error && mut.variables ? <InlineError text={stale ? (mut.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(mut.error)} onRetry={stale ? undefined : () => mut.mutate(mut.variables!)} /> : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-        <AgentRow pr={pr} refText={refOf(pr, multi)} />
+        <AgentRow item={pr} refText={refOf(pr, multi)} />
         <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 8, marginLeft: "auto" }}>
           {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirming(false)} />
             : <Btn kind="quiet" label="Summary" a11y={`Summary of PR #${pr.number}`} iconRight={expanded ? "ChevronUp" : "ChevronDown"} expanded={expanded} onPress={() => setExpanded(!expanded)} />}

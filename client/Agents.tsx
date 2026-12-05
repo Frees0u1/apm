@@ -1,16 +1,16 @@
-// Agent avatars on PR cards (docs/design.md 2.6): one avatar per current or past agent, the provider's own shape and
-// face, the role's shade of that provider's family and its badge, a Docker-style name. Active agents pulse with a
-// breathing ring in their own shade; past agents have no ring. Pressing opens the agent in Paseo.
+// Agent avatars on PR and issue cards (docs/design.md 2.6): one avatar per current or past agent, the provider's own
+// shape and face, the role's shade of that provider's family and its badge, a Docker-style name. Active agents pulse
+// with a breathing ring in their own shade; past agents have no ring. Pressing opens the agent in Paseo.
 import { useAgents, type Group, type AgentRef } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Animated, Easing, Platform, Pressable, Text, View, type ViewStyle } from "react-native";
 import {
-  AGENT_COLORS, AGENT_ROLES, agentLabel, cardAgents, ROLE_ICON, ROLE_LABEL, rowLabel, stateWord, statusRank, time, visibleAgents,
+  AGENT_COLORS, AGENT_ROLES, agentLabel, cardAgents, issueCardAgents, ROLE_ICON, ROLE_LABEL, rowLabel, stateWord, statusRank, time, visibleAgents,
   type AgentProvider, type CardAgent, type PaseoAgentInfo,
 } from "../shared/agents";
-import type { Pr } from "../shared/contracts";
+import type { LedgerAgentView } from "../shared/contracts";
 import { age } from "./format";
 import { Sheet, TABULAR, useUi } from "./kit";
 
@@ -43,8 +43,10 @@ function useSnapshots(wanted: Set<string>): Map<string, PaseoAgentInfo> {
   }, [keys]);
 }
 
-export function AgentsProvider(p: { prs: Pr[]; overseers: { repo: string; agentId: string }[]; openAgent?: (agentId: string) => void; children: ReactNode }) {
-  const wantedKey = [...p.prs.flatMap((pr) => pr.agents.map((a) => a.id)), ...p.overseers.map((o) => o.agentId)].sort().join(",");
+export type AgentCardTarget = { repo: string; number: number; issues?: number[]; agents: LedgerAgentView[] };
+
+export function AgentsProvider(p: { items: { agents: LedgerAgentView[] }[]; overseers: { repo: string; agentId: string }[]; openAgent?: (agentId: string) => void; children: ReactNode }) {
+  const wantedKey = [...p.items.flatMap((x) => x.agents.map((a) => a.id)), ...p.overseers.map((o) => o.agentId)].sort().join(",");
   const wanted = useMemo(() => new Set(wantedKey ? wantedKey.split(",") : []), [wantedKey]);
   const snapshots = useSnapshots(wanted);
   const overseerKey = p.overseers.map((o) => `${o.repo.toLowerCase()}=${o.agentId}`).join(",");
@@ -54,18 +56,20 @@ export function AgentsProvider(p: { prs: Pr[]; overseers: { repo: string; agentI
   return <AgentsContext.Provider value={value}>{p.children}</AgentsContext.Provider>;
 }
 
-// The agents of one PR card (current and past, across the PR and its linked issues), merged and ordered; [] outside a provider.
-function useCardAgents(pr: Pr): { list: CardAgent[]; press(a: CardAgent): (() => void) | null } {
+// The agents of one PR or issue card (current and past), merged and ordered; [] outside a provider.
+function useCardAgents(item: AgentCardTarget, activeOnly: boolean): { list: CardAgent[]; press(a: CardAgent): (() => void) | null } {
   const ctx = useContext(AgentsContext);
   return useMemo(() => {
     if (!ctx) return { list: [], press: () => null };
-    const overseer = ctx.overseers.get(pr.repo.toLowerCase()) ?? null;
-    const list = cardAgents({ repo: pr.repo, number: pr.number, numbers: [pr.number, ...pr.issues], ledger: pr.agents, snapshots: ctx.snapshots, overseer });
+    const overseer = ctx.overseers.get(item.repo.toLowerCase()) ?? null;
+    const numbers = item.issues?.length ? [item.number, ...item.issues] : [item.number];
+    const all = cardAgents({ repo: item.repo, number: item.number, numbers, ledger: item.agents, snapshots: ctx.snapshots, overseer });
+    const list = activeOnly ? issueCardAgents(all, false) : all;
     const open = ctx.openAgent;
     // No navigation (an older host): nothing is pressable, the avatars still show who is on the card.
     const press = (a: CardAgent) => (!open || !a.open ? null : () => open(a.open === "self" ? a.id : overseer!));
     return { list, press };
-  }, [ctx, pr]);
+  }, [ctx, item, activeOnly]);
 }
 
 /* ---------- The avatar ---------- */
@@ -190,9 +194,9 @@ export function AgentAvatar({ agent, size, cut }: { agent: CardAgent; size: numb
 
 /* ---------- The row on a card ---------- */
 
-export function AgentRow({ pr, refText }: { pr: Pr; refText: string }) {
+export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCardTarget; refText: string; activeOnly?: boolean }) {
   const { c, touch } = useUi();
-  const { list, press } = useCardAgents(pr);
+  const { list, press } = useCardAgents(item, activeOnly);
   const [listOpen, setListOpen] = useState(false);
   if (!list.length) return null;
   const { shown, hidden } = visibleAgents(list);
