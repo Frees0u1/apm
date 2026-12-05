@@ -1,6 +1,8 @@
 // Agent statistics in the board (docs/design.md section 7): the pure view, the formats and the server with fakes.
 import assert from "node:assert/strict";
+import path from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { longerWindow, prRuns, statsView, tokenTotal, type StatsRun, type StatsWindow } from "../shared/stats.ts";
 import { createStats, STATS_TTL, type StatsDeps } from "../server/stats.ts";
 import { human, minutes, money } from "../shared/stats-view.mjs";
@@ -189,4 +191,23 @@ test("stats server: the cache age counts from when a slow read finished", async 
   await first;
   await stats.agentStats(api, { repo: "acme/widgets", window: "all" });
   assert.equal(calls.run.length, 1);
+});
+
+test("stats: the bundled CLI is found without a module URL, as in Paseo's in-memory bundle (issue #50)", async () => {
+  const { locateCli, moduleDir } = await import("../server/stats.ts");
+  const repo = path.resolve(import.meta.dirname, "..");
+  const cli = path.join(repo, "bin", "apm-flow.mjs");
+  const here = pathToFileURL(path.join(repo, "server", "stats.ts")).href;
+  const fail = async (): Promise<string | null> => { throw new Error("no paseo"); };
+  // Paseo evaluates the bundled server from memory: import.meta.url is undefined there, and must not throw.
+  assert.equal(moduleDir(undefined), null);
+  assert.equal(moduleDir({}), null);
+  assert.equal(moduleDir(here), path.join(repo, "server"));
+  // Bundled, and Paseo cannot name the plugin: null, which runBundled explains; a failed lookup does not throw.
+  assert.equal(await locateCli({ url: undefined, pluginDir: fail }), null);
+  // Unbundled: next to the module, without asking Paseo.
+  assert.equal(await locateCli({ url: here, pluginDir: fail }), cli);
+  // Bundled: the installed plugin's directory from `paseo plugin ls apm`, then kept for later requests.
+  assert.equal(await locateCli({ url: undefined, pluginDir: async () => repo }), cli);
+  assert.equal(await locateCli({ url: undefined, pluginDir: fail }), cli);
 });

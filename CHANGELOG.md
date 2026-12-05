@@ -25,6 +25,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Board, Stats: the view failed with `Couldn't read agent statistics: The "path" argument must be of type string or an instance of URL. Received undefined` (issue #50). Paseo evaluates the bundled plugin server from memory, where `import.meta.url` is undefined, so the server could not locate its bundled `bin/apm-flow.mjs`. It now falls back to the installed plugin's directory from `paseo plugin ls apm --json` (through `PASEO_CLI`). `test/plugin-boundary.test.ts` also fails on any other path derived from `import.meta` in board code.
 - Board: the plugin update after PR #63 failed (`Plugin modules belong in client/, server/, or shared/: workflow/lib/stats-view.mjs`), so the Stats view never loaded (issue #50). The shared stats formatters moved to `shared/stats-view.mjs`, which the CLI imports from there; `test/plugin-boundary.test.ts` fails on any board import outside `client/`, `server/` and `shared/`.
 
 ## [0.5.0] - 2026-12-05

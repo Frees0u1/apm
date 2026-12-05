@@ -28,3 +28,18 @@ test("plugin: every relative import of the board stays in client/, server/ or sh
   );
   assert.deepEqual(outside, []);
 });
+
+// Paseo evaluates the bundled plugin from memory, so import.meta has no file URL there (issue #50: the Stats view
+// failed with `The "path" argument must be of type string`). Locating a file goes through server/stats.ts moduleDir,
+// which handles that; nothing else may derive a path from import.meta.
+test("plugin: no module derives a path from import.meta, which the in-memory bundle lacks", () => {
+  const files = [
+    ...fs.readdirSync(ROOT).filter((f) => /^index\.(client|server)\./.test(f)).map((f) => path.join(ROOT, f)),
+    ...DIRS.flatMap((d) => walk(path.join(ROOT, d))).filter((f) => SOURCE.test(f)),
+  ];
+  const uses = files.flatMap((f) =>
+    fs.readFileSync(f, "utf8").split("\n").flatMap((line, i) =>
+      !line.trim().startsWith("//") && /import\.meta\.(dirname|filename|url)/.test(line) && !line.includes("moduleDir(") ? [`${path.relative(ROOT, f)}:${i + 1}`] : []),
+  );
+  assert.deepEqual(uses, []);
+});
