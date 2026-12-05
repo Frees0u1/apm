@@ -18,7 +18,7 @@ GitHub CLI can upload attachments with `--attach` on `gh pr create`, `gh pr edit
 
 - Write the body with local image paths, e.g. `![Before: tasks board, 1280x800](shots/before-tasks.png)`, and pass each file with `--attach shots/before-tasks.png`. GitHub CLI uploads the file and rewrites the matching path in place to the hosted URL; attached files the body does not reference are appended at the end. Repeat `--attach` per file; the same file cannot be attached twice in one call. Use the same relative path in the body and in `--attach`, and run `gh` from the directory the paths are relative to (since 2.103.0, paths in a `--body-file` resolve against that file's directory, so keep the body file there too).
 - Only image and media files are accepted.
-- A design agent whose `gh` has no `--attach`, or whose upload fails (for example because its token may not upload attachments), cannot meet requirement 2 headless. It blocks (`needs-user`: "upgrade GitHub CLI to a release with `--attach`, or attach the screenshots in the PR's web editor") instead of committing the images.
+- A design agent whose `gh` has no `--attach`, or whose upload fails (for example because its token may not upload attachments), cannot meet requirement 2 headless. It blocks (`needs-user`: "upgrade GitHub CLI to 2.99.0 or newer, or attach the screenshots in the PR's web editor") instead of committing the images.
 
 A description layout that meets section 1:
 
