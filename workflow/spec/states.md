@@ -48,7 +48,7 @@ stateDiagram-v2
 | `Backlog`/`Triage` → `PendingPick` | maintainer, overseer, planner | `apm-flow` or `gh issue edit --add-label PendingPick --remove-label Backlog,Triage` |
 | `Backlog` → `PendingPick` on their own | overseer, dispatcher | `apm-flow promote <n>`, which posts `apm:promoted` (section 1.1) |
 | → `Working` | dispatcher or implementer | add `Working`, remove every other state; a revise moves its PR to `Working` too |
-| `Working` → `PendingDesign` | design agent | after posting `apm:design-review` |
+| `Working` → `PendingDesign` | design agent | after updating the draft PR description per [design-review.md](design-review.md) and posting `apm:design-review` |
 | `Working` → `PendingReview` | implementer | after `apm-flow ci <pr>` passes on the PR head, then posting `apm:awaiting-approval`; never with red CI. The same after a revise, for the issue and the PR (a revised design draft posts `apm:design-review` and goes back to `PendingDesign` instead). As safety nets, the dispatcher moves both after a run that reports `awaiting-approval` or `design-review` (a draft PR to `PendingDesign`), and the overseer after a verifier `pass`. Until then the PR is labeled `Working` and is not listed for the maintainer's review (the board lists it once a verifier `pass` is newer than its head commit); if its agent dies there, the issue stays `Working` and the dispatcher's timeout recovers it like any stalled run |
 | any → `Blocked` | anyone | **first** post a blocker comment, then swap the label |
 | `Blocked` → `PendingPick` | dispatcher | a maintainer replied after the newest `apm:blocked` |
@@ -79,7 +79,7 @@ An agent comment starts with a marker: an HTML comment on the first line. The ma
 | Marker | Written by | Phase marker? | Meaning |
 |---|---|---|---|
 | `<!-- apm:plan -->` | implementer | yes | The plan before implementation |
-| `<!-- apm:design-review -->` | design agent | yes | The draft PR is ready for design review |
+| `<!-- apm:design-review -->` | design agent | yes | The draft PR is ready for design review ([design-review.md](design-review.md)) |
 | `<!-- apm:awaiting-approval -->` | implementer, or a lander that changed the PR after approval | yes | The PR is ready; approve, comment or `/reject` |
 | `<!-- apm:needs-user -->` | implementer, dispatcher | yes | Stuck mid-phase; the next reply resumes that phase |
 | `<!-- apm:done -->` | lander | yes | Merged, post-merge flow run ([landing.md](landing.md)), verified |
@@ -110,7 +110,7 @@ Comments by anyone else (bots, strangers on a public repository, agents) are nev
 | a draft PR whose newest phase marker is `apm:design-review` is no longer a draft | `design-ok`, implement on the same PR |
 | any other text, a Request changes review, an inline comment | `revise` |
 
-A `/approve` older than the head commit is stale. It is ignored, and a new `/approve` is needed. Agents never convert their own draft PRs to Ready for review, and they never approve. On the board, a maintainer accepts a design with **Accept** (Reviews, To review), which marks the draft Ready for review at the head commit they saw.
+A `/approve` older than the head commit is stale. It is ignored, and a new `/approve` is needed. Agents never convert their own draft PRs to Ready for review, and they never approve. Before accepting a design draft, the reviewer checks the rendered PR description for inline GitHub-hosted **Before** and **After** screenshots covering the same views and states at comparable viewport sizes for the current proposal, confirms no review-only screenshot files were added to the PR diff, and checks the zero-credit Figma Capture link or recorded unavailability note ([design-review.md](design-review.md)). On the board, a maintainer accepts a design with **Accept** (Reviews, To review), which marks the draft Ready for review at the head commit they saw.
 
 ### 3.1 What an approval covers
 
