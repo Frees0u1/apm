@@ -229,7 +229,8 @@ test("cli: status warns when an overseer is online without a live watch, and sta
     assert.match(missing.stdout, new RegExp(`No watch is running for overseer ${id}`));
 
     // Stale watch.json (dead pid): prints the warning.
-    fs.writeFileSync(lock, JSON.stringify({ pid: 999999, id, host: os.hostname(), token: "x", since: new Date().toISOString(), seen: new Date().toISOString(), intervalMs: 120000 }));
+    const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
+    fs.writeFileSync(lock, JSON.stringify({ pid: deadPid, id, host: os.hostname(), token: "x", since: new Date().toISOString(), seen: new Date().toISOString(), intervalMs: 120000 }));
     const dead = run("status", "--fast");
     assert.equal(dead.status, 0, dead.stderr);
     assert.match(dead.stdout, new RegExp(`No watch is running for overseer ${id}`));

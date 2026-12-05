@@ -30,11 +30,15 @@ test("labelsCheck and audit report an open PR still Blocked while its issue is n
     const all = [
       { number: 70, state: "open", labels: issueLabels.map((name) => ({ name })), body: "" },
       { number: 87, state: "open", pull_request: { url: "https://example/87" }, labels: [{ name: "Blocked" }] },
+      { number: 88, state: "open", pull_request: { url: "https://example/88" }, labels: [{ name: "Blocked" }] },
     ];
     return {
       list: (url) => (url.includes("/labels") ? labels : all),
       openIssues: () => all.filter((i) => !i.pull_request),
-      openPrs: () => [{ number: 87, headRefName: "agent/issue-70" }],
+      openPrs: () => [
+        { number: 87, headRefName: "agent/issue-70", isCrossRepository: false },
+        { number: 88, headRefName: "agent/issue-70", isCrossRepository: true },
+      ],
       issueItems: () => [{ body: "<!-- apm:blocked -->\n**Reason**" }],
     };
   };

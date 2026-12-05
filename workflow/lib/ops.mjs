@@ -34,6 +34,7 @@ export function labelsCheck(config, gh) {
   const issueOfPr = new Map(
     hasBlockedPr
       ? (gh.openPrs() || [])
+          .filter((p) => !p.isCrossRepository)
           .map((p) => [p.number, issueFromBranch(config.branchPrefix, p.headRefName)])
           .filter(([, n]) => n != null)
       : [],
