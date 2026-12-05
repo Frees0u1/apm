@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
+import * as agy from "../workflow/lib/agysettings.mjs";
 import * as ci from "../workflow/lib/ci.mjs";
 import { CONFIG_PATH, ensureIgnored, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
 import YAML from "yaml";
@@ -117,6 +118,9 @@ Work
   quota resume [--hours <n>] [--provider <name>]
                                             clear PAUSED and ignore usage temporarily (globally or for one provider)
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
+  agy-settings --role <role> [--cwd <dir>]  write the agy permission rules for a role's headless run in <dir>
+                                            (default: here) from .github/apm/agy-settings.json (else the kit's
+                                            defaults) and print the file to pass as agy --settings <file>
   state                                     print this repository's state directory
   stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--json]
                                             runs, active time, tokens and an API-equivalent cost per agent role
@@ -194,6 +198,7 @@ const FLAGS = {
   "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true },
   quota: { "--hours": true, "--role": true, "--provider": true, "--enabled": true, "--pause": true, "--backlog": true, "--json": false },
   review: { "--base": true, "--json": false },
+  "agy-settings": { "--role": true, "--cwd": true },
   stats: { "--since": true, "--by": true, "--json": false },
   schedule: { "--format": true },
   hooks: { "--provider": true, "--scope": true },
@@ -1070,8 +1075,35 @@ async function main() {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
       const config = loadConfig(repoRoot());
       const base = option("--base", review.defaultBase(config.root));
-      const slices = review.plan(config, review.changedFiles(config.root, base), { base });
+      // A headless agy reviewer gets the repository's read-only rules for this checkout (issue #58), filled in from
+      // the primary checkout's config, not the branch's.
+      let slices;
+      try {
+        const primary = loadConfig(primaryRoot(config.root));
+        slices = review.plan(config, review.changedFiles(config.root, base), { base, settingsFor: (p) => agy.settingsFor(primary, p, "reviewer", config.root) });
+      } catch (e) {
+        fail(e.message);
+      }
       return console.log(flag("--json") ? JSON.stringify({ base, slices }, null, 2) : review.formatPlan(slices));
+    }
+    case "agy-settings": {
+      // For agy runs the overseer starts itself (a verifier, a planner): pass the printed file with --settings.
+      const role = option("--role", "");
+      if (!role) fail("agy-settings --role <role> [--cwd <dir>]");
+      const cwd = path.resolve(option("--cwd", process.cwd()));
+      // The rules, the paths and the commands all come from the primary checkout of <dir>'s repository, never from a
+      // PR branch's own config, which could widen what its verifier may read.
+      let config;
+      try {
+        config = loadConfig(primaryRoot(cwd));
+      } catch (e) {
+        fail(e.message);
+      }
+      try {
+        return console.log(agy.writeRoleSettings(config, role, cwd));
+      } catch (e) {
+        fail(e.message);
+      }
     }
     case "state": {
       return console.log(stateDir(repoRoot()));

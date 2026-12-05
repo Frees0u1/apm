@@ -9,6 +9,7 @@ import { WRAPPER_DIR } from "./identity.mjs";
 import { makeGh } from "./github.mjs";
 import { branchFor, effortForIssue, isBlockerNote, isRateLimited, marker, modelFor, parseRetryAt, phaseOf, STATES, stateAfter } from "./protocol.mjs";
 import { extractReport, reportComment, reportText, trustedReport } from "./report.mjs";
+import { removeDirSettings, settingsFor, withSettings } from "./agysettings.mjs";
 import { applyPermissionMode, expandCommand, resolveProvider } from "./providers.mjs";
 import { appendLog, readJson, stateDir, writeJson } from "./state.mjs";
 import { promote } from "./ops.mjs";
@@ -191,7 +192,10 @@ export function ensureLandWorktree(config, root, job) {
 function removeWorktree(config, root, issue) {
   const dir = path.join(root, config.worktreeDir, `issue-${issue}`);
   try {
-    if (fs.existsSync(dir)) sh("git", ["worktree", "remove", "--force", dir], root);
+    if (fs.existsSync(dir)) {
+      removeDirSettings(root, dir);
+      sh("git", ["worktree", "remove", "--force", dir], root);
+    }
     sh("git", ["branch", "-D", branchFor(config.branchPrefix, issue)], root);
   } catch {}
 }
@@ -260,7 +264,7 @@ export async function dispatch(config, { dryRun = false, doctor } = {}) {
         promoted++;
       }
       if (dryRun) return log(`[dry-run] would run ${JSON.stringify(job)}`);
-      const jobRole = job.phase === "land" ? "lander" : "implementer";
+      const jobRole = agentRole(job);
       // The quota guard stops new work only; landing and rejecting finish what the maintainer already decided.
       if (!["land", "reject", "requeue"].includes(job.phase)) {
         const q = quotaGate(config, dir, jobRole);
@@ -286,6 +290,9 @@ export async function dispatch(config, { dryRun = false, doctor } = {}) {
     if (!dryRun) fs.rmSync(path.join(dir, DISPATCH_LOCK), { force: true });
   }
 }
+
+// The role a dispatched run plays: a land run is the lander, every other phase the implementer (its agy rules differ).
+export const agentRole = (job) => (job.phase === "land" ? "lander" : "implementer");
 
 async function handle(job, { config, root, dir, gh, provider, state, log, notify }) {
   const prefix = config.agentPrefix ? `${provider.prefix} ` : "";
@@ -346,13 +353,14 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
       log(`could not clean ${cwd}: ${e.message}`);
     }
   };
+  // Built before any label moves: agy's rules for this role (issue #58) can fail on a broken settings file.
+  const cmdTemplate = applyPermissionMode(provider.command, provider, config.dispatch.permissionMode);
+  const args = withSettings(expandCommand(cmdTemplate, { prompt: prompt(job, config, cwd), model: job.model || "", effort: job.effort || "", cwd }), settingsFor(config, provider, agentRole(job), cwd));
   if (!standalone) gh.setState(job.issue, STATES, "Working");
   // A revise works on the PR too: it leaves the maintainer's review list until it waits on approval again (issue #27).
   if (job.phase === "revise" && job.pr) gh.setState(job.pr, STATES, "Working");
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const logFile = path.join(dir, "logs", `${standalone ? "pr" : "issue"}-${subject}-${job.phase}-${stamp}.log`);
-  const cmdTemplate = applyPermissionMode(provider.command, provider, config.dispatch.permissionMode);
-  const args = expandCommand(cmdTemplate, { prompt: prompt(job, config, cwd), model: job.model || "", effort: job.effort || "", cwd });
   const started = new Date().toISOString().replace(/\.\d+Z$/, "Z"); // GitHub timestamps have whole seconds
   const { code, output } = await runAgent(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000, { bot: config.identity === "app" });
   const { report: result, errors } = reportFor(job, output);
