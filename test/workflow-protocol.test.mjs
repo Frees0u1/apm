@@ -291,10 +291,16 @@ test("agyEffortProblem: flags --effort with depth-suffixed models and allows cle
     command: ["agy", "-p", "{prompt}", "--model={model}", "--effort={effort}"],
     tiers: { deep: "gemini-4-neon-high" },
     models: { M: ["gemini-pro-orchestrator"], default: "M" },
-    roles: { verifier: "gemini-pro-orchestrator" },
+    roles: { verifier: "gemini-pro-orchestrator", reviewer: "gemini-4-neon-medium" },
     review: { command: ["agy", "-p", "{files}", "--model={model}", "--mode", "plan"] },
   };
-  assert.equal(agyEffortProblem(withoutSuffix), null, "non-suffixed models do not conflict with --effort");
+  assert.equal(agyEffortProblem(withoutSuffix), null, "non-suffixed work models do not conflict even if reviewer has a depth suffix on a clean review.command");
+
+  const literalNonSuffixed = resolveProvider(
+    { providers: { agy: { command: ["agy", "-p", "{prompt}", "--model=gemini-pro-orchestrator", "--effort={effort}"] } } },
+    "agy:gemini",
+  );
+  assert.equal(agyEffortProblem(literalNonSuffixed), null, "literal non-suffixed --model without {model} does not conflict with inherited models");
 
   const literalConflict = {
     command: ["agy", "-p", "{prompt}", "--model=gemini-4-neon-high", "--effort=medium"],

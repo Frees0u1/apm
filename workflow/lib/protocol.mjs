@@ -139,7 +139,8 @@ export const effortFromModel = (model) => {
   const m = MODEL_EFFORT_RE.exec(String(model || "").trim());
   return m ? m[1].toLowerCase() : "";
 };
-const usesEffortPlaceholder = (command) => Array.isArray(command) && command.some((a) => typeof a === "string" && a.includes("{effort}"));
+export const usesEffortPlaceholder = (command) => Array.isArray(command) && command.some((a) => typeof a === "string" && a.includes("{effort}"));
+const usesModelPlaceholder = (command) => Array.isArray(command) && command.some((a) => typeof a === "string" && a.includes("{model}"));
 export const commandPassesEffort = (command) =>
   Array.isArray(command) && command.some((a) => typeof a === "string" && (a === "--effort" || a.startsWith("--effort=")));
 
@@ -277,16 +278,24 @@ function literalModelsIn(command = []) {
 export function agyEffortProblem(provider) {
   const tiers = provider.tiers || {};
   const models = provider.models || {};
+  const hasReviewCmd = Array.isArray(provider.review?.command);
   const workModels = [
-    ...Object.entries(models)
-      .filter(([k, v]) => !(k === "default" && typeof v === "string" && v !== "default" && models[v] !== undefined))
-      .flatMap(([, v]) => toList(v))
-      .map((v) => resolveTier(v, tiers)),
-    ...Object.values(provider.roles || {}).flatMap((v) => toList(v)).map((v) => resolveTier(v, tiers)),
+    ...(usesModelPlaceholder(provider.command)
+      ? [
+          ...Object.entries(models)
+            .filter(([k, v]) => !(k === "default" && typeof v === "string" && v !== "default" && models[v] !== undefined))
+            .flatMap(([, v]) => toList(v))
+            .map((v) => resolveTier(v, tiers)),
+          ...Object.entries(provider.roles || {})
+            .filter(([r]) => r !== "reviewer" || !hasReviewCmd)
+            .flatMap(([, v]) => toList(v))
+            .map((v) => resolveTier(v, tiers)),
+        ]
+      : []),
     ...literalModelsIn(provider.command),
   ];
   const reviewModels = [
-    ...modelListForRole(provider, "reviewer"),
+    ...(usesModelPlaceholder(provider.review?.command) ? modelListForRole(provider, "reviewer") : []),
     ...literalModelsIn(provider.review?.command),
   ];
   const badCommands = [];
