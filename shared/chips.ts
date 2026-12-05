@@ -16,7 +16,8 @@ export const chipText = (label: string) => label.replace(/^[A-Za-z][\w -]*:\s*/,
 
 // labels: the issue's label names; issueType: its native type or null; repoLabels: the repository's labels with their
 // groups, listed highest priority first (a repository without a group simply gets no chip for it); skip: the stage chip
-// the card already shows, so a mode chip with the same text is left out. At most `max` chips are shown, the rest are returned in `more` (the card's "+N").
+// the card already shows, so a mode chip with the same text is left out.
+// At most `max` chips are shown; the rest are returned in `more` (the card's "+N").
 export function issueChips(labels: readonly string[], issueType: string | null, repoLabels: readonly RepoLabel[], skip: string | null = null, max = MAX_CHIPS): Chips {
   const has = new Set(labels);
   const inGroup = (group: RepoLabel["group"]) => repoLabels.filter((l) => l.group === group && has.has(l.name));
