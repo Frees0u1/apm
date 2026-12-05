@@ -400,7 +400,7 @@ export async function dispatch(config, { dryRun = false, force = false, doctor, 
 
 // Persist dispatch.json without undoing a concurrent `apm-flow quota resume`: a cooldown this process did not set in
 // this run (setAt before lastRunAt) survives only if it is still on disk; the legacy global cooldown follows the disk.
-function saveState(statePath, state) {
+export function saveState(statePath, state) {
   const dir = path.dirname(statePath);
   const lastRun = Number(state.lastRunAt || 0);
   // Under the state mutex (watch.mjs withDispatchState), so a cooldown a spawned worker's exit records at the same

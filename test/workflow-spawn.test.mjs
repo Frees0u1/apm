@@ -212,3 +212,25 @@ test("cooldowns: concurrent writers under the state lock keep every cooldown; a 
     assert.ok(withDispatchState(dir, () => false));
   });
 });
+
+test("cooldowns: dispatch's state save keeps a cooldown a worker exit recorded meanwhile, and a resume still wins", async () => {
+  const { saveState } = await import("../workflow/lib/dispatch.mjs");
+  const { recordRateLimit, readProviderCooldowns } = await import("../workflow/lib/watch.mjs");
+  await withState(async (root) => {
+    const config = configFor(root);
+    const dir = stateDir(root);
+    const file = path.join(dir, "dispatch.json");
+    const old = { until: Date.now() + 3600_000, reason: "old", setAt: Date.now() - 10_000 };
+    fs.writeFileSync(file, JSON.stringify({ handled: {}, cooldownUntil: 0, providerCooldowns: { gone: old, kept: old } }));
+    // Dispatch started (loaded the file) ...
+    const state = JSON.parse(fs.readFileSync(file, "utf8"));
+    state.lastRunAt = Date.now() - 1000;
+    // ... a quota resume removed `gone`, and a spawned worker's exit recorded `claude`, before dispatch saved.
+    const disk = JSON.parse(fs.readFileSync(file, "utf8"));
+    delete disk.providerCooldowns.gone;
+    fs.writeFileSync(file, JSON.stringify(disk));
+    recordRateLimit(config, dir, "claude", ["429 too many requests"]);
+    saveState(file, state);
+    assert.deepEqual(Object.keys(readProviderCooldowns(dir).cooldowns).sort(), ["claude", "kept"]);
+  });
+});
