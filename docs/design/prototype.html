@@ -245,14 +245,15 @@
   .st h3{font-size:13px;font-weight:600;color:var(--foregroundMuted);margin:0 4px 8px;display:flex;gap:8px;align-items:baseline}
   .st h3 .n{font-weight:500;font-size:12px}
   .tbl{background:var(--surface1);border:1px solid var(--border);border-radius:12px;overflow:hidden}
-  .tr{display:grid;grid-template-columns:minmax(0,1fr) repeat(7,72px);align-items:center;min-height:44px;padding:0 16px;font-size:13px;gap:8px}
+  .tr{display:grid;grid-template-columns:minmax(160px,1fr) repeat(7,72px);align-items:center;min-height:44px;padding:0 16px;font-size:13px;gap:8px}
   .tr+.tr{border-top:1px solid var(--border)}
   .tr.th{min-height:32px;font-size:12px;font-weight:500;color:var(--foregroundMuted)}
   .tr>span:not(:first-child){text-align:right}
   .tr .cost{font-weight:600}
   .tr .who{display:flex;gap:8px;align-items:baseline;min-width:0}
   .tr .who .t1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
-  .tr .who .num{color:var(--foregroundMuted);flex:none}
+  .tr .who .num{color:var(--foregroundMuted);flex:none;text-decoration:none}
+  a.lr{color:inherit;text-decoration:none}
   .tr.more{min-height:40px;font-size:12px;color:var(--foregroundMuted)}
   .tr.more span{text-align:left!important}
   /* compact rows: two lines, cost on the right */
@@ -376,8 +377,8 @@ const prCard = (p, col) => {
     <div><h3>Checks</h3><div class="files"><span class="ck pass">${I('cc','i14')}test (node 22)</span><span class="ck pass">${I('cc','i14')}typecheck</span></div></div>
     <div><h3>Changes <span class="mono" style="font-weight:500">+86 −12 · 4 files</span></h3><div class="files mono">
       <span>server/gh.ts</span><span>shared/contracts.ts</span><span>client/Screen.tsx</span><span>test/approve.test.ts</span></div></div>
-    ${agentsSum ? AGENTS_SUM : ''}
     <div><h3>Description</h3><div>The client sends the head sha the reviewer saw; the server submits the review with <span class="mono">commit_id</span> and fails instead of approving newer code.</div></div>
+    ${agentsSum ? AGENTS_SUM : ''}
     <a class="link">Open on GitHub${I('ext','i14')}</a></div>` : '';
   return `<article class="card"><a class="t">${p.t}</a>
     <div class="meta"><span>#${p.n}</span><span>·</span><span>${p.a}</span><span>·</span><span>${p.ago}</span></div>
@@ -604,7 +605,7 @@ const REQUEST_VIEWS = { request, 'request-flow': requestFlow, 'request-states': 
 
 /* ---------- Agent statistics (issue #50): what the agents spent, per role and per issue ---------- */
 // Example figures for acme/widgets, shaped like `apm-flow stats --json` groups. Not real data.
-const since = q.get('since') || '7d';
+const since = ['24h','7d','30d','all'].includes(q.get('since')) ? q.get('since') : '7d';
 const WINDOWS = [['24h','24h'],['7d','7d'],['30d','30d'],['all','All']];
 const SINCE_TEXT = {'24h':'the last 24 hours','7d':'the last 7 days','30d':'the last 30 days',all:'all time'};
 // [name, runs, time, input, output, cache read, cache write, est. cost]
@@ -625,22 +626,22 @@ const BY_ISSUE = [
   [212,'Column order resets when config file is edited by hand',6,'31m','207','60.1k','9.8M','402.7k','$4.96*'],
 ];
 const NO_ISSUE = ['No issue','The overseer, and runs outside an issue',30,'9h02m','2.2k','650.1k','157.4M','3.5M','$69.16'];
-const TOTALS = [['$221.83','Est. cost'],['18h29m','Active time'],['184','Runs'],['476.9M','Tokens']];
+const TOTALS = [['$221.83','Est. cost'],['18h29m','Active time'],['184','Runs'],['483.5M','Tokens']];
+const ISSUE_COUNT = 14; // issues with runs in the window; By issue shows the first BY_ISSUE.length
 const HEAD = ['Runs','Time','Input','Output','Cache read','Cache write','Est. cost'];
 
-const winSeg = () => compact
-  ? `<div class="pills" role="tablist" aria-label="Window">${WINDOWS.map(([k,l])=>`<button role="tab" class="${k===since?'on':''}" aria-selected="${k===since}">${l}</button>`).join('')}</div>`
-  : `<div class="seg" role="tablist" aria-label="Window">${WINDOWS.map(([k,l])=>`<button role="tab" class="${k===since?'on':''}" aria-selected="${k===since}">${l}</button>`).join('')}</div>`;
+const winSeg = () => `<div class="${compact?'pills':'seg'}" role="radiogroup" aria-label="Window">${WINDOWS.map(([k,l])=>`<button role="radio" class="${k===since?'on':''}" aria-checked="${k===since}">${l}</button>`).join('')}</div>`;
 const repoPick = `<div class="pickf" role="button" aria-label="Repository: acme/widgets">acme/widgets${I('down','i14')}</div>`;
-const filterRow = (upd='Updated 2m ago') => `<div class="st-filter">${compact ? '' : winSeg()}${repoPick}<span class="grow"></span><span class="upd">${upd}</span></div>`;
+const filterRow = (upd='Updated 2m ago') => `<div class="st-filter">${compact ? '' : winSeg()}${repoPick}<span class="grow"></span><span class="upd" aria-live="polite">${upd}</span></div>`;
 const totals = () => `<div class="st-tot" aria-label="Totals for ${SINCE_TEXT[since]}">${TOTALS.map(([v,l])=>`<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>`;
+const rowLabel = (name, r, o) => `${name}: ${r[o]} runs, ${r[o+1]}, estimated cost ${r[o+6].replace('*',', partly priced')}`;
 const roleRow = (r) => compact
-  ? `<div class="lr"><span class="l1"><span class="t1">${r[0]}</span><span class="cost">${r[7]}</span></span><span class="l2">${r[1]} runs · ${r[2]} · ${r[4]} out · ${r[5]} cache read</span></div>`
-  : `<div class="tr"><span class="who"><span class="t1">${r[0]}</span></span>${r.slice(1,7).map(c=>`<span>${c}</span>`).join('')}<span class="cost">${r[7]}</span></div>`;
+  ? `<div class="lr" role="row" aria-label="${rowLabel(r[0], r, 1)}"><span class="l1"><span class="t1">${r[0]}</span><span class="cost">${r[7]}</span></span><span class="l2">${r[1]} runs · ${r[2]} · ${r[4]} out · ${r[5]} cache read</span></div>`
+  : `<div class="tr" role="row"><span class="who" role="rowheader"><span class="t1">${r[0]}</span></span>${r.slice(1,7).map(c=>`<span role="cell">${c}</span>`).join('')}<span class="cost" role="cell">${r[7]}</span></div>`;
 const issueRow = (r, none=false, narrow=compact) => narrow
-  ? `<div class="lr"><span class="l1">${none?'':`<span class="muted">#${r[0]}</span>`}<span class="t1">${none?r[0]:r[1]}</span><span class="cost">${r[8]}</span></span><span class="l2">${r[2]} runs · ${r[3]} · ${r[5]} out · ${r[6]} cache read</span></div>`
-  : `<div class="tr"><span class="who">${none?`<span class="t1 muted" title="${r[1]}">${r[0]}</span>`:`<a class="num">#${r[0]}</a><a class="t1" title="${r[1]}">${r[1]}</a>`}</span>${r.slice(2,8).map(c=>`<span>${c}</span>`).join('')}<span class="cost">${r[8]}</span></div>`;
-const th = (first) => compact ? '' : `<div class="tr th"><span>${first}</span>${HEAD.map(h=>`<span>${h}</span>`).join('')}</div>`;
+  ? `<${none?'div':'a href="#"'} class="lr" role="row" aria-label="${none?rowLabel('No issue', r, 2):`Open issue #${r[0]}, ${rowLabel(r[1], r, 2)}`}"><span class="l1">${none?'':`<span class="muted">#${r[0]}</span>`}<span class="t1">${none?r[0]:r[1]}</span><span class="cost">${r[8]}</span></span><span class="l2">${r[2]} runs · ${r[3]} · ${r[5]} out · ${r[6]} cache read</span></${none?'div':'a'}>`
+  : `<div class="tr" role="row"><span class="who" role="rowheader">${none?`<span class="t1 muted" title="${r[1]}">${r[0]}</span>`:`<a class="num" href="#" aria-label="Open issue #${r[0]}, estimated cost ${r[8].replace('*',', partly priced')}">#${r[0]}</a><span class="t1" title="${r[1]}">${r[1]}</span>`}</span>${r.slice(2,8).map(c=>`<span role="cell">${c}</span>`).join('')}<span class="cost" role="cell">${r[8]}</span></div>`;
+const th = (first) => compact ? '' : `<div class="tr th" role="row"><span role="columnheader">${first}</span>${HEAD.map(h=>`<span role="columnheader">${h}</span>`).join('')}</div>`;
 const NOTE = `<div class="note">
   <span>Est. cost is what these tokens would cost at API list prices. It is not a bill: a subscription is not charged per token.</span>
   <span>Time is active time, without pauses over 30 minutes. Read from the Claude Code and Codex transcripts on this Paseo host; Antigravity (agy) runs are not counted yet.</span>
@@ -648,9 +649,9 @@ const NOTE = `<div class="note">
 
 function statsBody() {
   return `${compact ? winSeg() : ''}<div class="st-wrap"><div class="st">${filterRow()}${totals()}
-    <section><h3>By role</h3><div class="tbl">${th('Role')}${BY_ROLE.map(roleRow).join('')}</div></section>
-    <section><h3>By issue<span class="n">${BY_ISSUE.length + 9} issues</span></h3><div class="tbl">${th('Issue')}${BY_ISSUE.map(r=>issueRow(r)).join('')}${issueRow(NO_ISSUE,true)}
-      <div class="${compact?'lr':'tr more'}"><span><a class="link">Show all 14 issues</a></span></div></div></section>
+    <section><h3 id="h-role">By role</h3><div class="tbl" role="table" aria-labelledby="h-role">${th('Role')}${BY_ROLE.map(roleRow).join('')}</div></section>
+    <section><h3 id="h-issue">By issue<span class="n">${ISSUE_COUNT} issues</span></h3><div class="tbl" role="table" aria-labelledby="h-issue">${th('Issue')}${BY_ISSUE.map(r=>issueRow(r)).join('')}${issueRow(NO_ISSUE,true)}
+      <div class="${compact?'lr':'tr more'}"><span><a class="link" href="#">Show ${ISSUE_COUNT - BY_ISSUE.length} more</a></span></div></div></section>
     ${NOTE}</div></div>`;
 }
 function stats() { return host(bar('stats') + statsBody()); }
@@ -665,10 +666,9 @@ function statsPr() { agentsSum = true; return reviews(); }
 
 function statsStates() {
   const fig = (cap, html) => `<figure><figcaption>${cap}</figcaption>${html}</figure>`;
-  const sk = `<div class="tbl">${[0,1,2,3].map(()=>`<div class="tr"><span><span class="sk" style="display:block;height:12px;width:60%"></span></span>${HEAD.map(()=>'<span><span class="sk" style="display:inline-block;height:12px;width:36px"></span></span>').join('')}</div>`).join('')}</div>`;
-  const skc = (n) => `<div class="tbl">${Array.from({length:n},()=>`<div class="lr"><span class="sk" style="height:12px;width:50%"></span><span class="sk" style="height:10px;width:80%;margin-top:6px"></span></div>`).join('')}</div>`;
+  const sk = `<div class="tbl">${[0,1,2].map(()=>`<div class="tr" style="grid-template-columns:1fr repeat(3,72px)"><span><span class="sk" style="display:block;height:12px;width:60%"></span></span>${HEAD.slice(0,3).map(()=>'<span><span class="sk" style="display:inline-block;height:12px;width:36px"></span></span>').join('')}</div>`).join('')}</div>`;
   return host(bar('stats') + `<div class="sgrid" style="grid-template-columns:repeat(2,1fr)">
-    ${fig('Loading: real headings, placeholder rows; totals show "–"', `<div class="st" style="padding:0;gap:16px"><div class="st-tot">${TOTALS.map(([,l])=>`<div><b>–</b><span>${l}</span></div>`).join('')}</div><section><h3>By role</h3>${skc(3)}</section></div>`)}
+    ${fig('Loading: real headings and placeholder rows; totals show "–"; marked busy for screen readers', `<div class="st" style="padding:0;gap:16px" aria-busy="true" aria-label="Loading agent statistics"><div class="st-tot">${TOTALS.map(([,l])=>`<div><b>–</b><span>${l}</span></div>`).join('')}</div><section><h3>By role</h3>${sk}</section><section><h3>By issue</h3>${sk}</section></div>`)}
     ${fig('No checkout of the repository on this Paseo host', `<div class="empty">
       <h4>No checkout of acme/widgets on this host</h4>
       <p>Agent statistics come from the agent transcripts on the machine that ran the agents. Open a checkout of acme/widgets as a Paseo workspace on this host, or set its path in Settings.</p>
@@ -676,8 +676,8 @@ function statsStates() {
     ${fig('No runs in the window', `<div class="empty"><h4>No agent runs in the last 24 hours</h4>
       <p>Runs show here once an agent has worked in acme/widgets on this host. Try a longer window.</p>
       <span style="display:flex;gap:8px"><button class="btn">Show 7 days</button></span></div>`)}
-    ${fig('Reading failed (the stats command exited, or ran over 60 s); stale figures stay below', `<div class="banner" role="alert">${I('alert')}<span class="grow">Couldn’t read agent statistics: apm-flow stats timed out after 60 s</span><button class="btn">Retry</button></div>`)}
-    ${fig('Partly priced: an asterisk on the cost, explained in the note', `<div class="tbl" style="max-width:390px">${issueRow(BY_ISSUE[4], false, true)}</div>`)}
+    ${fig('Reading failed (the stats command exited, or ran over 60 s); earlier figures stay below', `<div class="banner" role="alert">${I('alert')}<span class="grow">Couldn’t read agent statistics: apm-flow stats timed out after 60 s. Try a shorter window.</span><button class="btn">Retry</button></div><div class="st" style="padding:16px 0 0;gap:16px">${totals()}</div>`)}
+    ${fig('Partly priced: an asterisk on the cost (the note under the tables explains it; read out as “partly priced”)', `<div class="tbl" style="max-width:390px">${issueRow(BY_ISSUE[4], false, true)}</div>`)}
     ${fig('PR summary when the PR’s issue has no runs on this host: the Agents section is left out', `<article class="card"><a class="t">Use host Modal for the move-to sheet</a><div class="sum">
       <div><h3>Changes <span class="mono" style="font-weight:500">+40 −22 · 2 files</span></h3><div class="files mono"><span>client/Screen.tsx</span><span>client/kit.tsx</span></div></div>
       <a class="link">Open on GitHub${I('ext','i14')}</a></div></article>`)}
