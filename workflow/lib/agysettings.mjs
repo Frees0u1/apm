@@ -4,6 +4,7 @@
 // renders a role's rules with this machine's absolute paths and writes them where `agy --settings <file>` reads them.
 // Tested with agy 1.5.24: `--settings` replaces the user's permissions.allow (lists are replaced, other keys merge),
 // rule paths must be absolute real paths (no `~`, no variables, no `..`), and a path rule covers everything inside it.
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -17,7 +18,7 @@ import { stateDir } from "./state.mjs";
 
 export const AGY_SETTINGS_PATH = ".github/apm/agy-settings.json";
 export const AGY_SETTINGS_TEMPLATE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "agy-settings.json");
-const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "test", "setup", "deploy"];
+const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "gitcommon", "test", "setup", "deploy"];
 // Every role an agy run can have: a file without one would stop that run only once it starts.
 export const AGY_ROLES = ["implementer", "lander", "verifier", "reviewer", "planner"];
 
@@ -114,6 +115,20 @@ export function commandValueWarnings(spec, commands = {}) {
   return [...used].filter((k) => /&&|\|\||[;|`<>()\n]|\$\(/.test(commands[k] || "")).map((k) => `commands.${k} "${commands[k]}" is not one plain command, so command({${k}}) may never match; list each command in ${AGY_SETTINGS_PATH}`);
 }
 
+// The git directories of a run in `cwd`: { gitdir, gitcommon } as real absolute paths. In a linked worktree gitdir is
+// <primary>/.git/worktrees/<name> (index, HEAD, per-worktree state) and gitcommon is <primary>/.git (objects, refs).
+// Both are "" outside a git checkout, so rules that use them are left out.
+export function gitDirs(cwd) {
+  const ask = (flag) => {
+    try {
+      return realPath(execFileSync("git", ["rev-parse", "--path-format=absolute", flag], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim());
+    } catch {
+      return "";
+    }
+  };
+  return fs.existsSync(cwd) ? { gitdir: ask("--git-dir"), gitcommon: ask("--git-common-dir") } : { gitdir: "", gitcommon: "" };
+}
+
 // Placeholder values on this machine for a run in `cwd`.
 export function placeholderValues(config, cwd) {
   const root = primaryRoot(fs.existsSync(cwd) ? cwd : config.root || process.cwd());
@@ -126,6 +141,7 @@ export function placeholderValues(config, cwd) {
     worktree: realPath(cwd),
     state: realPath(stateDir(root)),
     skills: realPath(skills),
+    ...gitDirs(cwd),
     test: config.commands?.test || "",
     setup: config.commands?.setup || "",
     deploy: config.commands?.deploy || "",

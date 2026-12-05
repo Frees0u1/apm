@@ -36,7 +36,8 @@
         "command(apm-flow memory path)",
         "command(apm-flow report parse)",
         "command(apm-flow report template)",
-        "command(apm-flow ci)"
+        "command(apm-flow ci)",
+        "command(apm-flow identity check)"
       ]
     },
     "tests": {
@@ -78,10 +79,21 @@
         "command(gh issue create)",
         "command(gh issue close)",
         "command(gh run rerun)",
+        "command(apm-flow issue-state)",
         "command(apm-flow pr-label)",
         "command(apm-flow report post)",
         "command(apm-flow review plan)",
         "command({setup})"
+      ]
+    },
+    "git-worktree": {
+      "description": "Filesystem authorization for git in a linked worktree (separate from the command rules in write): git add, commit, merge and rebase write the worktree's own git directory ({gitdir}, <primary>/.git/worktrees/<name>) and the shared objects, refs, logs and packed-refs of {gitcommon} (<primary>/.git). Nothing else of .git: not config or hooks (a hook or core.hooksPath would run outside the sandbox), and not the primary checkout's files. Implementers and landers only; read-only roles never get a write_file rule. A rule whose directory is unknown is left out.",
+      "allow": [
+        "write_file({gitdir})",
+        "write_file({gitcommon}/objects)",
+        "write_file({gitcommon}/refs)",
+        "write_file({gitcommon}/logs)",
+        "write_file({gitcommon}/packed-refs)"
       ]
     },
     "review": {
@@ -95,6 +107,7 @@
     "land": {
       "description": "Landing: the merge and the post-merge steps in .github/apm/post-merge.md. Only the lander has it.",
       "allow": [
+        "command(apm-flow merge-lock)",
         "command(gh pr merge)",
         "command({deploy})",
         "command(paseo plugin reload apm)"
@@ -102,10 +115,27 @@
     }
   },
   "roles": {
-    "verifier": ["read"],
-    "reviewer": ["read"],
-    "planner": ["read"],
-    "implementer": ["read", "tests", "write"],
-    "lander": ["read", "tests", "write", "land"]
+    "verifier": [
+      "read"
+    ],
+    "reviewer": [
+      "read"
+    ],
+    "planner": [
+      "read"
+    ],
+    "implementer": [
+      "read",
+      "tests",
+      "write",
+      "git-worktree"
+    ],
+    "lander": [
+      "read",
+      "tests",
+      "write",
+      "git-worktree",
+      "land"
+    ]
   }
 }
