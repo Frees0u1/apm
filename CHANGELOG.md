@@ -23,6 +23,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A spawned worker that ends on a rate limit (429, `RESOURCE_EXHAUSTED`) records a provider cooldown when the overseer runs the `report parse --record` command that `watch` prints.
 - Dispatch, worker exits and `quota resume` change `dispatch.json` under one mutex, so concurrent runs cannot lose a cooldown. Existing quota configuration is unchanged (issue #116). Docs and the overseer skill changed: run `apm-flow skills update --provider <name>`.
 - A per-run `runId`: `apm-flow spawn` and `apm-flow report start` give each agent run a unique id (`run:<id>` in `agents.md`), `apm-flow report post --run <id>` embeds it in the `apm-report` block as the optional `run` key, and `report parse --run <id>` matches it, so concurrent or back-to-back runs of one role never collide. Reports without `run` still parse by time and role. `workflow/spec/report.md` and its JSON Schema changed; run `apm-flow skills update --provider <name>` (issue #115).
+- Tasks cards on the Paseo board show chips under the title for priority (the repository's two highest in the danger and warning colors), size, issue type and mode, at most three with `+N` for the rest, read from the labels and issue type the board already loads (issue #104). Chips are not filters and cannot be switched off yet; linked PR and age are not chips.
 
 ### Changed
 
