@@ -1495,7 +1495,7 @@ async function main() {
     case "identity": {
       if (sub === "path") return console.log(WRAPPER_DIR);
       if (sub === "token") {
-        // Reads only the identity keys, never the whole config: a newer config schema must not stop a token.
+        // Reads only the identity setting, never the whole config: a newer config schema must not stop a token.
         // APM_IDENTITY=app is a promise to write as the App: every problem is an error, never an empty token.
         // The wrappers run this with APM_IDENTITY=human (so apm-flow's own gh/git skip them) and pass the caller's value on.
         const forced = process.env.APM_IDENTITY === "app" || process.env.APM_IDENTITY_FORCED === "app";
