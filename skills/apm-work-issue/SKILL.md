@@ -144,7 +144,7 @@ After the merge, run the common post-merge flow in this order:
    - Cleaned up: <what>
    - Follow-up: <issues split out, or none>
    ```
-   **`/verify`:** when the issue body or a maintainer comment has a line that is exactly `/verify` and the repository has a `Verifying` label, do not close the issue: list what is still to verify in the `apm:done` comment, run `apm-flow issue-state <n> Verifying` and report `done` (workflow/spec/states.md section 1.2). Otherwise:
+   **`/verify`:** when the issue body or a maintainer comment has a line that is exactly `/verify` and the repository has a `Verifying` label, do not close the issue (if the merge already closed it through `Closes #<n>`, reopen it with `gh issue reopen <n>`): list what is still to verify in the `apm:done` comment, run `apm-flow issue-state <n> Verifying` and report `done` (workflow/spec/states.md section 1.2). Otherwise:
 
    Close the issue if `Closes` did not, then remove its state label. Close it **before** removing labels, in separate commands, so a failed label call never leaves it open.
 
