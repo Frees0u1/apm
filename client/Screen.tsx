@@ -132,7 +132,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   else {
     const pick = (k: string) => setPicked((p) => ({ ...p, [view]: k }));
     body = (
-      <RequestsProvider repos={repos} current={repos.length === 1 ? repos[0] : undefined} signedIn={!!data.user}
+      <RequestsProvider repos={repos} signedIn={!!data.user}
         openAgent={navigation ? (agentId) => navigation.openAgent({ agentId }) : undefined}
         onFiled={(row) => { if (row.number) showIssue(row.repo, row.number); }}>
         <OpenRequests signal={compose} />

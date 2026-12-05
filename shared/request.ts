@@ -34,6 +34,9 @@ export type Answer = { type: string | null; title: string; body: string; labels:
 // Made by the client when Send is pressed, so a double tap or a retried RPC starts one agent.
 export const requestIdPattern = /^[A-Za-z0-9-]{8,64}$/;
 export const newRequestId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+// Send needs words and a repository the user picked from the board's configured ones (6.3); nothing is preselected.
+export const canSendRequest = (repo: string | null, repos: readonly string[], text: string) =>
+  !!repo && repos.includes(repo) && text.trim().length > 0;
 export const firstLineOf = (text: string, max = 80) => {
   const line = text.trim().split("\n", 1)[0].trim();
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;

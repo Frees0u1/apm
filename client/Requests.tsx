@@ -7,13 +7,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
 import {
-  firstLineOf, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, submitRequest, undoRequest,
+  canSendRequest, firstLineOf, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, submitRequest, undoRequest,
   type IssueCard, type RequestRow,
 } from "../shared/contracts";
 import { Banner, Btn, GhBanner, InlineError, msg, open, PickRow, Sheet, TABULAR, useUi, type C } from "./kit";
 
-// The words typed per repository, kept until they are sent, so closing the sheet by accident loses nothing.
-const drafts = new Map<string, string>();
+// The words typed, kept until they are sent, so closing the sheet by accident or changing the repository loses nothing.
+const draft = { text: "" };
 // A Send whose answer was lost keeps its request id, so sending the same words again starts no second agent.
 const unsent = new Map<string, { text: string; id: string }>();
 export const NO_PROVIDER = "No agent on this host can draft without tools. Choose one under Settings, Requests.";
@@ -26,6 +26,7 @@ type Toast =
 
 type Ctl = {
   rows: RequestRow[];
+  // A new form has no repository selected; Edit on a failed request passes the repository it was sent to.
   compose(repo?: string, text?: string): void;
   openList(): void;
 };
@@ -34,7 +35,7 @@ export const useRequests = () => useContext(RequestsContext);
 
 // Owns the feed, the sheet, the list and the toasts; the toolbar and the FAB reach them through useRequests().
 export function RequestsProvider(p: {
-  repos: string[]; current?: string; signedIn: boolean; openAgent?(agentId: string): void; onFiled(row: RequestRow): void; children: ReactNode;
+  repos: string[]; signedIn: boolean; openAgent?(agentId: string): void; onFiled(row: RequestRow): void; children: ReactNode;
 }) {
   const { compact } = useUi();
   const toastApi = useToast();
@@ -45,11 +46,10 @@ export function RequestsProvider(p: {
   const reopen = useRpc(reopenRequest);
   const listProviders = useRpc(requestProviders);
   const [rows, setRows] = useState<RequestRow[]>([]);
-  const [sheet, setSheet] = useState<{ open: boolean; repo: string }>({ open: false, repo: p.current ?? p.repos[0] ?? "" });
+  const [sheet, setSheet] = useState<{ open: boolean; repo: string | null }>({ open: false, repo: null });
   const [listOpen, setListOpen] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const lastRepo = useRef<string | null>(null);
   const mine = useRef(new Set<string>());
   const seen = useRef(new Map<string, RequestRow["status"]>());
   const providers = useQuery({ queryKey: ["apm", "request-providers"], queryFn: () => listProviders({}), enabled: sheet.open, staleTime: 30_000 });
@@ -77,10 +77,9 @@ export function RequestsProvider(p: {
   }, [toast]);
 
   const compose = (repo?: string, text?: string) => {
-    const r = repo ?? (p.current && p.repos.includes(p.current) ? p.current : null) ?? lastRepo.current ?? p.repos[0] ?? "";
-    if (text !== undefined) drafts.set(r, text);
+    if (text !== undefined) draft.text = text;
     setListOpen(false);
-    setSheet({ open: true, repo: r });
+    setSheet({ open: true, repo: repo && p.repos.includes(repo) ? repo : null });
   };
 
   const send = async (repo: string, text: string) => {
@@ -88,12 +87,11 @@ export function RequestsProvider(p: {
     const requestId = prev && prev.text === text ? prev.id : newRequestId();
     unsent.set(repo, { text, id: requestId });
     mine.current.add(requestId);
-    lastRepo.current = repo;
     setSheet((s) => ({ ...s, open: false }));
     setToast({ kind: "filing", repo });
     try {
       await submit({ repo, text, requestId });
-      drafts.delete(repo);
+      if (draft.text.trim() === text) draft.text = "";
       unsent.delete(repo);
     } catch (e) {
       setToast({ kind: "failed", text: `Couldn't file your request: ${msg(e)}. Your words are kept.`, words: { repo, text } });
@@ -153,26 +151,26 @@ export function RequestsProvider(p: {
   );
 }
 
-/* ---------- Compose: one field and Send (6.3) ---------- */
+/* ---------- Compose: the repository, one field and Send (6.3) ---------- */
 
 function ComposeSheet(p: {
-  open: boolean; repo: string; repos: string[]; compact: boolean; toast: ToastApi; blocked: string | null; signedIn: boolean; loading: boolean;
+  open: boolean; repo: string | null; repos: string[]; compact: boolean; toast: ToastApi; blocked: string | null; signedIn: boolean; loading: boolean;
   onRepo(repo: string): void; onClose(): void; onSend(repo: string, text: string): void;
 }) {
   const [text, setText] = useState("");
   const [picking, setPicking] = useState(false);
   useEffect(() => {
     if (p.open) {
-      setText(drafts.get(p.repo) ?? "");
+      setText(draft.text);
       setPicking(false);
     }
-  }, [p.open, p.repo]);
+  }, [p.open]);
   const edit = (v: string) => {
     setText(v);
-    drafts.set(p.repo, v);
+    draft.text = v;
   };
-  const canSend = text.trim().length > 0 && !p.blocked && p.signedIn;
-  const send = () => { if (canSend) p.onSend(p.repo, text.trim()); };
+  const canSend = canSendRequest(p.repo, p.repos, text) && !p.blocked && p.signedIn;
+  const send = () => { if (canSend && p.repo) p.onSend(p.repo, text.trim()); };
   return (
     <Sheet title="New request" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 16, gap: 12 }}>
       <ComposeBody {...p} text={text} picking={picking} canSend={canSend} onText={edit} onPicking={setPicking} onSendNow={send} />
@@ -181,27 +179,33 @@ function ComposeSheet(p: {
 }
 
 function ComposeBody(p: {
-  repo: string; repos: string[]; toast: ToastApi; blocked: string | null; signedIn: boolean; loading: boolean;
+  repo: string | null; repos: string[]; toast: ToastApi; blocked: string | null; signedIn: boolean; loading: boolean;
   text: string; picking: boolean; canSend: boolean;
   onRepo(repo: string): void; onText(v: string): void; onPicking(v: boolean): void; onSendNow(): void;
 }) {
   const { c, compact } = useUi();
   const [focused, setFocused] = useState(false);
-  const multi = p.repos.length > 1;
   return (
     <View style={{ gap: 12 }}>
-      {multi ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={`Repository: ${p.repo}. Change`} aria-expanded={p.picking} onPress={() => p.onPicking(!p.picking)}
-          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 4, minHeight: compact ? 44 : 28, opacity: pressed ? 0.85 : 1 })}>
-          <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{p.repo}</Text>
+      {/* Always shown, even with one configured repository: the user picks where the issue goes (6.3). */}
+      <View style={{ gap: 6 }}>
+        <Text style={{ fontSize: 12, fontWeight: "600", color: c.foregroundMuted }}>Repository</Text>
+        <Pressable accessibilityRole="button" aria-expanded={p.picking} onPress={() => p.onPicking(!p.picking)}
+          accessibilityLabel={p.repo ? `Repository: ${p.repo}. Change` : "Repository: none selected. Choose a repository"}
+          style={(s) => ({
+            flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : 36, paddingHorizontal: 12, borderRadius: 8,
+            borderWidth: 1, borderColor: p.picking ? c.foregroundMuted : c.border,
+            backgroundColor: (s as { hovered?: boolean }).hovered || s.pressed ? c.surface2 : c.surface0,
+          })}>
+          <Text numberOfLines={1} style={{ flex: 1, fontSize: compact ? 16 : 14, color: p.repo ? c.foreground : c.foregroundMuted }}>{p.repo ?? "Choose a repository"}</Text>
           <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
         </Pressable>
-      ) : <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{p.repo}</Text>}
-      {p.picking ? (
-        <View>
-          {p.repos.map((r) => <PickRow key={r} label={r} current={r === p.repo} onPress={() => { p.onRepo(r); p.onPicking(false); }} />)}
-        </View>
-      ) : null}
+        {p.picking ? (
+          <View>
+            {p.repos.map((r) => <PickRow key={r} label={r} current={r === p.repo} onPress={() => { p.onRepo(r); p.onPicking(false); }} />)}
+          </View>
+        ) : null}
+      </View>
       {!p.signedIn ? <GhBanner toast={p.toast} /> : p.blocked ? <Banner text={p.blocked} /> : null}
       <View style={{ borderRadius: 12, borderWidth: 1, borderColor: focused ? c.foregroundMuted : c.border, backgroundColor: c.surface0, padding: 12, gap: 8 }}>
         <TextInput multiline autoFocus value={p.text} onChangeText={p.onText} accessibilityLabel="Your request" textAlignVertical="top"
@@ -215,7 +219,9 @@ function ComposeBody(p: {
           style={{ minHeight: compact ? 120 : 132, fontSize: compact ? 16 : 14, lineHeight: compact ? 22 : 20, color: c.foreground, padding: 0,
             ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}) }} />
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-          <Text style={{ flex: 1, fontSize: 12, color: c.foregroundMuted }}>Filed as an issue in a minute. Change it later in the agent's chat.</Text>
+          <Text style={{ flex: 1, fontSize: 12, color: c.foregroundMuted }}>
+            {p.repo ? "Filed as an issue in a minute. Change it later in the agent's chat." : "Choose a repository to send."}
+          </Text>
           <Pressable accessibilityRole="button" accessibilityLabel="Send request" accessibilityState={{ disabled: !p.canSend }} disabled={!p.canSend} onPress={p.onSendNow}
             style={({ pressed }) => ({
               height: compact ? 44 : 36, minWidth: compact ? 44 : 36, paddingHorizontal: 14, borderRadius: compact ? 22 : 8, backgroundColor: c.accent,
