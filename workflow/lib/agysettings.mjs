@@ -116,7 +116,7 @@ export function commandValueWarnings(spec, commands = {}) {
 
 // Placeholder values on this machine for a run in `cwd`.
 export function placeholderValues(config, cwd) {
-  const root = primaryRoot(cwd);
+  const root = primaryRoot(fs.existsSync(cwd) ? cwd : config.root || process.cwd());
   // The user skills directory, where agy's apm-verifier and the other skills are installed (as in skills.mjs).
   const own = config.providers?.agy?.skillsDir?.user;
   const home = process.env.HOME || os.homedir();
@@ -176,7 +176,7 @@ export function removeDirSettings(root, dir) {
 
 // Writes the role's settings for a run in `cwd` into the state directory and returns the file's path.
 export function writeRoleSettings(config, role, cwd = process.cwd()) {
-  const root = primaryRoot(cwd);
+  const root = primaryRoot(fs.existsSync(cwd) ? cwd : config.root || process.cwd());
   const { spec } = loadSettings(root);
   const vars = placeholderValues(config, cwd);
   const profile = AGY_LOCAL_ROLES.includes(role) ? readPermissions(root, "agy") : null;

@@ -32,9 +32,9 @@ import { spawnWorker } from "../workflow/lib/spawn.mjs";
 import * as mergelock from "../workflow/lib/mergelock.mjs";
 import * as agentsLedger from "../workflow/lib/ledger.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
-import { repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
+import { repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
-import { backlogBudget, currentQuota, providerQuotaStatus, quotaGate, quotaSettingsFor, report, selectProvider, watch } from "../workflow/lib/watch.mjs";
+import { backlogBudget, evaluateQuotaGate, providerQuotaStatus, quotaSettingsFor, readProviderCooldowns, readQuotaState, report, resumeQuota, watch } from "../workflow/lib/watch.mjs";
 
 const HELP = `apm-flow ${skills.VERSION}: the APM agent workflow kit
 
@@ -125,7 +125,8 @@ Work
                                             review and merge. Run in the PR branch's checkout, it first waits
                                             until the PR's head is your HEAD (or --head)
   audit [--dry-run]                         tick tracker checklists, report label problems, sync Status
-  dispatch [--dry-run]                      run agents headless through the configured provider
+  dispatch [--dry-run] [--force]            run agents headless through the configured provider (--force bypasses
+                                            quota pause and cooldowns for one run)
   report [--force] [--dry-run]              notify when what needs the maintainer changed
   report parse [--pr <n>|--issue <n>] [--record --role <role> [--number <n>] [--agent <id>] [--provider <p>]] [--json]
                                             validate an agent's apm-report block (stdin, or the latest
@@ -138,11 +139,12 @@ Work
   report template --role <r> --status <s> [--issue <n>] [--pr <n>]
                                             print a valid apm-report block to fill in
   quota [check] [--role <role>] [--provider <name>] [--json]
-                                            check quota across participating providers and print the active (or fallback) provider
+                                            check quota and cooldowns across participating providers and print the active (or fallback) provider
   quota set [--enabled true|false] [--pause <1-100>] [--backlog <1-100>] [--provider <name>]
                                             update quota settings in your personal .github/apm.yml directly
-  quota resume [--hours <n>] [--provider <name>]
-                                            clear PAUSED and ignore usage temporarily (globally or for one provider)
+  quota resume [--hours <n>] [--provider <name>] [--dispatch] [--json]
+                                            clear PAUSED, runtime cooldowns and cached probe errors, ignore usage temporarily,
+                                            and optionally run dispatch immediately (--dispatch)
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
   agy-settings --role <role> [--cwd <dir>]  write the agy permission rules for a role's headless run in <dir>
                                             (default: here) from .github/apm/agy-settings.json (else the kit's
@@ -221,13 +223,16 @@ const FLAGS = {
   "identity run": {},
   audit: { "--dry-run": false },
   ci: { "--timeout": true, "--head": true, "--json": false },
-  dispatch: { "--dry-run": false },
+  dispatch: { "--dry-run": false, "--force": false },
   report: { "--force": false, "--dry-run": false },
   "report parse": { "--pr": true, "--issue": true, "--number": true, "--record": false, "--json": false, "--role": true, "--agent": true, "--provider": true },
   "report post": { "--pr": true, "--issue": true },
   "report start": { "--issue": true, "--pr": true, "--role": true, "--agent": true, "--provider": true },
   "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true },
-  quota: { "--hours": true, "--role": true, "--provider": true, "--enabled": true, "--pause": true, "--backlog": true, "--json": false },
+  quota: { "--role": true, "--provider": true, "--json": false },
+  "quota check": { "--role": true, "--provider": true, "--json": false },
+  "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
+  "quota resume": { "--hours": true, "--provider": true, "--dispatch": false, "--json": false },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
   stats: { "--since": true, "--by": true, "--json": false },
@@ -1017,8 +1022,9 @@ async function main() {
           id: option("--id", null), issue: num("--issue"), pr: num("--pr"), phase: option("--phase", "implement"),
           provider: option("--provider", null), model: option("--model", null), effort, brief, dryRun: flag("--dry-run"), editLedger,
         });
-        if (r.pid == null) return console.log(`[dry-run] ${r.ref} ${r.role} on ${r.provider} (model ${r.model}, effort ${r.effort}; ${r.size}) in ${r.cwd}\n${JSON.stringify(r.args)}`);
-        return console.log(`${r.ref} ${r.role} running · id:${r.id} · provider:${r.provider} · model:${r.model} · effort:${r.effort} · ${r.size} · pid:${r.pid}\nlog: ${r.logFile}\nwhen it ends (watch says so): ${r.parse}`);
+        const fallbackNote = r.fallback ? ` (fallback: ${r.fallbackReason})` : "";
+        if (r.pid == null) return console.log(`[dry-run] ${r.ref} ${r.role} on ${r.provider}${fallbackNote} (model ${r.model}, effort ${r.effort}; ${r.size}) in ${r.cwd}\n${JSON.stringify(r.args)}`);
+        return console.log(`${r.ref} ${r.role} running · id:${r.id} · provider:${r.provider}${fallbackNote} · model:${r.model} · effort:${r.effort} · ${r.size} · pid:${r.pid}\nlog: ${r.logFile}\nwhen it ends (watch says so): ${r.parse}`);
       } catch (e) {
         if (e.code === "HELD") {
           console.error(e.message);
@@ -1027,6 +1033,10 @@ async function main() {
         if (e.code === "NOT_CLAIM") {
           console.error(e.message);
           return process.exit(watchlock.EXIT_NOT_CLAIM);
+        }
+        if (e.code === "QUOTA_EXHAUSTED") {
+          console.error(e.message);
+          return process.exit(3);
         }
         if (/^--/.test(e.message)) fail(`${e.message}\n${usageLine}`);
         throw e;
@@ -1040,9 +1050,19 @@ async function main() {
       const healed = agentsLedger.syncLedger(dir, config, gh);
       const file = path.join(dir, "agents.md");
       const ended = envelope.endedAgents(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "", undefined, (a) => Boolean(agentsLedger.reportedSince(config, gh, a)));
+      const quota = readQuotaState(config, dir);
+      const quotaLine = quota.paused
+        ? `\nQuota        PAUSED — ${quota.explanation} (run apm-flow quota resume or apm-flow dispatch --force)`
+        : quota.recovered
+          ? `\nQuota        recovered (${quota.explanation})`
+          : quota.fallback
+            ? `\nQuota        fallback active: ${quota.explanation}`
+            : quota.legacyCooldownUntil
+              ? `\nQuota        cooling down until ${quota.legacyCooldownUntil} (run apm-flow quota resume or apm-flow dispatch --force)`
+              : "";
       const healedText = healed.length ? `\n\nLedger healed:\n${healed.map((n) => `  ${n}`).join("\n")}` : "";
       const endedText = ended.length ? `\n\nEnded without a recorded report (record each):\n${ended.map((a) => `  ${a.ref} ${a.role} (${a.why}): ${envelope.parseCommandFor(a)}`).join("\n")}` : "";
-      console.log(flag("--json") ? JSON.stringify({ ...sum, ended: ended.map(({ line, ...a }) => a), needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}${healedText}${endedText}`);
+      console.log(flag("--json") ? JSON.stringify({ ...sum, ended: ended.map(({ line, ...a }) => a), quota, needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}${quotaLine}${healedText}${endedText}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
@@ -1146,7 +1166,7 @@ async function main() {
     }
     case "dispatch": {
       const { config } = ctx();
-      return dispatch(config, { dryRun: flag("--dry-run"), doctor: doctorGate });
+      return dispatch(config, { dryRun: flag("--dry-run"), force: flag("--force"), doctor: doctorGate });
     }
     case "report": {
       if (["parse", "post", "template", "start"].includes(sub)) return reportCommand(sub);
@@ -1198,41 +1218,78 @@ async function main() {
       if (sub === "resume") {
         const hours = Number(option("--hours", "5"));
         if (!Number.isFinite(hours) || hours <= 0) fail("--hours must be a positive number");
-        fs.rmSync(path.join(dir, "PAUSED"), { force: true });
-        const target = prov ? `override-${prov.replace(/[^a-z0-9._-]+/gi, "_")}.json` : "override.json";
-        writeJson(path.join(dir, target), { until: Date.now() + hours * 3600_000 });
-        return console.log(`resumed${prov ? ` ${prov}` : ""}; the guard ignores usage for ${hours} h unless the provider refuses work`);
+        const runDispatch = flag("--dispatch");
+        if (json && runDispatch) fail("quota resume: omit --json when using --dispatch");
+        if (prov) {
+          try {
+            resolveProvider(config, prov);
+          } catch (e) {
+            fail(e.message);
+          }
+        }
+        const res = resumeQuota(config, dir, { provider: prov, hours });
+        if (json) return console.log(JSON.stringify(res, null, 2));
+        const cleared = [
+          ...(res.clearedPause ? ["PAUSED"] : []),
+          ...(res.clearedCooldowns.length ? [`cooldowns (${res.clearedCooldowns.join(", ")})`] : []),
+          ...(res.clearedErrors.length ? [`cached probe errors (${res.clearedErrors.join(", ")})`] : []),
+        ];
+        console.log(`resumed${prov ? ` ${prov}` : ""}${cleared.length ? `; cleared ${cleared.join(", ")}` : ""}; the guard ignores usage for ${hours} h unless the provider refuses work`);
+        if (runDispatch) return dispatch(config, { doctor: doctorGate });
+        return;
       }
       const role = option("--role", "implementer");
       const action = positional(1)[0] || "check";
       if (action !== "check") fail("quota [check|set|resume]");
       if (!DISPATCH_ROLES.includes(role)) fail(`--role must be one of: ${DISPATCH_ROLES.join(", ")}`);
+      if (prov) {
+        try {
+          resolveProvider(config, prov);
+        } catch (e) {
+          fail(e.message);
+        }
+      }
       const candidates = prov ? [prov] : roleProviders(config, role);
+      const cooldownState = readProviderCooldowns(dir);
       const anyEnabled = config.quota.enabled || candidates.some((p) => quotaSettingsFor(config, p).enabled);
-      if (!anyEnabled) {
+      const anyCooldown = cooldownState.legacyUntil > 0 || candidates.some((p) => Boolean(cooldownState.cooldowns[p]));
+      const hasPaused = fs.existsSync(path.join(dir, "PAUSED"));
+      if (!anyEnabled && !anyCooldown && !hasPaused) {
         const msg = "quota guard is off (quota.enabled in .github/apm.yml)";
         return console.log(json ? JSON.stringify({ enabled: false, role, provider: candidates[0], fallback: false, checked: [] }) : msg);
       }
+      const formatCheckedJson = (c) => ({ ...c, resetsAt: c.resetsAt ? new Date(c.resetsAt).toISOString().replace(/\.\d+Z$/, "Z") : null });
       if (prov) {
         const st = providerQuotaStatus(config, dir, prov);
-        const gate = st.available ? "ok" : `paused: ${prov}: ${st.usage}`;
-        if (json) console.log(JSON.stringify({ role, gate, provider: st.available ? prov : null, fallback: false, checked: [st] }, null, 2));
-        else {
+        const gate = st.available ? "ok" : `paused: ${prov} (${st.detail})`;
+        if (json) {
+          console.log(JSON.stringify({
+            role, gate, provider: st.available ? prov : null, fallback: false,
+            earliestResetAt: st.resetsAt ? new Date(st.resetsAt).toISOString().replace(/\.\d+Z$/, "Z") : null,
+            checked: [formatCheckedJson(st)],
+          }, null, 2));
+        } else {
           console.log(JSON.stringify(st.quota));
+          console.log(`${st.available ? "ok  " : "FULL"} ${st.provider.padEnd(14)} ${st.detail} (limit ${st.pausePercent}%${st.enabled ? "" : ", guard off"})`);
           console.log(gate);
         }
         return process.exit(st.available ? 0 : 3);
       }
-      const gate = quotaGate(config, dir, role);
-      const sel = selectProvider(config, dir, role);
+      const gate = evaluateQuotaGate(config, dir, role);
+      const earliestIso = gate.earliestResetAt ? new Date(gate.earliestResetAt).toISOString().replace(/\.\d+Z$/, "Z") : null;
       if (json) {
-        console.log(JSON.stringify({ role, gate, ...sel }, null, 2));
+        console.log(JSON.stringify({
+          role, gate: gate.message, resumedFromPause: gate.resumedFromPause,
+          provider: gate.provider, fallback: gate.fallback, reason: gate.reason,
+          earliestResetAt: earliestIso, checked: gate.checked.map(formatCheckedJson),
+        }, null, 2));
       } else {
-        for (const c of sel.checked) console.log(`${c.available ? "ok  " : "FULL"} ${c.provider.padEnd(10)} ${c.usage} (limit ${c.pausePercent}%${c.enabled ? "" : ", guard off"})`);
-        if (sel.provider) console.log(`selected (${role}): ${sel.provider}${sel.fallback ? ` (fallback: ${sel.reason})` : ""}`);
-        console.log(gate);
+        for (const c of gate.checked) console.log(`${c.available ? "ok  " : "FULL"} ${c.provider.padEnd(14)} ${c.detail} (limit ${c.pausePercent}%${c.enabled ? "" : ", guard off"})`);
+        if (gate.resumedFromPause) console.log("quota recovered: PAUSED cleared");
+        if (gate.provider) console.log(`selected (${role}): ${gate.provider}${gate.fallback ? ` (fallback: ${gate.reason})` : ""}`);
+        console.log(gate.message);
       }
-      return process.exit(gate === "ok" ? 0 : 3);
+      return process.exit(gate.status === "ok" ? 0 : 3);
     }
     case "review": {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
