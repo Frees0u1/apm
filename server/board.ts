@@ -247,3 +247,37 @@ export async function listRepos(): Promise<Repo[]> {
   return parseRepos(await gh(["api", "--paginate", "user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member",
     "--jq", ".[] | {name: .full_name, private: .private, pushedAt: .pushed_at}"]));
 }
+
+// The overseer sheet's open items: the dispatched numbers (server/overseer.ts) that are open issues or PRs now.
+// Asked by number (GraphQL aliases, 50 per request), so a busy repository never cuts the list short.
+export async function openDispatched(repo: string, dispatched: number[]) {
+  const [owner, name] = (await checkRepo(repo)).split("/");
+  const numbers = [...new Set(dispatched)].filter((n) => Number.isSafeInteger(n) && n > 0);
+  if (!numbers.length) return [];
+  type Raw = { __typename: string; number: number; title: string; url: string; updatedAt: string; state: string; labels: { nodes: Label[] } } | null;
+  const fields = "number title url updatedAt state labels(first: 50) { nodes { name } }";
+  const chunks: number[][] = [];
+  for (let i = 0; i < numbers.length; i += 50) chunks.push(numbers.slice(i, i + 50));
+  const [pages, { stateLabels }] = await Promise.all([
+    Promise.all(chunks.map(async (first) => {
+      // A number that no longer resolves (deleted, transferred) fails the whole request; ask again without it.
+      for (let ns = first; ns.length;) {
+        const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${
+          ns.map((n) => `n${n}: issueOrPullRequest(number: ${n}) { __typename ... on Issue { ${fields} } ... on PullRequest { ${fields} } }`).join(" ")} } }`;
+        try {
+          return await ghJson<{ data: { repository: Record<string, Raw> } }>(["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `name=${name}`]);
+        } catch (e) {
+          const gone = new Set([...String((e as Error).message).matchAll(/with the number of (\d+)/g)].map((m) => Number(m[1])));
+          if (!gone.size || !ns.some((n) => gone.has(n))) throw e;
+          ns = ns.filter((n) => !gone.has(n));
+        }
+      }
+      return { data: { repository: {} as Record<string, Raw> } };
+    })),
+    repoWorkflow(repo).then((w) => w.workflow),
+  ]);
+  return pages.flatMap((p) => Object.values(p.data.repository))
+    .filter((x): x is NonNullable<Raw> => !!x && x.state === "OPEN")
+    .map((x) => ({ number: x.number, title: x.title, url: x.url, updatedAt: x.updatedAt, pr: x.__typename === "PullRequest", state: stateOf(stateLabels, x.labels.nodes) }))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}

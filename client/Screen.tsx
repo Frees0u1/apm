@@ -7,7 +7,7 @@ import {
 import { type QueryClient, useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AccessibilityInfo, Platform, Pressable, RefreshControl, Text, View,
+  AccessibilityInfo, Animated, Platform, Pressable, RefreshControl, Text, View,
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
@@ -16,6 +16,7 @@ import {
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
 import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type PressState, type Ui } from "./kit";
+import { OverseerChip, OverseerSheet, useCollapsed, useOverseers } from "./Overseer";
 import { AgentRow, AgentsProvider } from "./Agents";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
 import { age, enterChoice, firstLine, matchesRepo, neededPreview } from "./format";
@@ -65,6 +66,8 @@ function useLegacyImport(state: ReturnType<typeof useSettings<typeof settingsSch
 
 // The issue a New request just filed: its card is outlined for 2 s (docs/design.md 6.4 step 7).
 const HighlightContext = createContext<string | null>(null);
+// The repositories in Settings order: one lane each on the boards (docs/design.md section 7).
+const ReposContext = createContext<string[]>([]);
 
 export function ApmScreen({ theme, layout, params, navigation }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
@@ -142,9 +145,11 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         <Toolbar view={settingsOpen ? null : view} repos={repos} toReview={toReview} settings={settingsOpen}
           onView={(v) => { setView(v); setSettingsOpen(false); }} onSettings={() => setSettingsOpen(!settingsOpen)} />
         <HighlightContext.Provider value={highlight}>
+          <ReposContext.Provider value={repos}>
           {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
             : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} />
             : <ReviewBoard picked={picked.reviews} onPick={pick} />}
+          </ReposContext.Provider>
         </HighlightContext.Provider>
         {ui.compact && !settingsOpen ? <RequestFab /> : null}
       </RequestsProvider>
@@ -194,16 +199,15 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
       <View style={{ flex: 1 }} />
       <RequestsIndicator />
       {compact ? null : <NewRequestButton />}
+      {/* One repository's link sits in its lane header; several are named there, so the toolbar only counts them. */}
+      {compact || p.repos.length < 2 ? null : (
+        <Text accessibilityLabel={p.repos.join(", ")} style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{p.repos.length} repos</Text>
+      )}
       {compact ? null : (
-        p.repos.length > 1 ? <Text accessibilityLabel={p.repos.join(", ")} style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{p.repos.length} repos</Text> : (
-        <Pressable accessibilityRole="link" accessibilityLabel={`Open ${p.repos[0]} on GitHub`} onPress={() => open(`https://github.com/${p.repos[0]}`)}
-          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 32, opacity: pressed ? 0.85 : 1 })}>
-          <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{p.repos[0]}</Text>
-          <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
-        </Pressable>
-      ))}
-      {compact ? null : (
-        <IconButton icon="RefreshCw" label="Refresh" busy={fetching} onPress={() => void qc.invalidateQueries({ queryKey: key })} />
+        <IconButton icon="RefreshCw" label="Refresh" busy={fetching} onPress={() => {
+          void qc.invalidateQueries({ queryKey: key });
+          if (!p.settings) void qc.invalidateQueries({ queryKey: ["apm", "overseers"] });
+        }} />
       )}
       <IconButton icon="Settings" label="Settings" pressed={p.settings} onPress={p.onSettings} />
     </View>
@@ -226,8 +230,9 @@ function TaskBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: s
   const statesOf = (i: { repo: string }) => q.data?.repoStates[i.repo] ?? states;
   const blocked = q.data?.blocked ?? null;
   const move = useRpc(moveIssue);
-  const [drag, setDrag] = useState<{ key: string; from: string | null; states: string[] } | null>(null);
-  const [hover, setHover] = useState<string | null>(null);
+  // A card moves only inside its own repository's lane, so the drag and the hovered cell carry the repository.
+  const [drag, setDrag] = useState<{ key: string; repo: string; from: string | null; states: string[] } | null>(null);
+  const [hover, setHover] = useState<string | null>(null); // `${repo}\0${state}`
   // The Move sheet reads the issue from the latest data, so its rows follow a refresh while it is open.
   const [pickingKey, setPicking] = useState<string | null>(null);
   const picking = q.data?.issues.find((i) => keyOf(i) === pickingKey) ?? null;
@@ -286,17 +291,25 @@ function TaskBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: s
         noun="issues" width={272} query={q} picked={picked} onPick={onPick}
         cols={columns.map(([state, items]) => ({
           key: state, title: state === NONE ? "No state" : state, items, family: families.get(state) ?? null,
-          target: !!drag && hover === state && dropTarget(drag.from, state, drag.states),
-          zone: state === NONE ? undefined : (children: ReactNode) => (
-            <DropZone accept={!!drag && dropTarget(drag.from, state, drag.states)} onDrop={(n) => moveTo(n, state)}
-              onHover={(on) => setHover((h) => (on ? state : h === state ? null : h))}>
-              {children}
-            </DropZone>
-          ),
+          // A state the repository's workflow lacks is not a cell there (No state is in every repository).
+          has: (repo: string) => {
+            const own = q.data?.repoStates[repo] ?? states;
+            return state === NONE || own.some((s) => columnOf(s, own) === state);
+          },
+          target: (repo: string) => !!drag && drag.repo === repo && hover === `${repo}\0${state}` && dropTarget(drag.from, state, drag.states),
+          zone: state === NONE ? undefined : (repo: string, children: ReactNode) => {
+            const cell = `${repo}\0${state}`;
+            return (
+              <DropZone accept={!!drag && drag.repo === repo && dropTarget(drag.from, state, drag.states)} onDrop={(n) => moveTo(n, state)}
+                onHover={(on) => setHover((h) => (on ? cell : h === cell ? null : h))}>
+                {children}
+              </DropZone>
+            );
+          },
         }))}
         render={(i: Issue) => (
           <IssueCard issue={i} stage={issueStage(i.state, statesOf(i))} blocked={!!blocked && i.state === blocked} moving={moving.includes(keyOf(i))} onMove={() => setPicking(keyOf(i))} onOpenBlocked={() => setDetail(keyOf(i))}
-            onDragStart={() => setDrag({ key: keyOf(i), from: i.state, states: statesOf(i) })} onDragEnd={() => { setDrag(null); setHover(null); }} />
+            onDragStart={() => setDrag({ key: keyOf(i), repo: i.repo, from: i.state, states: statesOf(i) })} onDragEnd={() => { setDrag(null); setHover(null); }} />
         )}
       />
       <Sheet title={picking ? `Move #${picking.number}` : "Move"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: 8, gap: 0 }}>
@@ -390,7 +403,7 @@ function IssueCard(p: { issue: Issue; stage: string | null; blocked: boolean; mo
         {p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 24 }}>
           {stage ? <StageChip label={stage} /> : null}
-          <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>{tagOf(issue, multi)}#{issue.number} · {age(issue.updatedAt)}</Meta>
+          <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number} · {age(issue.updatedAt)}</Meta>
           <View style={{ flex: 1 }} />
           {issue.state === WORKING ? <AgentRow issue={issue} refText={refOf(issue, multi)} /> : null}
           {p.moving ? <Meta>Moving…</Meta> : (
@@ -594,7 +607,7 @@ function PrCard({ pr }: { pr: Pr }) {
   return (
     <Card>
       <TitleLink title={pr.title} url={pr.url} label={`Open PR ${refOf(pr, multi)}`} />
-      <Meta label={`${refOf(pr, multi)} by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>{tagOf(pr, multi)}#{pr.number} · {pr.author} · {age(pr.updatedAt)}</Meta>
+      <Meta label={`${refOf(pr, multi)} by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>#{pr.number} · {pr.author} · {age(pr.updatedAt)}</Meta>
       {stage || pr.mine || pill || check ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
           {stage ? <StageChip label={stage} /> : null}
@@ -1032,80 +1045,210 @@ function CheckRow({ label, checked, onPress, detail }: { label: string; checked:
 
 /* ---------- Board layout: columns side by side (wide) or one column with a pill switcher (compact) ---------- */
 
-// family: the column's state color family (client/tint.ts), null for a neutral column.
-type Col<T> = { key: string; title: string; items: T[]; family: Family | null; target?: boolean; zone?(children: ReactNode): ReactNode };
+// A column across every lane. has(repo): the column is a state of that repository's workflow (default: yes).
+// target(repo) and zone(repo, …): the drop highlight and the drop zone, per lane, since a card only moves inside its
+// own repository.
+// family: the column's state color family (client/tint.ts), null for a neutral column; its cells take that tone in
+// every lane.
+type Col<T> = {
+  key: string; title: string; items: T[]; family: Family | null;
+  has?(repo: string): boolean; target?(repo: string): boolean; zone?(repo: string, children: ReactNode): ReactNode;
+};
 type BoardQuery = { isLoading: boolean; isRefetching: boolean; error: unknown; data: { errors: RepoError[] } | undefined; refetch(): unknown };
 
+const GAP = 16;
+
+// Repository lanes (docs/design.md section 7): columns across, one lane per repository down, each with its overseer.
+// Wide: one board that scrolls both ways; the column headers stick to the top and each lane header to the left edge.
+// Compact: one column at a time (pill switcher), split into a section per repository.
 function Board<T extends { repo: string; number: number }>(p: {
   cols: Col<T>[]; width: number; noun: string; query: BoardQuery; picked?: string; onPick(k: string): void; render(t: T): ReactNode;
 }) {
-  const { c, compact } = useUi();
+  const ui = useUi();
+  const { c, compact } = ui;
+  const repos = useContext(ReposContext);
   const toneFor = useTone();
   const q = p.query;
   const loading = q.isLoading;
+  const ov = useOverseers();
+  const lanes = useCollapsed();
+  const [sheet, setSheet] = useState<string | null>(null);
+  const scrollX = useRef(new Animated.Value(0)).current;
+  const single = repos.length === 1;
   const repoErrors = q.data?.errors ?? [];
-  const error = q.error || repoErrors.length ? (
+  // Errors of a repository sit in its lane; any other (none expected) stays above the board.
+  const stray = repoErrors.filter((e) => !repos.includes(e.repo));
+  const top = q.error || stray.length ? (
     <View style={{ padding: compact ? 12 : 16, paddingBottom: 0, gap: 8 }}>
       {q.error ? <LoadError what={p.noun} error={q.error} onRetry={() => void q.refetch()} /> : null}
-      {repoErrors.map((e) => <Banner key={e.repo} text={`Couldn't load ${p.noun} from ${e.repo}: ${e.message}`} onRetry={() => void q.refetch()} />)}
+      {stray.map((e) => <Banner key={e.repo} text={`Couldn't load ${p.noun} from ${e.repo}: ${e.message}`} onRetry={() => void q.refetch()} />)}
     </View>
   ) : null;
-  if (!q.data && !loading) return error;
+  if (!q.data && !loading) return top;
   const count = (col: Col<T>) => (loading ? "–" : String(col.items.length));
+  const inLane = (col: Col<T>, repo: string) => col.items.filter((t) => t.repo === repo);
+  const has = (col: Col<T>, repo: string) => col.has?.(repo) ?? true;
+  const laneTotal = (repo: string) => p.cols.reduce((n, col) => n + inLane(col, repo).length, 0);
+  const overseerOf = (repo: string) => ov.data?.overseers.find((o) => o.repo === repo);
+  const chip = (repo: string) => (
+    <OverseerChip repo={repo} data={overseerOf(repo)} loading={ov.isLoading} failed={!!ov.error} onOpen={() => setSheet(repo)} />
+  );
+  const errorsOf = (repo: string) => repoErrors.filter((e) => e.repo === repo).map((e, i) => (
+    <Banner key={i} text={`Couldn't load ${p.noun} from ${repo}: ${e.message}`} onRetry={() => void q.refetch()} />
+  ));
+  const toggle = (repo: string, shut: boolean, size: number) => single ? null : (
+    <Pressable accessibilityRole="button" aria-expanded={!shut} accessibilityState={{ expanded: !shut }} accessibilityLabel={`${shut ? "Expand" : "Collapse"} ${repo}`} onPress={() => lanes.toggle(repo)}
+      hitSlop={compact ? 6 : 4}
+      style={(s) => ({ width: size, height: size, marginLeft: -6, borderRadius: 6, alignItems: "center", justifyContent: "center",
+        backgroundColor: (s as PressState).hovered || s.pressed ? c.surface2 : "transparent" })}>
+      <Icon name={shut ? "ChevronRight" : "ChevronDown"} size={14} color={c.foregroundMuted} />
+    </Pressable>
+  );
+  const sheetNode = <OverseerSheet data={sheet ? overseerOf(sheet) ?? null : null} onClose={() => setSheet(null)} />;
 
   if (compact) {
     const sel = p.cols.find((col) => col.key === p.picked) ?? p.cols[0];
+    type Row = { key: string; head?: string; item?: T; note?: string; errors?: ReactNode[] };
+    const rows: Row[] = [];
+    for (const repo of repos) {
+      const shut = !single && lanes.isCollapsed(repo);
+      rows.push({ key: `h:${repo}`, head: repo });
+      if (shut) continue;
+      const errs = errorsOf(repo);
+      if (errs.length) rows.push({ key: `e:${repo}`, errors: errs });
+      if (loading) { rows.push({ key: `s:${repo}`, note: "" }); continue; }
+      if (!sel) continue;
+      const items = inLane(sel, repo);
+      if (!has(sel, repo)) rows.push({ key: `n:${repo}`, note: `Not a state in ${repo}` });
+      else if (!items.length) rows.push({ key: `n:${repo}`, note: `No ${p.noun} in ${sel.title}` });
+      else for (const item of items) rows.push({ key: keyOf(item), item });
+    }
+    const heads = rows.flatMap((r, i) => (r.head ? [i] : []));
     const t = toneFor(sel?.family ?? null);
     return (
       <View style={{ flex: 1 }}>
-        {error}
+        {top}
         <Pills cols={p.cols} selected={sel?.key} count={count} onPick={p.onPick} />
         <ToneScope t={t}>
         <FlatList
           style={{ flex: 1, backgroundColor: t?.lane }}
-          data={loading ? [] : sel?.items ?? []}
-          keyExtractor={keyOf}
-          renderItem={({ item }) => <>{p.render(item)}</>}
-          ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
-          contentContainerStyle={{ padding: 12 }}
-          ListEmptyComponent={loading ? <Skeleton /> : (
-            <Text style={{ marginTop: 48, textAlign: "center", fontSize: 13, color: t?.muted ?? c.foregroundMuted }}>No {p.noun} in {sel?.title}</Text>
-          )}
-          refreshControl={<RefreshControl refreshing={q.isRefetching && !loading} onRefresh={() => void q.refetch()} tintColor={c.foregroundMuted} />}
+          data={rows}
+          keyExtractor={(r) => r.key}
+          stickyHeaderIndices={heads}
+          renderItem={({ item: r, index }) => {
+            if (r.head) {
+              const repo = r.head;
+              const shut = !single && lanes.isCollapsed(repo);
+              // The section header keeps the host's colors (the chip is not a card of this column).
+              return (
+                <UiContext.Provider value={ui}>
+                <View accessibilityRole="header" style={{ minHeight: 44, paddingHorizontal: 12, marginTop: index ? 8 : 0, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: t?.lane ?? c.surface0 }}>
+                  {toggle(repo, shut, 32)}
+                  <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, fontWeight: "600", color: c.foreground }}>{repo}</Text>
+                  {shut && sel && has(sel, repo) && !loading ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{inLane(sel, repo).length}</Text> : null}
+                  {chip(repo)}
+                </View>
+                </UiContext.Provider>
+              );
+            }
+            const body = r.item ? p.render(r.item)
+              : r.errors ? <View style={{ gap: 8 }}>{r.errors}</View>
+              : r.note === "" ? <Skeleton />
+              : <Text style={{ fontSize: 13, color: t?.muted ?? c.foregroundMuted, paddingVertical: 4 }}>{r.note}</Text>;
+            return <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}>{body}</View>;
+          }}
+          contentContainerStyle={{ paddingBottom: 16 }}
+          refreshControl={<RefreshControl refreshing={q.isRefetching && !loading} onRefresh={() => { void q.refetch(); void ov.refetch(); }} tintColor={c.foregroundMuted} />}
         />
         </ToneScope>
+        {sheetNode}
       </View>
     );
   }
 
+  const gridWidth = p.cols.length * p.width + (p.cols.length - 1) * GAP;
+  // The lane header follows the horizontal scroll, so it stays at the left edge (a sticky-left the host lacks).
+  const pinned = { transform: [{ translateX: scrollX }] };
+  const cell = (col: Col<T>, repo: string) => {
+    if (!has(col, repo)) {
+      return <Text style={{ width: p.width, fontSize: 12, color: c.foregroundMuted, paddingHorizontal: 4, paddingVertical: 10 }}>Not a state here</Text>;
+    }
+    const items = inLane(col, repo);
+    const target = !!col.target?.(repo);
+    const t = toneFor(col.family);
+    const content = (
+      <ToneScope t={t}>
+        <View style={{ gap: 8 }}>
+          {loading ? <Skeleton /> : null}
+          {target ? <Slot color={c.accent} height={40} /> : !loading && !items.length ? <Slot color={t?.border ?? c.border} height={40} /> : null}
+          {items.map((item) => <View key={keyOf(item)}>{p.render(item)}</View>)}
+        </View>
+      </ToneScope>
+    );
+    // The cell is the column's state color in every lane. The bleed and the outline are always there, so
+    // highlighting never shifts the layout.
+    const style: ViewStyle = {
+      width: p.width + 8, margin: -4, padding: 3, borderRadius: 12, borderWidth: 1,
+      borderColor: target ? c.accent : "transparent", backgroundColor: target ? c.surface2 : t?.lane ?? "transparent",
+    };
+    return <View key={col.key} style={style}>{col.zone ? col.zone(repo, content) : content}</View>;
+  };
   return (
     <View style={{ flex: 1 }}>
-      {error}
-      <ScrollView horizontal style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 12, alignItems: "stretch" }}>
-        {p.cols.map((col) => {
-          const t = toneFor(col.family);
-          const content = (
-            <ToneScope t={t}>
-              <View style={{ height: 28, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 }}>
-                {t ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.dot }} /> : null}
-                <Text accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, fontWeight: "600", color: c.foreground }}>{col.title}</Text>
-                <Text style={{ fontSize: 12, fontWeight: "500", color: t?.muted ?? c.foregroundMuted, fontVariant: TABULAR }}>{count(col)}</Text>
+      {top}
+      <Animated.ScrollView horizontal style={{ flex: 1 }} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 16, alignItems: "stretch" }}
+        onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], { useNativeDriver: Platform.OS !== "web" })}>
+        <ScrollView style={{ width: gridWidth }} stickyHeaderIndices={[0]} contentContainerStyle={{ paddingBottom: 24 }}>
+          <View style={{ flexDirection: "row", gap: GAP, paddingTop: 12, paddingBottom: 8, backgroundColor: c.surface0, borderBottomWidth: 1, borderColor: c.border }}>
+            {p.cols.map((col) => {
+              const t = toneFor(col.family);
+              return (
+                <View key={col.key} style={{ width: p.width, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 }}>
+                  {t ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.dot }} /> : null}
+                  <Text accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, fontWeight: "600", color: c.foreground }}>{col.title}</Text>
+                  <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{count(col)}</Text>
+                </View>
+              );
+            })}
+          </View>
+          {repos.map((repo, i) => {
+            const shut = !single && lanes.isCollapsed(repo);
+            const errs = errorsOf(repo);
+            return (
+              <View key={repo} style={{ paddingTop: 16, marginTop: i ? 8 : 0, borderTopWidth: i ? 1 : 0, borderColor: c.border, gap: 8 }}>
+                <Animated.View style={[{ height: 40, flexDirection: "row", alignItems: "center", gap: 12, alignSelf: "flex-start" }, pinned]}>
+                  {toggle(repo, shut, 28)}
+                  <Pressable accessibilityRole="link" accessibilityLabel={`Open ${repo} on GitHub`} onPress={() => open(`https://github.com/${repo}`)}
+                    style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 4, opacity: pressed ? 0.85 : 1 })}>
+                    <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}>{repo}</Text>
+                    <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
+                  </Pressable>
+                  <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>
+                    {loading ? "–" : laneTotal(repo)} {p.noun === "issues" ? (laneTotal(repo) === 1 ? "issue" : "issues") : laneTotal(repo) === 1 ? "PR" : "PRs"}
+                  </Text>
+                  {chip(repo)}
+                </Animated.View>
+                {errs.length ? <Animated.View style={[{ gap: 8, maxWidth: 720 }, pinned]}>{errs}</Animated.View> : null}
+                {shut ? (
+                  <View style={{ flexDirection: "row", gap: GAP }}>
+                    {p.cols.map((col) => (
+                      <Text key={col.key} accessibilityLabel={has(col, repo) ? `${col.title}: ${inLane(col, repo).length}` : `${col.title}: not a state here`}
+                        style={{ width: p.width, paddingHorizontal: 4, fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>
+                        {loading ? "–" : has(col, repo) ? inLane(col, repo).length : "–"}
+                      </Text>
+                    ))}
+                  </View>
+                ) : (
+                  <View style={{ flexDirection: "row", gap: GAP, alignItems: "flex-start", paddingHorizontal: 4 }}>
+                    {p.cols.map((col) => <View key={col.key} style={{ width: p.width }}>{cell(col, repo)}</View>)}
+                  </View>
+                )}
               </View>
-              <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 8, paddingTop: 4, paddingBottom: 16 }}>
-                {loading ? <Skeleton /> : null}
-                {col.target ? <Slot color={c.accent} /> : !loading && !col.items.length ? <Slot color={t?.border ?? c.border} /> : null}
-                {col.items.map((item) => <View key={keyOf(item)}>{p.render(item)}</View>)}
-              </ScrollView>
-            </ToneScope>
-          );
-          // The lane is the column's state color; the outline is always there, so highlighting never shifts the layout.
-          const style: ViewStyle = {
-            width: p.width + 16, padding: 7, borderRadius: 12, borderWidth: 1,
-            borderColor: col.target ? c.accent : "transparent", backgroundColor: col.target ? c.surface2 : t?.lane ?? "transparent",
-          };
-          return <View key={col.key} style={style}>{col.zone ? col.zone(content) : content}</View>;
-        })}
-      </ScrollView>
+            );
+          })}
+        </ScrollView>
+      </Animated.ScrollView>
+      {sheetNode}
     </View>
   );
 }
@@ -1211,9 +1354,8 @@ function Meta({ children, label, shrink }: { children: ReactNode; label?: string
 // The kit's working state (server/logic.ts WORKING_STATE): only these cards show agent avatars.
 const WORKING = "Working";
 
-// With several repositories a card names its repository: short in the text, owner/name for screen readers.
+// A card's lane names its repository; with several, screen readers still hear owner/name with the number.
 const refOf = (x: { repo: string; number: number }, multi: boolean) => (multi ? `${x.repo}#${x.number}` : `#${x.number}`);
-const tagOf = (x: { repo: string }, multi: boolean) => (multi ? `${x.repo.split("/")[1]} · ` : "");
 
 function LoadError({ what, error, onRetry }: { what: string; error: unknown; onRetry(): void }) {
   const toast = useToast();
@@ -1235,6 +1377,6 @@ function Bar({ width }: { width: `${number}%` }) {
   return <View style={{ height: 12, width, borderRadius: 4, backgroundColor: c.surface2 }} />;
 }
 
-function Slot({ color }: { color: string }) {
-  return <View style={{ height: 64, borderRadius: 8, borderWidth: 1, borderStyle: "dashed", borderColor: color }} />;
+function Slot({ color, height = 64 }: { color: string; height?: number }) {
+  return <View style={{ height, borderRadius: 8, borderWidth: 1, borderStyle: "dashed", borderColor: color }} />;
 }
