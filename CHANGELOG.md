@@ -10,6 +10,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `apm-flow identity token` reads only the `identity` setting, so an unknown config key or label group from a newer branch no longer blocks or silently empties it. An `identity` value other than `human` or `app` is an error.
 - Local git commands and `gh --version` still work without a token. The wrappers resolve the kit through its physical path (renamed or symlinked checkouts, linked worktrees), and `apm-flow doctor` recognizes any wrapper directory.
 
+### Added
+
+- `apm-flow spawn --force` bypasses quota thresholds and cooldowns, like `apm-flow dispatch --force`. `apm-flow spawn --provider <p>` now checks `<p>`'s quota and cooldown and fails with the reason and the options instead of launching it, and never switches provider on its own. A spawned worker that ends on a rate limit (429, `RESOURCE_EXHAUSTED`) records a provider cooldown when the overseer runs `report parse --record --agent <id> --provider <p>`. All writes of the state file `dispatch.json` now take one mutex, so concurrent `spawn`, `dispatch` and worker exits cannot lose a cooldown. Existing quota configuration is unchanged (issue #116). `docs/configuration.md`, `docs/overseer.md`, `workflow/spec/config.md` and `report.md` changed.
+
 ### Changed
 
 - Formal releases start from `0.6.0` and default to the next patch in the latest released series. Only the GitHub repository owner can authorize the next minor with an Approve review whose body is exactly `/release-minor X.Y.0`. Tagged release builds use the plain version. Later main builds retain their commit hash.

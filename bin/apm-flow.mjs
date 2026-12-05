@@ -36,7 +36,7 @@ import * as stats from "../workflow/lib/stats.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
 import { readJson, repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
-import { backlogBudget, evaluateQuotaGate, providerQuotaStatus, quotaSettingsFor, readProviderCooldowns, readQuotaState, report, resumeQuota, signalKeys, watch } from "../workflow/lib/watch.mjs";
+import { backlogBudget, evaluateQuotaGate, providerQuotaStatus, quotaSettingsFor, readProviderCooldowns, readQuotaState, recordWorkerExit, report, resumeQuota, signalKeys, watch } from "../workflow/lib/watch.mjs";
 
 const HELP = `apm-flow ${skills.VERSION}: the APM agent workflow kit
 
@@ -122,11 +122,12 @@ Work
                                             and dispatch and waits until no other agent runs. Exit 3 on timeout
                                             (default 30); a lock not refreshed for 2 hours is ignored
   spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>]
-        [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run]
+        [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run] [--force]
                                             the overseer's way to start a worker from the shell: the run dispatch
                                             would make (worktree, prompt, model, permissions), detached so it
                                             outlives the shell call, logged in the state directory and recorded
-                                            in agents.md with its pid; watch wakes you when it ends
+                                            in agents.md with its pid; watch wakes you when it ends. A --provider that is over
+                                            quota or cooling down is an error, never swapped; --force ignores both
   pr-label <pr> <Working|PendingDesign|PendingReview|Blocked|none>
                                             set the PR's state label, then its verdict label (Verdict:Pass or
                                             Verdict:Fail only for a verifier report on its current head)
@@ -233,7 +234,7 @@ const FLAGS = {
   "hold list": { "--json": false },
   overseer: { "--force": false, "--id": true },
   "merge-lock": { "--pr": true, "--issue": true, "--fleet": false, "--timeout": true },
-  spawn: { "--id": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--brief-file": true, "--dry-run": false },
+  spawn: { "--id": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--brief-file": true, "--dry-run": false, "--force": false },
   "identity facts": { "--slug": true },
   "identity guide": { "--name": true, "--org": true },
   "identity prompt": { "--name": true, "--org": true },
@@ -756,6 +757,12 @@ function reportCommand(sub) {
       return { text: envelope.recordLine(old, entry) };
     });
     if (!r) {
+      // A spawned worker that ended on a rate limit: its provider cools down, as for a dispatched run.
+      if (agent && provider) {
+        const { config: cfg } = ctx();
+        const cd = recordWorkerExit(cfg, stateDir(repoRoot()), { agent, provider });
+        if (cd) console.log(`${provider} hit its limit (${cd.reason}); cooling down until ${new Date(cd.until).toISOString()}`);
+      }
       console.log(`${ref} ${who} ${entry.status} -> ${entry.next} · ${errors.join("; ")}`);
       return process.exit(entry.status === "stuck" ? 3 : 1);
     }
@@ -1069,11 +1076,11 @@ async function main() {
       if (effort != null && !EFFORT_LEVELS.includes(effort)) fail(`--effort is one of ${EFFORT_LEVELS.join(", ")}`);
       const briefFile = option("--brief-file", null);
       const brief = briefFile == null ? "" : briefFile === "-" ? readStdin() : fs.readFileSync(briefFile, "utf8");
-      const usageLine = "spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>] [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run]";
+      const usageLine = "spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>] [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run] [--force]";
       try {
         const r = await spawnWorker(config, gh, {
           id: option("--id", null), issue: num("--issue"), pr: num("--pr"), phase: option("--phase", "implement"),
-          provider: option("--provider", null), model: option("--model", null), effort, brief, dryRun: flag("--dry-run"), editLedger,
+          provider: option("--provider", null), model: option("--model", null), effort, brief, dryRun: flag("--dry-run"), force: flag("--force"), editLedger,
         });
         const fallbackNote = r.fallback ? ` (fallback: ${r.fallbackReason})` : "";
         if (r.pid == null) return console.log(`[dry-run] ${r.ref} ${r.role} on ${r.provider}${fallbackNote} (model ${r.model}, effort ${r.effort}; ${r.size}) in ${r.cwd}\n${JSON.stringify(r.args)}`);

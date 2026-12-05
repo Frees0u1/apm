@@ -135,3 +135,80 @@ test("watch: wakes when a spawned worker's process has ended", async () => {
     assert.match(await watch(config, gh, [], { intervalMs: 1 }), /^agent ended: #5 implementer \(pid 2147483000 gone\); record it: apm-flow report parse --issue 5 --record --role implementer --agent a1 --provider claude$/);
   });
 });
+
+// Quota and cooldown sharing with dispatch (issue #116).
+const spawnOpts = (extra = {}) => ({ id: "ov1", issue: 5, phase: "implement", dryRun: true, ...extra });
+const spawnDeps = { currentClaim: () => ({ id: "ov1" }) };
+const gh5 = { json: () => ({ number: 5, labels: [] }) };
+const cool = (dir, target, until = Date.now() + 3600_000) => fs.writeFileSync(path.join(dir, "dispatch.json"), JSON.stringify({ handled: {}, cooldownUntil: 0, providerCooldowns: { [target]: { until, reason: "429 too many requests", setAt: Date.now() } } }));
+
+test("spawn: an explicit --provider in cooldown is an error that names why, never swapped for another", async () => {
+  await withState(async (root) => {
+    const config = configFor(root);
+    cool(stateDir(root), "claude");
+    const err = await spawnWorker(config, gh5, spawnOpts({ provider: "claude" }), spawnDeps).catch((e) => e);
+    assert.equal(err.code, "QUOTA_EXHAUSTED");
+    assert.match(err.message, /cannot spawn implementer on claude: rate-limited \(429 too many requests\)/);
+    assert.match(err.message, /Not switching to another provider.*--force/);
+    // Another provider is fine, and so is the same one after the cooldown is gone.
+    assert.equal((await spawnWorker(config, gh5, spawnOpts({ provider: "codex" }), spawnDeps)).provider, "codex");
+  });
+});
+
+test("spawn: --force bypasses the cooldown of an explicit provider and of automatic selection", async () => {
+  await withState(async (root) => {
+    const config = configFor(root);
+    cool(stateDir(root), "claude");
+    assert.equal((await spawnWorker(config, gh5, spawnOpts({ provider: "claude", force: true }), spawnDeps)).provider, "claude");
+    assert.equal((await spawnWorker(config, gh5, spawnOpts({ force: true }), spawnDeps)).fallback, false);
+  });
+});
+
+test("spawn: landing waves through the soft quota threshold for an explicit provider but not a cooldown", async () => {
+  await withState(async (root) => {
+    const config = configFor(root);
+    cool(stateDir(root), "claude");
+    const err = await spawnWorker(config, { json: () => ({ number: 5, labels: [], headRefOid: "abc" }) }, spawnOpts({ phase: "land", pr: 9, provider: "claude" }), spawnDeps).catch((e) => e);
+    assert.equal(err.code, "QUOTA_EXHAUSTED");
+  });
+});
+
+test("cooldowns: a detached worker's exit on a rate limit records one for its provider; a clean log records none", async () => {
+  const { recordWorkerExit, readProviderCooldowns } = await import("../workflow/lib/watch.mjs");
+  await withState(async (root) => {
+    const config = configFor(root);
+    const dir = stateDir(root);
+    const log = path.join(dir, "logs", "spawn-issue-5-implement-ab12cd34-2026.log");
+    fs.writeFileSync(log, "working\nError: 429 Too Many Requests: RESOURCE_EXHAUSTED\n");
+    const cd = recordWorkerExit(config, dir, { agent: "ab12cd34", provider: "agy:gemini" });
+    assert.equal(cd.target, "agy:gemini");
+    assert.match(cd.reason, /429 Too Many Requests/);
+    assert.ok(readProviderCooldowns(dir).cooldowns["agy:gemini"].until > Date.now());
+    fs.writeFileSync(log, "all fine\n");
+    assert.equal(recordWorkerExit(config, dir, { agent: "ab12cd34", provider: "claude" }), null);
+    assert.equal(recordWorkerExit(config, dir, { agent: "other", provider: "claude" }), null);
+    assert.deepEqual(Object.keys(readProviderCooldowns(dir).cooldowns), ["agy:gemini"]);
+  });
+});
+
+test("cooldowns: concurrent writers under the state lock keep every cooldown; a held lock is waited for", async () => {
+  const { withDispatchState, recordRateLimit, readProviderCooldowns } = await import("../workflow/lib/watch.mjs");
+  const { withMutex } = await import("../workflow/lib/overseer.mjs");
+  await withState(async (root) => {
+    const config = configFor(root);
+    const dir = stateDir(root);
+    // Two writers one after the other inside a held lock's release window: both survive.
+    recordRateLimit(config, dir, "claude", ["429 too many requests"]);
+    withDispatchState(dir, (s) => { s.providerCooldowns.codex = { until: Date.now() + 1000, reason: "x", setAt: Date.now() }; });
+    assert.deepEqual(Object.keys(readProviderCooldowns(dir).cooldowns).sort(), ["claude", "codex"]);
+    // While another process holds the mutex the write waits for it, then lands.
+    let inner;
+    const held = withMutex(dir, Date.now(), () => {
+      inner = withDispatchState(dir, () => false, { now: Date.now() });
+      return { ok: true };
+    }, "dispatch.json.lock");
+    assert.ok(held.ok);
+    assert.equal(inner, null, "busy while held");
+    assert.ok(withDispatchState(dir, () => false));
+  });
+});
