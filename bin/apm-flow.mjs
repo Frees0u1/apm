@@ -6,7 +6,7 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import * as agy from "../workflow/lib/agysettings.mjs";
 import * as ci from "../workflow/lib/ci.mjs";
-import { CONFIG_PATH, ensureIgnored, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
+import { CONFIG_PATH, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
 import YAML from "yaml";
 import { dispatch } from "../workflow/lib/dispatch.mjs";
 import { failures, formatDoctor, runDoctor } from "../workflow/lib/doctor.mjs";
@@ -1495,18 +1495,35 @@ async function main() {
     case "identity": {
       if (sub === "path") return console.log(WRAPPER_DIR);
       if (sub === "token") {
-        if (flag("--optional")) {
-          let root;
-          try {
-            root = repoRoot();
-            const cfg = loadConfig(root);
-            if (cfg.identity !== "app") return;
-          } catch {
-            return;
-          }
-          return process.stdout.write(await token(repoSlug(root)));
+        // Reads only the identity keys, never the whole config: a newer config schema must not stop a token.
+        // APM_IDENTITY=app is a promise to write as the App: every problem is an error, never an empty token.
+        // The wrappers run this with APM_IDENTITY=human (so apm-flow's own gh/git skip them) and pass the caller's value on.
+        const forced = process.env.APM_IDENTITY === "app" || process.env.APM_IDENTITY_FORCED === "app";
+        const stop = (why) => {
+          console.error(`apm-flow identity: ${why}\nRefusing to fall back to your own GitHub login. Fix the App setup (apm-flow doctor, apm-flow identity guide), or run with APM_IDENTITY=human to write as yourself.`);
+          process.exit(1);
+        };
+        let root;
+        try {
+          root = repoRoot();
+        } catch (e) {
+          if (!flag("--optional")) throw e;
+          if (forced) stop("not inside a git repository, so there is no App to mint a token for");
+          return;
         }
-        return process.stdout.write(await token(repoSlug(repoRoot())));
+        let settings;
+        try {
+          settings = identitySettings(root);
+        } catch (e) {
+          if (!flag("--optional")) throw e;
+          return stop(e.message);
+        }
+        if (flag("--optional") && !forced && settings?.identity !== "app") return;
+        try {
+          return process.stdout.write(await token(repoSlug(root)));
+        } catch (e) {
+          return stop(`could not mint a GitHub App token: ${e.message}`);
+        }
       }
       if (sub === "facts") return console.log(JSON.stringify(await ident.appFacts(option("--slug", null) || repoSlug(repoRoot()))));
       return identityCommand(sub);

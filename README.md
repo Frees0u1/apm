@@ -36,7 +36,7 @@ APM (Agent Program Manager) takes on the coordination work of a technical progra
 - **GitHub-native state machine.** Issues and PRs move through explicit GitHub labels from the backlog through design, implementation, review, or a blocker. A maintainer approves a specific commit.
 - **Multi-agent orchestration across providers.** Use Claude Code, Codex, Antigravity CLI (`agy`), or a configured CLI. Set models, reasoning effort and quota pools by role, with configurable fallback when a provider reaches its limit.
 - **Three rounds of review and a CI gate.** The implementer runs a self-review, independent review in parallel and a final self-review. `apm-flow ci` checks the pushed head before it goes to the maintainer.
-- **Scheduled runs, bot identity and usage stats.** Run an interactive overseer or schedule `apm-flow dispatch`. Scope local permissions with `apm-flow permissions`, attribute agent work to a GitHub App, and track time, tokens and estimated cost by role with `apm-flow stats`.
+- **Scheduled runs, bot identity and usage stats.** Run an interactive overseer or schedule `apm-flow dispatch`. Scope local permissions with `apm-flow permissions`, attribute agent work to a GitHub App (agents never silently fall back to your own login), and track time, tokens and estimated cost by role with `apm-flow stats`.
 - **One-command repository setup.** `apm-flow setup` checks prerequisites, writes config, syncs labels, installs skills and runs doctor.
 - **Optional Paseo board.** Track each repository in its own lane, see active agents and blockers, open PR summaries, approve a specific commit or accept a design draft, preview new requests with screenshots, and inspect agent stats.
 
@@ -52,7 +52,7 @@ apm-flow setup
 
 Setup initializes the repository config, syncs GitHub labels, installs the skills it finds a provider for, and runs `apm-flow doctor`. If it prints `STOP`, follow the instruction and run setup again. Restart your agent session and ask it to run the `apm-setup` skill. See the [setup guide](docs/setup.md) for prerequisites, pinned installs and troubleshooting.
 
-To start an interactive overseer in that repository, run `APM_ROLE=overseer claude` and ask it to run the overseer. For scheduled runs, configure `apm-flow dispatch`. A GitHub App can give agents their own identity on GitHub. See [running the agents](docs/overseer.md) and [bot identity](docs/bot-identity.md).
+To start an interactive overseer in that repository, run `APM_ROLE=overseer claude` and ask it to run the overseer. For scheduled runs, configure `apm-flow dispatch`. A GitHub App can give agents their own identity on GitHub, and they never fall back to your login if its token cannot be minted. See [running the agents](docs/overseer.md) and [bot identity](docs/bot-identity.md).
 
 ## Optional visualization
 

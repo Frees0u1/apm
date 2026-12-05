@@ -3,6 +3,8 @@
 # the GitHub App (through gh's credential helper, which reads GH_TOKEN). In a human shell (or when APM_IDENTITY=human,
 # or outside an `identity: app` repository), passes straight through to the real git.
 self=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# The kit root through the physical path: a renamed or symlinked checkout directory still resolves.
+kit=$(CDPATH= cd -P -- "$self/../../.." && pwd -P)
 # Skip every apm-flow wrapper dir (a dev clone and a global install may both be on PATH and would exec each other).
 real=$(PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$self" | grep -v '/workflow/identity/bin/*$' | paste -sd: -) command -v git) || { echo "apm-flow: git not found on PATH" >&2; exit 127; }
 if [ "$APM_IDENTITY" != "human" ] && { [ "$APM_IDENTITY" = "app" ] || [ -n "$APM_ROLE$ANTIGRAVITY_AGENT$CLAUDECODE$CODEX_THREAD_ID$CODEX_SANDBOX$CODEX_CI$PASEO_AGENT_ID" ]; }; then
@@ -17,10 +19,14 @@ if [ "$APM_IDENTITY" != "human" ] && { [ "$APM_IDENTITY" = "app" ] || [ -n "$APM
   done
   case "$sub" in
     push|fetch|pull|clone|ls-remote)
-      tok=$(APM_IDENTITY=human node "$self/../../../bin/apm-flow.mjs" identity token --optional) || exit 1
+      # Fail closed: when the token cannot be minted, stop; never reach the remote with the person's own login.
+      tok=$(APM_IDENTITY=human APM_IDENTITY_FORCED=$APM_IDENTITY node "$kit/bin/apm-flow.mjs" identity token --optional) || { echo "apm-flow: git $sub not run: no GitHub App token (see the message above)" >&2; exit 1; }
       if [ -n "$tok" ]; then
         GH_TOKEN=$tok
         export GH_TOKEN
+      elif [ "$APM_IDENTITY" = "app" ]; then
+        echo "apm-flow: git $sub not run: APM_IDENTITY=app but no GitHub App token was minted" >&2
+        exit 1
       fi ;;
   esac
 fi

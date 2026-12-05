@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- Bot identity fails closed. With `identity: app` (or `APM_IDENTITY=app`), the `gh` wrapper and git's `push`, `fetch`, `pull`, `clone` and `ls-remote` stop with a clear error when the GitHub App token cannot be minted, instead of running as your own login. `apm-flow identity token` reads only `identity` and `appSlug`, so an unknown config key or label group from a newer branch no longer blocks or silently empties it. Local git commands and `gh --version` still work without a token. The wrappers resolve the kit through its physical path (renamed or symlinked checkouts, linked worktrees), and `apm-flow doctor` recognizes any wrapper directory (issue #114).
+
 ### Changed
 
 - Formal releases start from `0.6.0` and default to the next patch in the latest released series. Only the GitHub repository owner can authorize the next minor with an Approve review whose body is exactly `/release-minor X.Y.0`. Tagged release builds use the plain version. Later main builds retain their commit hash.
