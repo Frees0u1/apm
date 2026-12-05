@@ -1,47 +1,54 @@
 # Design review: inline UI comparisons and Figma Capture
 
-`Design` mode puts a design draft on a draft PR (`PendingDesign`, marker `<!-- apm:design-review -->`) before implementation ([states.md](states.md)). Every design draft must be reviewable directly from the rendered draft PR description and, when Figma is configured with a zero-credit Capture path, inspectable in Figma Design.
+`Design` mode puts a design draft on a draft PR (`PendingDesign`, marker `<!-- apm:design-review -->`) before implementation ([states.md](states.md)). The maintainer reviews the design from the rendered draft PR description, without checking anything out, and, when Figma is set up, inspects the captured UI in Figma Design.
 
 ## 1. Acceptance requirements
 
-These requirements apply to the **first design review and every revision** of a design draft PR:
+These hold for the **first design review and every revision** of a design draft. The design agent meets them before posting `apm:design-review`; the verifier and the maintainer check them before the design is accepted.
 
-1. **Inline Before and After screenshots in the draft PR description.** Embed labeled **Before** and **After** screenshots directly in the draft PR description, side by side or one after the other. The images must cover the same views and states at comparable viewport sizes and reflect the current proposal. On every revision, update the draft PR description itself rather than leaving updated screenshots only in a reply comment.
-2. **GitHub-hosted attachments; no review-only screenshot files in the diff.** Upload the screenshots as GitHub-hosted attachments so they render inline in the PR description (for example with `gh pr create --attach` or `gh pr edit --attach` on GitHub CLI 2.99.0+, which also rewrites matching local Markdown image paths in place, or via GitHub's PR web editor; see the [GitHub attachment guide](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli)). The PR diff must contain no screenshot files added solely for review; keep local capture files untracked and remove them during cleanup ([landing.md](landing.md) §2).
-3. **Zero-AI-credit Figma Capture when available.** When the Figma MCP server is configured and a Capture path is available that uses no Figma AI credits ([Figma Code to canvas](https://developers.figma.com/docs/figma-mcp-server/code-to-canvas/)), capture the running UI into Figma Design and include the resulting file or frame link in the draft PR description alongside the comparison (updated on every revision). Never use a Capture or generation path that spends Figma AI credits.
-4. **Explicit fallback when unavailable.** If Figma MCP is not configured or the zero-credit Capture path is unavailable, record that explicitly in the draft PR description alongside the comparison. The draft PR remains reviewable from the inline **Before** and **After** screenshots.
-5. **Reviewer check before acceptance.** Before accepting the design (converting the draft PR to Ready for review), the reviewer checks the rendered PR description on GitHub: confirming that the inline **Before** and **After** images render, cover the same views and states at comparable viewport sizes for the current proposal, that the PR diff adds no screenshot files solely for review, and that either the Figma file/frame link or the recorded reason for omitting Figma Capture is present.
+1. **Before and After, inline.** The draft PR description embeds labeled **Before** (the current UI) and **After** (the proposal) screenshots, side by side or one after the other. Both cover the same views and states (for example empty, loading, error, populated) at comparable viewport sizes, and the After images show the current proposal. A revision updates the description itself; new screenshots only in a reply comment do not count.
+2. **GitHub-hosted attachments, not files in the diff.** The screenshots are uploaded as GitHub attachments, so they render inline in the description. The PR diff adds no screenshot files solely for review. Keep local captures untracked and delete them when the run ends. Images the change itself ships (documentation figures, for example) are not review-only.
+3. **Figma Capture when it costs no AI credits.** When the Figma MCP server is set up and offers a Capture path that uses no Figma AI credits (section 3), the design agent captures the running After UI into Figma Design and puts the file or frame link in the description, next to the comparison, refreshed on every revision. It never uses a tool that spends Figma AI credits for this.
+4. **Recorded fallback.** When Figma is not set up, the zero-credit Capture path is unavailable, or the capture fails, the description says so in one line with the reason. The draft stays reviewable from the inline screenshots.
+5. **Reviewer check.** Before accepting (converting the draft to Ready for review), the reviewer reads the rendered description on GitHub: both images render, they match in views, states and viewport size, they show the current proposal, the diff adds no review-only screenshot files, and the Figma link or the recorded reason is there. The verifier checks the same on a design draft and fails it when one is missing.
 
-## 2. Draft PR description layout
+## 2. Attaching the screenshots
 
-Place the comparison and Figma status near the top of the draft PR description (side by side in a table, or stacked with clear **Before** and **After** headings):
+GitHub CLI can upload attachments with `--attach` on `gh pr create`, `gh pr edit` and `gh pr comment` ([GitHub attachment guide](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli)). Older releases lack the flag: check that `gh pr edit --help` lists `--attach`. Uploading needs push access to the repository.
+
+- Write the body with local image paths, e.g. `![Before: tasks board, 1280x800](shots/before-tasks.png)`, and pass each file with `--attach shots/before-tasks.png`. GitHub CLI uploads the file and rewrites the matching path in place to the hosted URL; attached files the body does not reference are appended at the end. Repeat `--attach` per file; the same file cannot be attached twice in one call.
+- Only image and media files are accepted.
+- A design agent whose `gh` has no `--attach` cannot meet requirement 2 headless. It blocks (`needs-user`: "upgrade GitHub CLI to a release with `--attach`, or attach the screenshots in the PR's web editor") instead of committing the images.
+
+A description layout that meets section 1:
 
 ```markdown
 ## Design comparison
 
-| View / state | Before | After |
+| View and state | Before | After |
 |---|---|---|
-| Tasks board (wide, 1280x800) | ![Before: tasks board](https://github.com/user-attachments/assets/...) | ![After: tasks board](https://github.com/user-attachments/assets/...) |
+| Tasks board, populated, 1280x800 | ![Before: tasks board](shots/before-tasks.png) | ![After: tasks board](shots/after-tasks.png) |
+| Tasks board, empty, 390x844 | ![Before: empty board, phone](shots/before-empty.png) | ![After: empty board, phone](shots/after-empty.png) |
 
 ## Figma
 
-- Capture: https://www.figma.com/design/<file-key>/<file-name>?node-id=<node-id>
-  <!-- Or, when unavailable: -->
-- Capture: Unavailable (zero-AI-credit Figma Capture path not configured/available; review from inline screenshots above).
+Capture: https://www.figma.com/design/<file-key>/<name>?node-id=<node-id>
+<!-- or, when there is none: -->
+Capture: none. <reason, e.g. "Figma MCP server not set up on this machine">; review from the screenshots above.
 ```
 
-## 3. Figma MCP server setup and zero-credit Capture
+## 3. Figma MCP server and zero-credit Capture
 
-Setting up the Figma MCP server is recommended (optional) for UI design reviews so reviewers can inspect captured designs as editable layers in Figma Design alongside the PR comparison. Configure it in your MCP client rather than in `.github/apm.yml`.
+Setting up the Figma MCP server is recommended, never required. It is configured in each person's MCP client (Claude Code, Codex and others), not in `.github/apm.yml`. Sources: [Figma MCP setup guide](https://help.figma.com/hc/en-us/articles/32132100833559-Get-started-with-the-Figma-MCP-server), [Code to canvas](https://developers.figma.com/docs/figma-mcp-server/code-to-canvas/), [Figma MCP FAQs](https://help.figma.com/hc/en-us/articles/39252411778583).
 
-### Quick setup tutorial
+1. **Connect.** Add Figma's remote server, `https://mcp.figma.com/mcp` (HTTP transport, recommended), to your MCP client, or install Figma's plugin for that client. Code to canvas needs the remote server; the desktop server (`http://127.0.0.1:3845/mcp`, running while the Figma app is open) does not offer it.
+2. **Sign in.** The first time the client connects, sign in to Figma when prompted and choose **Allow access**. A `whoami` tool call shows the signed-in account and its plan.
+3. **Destination-file access.** Capture writes to a new Figma Design file in your drafts, to an existing Figma Design file you can edit (give the agent its URL), or to the clipboard. Editing files outside your drafts needs a Full seat. For a team-shared review file, give the signed-in account edit access to it first.
+4. **AI credits and rate limits are different limits.**
+   - **Figma AI credits** are spent only by generative tools: `generate_image`, and `send_prompt` when the Figma Make agent creates or changes code. Never use them for design review.
+   - **MCP rate limits** cap tool calls per seat and plan, and apply to tools that read from Figma (`get_design_context` and the like). Tools that write to Figma, including `generate_figma_design` (Code to canvas) and `whoami`, are exempt. View and Collab seats get up to 20 tool calls a month in total.
+   - **Check the Capture path:** list the tools your connected Figma server exposes. Zero-credit Capture is available when `generate_figma_design` is listed and `whoami` shows a plan that includes Code to canvas (Starter, Professional, Education, Organization or Enterprise). Figma may change these terms; when its pages say a tool now spends credits, treat the path as unavailable.
+5. **Test capture.** Start the app, open one view in the browser, and ask the agent to capture it with `generate_figma_design` into a new file in your drafts. Open the file and check that the layers are there.
+6. **Find the link.** Open the captured file in Figma Design (the agent's result offers **Open file**), select the captured frame, and choose **Copy link to selection**. The `https://www.figma.com/design/<file-key>/…?node-id=…` link goes into the draft PR description.
 
-1. **Connect the Figma MCP server.** Add Figma's remote MCP server (`https://mcp.figma.com/mcp`, recommended) or the Figma desktop MCP server in your agent CLI or editor following the [Figma MCP setup guide](https://help.figma.com/hc/en-us/articles/32132100833559-Get-started-with-the-Figma-MCP-server).
-2. **Sign in.** Complete OAuth sign-in with your Figma account in your MCP client and confirm the connection is active (for example by running `whoami` or checking MCP server status in your client).
-3. **Confirm destination-file access.** Make sure the signed-in Figma account has edit access to the destination Figma Design file (or permission to create a new file in the target team or project) on a seat/plan that supports Figma Design editing and MCP access.
-4. **Check the available Capture path (AI credits vs. MCP rate limits).**
-   - **MCP rate limits** are per-seat, per-plan tool-call caps (per minute and per day or month) that apply mainly to read tools such as `get_design_context`. Write and capture tools such as `generate_figma_design` and `whoami` are tracked separately from (and generally exempt from) those read limits.
-   - **Figma AI credits** are a separate monthly credit pool consumed only by generative actions (such as `generate_image`, `generate_vector_illustration`, or Figma Make `send_prompt`).
-   - **How to check:** Inspect the tools exposed by your connected Figma MCP server and check your account status (`whoami`). Confirm that the Code to canvas Capture tool (for example `generate_figma_design`, which captures the running browser UI into editable Figma Design layers) is available under the zero-credit path documented in [Figma Code to canvas](https://developers.figma.com/docs/figma-mcp-server/code-to-canvas/) for your plan and seat, without invoking generative AI-credit tools. If no zero-credit Capture path is available, do not spend AI credits; record that in the PR description instead.
-5. **Run a test capture.** Start your app or open a running UI view in the browser, run a test Code to canvas capture into a scratch or test Figma Design file/page, and verify the frame appears in Figma Design.
-6. **Find the resulting Figma link.** Copy the file or frame URL returned directly by the capture tool, or open the file in Figma Design, right-click the captured frame or section, and choose **Copy link to selection** (a `https://www.figma.com/design/<file-key>/...?node-id=...` link). Paste that link into the draft PR description alongside the **Before** and **After** comparison.
+Captured layers are flat: they are not linked to the team's component libraries. They are for inspecting the proposal, not a replacement for the screenshots.

@@ -161,3 +161,15 @@ test("headless access: detected from the providers' own settings files", async (
   // Codex CLI 0.173.0 has no `exec --full-auto`; the default uses the explicit sandbox flag.
   assert.deepEqual(PROVIDERS.codex.command.slice(0, 4), ["codex", "exec", "--sandbox", "workspace-write"]);
 });
+
+test("design review: README, spec, skills and verifier state the same requirements", () => {
+  const read = (rel) => fs.readFileSync(path.join(KIT_ROOT, "..", rel), "utf8");
+  const files = ["README.md", "workflow/spec/states.md", "skills/apm-work-issue/SKILL.md", "skills/apm-overseer/SKILL.md", "agents/apm-verifier.md"];
+  for (const rel of files) {
+    const text = read(rel);
+    assert.match(text, /design-review\.md/, `${rel} links the design review spec`);
+    for (const term of ["**Before**", "**After**", "Figma"]) assert.ok(text.includes(term), `${rel} names ${term}`);
+  }
+  const spec = read("workflow/spec/design-review.md");
+  for (const term of ["every revision", "GitHub attachments", "no screenshot files", "AI credits", "rate limits", "generate_figma_design", "Copy link to selection"]) assert.ok(spec.includes(term), `design-review.md covers ${term}`);
+});
