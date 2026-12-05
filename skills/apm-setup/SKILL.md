@@ -13,7 +13,7 @@ Every step is idempotent: check first, change only what is missing, and never ov
 
 The mechanical part is a script; run it before anything else and let it lead:
 
-1. If `apm-flow` is not found, install it: `npm install -g github:Frees0u1/paseo-apm` (Node.js 22+ and git needed; see step 2 if they are missing). A fork uses its own owner; pin a release with `#v<version>`.
+1. If `apm-flow` is not found, install it: `npm install -g github:Frees0u1/apm` (Node.js 22+ and git needed; see step 2 if they are missing). A fork uses its own owner; pin a release with `#v<version>`.
 2. In the repository's primary checkout, run `apm-flow setup` (add `--prune-labels` if the maintainer wants unused unlisted GitHub labels removed). In order, it:
    - checks the tools, the `gh` sign-in and push access;
    - runs `apm-flow init`, `apm-flow labels sync` and `apm-flow skills install` for the agent CLIs it finds;
@@ -30,7 +30,7 @@ The steps below say what the script does and what it cannot: judgment and the ma
 | Node.js 22+ | `node --version` | ask the maintainer to install it (nodejs.org or their package manager) |
 | git | `git --version` | ask the maintainer to install it |
 | GitHub CLI 2.48+ | `gh --version` | https://cli.github.com |
-| apm-flow | `apm-flow version` | `npm install -g github:Frees0u1/paseo-apm` (a release: `#v<version>`); in a clone of the kit, `npm install -g .` |
+| apm-flow | `apm-flow version` | `npm install -g github:Frees0u1/apm` (a release: `#v<version>`); in a clone of the kit, `npm install -g .` |
 | the agent CLI for each provider in use | `claude --version`, `codex --version`, … | the provider's install docs |
 
 After upgrading apm-flow, always do step 6 again, because installed skills carry the version they were built for. Keep exactly one copy of the CLI on PATH (check with `which -a apm-flow`): agents may run with another PATH than your shell, for example with a tool's own Node first, and an old copy there misreads the config. `apm-flow doctor` warns about extra copies.

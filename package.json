@@ -38,7 +38,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Frees0u1/paseo-apm.git"
+    "url": "git+https://github.com/Frees0u1/apm.git"
   },
   "type": "module",
   "dependencies": {

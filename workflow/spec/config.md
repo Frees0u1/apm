@@ -13,6 +13,8 @@ The effective config is the personal file layered over the example: mappings mer
 
 A repository from before the split commits `.github/apm.yml` and has no example. It keeps working; `git mv .github/apm.yml .github/apm.example.yml` in a PR converts it, after which `apm-flow init` writes each developer's own file.
 
+After a GitHub repository rename, update the checkout's `origin` and the repository entry in the APM board's Settings. The CLI derives the runtime state directory (`${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<repo>/`) and GitHub App key directory (`${XDG_CONFIG_HOME:-~/.config}/apm/app/<owner>-<repo>/`) from the remote. With the overseer and workers stopped, move those directories or give the new name a symlink to the existing directory. Local provider permission profiles are keyed by the checkout's Git common directory. Update any rules that explicitly name the old repository, then run `apm-flow doctor` from the checkout.
+
 Every key is optional except `maintainers` and `labels`.
 
 | Key | Default | Meaning |
