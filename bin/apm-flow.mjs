@@ -755,7 +755,8 @@ function reportCommand(sub) {
     let run = runOpt ?? null;
     if (role && (since === null || run === null)) {
       const file = path.join(stateDir(repoRoot()), "agents.md");
-      const ledgerRef = issue ? `#${issue}` : number ? `#${number}` : `PR #${pr}`;
+      // An agent PR's line is keyed by its issue (the verifier's), a stand-alone PR's by itself (ledger.mjs).
+      const ledgerRef = issue ? `#${issue}` : number ? `#${number}` : agentsLedger.refFor(config, gh, { pr });
       const line = (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "").split("\n").find((l) => l.startsWith(`${ledgerRef} ${role} `));
       const entry = agentsLedger.parseLedgerLine(line);
       if (entry && ["running", "invalid", "stuck"].includes(entry.status) && (!agent || !entry.id || entry.id === agent)) {
