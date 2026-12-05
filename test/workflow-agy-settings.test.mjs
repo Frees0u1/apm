@@ -32,6 +32,9 @@ test("agy settings: the kit's defaults and this repository's file are valid, nar
       assert.ok(allow.includes("write_file(/r/.worktrees/issue-1)") && allow.includes("command(git push)") && allow.some((r) => r.startsWith("command(npm test")), `${name} ${role}`);
       assert.ok(!allow.includes("write_file(/r)"), `${name} ${role} writes only its worktree`);
     }
+    assert.ok(!renderRules(spec, "implementer", vars).allow.includes("command(gh pr merge)"), `${name}: only the lander merges`);
+    assert.ok(renderRules(spec, "lander", vars).allow.includes("command(gh pr merge)"), name);
+    assert.ok(!renderRules(spec, "verifier", vars).allow.includes("command(apm-flow quota)"), `${name}: quota set writes`);
     // No real home paths, logins or emails in the committed files: paths are placeholders.
     assert.doesNotMatch(JSON.stringify(spec), /\/Users\/|\/home\/|@[a-z0-9-]+\.[a-z]/i, name);
   }
@@ -42,6 +45,9 @@ test("agy settings: placeholders fill in, a rule with an empty one is left out, 
   assert.deepEqual(renderRules(spec, "verifier", vars), { allow: ["read_file(/r)", "command(npm test)"], deny: ["command(sudo)"] });
   assert.deepEqual(renderRules(spec, "verifier", { ...vars, test: "" }).allow, ["read_file(/r)"]);
   assert.throws(() => renderRules(spec, "lander", vars), /no rules for role "lander"/);
+  // A deny rule is never dropped: that would widen access.
+  const denies = { groups: { a: { allow: [], deny: ["command({test})"] } }, roles: { verifier: ["a"] } };
+  assert.throws(() => renderRules(denies, "verifier", { ...vars, test: "" }), /deny rule "command\(\{test\}\)" has an empty placeholder/);
 });
 
 test("agy settings: validation names each problem; wildcards are found", () => {
@@ -53,7 +59,10 @@ test("agy settings: validation names each problem; wildcards are found", () => {
   assert.ok(bad.includes("roles.lander must be a list of group names"));
   assert.ok(bad.includes('"oops" is not an action(target) rule'));
   assert.ok(bad.includes('"read_file({home})" uses an unknown placeholder {home}'));
-  assert.deepEqual(wildcardRules({ groups: { a: { allow: ["read_file(*)", "command( * )", "write_file(/)", "command(git diff)"], deny: ["command(*)"] } } }), ["read_file(*)", "command( * )", "write_file(/)", "command(*)"]);
+  assert.ok(validateSettings({ groups: { a: { allow: ["read_file({repo}/..)", "read_file(../x)", "read_file(/a..b)"] } }, roles: {} }).includes('"read_file(../x)" climbs out with ..: name the directory itself'));
+  assert.equal(validateSettings({ groups: { a: { allow: ["read_file({repo}/..)", "read_file(/a..b)"] } }, roles: {} }).filter((p) => p.includes("climbs")).length, 1);
+  // Deny lists do not count: denying everything is safe.
+  assert.deepEqual(wildcardRules({ groups: { a: { allow: ["read_file(*)", "command( * )", "write_file(/)", "command(**)", "read_file(/**)", "command(git diff)"], deny: ["command(*)"] } } }), ["read_file(*)", "command( * )", "write_file(/)", "command(**)", "read_file(/**)"]);
 });
 
 test("agy settings: --settings is added once, never over a command's own", () => {

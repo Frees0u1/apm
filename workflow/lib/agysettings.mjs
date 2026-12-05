@@ -6,6 +6,7 @@
 // rule paths must be absolute real paths (no `~`, no variables, no `..`), and a path rule covers everything inside it.
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 // config.mjs imports review.mjs, which imports this module: take only functions from it, used after loading.
@@ -47,6 +48,8 @@ export function validateSettings(spec) {
   for (const rule of allRules(spec)) {
     if (!/^[a-z_]+\(.+\)$/.test(rule)) problems.push(`"${rule}" is not an action(target) rule`);
     for (const [, name] of rule.matchAll(/\{(\w+)\}/g)) if (!PLACEHOLDERS.includes(name)) problems.push(`"${rule}" uses an unknown placeholder {${name}}`);
+    const target = /^(read_file|write_file)\((.*)\)$/.exec(rule)?.[2];
+    if (target?.split("/").includes("..")) problems.push(`"${rule}" climbs out with ..: name the directory itself`);
   }
   return problems;
 }
@@ -54,7 +57,8 @@ export function validateSettings(spec) {
 const allRules = (spec) => Object.values(spec?.groups || {}).flatMap((g) => [...(Array.isArray(g?.allow) ? g.allow : []), ...(Array.isArray(g?.deny) ? g.deny : [])]).filter((r) => typeof r === "string");
 
 // Rules that match everything in their namespace: agy's guidance forbids them, and so does the kit.
-export const wildcardRules = (spec) => [...new Set(allRules(spec).filter((r) => /^[a-z_]+\(\s*(\*|\/)\s*\)$/.test(r)))];
+// Only allow lists count: a deny rule of command(*) is a safe choice. A target made only of `*` and `/` matches everything.
+export const wildcardRules = (spec) => [...new Set(Object.values(spec?.groups || {}).flatMap((g) => (Array.isArray(g?.allow) ? g.allow : [])).filter((r) => typeof r === "string" && /^[a-z_]+\(\s*[*/]+\s*\)$/.test(r)))];
 
 export function loadSettings(root) {
   const { file, source } = settingsSource(root);
@@ -87,7 +91,12 @@ export function renderRules(spec, role, vars) {
     });
     return empty ? null : out;
   };
-  const pick = (key) => [...new Set(groups.flatMap((g) => (spec.groups[g]?.[key] || []).map(fill)).filter(Boolean))];
+  // An allow rule without its value grants nothing and is left out; a deny rule must never vanish, so it is an error.
+  const pick = (key) => [...new Set(groups.flatMap((g) => (spec.groups[g]?.[key] || []).map((rule) => {
+    const out = fill(rule);
+    if (out === null && key === "deny") throw new Error(`${AGY_SETTINGS_PATH}: deny rule "${rule}" has an empty placeholder on this machine`);
+    return out;
+  })).filter(Boolean))];
   return { allow: pick("allow"), deny: pick("deny") };
 }
 
@@ -96,7 +105,8 @@ export function placeholderValues(config, cwd) {
   const root = primaryRoot(cwd);
   // The user skills directory, where agy's apm-verifier and the other skills are installed (as in skills.mjs).
   const own = config.providers?.agy?.skillsDir?.user;
-  const skills = typeof own === "string" && own ? (own.startsWith("~/") ? path.join(process.env.HOME || "", own.slice(2)) : own) : PROVIDERS.agy.skillsDir.user();
+  const home = process.env.HOME || os.homedir();
+  const skills = typeof own === "string" && own ? (own === "~" || own.startsWith("~/") ? path.join(home, own.slice(2)) : path.resolve(root, own)) : PROVIDERS.agy.skillsDir.user();
   return {
     repo: realPath(root),
     worktree: realPath(cwd),

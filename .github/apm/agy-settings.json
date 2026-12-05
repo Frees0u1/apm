@@ -50,7 +50,7 @@
       ]
     },
     "write": {
-      "description": "Changes code and GitHub: edits in the run's own worktree, and the git, gh and apm-flow writes the apm-work-issue and apm-polish-pr skills use. Also the post-merge steps in .github/apm/post-merge.md.",
+      "description": "Changes code and GitHub: edits in the run's own worktree, and the git, gh and apm-flow writes the apm-work-issue and apm-polish-pr skills use.",
       "allow": [
         "write_file({worktree})",
         "command(git add)",
@@ -70,7 +70,6 @@
         "command(gh pr create)",
         "command(gh pr edit)",
         "command(gh pr comment)",
-        "command(gh pr merge)",
         "command(gh issue edit)",
         "command(gh issue comment)",
         "command(gh issue create)",
@@ -79,7 +78,13 @@
         "command(apm-flow pr-label)",
         "command(apm-flow report post)",
         "command(apm-flow review plan)",
-        "command(npm ci)",
+        "command(npm ci)"
+      ]
+    },
+    "land": {
+      "description": "Landing: the merge and the post-merge steps in .github/apm/post-merge.md. Only the lander has it.",
+      "allow": [
+        "command(gh pr merge)",
         "command(paseo plugin reload apm)"
       ]
     }
@@ -89,6 +94,6 @@
     "reviewer": ["read"],
     "planner": ["read"],
     "implementer": ["read", "tests", "write"],
-    "lander": ["read", "tests", "write"]
+    "lander": ["read", "tests", "write", "land"]
   }
 }

@@ -1078,7 +1078,7 @@ async function main() {
       // A headless agy reviewer gets the repository's read-only rules for this checkout (issue #58).
       let slices;
       try {
-        slices = review.plan(config, review.changedFiles(config.root, base), { base, settingsFor: (p) => agy.settingsFor(config, p, "reviewer", process.cwd()) });
+        slices = review.plan(config, review.changedFiles(config.root, base), { base, settingsFor: (p) => agy.settingsFor(config, p, "reviewer", config.root) });
       } catch (e) {
         fail(e.message);
       }
