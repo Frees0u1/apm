@@ -94,6 +94,20 @@ export function prColumn(
   return (verdict === "pass" && states.includes(WORKING_STATE)) || !states.length ? "review" : "working";
 }
 
+// The merge lock as workflow/lib/mergelock.mjs writes it (merge-lock.json in the repository's state directory).
+export type MergeLock = { pr: number; fleet?: boolean; host?: string; since?: string; seen?: string };
+// workflow/lib/mergelock.mjs STALE_MS: a lock not refreshed for two hours belongs to a lander that died.
+export const MERGE_LOCK_STALE_MS = 2 * 3600_000;
+
+// Why an approved PR waits in Pending merge (Pr.queued): another PR holds the merge lock, and while it lands an
+// upgrade (--fleet) the overseer starts no agent at all. Null with no lock, a stale one, or the PR's own lock (it is landing).
+export function queuedReason(lock: MergeLock | null, pr: number, now = Date.now()): string | null {
+  if (!lock || typeof lock.pr !== "number" || lock.pr === pr) return null;
+  const at = Date.parse(lock.seen || lock.since || "");
+  if (!(now - at < MERGE_LOCK_STALE_MS)) return null;
+  return lock.fleet ? `PR #${lock.pr} is landing an upgrade, no agent starts until it is done` : `PR #${lock.pr} is landing`;
+}
+
 // gh's stderr when there is no usable login: no account at all, or the configured ghUser is not logged in.
 export const signedOut = (stderr: string) => /gh auth login|no oauth token found/i.test(stderr);
 

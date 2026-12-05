@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { MergeLock } from "./logic";
 import { itemAgents, parseLedger, type LedgerAgent } from "../shared/agents.ts";
 
 // workflow/lib/overseer.mjs STALE_MS: a claim not refreshed for an hour belongs to an overseer that is gone.
@@ -63,6 +64,18 @@ export function repoAgents(repo: string, base = stateBase(), now = Date.now()): 
   const archived = subdirs(path.join(dir, "previous")).slice(-MAX_ARCHIVES).flatMap((d) => parseLedger(read(path.join(d, "agents.md")) ?? "", false));
   const current = parseLedger(read(path.join(dir, "agents.md")) ?? "", fresh);
   return { ledger: [...archived, ...current], overseer: paseoAgentId };
+}
+
+// The merge lock `apm-flow merge-lock` holds for this repository on this host, or null (none or unreadable).
+export function mergeLockOf(repo: string, base = stateBase()): MergeLock | null {
+  const dir = stateDirOf(repo, base);
+  if (!dir) return null;
+  try {
+    const l = JSON.parse(read(path.join(dir, "merge-lock.json")) ?? "null");
+    return l && typeof l === "object" ? (l as MergeLock) : null;
+  } catch {
+    return null;
+  }
 }
 
 export const agentsOf = (r: RepoAgents, numbers: number | number[]) =>

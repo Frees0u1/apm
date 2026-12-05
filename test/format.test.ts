@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { age, enterChoice, errorText, firstLine, matchesRepo, neededPreview } from "../client/format.ts";
+import { age, enterChoice, errorText, firstLine, matchesRepo, neededPreview, stageOf } from "../client/format.ts";
 import { bodyExcerpt } from "../server/logic.ts";
 
 test("card age is compact and rounds down", () => {
@@ -51,4 +51,13 @@ test("error text drops the RPC transport wrapper", () => {
   assert.equal(errorText("Request failed: You can't approve your own pull request. (requestType=plugin.rpc.invoke.request code=handler_error)"), "You can't approve your own pull request.");
   assert.equal(errorText("gh is not signed in"), "gh is not signed in");
   assert.equal(errorText("Plain reason"), "Plain reason");
+});
+
+test("stageOf: a blocked PR waits on the maintainer, an approved PR behind another landing is queued", () => {
+  const pr = { column: "working", draft: false, state: "Blocked", blocked: true, queued: null } as const;
+  assert.equal(stageOf(pr), "Waiting on maintainer");
+  assert.equal(stageOf({ ...pr, state: "Working", blocked: false }), "Coding");
+  assert.equal(stageOf({ ...pr, column: "merge", state: "PendingReview", blocked: false }), null);
+  assert.equal(stageOf({ ...pr, column: "merge", blocked: false, queued: "PR #7 is landing" }), "Queued: PR #7 is landing");
+  assert.equal(stageOf({ ...pr, column: "review", blocked: false, state: "PendingReview" }), "Code review");
 });
