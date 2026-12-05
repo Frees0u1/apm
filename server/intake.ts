@@ -6,7 +6,7 @@ import type { PaseoAgent, PaseoAgentHandle, PaseoApi } from "@getpaseo/client";
 import {
   buildBody, changeLine, createLabels, draftPrompt, FILING_TIMEOUT_MS, firstLineOf, ISSUE_CARD_KIND, issueTypeOf, markerOf, parseAnswer,
   patchLabels, REQUEST_TTL_MS, stripMarkers, SUGGESTED_GROUPS, answerJsonSchema,
-  type Answer, type IssueCard, type RequestRow, type Settings, type Workflow,
+  type Answer, type IssueCard, type RequestImage, type RequestRow, type Settings, type Workflow,
 } from "../shared/contracts.ts";
 import type { RepoFormats } from "./formats.ts";
 
@@ -24,8 +24,13 @@ export type IntakeDeps = {
   notify(n: Notice): Promise<unknown>;
   // Makes the empty scratch directory for a request and returns its path (~/.cache/apm/requests/<id>).
   scratch(id: string): Promise<string>;
-  // Removes that directory once the request has left the list.
+  // Removes that directory, and the request's images, once the request has left the list.
   discard?(id: string): Promise<void>;
+  // A request's images, kept outside its scratch directory so Retry passes them to the next agent; [] when it has none.
+  saveImages(id: string, images: RequestImage[]): Promise<void>;
+  loadImages(id: string): Promise<RequestImage[]>;
+  // Removes them once the issue is filed: later changes go to the same agent, which already holds them.
+  dropImages(id: string): Promise<void>;
   // The owner/name of a checkout's origin remote, for /request typed in an agent's composer; null when none.
   remoteOf(cwd: string): Promise<string | null>;
   now(): number;
@@ -155,12 +160,13 @@ export function createIntake(deps: IntakeDeps) {
     if (!model) throw new Error(`${current} lists no models on this host`);
     const [workflow, formats] = await Promise.all([deps.workflow(meta.repo), deps.formats(meta.repo)]);
     const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group));
-    const prompt = draftPrompt({ repo: meta.repo, text: meta.text, formats: formats.formats, labels: workflow.labels, intake: workflow.intake });
+    const images = await deps.loadImages(meta.id);
+    const prompt = draftPrompt({ repo: meta.repo, text: meta.text, formats: formats.formats, labels: workflow.labels, intake: workflow.intake, images: images.length });
     const cwd = await deps.scratch(meta.id);
     const handle = await api.agents.create({
       idempotencyKey: `${meta.id}:${meta.attempt}`,
       config: { provider: `${current}/${model}`, modeId: mode },
-      cwd, prompt, background: true,
+      cwd, prompt, background: true, ...(images.length ? { images } : {}),
       outputSchema: answerJsonSchema(formats.formats.map((f) => f.name), allowed.map((l) => l.name)),
       title: `Request: ${firstLineOf(meta.text, 60)}`,
       labels: { [META_KEY]: meta.repo },
@@ -273,6 +279,7 @@ export function createIntake(deps: IntakeDeps) {
     Object.assign(meta, { filed: n.number, url: n.html_url, title: n.title, state, appliedTurnId: turnId });
     await save(h, meta);
     setRow(meta, h.id);
+    await deps.dropImages(meta.id).catch((e) => log(`images: ${(e as Error).message}`));
     meta.similar = await similar(meta.repo, n.title, n.number);
     if (meta.similar.length) {
       await save(h, meta);
@@ -476,7 +483,7 @@ export function createIntake(deps: IntakeDeps) {
     reconcile,
 
     // Returns once the agent is started; waiting and filing go on in the background.
-    async submit(api: Api, input: { repo?: string; cwd?: string; text: string; requestId: string }): Promise<{ repo: string }> {
+    async submit(api: Api, input: { repo?: string; cwd?: string; text: string; requestId: string; images?: RequestImage[] }): Promise<{ repo: string }> {
       touch(api);
       const repo = await repoOf(input);
       const known = rows.get(input.requestId);
@@ -490,8 +497,11 @@ export function createIntake(deps: IntakeDeps) {
         if (rows.has(meta.id)) return started();
         let h: PaseoAgentHandle;
         try {
+          if (input.images?.length) await deps.saveImages(meta.id, input.images);
           h = await start(api, meta);
         } catch (e) {
+          // No agent holds this request, so nothing would ever remove its images; a resend brings them again.
+          await deps.discard?.(meta.id).catch(() => {});
           return refused(e);
         }
         started();

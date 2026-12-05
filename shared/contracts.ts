@@ -1,7 +1,7 @@
 import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 import { AGENT_ROLES } from "./agents.ts";
-import { intakeSchema, labelSchema, requestIdPattern, requestRowSchema } from "./request.ts";
+import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema } from "./request.ts";
 
 export * from "./request.ts";
 
@@ -354,9 +354,13 @@ export const prSummary = defineRpc({
 
 const requestId = z.string().regex(requestIdPattern, "Not a request id");
 // Starts the drafting agent and returns at once. repo, or cwd: a checkout of a board repository (the /request command).
+// images: for the drafting agent only, never uploaded to GitHub (issue #57).
 export const submitRequest = defineRpc({
   name: "apm.request.submit",
-  input: z.object({ repo: z.string().optional(), cwd: z.string().optional(), text: z.string().trim().min(1), requestId }),
+  input: z.object({
+    repo: z.string().optional(), cwd: z.string().optional(), text: z.string().trim().min(1), requestId,
+    images: z.array(requestImageSchema).max(MAX_IMAGES).optional(),
+  }),
   output: z.object({ repo: z.string() }),
 });
 // After an agent failure: a new agent (next attempt) with the same words. After a GitHub failure: the stored draft again.

@@ -13,11 +13,13 @@ import { readLegacy, readSettings, useStore } from "./server/config";
 import { checkRepo, gh, whoami as ghWhoami } from "./server/gh";
 import { allWorkflows, clearWorkflowCache, repoWorkflow } from "./server/workflow";
 import { clearFormatCache, repoFormats as formatsOf } from "./server/formats";
+import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
 import { remoteRepo } from "./server/logic";
 import { readOverseers } from "./server/overseer";
 
 const run = promisify(execFile);
+const cache = join(homedir(), ".cache", "apm");
 
 export default function contribute(server: PluginServerContext) {
   useStore(server.registerSettings(apmSettings));
@@ -32,11 +34,17 @@ export default function contribute(server: PluginServerContext) {
     formats: formatsOf,
     notify: (n) => server.notifications.send(n),
     scratch: async (id) => {
-      const dir = join(homedir(), ".cache", "apm", "requests", id);
+      const dir = join(cache, "requests", id);
       await mkdir(dir, { recursive: true });
       return dir;
     },
-    discard: (id) => rm(join(homedir(), ".cache", "apm", "requests", id), { recursive: true, force: true }),
+    discard: async (id) => {
+      await rm(join(cache, "requests", id), { recursive: true, force: true });
+      await rm(join(cache, "request-images", id), { recursive: true, force: true });
+    },
+    saveImages: (id, images) => saveImages(join(cache, "request-images", id), images),
+    loadImages: (id) => loadImages(join(cache, "request-images", id)),
+    dropImages: (id) => rm(join(cache, "request-images", id), { recursive: true, force: true }),
     remoteOf: async (cwd) => {
       try {
         return remoteRepo((await run("git", ["-C", cwd, "remote", "get-url", "origin"])).stdout);
@@ -50,7 +58,7 @@ export default function contribute(server: PluginServerContext) {
   const stopHook = server.addHook("agent.turn.after", async (payload, { paseo }) => {
     await intake.onTurn(paseo, payload);
   });
-  server.handle(submitRequest, ({ repo, cwd, text, requestId }, { paseo }) => intake.submit(paseo, { repo, cwd, text, requestId }));
+  server.handle(submitRequest, ({ repo, cwd, text, requestId, images }, { paseo }) => intake.submit(paseo, { repo, cwd, text, requestId, images }));
   server.handle(retryRequest, async ({ requestId }, { paseo }) => {
     await intake.retry(paseo, requestId);
     return { ok: true as const };
