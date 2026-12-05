@@ -414,7 +414,7 @@ function IssueCard(p: { issue: Issue; stage: string | null; working: boolean; bl
     <Draggable id={keyOf(issue)} reduceMotion={reduceMotion} onStart={p.onDragStart} onEnd={p.onDragEnd}>
       <Card outlined={highlight === keyOf(issue)}>
         <TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} />
-        <IssueChips chips={issue.chips} skip={stage} />
+        <IssueChips chips={issue.chips} />
         {p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, minHeight: 24 }}>
           {stage ? <StageChip label={stage} /> : null}
@@ -441,10 +441,9 @@ function IssueCard(p: { issue: Issue; stage: string | null; working: boolean; bl
 
 // Priority, size, issue type and mode (shared/chips.ts): a wrapping row of small chips under the title, the first two
 // priorities in the status colors (already readable in the column's tone), the rest outlined; "+N" names what is left.
-// A chip that repeats the stage chip (mode Design in the Working column's Design stage) is left out.
-function IssueChips({ chips, skip }: { chips: Issue["chips"]; skip: string | null }) {
+function IssueChips({ chips }: { chips: Issue["chips"] }) {
   const { c } = useUi();
-  const shown = chips.shown.filter((x) => x.text !== skip), more = chips.more.length;
+  const { shown } = chips, more = chips.more.length;
   if (!shown.length && !more) return null;
   return (
     <View accessible accessibilityLabel={[...shown, ...chips.more].map((x) => `${x.kind} ${x.text}`).join(", ")}

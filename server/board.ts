@@ -11,9 +11,14 @@ const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels
 type RawIssue = { number: number; title: string; url: string; labels: Label[]; updatedAt: string; issueType?: { name: string } | string | null };
 const ISSUE_FIELDS = "number,title,url,labels,updatedAt";
 // issueType needs a recent gh; an older one refuses the field, and the board then shows no type chip instead of no cards.
+// The refusal is remembered, so later loads do not ask twice.
+let noIssueType = false;
 const ghIssues = async <T>(args: string[]): Promise<T> => {
-  try { return await ghJson<T>([...args, "--json", `${ISSUE_FIELDS},issueType`]); }
-  catch (e) { if (!/unknown json field/i.test(String((e as Error).message))) throw e; return ghJson<T>([...args, "--json", ISSUE_FIELDS]); }
+  if (!noIssueType) {
+    try { return await ghJson<T>([...args, "--json", `${ISSUE_FIELDS},issueType`]); }
+    catch (e) { if (!/unknown.*field|issueType/i.test(String((e as Error).message))) throw e; noIssueType = true; }
+  }
+  return ghJson<T>([...args, "--json", ISSUE_FIELDS]);
 };
 // The chips come from the same list read: labels and issue type, no call per card.
 const toIssue = (repo: string, config: Workflow, i: RawIssue): Issue => {
@@ -21,7 +26,8 @@ const toIssue = (repo: string, config: Workflow, i: RawIssue): Issue => {
   const type = (typeof i.issueType === "string" ? i.issueType : i.issueType?.name) || null;
   return {
     repo, number: i.number, title: i.title, url: i.url, state, updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null, agents: [],
-    chips: issueChips(i.labels.map((l) => l.name), type, config.labels),
+    // The stage chip of a PendingDesign card says "Design" (client Screen.tsx): a mode label of that name would repeat it.
+    chips: issueChips(i.labels.map((l) => l.name), type, config.labels, state?.toLowerCase() === "pendingdesign" ? "Design" : null),
   };
 };
 

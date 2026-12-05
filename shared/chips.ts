@@ -15,8 +15,9 @@ export const MAX_CHIPS = 3;
 export const chipText = (label: string) => label.replace(/^[A-Za-z][\w -]*:\s*/, "") || label;
 
 // labels: the issue's label names; issueType: its native type or null; repoLabels: the repository's labels with their
-// groups (a repository without a group simply gets no chip for it). At most `max` chips are shown, the rest are returned in `more` (the card's "+N").
-export function issueChips(labels: readonly string[], issueType: string | null, repoLabels: readonly RepoLabel[], max = MAX_CHIPS): Chips {
+// groups, listed highest priority first (a repository without a group simply gets no chip for it); skip: the stage chip
+// the card already shows, so a mode chip with the same text is left out. At most `max` chips are shown, the rest are returned in `more` (the card's "+N").
+export function issueChips(labels: readonly string[], issueType: string | null, repoLabels: readonly RepoLabel[], skip: string | null = null, max = MAX_CHIPS): Chips {
   const has = new Set(labels);
   const inGroup = (group: RepoLabel["group"]) => repoLabels.filter((l) => l.group === group && has.has(l.name));
   const all: Chip[] = [];
@@ -28,7 +29,7 @@ export function issueChips(labels: readonly string[], issueType: string | null, 
   // A bare "M" says little: keep a size's key, "Size M".
   for (const l of inGroup("size")) all.push({ kind: "size", text: l.name.replace(/:\s*/, " "), emphasis: null });
   if (issueType) all.push({ kind: "type", text: issueType, emphasis: null });
-  for (const l of inGroup("mode")) all.push({ kind: "mode", text: chipText(l.name), emphasis: null });
+  for (const l of inGroup("mode")) if (chipText(l.name) !== skip) all.push({ kind: "mode", text: chipText(l.name), emphasis: null });
   const n = Math.max(0, max);
   return { shown: all.slice(0, n), more: all.slice(n) };
 }
