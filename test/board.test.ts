@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acceptRefusal, blockerOf, bodyExcerpt, changesRequested, checksOf, verdictPassed, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
+import { acceptRefusal, blockerOf, bodyExcerpt, changesRequested, checksOf, verdictPassed, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
 import { BLOCKED_TEMPLATE, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, issueStage, moveRefusal, importLegacy, markerRegex, settingsSchema, STALE_DESIGN, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema } from "../shared/contracts.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
@@ -12,6 +12,14 @@ test("moving swaps only the state label and keeps the others", () => {
   assert.deepEqual(labelEdits(S, ["Todo", "Doing"], "Doing"), ["--remove-label", "Todo"]); // repairs an issue with two states
   assert.deepEqual(labelEdits(S, ["Doing"], "Doing"), []);
   assert.deepEqual(labelEdits(S, [], "Todo"), ["--add-label", "Todo"]);
+});
+
+test("prLinkedIssues extracts issue numbers from branch prefix and same-repo closing keywords", () => {
+  assert.deepEqual(prLinkedIssues("acme/widgets", "agent/issue-72", "Summary\n\nCloses #72\nFixes #10", "agent/issue-"), [72, 10]);
+  assert.deepEqual(prLinkedIssues("acme/widgets", "feat/other", "Resolves: Acme/Widgets#15 and closes other/repo#99", "agent/issue-"), [15]);
+  assert.deepEqual(prLinkedIssues("acme/widgets", "feat/url", "Fixes https://github.com/acme/widgets/issues/21 and closes https://github.com/other/repo/issues/22", "agent/issue-"), [21]);
+  assert.deepEqual(prLinkedIssues("acme/widgets", "agent/issue-72-extra", "", "agent/issue-"), []);
+  assert.deepEqual(prLinkedIssues("acme/widgets", "custom/5", "", "custom/"), [5]);
 });
 
 test("Reviews columns: to review by state label and draft, working otherwise, pending merge once approved", () => {

@@ -331,11 +331,11 @@ Frames: `states-wide-light.png`, `states-wide-dark.png`.
 | Everything empty | The same per column. No special hero. |
 | Moving / approving / summary | See 2.2.4, 2.3.2, 2.3.3. |
 
-### 2.6 Agent avatars on Working cards
+### 2.6 Agent avatars on PR cards
 
-Frames: `avatars-wide-light.png`, `avatars-wide-dark.png` (1440×1000), `avatars-compact-dark-sheet.png`. Prototype: `?view=avatars`, and `?view=tasks&compact=1&col=Working&agents=1` for the sheet. Issue #28.
+Frames (historical: they predate #72 and show avatars on Working issue cards, which now show none; the board shows them on PR cards): `avatars-wide-light.png`, `avatars-wide-dark.png` (1440×1000), `avatars-compact-dark-sheet.png`. Prototype: `?view=avatars`, and `?view=tasks&compact=1&col=Working&agents=1` for the sheet. Issues #28, #72.
 
-A Working card shows who is on it: one small avatar per agent recorded for the issue. Each agent has a Docker-style name (`brave_turing`), its provider's own avatar (Claude, Codex, agy), and its role's color within that provider's color family. Pressing an avatar (on touch, the avatar row) opens that agent's conversation in Paseo. Only Working cards get avatars, because on every other column no agent is running for the issue.
+Every PR card on the Reviews board shows who is working on or worked on it: one small avatar per current or past agent recorded for the PR and its linked issues. Each agent has a Docker-style name (`brave_turing`), its provider's own avatar (Claude, Codex, agy), and its role's color within that provider's color family. Active (running) agents have a slow breathing ring in their avatar's shade; past (inactive) agents appear alongside them with no ring. Pressing an avatar (on touch, the avatar row) opens that agent's conversation in Paseo. Issue cards do not show agent avatars.
 
 Revised after the maintainer's comment on PR #30: agents get generated names like Docker's, the three providers get their own avatars, and the roles of one provider use different colors from one family. This replaces the first draft's random robot faces and per-role color families.
 
@@ -407,7 +407,7 @@ Lowest ratios: 3.17:1 (`codex` planner on `#1E2120`), 3.41:1 (the landers on `#f
 | State | Source | Treatment |
 | --- | --- | --- |
 | Idle | Paseo `status` idle, `initializing` or `closed`; or a ledger line without `running` | No ring. |
-| Running | Paseo `status === "running"`. For an agent with no Paseo snapshot: a ledger line that says `running`, and only while the overseer's claim is fresh, so a crashed run does not keep its ring. The overseer writes it with `apm-flow report start` when it starts the agent (`#28 implementer running -> report · …`; a hand-written `28 implementer implement running …` counts too), and the agent's report replaces it on the same line | A solid 2px ring in the avatar's shade, 2px outside the avatar (gap in `surface1`). The ring follows the provider's shape: a circle, a rounded square or a helmet, each corner radius grown by 4. |
+| Running | Paseo `status === "running"`. For an agent with no Paseo snapshot: a ledger line that says `running`, and only while the overseer's claim is fresh, so a crashed run does not keep its ring. The overseer writes it with `apm-flow report start` when it starts the agent (`#28 implementer running -> report · …`; a hand-written `28 implementer implement running …` counts too), and the agent's report replaces it on the same line | A 2px solid ring in the avatar's shade, 2px outside the avatar (gap in `surface1`), pulsing slowly with a breathing glow (opacity + subtle scale on the ring and a soft outer halo in the same shade; static when Reduce Motion is enabled). The ring follows the provider's shape: a circle, a rounded square or a helmet, each corner radius grown by 4. |
 | Needs input | Paseo `requiresAttention` with reason `permission` or `error`, or Paseo `status === "error"` (so only agents with a Paseo snapshot) | A dashed 2px ring in `statusWarning`, dashes about 3 long with 2 gaps (RN `borderStyle: "dashed"`). Dashed, so it differs from Running by shape, not only color. React Native draws dashed borders only with one radius, so this ring uses the shape's largest corner radius plus 4 (the helmet's ring is round). |
 | No conversation | 2.6.1, third row | Drawn as idle or running (it has no Paseo status, so never Needs input), not pressable, no pressed or hover fill. |
 
@@ -421,7 +421,7 @@ The ring is the one status signal on the card. Words are in the accessible label
 
 #### 2.6.5 Motion
 
-None of its own. An avatar appears and disappears with the board refetch, with no transition. A ring appears or changes instantly: it is state, not motion. The list modal is host-owned.
+An active (running) agent's ring pulses with a slow breathing glow using RN `Animated` (opacity and scale, ~2.4 s cycle, `useNativeDriver: Platform.OS !== "web"`). When Reduce Motion is enabled, the ring is static. Past (idle) agents have no ring and no motion. The list modal is host-owned.
 
 #### 2.6.6 Decisions (resolved: the draft was accepted without comments, so each takes its recommended option)
 

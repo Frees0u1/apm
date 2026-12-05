@@ -15,6 +15,7 @@ import { applyPermissionMode, expandCommand, requestsResult, resolveProvider, ro
 import { appendLog, readJson, stateDir, writeJson } from "./state.mjs";
 import { recordRun, RUN_LOG } from "./stats.mjs";
 import { ensureReviewer, firstLine, promote } from "./ops.mjs";
+import { describeLock, fleetHold } from "./mergelock.mjs";
 import { claimDispatcher, describe as describeOverseer, DISPATCH_LOCK } from "./overseer.mjs";
 import { scan } from "./status.mjs";
 import { backlogBudget, evaluateQuotaGate, pruneProviderCooldowns, selectProvider, sendNotify } from "./watch.mjs";
@@ -285,6 +286,8 @@ export async function dispatch(config, { dryRun = false, force = false, doctor, 
   const now = deps.now || (() => Date.now());
   const log = deps.log || ((line) => process.stdout.write(appendLog(dir, "dispatch", line)));
   if (fs.existsSync(path.join(dir, "PAUSED_DISPATCH"))) return log(`paused (${path.join(dir, "PAUSED_DISPATCH")} exists)`);
+  const held = (deps.fleetHold || fleetHold)(dir);
+  if (held) return log(`not dispatching: ${describeLock(held)}`);
   const claim = (deps.claimDispatcher || claimDispatcher)(dir, { dryRun });
   if (claim.overseer) return log(`not dispatching: ${describeOverseer(claim.overseer)} runs this repository`);
   if (claim.dispatcher) return log(`previous run (pid ${claim.dispatcher}) is still going`);

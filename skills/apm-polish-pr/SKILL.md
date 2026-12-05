@@ -73,6 +73,7 @@ After everything is pushed and **before** merging, run ponytail-review again on 
 
 The full rules are in the kit's `workflow/spec/landing.md`. In short:
 
+0. **Take the merge lock** first: `apm-flow merge-lock acquire --pr <n>` (it waits for another landing's turn; exit 3 means stop and try later). If `preMerge` is set, follow that file now, before the rebase. Release the lock (`apm-flow merge-lock release --pr <n>`) when you finish or stop, merged or not.
 1. **Rebase** right before merging, the only time a pushed branch is rewritten: `git fetch origin`, `git status --porcelain` prints nothing, `git rebase origin/<default>`, resolving conflicts only where both sides' changes can be kept, then the full test command. Push with `git push --force-with-lease=<branch>:<origin head before the rebase> origin HEAD:<branch>`.
 2. If the PR was approved, the approval covers only that commit plus this rebase. Any other change after it, including a fix for a test the rebase broke, needs a green CI gate (`apm-flow ci <pr>`) and then a new approval before merging. If you stop after pushing the rebase without merging, ask for approval of the rebased head.
 3. Update the PR body to its final state with `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -f body=…`.

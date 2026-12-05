@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { issueAgents, parseLedger, type LedgerAgent } from "../shared/agents.ts";
+import { itemAgents, parseLedger, type LedgerAgent } from "../shared/agents.ts";
 
 // workflow/lib/overseer.mjs STALE_MS: a claim not refreshed for an hour belongs to an overseer that is gone.
 export const CLAIM_STALE_MS = 60 * 60_000;
@@ -38,7 +38,18 @@ export function freshOverseer(claim: unknown, now = Date.now()): { fresh: boolea
   return { fresh, paseoAgentId: fresh && typeof c!.paseoAgentId === "string" && c!.paseoAgentId ? c!.paseoAgentId : null };
 }
 
+// The board re-reads these on every poll with blocking reads; only the newest archives are kept (names sort by time).
+export const MAX_ARCHIVES = 50;
+
 export type RepoAgents = { ledger: LedgerAgent[]; overseer: string | null };
+
+const subdirs = (dir: string): string[] => {
+  try {
+    return fs.readdirSync(dir).sort().map((p) => path.join(dir, p));
+  } catch {
+    return [];
+  }
+};
 
 export function repoAgents(repo: string, base = stateBase(), now = Date.now()): RepoAgents {
   const dir = stateDirOf(repo, base);
@@ -48,8 +59,11 @@ export function repoAgents(repo: string, base = stateBase(), now = Date.now()): 
     claim = JSON.parse(read(path.join(dir, "overseer.json")) ?? "null");
   } catch {}
   const { fresh, paseoAgentId } = freshOverseer(claim, now);
-  return { ledger: parseLedger(read(path.join(dir, "agents.md")) ?? "", fresh), overseer: paseoAgentId };
+  // Archived overseers' ledgers (previous/*/agents.md) supply past agents; they never count as running from disk.
+  const archived = subdirs(path.join(dir, "previous")).slice(-MAX_ARCHIVES).flatMap((d) => parseLedger(read(path.join(d, "agents.md")) ?? "", false));
+  const current = parseLedger(read(path.join(dir, "agents.md")) ?? "", fresh);
+  return { ledger: [...archived, ...current], overseer: paseoAgentId };
 }
 
-export const agentsOf = (r: RepoAgents, issue: number) =>
-  issueAgents(r.ledger, issue).map((a) => ({ id: a.id!, role: a.role, status: a.status, since: a.since, provider: a.provider }));
+export const agentsOf = (r: RepoAgents, numbers: number | number[]) =>
+  itemAgents(r.ledger, Array.isArray(numbers) ? numbers : [numbers]).map((a) => ({ id: a.id!, role: a.role, status: a.status, since: a.since, provider: a.provider }));
