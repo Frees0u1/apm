@@ -1,4 +1,4 @@
-// Agent avatars on PR cards (docs/design.md 2.6): who works or worked on a PR and its linked issues, as the overseer's ledger and Paseo see it.
+// Agent avatars on PR and issue cards (docs/design.md 2.6): who works or worked on a card, as the overseer's ledger and Paseo see it.
 // Pure, so the server (ledger), the client (Paseo snapshots) and the tests share one definition.
 
 export const AGENT_ROLES = ["planner", "implementer", "verifier", "lander", "setup"] as const;
@@ -202,6 +202,11 @@ export function cardAgents(p: {
     .sort((x, y) => rank(x) - rank(y) || time(y.since) - time(x.since) || x.id.localeCompare(y.id))
     .map((a) => ({ ...a, name: names.get(a.id)! }));
 }
+
+// Issue cards show avatars in Working (current and past agents, so a stuck or ended agent stays visible), and in
+// any other column when at least one agent is active (running or needs input); none when no agent has run.
+export const issueCardAgents = (list: CardAgent[], inWorking: boolean): CardAgent[] =>
+  inWorking || list.some((a) => a.status !== "idle") ? list : [];
 
 // Up to 3 avatars; from 4 agents, the first 2 and a +N chip.
 export const visibleAgents = <T>(list: T[]) => (list.length > 3 ? { shown: list.slice(0, 2), hidden: list.slice(2) } : { shown: list, hidden: [] as T[] });

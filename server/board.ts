@@ -10,7 +10,7 @@ const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels
 type RawIssue = { number: number; title: string; url: string; labels: Label[]; updatedAt: string };
 const ISSUE_FIELDS = "number,title,url,labels,updatedAt";
 const toIssue = (repo: string, states: string[], i: RawIssue): Issue => ({
-  repo, number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null,
+  repo, number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null, agents: [],
 });
 
 // A repository's workflow file problems are shown with the board errors; its cards still load with defaults.
@@ -33,7 +33,15 @@ export async function listIssues() {
   const blocked = blockedLabels[0] ?? null;
   // Each repository's own states, so the board folds columns and checks moves per issue.
   const repoStates = Object.fromEntries(workflows.flatMap((w) => (w.status === "fulfilled" ? [[w.value.repo, w.value.workflow.stateLabels]] : [])));
-  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels };
+  // Agent avatars (docs/design.md 2.6): current and archived overseer ledgers on this host, for every open issue.
+  const overseers: { repo: string; agentId: string }[] = [];
+  for (const repo of repos) {
+    if (!merged.items.some((i) => i.repo === repo)) continue;
+    const r = repoAgents(repo);
+    if (r.overseer) overseers.push({ repo, agentId: r.overseer });
+    for (const i of merged.items) if (i.repo === repo) i.agents = agentsOf(r, i.number);
+  }
+  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels, overseers };
 }
 
 async function repoIssues(repo: string, config: Workflow): Promise<Issue[]> {

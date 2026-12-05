@@ -235,6 +235,8 @@ export const issueSchema = z.object({
   context: z.string().nullable(),
   // Blocked issues only: where "Reply & unblock" moves it in its repository; null when nowhere.
   unblockTo: z.string().nullable(),
+  // Agents recorded in the overseer's ledger (current and archived) for this issue (docs/design.md 2.6).
+  agents: z.array(ledgerAgentSchema).default([]),
 });
 export type Issue = z.infer<typeof issueSchema>;
 
@@ -315,6 +317,8 @@ export const boardIssues = defineRpc({
     repoStates: z.record(z.string(), z.array(z.string())), blocked: z.string().nullable(),
     // Every repository's blocked label, for the column colors when repositories name it differently.
     blockedLabels: z.array(z.string()),
+    // Per repository, the Paseo agent id of an overseer whose claim is fresh (2.6.1), where a subagent's avatar leads.
+    overseers: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
   }),
 });
 // reason and needed are required when `to` is the blocked label; the server posts the blocker comment before moving.
