@@ -1,3 +1,4 @@
+import { phaseOf } from "../shared/markers.mjs";
 import { type Pr, type Repo, STALE_DESIGN, VERDICT_LABELS } from "../shared/contracts.ts";
 
 // Pure functions with no gh dependency, so they are testable.
@@ -195,10 +196,10 @@ export async function placePr(
   return prColumn(p, me, selfOk, p.verdict);
 }
 
-// The agent phase markers (workflow/lib/protocol.mjs PHASES); the newest one on a PR says which phase it is in.
-const PHASE_MARKER = /^\s*<!-- apm:(plan|design-review|awaiting-approval|needs-user|done|rejected) -->/;
+// The newest phase marker on a PR says which phase it is in; the phase list and the reading of a comment's leading
+// marker lines are shared with the CLI (shared/markers.mjs).
 export const newestPhase = (comments: { body: string }[]) =>
-  comments.map((c) => PHASE_MARKER.exec(c.body)?.[1]).filter(Boolean).at(-1) ?? null;
+  comments.map((c) => phaseOf(c.body)).filter(Boolean).at(-1) ?? null;
 
 // Why Accept on a design review is refused, or null (board.ts acceptDesign). Accepting is marking the draft Ready for
 // review, which counts only when the newest phase marker is apm:design-review (design-ok). A PR that is no longer a

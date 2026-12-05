@@ -74,7 +74,7 @@ Budget: at most `dispatch.maxImplementers` running, at most `dispatch.backlog.ma
 
 ## 2. Markers
 
-An agent comment starts with a marker: an HTML comment on the first line. The marker is the state protocol. It is never rendered, so it costs the reader nothing.
+An agent comment starts with a marker: an HTML comment on the first line. A comment may carry several, one per line, as its **leading marker lines** (for example `<!-- apm:report -->` followed by `<!-- apm:design-review -->`). The marker is the state protocol. It is never rendered, so it costs the reader nothing.
 
 | Marker | Written by | Phase marker? | Meaning |
 |---|---|---|---|
@@ -89,7 +89,7 @@ An agent comment starts with a marker: an HTML comment on the first line. The ma
 | `<!-- apm:report -->` | any agent, or the overseer for a read-only agent | no | An agent's final report: details, then the `apm-report` block ([report.md](report.md)) |
 | `<!-- apm:note -->` | any agent | no | Any other agent comment |
 
-**Phase markers** split old from new: only maintainer comments after the newest phase marker are signals. `apm:blocked`, `apm:report` and `apm:note` mark agent text without moving that line. For example, a verdict posted after the maintainer's approval must not hide it.
+**Phase markers** split old from new: only maintainer comments after the newest phase marker are signals. A comment's phase markers are read from its leading marker lines (consecutive `<!-- <tool>:<word> -->` lines at the top, in any order); when there are several phase markers, the last one in that run wins. A marker further down the text (quoted, in a code block) or after other text does not count. The CLI (`phaseOf` in `workflow/lib/protocol.mjs`) and the board share one reader, `shared/markers.mjs`. `apm:blocked`, `apm:report` and `apm:note` mark agent text without moving that line. For example, a verdict posted after the maintainer's approval must not hide it.
 
 Any first line of the form `<!-- <tool>:<word> -->` (for example `<!-- ops:report -->` from a repository's own automation) also marks an agent comment.
 
