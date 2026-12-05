@@ -289,3 +289,80 @@ test("isReportComment: apm:report among the leading marker lines, not further do
   assert.equal(isReportComment("<!-- apm:design-review -->\n<!-- apm:report -->\nx"), true);
   assert.equal(isReportComment("x\n<!-- apm:report -->"), false);
 });
+
+// Report correlation (issue #115): a new run never reads an older run's report; runId separates same-role runs.
+test("selectReport: a report older than the run's start is stale, so a worker that posted nothing is missing", async () => {
+  const { selectReport } = await import("../workflow/lib/report.mjs");
+  const config = { maintainers: ["alice"], identity: "human" };
+  const item = (r, at, run) => ({ body: `<!-- apm:report -->\n${msg(run ? { ...r, run } : r)}`, login: "alice", bot: false, at });
+  const old = item(base, "2026-12-05T10:00:00Z");
+  assert.equal(selectReport([old], config, { role: "implementer", since: "2026-12-05T11:00:00Z" }), "");
+  assert.equal(selectReport([old], config, { role: "implementer", since: "2026-12-05T11:00:00Z", run: "r2" }), "");
+  assert.equal(selectReport([old], config, { role: "implementer", since: "2026-12-05T09:00:00Z" }), old.body);
+  // another role's newer report does not stand in for this role's
+  const ver = item({ ...base, role: "verifier", status: "pass", next: "maintainer", head: "a".repeat(40) }, "2026-12-05T12:00:00Z");
+  assert.equal(selectReport([old, ver], config, { role: "implementer", since: "2026-12-05T09:00:00Z" }), old.body);
+  assert.equal(selectReport([old, ver], config, { role: "implementer", since: "2026-12-05T11:00:00Z" }), "");
+  // no filters: the newest, as before
+  assert.equal(selectReport([old, ver], config), ver.body);
+});
+
+test("selectReport: the run id picks each run's own report, back-to-back or overlapping", async () => {
+  const { selectReport } = await import("../workflow/lib/report.mjs");
+  const config = { maintainers: ["alice"], identity: "human" };
+  const item = (summary, at, run) => ({ body: `<!-- apm:report -->\n${msg({ ...base, summary, ...(run ? { run } : {}) })}`, login: "alice", bot: false, at });
+  const a = item("run a", "2026-12-05T12:00:00Z", "ra");
+  const b = item("run b", "2026-12-05T12:05:00Z", "rb");
+  const since = "2026-12-05T11:00:00Z";
+  assert.equal(selectReport([a, b], config, { role: "implementer", since, run: "ra" }), a.body); // b is newer, but not a's
+  assert.equal(selectReport([a, b], config, { role: "implementer", since, run: "rb" }), b.body);
+  assert.equal(selectReport([a], config, { role: "implementer", since, run: "rb" }), ""); // b has posted nothing
+  // a report naming this run beats a legacy one posted later
+  const legacy = item("legacy", "2026-12-05T12:10:00Z");
+  assert.equal(selectReport([a, legacy], config, { role: "implementer", since, run: "ra" }), a.body);
+});
+
+test("selectReport: legacy reports without a run parse by time and role; a malformed block in the window is invalid, not missing", async () => {
+  const { selectReport } = await import("../workflow/lib/report.mjs");
+  const config = { maintainers: ["alice"], identity: "human" };
+  const legacy = { body: `<!-- apm:report -->\n${msg(base)}`, login: "alice", bot: false, at: "2026-12-05T12:00:00Z" };
+  assert.equal(extractReport(legacy.body).report.run, undefined);
+  assert.equal(selectReport([legacy], config, { role: "implementer", since: "2026-12-05T11:00:00Z", run: "r1" }), legacy.body);
+  const broken = { body: "<!-- apm:report -->\n```apm-report\n{nope\n```", login: "alice", bot: false, at: "2026-12-05T12:01:00Z" };
+  assert.equal(selectReport([broken], config, { role: "implementer", since: "2026-12-05T11:00:00Z" }), broken.body);
+  assert.equal(selectReport([legacy, broken], config, { role: "implementer", since: "2026-12-05T11:00:00Z" }), legacy.body);
+  // a forged report from a stranger never counts
+  assert.equal(selectReport([{ ...legacy, login: "mallory" }], config, { role: "implementer" }), "");
+});
+
+test("report run: optional in the block, validated, set by withRun and refused when it names another run", async () => {
+  const { withRun, validateReport } = await import("../workflow/lib/report.mjs");
+  assert.deepEqual(validateReport({ ...base, run: "abc123" }), []);
+  assert.ok(validateReport({ ...base, run: "bad run!" }).length);
+  assert.ok(validateReport({ ...base, run: 5 }).length);
+  const posted = withRun(msg(base), "r-9");
+  assert.equal(extractReport(posted).report.run, "r-9");
+  assert.match(posted, /^Details for the PR\./);
+  assert.equal(withRun(msg({ ...base, run: "r-9" }), "r-9").includes('"run": "r-9"'), true);
+  assert.throws(() => withRun(msg({ ...base, run: "other" }), "r-9"), /names run other/);
+  assert.equal(withRun("no block", "r-9"), "no block");
+});
+
+test("agents.md: the run id is written on the running line and dropped by the recorded report; a missed report keeps it", () => {
+  const running = recordLine("", { ref: "#5", role: "implementer", status: "running", next: "report", id: "a1", run: "ra", pid: 9 }, "2026-12-05T12:00:00Z");
+  assert.equal(running, "#5 implementer running -> report · since 2026-12-05T12:00:00Z · id:a1 · run:ra · pid:9\n");
+  const done = recordLine(running, { ref: "#5", role: "implementer", status: "awaiting-approval", next: "verify" }, "2026-12-05T13:00:00Z");
+  assert.ok(!done.includes("run:"));
+  assert.equal(missEntry(null, "#5", "implementer", "a1", undefined, "ra").run, "ra");
+  assert.ok(!("run" in missEntry(null, "#5", "implementer", "a1", undefined, undefined)));
+});
+
+test("selectReport: a malformed block of another role or run is not this agent's, so its own report is missing", async () => {
+  const { selectReport } = await import("../workflow/lib/report.mjs");
+  const config = { maintainers: ["alice"], identity: "human" };
+  const broken = (role, run) => ({ body: `<!-- apm:report -->\n\`\`\`apm-report\n{"role":"${role}"${run ? `,"run":"${run}"` : ""},\n\`\`\``, login: "alice", bot: false, at: "2026-12-05T12:00:00Z" });
+  const o = { role: "verifier", since: "2026-12-05T11:00:00Z", run: "rv" };
+  assert.equal(selectReport([broken("implementer")], config, o), "");
+  assert.equal(selectReport([broken("verifier", "other")], config, o), "");
+  assert.notEqual(selectReport([broken("verifier", "rv")], config, o), "");
+});

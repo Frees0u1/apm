@@ -21,7 +21,7 @@ APM (Agent Program Manager) takes on the coordination work of a technical progra
 ![Delivery flow from the GitHub queue through dispatch, implementation, review and revision, maintainer approval, and merge with follow-up.](docs/assets/readme-delivery-flow-en.png)
 
 - **Dispatch and implement.** The overseer picks eligible issues using the queue, dependencies, available worker slots and quota. Different issues can run in parallel, each in its own Git worktree. Larger work can go to a planner first.
-- **Review and verify.** An implementer runs three rounds of review and checks CI on the pushed head. A separate verifier checks the PR against the task and sends it back for revision when needed.
+- **Review and verify.** An implementer runs three rounds of review and checks CI on the pushed head. A separate verifier checks the PR against the task and sends it back for revision when needed. Each agent run carries a unique run id, and a report from an earlier run is not read as the current one.
 - **Approve and land.** A maintainer approves a specific commit. The lander rebases and checks the PR, merges it, runs configured post-merge steps and cleans up. Agents surface blockers that require a decision so other work can continue.
 
 ## Get more out of your AI subscriptions

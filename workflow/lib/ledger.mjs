@@ -10,16 +10,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { LEDGER_MUTEX, withMutex } from "./overseer.mjs";
-import { extractReport, pidAlive, trustedReport } from "./report.mjs";
+import { pidAlive, selectReportItem, extractReport } from "./report.mjs";
 
 const LINE = /^(PR #|#)(\d+) (\S+) (\S+) -> (\S+) · since (\S+)/;
-// { ref, number, pr, role, status, next, since, id, provider, pid } or null.
+// { ref, number, pr, role, status, next, since, id, provider, run, pid } or null.
 export function parseLedgerLine(line) {
   const m = LINE.exec(line || "");
   if (!m) return null;
   return {
     ref: `${m[1]}${m[2]}`, number: Number(m[2]), pr: m[1] === "PR #", role: m[3], status: m[4], next: m[5], since: m[6],
-    id: / · id:(\S+)/.exec(line)?.[1] ?? null, provider: / · provider:(\S+)/.exec(line)?.[1] ?? null, pid: Number(/ · pid:(\d+)/.exec(line)?.[1]) || null,
+    id: / · id:(\S+)/.exec(line)?.[1] ?? null, provider: / · provider:(\S+)/.exec(line)?.[1] ?? null, run: / · run:(\S+)/.exec(line)?.[1] ?? null, pid: Number(/ · pid:(\d+)/.exec(line)?.[1]) || null,
   };
 }
 
@@ -47,13 +47,10 @@ export function reportedSince(config, gh, agent) {
       const prs = gh.json("pr", "list", "--head", `${config.branchPrefix}${agent.number}`, "--state", "all", "--json", "number") || [];
       for (const p of prs) items = items.concat(gh.issueItems(p.number));
     }
-    const since = Date.parse(agent.since);
-    return items
-      .filter((i) => trustedReport(i, config) && Date.parse(i.at) >= since - 1000)
-      .map((i) => ({ at: i.at, r: extractReport(i.body, { lenient: true }).report }))
-      .filter((x) => x.r && x.r.role === agent.role)
-      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
-      .at(-1) ?? null;
+    // The same selection `report parse` uses: this agent's role, posted since its line started, and its run when known.
+    const item = selectReportItem(items, config, { role: agent.role, since: agent.since, run: agent.run });
+    const report = item ? extractReport(item.body, { lenient: true }).report : null;
+    return report ? { at: item.at, r: report } : null;
   } catch {
     // A failed GitHub call is "not known": it never closes a line or ends a watch.
     return null;

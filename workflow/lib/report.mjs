@@ -48,7 +48,10 @@ export const NEXTS = [...new Set(Object.values(ROUTES).flatMap((r) => Object.val
 const KEYS = ["v", "role", "issue", "pr", "status", "next", "needs", "summary"];
 // The verifier's `head`: the PR head commit it checked, so its verdict labels that commit only (workflow/lib/verdict.mjs).
 // Required on its pass and fail, allowed on its other statuses, and no other role has it.
-const OPTIONAL = ["head"];
+// The optional `run`: the id of the agent run that wrote the report (`report post --run`), so `report parse` can tell
+// concurrent or back-to-back runs of one role apart. Any role may carry it; reports without it are legacy and still parse.
+const OPTIONAL = ["head", "run"];
+export const RUN_ID = /^[\w.:-]{1,64}$/;
 export const HEAD_STATUSES = ["pass", "fail"];
 const SHA = /^[0-9a-f]{40}$/;
 export const needsHead = (r) => r?.role === "verifier" && HEAD_STATUSES.includes(r.status);
@@ -77,6 +80,7 @@ export function validateReport(r) {
   if (r.issue === null && r.pr === null && r.role !== "setup") errors.push("issue or pr is required");
   if (r.status === "needs-user" ? typeof r.needs !== "string" || !r.needs.trim() : r.needs !== null) errors.push("needs is the maintainer question when status is needs-user, otherwise null");
   if (typeof r.summary !== "string" || !r.summary.trim() || r.summary.length > SUMMARY_MAX || /\n/.test(r.summary)) errors.push(`summary is one line of 1-${SUMMARY_MAX} characters`);
+  if ("run" in r && (typeof r.run !== "string" || !RUN_ID.test(r.run))) errors.push("run is the run id: 1-64 letters, digits, . : _ -");
   if ("head" in r && r.role !== "verifier") errors.push("head is only for the verifier");
   else if ("head" in r ? typeof r.head !== "string" || !SHA.test(r.head) : needsHead(r)) errors.push("head is the full SHA of the PR head commit the verifier checked (lowercase hex)");
   return errors;
@@ -121,6 +125,25 @@ export function extractReport(text, { lenient = false } = {}) {
   return { report: errors.length ? null : report, errors };
 }
 
+// The message with `run` set in its last apm-report block (`report post --run`). A block that already names another run
+// is an error: the message belongs to a different run. Text without a parseable block is returned unchanged, so
+// extractReport reports what is wrong with it.
+export function withRun(text, run) {
+  const source = String(text || "").replace(/\r\n?/g, "\n");
+  const last = [...source.matchAll(new RegExp("```" + FENCE + "[ \\t]*\\n([\\s\\S]*?)\\n?```", "g"))].at(-1);
+  if (!last) return source;
+  let r;
+  try {
+    r = JSON.parse(last[1]);
+  } catch {
+    return source;
+  }
+  if (!r || typeof r !== "object" || Array.isArray(r)) return source;
+  if (r.run !== undefined && r.run !== run) throw new Error(`the block names run ${r.run}, but this run is ${run}`);
+  const block = "```" + FENCE + "\n" + JSON.stringify({ ...r, run }, null, 2) + "\n```";
+  return source.slice(0, last.index) + block + source.slice(last.index + last[0].length);
+}
+
 // The text up to and including the closing fence of the last block, without provider output after it.
 export function reportText(text) {
   const source = String(text || "").replace(/\r\n?/g, "\n");
@@ -143,6 +166,33 @@ export const trustedReport = (item, config) => isReportComment(item.body) && isT
 export const latestReport = (items, config) =>
   items.filter((i) => trustedReport(i, config)).sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0)).at(-1)?.body ?? "";
 
+// The report text of one agent run among comment items ({ body, login, bot, at }), or "" when there is none.
+// Only trusted reports posted at or after `since` (ISO time; a second of slack) count, so an earlier run's report on the
+// same issue is never read as this run's. With `role`, only that role's reports. With `run`, a report that names another
+// run is skipped; one without a run (posted before runIds existed) falls back to the time and role filters. When no
+// valid report matches, the newest invalid block in the window is returned, so a malformed report is "invalid", not "missing".
+export function selectReportItem(items, config, { role = null, since = null, run = null } = {}) {
+  const from = since ? Date.parse(since) - 1000 : null;
+  const inWindow = items
+    .filter((i) => trustedReport(i, config) && (from === null || Number.isNaN(from) || Date.parse(i.at) >= from))
+    .sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
+  const parsed = inWindow.map((i) => ({ i, ...extractReport(i.body, { lenient: true }) }));
+  const match = parsed.filter((x) => x.report && (!role || x.report.role === role) && (!run || !x.report.run || x.report.run === run));
+  if (match.length) {
+    // A report that names this run beats a legacy one posted later.
+    const named = match.filter((x) => run && x.report.run === run);
+    return (named.length ? named : match).at(-1).i;
+  }
+  // A malformed block that names another role or run is not this agent's.
+  const mine = (b) => {
+    const named = /"role"\s*:\s*"([^"]*)"/.exec(b)?.[1];
+    const ran = /"run"\s*:\s*"([^"]*)"/.exec(b)?.[1];
+    return !(role && named && named !== role) && !(run && ran && ran !== run);
+  };
+  return parsed.filter((x) => !x.report && mine(x.i.body)).at(-1)?.i ?? null;
+}
+export const selectReport = (items, config, opts) => selectReportItem(items, config, opts)?.body ?? "";
+
 // agents.md: one line per agent, keyed by number and role:
 // `#12 implementer awaiting-approval -> verify · since <iso> · id:<agent> · provider:<provider>`.
 // The id and provider are kept from the previous line when an entry omits them (the provider only for the same id).
@@ -154,13 +204,15 @@ export function recordLine(text, entry, now = new Date().toISOString()) {
   // The old provider belongs to the old agent: kept only while the id stays the same.
   const oldId = / · id:(\S+)/.exec(old || "")?.[1];
   const provider = entry.provider ?? (entry.id == null || entry.id === oldId ? / · provider:(\S+)/.exec(old || "")?.[1] : undefined);
+  // run: the id of this agent run, only on its running line; the report that replaces the line drops it.
   // pid: the process `apm-flow spawn` started, only on its running line (a report replaces the line without it).
-  const line = `${key}${entry.status} -> ${entry.next} · since ${now}${id ? ` · id:${id}` : ""}${provider ? ` · provider:${provider}` : ""}${entry.pid ? ` · pid:${entry.pid}` : ""}`;
+  const line = `${key}${entry.status} -> ${entry.next} · since ${now}${id ? ` · id:${id}` : ""}${provider ? ` · provider:${provider}` : ""}${entry.run ? ` · run:${entry.run}` : ""}${entry.pid ? ` · pid:${entry.pid}` : ""}`;
   return [...lines.filter((l) => !l.startsWith(key)), line].join("\n") + "\n";
 }
 // The ledger entry for a missing or invalid report: resend the first time, stuck from then on.
-export const missEntry = (previous, ref, role, id, provider) =>
-  previous === "invalid" || previous === "stuck" ? { ref, role, status: "stuck", next: "maintainer", id, provider } : { ref, role, status: "invalid", next: "resend", id, provider };
+// The run id stays on the line, so a resend is still matched to the same run.
+export const missEntry = (previous, ref, role, id, provider, run) =>
+  previous === "invalid" || previous === "stuck" ? { ref, role, status: "stuck", next: "maintainer", id, provider, ...(run ? { run } : {}) } : { ref, role, status: "invalid", next: "resend", id, provider, ...(run ? { run } : {}) };
 
 // Whether a process still runs on this machine (EPERM: it runs under another user).
 export const pidAlive = (pid) => {
@@ -182,7 +234,7 @@ export function endedAgents(text, alive = pidAlive, reported = () => false) {
     .filter((x) => x.m)
     .map(({ line, m, pid }) => ({
       ref: `${m[1]}${m[2]}`, role: m[3], number: Number(m[2]), pr: m[1] === "PR #", pid, since: m[4], line,
-      id: / · id:(\S+)/.exec(line)?.[1] ?? null, provider: / · provider:(\S+)/.exec(line)?.[1] ?? null,
+      id: / · id:(\S+)/.exec(line)?.[1] ?? null, provider: / · provider:(\S+)/.exec(line)?.[1] ?? null, run: / · run:(\S+)/.exec(line)?.[1] ?? null,
     }))
     .map((a) => ({ ...a, why: a.pid && !alive(a.pid) ? `pid ${a.pid} gone` : reported(a) ? "report posted" : null }))
     .filter((a) => a.why);
@@ -190,7 +242,7 @@ export function endedAgents(text, alive = pidAlive, reported = () => false) {
 
 // The command that records an ended agent's report.
 export const parseCommandFor = (a) =>
-  `apm-flow report parse ${a.pr ? "--pr" : "--issue"} ${a.number} --record --role ${a.role}${a.id ? ` --agent ${a.id}` : ""}${a.provider ? ` --provider ${a.provider}` : ""}`;
+  `apm-flow report parse ${a.pr ? "--pr" : "--issue"} ${a.number} --record --role ${a.role}${a.id ? ` --agent ${a.id}` : ""}${a.provider ? ` --provider ${a.provider}` : ""}${a.run ? ` --run ${a.run}` : ""}`;
 
 // The recorded status of an agent, or null.
 export const statusOf = (text, ref, role) => {
@@ -224,6 +276,7 @@ export function reportSchema() {
       needs: { anyOf: [{ type: "string", minLength: 1 }, { type: "null" }] },
       summary: { type: "string", minLength: 1, maxLength: SUMMARY_MAX, pattern: "^[^\\n]*$" },
       head: { type: "string", pattern: SHA.source },
+      run: { type: "string", pattern: RUN_ID.source },
     },
     allOf: ROLES.map((role) => ({
       if: { properties: { role: { const: role } } },

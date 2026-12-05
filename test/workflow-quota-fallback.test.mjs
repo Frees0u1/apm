@@ -639,7 +639,7 @@ test("spawnWorker: picks fallback pool/provider and refuses when all providers a
     assert.equal(picked.provider, "agy:claude-gpt");
     assert.equal(picked.fallback, true);
     assert.equal(picked.model, "claude-sonnet-5-5-high");
-    assert.match(picked.parse, /--provider agy:claude-gpt$/);
+    assert.match(picked.parse, /--provider agy:claude-gpt --run [0-9a-f]{12}$/);
 
     // Exhaust all providers -> refuses with QUOTA_EXHAUSTED instead of silently launching config.dispatch.provider!
     writeJson(path.join(dir, "quota-agy.json"), {
