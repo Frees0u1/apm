@@ -41,13 +41,25 @@ export function addHolds(dir, keys, { reason, forMs = null, id = null, now = Dat
   return written;
 }
 
+const safeDecode = (s) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
 // All hold records on disk, sorted by creation time then key.
 function records(dir) {
   try {
     return fs
       .readdirSync(path.join(dir, HOLDS))
       .filter((f) => !f.endsWith(".tmp"))
-      .map((f) => ({ key: decodeURIComponent(f), reason: "", id: null, at: null, until: null, ...readJson(path.join(dir, HOLDS, f), {}) }))
+      .map((f) => {
+        const raw = readJson(path.join(dir, HOLDS, f), null);
+        const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+        return { key: safeDecode(f), reason: "", id: null, at: null, until: null, ...obj, _file: f };
+      })
       .sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")) || a.key.localeCompare(b.key));
   } catch {
     return [];
@@ -57,7 +69,7 @@ function records(dir) {
 const isExpired = (r, now) => r.until != null && !(Date.parse(r.until) > now);
 
 // Active (non-expired) holds on disk.
-export const readHolds = (dir, now = Date.now()) => records(dir).filter((r) => !isExpired(r, now));
+export const readHolds = (dir, now = Date.now()) => records(dir).filter((r) => !isExpired(r, now)).map(({ _file, ...h }) => h);
 
 export const readHeldKeys = (dir, now = Date.now()) => new Set(readHolds(dir, now).map((r) => r.key));
 
@@ -91,11 +103,12 @@ export function pruneHolds(dir, live, scannedAt = Date.now()) {
   const expired = [];
   const gone = [];
   for (const r of records(dir)) {
+    const file = path.join(dir, HOLDS, r._file);
     if (isExpired(r, scannedAt)) {
-      fs.rmSync(fileOf(dir, r.key), { force: true });
+      fs.rmSync(file, { force: true });
       expired.push(r.key);
     } else if (!live.has(r.key) && !(Date.parse(r.at) >= scannedAt)) {
-      fs.rmSync(fileOf(dir, r.key), { force: true });
+      fs.rmSync(file, { force: true });
       gone.push(r.key);
     }
   }

@@ -416,8 +416,8 @@ export async function watch(config, gh, exclude, { intervalMs = 120_000, guard =
   let held = null;
   const holdWaitMs = (after) => {
     const exp = earliestHoldExpiry(dir, after);
-    if (!exp || exp <= after) return intervalMs;
-    return Math.min(intervalMs, Math.max(1, exp - after + 50));
+    if (!exp) return intervalMs;
+    return Math.min(intervalMs, Math.max(1, exp - now() + 50));
   };
   for (;;) {
     guard();

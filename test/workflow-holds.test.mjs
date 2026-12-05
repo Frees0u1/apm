@@ -60,6 +60,15 @@ test("holds: duration parsing, add/update, expiry, pruning, release and overseer
   assert.deepEqual(holds.releaseHolds(dir, ["63:land", "404:land"]), { released: ["63:land"], missing: ["404:land"] });
   assert.deepEqual(holds.readHolds(dir, tExpired + 20_000), []);
 
+  // Corrupt hold file or invalid percent-encoded filename never crashes readHolds/pruneHolds.
+  fs.mkdirSync(path.join(dir, holds.HOLDS), { recursive: true });
+  fs.writeFileSync(path.join(dir, holds.HOLDS, "%bad"), "not-json");
+  fs.writeFileSync(path.join(dir, holds.HOLDS, encodeURIComponent("88:land")), JSON.stringify({ key: "88:land", reason: "corrupt until", at: new Date(t0).toISOString(), until: "not-a-date" }));
+  assert.equal(holds.readHolds(dir, t0).some((h) => h.key === "88:land"), false, "corrupt until treated as expired");
+  assert.equal(holds.readHolds(dir, t0).some((h) => h.key === "%bad"), true);
+  holds.pruneHolds(dir, new Set(), t0 + 1000);
+  assert.equal(holds.readHolds(dir, t0 + 1000).length, 0);
+
   // A new overseer claim moves holds/ aside into previous/ alongside acks/.
   holds.addHolds(dir, ["77:land"], { reason: "hold me", id: "aaaa", now: t0 });
   const claim = overseer.claimOverseer(dir, { id: "bbbb", now: t0 + 1000 });
@@ -179,7 +188,8 @@ test("cli: hold, hold release, hold list, ack clearing hold, and status surfacin
   assert.equal(h2.status, 0, h2.stderr);
   assert.match(h2.stdout, /held 63:land:/);
 
-  // hold list works without --id (read-only), both text and --json.
+  // hold list works without --id (read-only), both text and --json, and rejects stray args.
+  assert.equal(run("hold", "list", "extra").status, 2);
   const listText = run("hold", "list");
   assert.equal(listText.status, 0, listText.stderr);
   assert.match(listText.stdout, /77:land — awaiting maintainer confirmation/);
@@ -211,5 +221,12 @@ test("cli: hold, hold release, hold list, ack clearing hold, and status surfacin
   const rel = run("hold", "release", "--id", id, "77:land");
   assert.equal(rel.status, 0, rel.stderr);
   assert.match(rel.stdout, /released 77:land/);
+  assert.match(run("hold", "list").stdout, /no held signals/);
+
+  // Full status (without --fast) prunes gone holds against live GitHub signals.
+  const hGone = run("hold", "--id", id, "99:land", "--reason", "old signal");
+  assert.equal(hGone.status, 0, hGone.stderr);
+  const fullSt = JSON.parse(run("status", "--json").stdout);
+  assert.equal(fullSt.held.length, 0);
   assert.match(run("hold", "list").stdout, /no held signals/);
 });

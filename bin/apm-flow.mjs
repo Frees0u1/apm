@@ -36,7 +36,7 @@ import * as stats from "../workflow/lib/stats.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
 import { readJson, repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
-import { backlogBudget, evaluateQuotaGate, providerQuotaStatus, quotaSettingsFor, readProviderCooldowns, readQuotaState, report, resumeQuota, watch } from "../workflow/lib/watch.mjs";
+import { backlogBudget, evaluateQuotaGate, providerQuotaStatus, quotaSettingsFor, readProviderCooldowns, readQuotaState, report, resumeQuota, signalKeys, watch } from "../workflow/lib/watch.mjs";
 
 const HELP = `apm-flow ${skills.VERSION}: the APM agent workflow kit
 
@@ -601,6 +601,20 @@ function setPersonal(root, values) {
   ensureIgnored(root, CONFIG_PATH);
 }
 
+// Enforces overseer ownership for watch-steering commands (ack, hold, hold release).
+function requireOverseerClaim(dir, id, action, pastParticiple) {
+  const c = overseer.currentClaim(dir);
+  if (id && c?.id !== id) {
+    console.error(`overseer ${id} does not hold the claim (${c ? `overseer ${c.id} does` : "no overseer is online"}); nothing ${pastParticiple}.`);
+    process.exit(watchlock.EXIT_NOT_CLAIM);
+  }
+  const online = !id && overseer.activeOverseer(dir);
+  if (online) {
+    console.error(`${overseer.describe(online)} is online; ${action} with its --id. Nothing ${pastParticiple}.`);
+    process.exit(watchlock.EXIT_NOT_CLAIM);
+  }
+}
+
 const readStdin = () => fs.readFileSync(0, "utf8");
 
 // agents.md is read, changed and written under its own mutex, so two records at once never drop each other's line.
@@ -1083,10 +1097,13 @@ async function main() {
     }
     case "status": {
       const { config, gh } = ctx();
-      const sum = summarize(scan(config, gh, { withUnanswered: !flag("--fast") }));
+      const fast = flag("--fast");
+      const scannedAt = Date.now();
+      const sum = summarize(scan(config, gh, { withUnanswered: !fast }));
       const dir = stateDir(config.root);
       // Ghosts are closed first (ledger.mjs), then the agents whose report is due are listed.
       const healed = agentsLedger.syncLedger(dir, config, gh);
+      if (!fast) holds.pruneHolds(dir, new Set(signalKeys(sum).map((k) => k.key)), scannedAt);
       const file = path.join(dir, "agents.md");
       const ended = envelope.endedAgents(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "", undefined, (a) => Boolean(agentsLedger.reportedSince(config, gh, a)));
       const quota = readQuotaState(config, dir);
@@ -1167,17 +1184,7 @@ async function main() {
       const bad = entries.filter((e) => !acks.parseAck(e));
       if (bad.length) fail(`not number:signal or number:comment@time: ${bad.join(", ")}\n${usageLine}`);
       const dir = stateDir(repoRoot());
-      const c = overseer.currentClaim(dir);
-      if (id && c?.id !== id) {
-        console.error(`overseer ${id} does not hold the claim (${c ? `overseer ${c.id} does` : "no overseer is online"}); nothing acked.`);
-        return process.exit(watchlock.EXIT_NOT_CLAIM);
-      }
-      // The acks steer the overseer's watch: while one is online, only it acks.
-      const online = !id && overseer.activeOverseer(dir);
-      if (online) {
-        console.error(`${overseer.describe(online)} is online; ack with its --id. Nothing acked.`);
-        return process.exit(watchlock.EXIT_NOT_CLAIM);
-      }
+      requireOverseerClaim(dir, id, "ack", "acked");
       const keys = acks.addAcks(dir, [...new Set(entries.map(acks.parseAck))], { id });
       holds.releaseHolds(dir, keys);
       return console.log(`acked ${keys.join(", ")}: every watch skips them until they leave GitHub`);
@@ -1185,23 +1192,13 @@ async function main() {
     case "hold": {
       const dir = stateDir(repoRoot());
       if (sub === "list") {
+        const json = flag("--json");
+        if (positional(2).length) fail("hold list [--json]");
         const active = holds.readHolds(dir);
-        if (flag("--json")) return console.log(JSON.stringify(active, null, 2));
+        if (json) return console.log(JSON.stringify(active, null, 2));
         if (!active.length) return console.log("no held signals");
         return active.forEach((h) => console.log(holds.formatHold(h)));
       }
-      const checkClaim = (id, verb) => {
-        const c = overseer.currentClaim(dir);
-        if (id && c?.id !== id) {
-          console.error(`overseer ${id} does not hold the claim (${c ? `overseer ${c.id} does` : "no overseer is online"}); nothing ${verb}.`);
-          process.exit(watchlock.EXIT_NOT_CLAIM);
-        }
-        const online = !id && overseer.activeOverseer(dir);
-        if (online) {
-          console.error(`${overseer.describe(online)} is online; ${verb === "released" ? "release holds" : "hold"} with its --id. Nothing ${verb}.`);
-          process.exit(watchlock.EXIT_NOT_CLAIM);
-        }
-      };
       if (sub === "release") {
         const id = option("--id", null);
         const entries = positional(2).flatMap((e) => e.split(/\s+/)).filter(Boolean);
@@ -1209,7 +1206,7 @@ async function main() {
         if (!entries.length) fail(usageLine);
         const bad = entries.filter((e) => !acks.parseAck(e));
         if (bad.length) fail(`not number:signal or number:comment@time: ${bad.join(", ")}\n${usageLine}`);
-        checkClaim(id, "released");
+        requireOverseerClaim(dir, id, "release holds", "released");
         const { released, missing } = holds.releaseHolds(dir, [...new Set(entries.map(acks.parseAck))]);
         if (!released.length) return console.log(`not held: ${missing.join(", ")}`);
         return console.log(`released ${released.join(", ")}${missing.length ? ` (not held: ${missing.join(", ")})` : ""}: watch will report them again if still live`);
@@ -1228,7 +1225,7 @@ async function main() {
         forMs = holds.parseDuration(forRaw);
         if (!forMs) fail(`invalid --for duration "${forRaw}" (use e.g. 30m, 2h, 1d)\n${usageLine}`);
       }
-      checkClaim(id, "held");
+      requireOverseerClaim(dir, id, "hold", "held");
       const written = holds.addHolds(dir, [...new Set(entries.map(acks.parseAck))], { reason, forMs, id });
       const until = written[0]?.until ? ` until ${written[0].until.replace(/\.\d+Z$/, "Z")}` : "";
       return console.log(`held ${written.map((w) => w.key).join(", ")}${until}: every watch skips them while status surfaces the reason`);
