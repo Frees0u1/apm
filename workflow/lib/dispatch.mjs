@@ -5,11 +5,12 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { gitCommonDir, primaryRoot } from "./config.mjs";
+import { applyLocalPermissions, readPermissions, supportsLocalPermissions } from "./permissions.mjs";
 import { WRAPPER_DIR } from "./identity.mjs";
 import { makeGh } from "./github.mjs";
 import { branchFor, effortForIssue, isBlockerNote, isRateLimited, marker, modelFor, parseRetryAt, phaseOf, STATES, stateAfter } from "./protocol.mjs";
 import { extractReport, reportComment, reportText, trustedReport } from "./report.mjs";
-import { removeDirSettings, settingsFor, withSettings } from "./agysettings.mjs";
+import { isAgy, removeDirSettings, settingsFor, withSettings } from "./agysettings.mjs";
 import { applyPermissionMode, expandCommand, resolveProvider } from "./providers.mjs";
 import { appendLog, readJson, stateDir, writeJson } from "./state.mjs";
 import { promote } from "./ops.mjs";
@@ -355,7 +356,10 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   };
   // Built before any label moves: agy's rules for this role (issue #58) can fail on a broken settings file.
   const cmdTemplate = applyPermissionMode(provider.command, provider, config.dispatch.permissionMode);
-  const args = withSettings(expandCommand(cmdTemplate, { prompt: prompt(job, config, cwd), model: job.model || "", effort: job.effort || "", cwd }), settingsFor(config, provider, agentRole(job), cwd));
+  const command = expandCommand(cmdTemplate, { prompt: prompt(job, config, cwd), model: job.model || "", effort: job.effort || "", cwd });
+  const args = isAgy(provider)
+    ? withSettings(command, () => settingsFor(config, provider, agentRole(job), cwd))
+    : applyLocalPermissions(command, provider.name, supportsLocalPermissions(cmdTemplate, provider.name) ? readPermissions(root, provider.name) : null);
   if (!standalone) gh.setState(job.issue, STATES, "Working");
   // A revise works on the PR too: it leaves the maintainer's review list until it waits on approval again (issue #27).
   if (job.phase === "revise" && job.pr) gh.setState(job.pr, STATES, "Working");

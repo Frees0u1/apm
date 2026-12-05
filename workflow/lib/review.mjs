@@ -81,7 +81,7 @@ export function reviewTool(config, providerName, vars, settingsFor = () => null)
   // The reviewer's model and effort reach a subagent and any review command with {model}/{effort}.
   const model = modelForRole(p, "reviewer");
   const effort = effortForRole(p, "reviewer");
-  return { skill: r.skill || null, model, effort, command: r.command ? withSettings(expandCommand(r.command, { ...vars, model, effort }), settingsFor(p)) : null };
+  return { skill: r.skill || null, model, effort, command: r.command ? withSettings(expandCommand(r.command, { ...vars, model, effort }), () => settingsFor(p)) : null };
 }
 
 export function plan(config, files, { base, head = "HEAD", settingsFor } = {}) {

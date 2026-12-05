@@ -125,6 +125,7 @@ test("agy settings: --settings is added once, never over a command's own", () =>
   assert.deepEqual(withSettings(["agy", "-p", "x"], "/s/f.json"), ["agy", "-p", "x", "--settings", "/s/f.json"]);
   assert.deepEqual(withSettings(["agy", "--settings", "/mine.json"], "/s/f.json"), ["agy", "--settings", "/mine.json"]);
   assert.deepEqual(withSettings(["agy", "--settings=/mine.json"], "/s/f.json"), ["agy", "--settings=/mine.json"]);
+  assert.deepEqual(withSettings(["agy", "--settings=/mine.json"], () => { throw new Error("settings should not be generated"); }), ["agy", "--settings=/mine.json"]);
   assert.deepEqual(withSettings(["claude", "-p"], null), ["claude", "-p"]);
   assert.deepEqual(withSettings(["agy", "-p", "--", "the prompt"], "/s/f.json"), ["agy", "-p", "--settings", "/s/f.json", "--", "the prompt"]);
   assert.equal(settingsFor({}, { name: "claude", command: ["claude", "-p"] }, "verifier", process.cwd()), null);

@@ -107,7 +107,13 @@ review:
   providers: []
   maxReviewers: 2
 
-# Overrides for the built-in provider adapters (claude, codex). Placeholders: {prompt} {model} {cwd}.
+# Per-clone worker permission examples (optional). Choose the providers you run:
+#   apm-flow permissions init agy --example
+#   apm-flow permissions init claude --example
+#   apm-flow permissions init codex --example
+# Review the file each command prints. It lives outside the checkout.
+#
+# Overrides for the built-in provider adapters (agy, claude, codex). Placeholders: {prompt} {model} {cwd}.
 # An argument whose placeholder expands to an empty value is dropped.
 #
 # `command` lines below are an opt-in, at your own risk: headless agents act on issue and PR text, which anyone who

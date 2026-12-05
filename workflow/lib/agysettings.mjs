@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 // config.mjs imports review.mjs, which imports this module: take only functions from it, used after loading.
 import { primaryRoot } from "./config.mjs";
+import { AGY_LOCAL_ROLES, readPermissions } from "./permissions.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import { stateDir } from "./state.mjs";
 
@@ -45,7 +46,13 @@ export function validateSettings(spec) {
       else for (const g of list) if (!groups || !Object.hasOwn(groups, g)) problems.push(`roles.${role} names an unknown group "${g}"`);
     }
   }
-  for (const rule of allRules(spec)) {
+  problems.push(...ruleProblems(allRules(spec)));
+  return problems;
+}
+
+function ruleProblems(rules) {
+  const problems = [];
+  for (const rule of rules) {
     if (!/^[a-z_]+\(.+\)$/.test(rule)) problems.push(`"${rule}" is not an action(target) rule`);
     for (const [, name] of rule.matchAll(/\{(\w+)\}/g)) if (!PLACEHOLDERS.includes(name)) problems.push(`"${rule}" uses an unknown placeholder {${name}}`);
     const target = /^(read_file|write_file)\((.*)\)$/.exec(rule)?.[2];
@@ -131,13 +138,32 @@ const dirKey = (realDir) => crypto.createHash("sha1").update(realDir).digest("he
 // placeholder is empty). Returns the problems, [] when every role renders.
 export function renderProblems(config, cwd = process.cwd()) {
   try {
-    const { spec } = loadSettings(primaryRoot(cwd));
+    const root = primaryRoot(cwd);
+    const { spec } = loadSettings(root);
     const vars = placeholderValues(config, cwd);
-    for (const role of Object.keys(spec.roles)) renderRules(spec, role, vars);
+    const local = readPermissions(root, "agy");
+    for (const role of Object.keys(spec.roles)) renderEffectiveRules(spec, role, vars, local);
     return [];
   } catch (e) {
     return [e.message];
   }
+}
+
+function renderEffectiveRules(spec, role, vars, profile) {
+  let { allow, deny } = renderRules(spec, role, vars);
+  const local = AGY_LOCAL_ROLES.includes(role) ? profile?.settings.roles[role] : null;
+  if (local) {
+    const problems = ruleProblems([...(local.allow || []), ...(local.deny || [])]);
+    if (problems.length) throw new Error(`${profile.file}: ${problems.join("; ")}`);
+    const extra = renderRules({ groups: { local }, roles: { [role]: ["local"] } }, role, vars);
+    allow = [...new Set([...allow, ...extra.allow])];
+    deny = [...new Set([...deny, ...extra.deny])];
+  }
+  // Refuse broad grants after substituting paths, including in local rules.
+  const home = realPath(process.env.HOME || os.homedir());
+  const wide = [...wildcardRules({ groups: { r: { allow } } }), ...allow.filter((r) => /^(read_file|write_file)\(/.test(r) && r.slice(r.indexOf("(") + 1, -1) === home)];
+  if (wide.length) throw new Error(`${profile?.file || AGY_SETTINGS_PATH}: role "${role}" would allow everything on this machine: ${wide.join(", ")}`);
+  return { allow, deny };
 }
 
 // Removes the settings files written for runs in `dir` (a worktree about to be removed).
@@ -153,11 +179,8 @@ export function writeRoleSettings(config, role, cwd = process.cwd()) {
   const root = primaryRoot(cwd);
   const { spec } = loadSettings(root);
   const vars = placeholderValues(config, cwd);
-  const { allow, deny } = renderRules(spec, role, vars);
-  // A filled-in value can still open everything (a skills directory of "/" or the home directory): refuse it.
-  const home = realPath(process.env.HOME || os.homedir());
-  const wide = [...wildcardRules({ groups: { r: { allow } } }), ...allow.filter((r) => /^(read_file|write_file)\(/.test(r) && r.slice(r.indexOf("(") + 1, -1) === home)];
-  if (wide.length) throw new Error(`${AGY_SETTINGS_PATH}: role "${role}" would allow everything on this machine: ${wide.join(", ")}`);
+  const profile = AGY_LOCAL_ROLES.includes(role) ? readPermissions(root, "agy") : null;
+  const { allow, deny } = renderEffectiveRules(spec, role, vars, profile);
   const dir = path.join(stateDir(root), "agy-settings");
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${role}-${dirKey(vars.worktree)}.json`);
@@ -167,9 +190,12 @@ export function writeRoleSettings(config, role, cwd = process.cwd()) {
 
 // Adds `--settings <file>` to an agy command, unless the command already names its own settings.
 export function withSettings(args, file) {
-  if (!file || args.some((a) => a === "--settings" || a.startsWith("--settings="))) return [...args];
-  // Before a `--`, after which agy would read it as part of the prompt.
   const end = args.indexOf("--");
+  const options = end < 0 ? args : args.slice(0, end);
+  if (options.some((a) => a === "--settings" || a.startsWith("--settings="))) return [...args];
+  if (typeof file === "function") file = file();
+  if (!file) return [...args];
+  // Before a `--`, after which agy would read it as part of the prompt.
   return end < 0 ? [...args, "--settings", file] : [...args.slice(0, end), "--settings", file, ...args.slice(end)];
 }
 

@@ -19,6 +19,7 @@ import { hooks } from "../workflow/lib/hooks.mjs";
 import * as ident from "../workflow/lib/identity.mjs";
 import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
+import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, readPermissions, supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
 import { audit, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
 import { allParticipatingProviders, isUnsandboxed, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
 import { DISPATCH_ROLES, EFFORT_LEVELS, effortForIssue, effortForRole, MODEL_ROLES, modelFor, modelForRole, modelListFor, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
@@ -49,6 +50,11 @@ Setup
                                             Without an argument, the tiers, efforts, permissionMode and roles.
                                             --json includes the resolved effort and permissionMode
   doctor [--json] [--offline]               check every requirement; exits 1 with a fix per failure
+  permissions init <agy|claude|codex> [--example]
+                                            create an empty local permission profile or copy the example explicitly
+  permissions path <agy|claude|codex>        locate this repository's local permission profile
+  permissions run <claude|codex> -- <native arguments...>
+                                            launch that provider with this repository's local profile
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
   labels sync [--prune] [--dry-run]         make GitHub labels match the config
   labels check [--json]                     labels and every issue against the rules
@@ -172,6 +178,7 @@ const fail = (msg) => {
 const FLAGS = {
   init: { "--maintainer": true, "--force": false },
   doctor: { "--json": false, "--offline": false },
+  "permissions init": { "--example": false },
   config: { "--json": false },
   model: { "--provider": true, "--effort": true, "--json": false },
   skills: { "--provider": true, "--scope": true, "--force": false },
@@ -718,6 +725,25 @@ async function main() {
       const rel = (f) => (f ? path.relative(root, f) || f : "none");
       if (flag("--json")) return console.log(JSON.stringify({ files: { example: files.example, personal: files.personal }, config: effective }, null, 2));
       return console.log(`# example:  ${rel(files.example)}\n# personal: ${files.personal?.startsWith(root + path.sep) ? rel(files.personal) : files.personal ?? "none"}\n${YAML.stringify(effective)}`);
+    }
+
+    case "permissions": {
+      const example = sub === "init" && flag("--example");
+      const args = sub === "init" ? argv.slice(2) : rest;
+      const [provider, separator, ...nativeArgs] = args;
+      if (sub === "run" && provider === "agy") fail("Use apm-flow agy-settings --role <role> for AGY.");
+      if (!PERMISSION_PROVIDERS.includes(provider) || !["init", "path", "run"].includes(sub) ||
+          (sub === "run" ? separator !== "--" || !nativeArgs.length : args.length !== 1)) fail(usage(cmd));
+      const root = repoRoot(sub === "run" ? permissionRunCwd(provider, nativeArgs) : undefined);
+      if (sub === "init") return console.log(initPermissions(root, provider, { example }));
+      if (sub === "path") return console.log(permissionLocation(root, provider).file);
+      const command = [provider, ...nativeArgs];
+      const profile = supportsLocalPermissions(command, provider) ? readPermissions(root, provider) : null;
+      const [exe, ...launchArgs] = applyLocalPermissions(command, provider, profile);
+      const result = spawnSync(exe, launchArgs, { stdio: "inherit" });
+      if (result.error) throw result.error;
+      process.exitCode = result.status ?? (128 + (os.constants.signals[result.signal] ?? 0));
+      return;
     }
 
     case "model": {

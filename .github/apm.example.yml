@@ -83,7 +83,13 @@ review:
   providers: []
   maxReviewers: 2
 
-# Overrides for the built-in provider adapters (claude, codex). Placeholders: {prompt} {model} {cwd}.
+# Local worker permission examples (apply only for providers you choose to use):
+#   apm-flow permissions init agy --example
+#   apm-flow permissions init claude --example
+#   apm-flow permissions init codex --example
+# The resulting profiles live outside the checkout.
+#
+# Overrides for the built-in provider adapters (agy, claude, codex). Placeholders: {prompt} {model} {cwd}.
 # An argument whose placeholder expands to an empty value is dropped.
 # Model tiers (suggested; copy what you want into your .github/apm.yml): `apm-flow model <issue|role>` prints the
 # model an agent starts with. Built in for claude: tiers light/standard/deep = haiku/sonnet/opus, models
