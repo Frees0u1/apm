@@ -1,6 +1,6 @@
 // Runtime state per repository, outside any checkout: ${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<repo>/.
 // Files: dispatch.json, quota.json, report.json, handled.txt, deferred.txt, agents.md, overseer.json, watch.json,
-// runs.jsonl (usage of dispatched runs whose CLI keeps no readable transcript), acks/, PAUSED, PAUSED_DISPATCH, merge-lock.json, logs/,
+// runs.jsonl (usage of dispatched runs whose CLI keeps no readable transcript), acks/, holds/, PAUSED, PAUSED_DISPATCH, merge-lock.json, logs/,
 // previous/ (a former overseer's records).
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
