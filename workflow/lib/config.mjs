@@ -304,7 +304,7 @@ export function ensureIgnored(root, rel) {
   return true;
 }
 
-// Only the identity settings, read straight from the YAML: no schema validation, so a newer or older config (an
+// Only the identity setting, read straight from the YAML: no schema validation, so a newer or older config (an
 // unknown key or label group) never keeps a token from being minted. null when no config file exists; throws when a
 // file is not valid YAML.
 export function identitySettings(root = repoRoot()) {
@@ -312,7 +312,8 @@ export function identitySettings(root = repoRoot()) {
   if (!files.example && !files.personal) return null;
   const read = (f, name) => (f ? readYaml(fs.readFileSync(f, "utf8"), name) : {});
   const raw = overlay(read(files.example, EXAMPLE_PATH), read(files.personal, CONFIG_PATH));
-  return { identity: raw.identity === "app" ? "app" : "human", appSlug: typeof raw.appSlug === "string" ? raw.appSlug : null };
+  if (raw.identity !== undefined && !["human", "app"].includes(raw.identity)) throw new Error(`identity must be human or app, not ${JSON.stringify(raw.identity)}`);
+  return { identity: raw.identity ?? "human" };
 }
 
 // The effective config: the personal file layered over the example. Either may be missing, not both. A repository

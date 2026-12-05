@@ -1511,14 +1511,18 @@ async function main() {
           if (forced) stop("not inside a git repository, so there is no App to mint a token for");
           return;
         }
-        let settings;
-        try {
-          settings = identitySettings(root);
-        } catch (e) {
-          if (!flag("--optional")) throw e;
-          return stop(e.message);
+        if (flag("--optional")) {
+          let settings;
+          try {
+            settings = identitySettings(root);
+          } catch (e) {
+            // Unknown whether this repository uses the App: only a promise (APM_IDENTITY=app) makes that an error.
+            if (forced) stop(e.message);
+            console.error(`apm-flow identity: warning: cannot read the identity setting (${e.message}); not using a GitHub App token`);
+            return;
+          }
+          if (!forced && settings?.identity !== "app") return;
         }
-        if (flag("--optional") && !forced && settings?.identity !== "app") return;
         try {
           return process.stdout.write(await token(repoSlug(root)));
         } catch (e) {

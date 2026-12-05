@@ -323,9 +323,16 @@ test("identity token: APM_IDENTITY=app never returns an empty token", () => {
   assert.match(human.stderr, /Refusing to fall back to your own GitHub login/);
   const broken = skewedRepo("app");
   fs.writeFileSync(path.join(broken, ".github", "apm.example.yml"), "identity: [unclosed\n");
-  const r = flow(broken, ["identity", "token", "--optional"]);
+  const r = flow(broken, ["identity", "token", "--optional"], { APM_IDENTITY: "app" });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /not valid YAML/);
+  // Without the promise, an unreadable config warns and does not block gh/git.
+  const soft = flow(broken, ["identity", "token", "--optional"], { APM_IDENTITY: "human", APM_IDENTITY_FORCED: "" });
+  assert.equal(soft.status, 0);
+  assert.equal(soft.stdout, "");
+  assert.match(soft.stderr, /warning/);
+  fs.writeFileSync(path.join(broken, ".github", "apm.example.yml"), "identity: App\n");
+  assert.match(flow(broken, ["identity", "token", "--optional"], { APM_IDENTITY: "app" }).stderr, /identity must be human or app/);
   const outside = flow(os.tmpdir(), ["identity", "token", "--optional"], { APM_IDENTITY: "app" });
   assert.equal(outside.status, 1);
 });
@@ -384,7 +391,7 @@ test("identity wrappers: work through a renamed (symlinked) kit directory and fr
 test("identitySettings: reads only identity and appSlug, from the example under the personal file", async () => {
   const { identitySettings } = await import("../workflow/lib/config.mjs");
   const repo = skewedRepo("human");
-  assert.deepEqual(identitySettings(repo), { identity: "human", appSlug: "my-bot" });
+  assert.deepEqual(identitySettings(repo), { identity: "human" });
   fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), "labels: not-even-a-list\nidentity: app\n");
   assert.equal(identitySettings(repo).identity, "app");
   assert.equal(identitySettings(fs.mkdtempSync(path.join(os.tmpdir(), "apm-empty-"))), null);
