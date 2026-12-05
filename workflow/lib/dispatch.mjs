@@ -4,15 +4,17 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { primaryRoot } from "./config.mjs";
+import { gitCommonDir, primaryRoot } from "./config.mjs";
+import { applyLocalPermissions, readPermissions, supportsLocalPermissions } from "./permissions.mjs";
 import { WRAPPER_DIR } from "./identity.mjs";
 import { makeGh } from "./github.mjs";
 import { branchFor, effortForIssue, isBlockerNote, isRateLimited, marker, modelFor, parseRetryAt, phaseOf, STATES, stateAfter } from "./protocol.mjs";
 import { extractReport, reportComment, reportText, trustedReport } from "./report.mjs";
+import { isAgy, removeDirSettings, settingsFor, withSettings } from "./agysettings.mjs";
 import { applyPermissionMode, expandCommand, resolveProvider } from "./providers.mjs";
 import { appendLog, readJson, stateDir, writeJson } from "./state.mjs";
 import { promote } from "./ops.mjs";
-import { activeOverseer, describe as describeOverseer } from "./overseer.mjs";
+import { claimDispatcher, describe as describeOverseer, DISPATCH_LOCK } from "./overseer.mjs";
 import { scan } from "./status.mjs";
 import { backlogBudget, quotaGate, selectProvider, sendNotify } from "./watch.mjs";
 
@@ -25,6 +27,7 @@ export function nextJob(s, handled, config) {
     .filter((p) => p.signal && fresh(`pr${p.number}`, p.signal.at))
     .map((p) => ({
       phase: p.signal.action === "design-ok" ? "implement" : p.signal.action, issue: p.issue, pr: p.number, key: `pr${p.number}`, at: p.signal.at,
+      ...(!p.issue ? { headBranch: p.headBranch, baseBranch: p.baseBranch } : {}),
       // The approved head: a land run that stops after pushing its rebase is recognized by a moved head.
       ...(p.signal.action === "land" && p.headSha ? { headSha: p.headSha } : {}),
       ...(p.signal.action === "land" && p.signal.by ? { approvedBy: p.signal.by } : {}),
@@ -68,6 +71,9 @@ export const roleFor = (job) => (job.phase === "land" ? "lander" : "implementer"
 export function reportFor(job, output) {
   const out = extractReport(output);
   if (out.report && out.report.role !== roleFor(job)) return { report: null, errors: [`role ${out.report.role} does not match the ${job.phase} phase (expected ${roleFor(job)})`] };
+  if (out.report && job.phase === "land" && job.issue === null && (out.report.issue !== null || out.report.pr !== job.pr)) {
+    return { report: null, errors: [`stand-alone landing report must target PR #${job.pr} with issue: null`] };
+  }
   return out;
 }
 
@@ -109,16 +115,30 @@ export function blockerFor(result, prefix = "") {
 export const needsBlocker = (result, itemsSinceStart) =>
   stateAfter(result.status) === "Blocked" && !itemsSinceStart.some((i) => phaseOf(i.body) === "needs-user" || isBlockerNote(i.body));
 
-export function prompt(job, config, cwd) {
+// spawned: started by the overseer with `apm-flow spawn`, which neither posts its report nor removes its worktree.
+export function prompt(job, config, cwd, { spawned = false } = {}) {
+  if (job.phase === "land" && !job.issue) {
+    return [
+      `Land PR #${job.pr} using workflow/spec/landing.md. This PR has no linked issue. Record progress and blockers on the PR itself.`,
+      `${job.approvedBy} approved PR #${job.pr} at ${job.headSha}; that approval authorizes you to merge it.`,
+      `Work only in the detached checkout ${cwd}. The PR branch is ${job.headBranch}, targeting ${job.baseBranch}.`,
+      "Verify approval and the remote head again before rebasing. Rebase onto the latest PR base. Push HEAD to the PR branch with an explicit force-with-lease against the approved full SHA. Run every git, gh and apm-flow command as its own shell call.",
+      "Use apm-flow ci with --head and the full rebased SHA, and pin the merge to that SHA. A non-mechanical change or a pushed rebase that cannot merge needs fresh approval. Run the repository post-merge steps for default-branch merges and verify. The dispatcher owns local worktree cleanup.",
+      "End with one apm-report block with role lander, issue null, and the PR number.",
+    ].join("\n");
+  }
   const target = job.pr ? `PR #${job.pr} (issue #${job.issue})` : `issue #${job.issue}`;
   return [
     `Use the apm-work-issue skill and run its "${job.phase}" phase for ${target}.`,
     `You are in the worktree ${cwd} on branch ${branchFor(config.branchPrefix, job.issue)}.`,
-    "Do not switch the branch of the primary checkout. The dispatcher removes the worktree after a done result.",
+    spawned
+      ? "Do not switch the branch of the primary checkout. After a merge, remove the worktree and branch yourself as the skill's land phase says for an interactive run."
+      : "Do not switch the branch of the primary checkout. The dispatcher removes the worktree after a done result.",
     // Said plainly, so a provider's permission check sees who authorized the merge (landing.md).
-    ...(job.phase === "land" ? [`${job.approvedBy || "A maintainer"} approved PR #${job.pr}${job.headSha ? ` at ${job.headSha.slice(0, 12)}` : ""}; that approval authorizes you to merge it.`] : []),
+    ...(job.phase === "land" ? [`${job.approvedBy || "A maintainer"} approved PR #${job.pr}${job.headSha ? ` at ${job.headSha}` : ""}; that approval authorizes you to merge it.`] : []),
     "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.",
     `Your last message ends with the one \`\`\`apm-report block the skill describes (role ${roleFor(job)}).`,
+    ...(spawned ? [`Post that message with \`apm-flow report post --issue ${job.issue}\` (stdin) before you end: the overseer reads your report only from GitHub.`] : []),
   ].join("\n");
 }
 
@@ -140,13 +160,36 @@ export function ensureWorktree(config, root, issue) {
     if (sh("git", ["branch", "--list", branch], root)) sh("git", ["worktree", "add", dir, branch], root);
     else if (sh("git", ["ls-remote", "--heads", "origin", branch], root)) sh("git", ["worktree", "add", "-b", branch, dir, `origin/${branch}`], root);
     else sh("git", ["worktree", "add", "-b", branch, dir, `origin/${defaultBranch(root)}`], root);
-    try {
-      if (config.commands.setup) execFileSync("sh", ["-c", config.commands.setup], { cwd: dir, stdio: "ignore" });
-    } catch (e) {
-      // A half-set-up worktree would be reused as is; remove it (keeping the branch) so the next run sets it up again.
-      sh("git", ["worktree", "remove", "--force", dir], root);
-      throw new Error(`commands.setup failed in ${dir}: ${e.message}`);
+    setupWorktree(config, root, dir);
+  }
+  return dir;
+}
+
+function setupWorktree(config, root, dir) {
+  try {
+    if (config.commands.setup) execFileSync("sh", ["-c", config.commands.setup], { cwd: dir, stdio: "ignore" });
+  } catch (e) {
+    sh("git", ["worktree", "remove", "--force", dir], root);
+    throw new Error(`commands.setup failed in ${dir}: ${e.message}`);
+  }
+}
+
+export function ensureLandWorktree(config, root, job) {
+  const dir = path.join(root, config.worktreeDir, `pr-${job.pr}`);
+  sh("git", ["fetch", "--quiet", "origin", `refs/pull/${job.pr}/head`], root);
+  const fetched = sh("git", ["rev-parse", "FETCH_HEAD"], root);
+  if (fetched !== job.headSha) throw new Error(`PR #${job.pr} moved after approval. Its current head is ${fetched}.`);
+  if (fs.existsSync(dir)) {
+    if (fs.realpathSync(sh("git", ["rev-parse", "--show-toplevel"], dir)) !== fs.realpathSync(dir) ||
+        fs.realpathSync(gitCommonDir(dir)) !== fs.realpathSync(gitCommonDir(root)) ||
+        sh("git", ["rev-parse", "--abbrev-ref", "HEAD"], dir) !== "HEAD") {
+      throw new Error(`The existing path is not a detached landing worktree: ${dir}`);
     }
+    if (sh("git", ["status", "--porcelain"], dir)) throw new Error(`PR #${job.pr} has uncommitted changes in ${dir}`);
+    sh("git", ["switch", "--detach", fetched], dir);
+  } else {
+    sh("git", ["worktree", "add", "--detach", dir, fetched], root);
+    setupWorktree(config, root, dir);
   }
   return dir;
 }
@@ -154,7 +197,10 @@ export function ensureWorktree(config, root, issue) {
 function removeWorktree(config, root, issue) {
   const dir = path.join(root, config.worktreeDir, `issue-${issue}`);
   try {
-    if (fs.existsSync(dir)) sh("git", ["worktree", "remove", "--force", dir], root);
+    if (fs.existsSync(dir)) {
+      removeDirSettings(root, dir);
+      sh("git", ["worktree", "remove", "--force", dir], root);
+    }
     sh("git", ["branch", "-D", branchFor(config.branchPrefix, issue)], root);
   } catch {}
 }
@@ -162,12 +208,7 @@ function removeWorktree(config, root, issue) {
 export function runAgent(provider, args, cwd, logFile, timeoutMs, { bot = false } = {}) {
   const out = fs.openSync(logFile, "a");
   return new Promise((resolve) => {
-    // Agents the dispatcher starts are workers, never the overseer, so the overseer guard must not apply to them.
-    const env = { ...process.env };
-    delete env.APM_ROLE;
-    // identity: app: the agent runs in a worktree, where the primary checkout's session settings do not apply,
-    // so the gh wrapper goes first on its PATH here.
-    if (bot) env.PATH = [WRAPPER_DIR, ...(env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR)].join(path.delimiter);
+    const env = workerEnv(bot);
     const child = spawn(args[0], args.slice(1), { cwd, env, stdio: ["ignore", out, out] });
     const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
     const done = (code, extra = "") => {
@@ -196,19 +237,13 @@ export async function dispatch(config, { dryRun = false, doctor } = {}) {
   const dir = stateDir(root);
   const log = (line) => process.stdout.write(appendLog(dir, "dispatch", line));
   if (fs.existsSync(path.join(dir, "PAUSED_DISPATCH"))) return log(`paused (${path.join(dir, "PAUSED_DISPATCH")} exists)`);
-  // One overseer at a time, and never next to the dispatcher: both would take the same work.
-  const online = activeOverseer(dir);
-  if (online) return log(`not dispatching: ${describeOverseer(online)} runs this repository`);
-  const lock = path.join(dir, "dispatch.lock");
-  try {
-    const pid = Number(fs.readFileSync(lock, "utf8"));
-    process.kill(pid, 0);
-    return log(`previous run (pid ${pid}) is still going`);
-  } catch {}
+  const claim = claimDispatcher(dir, { dryRun });
+  if (claim.overseer) return log(`not dispatching: ${describeOverseer(claim.overseer)} runs this repository`);
+  if (claim.dispatcher) return log(`previous run (pid ${claim.dispatcher}) is still going`);
+  if (!claim.ok) return log("not dispatching: ownership is changing");
   const statePath = path.join(dir, "dispatch.json");
   const state = readJson(statePath, { handled: {}, cooldownUntil: 0, notified: {} });
   const notify = notifier(config, state, log);
-  if (!dryRun) fs.writeFileSync(lock, String(process.pid));
   try {
     state.lastRunAt = Date.now();
     if (Date.now() < state.cooldownUntil) return log(`cooling down until ${new Date(state.cooldownUntil).toISOString()}`);
@@ -229,7 +264,7 @@ export async function dispatch(config, { dryRun = false, doctor } = {}) {
         promoted++;
       }
       if (dryRun) return log(`[dry-run] would run ${JSON.stringify(job)}`);
-      const jobRole = job.phase === "land" ? "lander" : "implementer";
+      const jobRole = agentRole(job);
       // The quota guard stops new work only; landing and rejecting finish what the maintainer already decided.
       if (!["land", "reject", "requeue"].includes(job.phase)) {
         const q = quotaGate(config, dir, jobRole);
@@ -252,13 +287,38 @@ export async function dispatch(config, { dryRun = false, doctor } = {}) {
     process.exitCode = 1;
   } finally {
     writeJson(statePath, state);
-    if (!dryRun) fs.rmSync(lock, { force: true });
+    if (!dryRun) fs.rmSync(path.join(dir, DISPATCH_LOCK), { force: true });
   }
 }
 
+// The provider's command line for a run: its permission mode, the prompt, model and effort, then agy's rules for the
+// role (issue #58) or this clone's local permission profile. Shared by dispatch and `apm-flow spawn`.
+export function agentArgs(config, root, provider, job, cwd, text) {
+  const cmdTemplate = applyPermissionMode(provider.command, provider, config.dispatch.permissionMode);
+  const command = expandCommand(cmdTemplate, { prompt: text, model: job.model || "", effort: job.effort || "", cwd });
+  return isAgy(provider)
+    ? withSettings(command, () => settingsFor(config, provider, agentRole(job), cwd))
+    : applyLocalPermissions(command, provider.name, supportsLocalPermissions(cmdTemplate, provider.name) ? readPermissions(root, provider.name) : null);
+}
+
+// The environment of a worker: never the overseer guard (APM_ROLE), and with identity: app the gh wrapper first on
+// PATH, since the primary checkout's session settings do not apply in a worktree.
+export function workerEnv(bot = false, base = process.env) {
+  const env = { ...base };
+  delete env.APM_ROLE;
+  if (bot) env.PATH = [WRAPPER_DIR, ...(env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR)].join(path.delimiter);
+  return env;
+}
+
+// The role a dispatched run plays: a land run is the lander, every other phase the implementer (its agy rules differ).
+export const agentRole = (job) => (job.phase === "land" ? "lander" : "implementer");
+
 async function handle(job, { config, root, dir, gh, provider, state, log, notify }) {
   const prefix = config.agentPrefix ? `${provider.prefix} ` : "";
-  log(`start ${job.phase} issue #${job.issue}${job.pr ? ` PR #${job.pr}` : ""}`);
+  const standalone = job.phase === "land" && !job.issue;
+  const subject = job.issue ?? job.pr;
+  const target = standalone ? `PR #${job.pr}` : `issue #${job.issue}`;
+  log(`start ${job.phase} ${target}${job.pr && !standalone ? ` PR #${job.pr}` : ""}`);
   if (job.phase === "promote") {
     const c = promote(config, gh, job.issue, prefix);
     log(`promoted issue #${job.issue} from Backlog (${c.why})`);
@@ -280,76 +340,101 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   let issue = null;
   if (job.model === undefined || job.effort === undefined) {
     try {
-      issue = gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`);
+      issue = gh.json("api", `repos/{owner}/{repo}/issues/${subject}`);
     } catch (e) {
       log(`could not read issue #${job.issue} for its model, using the default: ${String(e.stderr || "").trim().split("\n")[0] || "gh failed"}`);
     }
     if (job.model === undefined) job.model = jobModel(job, issue, provider, config.labels);
     if (job.effort === undefined) job.effort = issue ? effortForIssue(issue, provider, config.labels) : provider.efforts?.default || "";
   }
-  const cwd = ensureWorktree(config, root, job.issue);
-  gh.setState(job.issue, STATES, "Working");
+  let cwd;
+  if (standalone) {
+    try {
+      cwd = ensureLandWorktree(config, root, job);
+    } catch (e) {
+      const current = gh.json("pr", "view", String(job.pr), "--json", "state,headRefOid");
+      if (current?.state === "OPEN" && current.headRefOid === job.headSha) {
+        gh.comment(subject, blockerFor({ role: "lander", status: "needs-user", summary: `Could not prepare the landing worktree for PR #${subject}.`, needs: `Resolve the error and approve the PR again: ${e.message}` }, prefix));
+        gh.setState(subject, STATES, "Blocked");
+        notify(`run${subject}`, "APM needs you", `PR #${subject} could not prepare its landing worktree`);
+      }
+      if (job.key) state.handled[job.key] = job.at;
+      return "ok";
+    }
+  } else {
+    cwd = ensureWorktree(config, root, job.issue);
+  }
+  const cleanup = () => {
+    if (!standalone) return removeWorktree(config, root, job.issue);
+    try {
+      sh("git", ["worktree", "remove", cwd], root);
+    } catch (e) {
+      log(`could not clean ${cwd}: ${e.message}`);
+    }
+  };
+  // Built before any label moves: agy's rules for this role (issue #58) can fail on a broken settings file.
+  const args = agentArgs(config, root, provider, job, cwd, prompt(job, config, cwd));
+  if (!standalone) gh.setState(job.issue, STATES, "Working");
   // A revise works on the PR too: it leaves the maintainer's review list until it waits on approval again (issue #27).
   if (job.phase === "revise" && job.pr) gh.setState(job.pr, STATES, "Working");
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const logFile = path.join(dir, "logs", `issue-${job.issue}-${job.phase}-${stamp}.log`);
-  const cmdTemplate = applyPermissionMode(provider.command, provider, config.dispatch.permissionMode);
-  const args = expandCommand(cmdTemplate, { prompt: prompt(job, config, cwd), model: job.model || "", effort: job.effort || "", cwd });
+  const logFile = path.join(dir, "logs", `${standalone ? "pr" : "issue"}-${subject}-${job.phase}-${stamp}.log`);
   const started = new Date().toISOString().replace(/\.\d+Z$/, "Z"); // GitHub timestamps have whole seconds
   const { code, output } = await runAgent(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000, { bot: config.identity === "app" });
   const { report: result, errors } = reportFor(job, output);
   // A land run may have merged, and so closed the issue, before it stopped: a closed issue never gets a state back.
-  const closed = job.phase === "land" && gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`)?.state === "closed";
+  const landingPr = job.phase === "land" ? gh.json("pr", "view", String(job.pr), "--json", "state,headRefOid") : null;
+  const closed = standalone ? landingPr?.state === "MERGED" : job.phase === "land" && gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`)?.state === "closed";
   if (!result) {
     const limited = isRateLimited(output);
-    const pr = job.phase === "land" && !closed ? gh.json("pr", "view", String(job.pr), "--json", "state,headRefOid") : null;
+    const pr = !closed ? landingPr : null;
     const next = afterNoReport(job, { limited, closed, pr });
     if (next.stranded) {
       gh.comment(job.pr, strandedLandNote(job, pr, prefix));
       notify(`reapprove${job.pr}`, "APM needs approval again", `PR #${job.pr} was rebased but not merged`);
     }
-    if (next.removeWorktree) removeWorktree(config, root, job.issue);
+    if (next.removeWorktree) cleanup();
     // The comment comes before the cooldown return: a closed issue is never retried, so it must get it now.
     if (next.blocker) {
       const snippet = output.split("\n").slice(-30).join("\n");
       const needed = closed
         ? "The PR is merged and the issue closed, so no run resumes it. Check which post-merge steps ran (deploy, the repository's post-merge steps, verification, cleanup) and finish them by hand."
-        : "Look at the log, fix the cause, then reply here and the phase starts again.";
-      gh.comment(job.issue, `${marker("needs-user")}\n${prefix}The ${job.phase} run ended without a valid report (exit code ${code}: ${errors.join("; ")}).\n\n**Reason**\n\n\`\`\`\n${snippet}\n\`\`\`\nFull log on the dispatcher machine: \`${logFile}\`.\n\n**Needed**\n\n${needed}`);
-      notify(`issue${job.issue}`, "APM run failed", `issue #${job.issue} ${job.phase} needs a look`);
+        : standalone ? "Look at the log, fix the cause, then approve the current PR head again." : "Look at the log, fix the cause, then reply here and the phase starts again.";
+      gh.comment(subject, `${marker("needs-user")}\n${prefix}The ${job.phase} run ended without a valid report (exit code ${code}: ${errors.join("; ")}).\n\n**Reason**\n\n\`\`\`\n${snippet}\n\`\`\`\nFull log on the dispatcher machine: \`${logFile}\`.\n\n**Needed**\n\n${needed}`);
+      notify(`run${subject}`, "APM run failed", `${target} ${job.phase} needs a look`);
     }
     // A revise moved its PR to Working; when the issue goes back to waiting (a retry after the cooldown), so does the PR.
     // Blocked keeps it in Working: the maintainer answers on the issue and the revise resumes.
     if (job.phase === "revise" && job.pr && next.state === "PendingReview") settlePr(gh, job.pr, log);
     if (limited) {
       state.cooldownUntil = parseRetryAt(output) || Date.now() + config.dispatch.cooldownMinutes * 60_000;
-      gh.setState(job.issue, STATES, next.state);
+      if (!standalone) gh.setState(subject, STATES, next.state);
       log(`${provider.name} hit its limit; cooling down until ${new Date(state.cooldownUntil).toISOString()}`);
       return "cooldown";
     }
     if (job.key) state.handled[job.key] = job.at;
-    gh.setState(job.issue, STATES, next.state);
+    gh.setState(subject, STATES, next.state);
     return "ok";
   }
   if (job.key) state.handled[job.key] = job.at;
-  log(`report issue #${job.issue}: ${JSON.stringify(result)}`);
+  log(`report ${target}: ${JSON.stringify(result)}`);
   // The GitHub trail carries every report, whatever the agent posted itself.
-  const where = result.pr || job.issue;
+  const where = standalone ? subject : result.pr || job.issue;
   if (!gh.issueItems(where).some((i) => i.at >= started && trustedReport(i, config))) {
     const text = reportText(output);
     gh.comment(where, reportComment(text.slice(text.lastIndexOf("```apm-report"))));
   }
-  if (result.status === "needs-user") notify(`issue${job.issue}`, "APM needs you", `issue #${job.issue}: ${result.needs}`);
+  if (result.status === "needs-user") notify(`run${subject}`, "APM needs you", `${target}: ${result.needs}`);
   const pr = result.pr ?? job.pr;
   if (result.status === "awaiting-approval") {
     if (result.role === "lander") notify(`reapprove${pr}`, "APM needs approval again", `PR #${pr} changed after your approval: ${result.summary}`);
     else notify(`pr${pr}`, "APM opened a PR", `PR #${pr} waits for review: ${result.summary}`);
   }
   // After a merge the worktree has no further use, even when a post-merge step failed.
-  if (result.status === "done" || closed) removeWorktree(config, root, job.issue);
-  if (needsBlocker(result, gh.issueItems(job.issue).filter((i) => i.at >= started))) gh.comment(job.issue, blockerFor(result, prefix));
+  if (closed || (!standalone && result.status === "done")) cleanup();
+  if (needsBlocker(result, gh.issueItems(subject).filter((i) => i.at >= started))) gh.comment(subject, blockerFor(result, prefix));
   // Safety net when the agent forgot its label: the issue never stays in Working, and a closed one keeps no state.
-  gh.setState(job.issue, STATES, closed ? null : stateAfter(result.status));
+  gh.setState(subject, STATES, closed ? null : stateAfter(result.status));
   // The same for the PR, after a run that waits on the maintainer again.
   if (!closed && pr && (result.status === "awaiting-approval" || result.status === "design-review")) settlePr(gh, pr, log);
   return "ok";

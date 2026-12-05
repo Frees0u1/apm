@@ -3,12 +3,14 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { AGY_SETTINGS_PATH, commandValueWarnings, isAgy, renderProblems, settingsSource, validateSettings, wildcardRules } from "./agysettings.mjs";
 import { CONFIG_PATH, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
 import { GH_HELPER_RE, LEVEL, WRAPPER_DIR, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
+import { applyLocalPermissions, readPermissions, supportsLocalPermissions } from "./permissions.mjs";
 import { isMaintainer } from "./protocol.mjs";
-import { allParticipatingProviders, allParticipatingTargets, HEADLESS_ACCESS, isUnsandboxed, parseTarget, PROVIDERS, resolveProvider } from "./providers.mjs";
+import { allParticipatingProviders, allParticipatingTargets, applyPermissionMode, HEADLESS_ACCESS, isUnsandboxed, parseTarget, PROVIDERS, resolveProvider, roleProviders } from "./providers.mjs";
 import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
 import { installed, VERSION } from "./skills.mjs";
@@ -41,6 +43,29 @@ export function postMergeCheck(rel, text, onDefault = null) {
   const ok = Boolean(text?.trim()) && onDefault !== false;
   const detail = !text?.trim() ? `${rel} is ${text === null ? "missing" : "empty"}` : onDefault === false ? `${rel} is not on the default branch yet` : `${rel} present`;
   return check("postMerge", ok, detail, `write the repository's post-merge steps there and commit them to the default branch (the lander reads them from there), or set postMerge: "" in ${CONFIG_PATH}`, "warn");
+}
+
+// agy's permission rules for headless runs (issue #58). text: the file's content; source: "repository" or "kit".
+// A file that does not parse stops every agy run, so it fails; a bare wildcard or the kit's defaults only warn.
+// rendered: problems rendering every role with this machine's values (renderProblems), [] when none.
+// commands: config.commands, whose values fill {test}, {setup} and {deploy}.
+export function agySettingsCheck(text, source, rendered = [], commands = {}) {
+  const where = source === "kit" ? "the kit's default agy rules" : AGY_SETTINGS_PATH;
+  let spec;
+  try {
+    spec = JSON.parse(text);
+  } catch (e) {
+    return check("agy.settings", false, `${where} does not parse: ${e.message}`, `fix the JSON in ${AGY_SETTINGS_PATH}`);
+  }
+  const problems = validateSettings(spec);
+  if (problems.length) return check("agy.settings", false, `${where}: ${problems.join("; ")}`, `fix ${AGY_SETTINGS_PATH} (README, "Headless permissions")`);
+  if (rendered.length) return check("agy.settings", false, rendered.join("; "), `fix ${AGY_SETTINGS_PATH}, or set the command its placeholder names in your config`);
+  const wild = wildcardRules(spec);
+  const values = commandValueWarnings(spec, commands);
+  if (wild.length) return check("agy.settings", false, `${where} allows everything with ${wild.join(", ")}`, `replace each with narrow rules (a path, or a command and subcommand) in ${AGY_SETTINGS_PATH}`, "warn");
+  if (values.length) return check("agy.settings", false, values.join("; "), `split the command into plain commands, each its own rule in ${AGY_SETTINGS_PATH}`, "warn");
+  if (source === "kit") return check("agy.settings", false, `no ${AGY_SETTINGS_PATH}; headless agy runs use the kit's default rules`, `optional: copy the kit's workflow/templates/agy-settings.json to ${AGY_SETTINGS_PATH}, add your test commands, and commit it`, "warn");
+  return check("agy.settings", true, `${AGY_SETTINGS_PATH} valid, roles: ${Object.keys(spec.roles).join(", ")}`);
 }
 
 // Recommended design skills (designSkills): never required, so a missing one is a warning the overseer turns into a
@@ -217,11 +242,39 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   })();
   add(designSkillsCheck(dispatcher, [ds.primary, ...ds.secondary].filter(Boolean), (n) => (n.includes(":") || !dirs.length ? null : dirs.some((d) => p.exists(path.join(d, n, "SKILL.md"))))));
 
-  // Headless runs with the default, checked command need push and gh allowed in the provider's own settings.
-  const access = HEADLESS_ACCESS[dispatcher];
-  if (access && !isUnsandboxed(resolveProvider(config, dispatcher).command)) {
-    const gaps = access(read, root);
-    add(check(`headless.${dispatcher}`, !gaps.length, gaps.length ? gaps.join("; ") : "push and gh allowed for headless runs", `allow them in ${dispatcher}'s own settings (README, "Headless permissions"), or skip if agents only run interactively`, "warn"));
+  // Check the actual dispatch and landing targets, including their fallbacks. Review commands stay read-only.
+  const workerTargets = new Set([...roleProviders(config, "implementer"), ...roleProviders(config, "lander")]);
+  for (const target of workerTargets) {
+    const { provider } = parseTarget(target);
+    if (!Object.hasOwn(HEADLESS_ACCESS, provider)) continue;
+    const adapter = resolveProvider(config, target);
+    if (isUnsandboxed(adapter.command) || config.dispatch.permissionMode === "plan") continue;
+    const id = `headless.${target}`;
+    const fix = `run apm-flow permissions init ${provider} and review the profile (README, "Headless permissions")`;
+    let profile;
+    try {
+      profile = readPermissions(root, provider, read);
+    } catch (e) {
+      add(check(id, false, e.message, `correct the JSON file printed by apm-flow permissions path ${provider}`, "warn"));
+      continue;
+    }
+    const command = applyPermissionMode(adapter.command, adapter, config.dispatch.permissionMode);
+    const attached = applyLocalPermissions(command, provider, profile) !== command;
+    const gaps = HEADLESS_ACCESS[provider](read, root, attached ? profile.settings : undefined);
+    if (profile && !supportsLocalPermissions(command, provider)) gaps.unshift("the configured command does not load the local profile");
+    add(check(id, !gaps.length, gaps.length ? gaps.join("; ") : "settings contain the usual headless prerequisites", fix, "warn"));
+  }
+
+  const runsAgy = participating.some((name) => {
+    try {
+      return isAgy(resolveProvider(config, name));
+    } catch {
+      return false;
+    }
+  });
+  if (runsAgy) {
+    const { file, source } = settingsSource(root);
+    add(agySettingsCheck(read(file) ?? "", source, p.read ? [] : renderProblems(config, root), config.commands));
   }
 
   // Every provider that takes part in reviews needs its review tool.

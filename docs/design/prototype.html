@@ -6,8 +6,9 @@
 <title>apm design prototype</title>
 <!--
   Static design prototype for the apm Paseo plugin. Not shipped.
-  Query: ?theme=light|dark &view=tasks|reviews|settings|onboard|states &compact=1 &drag=1 &sheet=1
-  New request (issue #6): &view=request &step=compose|filing|filed|notified|change, &view=request-flow,
+  Query: ?theme=light|dark &view=tasks|reviews|settings|onboard|states|avatars &compact=1 &drag=1 &sheet=1
+         &col=<state> &agents=1 (both only with compact=1: the selected column, and the agents sheet for #198)
+  New request (issue #6): &view=request &step=compose|filing|filed|notified|change (compose: &empty=1, &repo=1 for a picked repository), &view=request-flow,
   &view=request-states, &view=request-settings (each with &theme and &compact=1 where it applies).
   Agent statistics (issue #50): &view=stats &since=24h|7d|30d|all, &view=stats-pr (the PR summary's Agents section),
   &view=stats-states (each with &theme and &compact=1 where it applies).
@@ -66,12 +67,13 @@
   .compact .ib{width:40px;height:40px}
 
   /* board */
-  .board{flex:1;display:grid;grid-auto-flow:column;grid-auto-columns:272px;gap:16px;padding:16px;overflow:auto;align-items:start}
-  .reviews .board{grid-auto-columns:304px}
-  .col{display:flex;flex-direction:column;gap:8px;min-height:0;border-radius:12px;padding:4px;margin:-4px;border:1px solid transparent}
-  .col.target{background:var(--surface2);border-color:var(--accent)}
-  .colh{display:flex;align-items:baseline;gap:8px;height:28px;padding:4px 4px 0}
-  .colh h2{font-size:13px;font-weight:600}
+  .board{flex:1;display:grid;grid-auto-flow:column;grid-auto-columns:288px;gap:12px;padding:16px;overflow:auto;align-items:start}
+  .reviews .board{grid-auto-columns:320px}
+  .col{display:flex;flex-direction:column;gap:8px;min-height:0;border-radius:12px;padding:7px;border:1px solid transparent;background:var(--lane,transparent)}
+  .col.target{background:var(--surface2n);border-color:var(--accent)}
+  .colh{display:flex;align-items:center;gap:8px;height:28px;padding:4px 4px 0}
+  .colh h2{font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px}
+  .sdot{width:8px;height:8px;border-radius:4px;background:var(--dot);flex:none}
   .colh .n{font-size:12px;font-weight:500;color:var(--foregroundMuted)}
   .slot{height:64px;border:1px dashed var(--border);border-radius:8px}
   .col.target .slot.drop{border-color:var(--accent);border-style:dashed}
@@ -81,7 +83,8 @@
   .card.pending .meta{opacity:.6}
   .card.ghost{box-shadow:0 8px 24px rgba(0,0,0,.18);width:256px;position:absolute}
   .t{font-size:14px;font-weight:500;line-height:20px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-  .meta{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--foregroundMuted);min-height:24px}
+  .meta{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--foregroundMuted);min-height:24px;white-space:nowrap}
+  .meta .ref{min-width:0;overflow:hidden;text-overflow:ellipsis}
   .move{display:flex;align-items:center;gap:2px;font-size:12px;font-weight:500;color:var(--foregroundMuted);padding:2px 6px;margin-right:-6px;border-radius:6px;height:24px}
   .move:active,.move.pressed{background:var(--surface2)}
   .stage{font-size:12px;font-weight:600;color:var(--foreground);border:1px solid var(--border);border-radius:4px;padding:0 6px;line-height:18px}
@@ -104,8 +107,13 @@
   .pills{display:flex;gap:8px;overflow-x:auto;padding:8px 12px;border-bottom:1px solid var(--border);scrollbar-width:none}
   .pills button{flex:none;height:32px;padding:0 12px;border-radius:16px;background:var(--surface2);font-size:13px;font-weight:500;display:flex;gap:6px;align-items:center}
   .pills button .n{color:var(--foregroundMuted);font-size:12px}
-  .pills button.on{background:var(--foreground);color:var(--surface0);font-weight:600}
-  .pills button.on .n{color:var(--surface0);opacity:.7}
+  :root{--surface2n:var(--surface2);--mutedn:var(--foregroundMuted)} /* the theme's own: unselected pills and the drop target stay neutral */
+  .pills button{border:1px solid transparent;background:var(--surface2n)}
+  .pills button:not(.on) .n{color:var(--mutedn)}
+  .pills button.on{background:var(--strong,var(--foreground));color:var(--foreground);font-weight:600;border-color:var(--dot,transparent)}
+  .pills button.on:not([style]){color:var(--surface0)}
+  .pills button.on:not([style]) .n{color:var(--surface0);opacity:.7}
+  .list{background:var(--lane,transparent)}
   .list{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
   .compact .move{height:32px;padding:4px 8px}
 
@@ -149,6 +157,46 @@
   .banner svg{color:var(--statusDanger)}
   .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--foreground);color:var(--surface0);padding:10px 14px;border-radius:8px;font-size:13px;display:flex;gap:8px;align-items:center}
 
+  /* agent avatars (issue #28): generated faces, one color family per role */
+  .avs{display:flex;align-items:center;gap:12px;flex:none;margin-right:2px}
+  .compact .avs{gap:10px;min-height:44px;border-radius:8px;padding:0 4px}
+  .av{position:relative;flex:none;width:24px;height:24px;border-radius:50%;font-size:24px;padding:0}
+  .compact .av,.av.touch{width:28px;height:28px;font-size:28px}
+  .av.lg{width:28px;height:28px;font-size:28px}
+  .av{--r:50%;--rr:50%}
+  .av.p-codex{--r:.22em;--rr:calc(.22em + 4px)}
+  .av.p-agy{--r:.5em .5em .18em .18em;--rr:calc(.5em + 4px) calc(.5em + 4px) calc(.18em + 4px) calc(.18em + 4px)}
+  .av .f{position:absolute;inset:0;border-radius:var(--r);overflow:hidden}
+  .av .f i{position:absolute;background:#fff;display:block}
+  .av .f i.arc{background:none;border:.07em solid #fff;border-top:0;border-radius:0 0 .22em .22em}
+  .av.run::before{content:"";position:absolute;inset:-4px;border-radius:var(--rr);border:2px solid var(--ring)}
+  .av.att::before,.more.att::before{content:"";position:absolute;inset:-4px;border-radius:var(--rr);border:2px dashed var(--statusWarning)}
+  .more.att{position:relative}.more.att::before{border-radius:16px}
+  .av .b{position:absolute;right:-4px;bottom:-4px;width:14px;height:14px;border-radius:50%;display:grid;place-items:center;
+    box-shadow:0 0 0 2px var(--surface1);color:#fff}
+  .sheet .av .b,.agrow .av .b{box-shadow:0 0 0 2px var(--surface0)}
+  .compact .av .b,.av.lg .b{width:16px;height:16px}
+  .compact .av .b svg,.av.lg .b svg{width:11px;height:11px}
+  .av .b svg{width:10px;height:10px;stroke:#fff;fill:none;stroke-width:2.75;stroke-linecap:round;stroke-linejoin:round}
+  .av.off{cursor:default}
+  .more{flex:none;height:24px;min-width:24px;padding:0 6px;border-radius:12px;background:var(--surface2);font-size:12px;font-weight:500;color:var(--foreground);display:grid;place-items:center;font-variant-numeric:tabular-nums}
+  .compact .more{height:28px;min-width:28px;border-radius:14px}
+  .agrow{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 20px}
+  .agrow .who{flex:1;display:flex;flex-direction:column}
+  .agrow .who{min-width:0}
+  .agrow .who b{font-size:14px;font-weight:500;line-height:20px;display:flex;gap:6px;min-width:0}
+  .agrow .who b .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .agrow .who b .rol{font-weight:400;color:var(--foregroundMuted);flex:none;font-size:14px;line-height:20px}
+  .agrow .who > span{font-size:12px;color:var(--foregroundMuted);line-height:16px}
+  .gal{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;padding:24px;overflow:auto;align-content:start}
+  .gal h3{font-size:12px;font-weight:600;color:var(--foregroundMuted);margin-bottom:12px}
+  .gal .grow-row{display:flex;align-items:center;gap:14px;min-height:40px}
+  .gal .rl{width:96px;font-size:13px;font-weight:500}
+  .gal .note{font-size:12px;color:var(--foregroundMuted);line-height:16px}
+  .gal .cards{display:flex;flex-direction:column;gap:8px;width:272px}
+  .gal .modal{background:var(--surface0);border:1px solid var(--border);border-radius:12px;padding:8px 0;width:360px}
+  .gal .modal h4{font-size:16px;font-weight:600;padding:8px 20px 8px}
+
   /* ---------- New request (issue #6) ---------- */
   /* Scoped to the request views (body.req), so the original frames above render as before. */
   .req .screen{position:relative}
@@ -180,6 +228,13 @@
   .cmp .row2 .helper{flex:1}
   .send{height:36px;padding:0 14px 0 12px;border-radius:18px;background:var(--accent);color:var(--accentForeground);font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:6px}
   .compact .send{height:44px;border-radius:22px;padding:0 18px 0 14px}
+  /* the Repository selector (issue #56): always shown, nothing preselected */
+  .repof{display:flex;flex-direction:column;gap:6px}
+  .repof .lbl{font-size:12px;font-weight:600;color:var(--foregroundMuted)}
+  .repof .sel{height:36px;padding:0 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface0);display:flex;align-items:center;gap:8px;font-size:14px;color:var(--foreground);text-align:left}
+  .compact .repof .sel{height:44px;font-size:16px}
+  .repof .sel span{flex:1}
+  .repof .sel.none{color:var(--foregroundMuted)}
   .send[disabled]{opacity:.5}
   .helper{font-size:12px;line-height:16px;color:var(--foregroundMuted)}
   .pickf{height:36px;border:1px solid var(--border);border-radius:6px;background:var(--surface0);padding:0 10px;display:flex;align-items:center;gap:8px;font-size:14px}
@@ -279,6 +334,7 @@
 const q = new URLSearchParams(location.search);
 const theme = q.get('theme') || 'light', view = q.get('view') || 'tasks', compact = q.get('compact') === '1';
 const drag = q.get('drag') === '1', sheet = q.get('sheet') === '1';
+const col = q.get('col'), agentsSheet = q.get('agents') === '1';
 document.documentElement.dataset.theme = theme;
 if (compact) document.body.classList.add('compact');
 if (view.startsWith('request')) document.body.classList.add('req');
@@ -293,22 +349,126 @@ const P = { // lucide paths
   alert:'<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>', ext:'<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   copy:'<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
   bot:'<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/>',
+  hammer:'<path d="m15 12-8.373 8.373a1 1 0 1 1-3-3L12 9"/><path d="m18 15 4-4"/><path d="m21.5 11.5-1.914-1.914A2 2 0 0 1 19 8.172V7l-2.26-2.26a6 6 0 0 0-4.202-1.756L9 2.96l.92.82A6.18 6.18 0 0 1 12 8.4V10l2 2h1.172a2 2 0 0 1 1.414.586L18.5 14.5"/>',
+  shield:'<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+  land:'<path d="M2 22h20"/><path d="M3.77 10.77 2 9l2-4.5 1.1.55c.55.28.9.84.9 1.45s.35 1.17.9 1.45L8 8.5l3-6 1.05.53a2 2 0 0 1 1.09 1.52l.72 5.4a2 2 0 0 0 1.09 1.52l4.4 2.2c.42.22.78.55 1.01.96l.6 1.03c.49.88-.06 1.98-1.06 2.1l-1.18.15c-.47.06-.95-.02-1.37-.24L4.29 11.15a2 2 0 0 1-.52-.38Z"/>',
+  tree:'<path d="M21 12h-8"/><path d="M21 6H8"/><path d="M21 18h-8"/><path d="M3 6v4c0 1.1.9 2 2 2h3"/><path d="M3 10v6c0 1.1.9 2 2 2h3"/>',
+  wrench:'<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+  right:'<path d="m9 18 6-6-6-6"/>',
   folder:'<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
 };
 const I = (n, s='') => `<svg class="i ${s}" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
 
-const STATES = ['Backlog','Triage','PendingPick','Working','PendingReview','PendingUser'];
+const STATES = ['PendingPick','Working','Blocked','PendingReview','Backlog','Triage']; // board order (issue #29); PendingDesign shows in Working
+// State tints (issue #39): the same math as client/tint.ts, on this page's theme tokens.
+const FAM = {pendingpick:[205,1],working:[140,1],blocked:[2,1],pendingreview:[270,1],pendingdesign:[322,1],backlog:[0,0],triage:[46,1], review:[270,1],merge:[188,1]};
+const tokens = () => { const cs = getComputedStyle(document.documentElement); return k => cs.getPropertyValue('--'+k).trim(); };
+const rgb = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16));
+const mixc = (a,b,t) => a.map((x,i) => Math.round(x + (b[i]-x)*t));
+const hexc = c => '#' + c.map(x => Math.round(Math.min(255,Math.max(0,x))).toString(16).padStart(2,'0')).join('');
+const hslc = (h,s,l) => { const k = n => (n + h/30) % 12, a = s*Math.min(l,1-l), f = n => l - a*Math.max(-1,Math.min(k(n)-3,9-k(n),1)); return [f(0)*255,f(8)*255,f(4)*255]; };
+const lum = c => { const [r,g,b] = c.map(x => { const v = x/255; return v <= .03928 ? v/12.92 : ((v+.055)/1.055)**2.4; }); return .2126*r + .7152*g + .0722*b; };
+const ratio = (a,b) => { const [x,y] = [lum(a),lum(b)].sort((p,q) => q-p); return (x+.05)/(y+.05); };
+function toneOf(name) {
+  const f = FAM[String(name).toLowerCase()]; if (!f) return ''; const [hue, sat] = f;
+  const t = tokens(), s0 = rgb(t('surface0')), s1 = rgb(t('surface1')), s2 = rgb(t('surface2')), b = rgb(t('border')), fg = rgb(t('foreground')), m = rgb(t('foregroundMuted'));
+  const dark = lum(s0) < .4, k = dark ? {lane:.07,card:.2,border:.45,chip:.28,strong:.36} : {lane:.06,card:.16,border:.38,chip:.26,strong:.32};
+  const base = hslc(hue, (dark?.5:.6)*sat, dark?.6:.5), card = mixc(s1,base,k.card), chip = mixc(s2,base,k.chip);
+  const bgs = [mixc(s0,base,k.lane), card, chip, mixc(s1,base,k.strong)];
+  const readable = (c0, on) => { for (let i = 0; i <= 20; i++) { const x = mixc(c0,fg,i/20); if (on.every(bg => ratio(x,bg) >= 4.5)) return x; } return fg; };
+  const muted = readable(m, bgs), st = n => hexc(readable(rgb(t(n)), [card, chip]));
+  return `--lane:${hexc(mixc(s0,base,k.lane))};--surface1:${hexc(card)};--border:${hexc(mixc(b,base,k.border))};--surface2:${hexc(chip)};--strong:${hexc(mixc(s1,base,k.strong))};--foregroundMuted:${hexc(muted)};--dot:${hexc(hslc(hue,(dark?.45:.55)*sat,dark?.62:.48))};--statusSuccess:${st('statusSuccess')};--statusWarning:${st('statusWarning')};--statusDanger:${st('statusDanger')}`;
+}
+const dot = name => toneOf(name) ? '<span class="sdot" aria-hidden="true"></span>' : '';
+const toneAttr = name => toneOf(name) ? `style="${toneOf(name)}"` : ''; // no attribute at all on a neutral column
+
+// ---- agent avatars (issue #28, revised on PR #30) ----
+// Provider = shape and face, role = badge icon and shade, agent = Docker-style name.
+const ROLES = {
+  planner:     {label:'Planner',     icon:'tree'},
+  implementer: {label:'Implementer', icon:'hammer'},
+  verifier:    {label:'Verifier',    icon:'shield'},
+  lander:      {label:'Lander',      icon:'land'},
+  setup:       {label:'Setup',       icon:'wrench'},
+};
+const ROLE_ORDER = ['planner','implementer','verifier','lander','setup'];
+// AGENT_COLORS[provider][role]: one family per provider. All >= 3.1:1 on surface1 in both themes; white on them >= 3.5:1.
+const AGENT_COLORS = {
+  claude: {planner:'#C3412E', implementer:'#C0592D', verifier:'#BD6B2C', lander:'#B87B2B', setup:'#906856'},
+  codex:  {planner:'#167E4D', implementer:'#188766', verifier:'#19907C', lander:'#1B9793', setup:'#4A7B6C'},
+  agy:    {planner:'#2C6FBB', implementer:'#4A73D4', verifier:'#6578DB', lander:'#7B7EE0', setup:'#5E719C'},
+  other:  {planner:'#6E6E6E', implementer:'#777777', verifier:'#808080', lander:'#888888', setup:'#717171'},
+};
+const PROVIDER_LABEL = {claude:'claude', codex:'codex', agy:'agy', other:''};
+// A pool name is cut at the colon: agy:gemini is agy. Anything unknown is "other".
+const providerOf = (p) => { const b = String(p || '').split(':')[0]; return AGENT_COLORS[b] && b !== 'other' ? b : 'other'; };
+// Faces in em of the avatar size, white on the fill. The agy eyes are fill-colored dots seen through the visor.
+const FACES = {
+  claude: () => `<i style="left:.25em;top:.32em;width:.17em;height:.17em;border-radius:50%"></i><i style="left:.58em;top:.32em;width:.17em;height:.17em;border-radius:50%"></i><i class="arc" style="left:.3em;top:.56em;width:.4em;height:.18em"></i>`,
+  codex:  () => `<i style="left:.24em;top:.3em;width:.17em;height:.17em;border-radius:.03em"></i><i style="left:.59em;top:.3em;width:.17em;height:.17em;border-radius:.03em"></i><i style="left:.24em;top:.66em;width:.24em;height:.08em;border-radius:.02em"></i>`,
+  agy:    (fill) => `<i style="left:.15em;top:.32em;width:.7em;height:.28em;border-radius:.14em"></i><i style="left:.3em;top:.39em;width:.14em;height:.14em;border-radius:50%;background:${fill}"></i><i style="left:.56em;top:.39em;width:.14em;height:.14em;border-radius:50%;background:${fill}"></i>`,
+  other:  () => `<i style="left:.27em;top:.4em;width:.17em;height:.17em;border-radius:50%"></i><i style="left:.56em;top:.4em;width:.17em;height:.17em;border-radius:50%"></i>`,
+};
+// Docker-style names: ADJECTIVES[h % n] + "_" + SURNAMES[(h >>> 8) % n]. Sample lists here; the implementation has 64 + 64.
+const ADJECTIVES = ['admiring','brave','clever','dazzling','eager','focused','gallant','happy','jolly','keen','lucid','modest','nifty','quirky','serene','vibrant'];
+const SURNAMES = ['babbage','curie','dijkstra','euler','franklin','goldberg','hopper','johnson','knuth','lovelace','meitner','noether','ritchie','shannon','turing','wozniak'];
+// FNV-1a over the agent id's UTF-16 code units: the same agent always gets the same name.
+const hash = (id) => { let h = 2166136261; for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+const agentName = (id) => { const h = hash(id); return `${ADJECTIVES[h % ADJECTIVES.length]}_${SURNAMES[(h >>> 8) % SURNAMES.length]}`; };
+// On one card, a clash gets _2, _3 in display order.
+const withNames = (list) => { const seen = {}; return list.map((a) => { const b = agentName(a.id); seen[b] = (seen[b] || 0) + 1; return { ...a, name: seen[b] > 1 ? `${b}_${seen[b]}` : b }; }); };
+// a: {id, role, provider, status:'running'|'idle'|'attention', open:boolean, name?}
+function avatar(a, cls='', n=null) {
+  const r = ROLES[a.role], p = providerOf(a.provider), fill = AGENT_COLORS[p][a.role];
+  const name = a.name || agentName(a.id);
+  const st = a.status === 'running' ? 'run' : a.status === 'attention' ? 'att' : '';
+  const who = `${name}, ${PROVIDER_LABEL[p] ? PROVIDER_LABEL[p] + ' ' : ''}${r.label.toLowerCase()}${n ? ` for #${n}` : ''}`;
+  const label = `${a.open === false ? who : 'Open ' + who}${a.status==='running'?', running':a.status==='attention'?', needs input':''}${a.open === false ? ', no Paseo conversation' : ''}`;
+  const tag = a.open === false ? 'span' : 'button';
+  return `<${tag} class="av p-${p} ${st} ${a.open === false ? 'off' : ''} ${cls}" style="--ring:${fill}" ${tag==='button'?'':'role="img" '}aria-label="${label}" title="${label}">
+    <span class="f" style="background:${fill}">${FACES[p](fill)}</span>
+    <span class="b" style="background:${fill}">${I(r.icon)}</span></${tag}>`;
+}
+const rank = (a) => (a.status === 'attention' ? 0 : a.status === 'running' ? 1 : 2) * 10 + ROLE_ORDER.indexOf(a.role);
+const byRole = (list) => [...list].sort((x, y) => ROLE_ORDER.indexOf(x.role) - ROLE_ORDER.indexOf(y.role));
+const byRing = (list) => [...list].sort((x, y) => rank(x) - rank(y));
+function avatarRow(list, n) {
+  if (!list || !list.length) return '';
+  const all = withNames(byRing(list)), shown = all.length > 3 ? all.slice(0, 2) : all;
+  const rest = all.length - shown.length;
+  return `<span class="avs">${shown.map((a) => avatar(a, '', n)).join('')}${rest ? `<button class="more ${all.slice(2).some((a) => a.status === 'attention') ? 'att' : ''}" aria-label="${all.length} agents on #${n}, show all">+${rest}</button>` : ''}</span>`;
+}
+const AGENTS = {
+  27: [{id:'c41d9e0a7f2b', role:'implementer', provider:'codex', status:'running', open:true, model:'gpt-5', since:'8m'},
+       {id:'9b3e11f0d2aa', role:'verifier', provider:'claude', status:'idle', open:true, model:'sonnet', since:'3m'}],
+  203: [{id:'2f8337c5-0837-493f-9617', role:'implementer', provider:'agy:gemini', status:'running', open:true, model:'gemini-4-neon-high', since:'12m'}],
+  198: [
+    {id:'ad03e0e779edb85be', role:'implementer', provider:'claude', status:'idle', open:true, model:'opus', since:'40m'},
+    {id:'a9ae2e30609eb29d0', role:'verifier', provider:'agy:claude-gpt', status:'running', open:true, model:'claude-sonnet-5-5-high', since:'6m'},
+    {id:'74a634c9-69c2-4fdf', role:'planner', provider:'codex', status:'attention', open:true, model:'gpt-5', since:'2h'},
+    {id:'b81f0c2a99e1d04c7', role:'lander', provider:'claude', status:'running', open:false, model:'', since:'1m'},
+  ],
+};
+function agentRow(a) {
+  const r = ROLES[a.role], p = providerOf(a.provider);
+  const state = (a.status === 'running' ? 'Running' : a.status === 'attention' ? 'Needs permission' : 'Idle') + (a.open === false ? ' · no Paseo conversation' : '');
+  return `<div class="agrow ${a.open === false ? 'off' : ''}">${avatar(a, 'lg')}
+    <span class="who"><b><span class="nm">${a.name}</span><span class="rol">· ${r.label}</span></b><span>${[PROVIDER_LABEL[p], a.model, state, a.since].filter(Boolean).join(' · ')}</span></span>${a.open === false ? '' : `<span class="muted">${I('right')}</span>`}</div>`;
+}
+const agentsList = (n) => byRole(withNames(byRing(AGENTS[n]))).map(agentRow).join('');
+
 const ISSUES = {
   Backlog:[[188,'Export board as CSV for weekly review','6d'],[175,'Keyboard shortcut to jump between columns','2w']],
   Triage:[[214,'Approve button stays disabled after force-push','1h'],[212,'Column order resets when config file is edited by hand','3h']],
   PendingPick:[[209,'Show agent run link on cards that are in progress','5h']],
-  Working:[[203,'Dark theme: drop target border is invisible on some hosts','12m'],[198,'Summary should list failing checks before passing ones and collapse the long tail','40m']],
-  PendingReview:[],
-  PendingUser:[[190,'Decide whether drafts belong on the review board at all','1d']],
+  Working:[[203,'Dark theme: drop target border is invisible on some hosts','12m'],[198,'Summary should list failing checks before passing ones and collapse the long tail','40m'],[216,'Design: per-state colors for columns and cards','2h']],
+  PendingReview:[[207,'Requests list: keep the typed words after a failed send','3h']],
+  Blocked:[[190,'Decide whether drafts belong on the review board at all','1d']],
 };
-const issueCard = ([n,t,ago], st, extra='') => `<article class="card ${extra}" aria-label="#${n} ${t}">
+const issueCard = ([n,t,ago,tag], st, extra='') => `<article class="card ${extra}" aria-label="#${n} ${t}">
   <a class="t">${t}</a>
-  <div class="meta"><span>#${n}</span><span>·</span><span>${ago}</span><span class="grow"></span>
+  <div class="meta"><span class="ref">${tag||''}#${n}</span><span>·</span><span>${ago}</span><span class="grow"></span>
+  ${st === 'Working' ? avatarRow(AGENTS[n], n) : ''}
   ${extra.includes('pending') ? '<span class="muted">Moving…</span>' : `<button class="move" aria-label="Move #${n}">Move${I('down','i14')}</button>`}</div></article>`;
 
 const host = (body, title='APM') => `<div class="app">
@@ -337,19 +497,20 @@ const bar = (tab) => `<div class="bar" role="toolbar">
 
 function tasks() {
   if (compact) {
-    const cur = 'Triage';
-    return host(bar('tasks') + `<div class="pills" role="tablist">${STATES.map(s=>`<button class="${s===cur?'on':''}" role="tab">${s}<span class="n">${ISSUES[s].length}</span></button>`).join('')}</div>
-      <div class="list">${ISSUES[cur].map(i=>issueCard(i,cur, sheet && i[0]===203 ? '' : '')).join('')}</div>` +
-      (sheet ? `<div class="scrim"><div class="sheet" role="dialog" aria-label="Move #214"><div class="grab"></div><h4>Move #214</h4>
+    const cur = STATES.includes(col) ? col : 'Working';
+    return host(bar('tasks') + `<div class="pills" role="tablist">${STATES.map(s=>`<button class="${s===cur?'on':''}" role="tab" ${toneAttr(s)}>${dot(s)}${s}<span class="n">${ISSUES[s].length}</span></button>`).join('')}</div>
+      <div class="list" ${toneAttr(cur)}>${ISSUES[cur].map(i=>issueCard(i,cur, sheet && i[0]===203 ? '' : '')).join('')}</div>` +
+      (agentsSheet ? `<div class="scrim"><div class="sheet" role="dialog" aria-label="Agents on #198"><div class="grab"></div><h4>Agents on #198</h4>${agentsList(198)}</div></div>` : '') +
+      (sheet ? `<div class="scrim"><div class="sheet" role="dialog" aria-label="Move #203"><div class="grab"></div><h4>Move #203</h4>
         ${STATES.map(s=>`<div class="opt ${s===cur?'cur':''}"><span class="grow">${s}</span>${s===cur?I('check'):''}</div>`).join('')}</div></div>` : ''));
   }
   const cols = STATES.map(s => {
-    const target = drag && s === 'PendingPick';
+    const target = drag && s === 'PendingReview';
     const cards = ISSUES[s].map(i => issueCard(i, s, drag && i[0]===203 ? 'lifted' : (i[0]===212 && !drag ? '' : ''))).join('');
-    return `<section class="col ${target?'target':''}" aria-label="${s}"><div class="colh"><h2>${s}</h2><span class="n">${ISSUES[s].length}</span></div>
+    return `<section class="col ${target?'target':''}" aria-label="${s}" ${toneAttr(s)}><div class="colh"><h2>${dot(s)}${s}</h2><span class="n">${ISSUES[s].length}</span></div>
       ${target?'<div class="slot drop"></div>':''}${cards || (target?'':'<div class="slot"></div>')}</section>`;
   }).join('');
-  const ghost = drag ? `<div style="position:fixed;left:880px;top:236px;pointer-events:none">${issueCard(ISSUES.Working[0],'', 'ghost')}</div>` : '';
+  const ghost = drag ? `<div style="position:fixed;left:1172px;top:236px;pointer-events:none">${issueCard(ISSUES.Working[0],'', 'ghost')}</div>` : '';
   return host(bar('tasks') + `<div class="board">${cols}</div>` + ghost);
 }
 
@@ -388,10 +549,10 @@ const prCard = (p, col) => {
 const PCOL = {review:'To review',working:'Working',merge:'Pending merge'};
 function reviews() {
   if (compact) {
-    return host(bar('reviews') + `<div class="pills">${Object.keys(PCOL).map(k=>`<button class="${k==='review'?'on':''}">${PCOL[k]}<span class="n">${PRS[k].length}</span></button>`).join('')}</div>
-      <div class="list">${PRS.review.map(p=>prCard(p,'review')).join('')}</div>`);
+    return host(bar('reviews') + `<div class="pills">${Object.keys(PCOL).map(k=>`<button class="${k==='review'?'on':''}" ${toneAttr(k)}>${dot(k)}${PCOL[k]}<span class="n">${PRS[k].length}</span></button>`).join('')}</div>
+      <div class="list" ${toneAttr('review')}>${PRS.review.map(p=>prCard(p,'review')).join('')}</div>`);
   }
-  return host(bar('reviews') + `<div class="board">${Object.keys(PCOL).map(k=>`<section class="col"><div class="colh"><h2>${PCOL[k]}</h2><span class="n">${PRS[k].length}</span></div>${PRS[k].map(p=>prCard(p,k)).join('')||'<div class="slot"></div>'}</section>`).join('')}</div>`);
+  return host(bar('reviews') + `<div class="board">${Object.keys(PCOL).map(k=>`<section class="col" ${toneAttr(k)}><div class="colh"><h2>${dot(k)}${PCOL[k]}</h2><span class="n">${PRS[k].length}</span></div>${PRS[k].map(p=>prCard(p,k)).join('')||'<div class="slot"></div>'}</section>`).join('')}</div>`);
 }
 
 function settings() {
@@ -403,7 +564,7 @@ function settings() {
       ${row('Account','<input class="in" placeholder="Active gh account" aria-label="Account">')}
       ${row('gh path','<input class="in mono" value="gh" aria-label="gh path">')}</div></section>
     <section class="sec"><h3>Board</h3><div class="sc">
-      ${row('State labels', `<div class="tags">${STATES.map(s=>`<span class="tag">${s}${I('x','i14')}</span>`).join('')}<input class="in" style="border:0;height:24px;width:120px;flex:1" placeholder="Add label" aria-label="Add state label"></div>`, '', 'acme/widgets has no PendingUser label')}
+      ${row('State labels', `<div class="tags">${STATES.map(s=>`<span class="tag">${s}${I('x','i14')}</span>`).join('')}<input class="in" style="border:0;height:24px;width:120px;flex:1" placeholder="Add label" aria-label="Add state label"></div>`, '', 'acme/widgets has no PendingDesign label')}
       ${row('Verdict pattern','<input class="in mono" value="verdict|review" aria-label="Verdict pattern">')}</div></section>
     <div style="display:flex;align-items:center;gap:12px"><span class="mono muted grow">~/.config/apm/config.json</span><button class="btn">Cancel</button><button class="btn primary">Save</button></div>
   </div>`);
@@ -418,11 +579,37 @@ function onboard() {
   </div>`);
 }
 
+
+function avatars() {
+  const provRows = ['claude','codex','agy','other'].map((p) => `<div class="grow-row"><span class="rl">${p === 'other' ? 'Other' : p}</span>${ROLE_ORDER.map((role) => avatar({id: p + role, role, provider: p, status:'idle'})).join('')}</div>`).join('');
+  const names = ['ad03e0e779edb85be','a9ae2e30609eb29d0','2f8337c5-0837','74a634c9-69c2','c41d9e0a7f2b','9b3e11f0d2aa'].map((id) => `<span class="mono">${agentName(id)}</span>`).join(' · ');
+  const st = (status, open, note) => `<div class="grow-row">${avatar({id:'ad03e0e779edb85be', role:'implementer', provider:'claude', status, open})}<span class="note">${note}</span></div>`;
+  return host(bar('tasks') + `<div class="gal">
+    <section><h3>One avatar per provider; roles as shades of its family, with the role badge</h3>
+      <div class="grow-row"><span class="rl"></span>${ROLE_ORDER.map((r) => `<span class="note" style="width:24px;text-align:center" title="${ROLES[r].label}">${ROLES[r].label[0]}</span>`).join('')}<span class="note">planner, implementer, verifier, lander, setup</span></div>
+      ${provRows}
+      <p class="note" style="margin-top:8px">Names, Docker style, computed from the agent id: ${names}</p></section>
+    <section><h3>States</h3>
+      ${st('idle', true, 'Idle: no ring. Press opens the conversation.')}
+      ${st('running', true, 'Running: solid ring in the avatar color, 2px gap, following the provider shape.')}
+      ${st('attention', true, 'Needs input (Paseo permission or error): dashed ring in statusWarning.')}
+      ${st('running', false, 'No Paseo conversation (no fresh overseer claim with a Paseo id): not pressable, label says so.')}
+    </section>
+    <section><h3>On Working cards (wide, 272)</h3><div class="cards">
+      ${issueCard(ISSUES.Working[0], 'Working')}
+      ${issueCard(ISSUES.Working[1], 'Working')}
+      ${issueCard([209,'Show agent run link on cards that are in progress','5h'], 'Working')}
+      ${issueCard([27,'Reviews tab: split by category so drafts stop crowding To review','8m','acme/widgets'], 'Working')}
+    </div><p class="note" style="margin-top:8px;width:272px">More than three agents: the two with rings first, then a +N chip that opens the list; its dashed ring means a hidden agent needs input. A Working card without a recorded agent shows nothing. A long repository tag gives way before the avatars.</p></section>
+    <section><h3>All agents (host Modal; bottom sheet on compact)</h3><div class="modal" role="dialog" aria-label="Agents on #198"><h4>Agents on #198</h4>${agentsList(198)}</div></section>
+  </div>`);
+}
+
 function states() {
-  const skCol = (h) => `<section class="col"><div class="colh"><h2>${h}</h2><span class="n">–</span></div><div class="sk" style="height:76px"></div><div class="sk" style="height:96px"></div></section>`;
+  const skCol = (h) => `<section class="col" ${toneAttr(h)}><div class="colh"><h2>${dot(h)}${h}</h2><span class="n">–</span></div><div class="sk" style="height:76px"></div><div class="sk" style="height:96px"></div></section>`;
   return host(bar('tasks') + `<div class="sgrid">
     <figure><figcaption>Loading: real column names, placeholders at card height</figcaption>${skCol('Backlog')}</figure>
-    <figure><figcaption>Empty column (wide): dashed drop slot only</figcaption><section class="col"><div class="colh"><h2>PendingReview</h2><span class="n">0</span></div><div class="slot"></div></section></figure>
+    <figure><figcaption>Empty column (wide): dashed drop slot only</figcaption><section class="col" ${toneAttr('PendingReview')}><div class="colh"><h2>${dot('PendingReview')}PendingReview</h2><span class="n">0</span></div><div class="slot"></div></section></figure>
     <figure><figcaption>Board failed to load</figcaption><div class="banner" role="alert">${I('alert')}<span class="grow">Couldn’t load issues: GitHub returned 502</span><button class="btn">Retry</button></div></figure>
     <figure><figcaption>gh not signed in</figcaption><div class="banner" role="alert" style="flex-wrap:wrap">${I('alert')}<span class="grow">gh is not signed in</span><span class="mono" style="width:100%;display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:var(--surface2);border-radius:6px">gh auth login<button class="ib" aria-label="Copy command" style="width:24px;height:24px">${I('copy','i14')}</button></span></div></figure>
     <figure><figcaption>Moving (optimistic, waiting for GitHub)</figcaption>${issueCard([214,'Approve button stays disabled after force-push','1h'],'','pending')}</figure>
@@ -463,9 +650,11 @@ const composer = (d, opts={}) => {
   return `<div class="cmp ${opts.empty?'':'focus'}">
     <div class="ta ${text?'':'ph'}" role="textbox" aria-multiline="true" aria-label="Your request">${text || 'Say what you need, in your own words.'}${text?'<span class="caret"></span>':''}</div>
     <div class="row2"><span class="helper">${opts.hint ?? 'Filed as an issue in a minute. Change it later in the agent\'s chat.'}</span>
-    <button class="send" ${text?'':'disabled'} aria-label="Send request">${I('arrowup','i14')}Send</button></div></div>`;
+    <button class="send" ${text && opts.ready !== false ? '' : 'disabled'} aria-label="Send request">${I('arrowup','i14')}Send</button></div></div>`;
 };
-const repoSub = (multi) => multi ? `acme/widgets ${I('down','i14')}` : 'acme/widgets';
+// The Repository selector: a new form has none selected (&repo=1 shows one picked), and Send waits for it.
+const repoField = (repo) => `<div class="repof"><span class="lbl">Repository</span>
+  <button class="sel ${repo?'':'none'}" aria-label="${repo?`Repository: ${repo}. Change`:'Repository: none selected. Choose a repository'}"><span>${repo || 'Choose a repository'}</span>${I('down','i14')}</button></div>`;
 
 // The board behind the sheet, dialog or toast.
 function kitStates() { // the request views show the kit's state names (Blocked, not the original frames' PendingUser)
@@ -505,12 +694,13 @@ function chat(d) {
 function request() {
   kitStates();
   const d = compact ? BUG : FEAT;
-  const multi = !compact; // the wide frames show a host with two repositories
   if (step === 'compose') {
     barExtra = compact ? '' : NEW_BTN;
     const empty = q.get('empty') === '1';
-    if (compact) return host(compactBoard('Triage').replace(/^<header[^>]*>APM<\/header>/,''), 'APM') + sheetWrap('New request', repoSub(false), composer(d, {empty}));
-    return tasks() + dialogWrap('New request', repoSub(multi), composer(d, {empty}));
+    const repo = q.get('repo') === '1' ? 'acme/widgets' : null;
+    const body = repoField(repo) + composer(d, { empty, ready: !!repo, hint: repo ? undefined : 'Choose a repository to send.' });
+    if (compact) return host(compactBoard('Triage').replace(/^<header[^>]*>APM<\/header>/,''), 'APM') + sheetWrap('New request', '', body);
+    return tasks() + dialogWrap('New request', '', body);
   }
   if (step === 'filing') { // the sheet is gone the moment Send is pressed
     barExtra = compact ? INBOX(1, 'filing') : CHIP('filing') + NEW_BTN;
@@ -542,7 +732,7 @@ function requestFlow() {
   barExtra = '';
   const board = compactBoard('Triage');
   const p1 = ph(board);
-  const p2 = ph(board + sheetWrap('New request', 'acme/widgets', composer(d)));
+  const p2 = ph(board + sheetWrap('New request', '', repoField('acme/widgets') + composer(d)));
   barExtra = INBOX(1, 'filing');
   const p3 = ph(compactBoard('Triage') + toast('loader', 'Filing your request…', `in acme/widgets · we'll notify you`, [], 'bottom:88px'));
   barExtra = '';
@@ -685,7 +875,7 @@ function statsStates() {
 }
 const STATS_VIEWS = { stats, 'stats-pr': statsPr, 'stats-states': statsStates };
 
-document.getElementById('root').innerHTML = ({tasks, reviews, settings, onboard, states, ...REQUEST_VIEWS, ...STATS_VIEWS})[view]();
+document.getElementById('root').innerHTML = ({tasks, reviews, settings, onboard, states, avatars, ...REQUEST_VIEWS, ...STATS_VIEWS})[view]();
 </script>
 </body>
 </html>

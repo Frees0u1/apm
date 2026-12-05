@@ -4,8 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import { parseConfig, resolveMaintainers } from "../workflow/lib/config.mjs";
-import { afterNoReport, nextJob, prompt, strandedLandNote } from "../workflow/lib/dispatch.mjs";
+import { afterNoReport, ensureLandWorktree, nextJob, prompt, strandedLandNote } from "../workflow/lib/dispatch.mjs";
 import { atLeast, evaluateSkills, parseVersion } from "../workflow/lib/doctor.mjs";
 import { CLI_COMMANDS, lintAll, lintText } from "../workflow/lib/lint.mjs";
 import { nativeStatusFor } from "../workflow/lib/ops.mjs";
@@ -13,7 +14,7 @@ import { marker } from "../workflow/lib/protocol.mjs";
 import { effectiveUsed, expandCommand, parseClaudeQuota, parseCodexQuota, quotaExceeded, resolveProvider } from "../workflow/lib/providers.mjs";
 import { jobPath, renderCron, renderLaunchd, renderSystemd, unitName } from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
-import { isBuried, isUnanswered, prSignal, summarize } from "../workflow/lib/status.mjs";
+import { isBuried, isUnanswered, prSignal, scan, summarize } from "../workflow/lib/status.mjs";
 import { freshSignals } from "../workflow/lib/watch.mjs";
 
 const template = fs.readFileSync(path.join(skills.PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
@@ -194,9 +195,73 @@ test("dispatch: approvals first, then other PR signals, answered blocks, new wor
   assert.match(prompt({ phase: "revise", issue: 5, pr: 13 }, config, "/w"), /apm-work-issue.*"revise".*PR #13 \(issue #5\)[\s\S]*agent\/issue-5/);
   assert.match(prompt({ phase: "revise", issue: 5, pr: 13 }, config, "/w"), /one shell call|its own shell call/);
   assert.doesNotMatch(prompt({ phase: "revise", issue: 5, pr: 13 }, config, "/w"), /authorizes/);
-  assert.match(prompt({ phase: "land", issue: 5, pr: 13, approvedBy: "octo", headSha: "0123456789abcdef" }, config, "/w"), /octo approved PR #13 at 0123456789ab; that approval authorizes you to merge it/);
+  assert.match(prompt({ phase: "land", issue: 5, pr: 13, approvedBy: "octo", headSha: "0123456789abcdef" }, config, "/w"), /octo approved PR #13 at 0123456789abcdef; that approval authorizes you to merge it/);
 });
 
+test("dispatch: only eligible standalone approvals become PR-only landing jobs", () => {
+  const base = { headRefName: "fix/example", headRefOid: "current", baseRefName: "main", author: { login: "alice" }, isCrossRepository: false };
+  const prs = [
+    { ...base, number: 53 },
+    { ...base, number: 54, isDraft: true },
+    { ...base, number: 55, isCrossRepository: true },
+    { ...base, number: 56, reviewDecision: "CHANGES_REQUESTED" },
+    { ...base, number: 57, headRefOid: "other" },
+    { ...base, number: 58, author: { login: "builder" } },
+    { ...base, number: 59, headRefName: "main", baseRefName: "release" },
+    { ...base, number: 60, baseRefName: "release" },
+  ];
+  const s = scan(config, {
+    openIssues: () => [], openPrs: () => prs, headAt: () => c(4, "").at, defaultBranch: () => "main",
+    prItems: (n) => [n === 57 || n === 58 ? c(8, "", "alice", { approved: true, commit: "current" }) : c(8, "/approve")],
+  });
+  assert.deepEqual(s.prs.map((p) => p.number), [53, 58]);
+  assert.deepEqual(freshSignals(summarize(s), []), ["PR #53 land (ack 53:land)", "PR #58 land (ack 58:land)"]);
+  const job = nextJob(s, {}, config);
+  assert.equal(job.pr, 53);
+  assert.equal(job.headBranch, "fix/example");
+  assert.ok(!job.issue);
+  assert.match(prompt(job, config, "/w"), /issue null/);
+});
+
+test("dispatch: standalone landing uses the exact approved head and does not detach the primary checkout", (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-standalone-land-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, stdio: "pipe", encoding: "utf8" }).trim();
+  git(tmp, "init", "-b", "main", "origin");
+  const origin = path.join(tmp, "origin");
+  git(origin, "-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Start");
+  const head = git(origin, "rev-parse", "HEAD");
+  git(origin, "update-ref", "refs/pull/53/head", head);
+  git(tmp, "clone", origin, "repo");
+  const repo = path.join(tmp, "repo");
+  const work = path.join(repo, ".worktrees", "pr-53");
+  const opts = { worktreeDir: ".worktrees", commands: {} };
+  const job = { pr: 53, headSha: head };
+  fs.mkdirSync(work, { recursive: true });
+  assert.throws(() => ensureLandWorktree(opts, repo, job), /not a detached landing worktree/);
+  fs.rmdirSync(work);
+  assert.throws(() => ensureLandWorktree(opts, repo, { ...job, headSha: "stale" }), /moved after approval/);
+  assert.equal(ensureLandWorktree(opts, repo, job), work);
+  assert.equal(ensureLandWorktree(opts, repo, job), work);
+  assert.equal(git(repo, "branch", "--show-current"), "main");
+  assert.equal(git(work, "rev-parse", "HEAD"), head);
+  assert.equal(git(work, "branch", "--show-current"), "");
+});
+
+test("scheduled dispatch takes over an expired claim and prevents a returning overseer from racing it", async (t) => {
+  const o = await import("../workflow/lib/overseer.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-dispatch-owner-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const now = Date.now();
+  const id = o.claimOverseer(dir, { now }).lock.id;
+  assert.equal(o.claimDispatcher(dir, { now }).overseer.id, id);
+  assert.equal(o.claimDispatcher(dir, { now: now + o.STALE_MS }).ok, true);
+  assert.equal(o.claimDispatcher(dir).dispatcher, process.pid);
+  assert.equal(o.claimOverseer(dir, { mine: id, force: true }).dispatcher, process.pid);
+  assert.equal(o.touchOverseer(dir, id), false);
+  fs.unlinkSync(path.join(dir, o.DISPATCH_LOCK));
+  assert.equal(o.claimOverseer(dir, { mine: id }).resumed, true);
+});
 test("watch: excludes exactly number:signal, so a newer signal on the same PR still wakes", () => {
   const sum = summarize(scanOf({ prs: [{ number: 420, issue: 1, signal: { action: "land", at: "t" } }], unanswered: [{ number: 7, title: "x", at: "2026-12-04T22:50:00Z" }] }));
   assert.deepEqual(freshSignals(sum, ["420:land", "7:comment@2026-12-04T22:50:00Z"]), []);
@@ -273,6 +338,12 @@ test("overseer: one at a time; only the holder refreshes or releases; a fresh cl
   fs.writeFileSync(path.join(dir, "overseer.claiming"), String(t0 + 300 * min));
   assert.equal(o.claimOverseer(dir, { now: t0 + 300 * min + 1000, id: "dddd" }).busy, true);
   assert.equal(o.claimOverseer(dir, { now: t0 + 301 * min, id: "dddd" }).ok, true);
+  // Inside Paseo, the claim records the session's agent id; a refresh without one keeps it, a refresh with one replaces it.
+  const p1 = o.claimOverseer(dir, { now: t0 + 400 * min, id: "eeee", force: true, paseoAgentId: "pa1" });
+  assert.equal(p1.lock.paseoAgentId, "pa1");
+  assert.equal(o.claimOverseer(dir, { now: t0 + 401 * min, mine: "eeee" }).lock.paseoAgentId, "pa1");
+  assert.equal(o.claimOverseer(dir, { now: t0 + 402 * min, mine: "eeee", paseoAgentId: "pa2" }).lock.paseoAgentId, "pa2");
+  assert.equal(o.claimOverseer(dir, { now: t0 + 403 * min, id: "ffff", force: true }).lock.paseoAgentId, undefined, "a new claim outside Paseo has none");
   assert.ok(!fs.existsSync(path.join(dir, "overseer.claiming")), "the mutex is removed after a claim");
 });
 

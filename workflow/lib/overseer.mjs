@@ -11,11 +11,14 @@ import { readJson, writeJson } from "./state.mjs";
 
 export const LOCK = "overseer.json";
 export const STALE_MS = 60 * 60_000;
+export const DISPATCH_LOCK = "dispatch.lock";
 // An overseer's own records (acks/ is the signals it handled, see acks.mjs); dispatch.json (the dispatcher's),
 // deferred.txt (deferral decisions) and PAUSED* stay.
 export const OWN_RECORDS = ["agents.md", "handled.txt", "acks"];
 // A claim in progress, so two claims at the same moment cannot both win; an older one was interrupted.
 const MUTEX = "overseer.claiming";
+// agents.md is changed under this one (bin/apm-flow.mjs editLedger).
+export const LEDGER_MUTEX = "agents.md.lock";
 const MUTEX_STALE_MS = 30_000;
 
 const lockFile = (dir) => path.join(dir, LOCK);
@@ -24,6 +27,29 @@ const lockFile = (dir) => path.join(dir, LOCK);
 export function activeOverseer(dir, now = Date.now()) {
   const lock = readJson(lockFile(dir), null);
   return lock && now - Date.parse(lock.seen) < STALE_MS ? lock : null;
+}
+
+export function activeDispatcher(dir) {
+  let pid;
+  try {
+    pid = Number(fs.readFileSync(path.join(dir, DISPATCH_LOCK), "utf8"));
+    if (!Number.isInteger(pid) || pid <= 0) return null;
+    process.kill(pid, 0);
+    return pid;
+  } catch (e) {
+    return e.code === "EPERM" ? pid : null;
+  }
+}
+
+// Serialize the transition between an overseer and a scheduled dispatcher on this host.
+export function claimDispatcher(dir, { dryRun = false, now = Date.now() } = {}) {
+  return withMutex(dir, now, () => {
+    const overseer = activeOverseer(dir, now);
+    const dispatcher = activeDispatcher(dir);
+    if (overseer || dispatcher) return { ok: false, overseer, dispatcher };
+    if (!dryRun) fs.writeFileSync(path.join(dir, DISPATCH_LOCK), String(process.pid));
+    return { ok: true };
+  });
 }
 
 // The current claim as written, fresh or stale, or null: the id a holder's refresh (and watch --id) must match.
@@ -63,31 +89,40 @@ export function withMutex(dir, now, fn, name = MUTEX) {
 }
 
 // {ok, lock, other?, archived, resumed?, busy?}.
+// paseoAgentId: the claiming session's Paseo agent id (PASEO_AGENT_ID), recorded so the board can open the overseer's
+// conversation; a refresh with one replaces it, a refresh without one keeps it.
 // mine: the id this overseer holds. If the lock still carries it (fresh or stale: nobody took over), it is refreshed
 // and the records stay. Otherwise a new claim is refused while another overseer is online, unless force (the
 // maintainer's take-over); it gets a new id, which the overseer must use from then on.
-export function claimOverseer(dir, { force = false, mine = null, now = Date.now(), host = os.hostname(), id = crypto.randomBytes(4).toString("hex") } = {}) {
+export function claimOverseer(dir, { force = false, mine = null, now = Date.now(), host = os.hostname(), id = crypto.randomBytes(4).toString("hex"), paseoAgentId = null } = {}) {
   return withMutex(dir, now, () => {
+    const dispatcher = activeDispatcher(dir);
+    if (dispatcher) return { ok: false, dispatcher };
     const current = readJson(lockFile(dir), null);
     const at = new Date(now).toISOString();
     if (mine && current?.id === mine) {
-      const lock = { ...current, seen: at };
+      const lock = { ...current, seen: at, ...(paseoAgentId ? { paseoAgentId } : {}) };
       writeJson(lockFile(dir), lock);
       return { ok: true, lock, archived: [], resumed: true };
     }
     const other = activeOverseer(dir, now);
     if (other && !force) return { ok: false, other };
     const archived = [];
-    const present = OWN_RECORDS.filter((f) => fs.existsSync(path.join(dir, f)));
-    if (present.length) {
-      const to = path.join(dir, "previous", at.replace(/[:.]/g, "-"));
-      fs.mkdirSync(to, { recursive: true });
-      for (const f of present) {
-        fs.renameSync(path.join(dir, f), path.join(to, f));
-        archived.push(path.join(to, f));
+    // Under the ledger's mutex too, so a record being written (apm-flow editLedger) is not recreated after the move.
+    const moved = withMutex(dir, now, () => {
+      const present = OWN_RECORDS.filter((f) => fs.existsSync(path.join(dir, f)));
+      if (present.length) {
+        const to = path.join(dir, "previous", at.replace(/[:.]/g, "-"));
+        fs.mkdirSync(to, { recursive: true });
+        for (const f of present) {
+          fs.renameSync(path.join(dir, f), path.join(to, f));
+          archived.push(path.join(to, f));
+        }
       }
-    }
-    const lock = { id, host, since: at, seen: at };
+      return { ok: true };
+    }, LEDGER_MUTEX);
+    if (moved.busy) return { ok: false, busy: true };
+    const lock = { id, host, since: at, seen: at, ...(paseoAgentId ? { paseoAgentId } : {}) };
     writeJson(lockFile(dir), lock);
     return { ok: true, lock, other, archived };
   });
@@ -98,6 +133,7 @@ export function claimOverseer(dir, { force = false, mine = null, now = Date.now(
 // does not refresh and answers from the lock as it stands; the next refresh decides.
 export function touchOverseer(dir, id, now = Date.now()) {
   const r = withMutex(dir, now, () => {
+    if (activeDispatcher(dir)) return false;
     const lock = readJson(lockFile(dir), null);
     if (!lock || lock.id !== id) return false;
     writeJson(lockFile(dir), { ...lock, seen: new Date(now).toISOString() });

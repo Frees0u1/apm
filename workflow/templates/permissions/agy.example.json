@@ -1,0 +1,11 @@
+{
+  "roles": {
+    "implementer": {
+      "allow": ["command(npm run typecheck)"]
+    },
+    "lander": {
+      "allow": ["command(npm run typecheck)"],
+      "deny": []
+    }
+  }
+}

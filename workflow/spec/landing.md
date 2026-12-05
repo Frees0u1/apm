@@ -20,6 +20,12 @@ Why rebase only here: during work and review, the branch's commits are what revi
 
 Branch protection that dismisses stale approvals, or that requires approval of the most recent push, may drop the approval on the rebase push. The merge is then refused and step 7 asks for approval of the rebased head, so such a repository pays one more approval whenever the default branch moved.
 
+### Stand-alone approved PRs
+
+A ready, same-repository PR targeting the default branch without an issue branch enters the same land queue once a maintainer approves its current head. Forks, drafts, PRs still marked Working, and PRs with changes requested do not enter via this path. An overseer or dispatcher gives the lander the real head and base branch names and the full approved SHA.
+
+Work in a separate detached worktree at the approved head. Fetch `refs/pull/<pr>/head` and check that it still resolves to the approved full SHA before starting. Use the PR's actual base branch, push `HEAD` back to its actual head branch with the lease against the approved SHA, and run `apm-flow ci <pr> --head <rebased-sha>` before the pinned merge. If the rebase cannot preserve behavior or the merge stops after pushing, ask for fresh approval on the PR. Run repository post-merge steps for default-branch merges. Record the run with `apm-flow report start --pr <pr>` and report directly on the PR with `issue: null`. There is no issue to close or relabel.
+
 ## 2. After the merge: the common flow
 
 In this order:
