@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { longerWindow, prRuns, statsView, tokenTotal, type StatsRun, type StatsWindow } from "../shared/stats.ts";
 import { createStats, STATS_TTL, type StatsDeps } from "../server/stats.ts";
-import { human, minutes, money } from "../workflow/lib/stats-view.mjs";
+import { human, minutes, money } from "../shared/stats-view.mjs";
 
 const tok = (n: number) => ({ input: n, output: n, cacheRead: n * 10, cacheWrite: n, cacheWrite1h: 0 });
 const run = (o: Partial<StatsRun>): StatsRun => ({
