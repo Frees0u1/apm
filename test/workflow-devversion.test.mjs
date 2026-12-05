@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { devVersion, SEMVER } from "../workflow/lib/devversion.mjs";
+
+test("dev version: major.minor of the latest release tag, commits since it, then the short hash", () => {
+  assert.equal(devVersion({ tag: "v0.5.0", packageVersion: "0.5.0", count: 13, hash: "0211f54" }), "0.5.13-0211f54");
+  assert.equal(devVersion({ tag: "v0.6.2", packageVersion: "0.6.2", count: 0, hash: "ABCDEF1" }), "0.6.0-abcdef1");
+  // No release tag yet: package.json's version is the base.
+  assert.equal(devVersion({ tag: null, packageVersion: "0.5.0", count: 40, hash: "1a2b3c4" }), "0.5.40-1a2b3c4");
+});
+
+test("dev version: every result is valid semver, even when the hash is all digits with a leading zero", () => {
+  for (const hash of ["0211f54", "0123456", "1234567", "abcdefa", "0000000"]) {
+    const v = devVersion({ tag: "v0.5.0", packageVersion: "0.5.0", count: 3, hash });
+    assert.match(v, SEMVER, v);
+  }
+  assert.equal(devVersion({ tag: "v0.5.0", packageVersion: "0.5.0", count: 3, hash: "0123456" }), "0.5.3-g0123456");
+});
+
+test("dev version: bad input is an error, not a wrong version", () => {
+  assert.throws(() => devVersion({ tag: null, packageVersion: "", count: 1, hash: "abcdef1" }), /no base version/);
+  assert.throws(() => devVersion({ tag: "v0.5.0", packageVersion: "0.5.0", count: -1, hash: "abcdef1" }), /commit count/);
+  assert.throws(() => devVersion({ tag: "v0.5.0", packageVersion: "0.5.0", count: 1, hash: "xyz" }), /short git hash/);
+});
+
+test("pack-main: stamps a copy of HEAD and leaves the working tree and package.json untouched", () => {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-packmain-")));
+  const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  git("init", "-q");
+  fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ name: "demo", version: "0.5.0", files: ["a.txt"] }));
+  fs.writeFileSync(path.join(repo, "a.txt"), "hi");
+  git("add", "-A");
+  git("commit", "-q", "-m", "one");
+  git("tag", "v0.5.0");
+  fs.writeFileSync(path.join(repo, "a.txt"), "hi again");
+  git("commit", "-qam", "two");
+  fs.writeFileSync(path.join(repo, "a.txt"), "hi three");
+  git("commit", "-qam", "three");
+  const hash = git("rev-parse", "--short=7", "HEAD");
+  const script = path.resolve(import.meta.dirname, "..", "scripts", "pack-main.mjs");
+  const tgz = execFileSync(process.execPath, [script], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  try {
+    assert.match(tgz, new RegExp(`demo-0\\.5\\.2-${hash}\\.tgz$`));
+    assert.ok(fs.existsSync(tgz));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8")).version, "0.5.0");
+    assert.equal(git("status", "--porcelain"), "");
+  } finally {
+    fs.rmSync(path.dirname(path.dirname(tgz)), { recursive: true, force: true });
+  }
+});
