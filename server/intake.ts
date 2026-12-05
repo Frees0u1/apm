@@ -204,7 +204,7 @@ export function createIntake(deps: IntakeDeps) {
   const usedTool = (entries: Entry[]) => entries.some((e) => e.item.type === "tool_call" && !isPlanExit(String((e.item as { name?: unknown }).name ?? "")));
   const textOf = (entries: Entry[]) => entries.filter((e) => e.item.type === "assistant_message").map((e) => (e.item as { text: string }).text).join("\n\n");
 
-  async function fail(h: PaseoAgentHandle | null, meta: RequestMeta, reason: string) {
+  async function fail(h: PaseoAgentHandle | null, meta: RequestMeta, reason: string, turnId?: string | null) {
     if (h) {
       // Interrupt the turn if it still runs; the handle has no cancel.
       try { if (h.status !== "idle") await h.reload(); } catch (e) { log(`interrupt: ${(e as Error).message}`); }
@@ -213,13 +213,14 @@ export function createIntake(deps: IntakeDeps) {
     if (meta.draft) {
       meta.drafting = false;
       meta.reviseError = reason;
+      if (turnId) meta.draftTurnId = turnId;
       if (h) {
         try { await save(h, meta); } catch (e) { log(`metadata: ${(e as Error).message}`); }
         await note(h, meta, `Couldn't update draft: ${reason}. Previous draft kept.`);
       }
       setRow(meta, h?.id ?? null);
       await tell({
-        title: "Couldn't update your draft", body: `${reason}. Previous draft kept.`, key: `${meta.id}:${meta.attempt}:revise-failed`,
+        title: "Couldn't update your draft", body: `${reason}. Previous draft kept.`, key: `${meta.id}:${turnId ?? meta.attempt}:revise-failed`,
         open: { type: "screen", screenId: "apm", params: { preview: meta.id } }, data: { requestId: meta.id, preview: meta.id },
       });
       return;
@@ -263,12 +264,12 @@ export function createIntake(deps: IntakeDeps) {
   }
 
   async function settle(h: PaseoAgentHandle, meta: RequestMeta, turn: { turnId: string | null; entries: Entry[] }, lastMessage = "", plan = "") {
-    if (usedTool(turn.entries)) return fail(h, meta, USED_TOOL);
+    if (usedTool(turn.entries)) return fail(h, meta, USED_TOOL, turn.turnId);
     const [workflow, formats] = await Promise.all([deps.workflow(meta.repo), deps.formats(meta.repo)]);
     const types = formats.formats.map((f) => f.name);
     const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group)).map((l) => l.name);
     const answer = [textOf(turn.entries), lastMessage, plan].map((t) => (t ? parseAnswer(t, types, allowed) : null)).find(Boolean) ?? null;
-    if (!answer) return fail(h, meta, "The agent's answer was not an issue");
+    if (!answer) return fail(h, meta, "The agent's answer was not an issue", turn.turnId);
     if (answer.action === "close") {
       if (meta.draft) {
         meta.closed = true;
@@ -790,7 +791,7 @@ export function createIntake(deps: IntakeDeps) {
         if (!meta || h.archivedAt || meta.closed || meta.failed) return;
         if (meta.filed) return apply(h, meta, payload.turnId, payload.outcome);
         if (payload.turnId && payload.turnId === meta.draftTurnId) return;
-        if (payload.outcome.kind !== "completed" || !payload.turnId) return fail(h, meta, NOT_APPLIED);
+        if (payload.outcome.kind !== "completed" || !payload.turnId) return fail(h, meta, NOT_APPLIED, payload.turnId);
         const turn = await readTurn(h, payload.turnId);
         if (!turn.entries.length) return;
         await settle(h, meta, turn);

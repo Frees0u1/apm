@@ -82,7 +82,7 @@ export function RequestsProvider(p: {
         if (!sheetOpen.current && !listOpenRef.current && !previewIdRef.current) {
           setToast(null);
           setPreviewId(row.id);
-        } else {
+        } else if (previewIdRef.current !== row.id) {
           setToast({ kind: "preview", row });
         }
       } else if (ours && row.status === "filed" && before !== "filed") {
@@ -158,7 +158,12 @@ export function RequestsProvider(p: {
     mine.current.add(row.id);
     seen.current.set(row.id, "filing");
     setToast({ kind: "filing", repo: row.repo });
-    await confirm({ requestId: row.id });
+    try {
+      await confirm({ requestId: row.id });
+    } catch (e) {
+      setToast((t) => (t?.kind === "filing" ? null : t));
+      throw e;
+    }
     setPreviewId((cur) => (cur === row.id ? null : cur));
   });
   const doRevise = (row: RequestRow, feedback: string) => act(row.id, "revise", async () => {
@@ -352,7 +357,7 @@ function PreviewSheet(p: {
 }) {
   return (
     <Sheet title="Preview request" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 16, gap: 12 }}>
-      {p.row ? <PreviewBody row={p.row} busy={p.busy} signedIn={p.signedIn} toast={p.toast} onConfirm={p.onConfirm} onRevise={p.onRevise} onDiscard={p.onDiscard} /> : null}
+      {p.row ? <PreviewBody key={p.row.id} row={p.row} busy={p.busy} signedIn={p.signedIn} toast={p.toast} onConfirm={p.onConfirm} onRevise={p.onRevise} onDiscard={p.onDiscard} /> : null}
     </Sheet>
   );
 }

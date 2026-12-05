@@ -607,6 +607,11 @@ test("preview: a failed revision keeps the previous draft in preview and leaves 
   assert.equal(row.error, USED_TOOL);
   assert.ok(!s.created[0].archivedAt);
   assert.equal(posts(s.calls).length, 0);
+  // A subsequent reconcile does not re-process the already-handled failed revision turn.
+  const notesBefore = s.created[0].appended.length;
+  await s.intake.reconcile(s.paseo);
+  await s.drain();
+  assert.equal(s.created[0].appended.length, notesBefore);
   // User can still confirm the preserved previous draft.
   await s.intake.confirm(s.paseo, ID);
   assert.equal(posts(s.calls).length, 1);
