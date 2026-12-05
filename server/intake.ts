@@ -41,7 +41,7 @@ export type IntakeDeps = {
 export type RequestMeta = {
   id: string; repo: string; text: string; startedAt: string; attempt: number;
   failed?: string; fileError?: string; draft?: Answer; draftTurnId?: string | null;
-  filed?: number; url?: string; title?: string; state?: string; appliedTurnId?: string | null; similar?: number[]; closed?: boolean;
+  filed?: number; url?: string; title?: string; state?: string; issueType?: string | null; appliedTurnId?: string | null; similar?: number[]; closed?: boolean;
 };
 export const META_KEY = "apm.request";
 export const metaOf = (metadata: unknown): RequestMeta | null => {
@@ -61,6 +61,18 @@ export function createIntake(deps: IntakeDeps) {
   const inflight = new Map<string, Promise<void>>();
   // The Requests list, a view rebuilt from the agents' metadata by every reconcile.
   const rows = new Map<string, RequestRow>();
+  // Live GitHub status for submitted issues, kept separate from meta.state (which records the start-state guard).
+  type SyncedIssue = { title: string | null; issueType: string | null; githubState: "open" | "closed"; state: string | null };
+  const synced = new Map<string, SyncedIssue>();
+  const syncVer = new Map<string, number>();
+  // Monotonic and never reset, so a pruned-then-recreated key cannot match an old snapshot version.
+  let syncClock = 0;
+  const issueKey = (repo: string, number: number) => `${repo.toLowerCase()}#${number}`;
+  const setSynced = (repo: string, number: number, next: SyncedIssue) => {
+    const key = issueKey(repo, number);
+    syncVer.set(key, ++syncClock);
+    synced.set(key, next);
+  };
   const subscribers = new Set<(rows: RequestRow[]) => void>();
   let lastApi: Api | null = null;
   let reconciling: Promise<void> | null = null;
@@ -80,11 +92,17 @@ export function createIntake(deps: IntakeDeps) {
   const publish = () => { const r = list(); for (const s of subscribers) s(r); };
   function setRow(meta: RequestMeta, agentId: string | null, extra: Partial<RequestRow> = {}) {
     const prev = rows.get(meta.id);
+    const live = meta.filed ? synced.get(issueKey(meta.repo, meta.filed)) : undefined;
     rows.set(meta.id, {
       id: meta.id, repo: meta.repo, text: meta.text, startedAt: meta.startedAt, agentId,
       status: meta.closed ? "closed" : meta.filed ? "filed" : meta.failed || meta.fileError ? "failed" : "filing",
       archived: extra.archived ?? prev?.archived ?? false,
-      number: meta.filed ?? null, url: meta.url ?? null, title: meta.title ?? null, state: meta.state ?? null, similar: meta.similar ?? [],
+      number: meta.filed ?? null, url: meta.url ?? null,
+      title: live?.title ?? meta.title ?? null,
+      state: live !== undefined ? live.state : (meta.closed ? null : meta.state ?? null),
+      issueType: live !== undefined ? live.issueType : (meta.issueType ?? null),
+      githubState: live !== undefined ? live.githubState : (meta.closed ? "closed" : meta.filed ? "open" : null),
+      similar: meta.similar ?? [],
       error: meta.failed ?? meta.fileError ?? null, retry: meta.failed ? "agent" : meta.fileError ? "github" : null,
       updatedAt: extra.updatedAt ?? iso(),
     });
@@ -240,12 +258,13 @@ export function createIntake(deps: IntakeDeps) {
   }
 
   // The marker lookup: the maintainer's issues since startedAt, closed ones included, from the REST list (not search).
-  async function findFiled(meta: RequestMeta): Promise<{ number: number; html_url: string; title: string } | null> {
+  type FiledIssue = { number: number; html_url: string; title: string; state?: string; labels?: { name: string }[]; type?: { name: string } | null };
+  async function findFiled(meta: RequestMeta): Promise<FiledIssue | null> {
     const login = await deps.login();
     // `since` compares GitHub's clock with this host's: a margin keeps a fast local clock from hiding the issue.
     const since = new Date(Date.parse(meta.startedAt) - 15 * 60_000).toISOString();
     const out = await deps.gh(["api", `repos/${meta.repo}/issues?creator=${encodeURIComponent(login)}&since=${encodeURIComponent(since)}&state=all&per_page=100`]);
-    const issues = JSON.parse(out) as { number: number; html_url: string; title: string; body: string | null; pull_request?: unknown }[];
+    const issues = JSON.parse(out) as (FiledIssue & { body: string | null; pull_request?: unknown })[];
     return issues.find((i) => !i.pull_request && markerOf(i.body) === meta.id) ?? null;
   }
 
@@ -258,12 +277,13 @@ export function createIntake(deps: IntakeDeps) {
     meta.draftTurnId = turnId;
     delete meta.fileError;
     await save(h, meta);
-    let issue: { number: number; html_url: string; title: string } | null;
+    let issue: FiledIssue | null;
+    let filedType: string | null = null;
     try {
       issue = await findFiled(meta);
       if (!issue) {
-        const type = issueTypeOf(workflow.issueTypes, answer.type, formats.formats.find((f) => f.name === answer.type)?.type ?? null);
-        const payload = { title, body: buildBody(answer.body, meta.text, meta.id), labels: createLabels(state, answer.labels), ...(type ? { type } : {}) };
+        filedType = issueTypeOf(workflow.issueTypes, answer.type, formats.formats.find((f) => f.name === answer.type)?.type ?? null);
+        const payload = { title, body: buildBody(answer.body, meta.text, meta.id), labels: createLabels(state, answer.labels), ...(filedType ? { type: filedType } : {}) };
         issue = JSON.parse(await deps.gh(["api", "-X", "POST", `repos/${meta.repo}/issues`, "--input", "-"], JSON.stringify(payload)));
       }
     } catch (e) {
@@ -276,7 +296,11 @@ export function createIntake(deps: IntakeDeps) {
       });
     }
     const n = issue!;
-    Object.assign(meta, { filed: n.number, url: n.html_url, title: n.title, state, appliedTurnId: turnId });
+    const resolvedType = n.type?.name ?? filedType ?? null;
+    const resolvedGhState: "open" | "closed" = n.state?.toLowerCase() === "closed" ? "closed" : "open";
+    const resolvedApmState = n.labels ? (workflow.stateLabels.find((s) => n.labels!.some((l) => l.name === s)) ?? null) : state;
+    setSynced(meta.repo, n.number, { title: n.title, issueType: resolvedType, githubState: resolvedGhState, state: resolvedApmState });
+    Object.assign(meta, { filed: n.number, url: n.html_url, title: n.title, state, issueType: resolvedType, appliedTurnId: turnId });
     await save(h, meta);
     setRow(meta, h.id);
     await deps.dropImages(meta.id).catch((e) => log(`images: ${(e as Error).message}`));
@@ -333,6 +357,8 @@ export function createIntake(deps: IntakeDeps) {
     const [issue, workflow, formats] = await Promise.all([getIssue(meta.repo, meta.filed), deps.workflow(meta.repo), deps.formats(meta.repo)]);
     const current = issue.labels.map((l) => l.name);
     const state = current.find((l) => workflow.stateLabels.includes(l)) ?? null;
+    const ghState: "open" | "closed" = issue.state.toLowerCase() === "closed" ? "closed" : "open";
+    setSynced(meta.repo, meta.filed, { title: issue.title, issueType: issue.type?.name ?? null, githubState: ghState, state });
     if (issue.state === "closed" || state !== meta.state) {
       await note(h, meta, `#${meta.filed} is ${issue.state === "closed" ? "closed" : state ? `in ${state}` : "out of its start state"} now; change it on GitHub.`);
       try { await h.archive(); } catch (e) { log(`archive: ${(e as Error).message}`); }
@@ -349,6 +375,7 @@ export function createIntake(deps: IntakeDeps) {
     if (!answer) return skip(NOT_APPLIED);
     if (answer.action === "close") {
       await closeIssue(meta.repo, meta.filed);
+      setSynced(meta.repo, meta.filed, { title: issue.title, issueType: issue.type?.name ?? meta.issueType ?? null, githubState: "closed", state: null });
       Object.assign(meta, { closed: true, appliedTurnId: turnId });
       await save(h, meta);
       setRow(meta, h.id);
@@ -360,8 +387,10 @@ export function createIntake(deps: IntakeDeps) {
     const labels = patchLabels(current, workflow.stateLabels, allowed, answer.labels);
     const type = issueTypeOf(workflow.issueTypes, answer.type, formats.formats.find((f) => f.name === answer.type)?.type ?? issue.type?.name ?? null);
     await patch(meta.repo, meta.filed, { title, body, labels, ...(type ? { type } : {}) });
-    const diff = changeLine({ title: issue.title, body: issue.body ?? "", labels: current, type: issue.type?.name ?? null }, { title, body, labels, type: type ?? issue.type?.name ?? null });
-    Object.assign(meta, { title, appliedTurnId: turnId, draft: answer, draftTurnId: turnId });
+    const resolvedType = type ?? issue.type?.name ?? meta.issueType ?? null;
+    setSynced(meta.repo, meta.filed, { title, issueType: resolvedType, githubState: "open", state });
+    const diff = changeLine({ title: issue.title, body: issue.body ?? "", labels: current, type: issue.type?.name ?? null }, { title, body, labels, type: resolvedType });
+    Object.assign(meta, { title, issueType: resolvedType, appliedTurnId: turnId, draft: answer, draftTurnId: turnId });
     await save(h, meta);
     setRow(meta, h.id);
     await card(h, { verb: "updated", repo: meta.repo, number: meta.filed, url: meta.url ?? null, title, type: type ?? answer.type, state, labels, text: diff });
@@ -451,7 +480,85 @@ export function createIntake(deps: IntakeDeps) {
       }
     }
     for (const id of [...rows.keys()]) if (!seen.has(id) && !inflight.has(id)) rows.delete(id);
+    const liveKeys = new Set([...rows.values()].filter((r) => r.number != null).map((r) => issueKey(r.repo, r.number!)));
+    for (const key of [...synced.keys()]) {
+      if (!liveKeys.has(key)) {
+        synced.delete(key);
+      }
+    }
     publish();
+    await syncSubmitted();
+  }
+
+  // Batch-sync submitted issues' native type, GitHub open/closed state, and APM state label via GraphQL.
+  async function syncSubmitted() {
+    const byRepo = new Map<string, number[]>();
+    const snapVer = new Map<string, number>();
+    for (const row of rows.values()) {
+      if ((row.status !== "filed" && row.status !== "closed") || !row.number || !Number.isSafeInteger(row.number) || row.number <= 0) continue;
+      if (inflight.has(row.id)) continue;
+      const list = byRepo.get(row.repo) ?? [];
+      if (!list.includes(row.number)) list.push(row.number);
+      byRepo.set(row.repo, list);
+      const key = issueKey(row.repo, row.number);
+      snapVer.set(key, syncVer.get(key) ?? 0);
+    }
+    if (!byRepo.size) return;
+    type GqlIssue = { number: number; title?: string; state?: string; issueType?: { name: string } | null; labels?: { nodes: { name: string }[] } } | null;
+    await Promise.allSettled([...byRepo.entries()].map(async ([repo, numbers]) => {
+      const [owner, name] = repo.split("/");
+      if (!owner || !name) return;
+      const workflow = await deps.workflow(repo);
+      const chunks: number[][] = [];
+      for (let i = 0; i < numbers.length; i += 50) chunks.push(numbers.slice(i, i + 50));
+      for (const first of chunks) {
+        for (let ns = first; ns.length;) {
+          const fields = ns.map((n) => `i${n}: issue(number: ${n}) { number title state issueType { name } labels(first: 50) { nodes { name } } }`).join(" ");
+          const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`;
+          try {
+            const out = JSON.parse(await deps.gh(["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `name=${name}`])) as {
+              data?: { repository?: Record<string, GqlIssue> };
+            };
+            const found = out.data?.repository ?? {};
+            for (const x of Object.values(found)) {
+              if (!x || typeof x.number !== "number") continue;
+              const key = issueKey(repo, x.number);
+              // Do not overwrite a newer local write (e.g. undo/reopen/apply) that finished while this query ran.
+              if ((syncVer.get(key) ?? 0) !== (snapVer.get(key) ?? 0)) continue;
+              const labels = x.labels?.nodes ?? [];
+              const apmState = workflow.stateLabels.find((s) => labels.some((l) => l.name === s)) ?? null;
+              const ghState: "open" | "closed" = x.state?.toUpperCase() === "CLOSED" ? "closed" : "open";
+              synced.set(key, {
+                title: x.title || null,
+                issueType: x.issueType?.name ?? null,
+                githubState: ghState,
+                state: apmState,
+              });
+            }
+            break;
+          } catch (e) {
+            const gone = new Set([...String((e as Error).message).matchAll(/with the number of (\d+)/g)].map((m) => Number(m[1])));
+            if (!gone.size || !ns.some((n) => gone.has(n))) {
+              log(`sync ${repo}: ${(e as Error).message}`);
+              break;
+            }
+            ns = ns.filter((n) => !gone.has(n));
+          }
+        }
+      }
+    }));
+    let changed = false;
+    for (const [id, row] of rows) {
+      if ((row.status !== "filed" && row.status !== "closed") || !row.number || inflight.has(id)) continue;
+      const live = synced.get(issueKey(row.repo, row.number));
+      if (!live) continue;
+      const nextTitle = live.title ?? row.title;
+      if (row.title !== nextTitle || row.issueType !== live.issueType || row.githubState !== live.githubState || row.state !== live.state) {
+        rows.set(id, { ...row, title: nextTitle, issueType: live.issueType, githubState: live.githubState, state: live.state });
+        changed = true;
+      }
+    }
+    if (changed) publish();
   }
 
   function reconcile(api: Api): Promise<void> {
@@ -550,11 +657,15 @@ export function createIntake(deps: IntakeDeps) {
         // Only while the issue is still where the board filed it: an issue an agent picked up is changed on GitHub.
         const [issue, workflow] = await Promise.all([getIssue(meta.repo, meta.filed), deps.workflow(meta.repo)]);
         const state = issue.labels.map((l) => l.name).find((l) => workflow.stateLabels.includes(l)) ?? null;
+        const ghState: "open" | "closed" = issue.state.toLowerCase() === "closed" ? "closed" : "open";
+        setSynced(meta.repo, meta.filed, { title: issue.title, issueType: issue.type?.name ?? null, githubState: ghState, state });
         if (issue.state === "closed" || state !== meta.state) {
+          setRow(meta, h.id);
           refused = `#${meta.filed} is ${issue.state === "closed" ? "closed" : state ? `in ${state}` : "out of its start state"} now; change it on GitHub.`;
           return;
         }
         await closeIssue(meta.repo, meta.filed);
+        setSynced(meta.repo, meta.filed, { title: issue.title, issueType: issue.type?.name ?? meta.issueType ?? null, githubState: "closed", state: null });
         meta.closed = true;
         await save(h, meta);
         await h.archive().catch((e) => log(`archive: ${(e as Error).message}`));
@@ -580,6 +691,7 @@ export function createIntake(deps: IntakeDeps) {
         const labels = [...issue.labels.map((l) => l.name).filter((l) => !workflow.stateLabels.includes(l)), workflow.intake.state];
         await patch(row.repo, number, { state: "open", labels });
         const { h, meta } = await fresh(api, row.agentId!);
+        setSynced(row.repo, number, { title: issue.title, issueType: issue.type?.name ?? null, githubState: "open", state: workflow.intake.state });
         if (meta) {
           Object.assign(meta, { closed: false, state: workflow.intake.state });
           await save(h, meta).catch(() => {});
@@ -616,6 +728,12 @@ export function createIntake(deps: IntakeDeps) {
       signal.addEventListener("abort", () => subscribers.delete(push));
       push(list());
       void reconcile(api);
+    },
+
+    async refresh(api: Api) {
+      // A pass already running may have read GitHub before the user's change: wait for it, then run a fresh one.
+      if (reconciling) await reconciling;
+      await reconcile(api);
     },
   };
 }

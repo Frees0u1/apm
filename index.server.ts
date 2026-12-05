@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   acceptDesign, agentStats, apmSettings, apmView, approvePr, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, overseerItems, overseers, prSummary,
-  reopenRequest, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, selfApprovePr, statsCheckouts, submitRequest, undoRequest, whoami,
+  reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, selfApprovePr, statsCheckouts, submitRequest, undoRequest, whoami,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -117,6 +117,10 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(requestsFeed, (_input, { push, signal, paseo }) => {
     intake.subscribe(paseo, (requests) => void push({ requests }).catch(() => {}), signal);
+  });
+  server.handle(refreshRequests, async (_input, { paseo }) => {
+    await intake.refresh(paseo);
+    return { ok: true as const };
   });
   server.handle(whoami, async () => {
     try {

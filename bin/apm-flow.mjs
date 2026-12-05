@@ -30,6 +30,7 @@ import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
 import { spawnWorker } from "../workflow/lib/spawn.mjs";
 import * as mergelock from "../workflow/lib/mergelock.mjs";
+import * as agentsLedger from "../workflow/lib/ledger.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
 import { repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
@@ -635,7 +636,16 @@ function reportCommand(sub) {
     if (!target || (issue && pr) || !role || !agent) fail("report start --issue <n>|--pr <n> --role <role> --agent <id> [--provider <p>]");
     if (!envelope.ROLES.includes(role)) fail(`--role is one of ${envelope.ROLES.join(", ")}`);
     if (!/^[\w.:-]+$/.test(agent) || (provider != null && !/^[\w.:-]+$/.test(provider))) fail("--agent and --provider take a single word");
-    const ref = issue ? `#${issue}` : `PR #${pr}`;
+    // An agent PR belongs to its issue: the verifier works on the PR, but its report is recorded on the issue (ledger.mjs).
+    let ref = `#${issue}`;
+    if (!issue) {
+      try {
+        const { config: cfg, gh: ghc } = ctx();
+        ref = agentsLedger.refFor(cfg, ghc, { pr });
+      } catch {
+        ref = `PR #${pr}`; // GitHub unreachable: the healing (ledger.mjs) moves the line to its issue later
+      }
+    }
     const kept = editLedger((old) => {
       // A missed report stays counted for the same agent: a resend keeps invalid/stuck, so the second miss still becomes
       // stuck. A different agent (a replacement) starts a fresh line.
@@ -680,9 +690,8 @@ function reportCommand(sub) {
     // `report start --issue` wrote: the issue is --issue/--number, else the one the PR's agent branch names.
     if (r && !r.issue && r.pr && !key) {
       const { config, gh } = ctx();
-      const head = gh.json("pr", "view", String(r.pr), "--json", "headRefName")?.headRefName ?? "";
-      const n = head.startsWith(config.branchPrefix) ? head.slice(config.branchPrefix.length) : "";
-      if (/^\d+$/.test(n)) key = n;
+      const n = agentsLedger.issueOfPr(config, gh, r.pr);
+      if (n) key = String(n);
     }
     const ref = r ? (r.issue ? `#${r.issue}` : r.pr && key ? `#${key}` : r.pr ? `PR #${r.pr}` : "setup") : key ? `#${key}` : pr ? `PR #${pr}` : null;
     const who = r?.role ?? role;
@@ -979,7 +988,16 @@ async function main() {
       if (sub === "acquire") {
         const timeout = Number(option("--timeout", "30"));
         if (!(timeout > 0)) fail(usageLine);
-        const r = await mergelock.acquire(dir, { pr, issue: num("--issue"), fleet: flag("--fleet"), timeoutMs: timeout * 60_000, log: (l) => console.error(l) });
+        const { config, gh } = ctx();
+        const file = path.join(dir, "agents.md");
+        // The fleet wait judges a healed ledger without the agents whose report is due: they are finished, not busy.
+        const current = async () => {
+          agentsLedger.syncLedger(dir, config, gh);
+          const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+          const due = new Set(envelope.endedAgents(text, undefined, (a) => Boolean(agentsLedger.reportedSince(config, gh, a))).map((a) => a.line));
+          return text.split("\n").filter((l) => !due.has(l)).join("\n");
+        };
+        const r = await mergelock.acquire(dir, { pr, issue: num("--issue"), fleet: flag("--fleet"), timeoutMs: timeout * 60_000, log: (l) => console.error(l), ledger: current });
         if (r.ok) return console.log(`merge lock held by PR #${pr}${r.lock.fleet ? "; the fleet is held: spawn and dispatch start nothing until release" : ""}`);
         if (r.other) console.error(`still waiting after ${timeout} min: ${mergelock.describeLock(r.other)}. Do not merge; hand back and land later.`);
         else console.error(`agents still running after ${timeout} min: ${r.busy.join(", ")}. Do not merge; the fleet hold is dropped. Release the lock and hand back.`);
@@ -1028,8 +1046,10 @@ async function main() {
       const { config, gh } = ctx();
       const sum = summarize(scan(config, gh, { withUnanswered: !flag("--fast") }));
       const dir = stateDir(config.root);
-      const ledger = path.join(dir, "agents.md");
-      const ended = envelope.endedAgents(fs.existsSync(ledger) ? fs.readFileSync(ledger, "utf8") : "");
+      // Ghosts are closed first (ledger.mjs), then the agents whose report is due are listed.
+      const healed = agentsLedger.syncLedger(dir, config, gh);
+      const file = path.join(dir, "agents.md");
+      const ended = envelope.endedAgents(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "", undefined, (a) => Boolean(agentsLedger.reportedSince(config, gh, a)));
       const quota = readQuotaState(config, dir);
       const quotaLine = quota.paused
         ? `\nQuota        PAUSED — ${quota.explanation} (run apm-flow quota resume or apm-flow dispatch --force)`
@@ -1040,8 +1060,9 @@ async function main() {
             : quota.legacyCooldownUntil
               ? `\nQuota        cooling down until ${quota.legacyCooldownUntil} (run apm-flow quota resume or apm-flow dispatch --force)`
               : "";
-      const endedText = ended.length ? `\n\nEnded without a recorded report (record each):\n${ended.map((a) => `  ${a.ref} ${a.role} (pid ${a.pid} gone): ${envelope.parseCommandFor(a)}`).join("\n")}` : "";
-      console.log(flag("--json") ? JSON.stringify({ ...sum, ended: ended.map(({ line, ...a }) => a), quota, needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}${quotaLine}${endedText}`);
+      const healedText = healed.length ? `\n\nLedger healed:\n${healed.map((n) => `  ${n}`).join("\n")}` : "";
+      const endedText = ended.length ? `\n\nEnded without a recorded report (record each):\n${ended.map((a) => `  ${a.ref} ${a.role} (${a.why}): ${envelope.parseCommandFor(a)}`).join("\n")}` : "";
+      console.log(flag("--json") ? JSON.stringify({ ...sum, ended: ended.map(({ line, ...a }) => a), quota, needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}${quotaLine}${healedText}${endedText}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {

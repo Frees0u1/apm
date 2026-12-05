@@ -419,6 +419,34 @@ test("watch lock: one per repository; a dead, stale or replaced watch is taken o
   assert.equal(w.refreshWatch(dir, "tf", t0 + 80 * min + 1000), "busy");
 });
 
+test("watch: stays quiet while the fleet is held, then reports the release once", async () => {
+  const { KIT_ROOT, parseConfig } = await import("../workflow/lib/config.mjs");
+  const { stateDir } = await import("../workflow/lib/state.mjs");
+  const { watch } = await import("../workflow/lib/watch.mjs");
+  const ml = await import("../workflow/lib/mergelock.mjs");
+  const saved = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "apm-state-"));
+  try {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
+    const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
+    const config = { ...parseConfig(template.replace("[octocat]", "[alice]")).config, root };
+    const gh = { openIssues: () => [{ number: 27, title: "t", labels: [] }], openPrs: () => [], issueItems: () => [{ body: "please look", at: "2026-12-04T10:00:00Z", login: "alice", bot: false }] };
+    const dir = stateDir(root);
+    ml.takeLock(dir, { pr: 77, fleet: true });
+    let passes = 0;
+    const guard = () => {
+      if (++passes === 3) ml.releaseLock(dir, 77);
+    };
+    // The unanswered comment is not reported during the hold (passes 1-2); the release is, once.
+    assert.match(await watch(config, gh, [], { intervalMs: 1, guard }), /^fleet hold released \(PR #77 is landing an upgrade/);
+    assert.equal(passes, 3);
+    // After the release the next watch reports the signal as usual.
+    assert.match(await watch(config, gh, [], { intervalMs: 1, guard }), /issue #27 unanswered maintainer comment/);
+  } finally {
+    process.env.XDG_STATE_HOME = saved;
+  }
+});
+
 test("watch: rereads the acks on every pass; an ack written during a scan survives that scan's pruning", async () => {
   const { KIT_ROOT, parseConfig } = await import("../workflow/lib/config.mjs");
   const { stateDir } = await import("../workflow/lib/state.mjs");
