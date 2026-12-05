@@ -609,20 +609,20 @@ const WINDOWS = [['24h','24h'],['7d','7d'],['30d','30d'],['all','All']];
 const SINCE_TEXT = {'24h':'the last 24 hours','7d':'the last 7 days','30d':'the last 30 days',all:'all time'};
 // [name, runs, time, input, output, cache read, cache write, est. cost]
 const BY_ROLE = [
-  ['Overseer',3,'4h19m','0.7k','135.3k','34.8M','1.1M','$17.55'],
+  ['Overseer',3,'4h19m','678','135.3k','34.8M','1.1M','$17.55'],
   ['Implementer',25,'5h33m','2.8k','1.2M','215.6M','4.6M','$89.89'],
-  ['Verifier',20,'32m','0.3k','76.6k','7.8M','0.7M','$3.87'],
-  ['Lander',5,'36m','0.3k','66.6k','31.7M','1.7M','$16.03'],
+  ['Verifier',20,'32m','294','76.6k','7.8M','678.8k','$3.87'],
+  ['Lander',5,'36m','292','66.6k','31.7M','1.7M','$16.03'],
   ['Reviewer',104,'2h46m','1.6k','643.0k','51.9M','6.0M','$42.88'],
   ['Other',27,'4h43m','1.5k','514.8k','122.6M','2.4M','$51.61'],
 ];
 // [issue, title, runs, time, input, output, cache read, cache write, est. cost]
 const BY_ISSUE = [
-  [203,'Dark theme: drop target border is invisible on some hosts',14,'2h02m','0.9k','301.2k','58.4M','1.4M','$27.10'],
-  [198,'Summary should list failing checks before passing ones and collapse the long tail',19,'1h41m','0.8k','262.7k','44.9M','1.6M','$22.64'],
-  [214,'Approve button stays disabled after force-push',11,'1h12m','0.6k','188.0k','31.3M','0.9M','$15.92'],
-  [209,'Show agent run link on cards that are in progress',9,'48m','0.4k','97.5k','18.0M','0.6M','$8.75'],
-  [212,'Column order resets when config file is edited by hand',6,'31m','0.2k','60.1k','9.8M','0.4M','$4.96*'],
+  [203,'Dark theme: drop target border is invisible on some hosts',14,'2h02m','912','301.2k','58.4M','1.4M','$27.10'],
+  [198,'Summary should list failing checks before passing ones and collapse the long tail',19,'1h41m','804','262.7k','44.9M','1.6M','$22.64'],
+  [214,'Approve button stays disabled after force-push',11,'1h12m','611','188.0k','31.3M','912.4k','$15.92'],
+  [209,'Show agent run link on cards that are in progress',9,'48m','388','97.5k','18.0M','588.1k','$8.75'],
+  [212,'Column order resets when config file is edited by hand',6,'31m','207','60.1k','9.8M','402.7k','$4.96*'],
 ];
 const NO_ISSUE = ['No issue','The overseer, and runs outside an issue',30,'9h02m','2.2k','650.1k','157.4M','3.5M','$69.16'];
 const TOTALS = [['$221.83','Est. cost'],['18h29m','Active time'],['184','Runs'],['476.9M','Tokens']];
