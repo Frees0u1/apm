@@ -29,7 +29,7 @@ No other keys. A verifier gets the head from `gh pr view <pr> --json headRefOid`
 
 ## The GitHub trail
 
-The same message is posted on the PR (or the issue when there is no PR) as a comment whose first line is `<!-- apm:report -->`:
+The same message is posted on the PR (or the issue when there is no PR) as a comment whose first line is `<!-- apm:report -->`. A phase marker may follow it on the next line (markers sit in the comment's leading marker lines, [states.md](states.md) §2), so a report that is also a phase change, such as `<!-- apm:design-review -->` on the second line, counts as that phase:
 
 - agents that write to GitHub post it themselves: `apm-flow report post --pr <n> < message` (or `--issue <n>`); it refuses a message without a valid block;
 - for the read-only verifier, the overseer posts the verifier's message the same way, without editing it;

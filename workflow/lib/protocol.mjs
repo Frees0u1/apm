@@ -1,20 +1,19 @@
 // The workflow protocol as code: states, markers, signals and results. Normative text: workflow/spec/states.md.
 
+import { hasMarker, PHASES, phaseOf } from "../../shared/markers.mjs";
+
 export const STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"];
 export const PR_STATES = ["Working", "PendingDesign", "PendingReview", "Blocked"];
 // The verifier's verdict on a PR's current head (group verdict, workflow/spec/labels.md); fixed names, like the states.
 export const VERDICT_LABELS = { pass: "Verdict:Pass", fail: "Verdict:Fail" };
 
-// Phase markers move the line after which maintainer input counts as new; the others only mark agent text.
-export const PHASES = ["plan", "design-review", "awaiting-approval", "needs-user", "done", "rejected"];
+// Phase markers (shared/markers.mjs) move the line after which maintainer input counts as new; the others only mark agent text.
+export { PHASES, phaseOf };
 export const marker = (name) => `<!-- apm:${name} -->`;
-const PHASE_RE = new RegExp(`^\\s*<!-- apm:(${PHASES.join("|")}) -->`);
-const BLOCKED_RE = /^\s*<!-- apm:blocked -->/;
 // Any `<!-- tool:word -->` first line is an automation's comment, including a repository's own tools.
 const ANY_MARKER_RE = /^\s*<!-- [\w-]+:[\w-]+/;
 
-export const phaseOf = (body = "") => PHASE_RE.exec(body)?.[1] ?? null;
-export const isBlockerNote = (body = "") => BLOCKED_RE.test(body);
+export const isBlockerNote = (body = "") => hasMarker(body, "blocked");
 
 // item: { body, at, login, bot, approved?, changes?, commit? } — a comment, review or inline comment, oldest first or
 // not; commit is the commit a review was given on.
@@ -34,7 +33,7 @@ export const isSignalItem = (item, opts) => isMaintainer(item.login, opts.mainta
 
 const sorted = (items) => [...items].sort((a, b) => a.at.localeCompare(b.at));
 const latestAt = (items, test) => items.reduce((at, i) => (test(i.body || "") && i.at > at ? i.at : at), "");
-const latestPhase = (items) => latestAt(items, (b) => PHASE_RE.test(b));
+const latestPhase = (items) => latestAt(items, (b) => phaseOf(b) !== null);
 
 // The newest maintainer signal after the newest phase marker, or null.
 // opts: { maintainers, agents, approveCommand?, prAuthor?, headAt?, headSha? } — prAuthor and headAt enable the

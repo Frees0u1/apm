@@ -74,7 +74,7 @@ Budget: at most `dispatch.maxImplementers` running, at most `dispatch.backlog.ma
 
 ## 2. Markers
 
-An agent comment starts with a marker: an HTML comment on the first line. The marker is the state protocol. It is never rendered, so it costs the reader nothing.
+An agent comment starts with a marker: an HTML comment on the first line. A comment may carry several, one per line, as its **leading marker lines** (for example `<!-- apm:report -->` followed by `<!-- apm:design-review -->`). The marker is the state protocol. It is never rendered, so it costs the reader nothing.
 
 | Marker | Written by | Phase marker? | Meaning |
 |---|---|---|---|
@@ -89,7 +89,7 @@ An agent comment starts with a marker: an HTML comment on the first line. The ma
 | `<!-- apm:report -->` | any agent, or the overseer for a read-only agent | no | An agent's final report: details, then the `apm-report` block ([report.md](report.md)) |
 | `<!-- apm:note -->` | any agent | no | Any other agent comment |
 
-**Phase markers** split old from new: only maintainer comments after the newest phase marker are signals. `apm:blocked`, `apm:report` and `apm:note` mark agent text without moving that line. For example, a verdict posted after the maintainer's approval must not hide it.
+**Phase markers** split old from new: only maintainer comments after the newest phase marker are signals. Markers are read from a comment's leading marker lines: consecutive `<!-- <tool>:<word> -->` lines at the top, in any order. A blank line, other text, or text after a marker on its line ends the run, and a marker further down (quoted, in a code block) does not count. Only `apm:` markers named in the table count as phase markers; when the run holds several, the last one wins. The same run is read for `apm:blocked` and `apm:report`. The CLI (`phaseOf` in `workflow/lib/protocol.mjs`) and the board share one reader, `shared/markers.mjs`. `apm:blocked`, `apm:report` and `apm:note` mark agent text without moving that line. For example, a verdict posted after the maintainer's approval must not hide it.
 
 Any first line of the form `<!-- <tool>:<word> -->` (for example `<!-- ops:report -->` from a repository's own automation) also marks an agent comment.
 

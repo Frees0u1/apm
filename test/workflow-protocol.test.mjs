@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  agyEffortProblem, blockedReply, branchFor, commandPassesEffort, defaultDepthProblem, describeSize, effortForIssue, effortFromModel, modelChoice, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, parseRetryAt, pickIssue, resumeSignal, stateAfter, tickChecklist, userSignal,
+  agyEffortProblem, blockedReply, branchFor, commandPassesEffort, defaultDepthProblem, describeSize, effortForIssue, effortFromModel, modelChoice, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, parseRetryAt, isBlockerNote, pickIssue, phaseOf, resumeSignal, stateAfter, tickChecklist, userSignal,
 } from "../workflow/lib/protocol.mjs";
 
 const opts = { maintainers: ["alice"], agents: ["claude", "codex"] };
@@ -308,4 +308,27 @@ test("agyEffortProblem: flags --effort with depth-suffixed models and allows cle
     roles: {},
   };
   assert.deepEqual(agyEffortProblem(literalConflict)?.models, ["gemini-4-neon-high"]);
+});
+
+test("phaseOf reads the leading run of marker lines; the last phase marker wins", () => {
+  assert.equal(phaseOf("<!-- apm:design-review -->\n[claude] x"), "design-review");
+  assert.equal(phaseOf("<!-- apm:report -->\n<!-- apm:design-review -->\n[claude] x"), "design-review");
+  assert.equal(phaseOf("<!-- apm:design-review -->\n<!-- apm:report -->\ntext"), "design-review");
+  assert.equal(phaseOf("<!-- apm:plan -->\n<!-- apm:done -->\ntext"), "done");
+  assert.equal(phaseOf("<!-- apm:report -->\n<!-- ops:report -->\n<!-- apm:needs-user -->"), "needs-user");
+  assert.equal(phaseOf("<!-- apm:plan --> text"), "plan");
+  assert.equal(phaseOf("\n  <!-- apm:plan -->"), "plan");
+  assert.equal(phaseOf("<!-- apm:report -->\n[claude] text\n<!-- apm:design-review -->"), null); // below the run
+  assert.equal(phaseOf("<!-- apm:report -->\n\n<!-- apm:design-review -->"), null); // a blank line ends the run
+  assert.equal(phaseOf("```\n<!-- apm:design-review -->\n```"), null);
+  assert.equal(phaseOf("see <!-- apm:design-review -->"), null);
+  assert.equal(phaseOf("<!-- apm:note -->\ntext"), null);
+  assert.equal(phaseOf(""), null);
+});
+
+test("isBlockerNote reads the leading marker lines too; CRLF is accepted", () => {
+  assert.equal(isBlockerNote("<!-- apm:blocked -->\ntext"), true);
+  assert.equal(isBlockerNote("<!-- apm:report -->\n<!-- apm:blocked -->\ntext"), true);
+  assert.equal(isBlockerNote("text\n<!-- apm:blocked -->"), false);
+  assert.equal(phaseOf("<!-- apm:report -->\r\n<!-- apm:design-review -->\r\n[claude] x"), "design-review");
 });
