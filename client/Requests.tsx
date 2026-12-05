@@ -2,12 +2,12 @@
 // drafts and files the issue and this file only shows what happens: toasts, the Requests indicator and list.
 import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
-import { Icon, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
+import { Icon, Markdown, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import {
-  canSendRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
+  canSendRequest, confirmRequest, discardRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, reviseRequest, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
   type IssueCard, type RequestChip, type RequestImage, type RequestRow,
 } from "../shared/contracts";
 import { canAttach, ImageTarget, pickImages, readImages, Thumbnails } from "./images";
@@ -26,6 +26,8 @@ type Words = { repo: string; text: string; images?: RequestImage[] };
 export const NO_PROVIDER = "No agent on this host can draft without tools. Choose one under Settings, Requests.";
 
 type Toast =
+  | { kind: "drafting"; repo: string }
+  | { kind: "preview"; row: RequestRow }
   | { kind: "filing"; repo: string }
   | { kind: "filed"; row: RequestRow }
   | { kind: "closed"; row: RequestRow }
@@ -36,6 +38,7 @@ type Ctl = {
   // A new form has no repository selected; Edit on a failed request passes the repository it was sent to.
   compose(repo?: string, text?: string, images?: RequestImage[]): void;
   openList(): void;
+  openPreview(requestId: string): void;
 };
 const RequestsContext = createContext<Ctl | null>(null);
 export const useRequests = () => useContext(RequestsContext);
@@ -48,6 +51,9 @@ export function RequestsProvider(p: {
   const toastApi = useToast();
   const qc = useQueryClient();
   const submit = useRpc(submitRequest);
+  const confirm = useRpc(confirmRequest);
+  const revise = useRpc(reviseRequest);
+  const discard = useRpc(discardRequest);
   const retry = useRpc(retryRequest);
   const undo = useRpc(undoRequest);
   const reopen = useRpc(reopenRequest);
@@ -59,6 +65,11 @@ export function RequestsProvider(p: {
   const sheetOpen = useRef(false);
   sheetOpen.current = sheet.open;
   const [listOpen, setListOpen] = useState(false);
+  const listOpenRef = useRef(false);
+  listOpenRef.current = listOpen;
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const previewIdRef = useRef<string | null>(null);
+  previewIdRef.current = previewId;
   const [refreshing, setRefreshing] = useState(false);
   const refreshSeq = useRef(0);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -70,8 +81,16 @@ export function RequestsProvider(p: {
   useSubscription(requestsFeed, {}, (event) => {
     for (const row of event.requests) {
       const before = seen.current.get(row.id);
-      const ours = before === "filing" || (mine.current.has(row.id) && before !== row.status);
-      if (ours && row.status === "filed" && before !== "filed") {
+      const ours = before === "drafting" || before === "filing" || (mine.current.has(row.id) && before !== row.status);
+      if (ours && row.status === "preview" && before !== "preview") {
+        if (!sheetOpen.current && !listOpenRef.current && !previewIdRef.current) {
+          setToast(null);
+          setPreviewId(row.id);
+        } else if (previewIdRef.current !== row.id) {
+          setToast({ kind: "preview", row });
+        }
+      } else if (ours && row.status === "filed" && before !== "filed") {
+        if (previewIdRef.current === row.id) setPreviewId(null);
         setToast({ kind: "filed", row });
         p.onFiled(row);
       } else if (ours && row.status === "failed" && before !== "failed") {
@@ -82,9 +101,9 @@ export function RequestsProvider(p: {
     setRows(event.requests);
   });
 
-  // The filed and closed toasts stay 8 s, or until dismissed; the filing toast until the outcome replaces it.
+  // The filed and closed toasts stay 8 s, or until dismissed; drafting/preview/filing stay until replaced or dismissed.
   useEffect(() => {
-    if (!toast || toast.kind === "filing") return;
+    if (!toast || toast.kind === "drafting" || toast.kind === "preview" || toast.kind === "filing") return;
     const t = setTimeout(() => setToast(null), 8000);
     return () => clearTimeout(t);
   }, [toast]);
@@ -94,7 +113,14 @@ export function RequestsProvider(p: {
     if (text !== undefined) draft.text = withEditedWords(draft.text, text);
     if (images?.length) draft.images = withEditedImages(draft.images, images);
     setListOpen(false);
+    setPreviewId(null);
     setSheet((s) => ({ open: true, repo: repo ?? null, opened: s.opened + 1 }));
+  };
+
+  const openPreview = (id: string) => {
+    setListOpen(false);
+    setToast(null);
+    setPreviewId(id);
   };
 
   const send = async (repo: string, text: string, images: RequestImage[]) => {
@@ -103,12 +129,12 @@ export function RequestsProvider(p: {
     const requestId = prev && prev.text === text && prev.images === key ? prev.id : newRequestId();
     unsent.set(repo, { text, images: key, id: requestId });
     mine.current.add(requestId);
-    // Sent words and images leave the draft at once, so a form opened while filing does not offer them again.
+    // Sent words and images leave the draft at once, so a form opened while drafting does not offer them again.
     draft.sends++;
     if (draft.text.trim() === text) draft.text = "";
     if (imagesKey(draft.images) === key) draft.images = [];
     setSheet((s) => ({ ...s, open: false }));
-    setToast({ kind: "filing", repo });
+    setToast({ kind: "drafting", repo });
     try {
       await submit({ repo, text, requestId, ...(images.length ? { images } : {}) });
       unsent.delete(repo);
@@ -118,7 +144,7 @@ export function RequestsProvider(p: {
         draft.text = withEditedWords(draft.text, text);
         draft.images = withEditedImages(draft.images, images);
       }
-      setToast({ kind: "failed", text: `Couldn't file your request: ${msg(e)}. Your words are kept.`, words: { repo, text, images } });
+      setToast({ kind: "failed", text: `Couldn't draft your request: ${msg(e)}. Your words are kept.`, words: { repo, text, images } });
     }
   };
 
@@ -132,6 +158,37 @@ export function RequestsProvider(p: {
       setBusy(null);
     }
   };
+  const doConfirm = (row: RequestRow) => act(row.id, "confirm", async () => {
+    mine.current.add(row.id);
+    const before = seen.current.get(row.id);
+    seen.current.set(row.id, "filing");
+    setToast({ kind: "filing", repo: row.repo });
+    try {
+      await confirm({ requestId: row.id });
+    } catch (e) {
+      setToast((t) => (t?.kind === "filing" ? null : t));
+      // Put the status back, so the next feed event is not mistaken for a new transition (a "ready" toast or sheet).
+      if (before) seen.current.set(row.id, before);
+      throw e;
+    }
+    setPreviewId((cur) => (cur === row.id ? null : cur));
+  });
+  const doRevise = (row: RequestRow, feedback: string) => act(row.id, "revise", async () => {
+    mine.current.add(row.id);
+    const before = seen.current.get(row.id);
+    seen.current.set(row.id, "drafting");
+    try {
+      await revise({ requestId: row.id, feedback });
+    } catch (e) {
+      if (before) seen.current.set(row.id, before);
+      throw e;
+    }
+  });
+  const doDiscard = (row: RequestRow) => act(row.id, "discard", async () => {
+    await discard({ requestId: row.id });
+    setPreviewId((cur) => (cur === row.id ? null : cur));
+    setToast({ kind: "closed", row: { ...row, number: null } });
+  });
   const doUndo = (row: RequestRow) => act(row.id, "close", async () => {
     const { number } = await undo({ requestId: row.id });
     setToast({ kind: "closed", row: { ...row, number } });
@@ -145,16 +202,19 @@ export function RequestsProvider(p: {
   });
   const doRetry = (row: RequestRow) => act(row.id, "retry", async () => {
     mine.current.add(row.id);
-    seen.current.set(row.id, "filing");
+    seen.current.set(row.id, row.retry === "github" ? "filing" : "drafting");
     await retry({ requestId: row.id });
   });
   const change = (row: RequestRow) => {
     if (row.agentId && p.openAgent) {
       setListOpen(false);
+      setPreviewId(null);
       setToast(null);
       p.openAgent(row.agentId);
     }
   };
+
+  const previewRow = previewId ? rows.find((r) => r.id === previewId) ?? null : null;
 
   const runRefresh = async (silent: boolean) => {
     const seq = ++refreshSeq.current;
@@ -179,20 +239,24 @@ export function RequestsProvider(p: {
   };
 
   const noProvider = sheet.open && providers.data && !providers.data.current ? NO_PROVIDER : null;
-  const ctl: Ctl = { rows, compose, openList: () => setListOpen(true) };
+  const ctl: Ctl = { rows, compose, openList: () => setListOpen(true), openPreview };
   return (
     <RequestsContext.Provider value={ctl}>
       {p.children}
       {toast ? (
         <RequestToast toast={toast} busy={busy} canChange={!!p.openAgent} onDismiss={() => setToast(null)}
+          onPreview={(r) => openPreview(r.id)} onDiscard={doDiscard}
           onChange={change} onUndo={doUndo} onReopen={doReopen}
           onEdit={(w) => { setToast(null); compose(w.repo, w.text, w.images); }} onOpenList={() => { setToast(null); setListOpen(true); }} />
       ) : null}
       <ComposeSheet open={sheet.open} repo={sheet.repo} opened={sheet.opened} repos={p.repos} compact={compact} toast={toastApi}
         blocked={noProvider} signedIn={p.signedIn} loading={providers.isLoading}
         onRepo={(repo) => setSheet((s) => ({ ...s, repo }))} onClose={() => setSheet((s) => ({ ...s, open: false }))} onSend={send} />
+      <PreviewSheet open={!!previewRow} row={previewRow} busy={busy} signedIn={p.signedIn} toast={toastApi}
+        onClose={() => setPreviewId(null)} onConfirm={doConfirm} onRevise={doRevise} onDiscard={doDiscard} />
       <RequestsList open={listOpen} rows={rows} busy={busy} refreshing={refreshing} canChange={!!p.openAgent} onClose={() => setListOpen(false)}
-        onRefresh={() => void doRefresh()} onChange={change} onCloseIssue={doUndo} onRetry={doRetry} onEdit={(row) => compose(row.repo, row.text)} />
+        onRefresh={() => void doRefresh()} onPreview={(r) => openPreview(r.id)} onDiscard={doDiscard}
+        onChange={change} onCloseIssue={doUndo} onRetry={doRetry} onEdit={(row) => compose(row.repo, row.text)} />
     </RequestsContext.Provider>
   );
 }
@@ -304,15 +368,15 @@ function ComposeBody(p: {
             </Pressable>
           ) : null}
           <Text style={{ flex: 1, fontSize: 12, color: c.foregroundMuted }}>
-            {p.repo ? "Filed as an issue in a minute. Change it later in the agent's chat." : "Choose a repository to send."}
+            {p.repo ? "Drafted for your preview before anything is filed." : "Choose a repository to draft."}
           </Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Send request" accessibilityState={{ disabled: !p.canSend }} disabled={!p.canSend} onPress={p.onSendNow}
+          <Pressable accessibilityRole="button" accessibilityLabel="Draft request" accessibilityState={{ disabled: !p.canSend }} disabled={!p.canSend} onPress={p.onSendNow}
             style={({ pressed }) => ({
               height: compact ? 44 : 36, minWidth: compact ? 44 : 36, paddingHorizontal: 14, borderRadius: compact ? 22 : 8, backgroundColor: c.accent,
               flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, opacity: !p.canSend ? 0.5 : pressed ? 0.85 : 1,
             })}>
             {p.loading ? <ActivityIndicator size="small" color={c.accentForeground} /> : <Icon name="ArrowUp" size={14} color={c.accentForeground} />}
-            <Text style={{ fontSize: 13, fontWeight: "600", color: c.accentForeground }}>Send</Text>
+            <Text style={{ fontSize: 13, fontWeight: "600", color: c.accentForeground }}>Draft</Text>
           </Pressable>
         </View>
       </View>
@@ -321,10 +385,109 @@ function ComposeBody(p: {
   );
 }
 
+/* ---------- Preview before filing (issue #70) ---------- */
+
+function PreviewSheet(p: {
+  open: boolean; row: RequestRow | null; busy: string | null; signedIn: boolean; toast: ToastApi;
+  onClose(): void; onConfirm(r: RequestRow): Promise<void>; onRevise(r: RequestRow, feedback: string): Promise<void>; onDiscard(r: RequestRow): Promise<void>;
+}) {
+  return (
+    <Sheet title="Preview request" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 16, gap: 12 }}>
+      {p.row ? <PreviewBody key={p.row.id} row={p.row} busy={p.busy} signedIn={p.signedIn} toast={p.toast} onConfirm={p.onConfirm} onRevise={p.onRevise} onDiscard={p.onDiscard} /> : null}
+    </Sheet>
+  );
+}
+
+function PreviewBody(p: {
+  row: RequestRow; busy: string | null; signedIn: boolean; toast: ToastApi;
+  onConfirm(r: RequestRow): Promise<void>; onRevise(r: RequestRow, feedback: string): Promise<void>; onDiscard(r: RequestRow): Promise<void>;
+}) {
+  const { c, compact, reduceMotion } = useUi();
+  const [feedback, setFeedback] = useState("");
+  const [fieldKey, setFieldKey] = useState(0);
+  const [focused, setFocused] = useState(false);
+  const r = p.row;
+  const d = r.draft;
+  const regenerating = r.status === "drafting" || p.busy === `${r.id}:revise`;
+  const filing = r.status === "filing" || p.busy === `${r.id}:confirm`;
+  const discarding = p.busy === `${r.id}:discard`;
+  const locked = regenerating || filing || discarding;
+  // A filing that failed on GitHub (retry "github") keeps its draft: the sheet stays usable to confirm again or to revise it.
+  const editable = r.status === "preview" || (r.status === "failed" && r.retry === "github");
+  const canConfirm = !!d && editable && !locked && p.signedIn;
+  const canRevise = !!d && editable && !locked && feedback.trim().length > 0;
+  const sendFeedback = () => {
+    if (!canRevise) return;
+    const text = feedback.trim();
+    setFeedback("");
+    setFieldKey((k) => k + 1);
+    void p.onRevise(r, text);
+  };
+  const tags = d ? [d.type, d.state, ...d.labels.filter((l) => l !== d.state)].filter((x): x is string => !!x) : [];
+  return (
+    <View style={{ gap: 12 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+        <Text style={{ fontSize: 12, fontWeight: "600", color: c.foregroundMuted }}>{r.repo}</Text>
+        <Text style={{ fontSize: 12, color: c.foregroundMuted }}>Not filed yet</Text>
+      </View>
+      {!p.signedIn ? <GhBanner toast={p.toast} /> : null}
+      {r.error ? <InlineError text={r.error} /> : null}
+      {d ? (
+        <View style={{ borderRadius: 10, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, padding: 12, gap: 10, opacity: regenerating ? 0.6 : 1 }}>
+          <Text style={{ fontSize: 15, fontWeight: "600", color: c.foreground }}>{d.title}</Text>
+          {tags.length ? (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {tags.map((t, i) => (
+                <View key={`${i}:${t}`} style={{ borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, backgroundColor: c.surface2 }}>
+                  <Text style={{ fontSize: 11, fontWeight: "500", color: c.foreground }}>{t}</Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+          <View style={{ borderTopWidth: 1, borderColor: c.border, paddingTop: 10 }}>
+            <Markdown>{d.body || "_No description_"}</Markdown>
+          </View>
+        </View>
+      ) : null}
+      {regenerating ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {reduceMotion ? <Icon name="LoaderCircle" size={14} color={c.foregroundMuted} /> : <ActivityIndicator size="small" color={c.foregroundMuted} />}
+          <Text style={{ fontSize: 13, color: c.foregroundMuted }}>Regenerating draft from your feedback…</Text>
+        </View>
+      ) : null}
+      <View style={{ gap: 6 }}>
+        <Text style={{ fontSize: 12, fontWeight: "600", color: c.foregroundMuted }}>Request changes</Text>
+        <View style={{ borderRadius: 10, borderWidth: 1, borderColor: focused ? c.foregroundMuted : c.border, backgroundColor: c.surface0, padding: 10, gap: 8 }}>
+          <TextInput key={`${r.id}:${fieldKey}`} multiline defaultValue="" onChangeText={setFeedback} accessibilityLabel="Feedback for the draft" textAlignVertical="top"
+            editable={!locked} placeholder="Describe what to change and regenerate the draft…" placeholderTextColor={c.foregroundMuted}
+            onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+            onKeyPress={(e) => {
+              const k = e.nativeEvent as unknown as { key: string; metaKey?: boolean; ctrlKey?: boolean };
+              if (!compact && k.key === "Enter" && (k.metaKey || k.ctrlKey)) sendFeedback();
+            }}
+            style={{ minHeight: compact ? 64 : 56, fontSize: compact ? 16 : 13, lineHeight: compact ? 22 : 18, color: c.foreground, padding: 0,
+              ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}) }} />
+          <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+            <Btn kind="secondary" icon="RefreshCw" label={regenerating ? "Regenerating…" : "Regenerate"} a11y="Regenerate draft from feedback"
+              disabled={!canRevise} onPress={sendFeedback} />
+          </View>
+        </View>
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingTop: 4 }}>
+        <Btn kind="quiet" label={discarding ? "Discarding…" : "Discard"} a11y="Discard draft without filing" disabled={locked} onPress={() => void p.onDiscard(r)} />
+        <Btn kind="accent" icon="Check" label={filing ? "Filing…" : "Confirm & file"} a11y="Confirm and file issue on GitHub"
+          disabled={!canConfirm} onPress={() => void p.onConfirm(r)} />
+      </View>
+    </View>
+  );
+}
+
 /* ---------- Toasts with real buttons (6.7) ---------- */
 
 function RequestToast(p: {
-  toast: Toast; busy: string | null; canChange: boolean; onDismiss(): void; onChange(r: RequestRow): void; onUndo(r: RequestRow): void; onReopen(r: RequestRow): void;
+  toast: Toast; busy: string | null; canChange: boolean; onDismiss(): void;
+  onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
+  onChange(r: RequestRow): void; onUndo(r: RequestRow): void; onReopen(r: RequestRow): void;
   onEdit(w: Words): void; onOpenList(): void;
 }) {
   const { c, compact, reduceMotion } = useUi();
@@ -339,10 +502,23 @@ function RequestToast(p: {
   let title: string;
   let sub: string | null = null;
   let actions: ReactNode[] = [];
-  if (t.kind === "filing") {
+  if (t.kind === "drafting") {
+    icon = reduceMotion ? <Icon name="LoaderCircle" size={16} color={c.foregroundMuted} /> : <ActivityIndicator size="small" color={c.foregroundMuted} />;
+    title = "Drafting your request…";
+    sub = `in ${t.repo} · you'll preview before filing`;
+  } else if (t.kind === "preview") {
+    const r = t.row;
+    icon = <Icon name="FileText" size={16} color={c.accent} />;
+    title = "Draft ready to review";
+    sub = r.draft?.title ?? r.title ?? firstLineOf(r.text);
+    actions = [
+      button("Discard", "Discard draft", () => p.onDiscard(r), p.busy === `${r.id}:discard`),
+      button("Preview", "Preview draft before filing", () => p.onPreview(r)),
+    ];
+  } else if (t.kind === "filing") {
     icon = reduceMotion ? <Icon name="LoaderCircle" size={16} color={c.foregroundMuted} /> : <ActivityIndicator size="small" color={c.foregroundMuted} />;
     title = "Filing your request…";
-    sub = `in ${t.repo} · we'll notify you`;
+    sub = `in ${t.repo}`;
   } else if (t.kind === "filed") {
     const r = t.row;
     icon = <Icon name="CircleCheck" size={16} color={c.statusSuccess} />;
@@ -355,8 +531,8 @@ function RequestToast(p: {
     ];
   } else if (t.kind === "closed") {
     icon = <Icon name="CircleCheck" size={16} color={c.foregroundMuted} />;
-    title = `Closed #${t.row.number} as not planned`;
-    actions = [button("Reopen", `Reopen #${t.row.number}`, () => p.onReopen(t.row), p.busy === `${t.row.id}:reopen`)];
+    title = t.row.number ? `Closed #${t.row.number} as not planned` : "Draft discarded";
+    actions = t.row.number ? [button("Reopen", `Reopen #${t.row.number}`, () => p.onReopen(t.row), p.busy === `${t.row.id}:reopen`)] : [];
   } else {
     icon = <Icon name="AlertCircle" size={16} color={c.statusDanger} />;
     title = t.text;
@@ -387,22 +563,27 @@ function RequestToast(p: {
 
 /* ---------- Requests indicator and list ---------- */
 
-const counts = (rows: RequestRow[]) => ({ filing: rows.filter((r) => r.status === "filing").length, failed: rows.filter((r) => r.status === "failed").length });
+const counts = (rows: RequestRow[]) => ({
+  drafting: rows.filter((r) => r.status === "drafting").length,
+  preview: rows.filter((r) => r.status === "preview").length,
+  filing: rows.filter((r) => r.status === "filing").length,
+  failed: rows.filter((r) => r.status === "failed").length,
+});
 
-// Wide: a chip "Filing 1" / "1 failed" left of New request, or a quiet "Requests" while filed rows stay.
+// Wide: a chip "1 to review" / "Drafting 1" / "Filing 1" / "1 failed" left of New request, or a quiet "Requests" while filed rows stay.
 export function RequestsIndicator() {
   const ctl = useRequests();
   const { c, compact } = useUi();
   if (!ctl || !ctl.rows.length) return null;
-  const { filing, failed } = counts(ctl.rows);
-  const words = failed ? `${failed} failed` : filing ? `Filing ${filing}` : "Requests";
+  const { drafting, preview, filing, failed } = counts(ctl.rows);
+  const words = failed ? `${failed} failed` : preview ? `${preview} to review` : filing ? `Filing ${filing}` : drafting ? `Drafting ${drafting}` : "Requests";
   if (compact) {
-    const n = failed || filing;
-    const label = failed ? `Requests, ${failed} failed` : filing ? `Requests, ${filing} filing` : "Requests";
+    const n = failed || preview || filing || drafting;
+    const label = failed ? `Requests, ${failed} failed` : preview ? `Requests, ${preview} to review` : filing ? `Requests, ${filing} filing` : drafting ? `Requests, ${drafting} drafting` : "Requests";
     return (
       <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={ctl.openList} hitSlop={2}
         style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 6, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.85 : 1 })}>
-        <Icon name={failed ? "AlertCircle" : "Inbox"} size={16} color={failed ? c.statusDanger : c.foregroundMuted} />
+        <Icon name={failed ? "AlertCircle" : preview ? "FileText" : "Inbox"} size={16} color={failed ? c.statusDanger : preview ? c.accent : c.foregroundMuted} />
         {n ? (
           <View style={{ position: "absolute", top: 4, right: 4, minWidth: 16, height: 16, borderRadius: 8, paddingHorizontal: 4, alignItems: "center", justifyContent: "center", backgroundColor: failed ? c.statusDanger : c.accent }}>
             <Text style={{ fontSize: 10, fontWeight: "700", color: failed ? c.surface0 : c.accentForeground, fontVariant: TABULAR }}>{n}</Text>
@@ -413,12 +594,13 @@ export function RequestsIndicator() {
   }
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`Requests: ${words}`} onPress={ctl.openList}
-      style={(s) => ({ height: 28, paddingHorizontal: 10, borderRadius: 14, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
+      style={(s) => ({ height: 28, paddingHorizontal: 10, borderRadius: 14, borderWidth: 1, borderColor: preview ? c.accent : c.border, flexDirection: "row", alignItems: "center", gap: 6,
         backgroundColor: (s as { hovered?: boolean }).hovered || s.pressed ? c.surface2 : "transparent" })}>
       {failed ? <Icon name="AlertCircle" size={14} color={c.statusDanger} />
-        : filing ? <ActivityIndicator size="small" color={c.foregroundMuted} />
+        : preview ? <Icon name="FileText" size={14} color={c.accent} />
+        : filing || drafting ? <ActivityIndicator size="small" color={c.foregroundMuted} />
         : <Icon name="Inbox" size={14} color={c.foregroundMuted} />}
-      <Text style={{ fontSize: 12, fontWeight: "500", color: failed ? c.statusDanger : c.foreground, fontVariant: TABULAR }}>{words}</Text>
+      <Text style={{ fontSize: 12, fontWeight: "500", color: failed ? c.statusDanger : preview ? c.accent : c.foreground, fontVariant: TABULAR }}>{words}</Text>
     </Pressable>
   );
 }
@@ -450,19 +632,20 @@ const clock = (ms: number) => {
 
 function RequestsList(p: {
   open: boolean; rows: RequestRow[]; busy: string | null; refreshing: boolean; canChange: boolean; onClose(): void; onRefresh(): void;
+  onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
   onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onEdit(r: RequestRow): void;
 }) {
   const [now, setNow] = useState(Date.now());
   const [submittedOpen, setSubmittedOpen] = useState(false);
   const [page, setPage] = useState(1);
-  // Every time the sheet opens, pending and failed items show first and submitted items start collapsed on page 1.
+  // Every time the sheet opens, unfinished items (drafting, preview, filing, failed) show first and submitted items start collapsed on page 1.
   useEffect(() => {
     if (p.open) {
       setSubmittedOpen(false);
       setPage(1);
     }
   }, [p.open]);
-  const ticking = p.open && p.rows.some((r) => r.status === "filing");
+  const ticking = p.open && p.rows.some((r) => r.status === "drafting" || r.status === "filing");
   useEffect(() => {
     if (!ticking) return;
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -506,6 +689,7 @@ function RequestChipBadge({ chip }: { chip: RequestChip }) {
 
 function RequestRowCard(p: {
   row: RequestRow; busy: string | null; canChange: boolean; now: number;
+  onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
   onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onEdit(r: RequestRow): void;
 }) {
   const { c, multi } = useUi();
@@ -514,7 +698,17 @@ function RequestRowCard(p: {
   const chips = requestChips(r);
   let line: ReactNode;
   let actions: ReactNode[] = [];
-  if (r.status === "filing") {
+  if (r.status === "drafting") {
+    line = <Text style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>{r.draft ? "Regenerating" : "Drafting"} · {clock(p.now - Date.parse(r.startedAt))}{where}</Text>;
+    if (r.draft) actions = [<Btn key="preview" kind="secondary" label="Preview" a11y="Open draft preview" onPress={() => p.onPreview(r)} />];
+  } else if (r.status === "preview") {
+    // A draft waiting for the user's confirmation is unfinished work: it sits with the pending items, never in the collapsed Submitted section.
+    line = <Text style={{ fontSize: 12, color: c.accent }}>Draft ready · {r.draft?.state ?? "Triage"}{where}</Text>;
+    actions = [
+      <Btn key="discard" kind="quiet" label={p.busy === `${r.id}:discard` ? "Discarding…" : "Discard"} a11y="Discard draft" disabled={p.busy === `${r.id}:discard`} onPress={() => p.onDiscard(r)} />,
+      <Btn key="preview" kind="accent" label="Preview" a11y="Preview draft before filing" onPress={() => p.onPreview(r)} />,
+    ];
+  } else if (r.status === "filing") {
     line = <Text style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>Filing · {clock(p.now - Date.parse(r.startedAt))}{where}</Text>;
   } else if (r.status === "filed") {
     line = <Text style={{ fontSize: 12, color: c.foregroundMuted }}>#{r.number}{r.similar.length ? ` · similar: ${r.similar.map((n) => `#${n}`).join(", ")}` : ""}{where}</Text>;
@@ -524,7 +718,7 @@ function RequestRowCard(p: {
     ];
     if (r.url) actions.unshift(<Btn key="open" kind="quiet" label="Open" a11y={`Open #${r.number} on GitHub`} onPress={() => open(r.url!)} />);
   } else if (r.status === "closed") {
-    line = <Text style={{ fontSize: 12, color: c.foregroundMuted }}>Closed #{r.number} as not planned{where}</Text>;
+    line = <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{r.number ? `Closed #${r.number} as not planned` : "Draft discarded"}{where}</Text>;
     if (r.url) actions = [<Btn key="open" kind="quiet" label="Open" a11y={`Open #${r.number} on GitHub`} onPress={() => open(r.url!)} />];
   } else {
     line = <InlineError text={r.error ?? "Couldn't file this request"} />;
@@ -535,7 +729,7 @@ function RequestRowCard(p: {
   }
   return (
     <View style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 12, gap: 6, backgroundColor: c.surface1 }}>
-      <Text numberOfLines={2} style={{ fontSize: 14, fontWeight: "500", color: c.foreground }}>{r.title ?? firstLineOf(r.text)}</Text>
+      <Text numberOfLines={2} style={{ fontSize: 14, fontWeight: "500", color: c.foreground }}>{r.draft?.title ?? r.title ?? firstLineOf(r.text)}</Text>
       {chips.length ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
           {chips.map((chip) => <RequestChipBadge key={`${chip.kind}:${chip.label}`} chip={chip} />)}
@@ -549,6 +743,7 @@ function RequestRowCard(p: {
 
 function RequestsListBody(p: {
   rows: RequestRow[]; busy: string | null; refreshing: boolean; canChange: boolean; now: number;
+  onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
   submittedOpen: boolean; onToggleSubmitted(): void; page: number; onPage(page: number): void; onRefresh(): void;
   onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onEdit(r: RequestRow): void;
 }) {
@@ -561,12 +756,12 @@ function RequestsListBody(p: {
       {attention.length ? (
         <View style={{ gap: 8 }}>
           {attention.map((r) => (
-            <RequestRowCard key={r.id} row={r} busy={p.busy} canChange={p.canChange} now={p.now}
+            <RequestRowCard key={r.id} row={r} busy={p.busy} canChange={p.canChange} now={p.now} onPreview={p.onPreview} onDiscard={p.onDiscard}
               onChange={p.onChange} onCloseIssue={p.onCloseIssue} onRetry={p.onRetry} onEdit={p.onEdit} />
           ))}
         </View>
       ) : (
-        <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No pending or failed requests.</Text>
+        <Text style={{ fontSize: 13, color: c.foregroundMuted }}>Nothing waiting on you.</Text>
       )}
       {submitted.length ? (
         <View style={{ gap: 8, ...(attention.length ? { borderTopWidth: 1, borderTopColor: c.border, paddingTop: 10 } : {}) }}>
@@ -586,7 +781,7 @@ function RequestsListBody(p: {
           {p.submittedOpen ? (
             <View style={{ gap: 8 }}>
               {paged.items.map((r) => (
-                <RequestRowCard key={r.id} row={r} busy={p.busy} canChange={p.canChange} now={p.now}
+                <RequestRowCard key={r.id} row={r} busy={p.busy} canChange={p.canChange} now={p.now} onPreview={p.onPreview} onDiscard={p.onDiscard}
                   onChange={p.onChange} onCloseIssue={p.onCloseIssue} onRetry={p.onRetry} onEdit={p.onEdit} />
               ))}
               {paged.totalPages > 1 ? (
@@ -611,7 +806,7 @@ function RequestsListBody(p: {
 /* ---------- The issue card in the agent's chat (timeline renderer) ---------- */
 
 const verbLine = (d: IssueCard) =>
-  d.verb === "filed" ? `Filed #${d.number} in ${d.repo}` : d.verb === "updated" ? `Updated #${d.number}` : d.verb === "closed" ? `Closed #${d.number}` : null;
+  d.verb === "drafted" ? `Draft ready for review in ${d.repo}` : d.verb === "filed" ? `Filed #${d.number} in ${d.repo}` : d.verb === "updated" ? `Updated #${d.number}` : d.verb === "closed" ? `Closed #${d.number}` : null;
 
 export function IssueCardItem({ item, theme }: PluginTimelineItemProps<IssueCard>) {
   const c: C = theme.colors;
@@ -629,7 +824,7 @@ export function IssueCardItem({ item, theme }: PluginTimelineItemProps<IssueCard
     <Pressable accessibilityRole={d.url ? "link" : undefined} disabled={!d.url} onPress={() => d.url && open(d.url)}
       style={({ pressed }) => ({ borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 12, gap: 6, backgroundColor: c.surface1, opacity: pressed ? 0.85 : 1 })}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Icon name="CircleCheck" size={14} color={d.verb === "closed" ? c.foregroundMuted : c.statusSuccess} />
+        <Icon name={d.verb === "drafted" ? "FileText" : "CircleCheck"} size={14} color={d.verb === "drafted" ? c.accent : d.verb === "closed" ? c.foregroundMuted : c.statusSuccess} />
         <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{verbLine(d)}</Text>
       </View>
       {d.title ? <Text style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}>{d.title}</Text> : null}

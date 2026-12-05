@@ -378,6 +378,24 @@ export const submitRequest = defineRpc({
   }),
   output: z.object({ repo: z.string() }),
 });
+// Confirms the current previewed draft and files it on GitHub (issue #70).
+export const confirmRequest = defineRpc({
+  name: "apm.request.confirm",
+  input: z.object({ requestId }),
+  output: z.object({ number: z.number(), url: z.string() }),
+});
+// Sends user feedback to the drafting agent so it regenerates the draft for preview again (issue #70).
+export const reviseRequest = defineRpc({
+  name: "apm.request.revise",
+  input: z.object({ requestId, feedback: z.string().trim().min(1) }),
+  output: z.object({ ok: z.literal(true) }),
+});
+// Discards an unfiled draft: archives the agent and cleans up without filing anything on GitHub (issue #70).
+export const discardRequest = defineRpc({
+  name: "apm.request.discard",
+  input: z.object({ requestId }),
+  output: z.object({ ok: z.literal(true) }),
+});
 // After an agent failure: a new agent (next attempt) with the same words. After a GitHub failure: the stored draft again.
 export const retryRequest = defineRpc({ name: "apm.request.retry", input: z.object({ requestId }), output: z.object({ ok: z.literal(true) }) });
 // Undo / Close: closes the issue as not planned, removes its state label, archives the agent.

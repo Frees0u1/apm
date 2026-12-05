@@ -32,11 +32,12 @@ export default function contribute(client: PluginClientContext) {
     }),
     // The issue card the board's server appends to the drafting agent's chat after filing or applying a change.
     client.addTimelineRenderer({ kind: ISSUE_CARD_KIND, version: 1, schema: issueCardSchema, Component: IssueCardItem }),
-    // A tapped notification opens the board on the issue, or on the Requests list after a failure.
+    // A tapped notification opens the board on the issue, on the draft preview, or on the Requests list after a failure.
     client.onNotificationOpen(({ event, openScreen }) => {
       const d = event.data ?? {};
       const str = (v: unknown) => (typeof v === "string" ? v : "");
       if (str(d.issue) && str(d.repo)) openScreen({ screenId: ID, params: { repo: str(d.repo), issue: str(d.issue), at: nonce() } });
+      else if (str(d.preview)) openScreen({ screenId: ID, params: { preview: str(d.preview), at: nonce() } });
       else if (str(d.requestId)) openScreen({ screenId: ID, params: { requests: nonce() } });
     }),
   ];

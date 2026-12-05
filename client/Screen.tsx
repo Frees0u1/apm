@@ -74,7 +74,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const reduceMotion = useReduceMotion();
   const qc = useQueryClient();
   const [highlight, setHighlight] = useState<string | null>(null);
-  const [compose, setCompose] = useState<{ open: number; list: number }>({ open: 0, list: 0 });
+  const [compose, setCompose] = useState<{ open: number; list: number; preview: { id: string; nonce: number } | null }>({ open: 0, list: 0, preview: null });
   const store = useSettings(apmSettings);
   useLegacyImport(store);
   const fetchUser = useRpc(whoami);
@@ -119,11 +119,12 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     const t = setTimeout(() => setHighlight(null), 2000);
     return () => clearTimeout(t);
   }, [highlight]);
-  // Screen params from a notification or the command center: issue (+repo), requests, compose.
+  // Screen params from a notification or the command center: issue (+repo), preview, requests, compose.
   const paramKey = JSON.stringify(params ?? {});
   useEffect(() => {
     if (params?.issue && params.repo) showIssue(params.repo, Number(params.issue));
-    if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));
+    if (params?.preview) setCompose((x) => ({ ...x, preview: { id: params.preview!, nonce: (x.preview?.nonce ?? 0) + 1 } }));
+    else if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));
     if (params?.compose) setCompose((x) => ({ ...x, open: x.open + 1 }));
   }, [paramKey]);
 
@@ -167,11 +168,12 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   );
 }
 
-// Opens the sheet or the Requests list when a screen param asks for it (inside the provider, which owns them).
-function OpenRequests({ signal }: { signal: { open: number; list: number } }) {
+// Opens the sheet, preview, or Requests list when a screen param asks for it (inside the provider, which owns them).
+function OpenRequests({ signal }: { signal: { open: number; list: number; preview: { id: string; nonce: number } | null } }) {
   const ctl = useRequests();
   useEffect(() => { if (signal.open && ctl) ctl.compose(); }, [signal.open]);
   useEffect(() => { if (signal.list && ctl) ctl.openList(); }, [signal.list]);
+  useEffect(() => { if (signal.preview && ctl) ctl.openPreview(signal.preview.id); }, [signal.preview?.nonce]);
   return null;
 }
 

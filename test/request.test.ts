@@ -214,6 +214,13 @@ test("requests list: partition attention vs submitted, paginate submitted, and b
   assert.deepEqual(attention.map((r) => r.id), ["r1", "r3"]);
   assert.deepEqual(submitted.map((r) => r.id), ["r2", "r4"]);
 
+  // A request waiting for the user's preview (or being drafted) is unfinished: it shows with the pending items, and has no chips.
+  const withPreview = partitionRequests([row("p1", "preview"), row("p2", "drafting"), row("p3", "filed", { number: 13 }), row("p4", "closed", { number: null })]);
+  assert.deepEqual(withPreview.attention.map((r) => r.id), ["p1", "p2"]);
+  assert.deepEqual(withPreview.submitted.map((r) => r.id), ["p3", "p4"]);
+  assert.deepEqual(requestChips(row("p1", "preview")), []);
+  assert.deepEqual(requestChips(row("p4", "closed", { number: null })), []);
+
   const many = Array.from({ length: SUBMITTED_PAGE_SIZE * 2 + 1 }, (_, i) => i + 1);
   assert.deepEqual(paginate(many, 1), { items: many.slice(0, SUBMITTED_PAGE_SIZE), page: 1, totalPages: 3, hasPrev: false, hasNext: true });
   assert.deepEqual(paginate(many, 2), { items: many.slice(SUBMITTED_PAGE_SIZE, SUBMITTED_PAGE_SIZE * 2), page: 2, totalPages: 3, hasPrev: true, hasNext: true });

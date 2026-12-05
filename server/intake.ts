@@ -40,7 +40,9 @@ export type IntakeDeps = {
 // What the board keeps on the agent ("apm.request" in its metadata); the only state that survives a restart.
 export type RequestMeta = {
   id: string; repo: string; text: string; startedAt: string; attempt: number;
-  failed?: string; fileError?: string; draft?: Answer; draftTurnId?: string | null;
+  turnStartedAt?: string; drafting?: boolean; filing?: boolean;
+  failed?: string; fileError?: string; reviseError?: string;
+  draft?: Answer; draftState?: string; draftTurnId?: string | null;
   filed?: number; url?: string; title?: string; state?: string; issueType?: string | null; appliedTurnId?: string | null; similar?: number[]; closed?: boolean;
 };
 export const META_KEY = "apm.request";
@@ -92,18 +94,33 @@ export function createIntake(deps: IntakeDeps) {
   const publish = () => { const r = list(); for (const s of subscribers) s(r); };
   function setRow(meta: RequestMeta, agentId: string | null, extra: Partial<RequestRow> = {}) {
     const prev = rows.get(meta.id);
+    const status: RequestRow["status"] =
+      meta.closed ? "closed"
+      : meta.filed ? "filed"
+      : meta.failed || meta.fileError ? "failed"
+      : meta.filing ? "filing"
+      : meta.draft && !meta.drafting ? "preview"
+      : "drafting";
     const live = meta.filed ? synced.get(issueKey(meta.repo, meta.filed)) : undefined;
     rows.set(meta.id, {
       id: meta.id, repo: meta.repo, text: meta.text, startedAt: meta.startedAt, agentId,
-      status: meta.closed ? "closed" : meta.filed ? "filed" : meta.failed || meta.fileError ? "failed" : "filing",
+      status,
       archived: extra.archived ?? prev?.archived ?? false,
       number: meta.filed ?? null, url: meta.url ?? null,
       title: live?.title ?? meta.title ?? null,
-      state: live !== undefined ? live.state : (meta.closed ? null : meta.state ?? null),
+      state: live !== undefined ? live.state : (meta.closed ? null : meta.state ?? meta.draftState ?? null),
+      draft: meta.draft ? {
+        type: meta.draft.type,
+        title: stripMarkers(meta.draft.title).trim(),
+        body: stripMarkers(meta.draft.body).trim(),
+        labels: meta.draft.labels,
+        state: meta.draftState ?? meta.state ?? "Triage",
+      } : null,
       issueType: live !== undefined ? live.issueType : (meta.issueType ?? null),
       githubState: live !== undefined ? live.githubState : (meta.closed ? "closed" : meta.filed ? "open" : null),
       similar: meta.similar ?? [],
-      error: meta.failed ?? meta.fileError ?? null, retry: meta.failed ? "agent" : meta.fileError ? "github" : null,
+      error: meta.failed ?? meta.fileError ?? meta.reviseError ?? null,
+      retry: meta.failed ? "agent" : meta.fileError ? "github" : null,
       updatedAt: extra.updatedAt ?? iso(),
     });
     publish();
@@ -204,19 +221,36 @@ export function createIntake(deps: IntakeDeps) {
   const usedTool = (entries: Entry[]) => entries.some((e) => e.item.type === "tool_call" && !isPlanExit(String((e.item as { name?: unknown }).name ?? "")));
   const textOf = (entries: Entry[]) => entries.filter((e) => e.item.type === "assistant_message").map((e) => (e.item as { text: string }).text).join("\n\n");
 
-  async function fail(h: PaseoAgentHandle | null, meta: RequestMeta, reason: string) {
+  async function fail(h: PaseoAgentHandle | null, meta: RequestMeta, reason: string, turnId?: string | null) {
     if (h) {
       // Interrupt the turn if it still runs; the handle has no cancel.
       try { if (h.status !== "idle") await h.reload(); } catch (e) { log(`interrupt: ${(e as Error).message}`); }
     }
+    // A failed revision keeps the previous draft in preview instead of discarding the session.
+    if (meta.draft) {
+      meta.drafting = false;
+      meta.reviseError = reason;
+      if (turnId) meta.draftTurnId = turnId;
+      if (h) {
+        try { await save(h, meta); } catch (e) { log(`metadata: ${(e as Error).message}`); }
+        await note(h, meta, `Couldn't update draft: ${reason}. Previous draft kept.`);
+      }
+      setRow(meta, h?.id ?? null);
+      await tell({
+        title: "Couldn't update your draft", body: `${reason}. Previous draft kept.`, key: `${meta.id}:${turnId ?? meta.turnStartedAt ?? meta.attempt}:revise-failed`,
+        open: { type: "screen", screenId: "apm", params: { preview: meta.id } }, data: { requestId: meta.id, preview: meta.id },
+      });
+      return;
+    }
     meta.failed = reason;
+    meta.drafting = false;
     if (h) {
       try { await save(h, meta); } catch (e) { log(`metadata: ${(e as Error).message}`); }
       try { await h.archive(); } catch (e) { log(`archive: ${(e as Error).message}`); }
     }
     setRow(meta, h?.id ?? null, { archived: true });
     await tell({
-      title: "Couldn't file your request", body: `${reason}. Your words are kept.`, key: `${meta.id}:${meta.attempt}:failed`,
+      title: "Couldn't draft your request", body: `${reason}. Your words are kept.`, key: `${meta.id}:${meta.attempt}:failed`,
       open: { type: "screen", screenId: "apm", params: { requests: "1" } }, data: { requestId: meta.id, requests: "1" },
     });
   }
@@ -224,6 +258,8 @@ export function createIntake(deps: IntakeDeps) {
   // Steps 4 and 5 of 6.4: wait, check the turn, file. budget: what is left of the five minutes.
   async function follow(h: PaseoAgentHandle, meta: RequestMeta, budget: number) {
     const deadline = deps.now() + budget;
+    // A failed turn is recorded by id, so neither the turn hook nor a reconcile handles it a second time.
+    const failTurn = async (reason: string) => fail(h, meta, reason, (await readTurn(h, null).catch(() => null))?.turnId ?? null);
     let plan = "";
     let res = await h.waitForFinish(Math.max(1, budget));
     if (res.status === "permission") {
@@ -236,25 +272,67 @@ export function createIntake(deps: IntakeDeps) {
           response: { behavior: "deny", message: exitOnly ? "Stay in plan mode: answer with the JSON in your message." : "No tools: answer from the prompt alone.", interrupt: !exitOnly },
         });
       }
-      if (!exitOnly) return fail(h, meta, USED_TOOL);
+      if (!exitOnly) return failTurn(USED_TOOL);
       res = await h.waitForFinish(Math.max(1, deadline - deps.now()));
-      if (res.status === "permission") return fail(h, meta, USED_TOOL);
+      if (res.status === "permission") return failTurn(USED_TOOL);
     }
-    if (res.status === "timeout") return fail(h, meta, "The agent didn't answer within 5 minutes");
-    if (res.status === "error") return fail(h, meta, `The agent stopped${res.error ? `: ${res.error}` : ""}`);
+    if (res.status === "timeout") return failTurn("The agent didn't answer within 5 minutes");
+    if (res.status === "error") return failTurn(`The agent stopped${res.error ? `: ${res.error}` : ""}`);
     const turn = await readTurn(h, null);
     await settle(h, meta, turn, res.lastMessage ?? "", plan);
   }
 
   async function settle(h: PaseoAgentHandle, meta: RequestMeta, turn: { turnId: string | null; entries: Entry[] }, lastMessage = "", plan = "") {
-    if (usedTool(turn.entries)) return fail(h, meta, USED_TOOL);
+    if (usedTool(turn.entries)) return fail(h, meta, USED_TOOL, turn.turnId);
     const [workflow, formats] = await Promise.all([deps.workflow(meta.repo), deps.formats(meta.repo)]);
     const types = formats.formats.map((f) => f.name);
     const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group)).map((l) => l.name);
     const answer = [textOf(turn.entries), lastMessage, plan].map((t) => (t ? parseAnswer(t, types, allowed) : null)).find(Boolean) ?? null;
-    if (!answer) return fail(h, meta, "The agent's answer was not an issue");
-    if (answer.action === "close") return fail(h, meta, "The agent answered to close it; nothing was filed");
-    await file(h, meta, answer, turn.turnId);
+    if (!answer) return fail(h, meta, "The agent's answer was not an issue", turn.turnId);
+    if (answer.action === "close") {
+      if (meta.draft) {
+        meta.closed = true;
+        meta.drafting = false;
+        delete meta.reviseError;
+        await save(h, meta);
+        await h.archive().catch((e) => log(`archive: ${(e as Error).message}`));
+        await deps.discard?.(meta.id).catch((e) => log(`discard: ${(e as Error).message}`));
+        setRow(meta, h.id, { archived: true });
+        await note(h, meta, "Draft discarded; nothing was filed.");
+        return;
+      }
+      return fail(h, meta, "The agent answered to close it; nothing was filed");
+    }
+    // Never auto-file on GitHub: hold the draft in preview until the user explicitly confirms (issue #70).
+    await ready(h, meta, answer, turn.turnId, workflow.intake.state);
+  }
+
+  async function ready(h: PaseoAgentHandle, meta: RequestMeta, answer: Answer, turnId: string | null, state: string) {
+    const prev = meta.draft;
+    const title = stripMarkers(answer.title).trim();
+    const diff = prev
+      ? changeLine(
+        { title: stripMarkers(prev.title).trim(), body: stripMarkers(prev.body).trim(), labels: prev.labels, type: prev.type },
+        { title, body: stripMarkers(answer.body).trim(), labels: answer.labels, type: answer.type },
+      )
+      : "Not filed yet — preview and confirm on the board.";
+    meta.draft = answer;
+    meta.draftState = state;
+    meta.draftTurnId = turnId;
+    meta.title = title;
+    meta.drafting = false;
+    delete meta.reviseError;
+    delete meta.fileError;
+    await save(h, meta);
+    setRow(meta, h.id);
+    await card(h, { verb: "drafted", repo: meta.repo, number: null, url: null, title, type: answer.type, state, labels: createLabels(state, answer.labels), text: diff });
+    await tell({
+      title: prev ? "Updated draft ready" : "Draft ready to review",
+      body: `${title} · ${meta.repo}`,
+      key: `${meta.id}:${turnId ?? meta.attempt}:draft`,
+      open: { type: "screen", screenId: "apm", params: { preview: meta.id } },
+      data: { requestId: meta.id, preview: meta.id },
+    });
   }
 
   // The marker lookup: the maintainer's issues since startedAt, closed ones included, from the REST list (not search).
@@ -269,13 +347,32 @@ export function createIntake(deps: IntakeDeps) {
   }
 
   async function file(h: PaseoAgentHandle, meta: RequestMeta, answer: Answer, turnId: string | null) {
-    const [workflow, formats] = await Promise.all([deps.workflow(meta.repo), deps.formats(meta.repo)]);
+    const failFile = async (e: unknown) => {
+      meta.filing = false;
+      meta.fileError = `GitHub: ${(e as Error).message.split("\n")[0]}`;
+      await save(h, meta).catch(() => {});
+      setRow(meta, h.id);
+      return tell({
+        title: "Couldn't file your request", body: `${meta.fileError}. Your words are kept.`, key: `${meta.id}:${meta.attempt}:github`,
+        open: { type: "screen", screenId: "apm", params: { requests: "1" } }, data: { requestId: meta.id, requests: "1" },
+      });
+    };
+    let workflow: Awaited<ReturnType<typeof deps.workflow>>;
+    let formats: Awaited<ReturnType<typeof deps.formats>>;
+    try {
+      [workflow, formats] = await Promise.all([deps.workflow(meta.repo), deps.formats(meta.repo)]);
+    } catch (e) {
+      return failFile(e);
+    }
     const state = workflow.intake.state;
     const title = stripMarkers(answer.title).trim();
     // Stored before the create, so a failed create can be retried without a new agent.
     meta.draft = answer;
+    meta.draftState = state;
     meta.draftTurnId = turnId;
+    meta.filing = true;
     delete meta.fileError;
+    delete meta.reviseError;
     await save(h, meta);
     let issue: FiledIssue | null;
     let filedType: string | null = null;
@@ -287,15 +384,10 @@ export function createIntake(deps: IntakeDeps) {
         issue = JSON.parse(await deps.gh(["api", "-X", "POST", `repos/${meta.repo}/issues`, "--input", "-"], JSON.stringify(payload)));
       }
     } catch (e) {
-      meta.fileError = `GitHub: ${(e as Error).message.split("\n")[0]}`;
-      await save(h, meta);
-      setRow(meta, h.id);
-      return tell({
-        title: "Couldn't file your request", body: `${meta.fileError}. Your words are kept.`, key: `${meta.id}:${meta.attempt}:github`,
-        open: { type: "screen", screenId: "apm", params: { requests: "1" } }, data: { requestId: meta.id, requests: "1" },
-      });
+      return failFile(e);
     }
     const n = issue!;
+    meta.filing = false;
     const resolvedType = n.type?.name ?? filedType ?? null;
     const resolvedGhState: "open" | "closed" = n.state?.toLowerCase() === "closed" ? "closed" : "open";
     const resolvedApmState = n.labels ? (workflow.stateLabels.find((s) => n.labels!.some((l) => l.name === s)) ?? null) : state;
@@ -404,7 +496,7 @@ export function createIntake(deps: IntakeDeps) {
       await work();
     } catch (e) {
       log(`${meta.id}: ${(e as Error).message}`);
-      if (!meta.filed && !meta.failed && !meta.fileError) await fail(h, meta, `The board stopped: ${(e as Error).message.split("\n")[0]}`);
+      if (!meta.filed && !meta.closed && !meta.failed && !meta.fileError) await fail(h, meta, `The board stopped: ${(e as Error).message.split("\n")[0]}`);
     }
   };
 
@@ -452,7 +544,9 @@ export function createIntake(deps: IntakeDeps) {
       }
       for (const { agent, meta } of latest.values()) {
         const last = Date.parse(agent.updatedAt) || Date.parse(meta.startedAt);
-        const active = !meta.failed && !meta.fileError && !meta.filed && !agent.archivedAt;
+        // A draft nobody confirmed ages out with the rest of the list after a day: the agent is archived and nothing is filed.
+        const unconfirmed = !!meta.draft && !meta.drafting && !meta.filing && !meta.filed;
+        const active = !meta.failed && !meta.fileError && !meta.filed && !meta.closed && !agent.archivedAt && !(unconfirmed && now - last > REQUEST_TTL_MS);
         if (!active && now - last > REQUEST_TTL_MS) {
           // Filed rows go after a day, and the agent with them.
           if (!agent.archivedAt) await api.agents.ref(agent).archive().catch(() => {});
@@ -461,12 +555,31 @@ export function createIntake(deps: IntakeDeps) {
         }
         seen.add(meta.id);
         if (!inflight.has(meta.id)) setRow(meta, agent.id, { archived: !!agent.archivedAt, updatedAt: agent.updatedAt });
-        if (inflight.has(meta.id) || meta.failed || agent.archivedAt) continue;
+        if (inflight.has(meta.id) || meta.failed || meta.closed || agent.archivedAt) continue;
         const h = api.agents.ref(agent);
         if (!meta.filed) {
           // A request with a failed create waits for Retry, which files the stored draft.
           if (meta.fileError) continue;
-          const elapsed = now - Date.parse(meta.startedAt);
+          if (meta.filing) {
+            // The server stopped mid-confirm: check whether GitHub created it, otherwise return to preview.
+            void hold(meta.id, guarded(h, meta, async () => {
+              const existing = await findFiled(meta).catch(() => null);
+              if (existing && meta.draft) return file(h, meta, meta.draft, meta.draftTurnId ?? null);
+              meta.filing = false;
+              await save(h, meta);
+              setRow(meta, h.id);
+            }));
+            continue;
+          }
+          if (meta.draft && !meta.drafting) {
+            // Waiting in preview; if a follow-up turn finished while the server was down, update the draft (never auto-file).
+            if (agent.status === "idle") {
+              const turn = await readTurn(h, null).catch(() => null);
+              if (turn?.turnId && turn.turnId !== meta.draftTurnId) void hold(meta.id, guarded(h, meta, () => settle(h, meta, turn)));
+            }
+            continue;
+          }
+          const elapsed = now - Date.parse(meta.turnStartedAt ?? meta.startedAt);
           if (agent.status === "idle") void hold(meta.id, guarded(h, meta, async () => settle(h, meta, await readTurn(h, null))));
           else if (agent.status === "error" || agent.status === "closed") void hold(meta.id, () => fail(h, meta, `The agent stopped${agent.lastError ? `: ${agent.lastError}` : ""}`));
           else if (elapsed > FILING_TIMEOUT_MS) void hold(meta.id, () => fail(h, meta, "The agent didn't answer within 5 minutes"));
@@ -618,6 +731,101 @@ export function createIntake(deps: IntakeDeps) {
       return { repo };
     },
 
+    // Confirms the previewed draft and files it on GitHub (issue #70).
+    async confirm(api: Api, id: string): Promise<{ number: number; url: string }> {
+      touch(api);
+      const row = rowOf(id);
+      if (!row.agentId) throw new Error("No draft ready to confirm");
+      let refused: string | null = null;
+      let result: { number: number; url: string } | null = null;
+      await hold(id, async () => {
+        const { h, meta } = await fresh(api, row.agentId!);
+        if (!meta?.draft) { refused = "No draft ready to confirm"; return; }
+        if (meta.filed) { result = { number: meta.filed, url: meta.url ?? "" }; return; }
+        if (meta.closed) { refused = "This draft was discarded"; return; }
+        if (meta.drafting) { refused = "Wait for the updated draft before confirming"; return; }
+        meta.filing = true;
+        delete meta.fileError;
+        delete meta.reviseError;
+        await save(h, meta);
+        setRow(meta, h.id);
+        await file(h, meta, meta.draft, meta.draftTurnId ?? null);
+        if (meta.fileError) { refused = meta.fileError; return; }
+        if (meta.filed) result = { number: meta.filed, url: meta.url ?? "" };
+      });
+      if (refused) throw new Error(refused);
+      if (!result) throw new Error("Couldn't file the issue. Try again.");
+      return result;
+    },
+
+    // Sends user feedback to the drafting agent to regenerate the draft for preview again (issue #70).
+    async revise(api: Api, id: string, feedback: string): Promise<void> {
+      touch(api);
+      const row = rowOf(id);
+      if (!row.agentId) throw new Error("No draft to revise");
+      let refused: string | null = null;
+      let followUp: { h: PaseoAgentHandle; meta: RequestMeta } | null = null;
+      await hold(id, async () => {
+        const { h, meta } = await fresh(api, row.agentId!);
+        if (!meta?.draft) { refused = "No draft to revise"; return; }
+        if (meta.filed) { refused = "This request is already filed; change it in the agent's chat"; return; }
+        if (meta.closed) { refused = "This draft was discarded"; return; }
+        if (meta.drafting) { refused = "Already regenerating this draft"; return; }
+        if (h.archivedAt) { refused = "This drafting session has ended"; return; }
+        meta.drafting = true;
+        meta.turnStartedAt = iso();
+        delete meta.reviseError;
+        delete meta.fileError;
+        await save(h, meta);
+        setRow(meta, h.id);
+        try {
+          await h.send(feedback.trim());
+        } catch (e) {
+          meta.drafting = false;
+          meta.reviseError = `Couldn't send feedback: ${(e as Error).message.split("\n")[0]}`;
+          await save(h, meta).catch(() => {});
+          setRow(meta, h.id);
+          refused = meta.reviseError;
+          return;
+        }
+        followUp = { h, meta };
+      });
+      if (refused) throw new Error(refused);
+      if (followUp) {
+        const agentId = row.agentId;
+        // Read the request again when its turn comes: a discard that ran in between must stand.
+        void hold(id, async () => {
+          const got = await fresh(api, agentId);
+          if (!got.meta || got.meta.closed || got.h.archivedAt) return;
+          await guarded(got.h, got.meta, () => follow(got.h, got.meta!, FILING_TIMEOUT_MS))();
+        });
+      }
+    },
+
+    // Discards an unfiled draft without posting anything to GitHub (issue #70).
+    async discard(api: Api, id: string): Promise<void> {
+      touch(api);
+      const row = rowOf(id);
+      if (row.number) throw new Error("This request is already filed; use Close instead");
+      await hold(id, async () => {
+        if (row.agentId) {
+          const { h, meta } = await fresh(api, row.agentId);
+          if (meta) {
+            if (meta.filed) throw new Error("This request is already filed; use Close instead");
+            meta.closed = true;
+            meta.drafting = false;
+            meta.filing = false;
+            delete meta.reviseError;
+            delete meta.fileError;
+            await save(h, meta);
+            await h.archive().catch((e) => log(`archive: ${(e as Error).message}`));
+            setRow(meta, h.id, { archived: true });
+          }
+        }
+        await deps.discard?.(id).catch((e) => log(`discard: ${(e as Error).message}`));
+      });
+    },
+
     async retry(api: Api, id: string) {
       touch(api);
       const row = rowOf(id);
@@ -702,15 +910,20 @@ export function createIntake(deps: IntakeDeps) {
       return { number };
     },
 
-    // agent.turn.after: only agents of filed requests; the first turn belongs to the filing worker.
+    // agent.turn.after: filed requests apply edits to GitHub; unfiled drafts update the preview (never auto-file).
     async onTurn(api: Api, payload: { agent: { id: string; metadata: Record<string, unknown> }; turnId: string | null; outcome: Outcome }) {
       touch(api);
       const seen = metaOf(payload.agent.metadata);
       if (!seen) return;
       await hold(seen.id, async () => {
         const { h, meta } = await fresh(api, payload.agent.id);
-        if (!meta?.filed || h.archivedAt) return;
-        await apply(h, meta, payload.turnId, payload.outcome);
+        if (!meta || h.archivedAt || meta.closed || meta.failed) return;
+        if (meta.filed) return apply(h, meta, payload.turnId, payload.outcome);
+        if (payload.turnId && payload.turnId === meta.draftTurnId) return;
+        if (payload.outcome.kind !== "completed" || !payload.turnId) return fail(h, meta, NOT_APPLIED, payload.turnId);
+        const turn = await readTurn(h, payload.turnId);
+        if (!turn.entries.length) return;
+        await settle(h, meta, turn);
       });
     },
 
