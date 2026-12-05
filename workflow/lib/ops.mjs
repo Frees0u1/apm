@@ -94,8 +94,6 @@ export function audit(config, gh, { dryRun = false } = {}) {
   return out;
 }
 
-// What the overseer may dispatch: PendingPick issues not yet dispatched or deferred, then, with capacity left over
-// and budget ({ ok, note } from backlogBudget), ranked Backlog candidates. Returns { items, notes }.
 // " [no Size label]" for an issue without a label of the size group: its model comes from models.default, so the
 // overseer sizes it before dispatching.
 export const sizeMark = (issue, catalog) => {
@@ -103,6 +101,8 @@ export const sizeMark = (issue, catalog) => {
   return sizes.size && !names(issue).some((n) => sizes.has(n)) ? " [no Size label]" : "";
 };
 
+// What the overseer may dispatch: PendingPick issues not yet dispatched or deferred, then, with capacity left over
+// and budget ({ ok, note } from backlogBudget), ranked Backlog candidates. Returns { items, notes }.
 export function pool(config, gh, budget) {
   const dir = stateDir(config.root);
   const skip = new Set([...numbersIn(path.join(dir, "handled.txt")), ...numbersIn(path.join(dir, "deferred.txt"))]);
