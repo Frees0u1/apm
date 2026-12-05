@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  acceptDesign, apmSettings, approvePr, boardIssues, boardPrs, checkRepos, commentIssue, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
-  reopenRequest, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, selfApprovePr, submitRequest, undoRequest, whoami,
+  acceptDesign, agentStats, apmSettings, approvePr, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
+  reopenRequest, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, selfApprovePr, statsCheckouts, submitRequest, undoRequest, whoami,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -15,11 +15,45 @@ import { allWorkflows, clearWorkflowCache, repoWorkflow } from "./server/workflo
 import { clearFormatCache, repoFormats as formatsOf } from "./server/formats";
 import { createIntake } from "./server/intake";
 import { remoteRepo } from "./server/logic";
+import { createStats, primaryOf, runBundled } from "./server/stats";
 
 const run = promisify(execFile);
 
+// owner/name of a directory's origin, or null when it is not a git checkout with one.
+const remoteOf = async (cwd: string) => {
+  try {
+    return remoteRepo((await run("git", ["-C", cwd, "remote", "get-url", "origin"])).stdout);
+  } catch {
+    return null;
+  }
+};
+
+// Issue and PR titles in one GraphQL request; the numbers are integers, the repository goes in as variables.
+async function issueTitles(repo: string, numbers: number[]): Promise<Record<number, string>> {
+  if (!numbers.length) return {};
+  const [owner, name] = repo.split("/");
+  const fields = numbers.map((n) => `i${n}: issueOrPullRequest(number: ${Math.trunc(n)}) { ... on Issue { title } ... on PullRequest { title } }`).join(" ");
+  const out = JSON.parse(await gh(["api", "graphql", "-f", `query=query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`,
+    "-f", `owner=${owner}`, "-f", `name=${name}`])) as { data?: { repository?: Record<string, { title?: string } | null> } };
+  const found = out.data?.repository ?? {};
+  return Object.fromEntries(numbers.flatMap((n) => (found[`i${n}`]?.title ? [[n, found[`i${n}`]!.title!]] : [])));
+}
+
 export default function contribute(server: PluginServerContext) {
   useStore(server.registerSettings(apmSettings));
+  // Agent statistics (docs/design.md section 7).
+  const stats = createStats({
+    settings: readSettings,
+    remoteOf,
+    primaryOf,
+    run: (cwd, window) => runBundled(cwd, window),
+    titles: issueTitles,
+    closingIssues: async (repo, pr) => {
+      const out = await gh(["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences", "--jq", "[.closingIssuesReferences[].number]"]);
+      return (JSON.parse(out) as number[]).filter((n) => Number.isInteger(n));
+    },
+    now: Date.now,
+  });
   // New request (docs/design.md section 6).
   const intake = createIntake({
     gh: (args, input) => gh(args, input),
@@ -34,13 +68,7 @@ export default function contribute(server: PluginServerContext) {
       return dir;
     },
     discard: (id) => rm(join(homedir(), ".cache", "apm", "requests", id), { recursive: true, force: true }),
-    remoteOf: async (cwd) => {
-      try {
-        return remoteRepo((await run("git", ["-C", cwd, "remote", "get-url", "origin"])).stdout);
-      } catch {
-        return null;
-      }
-    },
+    remoteOf,
     now: Date.now,
     log: (m) => console.warn(m),
   });
@@ -118,5 +146,8 @@ export default function contribute(server: PluginServerContext) {
     return { ok: true as const };
   });
   server.handle(prSummary, ({ repo, number }) => board.summarize(repo, number));
+  server.handle(agentStats, (input, { paseo }) => stats.agentStats(paseo, input));
+  server.handle(statsCheckouts, (_input, { paseo }) => stats.checkouts(paseo));
+  server.handle(checkCheckouts, ({ checkouts }) => stats.check(checkouts));
   return () => stopHook();
 }

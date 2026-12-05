@@ -1,0 +1,202 @@
+// Agent statistics for the board (docs/design.md 7.5). The transcripts exist only on the machine that ran the agents, so
+// the server finds a checkout of each board repository on this host (a path set in Settings, else a Paseo workspace,
+// resolved to its primary checkout), runs the plugin's own bundled `apm-flow stats --json` there, and caches the result.
+// Every outside call is a dependency, so tests run it with fakes.
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import type { PaseoApi } from "@getpaseo/client";
+import { prRuns, STATS_FIRST, statsView, type AgentStats, type StatsRun, type StatsWindow } from "../shared/stats.ts";
+import type { Settings } from "../shared/contracts.ts";
+
+type Api = Pick<PaseoApi, "workspaces">;
+export type StatsDeps = {
+  settings(): Promise<Pick<Settings, "repos" | "statsCheckouts">>;
+  // owner/name of a directory's origin, or null when it is not a git checkout with one.
+  remoteOf(dir: string): Promise<string | null>;
+  // The primary checkout of a directory inside a git checkout or one of its linked worktrees; null when not in one.
+  primaryOf(dir: string): Promise<string | null>;
+  // stdout of `apm-flow stats --json --since <window>` run in cwd; rejects with the message to show.
+  run(cwd: string, window: StatsWindow): Promise<string>;
+  titles(repo: string, numbers: number[]): Promise<Record<number, string>>;
+  closingIssues(repo: string, pr: number): Promise<number[]>;
+  now(): number;
+};
+type Found = { path: string; source: "settings" | "workspace" } | null;
+type Read = { checkout: string; computedAt: string; since: string | null; runs: StatsRun[] };
+type Result = { status: "ok" } & AgentStats | { status: "no-checkout" } | { status: "error"; message: string };
+
+export const STATS_TTL = 2 * 60_000;
+const TITLE_TTL = 60 * 60_000;
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+// A cache whose entries are promises: one read per key at a time (a second caller waits for it), and a failed read is
+// dropped at once so the next request tries again.
+function cache<T>(ttl: number, now: () => number) {
+  const map = new Map<string, { at: number; value: Promise<T>; done: boolean }>();
+  return (key: string, refresh: boolean, load: () => Promise<T>): Promise<T> => {
+    const hit = map.get(key);
+    // A refresh skips a finished read, but joins one still running rather than starting a second.
+    if (hit && (!hit.done || (!refresh && now() - hit.at < ttl))) return hit.value;
+    const entry = { at: now(), value: load(), done: false };
+    map.set(key, entry);
+    entry.value.then(() => { entry.done = true; }, () => { if (map.get(key) === entry) map.delete(key); });
+    return entry.value;
+  };
+}
+
+export function createStats(deps: StatsDeps) {
+  const reads = cache<Read>(STATS_TTL, deps.now);
+  const discovered = cache<Map<string, string>>(STATS_TTL, deps.now);
+  const closing = cache<number[]>(STATS_TTL, deps.now);
+  const titleCache = new Map<string, { at: number; title: string }>();
+
+  // Each board repository with a checkout among the Paseo workspaces on this host: lower-cased owner/name -> primary
+  // checkout. Directories are probed once each; the first match per repository wins.
+  const discover = (api: Api, refresh: boolean) => discovered("", refresh, async () => {
+    const dirs = new Set<string>();
+    let cursor: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      const res = await api.workspaces.list({ page: { limit: 200, ...(cursor ? { cursor } : {}) } });
+      for (const w of res.entries) dirs.add(w.workspaceDirectory || w.projectRootPath);
+      if (!res.pageInfo?.hasMore || !res.pageInfo.nextCursor) break;
+      cursor = res.pageInfo.nextCursor;
+    }
+    const map = new Map<string, string>();
+    await Promise.all([...dirs].map(async (dir) => {
+      const remote = await deps.remoteOf(dir).catch(() => null);
+      if (!remote || map.has(remote.toLowerCase())) return;
+      const primary = await deps.primaryOf(dir).catch(() => null);
+      if (primary && !map.has(remote.toLowerCase())) map.set(remote.toLowerCase(), primary);
+    }));
+    return map;
+  });
+
+  async function resolve(api: Api, repo: string, refresh: boolean): Promise<Found> {
+    const { statsCheckouts } = await deps.settings();
+    const set = Object.entries(statsCheckouts).find(([r, p]) => same(r, repo) && p.trim())?.[1].trim();
+    if (set) return { path: (await deps.primaryOf(set).catch(() => null)) ?? set, source: "settings" };
+    const path = (await discover(api, refresh)).get(repo.toLowerCase());
+    return path ? { path, source: "workspace" } : null;
+  }
+
+  async function readStats(checkout: string, window: StatsWindow, refresh: boolean): Promise<Read> {
+    return reads(`${checkout}\0${window}`, refresh, async () => {
+      const out = JSON.parse(await deps.run(checkout, window)) as { since?: string | null; runs?: StatsRun[] };
+      if (!Array.isArray(out.runs)) throw new Error("apm-flow stats printed no runs");
+      return { checkout, computedAt: new Date(deps.now()).toISOString(), since: out.since ?? null, runs: out.runs };
+    });
+  }
+
+  // Titles for the issues shown, cached for an hour; one that cannot be read keeps its number only.
+  async function titles(repo: string, numbers: number[]): Promise<Record<number, string>> {
+    const key = (n: number) => `${repo.toLowerCase()}#${n}`;
+    const fresh = (n: number) => { const t = titleCache.get(key(n)); return t && deps.now() - t.at < TITLE_TTL ? t : null; };
+    const missing = numbers.filter((n) => !fresh(n));
+    if (missing.length) {
+      const got = await deps.titles(repo, missing).catch(() => ({} as Record<number, string>));
+      for (const [n, title] of Object.entries(got)) titleCache.set(key(Number(n)), { at: deps.now(), title });
+    }
+    return Object.fromEntries(numbers.flatMap((n) => { const t = fresh(n); return t ? [[n, t.title]] : []; }));
+  }
+
+  return {
+    async agentStats(api: Api, input: { repo: string; window: StatsWindow; pr?: number; issues?: { offset: number; limit: number }; refresh?: boolean }): Promise<Result> {
+      const { repos } = await deps.settings();
+      if (!repos.includes(input.repo)) throw new Error(`${input.repo} is not one of the configured repositories.`);
+      const refresh = !!input.refresh;
+      let found: Found;
+      try {
+        found = await resolve(api, input.repo, refresh);
+      } catch (e) {
+        return { status: "error", message: `Couldn't list the Paseo workspaces: ${(e as Error).message}` };
+      }
+      if (!found) return { status: "no-checkout" };
+      // A PR's runs are counted over all time, from the same read as the All window.
+      const window = input.pr ? "all" : input.window;
+      let read: Read;
+      try {
+        read = await readStats(found.path, window, refresh);
+      } catch (e) {
+        return { status: "error", message: (e as Error).message };
+      }
+      if (input.pr) {
+        const issues = await closing(`${input.repo.toLowerCase()}#${input.pr}`, refresh, () => deps.closingIssues(input.repo, input.pr!)).catch(() => []);
+        const view = statsView(prRuns(read.runs, input.pr, issues), { offset: 0, limit: 0 });
+        return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: null, ...view, byIssue: { rows: [], total: 0 } };
+      }
+      const view = statsView(read.runs, input.issues ?? { offset: 0, limit: STATS_FIRST });
+      const names = await titles(input.repo, view.byIssue.rows.flatMap((r) => (r.issue === null ? [] : [r.issue])));
+      const rows = view.byIssue.rows.map((r) => ({ ...r, title: r.issue === null ? null : names[r.issue] ?? null }));
+      return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: read.since, ...view, byIssue: { ...view.byIssue, rows } };
+    },
+
+    // For Settings: where each board repository's statistics come from now.
+    async checkouts(api: Api) {
+      const { repos } = await deps.settings();
+      const found = await Promise.all(repos.map((repo) => resolve(api, repo, true).catch(() => null)));
+      return { checkouts: repos.map((repo, i) => ({ repo, path: found[i]?.path ?? null, source: found[i]?.source ?? null })) };
+    },
+
+    // Before Settings are saved: every path typed must be a git checkout whose origin is its repository.
+    async check(checkouts: Record<string, string>) {
+      const errors: Record<string, string> = {};
+      await Promise.all(Object.entries(checkouts).map(async ([repo, raw]) => {
+        const path = raw.trim();
+        if (!path) return;
+        if (!isAbsolute(path)) return void (errors[repo] = "Use an absolute path");
+        const remote = await deps.remoteOf(path).catch(() => null);
+        if (!remote || !same(remote, repo)) errors[repo] = `Not a checkout of ${repo}`;
+      }));
+      return { errors };
+    },
+  };
+}
+
+/* ---------- The real dependencies (index.server.ts) ---------- */
+
+const execFileP = promisify(execFile);
+const MAX_BUFFER = 64 * 1024 * 1024; // the JSON lists every run
+export const statsTimeout = (window: StatsWindow) => (window === "all" ? 120_000 : 60_000);
+
+// The plugin's own bin/apm-flow.mjs, the same version as the board: found by walking up from this module.
+export function bundledCli(from = dirname(fileURLToPath(import.meta.url))): string | null {
+  for (let dir = from, i = 0; i < 6; i++, dir = dirname(dir)) {
+    const cli = join(dir, "bin", "apm-flow.mjs");
+    if (existsSync(cli)) return cli;
+  }
+  return null;
+}
+
+// Runs the bundled CLI with this process's runtime. Paseo's plugin process may be its Electron helper rather than Node;
+// ELECTRON_RUN_AS_NODE makes it act as Node (Node ignores it). If that runtime cannot start, `node` from PATH is tried.
+export async function runBundled(cwd: string, window: StatsWindow, cli = bundledCli()): Promise<string> {
+  if (!cli) throw new Error("Couldn't find the board's bundled apm-flow (bin/apm-flow.mjs).");
+  const timeout = statsTimeout(window);
+  const args = [cli, "stats", "--json", "--since", window];
+  const opts = { cwd, timeout, maxBuffer: MAX_BUFFER, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } };
+  const attempt = (bin: string) => execFileP(bin, args, opts).then((r) => r.stdout);
+  try {
+    return await attempt(process.execPath).catch((e: { code?: string }) => (e.code === "ENOENT" || e.code === "EACCES" ? attempt("node") : Promise.reject(e)));
+  } catch (e) {
+    const err = e as { killed?: boolean; signal?: string; code?: string | number; stderr?: string; message: string };
+    if (err.killed || err.signal === "SIGTERM") throw new Error(`apm-flow stats timed out after ${timeout / 1000} s. Try a shorter window.`);
+    if (err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new Error("apm-flow stats printed more than 64 MiB. Try a shorter window.");
+    if (err.code === "ENOENT") throw new Error("Couldn't start Node to run apm-flow stats.");
+    const text = (err.stderr || err.message).trim().split("\n").filter(Boolean).at(-1) ?? err.message;
+    throw new Error(text.replace(/^apm-flow( stats)?:\s*/, "apm-flow stats: "));
+  }
+}
+
+// The primary checkout of a directory: the parent of git's common directory (which is the same for every linked
+// worktree), as `primaryRoot` in workflow/lib/config.mjs does.
+export async function primaryOf(dir: string): Promise<string | null> {
+  try {
+    const common = (await execFileP("git", ["-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir"])).stdout.trim();
+    return basename(common) === ".git" ? dirname(common) : (await execFileP("git", ["-C", dir, "rev-parse", "--show-toplevel"])).stdout.trim() || null;
+  } catch {
+    return null;
+  }
+}

@@ -4,6 +4,7 @@ import { AGENT_ROLES } from "./agents.ts";
 import { intakeSchema, labelSchema, requestIdPattern, requestRowSchema } from "./request.ts";
 
 export * from "./request.ts";
+export * from "./stats.ts";
 
 // A blocker comment's first line must start with the marker, so a comment merely quoting it does not count.
 export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i");
@@ -117,6 +118,9 @@ export const settingsSchema = z.object({
   // New request (docs/design.md 6.9): the agent that drafts issues on this host, as a provider id and an optional
   // model id; empty provider = the first one with a restricted mode, empty model = the provider's default.
   requests: z.object({ provider: z.string().default(""), model: z.string().default("") }).prefault({}),
+  // Agent statistics (docs/design.md 7.6): a checkout path per repository ("owner/name") that wins over the one found
+  // from Paseo's workspaces. Not `stats`, which in a repository's config names stats.prices.
+  statsCheckouts: z.record(z.string(), z.string()).default({}),
 });
 export type Settings = z.infer<typeof settingsSchema>;
 // The one-time import: the old file's repos and gh account fill empty settings; either way it is never read again.

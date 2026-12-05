@@ -11,17 +11,18 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, apmSettings, approvePr, boardColumns, boardIssues, boardPrs, canMoveTo, checkRepos, columnOf, commentIssue, dropTarget, importLegacy, issueStage, keyOf, legacyConfig, listRepos, moveIssue, prSummary, repoName,
-  repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, unblockTarget, whoami, type Issue, type Pr, type Settings,
+  acceptDesign, apmSettings, approvePr, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issueStage, keyOf, legacyConfig, listRepos, moveIssue, prSummary, repoName,
+  repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, unblockTarget, whoami, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
 import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type PressState, type Ui } from "./kit";
 import { AgentRow, AgentsProvider } from "./Agents";
+import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
 import { age, enterChoice, firstLine, matchesRepo, neededPreview } from "./format";
 import { boardFamilies, cachedTone, columnFamily, stateFamily, type Family, type Tone } from "./tint";
 
-type BoardView = "tasks" | "reviews";
+type BoardView = "tasks" | "reviews" | "stats";
 // Plugin settings as loaded, the gh login, and a save that throws so mutations can show why it failed.
 type ConfigData = { settings: Settings; user: string | null; error: string | null; save(next: Settings): Promise<void> };
 
@@ -87,7 +88,10 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [view, setView] = useState<BoardView>("reviews");
   const [settingsOpen, setSettingsOpen] = useState(false);
   // The compact column picked per board, kept across board switches.
-  const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined });
+  const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined, stats: undefined });
+  // The Stats view's window and repository, kept across view switches (docs/design.md 7.2).
+  const [statsWindow, setStatsWindow] = useState<StatsWindow>(DEFAULT_WINDOW);
+  const [statsRepo, setStatsRepo] = useState("");
   const prs = usePrs(configured);
   // To review cards you can act on: any design review, and code reviews except your own PRs in a repository that
   // does not approve them with a comment.
@@ -144,6 +148,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         <HighlightContext.Provider value={highlight}>
           {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
             : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} />
+            : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => setSettingsOpen(true)} />
             : <ReviewBoard picked={picked.reviews} onPick={pick} />}
         </HighlightContext.Provider>
         {ui.compact && !settingsOpen ? <RequestFab /> : null}
@@ -165,12 +170,12 @@ function OpenRequests({ signal }: { signal: { open: number; list: number } }) {
   return null;
 }
 
-/* ---------- Toolbar: Tasks | Reviews on the left; requests, repo, refresh and settings on the right ---------- */
+/* ---------- Toolbar: Reviews | Tasks | Stats on the left; requests, repo, refresh and settings on the right ---------- */
 
 function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number; settings: boolean; onView(v: BoardView): void; onSettings(): void }) {
   const { c, compact } = useUi();
   const qc = useQueryClient();
-  const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : "prs"];
+  const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : "prs"];
   const fetching = useIsFetching({ queryKey: key }) > 0;
   const segment = (v: BoardView, label: string, count?: number) => {
     const active = p.view === v;
@@ -190,6 +195,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
       <View accessibilityRole="tablist" style={{ flexDirection: "row", backgroundColor: c.surface2, borderRadius: 8, padding: 2 }}>
         {segment("reviews", "Reviews", p.toReview)}
         {segment("tasks", "Tasks")}
+        {segment("stats", "Stats")}
       </View>
       <View style={{ flex: 1 }} />
       <RequestsIndicator />
@@ -203,7 +209,8 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
         </Pressable>
       ))}
       {compact ? null : (
-        <IconButton icon="RefreshCw" label="Refresh" busy={fetching} onPress={() => void qc.invalidateQueries({ queryKey: key })} />
+        <IconButton icon="RefreshCw" label="Refresh" busy={fetching}
+          onPress={() => void (p.view === "stats" && !p.settings ? refreshStats(qc) : qc.invalidateQueries({ queryKey: key }))} />
       )}
       <IconButton icon="Settings" label="Settings" pressed={p.settings} onPress={p.onSettings} />
     </View>
@@ -564,6 +571,7 @@ function PrCard({ pr }: { pr: Pr }) {
   const [expanded, setExpanded] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), enabled: expanded });
+  const agents = usePrAgents(pr.repo, pr.number, expanded);
   const sha = sum.data?.headSha ?? pr.headSha;
   // The action and commit are fixed when confirmed, so Retry repeats exactly that: after the refetch an accepted
   // design is no longer a draft, and Retry must not turn into Approve.
@@ -629,7 +637,7 @@ function PrCard({ pr }: { pr: Pr }) {
       </View>
       {expanded ? (
         <View style={{ borderTopWidth: 1, borderColor: c.border, paddingTop: 12, gap: 12 }}>
-          {sum.data ? <Summary pr={pr} data={sum.data} />
+          {sum.data ? <Summary pr={pr} data={sum.data} agents={<PrAgents data={agents.data} />} />
             : sum.error ? <InlineError text="Couldn't load summary" onRetry={() => void sum.refetch()} />
             : <View style={{ gap: 8 }}><Bar width="60%" /><Bar width="85%" /></View>}
         </View>
@@ -649,7 +657,7 @@ const CHECKS: Record<Pr["checks"], { icon: string; color: "statusSuccess" | "sta
 
 type SummaryData = { stats: string; checks: string[]; files: string[]; verdict: string | null; body: string };
 
-function Summary({ pr, data }: { pr: Pr; data: SummaryData }) {
+function Summary({ pr, data, agents }: { pr: Pr; data: SummaryData; agents?: ReactNode }) {
   const { c } = useUi();
   const mono = { fontFamily: MONO, fontSize: 12 } as const;
   return (
@@ -674,6 +682,7 @@ function Summary({ pr, data }: { pr: Pr; data: SummaryData }) {
           <View style={{ maxHeight: 240, overflow: "hidden" }}><Markdown>{data.body}</Markdown></View>
         </Section>
       ) : null}
+      {agents}
       <Pressable accessibilityRole="link" onPress={() => open(pr.url)} style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: 24 }}>
         <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Open on GitHub</Text>
         <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
@@ -763,6 +772,7 @@ function Identity({ user }: { user: string }) {
 }
 
 const FIELDS = ["repos", "ghUser", "ghPath"] as const;
+const CHECKOUT_ERROR = "Check the checkout paths under Agent statistics";
 type Field = (typeof FIELDS)[number];
 
 // Plugin settings only. Workflow rules are each repository's shared .github/apm.example.yml, shown read-only below them.
@@ -774,13 +784,22 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
   const form = useRef({ ghUser: data.settings.ghUser, ghPath: data.settings.ghPath });
   const [repos, setRepos] = useState(data.settings.repos);
   const [requests, setRequests] = useState(data.settings.requests);
+  const [checkouts, setCheckouts] = useState(data.settings.statsCheckouts);
+  const [checkoutErrors, setCheckoutErrors] = useState<Record<string, string>>({});
+  const checkPaths = useRpc(checkCheckouts);
   const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>({});
   const mut = useMutation({
-    mutationFn: (next: Settings) => save(next),
+    // Checkout paths for agent statistics are checked first, like repositories (docs/design.md 7.6).
+    mutationFn: async (next: Settings) => {
+      const { errors: bad } = await checkPaths({ checkouts: next.statsCheckouts });
+      setCheckoutErrors(bad);
+      if (Object.keys(bad).length) throw new Error(CHECKOUT_ERROR);
+      await save(next);
+    },
     onSuccess: async (_, saved) => {
       // A new repository must not show the old one's cards while it loads: reset boards to their loading state.
       if (saved.repos.join() !== data.settings.repos.join()) {
-        await Promise.all(["issues", "prs", "summary", "workflows"].map((k) => qc.resetQueries({ queryKey: ["apm", k] })));
+        await Promise.all(["issues", "prs", "summary", "workflows", "stats"].map((k) => qc.resetQueries({ queryKey: ["apm", k] })));
       }
       await qc.invalidateQueries({ queryKey: ["apm"] });
       toast.show("Settings saved", { variant: "success" });
@@ -789,7 +808,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
     onError: (e) => setErrors(msg(e).includes("Repository not found") ? { repos: msg(e) } : { other: msg(e) }),
   });
   const submit = () => {
-    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ...form.current, requests });
+    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ...form.current, requests, statsCheckouts: cleanCheckouts(checkouts, repos) });
     if (!parsed.success) {
       const next: typeof errors = {};
       for (const i of parsed.error.issues) next[FIELDS.find((f) => f === i.path[0]) ?? "other"] ??= i.message;
@@ -825,6 +844,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
           </SettingsCard>
         </SettingsSection>
         <RequestSettings value={requests} onChange={setRequests} />
+        <StatsSettings repos={repos} value={checkouts} errors={checkoutErrors} onChange={(v) => { setCheckouts(v); setCheckoutErrors({}); }} />
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={onDone} />

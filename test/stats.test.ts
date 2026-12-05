@@ -1,0 +1,152 @@
+// Agent statistics in the board (docs/design.md section 7): the pure view, the formats and the server with fakes.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { longerWindow, prRuns, statsView, tokenTotal, type StatsRun, type StatsWindow } from "../shared/stats.ts";
+import { createStats, STATS_TTL, type StatsDeps } from "../server/stats.ts";
+import { human, minutes, money } from "../workflow/lib/stats-view.mjs";
+
+const tok = (n: number) => ({ input: n, output: n, cacheRead: n * 10, cacheWrite: n, cacheWrite1h: 0 });
+const run = (o: Partial<StatsRun>): StatsRun => ({
+  provider: "claude", id: Math.random().toString(36).slice(2), role: "implementer", phase: null, issue: null, pr: null, label: "", start: "2026-12-01T00:00:00Z",
+  end: "2026-12-01T01:00:00Z", activeMs: 60_000, messages: 1, tokens: tok(100), models: {}, costUsd: 1, unpriced: [], ...o,
+});
+
+test("stats view: totals, roles in the kit's order, issues by cost with No issue last and paged", () => {
+  const runs = [
+    run({ role: "verifier", issue: 3, costUsd: 5 }),
+    run({ role: "implementer", issue: 1, costUsd: 2 }),
+    run({ role: "overseer", costUsd: 0.5 }),
+    run({ role: "implementer", issue: 2, costUsd: 9, unpriced: ["mystery"] }),
+    run({ role: "lander", issue: 3, costUsd: 1 }),
+  ];
+  const v = statsView(runs, { offset: 0, limit: 2 });
+  assert.deepEqual(v.byRole.map((r) => r.key), ["overseer", "implementer", "verifier", "lander"]);
+  assert.equal(v.totals.runs, 5);
+  assert.equal(v.totals.costUsd, 17.5);
+  assert.equal(v.unpriced, true);
+  assert.deepEqual(v.byIssue.rows.map((r) => r.issue), [2, 3, null]);
+  assert.equal(v.byIssue.total, 3);
+  assert.equal(v.byIssue.rows[1].runs, 2);
+  assert.deepEqual(statsView(runs, { offset: 2, limit: 25 }).byIssue.rows.map((r) => r.issue), [1, null]);
+  assert.equal(tokenTotal(v.totals), 5 * (100 * 3 + 1000));
+  const empty = statsView([]);
+  assert.equal(empty.totals.runs, 0);
+  assert.deepEqual(empty.byIssue, { rows: [], total: 0 });
+});
+
+test("stats view: a PR's runs are its own and those of the issues it closes", () => {
+  const runs = [run({ pr: 7 }), run({ issue: 4 }), run({ issue: 5 }), run({ issue: 4, pr: 9 })];
+  assert.equal(prRuns(runs, 7, [4]).length, 3);
+  assert.equal(prRuns(runs, 7, []).length, 1);
+});
+
+test("stats formats: the CLI's tokens, time and cost, with <$0.01 and the partly priced star", () => {
+  assert.equal(human(678), "678");
+  assert.equal(human(135_300), "135.3k");
+  assert.equal(human(1_200_000), "1.2M");
+  assert.equal(minutes(32 * 60_000), "32m");
+  assert.equal(minutes(333 * 60_000), "5h33m");
+  assert.equal(money(3.871), "$3.87");
+  assert.equal(money(0.001), "<$0.01");
+  assert.equal(money(0), "$0.00");
+  assert.equal(money(4.96, true), "$4.96*");
+  assert.deepEqual((["24h", "7d", "30d", "all"] as StatsWindow[]).map(longerWindow), ["7d", "30d", "all", null]);
+});
+
+// A fake host: settings, git and the runner are plain functions; calls are counted.
+function fake(over: Partial<StatsDeps> = {}, workspaces: string[] = ["/work/acme-wt"]) {
+  let clock = 1_000_000;
+  const calls = { run: [] as string[], list: 0, titles: [] as number[][] };
+  const out = JSON.stringify({ since: "2026-11-28T00:00:00.000Z", runs: [run({ issue: 1, costUsd: 3 }), run({ issue: 2, pr: 8, role: "verifier" }), run({ role: "overseer" })] });
+  const deps: StatsDeps = {
+    settings: async () => ({ repos: ["acme/widgets"], statsCheckouts: {} }),
+    remoteOf: async (dir) => (dir.startsWith("/work/acme") ? "Acme/Widgets" : null),
+    primaryOf: async (dir) => (dir.startsWith("/work/acme") ? "/work/acme" : null),
+    run: async (cwd, window) => { calls.run.push(`${cwd} ${window}`); return out; },
+    titles: async (_repo, numbers) => { calls.titles.push(numbers); return Object.fromEntries(numbers.map((n) => [n, `Issue ${n}`])); },
+    closingIssues: async () => [1],
+    now: () => clock,
+    ...over,
+  };
+  const api = { workspaces: { list: async () => { calls.list++; return { entries: workspaces.map((d) => ({ workspaceDirectory: d, projectRootPath: d })), pageInfo: { hasMore: false } }; } } };
+  return { stats: createStats(deps), api: api as never, calls, tick: (ms: number) => { clock += ms; } };
+}
+
+test("stats server: finds the primary checkout from the workspaces, runs once per window and caches for 2 minutes", async () => {
+  const { stats, api, calls, tick } = fake();
+  const a = await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(a.status, "ok");
+  if (a.status !== "ok") return;
+  assert.equal(a.checkout, "/work/acme");
+  assert.equal(a.since, "2026-11-28T00:00:00.000Z");
+  assert.deepEqual(a.byIssue.rows.map((r) => [r.issue, r.title]), [[1, "Issue 1"], [2, "Issue 2"], [null, null]]);
+  await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  assert.deepEqual(calls.run, ["/work/acme 7d"]);
+  assert.equal(calls.titles.length, 1, "titles are cached");
+  await stats.agentStats(api, { repo: "acme/widgets", window: "7d", refresh: true });
+  assert.equal(calls.run.length, 2, "refresh bypasses the cache");
+  tick(STATS_TTL + 1);
+  await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(calls.run.length, 3, "the cache expires");
+  await stats.agentStats(api, { repo: "acme/widgets", window: "30d" });
+  assert.equal(calls.run.at(-1), "/work/acme 30d");
+});
+
+test("stats server: concurrent readers share one read; a failed read is not cached", async () => {
+  let fail = true;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const { stats, api, calls } = fake({
+    run: async (cwd, window) => {
+      calls.run.push(`${cwd} ${window}`);
+      await gate;
+      if (fail) throw new Error("apm-flow stats timed out after 60 s. Try a shorter window.");
+      return JSON.stringify({ since: null, runs: [] });
+    },
+  });
+  const both = Promise.all([stats.agentStats(api, { repo: "acme/widgets", window: "24h" }), stats.agentStats(api, { repo: "acme/widgets", window: "24h" })]);
+  release();
+  const [x, y] = await both;
+  assert.equal(calls.run.length, 1);
+  assert.deepEqual(x, { status: "error", message: "apm-flow stats timed out after 60 s. Try a shorter window." });
+  assert.deepEqual(y, x);
+  fail = false;
+  const z = await stats.agentStats(api, { repo: "acme/widgets", window: "24h" });
+  assert.equal(z.status, "ok");
+  assert.equal(calls.run.length, 2);
+});
+
+test("stats server: no checkout, a Settings path wins, unknown repositories are refused", async () => {
+  const none = fake({}, ["/elsewhere"]);
+  assert.deepEqual(await none.stats.agentStats(none.api, { repo: "acme/widgets", window: "7d" }), { status: "no-checkout" });
+  await assert.rejects(none.stats.agentStats(none.api, { repo: "evil/repo", window: "7d" }), /not one of the configured/);
+
+  const set = fake({ settings: async () => ({ repos: ["acme/widgets"], statsCheckouts: { "acme/widgets": " /work/acme-other " } }) }, []);
+  const r = await set.stats.agentStats(set.api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(r.status === "ok" && r.checkout, "/work/acme");
+  assert.equal(set.calls.list, 0, "a Settings path skips the workspaces");
+  assert.deepEqual(await set.stats.checkouts(set.api), { checkouts: [{ repo: "acme/widgets", path: "/work/acme", source: "settings" }] });
+});
+
+test("stats server: a PR covers its runs and its closing issue's over all time; byIssue is empty", async () => {
+  const { stats, api, calls } = fake();
+  const r = await stats.agentStats(api, { repo: "acme/widgets", window: "7d", pr: 8 });
+  assert.equal(r.status, "ok");
+  if (r.status !== "ok") return;
+  assert.deepEqual(calls.run, ["/work/acme all"]);
+  assert.equal(r.totals.runs, 2);
+  assert.deepEqual(r.byRole.map((x) => x.key), ["implementer", "verifier"]);
+  assert.deepEqual(r.byIssue, { rows: [], total: 0 });
+});
+
+test("stats server: a checkout path must be absolute and a checkout of its repository", async () => {
+  const { stats } = fake();
+  assert.deepEqual(await stats.check({ "acme/widgets": "/work/acme-wt", "acme/other": "/work/acme", "acme/x": "rel/path", "acme/y": "  " }), {
+    errors: { "acme/other": "Not a checkout of acme/other", "acme/x": "Use an absolute path" },
+  });
+});
+
+test("stats server: output without runs is an error", async () => {
+  const { stats, api } = fake({ run: async () => "{}" });
+  assert.deepEqual(await stats.agentStats(api, { repo: "acme/widgets", window: "7d" }), { status: "error", message: "apm-flow stats printed no runs" });
+});
