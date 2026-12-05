@@ -146,6 +146,8 @@ Agents act as your `gh` login by default; for work told apart from yours, give t
 | Figma for design review | [docs/figma-design-review.md](docs/figma-design-review.md) |
 | Feedback, development, versions and releases | [docs/development.md](docs/development.md) |
 
+Formal releases use plain `0.6.x` versions by default. Only the repository owner can authorize the next minor. Builds after a release tag include a commit hash.
+
 Also: [workflow/spec/](workflow/spec/) (the protocol), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md) and the design record [docs/workflow-kit-plan.md](docs/workflow-kit-plan.md).
 
 ## Feedback and contributing

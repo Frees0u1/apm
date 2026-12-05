@@ -34,7 +34,9 @@ Layout:
 
 CI runs typecheck, tests and lint on every pull request. `apm-flow labels check` (the repository's live issues and labels) runs on main, daily and on demand, not on pull requests, so an untyped issue elsewhere never turns a PR red.
 
-**Versions.** `main` is installed as a build named `<major>.<minor>.<x>-<short hash>`, for example `0.5.13-0211f54`: the latest release tag's major and minor, `x` the commits on `main` since that tag, and the merged commit's short hash. This repository's post-merge steps install it with `node scripts/pack-main.mjs` (a copy of the merged commit is stamped; nothing is committed per merge, so concurrent PRs never conflict on `package.json`), and `apm-flow version`, the installed skills and `apm-flow doctor` (skills built for another version) show which merge a machine runs. Only a manual release moves the minor.
+**Versions.** A formal release and the build packed from its tag use plain `X.Y.Z`. Later `main` builds carry the latest release’s major and minor, the commit count since the tag, and the short hash (for example `0.6.13-0211f54`). `node scripts/pack-main.mjs` stamps a copy of the commit. The CLI, installed skills and doctor report which version is installed.
+
+**Version selection.** Start from `0.6.0` and take the next patch in the latest released series by default. To move to the next minor, the GitHub repository owner approves the release PR with the exact review body `/release-minor 0.7.0`. An approval without this directive only permits the usual patch release. PR CI checks the version sequence, and pre-merge and the Release workflow check the owner’s authorization. A major bump requires changing the [release policy](../workflow/spec/landing.md#5-formal-releases).
 
 **Release.** One PR bumps `version` in `package.json` and moves the CHANGELOG entries under `## [<version>] - <date>`. When it merges, the Release workflow tags `v<version>` and publishes a GitHub Release with that section; users then install `github:<owner>/apm#v<version>`. Never tag by hand ([CONTRIBUTING.md](../CONTRIBUTING.md#release)).
 

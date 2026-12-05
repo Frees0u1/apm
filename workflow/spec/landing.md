@@ -75,3 +75,9 @@ Example `.github/apm/post-merge.md`:
 `preMerge` names a Markdown file, like `postMerge`, with the steps the lander follows after taking the merge lock and before the rebase (section 1, step 3). Same source (the default branch), the same limits, and a missing file blocks the landing. Its usual job is to decide whether the merge changes what running agents use, and if so to hold the fleet with `apm-flow merge-lock acquire --pr <pr> --issue <n> --fleet`. The repository's `postMerge` steps then upgrade the machine (the CLI, skills, labels) before section 2 releases the lock. Without that, a merge can change the CLI's config schema or the report envelope under agents that are still running: the installed CLI rejects the merged config, and reports written by the old rules are refused.
 
 The APM repository's [pre-merge steps](../../.github/apm/pre-merge.md) hold the fleet when a PR changes the CLI, the workflow library, skills, agents, the package or the shared labels.
+
+## 5. Formal releases
+
+APM’s formal releases use plain SemVer `X.Y.Z`. The release line starts at `0.6.0`; the next release is the next patch in the latest released line. Only the GitHub repository owner may authorize the next minor (`X.(Y+1).0`) by submitting an Approve review on its release PR with the exact body `/release-minor X.Y.0` for the proposed version. The usual head approval rules still apply. A major bump requires a change to this policy.
+
+A release PR bumps the npm version and moves the Unreleased notes into the matching CHANGELOG section. PR CI validates the version sequence against the base’s release tags. APM pre-merge checks the owner’s authorization for a minor bump. The Release workflow checks it again before publishing, and tags the merged version-bump commit. A repeat run can publish its existing correct tag. The commit at that tag packs as the plain release version; subsequent main builds carry the release line, commit count and short hash.
