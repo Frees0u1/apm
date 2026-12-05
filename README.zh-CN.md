@@ -36,7 +36,7 @@ APM（Agent Program Manager）承担技术项目经理（TPM）的协调工作�
 - **用 GitHub 跟踪每项工作的状态。** Issue 和 PR 通过标签流转，待派、进行中、设计评审、待审批和阻塞都能在 GitHub 上看见。维护者批准的是具体提交。
 - **不同智能体可以分工。** 你可以搭配 Claude Code、Codex、Antigravity CLI（`agy`）或自定义 CLI，按角色配置模型、推理档位和额度池。额度用完后可按配置切换。
 - **三轮评审，CI 通过才交给维护者。** 实现者先自审，再交给独立评审者并行检查，最后自己复查。`apm-flow ci` 等待推送的提交通过检查。
-- **支持后台运行、机器人身份和用量统计。** 可以交互式运行监工，也能用 `apm-flow dispatch` 定时运行。用 `apm-flow permissions` 限定本地权限，用 GitHub App 区分智能体身份，再通过 `apm-flow stats` 查看各角色的工时、用量和估算成本。
+- **支持后台运行、机器人身份和用量统计。** 可以交互式运行监工，也能用 `apm-flow dispatch` 定时运行。用 `apm-flow permissions` 限定本地权限，用 GitHub App 区分智能体身份（令牌无法生成时直接报错，绝不悄悄退回你自己的登录），再通过 `apm-flow stats` 查看各角色的工时、用量和估算成本。
 - **一条命令初始化仓库。** `apm-flow setup` 检查环境、写入配置、同步标签、安装技能并运行 doctor。
 - **可选的 Paseo 看板。** 按仓库查看任务、阻塞项和活跃智能体，打开 PR 摘要、批准具体提交或接受设计稿，也可以预览带截图的新需求和查看用量统计。
 
@@ -52,7 +52,7 @@ apm-flow setup
 
 `setup` 会初始化配置、同步 GitHub 标签、安装检测到的智能体技能，并运行 `apm-flow doctor`。看到 `STOP` 时，按提示处理后再跑一次。安装完重启智能体会话，在新会话里让它运行 `apm-setup` 技能。依赖版本、固定版本安装和常见问题见 [安装指南](docs/setup.md)。
 
-想交互式运行，可以在仓库中启动 `APM_ROLE=overseer claude`，然后让它运行监工。想在后台定时跑，可以配置 `apm-flow dispatch`。如果要让 GitHub 清楚区分你和智能体做的操作，可以配置 GitHub App 机器人身份。见 [运行监工与后台调度](docs/overseer.md)和 [GitHub App 身份](docs/bot-identity.md)。
+想交互式运行，可以在仓库中启动 `APM_ROLE=overseer claude`，然后让它运行监工。想在后台定时跑，可以配置 `apm-flow dispatch`。如果要让 GitHub 清楚区分你和智能体做的操作，可以配置 GitHub App 机器人身份；若无法生成令牌，智能体会报错而不会退回你自己的登录。见 [运行监工与后台调度](docs/overseer.md)和 [GitHub App 身份](docs/bot-identity.md)。
 
 ## 可选的可视化界面
 

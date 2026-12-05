@@ -3,14 +3,24 @@
 # installation token. In a human shell (or when APM_IDENTITY=human, or outside an `identity: app` repository), passes
 # straight through to the real gh with zero Node startup overhead.
 self=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# The kit root through the physical path: a renamed or symlinked checkout directory still resolves.
+kit=$(CDPATH= cd -P -- "$self/../../.." && pwd -P)
 # Skip every apm-flow wrapper dir (a dev clone and a global install may both be on PATH and would exec each other).
 real=$(PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$self" | grep -v '/workflow/identity/bin/*$' | paste -sd: -) command -v gh) || { echo "apm-flow: gh not found on PATH" >&2; exit 127; }
 if [ "$APM_IDENTITY" != "human" ] && { [ "$APM_IDENTITY" = "app" ] || [ -n "$APM_ROLE$ANTIGRAVITY_AGENT$CLAUDECODE$CODEX_THREAD_ID$CODEX_SANDBOX$CODEX_CI$PASEO_AGENT_ID" ]; }; then
+  # Nothing to authenticate for version and help output.
+  case "$1" in
+    --version|version|--help|help|completion) exec "$real" "$@" ;;
+  esac
   # APM_IDENTITY=human: apm-flow itself runs git/gh, which must not re-enter this wrapper.
-  tok=$(APM_IDENTITY=human node "$self/../../../bin/apm-flow.mjs" identity token --optional) || exit 1
+  # Fail closed: when the token cannot be minted, stop; never run gh with the person's own login.
+  tok=$(APM_IDENTITY=human APM_IDENTITY_FORCED=$APM_IDENTITY node "$kit/bin/apm-flow.mjs" identity token --optional) || { echo "apm-flow: gh not run: no GitHub App token (see apm-flow's message above, if any)" >&2; exit 1; }
   if [ -n "$tok" ]; then
     GH_TOKEN=$tok
     export GH_TOKEN
+  elif [ "$APM_IDENTITY" = "app" ]; then
+    echo "apm-flow: gh not run: APM_IDENTITY=app but no GitHub App token was minted" >&2
+    exit 1
   fi
 fi
 exec "$real" "$@"

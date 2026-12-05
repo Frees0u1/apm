@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { AGY_SETTINGS_PATH, commandValueWarnings, isAgy, renderProblems, settingsSource, validateSettings, wildcardRules } from "./agysettings.mjs";
 import { CONFIG_PATH, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
-import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, LEVEL, WRAPPER_DIR, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
+import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, isWrapperDir, LEVEL, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
 import { applyLocalPermissions, readPermissions, supportsLocalPermissions } from "./permissions.mjs";
@@ -174,7 +174,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   if (config.identity === "human") add(botRecommendation());
   if (config.identity === "app") {
     const ghPath = p.which("gh");
-    const wrapped = path.dirname(ghPath) === WRAPPER_DIR;
+    const wrapped = isWrapperDir(path.dirname(ghPath || ""));
     const inAgent = p.isAgentSession ? p.isAgentSession() : isAgentSession();
     if (wrapped) {
       add(check("identity.wrappers", true, `gh resolves to ${ghPath} (${inAgent ? "bot active in this agent session" : "transparent in human shell; bot active in agent sessions"})`));

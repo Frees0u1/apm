@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { appChecks, botRecommendation, runDoctor } from "../workflow/lib/doctor.mjs";
 import { runAgent } from "../workflow/lib/dispatch.mjs";
-import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, isAgentSession, nextIdentityStep, paseoLaunchPath, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
+import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, isAgentSession, isWrapperDir, nextIdentityStep, paseoLaunchPath, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 
 const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" });
@@ -291,4 +291,108 @@ test("doctor: identity.wrappers distinguishes human shell from agent session", (
   const agentMissing = runDoctor({ cwd: repo, offline: true, probe: { ...baseProbe, isAgentSession: () => true, wrapperLocations: () => [".claude/settings.local.json"] } }).find((r) => r.id === "identity.wrappers");
   assert.equal(agentMissing.ok, false);
   assert.match(agentMissing.detail, /inside an agent session/);
+});
+
+// A repository whose example config a newer apm-flow wrote: label group and key this version does not know.
+function skewedRepo(identity) {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-skew-"));
+  spawnSync("git", ["init", "-q"], { cwd: repo });
+  spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/web.git"], { cwd: repo });
+  fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
+  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), `identity: ${identity}\nappSlug: my-bot\nfutureKey: 1\nlabels:\n  - {name: X, group: from-the-future}\n`);
+  return repo;
+}
+const cfgHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "apm-nokeys-"));
+const flow = (repo, args, env = {}) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env: { ...process.env, XDG_CONFIG_HOME: cfgHome(), ...env } });
+
+test("identity token: minting does not depend on the config passing validation", () => {
+  const app = flow(skewedRepo("app"), ["identity", "token", "--optional"], { APM_IDENTITY: "human", APM_IDENTITY_FORCED: "" });
+  // It got as far as minting (the keys are missing); it did not stop at the unknown config key or label group.
+  assert.equal(app.status, 1);
+  assert.match(app.stderr, /could not mint a GitHub App token/);
+  assert.doesNotMatch(app.stderr, /invalid/);
+  // identity: human in the same skewed config: nothing to mint, quietly.
+  const human = flow(skewedRepo("human"), ["identity", "token", "--optional"], { APM_IDENTITY: "human", APM_IDENTITY_FORCED: "" });
+  assert.equal(human.status, 0, human.stderr);
+  assert.equal(human.stdout, "");
+});
+
+test("identity token: APM_IDENTITY=app never returns an empty token", () => {
+  const human = flow(skewedRepo("human"), ["identity", "token", "--optional"], { APM_IDENTITY: "app" });
+  assert.equal(human.status, 1);
+  assert.match(human.stderr, /Refusing to fall back to your own GitHub login/);
+  const broken = skewedRepo("app");
+  fs.writeFileSync(path.join(broken, ".github", "apm.example.yml"), "identity: [unclosed\n");
+  const r = flow(broken, ["identity", "token", "--optional"], { APM_IDENTITY: "app" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /not valid YAML/);
+  // Without the promise, an unreadable config warns and does not block gh/git.
+  const soft = flow(broken, ["identity", "token", "--optional"], { APM_IDENTITY: "human", APM_IDENTITY_FORCED: "" });
+  assert.equal(soft.status, 0);
+  assert.equal(soft.stdout, "");
+  assert.match(soft.stderr, /warning/);
+  fs.writeFileSync(path.join(broken, ".github", "apm.example.yml"), "identity: App\n");
+  assert.match(flow(broken, ["identity", "token", "--optional"], { APM_IDENTITY: "app" }).stderr, /identity must be human or app/);
+  const outside = flow(os.tmpdir(), ["identity", "token", "--optional"], { APM_IDENTITY: "app" });
+  assert.equal(outside.status, 1);
+});
+
+test("identity wrappers: APM_IDENTITY=app fails closed on remote calls, keeps local git and version output working", () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-fc-bin-"));
+  fs.writeFileSync(path.join(bin, "gh"), '#!/bin/sh\necho "REAL_GH token=${GH_TOKEN:-none}"\n', { mode: 0o755 });
+  const repo = skewedRepo("app");
+  const env = { PATH: `${WRAPPER_DIR}${path.delimiter}${bin}${path.delimiter}${process.env.PATH}`, HOME: repo, XDG_CONFIG_HOME: cfgHome(), APM_IDENTITY: "app" };
+  const run = (cmd, args) => spawnSync(path.join(WRAPPER_DIR, cmd), args, { cwd: repo, encoding: "utf8", env, timeout: 20_000 });
+  const gh = run("gh", ["api", "user"]);
+  assert.equal(gh.status, 1);
+  assert.doesNotMatch(gh.stdout, /REAL_GH/);
+  assert.match(gh.stderr, /gh not run/);
+  assert.match(gh.stderr, /Refusing to fall back to your own GitHub login/);
+  assert.match(run("gh", ["--version"]).stdout, /REAL_GH token=none/);
+  for (const sub of ["push", "fetch", "pull", "ls-remote"]) {
+    const g = run("git", [sub]);
+    assert.equal(g.status, 1, sub);
+    assert.match(g.stderr, new RegExp(`git ${sub} not run`));
+  }
+  // -C and -c before the subcommand do not hide it.
+  assert.equal(run("git", ["-C", repo, "-c", "x.y=1", "push"]).status, 1);
+  // Local commands never mint a token.
+  for (const args of [["status", "--short"], ["log", "--oneline"], ["worktree", "list"], ["diff"], ["rev-parse", "--git-dir"]]) {
+    const g = run("git", args);
+    assert.notEqual(g.status, 127, args.join(" "));
+    assert.doesNotMatch(g.stderr, /apm-flow/, args.join(" "));
+  }
+  assert.equal(run("git", ["rev-parse", "--git-dir"]).status, 0);
+});
+
+test("identity wrappers: work through a renamed (symlinked) kit directory and from a linked worktree", () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-link-")));
+  const link = path.join(tmp, "renamed-kit");
+  fs.symlinkSync(PACKAGE_ROOT, link);
+  const bin = path.join(tmp, "bin");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "gh"), '#!/bin/sh\necho "REAL_GH token=${GH_TOKEN:-none}"\n', { mode: 0o755 });
+  const repo = skewedRepo("app");
+  fs.writeFileSync(path.join(repo, "f"), "x");
+  spawnSync("git", ["add", "."], { cwd: repo });
+  spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], { cwd: repo });
+  const wt = path.join(tmp, "wt");
+  assert.equal(spawnSync("git", ["worktree", "add", "-q", "-b", "agent/issue-1", wt], { cwd: repo }).status, 0);
+  const wrapper = path.join(link, "workflow", "identity", "bin");
+  assert.ok(isWrapperDir(wrapper));
+  assert.ok(isWrapperDir("/other/clone/workflow/identity/bin"));
+  const r = spawnSync(path.join(wrapper, "gh"), ["api", "user"], { cwd: wt, encoding: "utf8", timeout: 20_000, env: { PATH: `${wrapper}${path.delimiter}${bin}${path.delimiter}${process.env.PATH}`, HOME: repo, XDG_CONFIG_HOME: cfgHome(), APM_IDENTITY: "app" } });
+  // The wrapper found apm-flow through the symlink and ran minting in the linked worktree (which reads its config).
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /could not mint a GitHub App token/);
+  assert.doesNotMatch(r.stdout, /REAL_GH/);
+});
+
+test("identitySettings: reads only identity and appSlug, from the example under the personal file", async () => {
+  const { identitySettings } = await import("../workflow/lib/config.mjs");
+  const repo = skewedRepo("human");
+  assert.deepEqual(identitySettings(repo), { identity: "human" });
+  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), "labels: not-even-a-list\nidentity: app\n");
+  assert.equal(identitySettings(repo).identity, "app");
+  assert.equal(identitySettings(fs.mkdtempSync(path.join(os.tmpdir(), "apm-empty-"))), null);
 });
