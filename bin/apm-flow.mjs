@@ -29,6 +29,7 @@ import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
 import { spawnWorker } from "../workflow/lib/spawn.mjs";
+import * as mergelock from "../workflow/lib/mergelock.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
 import { repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
@@ -104,6 +105,12 @@ Work
   overseer claim [--id <yours>] [--force] | release <id> | status
                                             one overseer per repository: claim before the loop (refused while
                                             another is online; --force takes over), release at the end
+  merge-lock acquire --pr <n> [--issue <n>] [--fleet] [--timeout <minutes>] | release --pr <n> | status
+                                            one landing at a time: a lander acquires before its rebase (waiting
+                                            for another lander's turn) and releases after its post-merge steps or
+                                            whenever it stops; --fleet (from the preMerge steps) also stops spawn
+                                            and dispatch and waits until no other agent runs. Exit 3 on timeout
+                                            (default 30); a lock not refreshed for 2 hours is ignored
   spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>]
         [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run]
                                             the overseer's way to start a worker from the shell: the run dispatch
@@ -201,6 +208,7 @@ const FLAGS = {
   watch: { "--interval": true, "--id": true },
   ack: { "--id": true },
   overseer: { "--force": false, "--id": true },
+  "merge-lock": { "--pr": true, "--issue": true, "--fleet": false, "--timeout": true },
   spawn: { "--id": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--brief-file": true, "--dry-run": false },
   "identity facts": { "--slug": true },
   "identity guide": { "--name": true, "--org": true },
@@ -944,6 +952,36 @@ async function main() {
       }
       return fail("overseer claim [--id <yours>] [--force] | release <id> | status");
     }
+    case "merge-lock": {
+      const dir = stateDir(repoRoot());
+      const usageLine = "merge-lock acquire --pr <n> [--issue <n>] [--fleet] [--timeout <minutes>] | release --pr <n> | status";
+      const num = (name) => {
+        const v = option(name, null);
+        if (v != null && !/^\d+$/.test(v)) fail(`${name} takes a number\n${usageLine}`);
+        return v == null ? null : Number(v);
+      };
+      if (sub === "status" || !sub) {
+        const l = mergelock.activeLock(dir);
+        return console.log(l ? mergelock.describeLock(l) : "no landing holds the merge lock");
+      }
+      const pr = num("--pr");
+      if (!pr) fail(usageLine);
+      if (sub === "release") {
+        const err = mergelock.releaseLock(dir, pr);
+        if (err) fail(err);
+        return console.log(`merge lock released by PR #${pr}`);
+      }
+      if (sub === "acquire") {
+        const timeout = Number(option("--timeout", "30"));
+        if (!(timeout > 0)) fail(usageLine);
+        const r = await mergelock.acquire(dir, { pr, issue: num("--issue"), fleet: flag("--fleet"), timeoutMs: timeout * 60_000, log: (l) => console.error(l) });
+        if (r.ok) return console.log(`merge lock held by PR #${pr}${r.lock.fleet ? "; the fleet is held: spawn and dispatch start nothing until release" : ""}`);
+        if (r.other) console.error(`still waiting after ${timeout} min: ${mergelock.describeLock(r.other)}. Do not merge; hand back and land later.`);
+        else console.error(`agents still running after ${timeout} min: ${r.busy.join(", ")}. Do not merge; the fleet hold is dropped. Release the lock and hand back.`);
+        return process.exit(3);
+      }
+      return fail(usageLine);
+    }
     case "spawn": {
       const { config, gh } = ctx();
       const num = (name) => {
@@ -964,6 +1002,10 @@ async function main() {
         if (r.pid == null) return console.log(`[dry-run] ${r.ref} ${r.role} on ${r.provider} (model ${r.model}, effort ${r.effort}; ${r.size}) in ${r.cwd}\n${JSON.stringify(r.args)}`);
         return console.log(`${r.ref} ${r.role} running · id:${r.id} · provider:${r.provider} · model:${r.model} · effort:${r.effort} · ${r.size} · pid:${r.pid}\nlog: ${r.logFile}\nwhen it ends (watch says so): ${r.parse}`);
       } catch (e) {
+        if (e.code === "HELD") {
+          console.error(e.message);
+          return process.exit(3);
+        }
         if (e.code === "NOT_CLAIM") {
           console.error(e.message);
           return process.exit(watchlock.EXIT_NOT_CLAIM);
