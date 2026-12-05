@@ -119,7 +119,7 @@ export function cliCopiesCheck(paths, realpath = (f) => fs.realpathSync(f)) {
       return f;
     }
   }))];
-  return check("cli.copies", real.length <= 1, real.length <= 1 ? `one apm-flow on PATH` : `${real.length} apm-flow installs on PATH: ${real.join(", ")}`, "keep one: remove the others with the npm that installed them (`npm uninstall -g paseo-apm`), so agents with another PATH run the same version", "warn");
+  return check("cli.copies", real.length <= 1, real.length <= 1 ? `one apm-flow on PATH` : `${real.length} apm-flow installs on PATH: ${real.join(", ")}`, "keep one: remove the others with the npm that installed them (`npm uninstall -g apm`), so agents with another PATH run the same version", "warn");
 }
 
 // GitHub's answers about the App, from the async identity library, in a child process so doctor stays synchronous.

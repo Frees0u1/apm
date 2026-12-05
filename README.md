@@ -75,6 +75,8 @@ You can also hand all of it to your agent. Paste this into Claude Code or Codex,
 
 > Set up the APM workflow kit in this repository: run `npm install -g github:Frees0u1/apm`, then `apm-flow setup`. If it prints STOP, do what it says when it is a command you can run here, or tell me exactly what I must do; then run it again. When it passes, tell me to restart this session. In the new session I will ask you to run the apm-setup skill, which does the rest.
 
+The global npm package is named `apm`. If you installed the older `paseo-apm` package, remove it with `npm uninstall -g paseo-apm` before installing the new package. If you configured the GitHub App wrappers, run `apm-flow identity session --shell` again after installing. For repository-local Claude Code wrappers, also run `apm-flow identity session --provider claude`. Restart sessions so they load the new wrapper path.
+
 If your GitHub repository was renamed, see the [local migration steps](workflow/spec/config.md).
 
 The steps `apm-flow setup` runs, by hand: `apm-flow init`, `apm-flow labels sync`, `apm-flow skills install --provider claude` (and/or `codex`), `apm-flow doctor`.
