@@ -11,8 +11,9 @@ import { makeGh } from "./github.mjs";
 import { branchFor, effortForIssue, isBlockerNote, isRateLimited, marker, modelFor, parseRetryAt, phaseOf, STATES, stateAfter } from "./protocol.mjs";
 import { extractReport, reportComment, reportText, trustedReport } from "./report.mjs";
 import { isAgy, removeDirSettings, settingsFor, withSettings } from "./agysettings.mjs";
-import { applyPermissionMode, expandCommand, resolveProvider } from "./providers.mjs";
+import { applyPermissionMode, expandCommand, requestsResult, resolveProvider, withResultFormat } from "./providers.mjs";
 import { appendLog, readJson, stateDir, writeJson } from "./state.mjs";
+import { recordRun, RUN_LOG } from "./stats.mjs";
 import { ensureReviewer, promote } from "./ops.mjs";
 import { claimDispatcher, describe as describeOverseer, DISPATCH_LOCK } from "./overseer.mjs";
 import { scan } from "./status.mjs";
@@ -234,6 +235,31 @@ export function runAgent(provider, args, cwd, logFile, timeoutMs, { bot = false 
   });
 }
 
+// A provider with a structured result (agy's --output-format json) prints the agent's text inside it, only at the end.
+// Returns the text the run is judged by (its report, a rate limit) and the usage to record, or the plain output and
+// null. The whole log is parsed, since the result line can be longer than the tail runAgent returns. The text is also
+// appended to the log, so the log a blocker comment points to reads as text. notes: the output beside the agent's text,
+// checked for a rate limit on its own. args: the command that ran; a command set to another format is read as text.
+export function agentResult(provider, logFile, output, args) {
+  if (!provider.result?.parse || !requestsResult(args, provider)) return { output, notes: "", run: null };
+  let raw = output;
+  try {
+    raw = fs.readFileSync(logFile, "utf8");
+  } catch {}
+  const parsed = provider.result.parse(raw);
+  if (!parsed.run) return { output: `${output}\n${provider.name} printed no JSON result (killed by the timeout, or it crashed); its usage is not recorded.`, notes: "", run: null };
+  try {
+    fs.appendFileSync(logFile, `\n--- ${provider.name} response ---\n${parsed.text}\n`);
+  } catch {}
+  return { output: parsed.text.slice(-40000), notes: parsed.notes, run: parsed.run };
+}
+
+// One runs.jsonl line (stats.mjs recordRun) for a dispatched run.
+export const usageRecord = (job, provider, run, { start, end, pr }) => ({
+  provider: provider.name, pool: provider.pool || null, model: job.model || null, role: roleFor(job), phase: job.phase, issue: job.issue, pr: job.pr ?? pr ?? null,
+  id: run.id, status: run.status, start, end, durationSeconds: run.durationSeconds, turns: run.turns, tokens: run.tokens, usage: run.usage,
+});
+
 // Desktop notification through config.notify, at most once an hour per key.
 export function notifier(config, state, log) {
   return (key, title, message) => {
@@ -319,7 +345,10 @@ export function agentArgs(config, root, provider, job, cwd, text) {
 export function workerEnv(bot = false, base = process.env) {
   const env = { ...base };
   delete env.APM_ROLE;
-  if (bot) env.PATH = [WRAPPER_DIR, ...(env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR)].join(path.delimiter);
+  if (bot) {
+    env.PATH = [WRAPPER_DIR, ...(env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR)].join(path.delimiter);
+    env.APM_IDENTITY = "app"; // activates the wrappers for any provider CLI
+  }
   return env;
 }
 
@@ -392,14 +421,25 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
   if (job.phase === "revise" && job.pr) gh.setState(job.pr, STATES, "Working");
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const logFile = path.join(dir, "logs", `${standalone ? "pr" : "issue"}-${subject}-${job.phase}-${stamp}.log`);
-  const started = new Date().toISOString().replace(/\.\d+Z$/, "Z"); // GitHub timestamps have whole seconds
-  const { code, output } = await runAgent(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000, { bot: config.identity === "app" });
+  const startedAt = new Date().toISOString();
+  const started = startedAt.replace(/\.\d+Z$/, "Z"); // GitHub timestamps have whole seconds
+  const ran = await runAgent(provider, args, cwd, logFile, config.dispatch.timeoutMinutes * 60_000, { bot: config.identity === "app" });
+  const { code } = ran;
+  const { output, notes, run } = agentResult(provider, logFile, ran.output, args);
   const { report: result, errors } = reportFor(job, output);
+  // A run that used no tokens (refused at once, e.g. on its quota) is not a run to count.
+  if (run && Object.values(run.tokens).some((n) => n > 0)) {
+    try {
+      recordRun(path.join(dir, RUN_LOG), usageRecord(job, provider, run, { start: startedAt, end: new Date().toISOString(), pr: result?.pr }));
+    } catch (e) {
+      log(`could not record the usage of this run: ${e.message}`);
+    }
+  }
   // A land run may have merged, and so closed the issue, before it stopped: a closed issue never gets a state back.
   const landingPr = job.phase === "land" ? gh.json("pr", "view", String(job.pr), "--json", "state,headRefOid") : null;
   const closed = standalone ? landingPr?.state === "MERGED" : job.phase === "land" && gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`)?.state === "closed";
   if (!result) {
-    const limited = isRateLimited(output);
+    const limited = isRateLimited(output) || isRateLimited(notes);
     const pr = !closed ? landingPr : null;
     const next = afterNoReport(job, { limited, closed, pr });
     if (next.stranded) {
@@ -421,7 +461,7 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
     // Blocked keeps it in Working: the maintainer answers on the issue and the revise resumes.
     if (job.phase === "revise" && job.pr && next.state === "PendingReview") settlePr(config, gh, job.pr, log);
     if (limited) {
-      state.cooldownUntil = parseRetryAt(output) || Date.now() + config.dispatch.cooldownMinutes * 60_000;
+      state.cooldownUntil = parseRetryAt(notes) || parseRetryAt(output) || Date.now() + config.dispatch.cooldownMinutes * 60_000;
       if (!standalone) gh.setState(subject, STATES, next.state);
       log(`${provider.name} hit its limit; cooling down until ${new Date(state.cooldownUntil).toISOString()}`);
       return "cooldown";

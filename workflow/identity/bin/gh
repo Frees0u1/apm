@@ -1,7 +1,16 @@
 #!/bin/sh
-# apm-flow identity wrapper: runs the real gh with a GitHub App installation token (identity: app).
+# apm-flow identity wrapper: in agent sessions on an `identity: app` repository, runs the real gh with a GitHub App
+# installation token. In a human shell (or when APM_IDENTITY=human, or outside an `identity: app` repository), passes
+# straight through to the real gh with zero Node startup overhead.
 self=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-real=$(PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$self" | paste -sd: -) command -v gh) || { echo "apm-flow: gh not found on PATH" >&2; exit 127; }
-GH_TOKEN=$(node "$self/../../../bin/apm-flow.mjs" identity token) || exit 1
-export GH_TOKEN
+# Skip every apm-flow wrapper dir (a dev clone and a global install may both be on PATH and would exec each other).
+real=$(PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$self" | grep -v '/workflow/identity/bin/*$' | paste -sd: -) command -v gh) || { echo "apm-flow: gh not found on PATH" >&2; exit 127; }
+if [ "$APM_IDENTITY" != "human" ] && { [ "$APM_IDENTITY" = "app" ] || [ -n "$APM_ROLE$ANTIGRAVITY_AGENT$CLAUDECODE$CODEX_THREAD_ID$CODEX_SANDBOX$CODEX_CI$PASEO_AGENT_ID" ]; }; then
+  # APM_IDENTITY=human: apm-flow itself runs git/gh, which must not re-enter this wrapper.
+  tok=$(APM_IDENTITY=human node "$self/../../../bin/apm-flow.mjs" identity token --optional) || exit 1
+  if [ -n "$tok" ]; then
+    GH_TOKEN=$tok
+    export GH_TOKEN
+  fi
+fi
 exec "$real" "$@"

@@ -5,9 +5,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { appChecks, botRecommendation } from "../workflow/lib/doctor.mjs";
+import { appChecks, botRecommendation, runDoctor } from "../workflow/lib/doctor.mjs";
 import { runAgent } from "../workflow/lib/dispatch.mjs";
-import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, nextIdentityStep, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
+import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, isAgentSession, nextIdentityStep, paseoLaunchPath, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 
 const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" });
@@ -105,8 +105,21 @@ test("cli: identity session and keys write only local, ignored files", () => {
   const settings = JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8"));
   assert.equal(settings.env.PATH.split(path.delimiter)[0], WRAPPER_DIR);
   assert.match(fs.readFileSync(path.join(repo, ".gitignore"), "utf8"), /\.claude\/settings\.local\.json/);
-  const codex = run("identity", "session", "--provider", "codex");
-  assert.match(codex.stdout, /PATH=/);
+  // Re-running after a stale wrapper path strips the old one instead of duplicating it.
+  settings.env.PATH = `/old/copy/workflow/identity/bin${path.delimiter}${settings.env.PATH}`;
+  fs.writeFileSync(path.join(repo, ".claude", "settings.local.json"), JSON.stringify(settings));
+  assert.equal(run("identity", "session", "--provider", "claude").status, 0);
+  const cleaned = JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8")).env.PATH.split(path.delimiter);
+  assert.equal(cleaned[0], WRAPPER_DIR);
+  assert.ok(!cleaned.includes("/old/copy/workflow/identity/bin"));
+  // --shell / --profile works idempotently for any provider (agy, codex, Paseo) and inserts before `exec`.
+  const profile = path.join(repo, ".zprofile");
+  fs.writeFileSync(profile, "export FOO=1\nexec zsh\n");
+  const sh = run("identity", "session", "--shell", "--profile", profile);
+  assert.equal(sh.status, 0, sh.stderr);
+  const p1 = fs.readFileSync(profile, "utf8");
+  assert.ok(p1.indexOf(WRAPPER_DIR) > 0 && p1.indexOf(WRAPPER_DIR) < p1.indexOf("exec zsh"));
+  assert.equal(upsertShellWrapper(profile, WRAPPER_DIR).changed, false);
   const notKey = path.join(repo, "x.pem");
   fs.writeFileSync(notKey, "hello");
   const bad = run("identity", "keys", "--client-id", "Iv1.abc", "--pem", notKey, "--slug", "my-bot");
@@ -169,7 +182,7 @@ test("identity: the guide's Next line names the first thing left, in order", () 
   assert.match(next({ facts: { app, installed: true, error: "http", detail: "HTTP 502" } }), /could not be asked/);
   assert.match(next({ perms: [{ name: "issues", want: "write", have: "read" }] }), /missing permissions/);
   assert.equal(next({ config: { identity: "human" } }), "apm-flow identity keys --slug my-bot");
-  assert.equal(next({ ghFirst: false, provider: "codex" }), "apm-flow identity session --provider codex");
+  assert.equal(next({ ghFirst: false, provider: "codex" }), "apm-flow identity session --shell");
   assert.equal(next({ gitViaGh: false }), "gh auth setup-git");
   assert.match(next({}), /^nothing/);
   for (const helper of ["!/opt/homebrew/bin/gh auth git-credential", "!'/usr/bin/gh' auth git-credential", '!"C:/gh.exe" auth  git-credential']) assert.ok(GH_HELPER_RE.test(helper), helper);
@@ -202,4 +215,80 @@ test("cli: setup stops with the exact next step, before writing anything", () =>
   r = run("--prune-labels", "--dry-run");
   assert.equal(r.status, 1);
   assert.match(r.stdout, /STOP this repository has no GitHub remote/);
+});
+
+test("identity wrapper: passes through in human shells and non-app repos, activates in agent sessions", () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wrap-bin-"));
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wrap-repo-"));
+  fs.writeFileSync(path.join(bin, "gh"), '#!/bin/sh\necho "REAL_GH token=${GH_TOKEN:-none}"\n', { mode: 0o755 });
+  const baseEnv = { PATH: `${WRAPPER_DIR}${path.delimiter}${bin}${path.delimiter}${process.env.PATH}`, HOME: repo };
+  // 1. Human shell (no agent env vars): passes straight through.
+  const human = spawnSync(path.join(WRAPPER_DIR, "gh"), ["--version"], { cwd: repo, encoding: "utf8", env: baseEnv });
+  assert.equal(human.status, 0, human.stderr);
+  assert.equal(human.stdout.trim(), "REAL_GH token=none");
+  // 2. Agent session outside an identity: app repo: passes through transparently.
+  const agyNonApp = spawnSync(path.join(WRAPPER_DIR, "gh"), ["--version"], { cwd: repo, encoding: "utf8", env: { ...baseEnv, ANTIGRAVITY_AGENT: "1" } });
+  assert.equal(agyNonApp.status, 0, agyNonApp.stderr);
+  assert.equal(agyNonApp.stdout.trim(), "REAL_GH token=none");
+  // 3. Explicit APM_IDENTITY=human overrides agent session env vars.
+  const overrideHuman = spawnSync(path.join(WRAPPER_DIR, "gh"), ["--version"], { cwd: repo, encoding: "utf8", env: { ...baseEnv, ANTIGRAVITY_AGENT: "1", APM_IDENTITY: "human" } });
+  assert.equal(overrideHuman.status, 0, overrideHuman.stderr);
+  assert.equal(overrideHuman.stdout.trim(), "REAL_GH token=none");
+  // A second wrapper copy on PATH (dev clone + global install) must not be mistaken for the real gh: they would exec each other.
+  const other = path.join(repo, "other", "workflow", "identity", "bin");
+  fs.mkdirSync(other, { recursive: true });
+  fs.copyFileSync(path.join(WRAPPER_DIR, "gh"), path.join(other, "gh"));
+  fs.chmodSync(path.join(other, "gh"), 0o755);
+  const twoCopies = spawnSync(path.join(WRAPPER_DIR, "gh"), ["--version"], { cwd: repo, encoding: "utf8", timeout: 10_000, env: { ...baseEnv, PATH: `${WRAPPER_DIR}${path.delimiter}${other}${path.delimiter}${bin}${path.delimiter}${process.env.PATH}`, ANTIGRAVITY_AGENT: "1" } });
+  assert.equal(twoCopies.status, 0, twoCopies.stderr || String(twoCopies.error));
+  assert.equal(twoCopies.stdout.trim(), "REAL_GH token=none");
+  assert.equal(isAgentSession({}), false);
+  assert.equal(isAgentSession({ ANTIGRAVITY_AGENT: "1" }), true);
+  assert.equal(isAgentSession({ ANTIGRAVITY_AGENT: "1", APM_IDENTITY: "human" }), false);
+
+  // Paseo config.json env.PATH sync.
+  const paseoCfg = path.join(repo, "config.json");
+  fs.writeFileSync(paseoCfg, JSON.stringify({ agents: { providers: { antigravity: { env: { PATH: "/old/workflow/identity/bin:/opt/homebrew/bin" } }, claude: {} } } }));
+  const upd = updatePaseoConfigWrapper(paseoCfg, WRAPPER_DIR, { providers: ["claude", "codex", "antigravity"], basePath: "/opt/homebrew/bin:/usr/bin" });
+  assert.deepEqual(upd.updated.sort(), ["antigravity", "claude", "codex"]);
+  const written = JSON.parse(fs.readFileSync(paseoCfg, "utf8")).agents.providers;
+  const nextPath = written.antigravity.env.PATH.split(path.delimiter);
+  assert.equal(nextPath[0], WRAPPER_DIR);
+  assert.ok(!nextPath.includes("/old/workflow/identity/bin"));
+  // Providers without env.PATH get the full base PATH (Paseo does not expand $PATH).
+  assert.equal(written.claude.env.PATH, [WRAPPER_DIR, "/opt/homebrew/bin", "/usr/bin"].join(path.delimiter));
+  assert.equal(written.codex.env.PATH, written.claude.env.PATH);
+  assert.deepEqual(updatePaseoConfigWrapper(paseoCfg, WRAPPER_DIR, { providers: ["claude", "codex", "antigravity"], basePath: "/x" }).updated, []);
+  // paseo-launch.sh PATH is read with $HOME expanded.
+  const launch = path.join(repo, "paseo-launch.sh");
+  fs.writeFileSync(launch, '#!/bin/bash\nexport PATH="$HOME/.local/bin:/usr/bin"\nexec paseo daemon run\n');
+  assert.equal(paseoLaunchPath(launch, "/Users/me"), "/Users/me/.local/bin:/usr/bin");
+});
+
+test("doctor: identity.wrappers distinguishes human shell from agent session", () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-doc-wrap-"));
+  spawnSync("git", ["init", "-q"], { cwd: repo });
+  spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/web.git"], { cwd: repo });
+  fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
+  const tpl = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
+  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), tpl);
+  fs.writeFileSync(path.join(repo, ".github", "apm.yml"), "identity: app\nappSlug: my-bot\n");
+  const baseProbe = {
+    run: (c) => ({ ok: true, out: c === "gh" ? "gh version 2.69.0" : "git version 2.40.0" }),
+    which: () => "/opt/homebrew/bin/gh",
+    exists: () => true,
+    read: () => "# Verifier memory\n\n## Invariants\n\n## Always check\n\n## Recurring pitfalls\n\n## Intentional (not bugs)\n",
+  };
+  // Human shell with configured wrapper locations -> ok with clear explanation.
+  const humanConfigured = runDoctor({ cwd: repo, offline: true, probe: { ...baseProbe, isAgentSession: () => false, wrapperLocations: () => [".claude/settings.local.json"] } }).find((r) => r.id === "identity.wrappers");
+  assert.equal(humanConfigured.ok, true);
+  assert.match(humanConfigured.detail, /human shell uses .*expected.*configured in \.claude\/settings\.local\.json/);
+  // Human shell with no wrapper configured anywhere -> FAIL with clear explanation.
+  const humanUnconfigured = runDoctor({ cwd: repo, offline: true, probe: { ...baseProbe, isAgentSession: () => false, wrapperLocations: () => [] } }).find((r) => r.id === "identity.wrappers");
+  assert.equal(humanUnconfigured.ok, false);
+  assert.match(humanUnconfigured.detail, /human shell uses .*expected here.*no agent-session wrapper config found/);
+  // Inside an agent session without wrapper on PATH -> FAIL (would write as human login).
+  const agentMissing = runDoctor({ cwd: repo, offline: true, probe: { ...baseProbe, isAgentSession: () => true, wrapperLocations: () => [".claude/settings.local.json"] } }).find((r) => r.id === "identity.wrappers");
+  assert.equal(agentMissing.ok, false);
+  assert.match(agentMissing.detail, /inside an agent session/);
 });

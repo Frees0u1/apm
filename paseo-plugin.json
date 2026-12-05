@@ -3,6 +3,7 @@
   "name": "APM",
   "description": "Agent Program Manager: a board for human + AI agent development workflows. Drag issues across state-label columns and triage pull requests with a facts-only summary and commit-pinned approve. Every write uses your own gh login.",
   "media": [],
+  "build": [["npm", "ci", "--include=dev", "--ignore-scripts"]],
   "requirements": {
     "paseo": ">=0.18.2"
   }
