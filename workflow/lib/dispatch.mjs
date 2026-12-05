@@ -115,7 +115,8 @@ export function blockerFor(result, prefix = "") {
 export const needsBlocker = (result, itemsSinceStart) =>
   stateAfter(result.status) === "Blocked" && !itemsSinceStart.some((i) => phaseOf(i.body) === "needs-user" || isBlockerNote(i.body));
 
-export function prompt(job, config, cwd) {
+// spawned: started by the overseer with `apm-flow spawn`, which neither posts its report nor removes its worktree.
+export function prompt(job, config, cwd, { spawned = false } = {}) {
   if (job.phase === "land" && !job.issue) {
     return [
       `Land PR #${job.pr} using workflow/spec/landing.md. This PR has no linked issue. Record progress and blockers on the PR itself.`,
@@ -130,11 +131,14 @@ export function prompt(job, config, cwd) {
   return [
     `Use the apm-work-issue skill and run its "${job.phase}" phase for ${target}.`,
     `You are in the worktree ${cwd} on branch ${branchFor(config.branchPrefix, job.issue)}.`,
-    "Do not switch the branch of the primary checkout. The dispatcher removes the worktree after a done result.",
+    spawned
+      ? "Do not switch the branch of the primary checkout. After a merge, remove the worktree and branch yourself as the skill's land phase says for an interactive run."
+      : "Do not switch the branch of the primary checkout. The dispatcher removes the worktree after a done result.",
     // Said plainly, so a provider's permission check sees who authorized the merge (landing.md).
     ...(job.phase === "land" ? [`${job.approvedBy || "A maintainer"} approved PR #${job.pr}${job.headSha ? ` at ${job.headSha}` : ""}; that approval authorizes you to merge it.`] : []),
     "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.",
     `Your last message ends with the one \`\`\`apm-report block the skill describes (role ${roleFor(job)}).`,
+    ...(spawned ? [`Post that message with \`apm-flow report post --issue ${job.issue}\` (stdin) before you end: the overseer reads your report only from GitHub.`] : []),
   ].join("\n");
 }
 
@@ -204,12 +208,7 @@ function removeWorktree(config, root, issue) {
 export function runAgent(provider, args, cwd, logFile, timeoutMs, { bot = false } = {}) {
   const out = fs.openSync(logFile, "a");
   return new Promise((resolve) => {
-    // Agents the dispatcher starts are workers, never the overseer, so the overseer guard must not apply to them.
-    const env = { ...process.env };
-    delete env.APM_ROLE;
-    // identity: app: the agent runs in a worktree, where the primary checkout's session settings do not apply,
-    // so the gh wrapper goes first on its PATH here.
-    if (bot) env.PATH = [WRAPPER_DIR, ...(env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR)].join(path.delimiter);
+    const env = workerEnv(bot);
     const child = spawn(args[0], args.slice(1), { cwd, env, stdio: ["ignore", out, out] });
     const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
     const done = (code, extra = "") => {
@@ -292,6 +291,25 @@ export async function dispatch(config, { dryRun = false, doctor } = {}) {
   }
 }
 
+// The provider's command line for a run: its permission mode, the prompt, model and effort, then agy's rules for the
+// role (issue #58) or this clone's local permission profile. Shared by dispatch and `apm-flow spawn`.
+export function agentArgs(config, root, provider, job, cwd, text) {
+  const cmdTemplate = applyPermissionMode(provider.command, provider, config.dispatch.permissionMode);
+  const command = expandCommand(cmdTemplate, { prompt: text, model: job.model || "", effort: job.effort || "", cwd });
+  return isAgy(provider)
+    ? withSettings(command, () => settingsFor(config, provider, agentRole(job), cwd))
+    : applyLocalPermissions(command, provider.name, supportsLocalPermissions(cmdTemplate, provider.name) ? readPermissions(root, provider.name) : null);
+}
+
+// The environment of a worker: never the overseer guard (APM_ROLE), and with identity: app the gh wrapper first on
+// PATH, since the primary checkout's session settings do not apply in a worktree.
+export function workerEnv(bot = false, base = process.env) {
+  const env = { ...base };
+  delete env.APM_ROLE;
+  if (bot) env.PATH = [WRAPPER_DIR, ...(env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR)].join(path.delimiter);
+  return env;
+}
+
 // The role a dispatched run plays: a land run is the lander, every other phase the implementer (its agy rules differ).
 export const agentRole = (job) => (job.phase === "land" ? "lander" : "implementer");
 
@@ -355,11 +373,7 @@ async function handle(job, { config, root, dir, gh, provider, state, log, notify
     }
   };
   // Built before any label moves: agy's rules for this role (issue #58) can fail on a broken settings file.
-  const cmdTemplate = applyPermissionMode(provider.command, provider, config.dispatch.permissionMode);
-  const command = expandCommand(cmdTemplate, { prompt: prompt(job, config, cwd), model: job.model || "", effort: job.effort || "", cwd });
-  const args = isAgy(provider)
-    ? withSettings(command, () => settingsFor(config, provider, agentRole(job), cwd))
-    : applyLocalPermissions(command, provider.name, supportsLocalPermissions(cmdTemplate, provider.name) ? readPermissions(root, provider.name) : null);
+  const args = agentArgs(config, root, provider, job, cwd, prompt(job, config, cwd));
   if (!standalone) gh.setState(job.issue, STATES, "Working");
   // A revise works on the PR too: it leaves the maintainer's review list until it waits on approval again (issue #27).
   if (job.phase === "revise" && job.pr) gh.setState(job.pr, STATES, "Working");
