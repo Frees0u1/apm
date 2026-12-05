@@ -37,6 +37,7 @@ export function makeGh(root) {
     return labelers.get(key);
   };
   const openIssues = () => list("repos/{owner}/{repo}/issues?state=open&per_page=100").filter((i) => !i.pull_request);
-  const openPrs = () => json("pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,headRefName,headRefOid,isDraft,author,labels") || [];
-  return { gh, json, list, issueItems, prItems, headAt, setState, comment, labeler, openIssues, openPrs };
+  const defaultBranch = () => json("api", "repos/{owner}/{repo}")?.default_branch;
+  const openPrs = () => json("pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,reviewDecision,author,labels") || [];
+  return { gh, json, list, issueItems, prItems, headAt, setState, comment, labeler, openIssues, openPrs, defaultBranch };
 }

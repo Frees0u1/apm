@@ -123,6 +123,44 @@ export type Settings = z.infer<typeof settingsSchema>;
 export const importLegacy = (current: Settings, found: Pick<Settings, "repos" | "ghUser" | "ghPath"> | null): Settings =>
   ({ ...current, ...(found && !current.repos.length ? found : {}), legacyImported: true });
 export const apmSettings = defineSettings({ id: "apm", scope: "host", version: 1, schema: settingsSchema });
+// Board view choices, kept apart from the settings the Settings form edits (docs/design.md 7.1): saving one never
+// conflicts with or resets the other. collapsed: repositories whose lane is collapsed.
+export const viewSchema = z.object({ collapsed: z.array(z.string()).default([]) });
+export const apmView = defineSettings({ id: "apm-view", scope: "host", version: 1, schema: viewSchema });
+
+/* ---------- Overseer status per repository (docs/design.md section 7) ---------- */
+
+export const OVERSEER_STATES = ["stopped", "paused", "running", "scheduled", "off", "unknown"] as const;
+export type OverseerState = (typeof OVERSEER_STATES)[number];
+export const overseerSchema = z.object({
+  repo: z.string(),
+  state: z.enum(OVERSEER_STATES),
+  // What qualifies the state: "quota", "overseer online", or the last sign of life for off.
+  detail: z.string().nullable(),
+  // The overseer lock (overseer.json), fresh or stale; null when there is none.
+  host: z.string().nullable(),
+  since: z.string().nullable(),
+  seen: z.string().nullable(),
+  // The overseer's watch runs (watch.json held by the current overseer, its process alive on this host).
+  watching: z.boolean(),
+  // The scheduled dispatcher's last run (dispatch.json lastRunAt), ISO.
+  dispatcherAt: z.string().nullable(),
+  // The PAUSED reason when paused; otherwise the cached usage per provider; null when none is cached.
+  quota: z.string().nullable(),
+  // Every issue or PR number the overseer and the dispatcher dispatched on this host, from their records.
+  dispatched: z.array(z.number()),
+  // Where the records were read: the state directory, or null when this host has none for the repository.
+  dir: z.string().nullable(),
+});
+export type Overseer = z.infer<typeof overseerSchema>;
+export const overseers = defineRpc({ name: "apm.overseers", input: z.object({}), output: z.object({ overseers: z.array(overseerSchema) }) });
+// The dispatched items that are still open, for the overseer sheet; closed ones are only counted.
+export const dispatchedItemSchema = z.object({ number: z.number(), title: z.string(), url: z.string(), updatedAt: z.string(), pr: z.boolean(), state: z.string().nullable() });
+export const overseerItems = defineRpc({
+  name: "apm.overseer.items",
+  input: z.object({ repo: z.string() }),
+  output: z.object({ open: z.array(dispatchedItemSchema) }),
+});
 
 // One repository's workflow, resolved from its .github/apm.yml (server/workflow.ts). Defaults are the kit's.
 export const workflowSchema = z.object({

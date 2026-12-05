@@ -1,0 +1,226 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import YAML from "yaml";
+import { AGY_SETTINGS_PATH, AGY_SETTINGS_TEMPLATE, isAgy, removeDirSettings, renderProblems, renderRules, settingsFor, settingsSource, validateSettings, wildcardRules, withSettings, writeRoleSettings } from "../workflow/lib/agysettings.mjs";
+import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { agentRole } from "../workflow/lib/dispatch.mjs";
+import { agySettingsCheck } from "../workflow/lib/doctor.mjs";
+import { PROVIDERS, resolveProvider } from "../workflow/lib/providers.mjs";
+import { plan } from "../workflow/lib/review.mjs";
+import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
+
+const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=octocat", "-c", "user.email=octocat@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+const shipped = { kit: read(AGY_SETTINGS_TEMPLATE), repository: read(path.join(PACKAGE_ROOT, AGY_SETTINGS_PATH)) };
+const vars = { repo: "/r", worktree: "/r/.worktrees/issue-1", state: "/s", skills: "/k", test: "npm test", setup: "npm ci", deploy: "" };
+
+test("agy settings: the kit's defaults and this repository's file are valid, narrow, and keep the verifier read-only", () => {
+  for (const [name, spec] of Object.entries(shipped)) {
+    assert.deepEqual(validateSettings(spec), [], name);
+    assert.deepEqual(wildcardRules(spec), [], name);
+    for (const role of ["verifier", "reviewer", "planner"]) {
+      const { allow } = renderRules(spec, role, vars);
+      assert.ok(allow.includes("read_file(/r)") && allow.includes("command(git status)") && allow.some((r) => r.startsWith("command(regex:gh api repos/")), `${name} ${role}`);
+      // Prefix rules that would also allow writes or running commands are not in the read set.
+      for (const wide of ["command(gh api)", "command(git diff)", "command(git show)", "command(git log)", "command(git grep)"]) assert.ok(!allow.includes(wide), `${name} ${role} ${wide}`);
+      assert.ok(!allow.some((r) => r.startsWith("write_file(")), `${name} ${role} writes`);
+      assert.ok(!allow.some((r) => /^command\((npm|node|git (push|commit)|gh pr (create|merge))\b/.test(r)), `${name} ${role} runs code or writes`);
+    }
+    for (const role of ["implementer", "lander"]) {
+      const { allow } = renderRules(spec, role, vars);
+      assert.ok(allow.includes("write_file(/r/.worktrees/issue-1)") && allow.includes("command(git push)") && allow.some((r) => r.startsWith("command(npm test")), `${name} ${role}`);
+      assert.ok(!allow.includes("write_file(/r)"), `${name} ${role} writes only its worktree`);
+    }
+    assert.ok(!renderRules(spec, "implementer", vars).allow.includes("command(gh pr merge)"), `${name}: only the lander merges`);
+    assert.ok(renderRules(spec, "lander", vars).allow.includes("command(gh pr merge)"), name);
+    assert.ok(!renderRules(spec, "verifier", vars).allow.includes("command(apm-flow quota)"), `${name}: quota set writes`);
+    // An implementer runs its setup and starts the round-two reviewers review plan returns; the lander deploys.
+    const impl = renderRules(spec, "implementer", vars).allow;
+    assert.ok(impl.includes("command(npm ci)"), `${name}: setup`);
+    assert.ok(impl.includes("command(gh api)"), `${name}: implementers write through gh api`);
+    // Starting headless agents would also allow their permission-bypass flags: the review group is defined but no role
+    // has it by default; it still covers the reviewer commands review plan returns, for a maintainer who opts in.
+    for (const role of Object.keys(spec.roles)) assert.ok(!spec.roles[role].includes("review"), `${name}: ${role} has review`);
+    for (const p of ["agy", "claude", "codex"]) {
+      const [bin, sub] = PROVIDERS[p].review.command;
+      assert.ok(spec.groups.review.allow.includes(`command(${bin} ${sub})`), `${name}: ${p} reviewer`);
+    }
+    assert.ok(renderRules(spec, "lander", { ...vars, deploy: "./deploy.sh" }).allow.includes("command(./deploy.sh)"), `${name}: deploy`);
+    assert.ok(!renderRules(spec, "implementer", { ...vars, deploy: "./deploy.sh" }).allow.includes("command(./deploy.sh)"), `${name}: only the lander deploys`);
+    // No real home paths, logins or emails in the committed files: paths are placeholders.
+    assert.doesNotMatch(JSON.stringify(spec), /\/Users\/|\/home\/|@[a-z0-9-]+\.[a-z]/i, name);
+  }
+});
+
+// agy matches a regex: rule against the whole command line (RE2; these patterns read the same in JavaScript).
+const lineRule = (spec, prefix) => {
+  const rule = spec.groups.read.allow.find((r) => r.startsWith(`command(regex:${prefix}`));
+  return new RegExp(`^(?:${rule.slice("command(regex:".length, -1)})$`);
+};
+
+test("agy settings: the read rules for git history and gh api refuse their write flags in any position", () => {
+  for (const [name, spec] of Object.entries(shipped)) {
+    const git = lineRule(spec, "git ");
+    for (const ok of ["git diff origin/main...HEAD", "git diff origin/main...HEAD --stat", "git diff --stat HEAD~1 -- README.md", "git log -1 --oneline", "git log -3 --format=%h%x09%s", "git show HEAD:README.md", "git diff-tree --no-commit-id --name-only -r origin/main"]) assert.match(ok, git, `${name}: ${ok}`);
+    // agy matches the raw line before the shell expands it: quotes, braces and globs could rebuild a refused word.
+    const rebuilt = ["git diff HEAD~1 --o''utput=/tmp/x", 'git diff "--out"put=/tmp/x', "git diff --o{u,u}tput=/tmp/x", "git diff --o\\utput=/tmp/x", "git diff --outp*=/tmp/x", "git diff --outp?t=/tmp/x", "git diff --outp[u]t=/tmp/x", "git diff ^nothing", "git diff HEAD^..HEAD", "git log -1 --format='%h %s'"];
+    for (const no of ["git diff HEAD~1 --output=/tmp/x", "git show --out=/tmp/x HEAD", "git log --o=/tmp/x", "git grep -Ofoo x", "git diff HEAD; rm -rf x", "git log > /tmp/x", "git log $(rm x)", "git show `id`", "git diff HEAD|sh", ...rebuilt]) assert.doesNotMatch(no, git, `${name}: ${no}`);
+    // Every gh read command, matched as one line; none takes --jq, -q, --template or --web.
+    const ghRules = spec.groups.read.allow.filter((r) => r.startsWith("command(regex:gh ")).map((r) => new RegExp(`^(?:${r.slice("command(regex:".length, -1)})$`));
+    const anyGh = (line) => ghRules.some((re) => re.test(line));
+    const allowed = [
+      "gh api repos/{owner}/{repo}/issues/58/comments --paginate",
+      "gh api repos/o/r/pulls/66/reviews --paginate",
+      "gh api repos/o/r/pulls/66/comments",
+      "gh api repos/o/r/contents/.github/apm.example.yml",
+      "gh pr view 66 --json state,headRefOid",
+      "gh pr view 66 --comments",
+      "gh issue view 58 --json body,comments",
+      "gh pr diff 66 --name-only",
+      "gh pr checks 66",
+      "gh run view 123 --log-failed",
+      "gh run list --branch main --limit 3",
+    ];
+    for (const ok of allowed) assert.ok(anyGh(ok), `${name}: ${ok}`);
+    // gh's jq and templates read the environment, where the identity wrapper puts the App token (GH_TOKEN).
+    const leaks = ["gh api repos/o/r --jq env", "gh api repos/o/r -q env", "gh api repos/o/r --jq '$ENV'", "gh api repos/o/r --jq 'env.GH_TOKEN'", "gh api repos/o/r --jq .number", "gh pr view 66 --json state --jq env", "gh pr view 66 --json state -q env", "gh pr view 66 --json state --template x", "gh issue view 58 --json body --jq env", "gh pr checks 66 --json name --jq env", "gh run view 1 --json jobs --jq env", "gh run list --json name --jq env", "gh run list --branch --jq=env", "gh run list --branch=x --jq env", "gh api repos/o/r --include", "gh auth token", "gh pr view 66 --web"];
+    const expands = ["gh api repos/o/r --jq {.a,-XPOST}", "gh api repos/{o,-XPOST}/r", "gh api repos/o/r/* --paginate", "gh pr view {66,--web}"];
+    const writes = ["gh api -X POST repos/o/r/issues/1/comments", "gh api repos/o/r/issues/1/comments -f body=x", "gh api repos/o/r/pulls/1/merge --method PUT", "gh api repos/o/r/issues/1 --input f.json", "gh api graphql -f query=x", "gh api repos/o/r;rm x", "gh api repos/../user", "gh api repos/o/r/../../user", "gh pr view 66 > /tmp/y"];
+    for (const no of [...leaks, ...expands, ...writes]) assert.ok(!anyGh(no), `${name}: ${no}`);
+  }
+});
+
+test("agy settings: placeholders fill in, a rule with an empty one is left out, an unknown role is an error", () => {
+  const spec = { groups: { a: { allow: ["read_file({repo})", "command({test})", "read_file({repo})"], deny: ["command(sudo)"] } }, roles: { verifier: ["a"] } };
+  assert.deepEqual(renderRules(spec, "verifier", vars), { allow: ["read_file(/r)", "command(npm test)"], deny: ["command(sudo)"] });
+  assert.deepEqual(renderRules(spec, "verifier", { ...vars, test: "" }).allow, ["read_file(/r)"]);
+  assert.throws(() => renderRules(spec, "lander", vars), /no rules for role "lander"/);
+  // A deny rule is never dropped: that would widen access.
+  const denies = { groups: { a: { allow: [], deny: ["command({test})"] } }, roles: { verifier: ["a"] } };
+  assert.throws(() => renderRules(denies, "verifier", { ...vars, test: "" }), /deny rule "command\(\{test\}\)" has an empty placeholder/);
+});
+
+test("agy settings: validation names each problem; wildcards are found", () => {
+  assert.deepEqual(validateSettings([]), ["the file must be a JSON object"]);
+  const all = Object.fromEntries(["implementer", "lander", "verifier", "reviewer", "planner"].map((r) => [r, ["toString"]]));
+  assert.ok(validateSettings({ groups: {}, roles: all }).includes('roles.verifier names an unknown group "toString"'));
+  const bad = validateSettings({ groups: { a: { allow: "read_file(/x)" }, b: { allow: ["oops", "read_file({home})"] } }, roles: { verifier: ["c"], lander: "a", reviewer: [], planner: [] } });
+  assert.ok(bad.includes("roles has no entry for implementer"));
+  assert.ok(bad.includes("groups.a.allow must be a list of rules"));
+  assert.ok(bad.includes('roles.verifier names an unknown group "c"'));
+  assert.ok(bad.includes("roles.lander must be a list of group names"));
+  assert.ok(bad.includes('"oops" is not an action(target) rule'));
+  assert.ok(bad.includes('"read_file({home})" uses an unknown placeholder {home}'));
+  assert.ok(validateSettings({ groups: { a: { allow: ["read_file({repo}/..)", "read_file(../x)", "read_file(/a..b)"] } }, roles: {} }).includes('"read_file(../x)" climbs out with ..: name the directory itself'));
+  assert.equal(validateSettings({ groups: { a: { allow: ["read_file({repo}/..)", "read_file(/a..b)"] } }, roles: {} }).filter((p) => p.includes("climbs")).length, 1);
+  // Deny lists do not count: denying everything is safe.
+  assert.deepEqual(wildcardRules({ groups: { a: { allow: ["read_file(*)", "command( * )", "write_file(/)", "command(**)", "read_file(/**)", "command(git diff)"], deny: ["command(*)"] } } }), ["read_file(*)", "command( * )", "write_file(/)", "command(**)", "read_file(/**)"]);
+});
+
+test("agy settings: --settings is added once, never over a command's own", () => {
+  assert.deepEqual(withSettings(["agy", "-p", "x"], "/s/f.json"), ["agy", "-p", "x", "--settings", "/s/f.json"]);
+  assert.deepEqual(withSettings(["agy", "--settings", "/mine.json"], "/s/f.json"), ["agy", "--settings", "/mine.json"]);
+  assert.deepEqual(withSettings(["agy", "--settings=/mine.json"], "/s/f.json"), ["agy", "--settings=/mine.json"]);
+  assert.deepEqual(withSettings(["agy", "--settings=/mine.json"], () => { throw new Error("settings should not be generated"); }), ["agy", "--settings=/mine.json"]);
+  assert.deepEqual(withSettings(["claude", "-p"], null), ["claude", "-p"]);
+  assert.deepEqual(withSettings(["agy", "-p", "--", "the prompt"], "/s/f.json"), ["agy", "-p", "--settings", "/s/f.json", "--", "the prompt"]);
+  assert.equal(settingsFor({}, { name: "claude", command: ["claude", "-p"] }, "verifier", process.cwd()), null);
+  assert.ok(isAgy({ name: "gemini", command: ["agy", "-p", "{prompt}"] }));
+  assert.ok(isAgy({ name: "gemini", command: ["/opt/bin/agy", "-p"] }));
+  assert.ok(!isAgy({ name: "claude", command: ["claude"] }));
+  assert.deepEqual(["implement", "revise", "land"].map((phase) => agentRole({ phase })), ["implementer", "implementer", "lander"]);
+});
+
+test("agy settings: review plan gives an agy reviewer the settings file, other providers none", () => {
+  const template = YAML.parse(fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8"));
+  const { config } = parseConfig(YAML.stringify({ ...template, review: { ...template.review, providers: ["agy:gemini", "claude"], maxReviewers: 2 } }));
+  const asked = [];
+  const slices = plan(config, ["server/a.ts", "README.md"], { base: "origin/main", settingsFor: (p) => (asked.push(p.name), p.name === "agy" ? "/s/reviewer.json" : null) });
+  const agy = slices.find((s) => s.provider === "agy:gemini");
+  const claude = slices.find((s) => s.provider === "claude");
+  assert.deepEqual(agy.command.slice(-2), ["--settings", "/s/reviewer.json"]);
+  assert.ok(agy.command.includes("plan"));
+  assert.ok(!claude.command.includes("--settings"));
+  assert.deepEqual(asked.sort(), ["agy", "claude"]);
+  assert.equal(resolveProvider(config, "agy:gemini").name, "agy");
+});
+
+test("agy settings: written per role and directory with real absolute paths, from the repository's file or the kit's", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-agy-")); // /tmp is a symlink on macOS: agy checks real paths
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-agy-state-"));
+  const saved = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = state;
+  try {
+    git(root, "init", "-q");
+    git(root, "commit", "-q", "--allow-empty", "-m", "init");
+    git(root, "worktree", "add", "-q", "-b", "agent/issue-1", ".worktrees/issue-1");
+    const wt = path.join(root, ".worktrees", "issue-1");
+    const config = { commands: { test: "npm test" }, providers: {} };
+    assert.equal(settingsSource(root).source, "kit");
+    const file = writeRoleSettings(config, "implementer", wt);
+    // A filled-in value that opens everything is refused: a skills directory of "/" or the home directory.
+    for (const user of ["/", "~"]) assert.throws(() => writeRoleSettings({ ...config, providers: { agy: { skillsDir: { user } } } }, "implementer", wt), /would allow everything on this machine/);
+    const real = fs.realpathSync(root);
+    assert.ok(file.startsWith(fs.realpathSync(state)) || file.startsWith(state));
+    const { permissions } = read(file);
+    assert.ok(permissions.allow.includes(`read_file(${real})`));
+    assert.ok(permissions.allow.includes(`write_file(${path.join(real, ".worktrees", "issue-1")})`));
+    assert.ok(permissions.allow.includes("command(npm test)"));
+    assert.ok(permissions.allow.every((r) => !/\{(repo|worktree|state|skills|test|setup|deploy)\}/.test(r))); // a regex rule keeps its literal \{owner\}
+    assert.equal(permissions.deny, undefined);
+    // Another role in the same directory gets its own file; the repository's file wins over the kit's.
+    fs.mkdirSync(path.join(root, ".github", "apm"), { recursive: true });
+    fs.writeFileSync(path.join(root, AGY_SETTINGS_PATH), JSON.stringify({ groups: { r: { allow: ["read_file({worktree})"], deny: ["command(sudo)"] } }, roles: { verifier: ["r"], reviewer: ["r"], planner: ["r"], implementer: [], lander: ["r"] } }));
+    const verifier = writeRoleSettings(config, "verifier", wt);
+    assert.notEqual(verifier, file);
+    assert.deepEqual(read(verifier), { permissions: { allow: [`read_file(${path.join(real, ".worktrees", "issue-1")})`], deny: ["command(sudo)"] } });
+    assert.deepEqual(read(writeRoleSettings(config, "implementer", wt)), { permissions: { allow: [] } });
+    assert.throws(() => writeRoleSettings(config, "setup", wt), /no rules for role "setup"/);
+    // A file without a role is refused before any run uses it.
+    fs.writeFileSync(path.join(root, AGY_SETTINGS_PATH), JSON.stringify({ groups: { r: { allow: [] } }, roles: { verifier: ["r"] } }));
+    assert.throws(() => writeRoleSettings(config, "verifier", wt), /roles has no entry for implementer, lander, reviewer, planner/);
+    // Doctor renders every role on this machine: a deny rule with an empty placeholder fails there, not mid-dispatch.
+    const roles = Object.fromEntries(["implementer", "lander", "verifier", "reviewer", "planner"].map((r) => [r, ["d"]]));
+    fs.writeFileSync(path.join(root, AGY_SETTINGS_PATH), JSON.stringify({ groups: { d: { allow: [], deny: ["command({deploy})"] } }, roles }));
+    assert.match(renderProblems(config, wt)[0], /deny rule "command\(\{deploy\}\)" has an empty placeholder/);
+    assert.deepEqual(renderProblems({ ...config, commands: { deploy: "./deploy.sh" } }, wt), []);
+    // Removing a worktree removes the files written for it, and only those.
+    const folder = path.dirname(file);
+    const before = fs.readdirSync(folder).length;
+    fs.writeFileSync(path.join(folder, "verifier-00000000.json"), "{}");
+    removeDirSettings(root, wt);
+    assert.deepEqual(fs.readdirSync(folder), ["verifier-00000000.json"]);
+    assert.ok(before >= 2);
+  } finally {
+    if (saved === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = saved;
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(state, { recursive: true, force: true });
+  }
+});
+
+test("doctor: agy.settings fails on a file that does not parse, warns on wildcards and on the kit's defaults", () => {
+  const ok = JSON.stringify(shipped.repository);
+  assert.equal(agySettingsCheck(ok, "repository").ok, true);
+  const broken = agySettingsCheck("{", "repository");
+  assert.equal(broken.ok, false);
+  assert.equal(broken.level, "error");
+  assert.match(broken.detail, /does not parse/);
+  const roles = Object.fromEntries(["implementer", "lander", "verifier", "reviewer", "planner"].map((r) => [r, ["a"]]));
+  const wild = agySettingsCheck(JSON.stringify({ groups: { a: { allow: ["command(*)"] } }, roles }), "repository");
+  assert.deepEqual([wild.ok, wild.level], [false, "warn"]);
+  assert.match(wild.detail, /command\(\*\)/);
+  const chained = agySettingsCheck(ok, "repository", [], { setup: "npm ci && npm run build" });
+  assert.deepEqual([chained.ok, chained.level], [false, "warn"]);
+  assert.match(chained.detail, /commands\.setup "npm ci && npm run build" is not one plain command/);
+  assert.equal(agySettingsCheck(ok, "repository", [], { test: "npm test && npm run lint", setup: "npm ci" }).ok, true); // this file lists its tests, no {test}
+  const kit = agySettingsCheck(JSON.stringify(shipped.kit), "kit");
+  assert.deepEqual([kit.ok, kit.level], [false, "warn"]);
+  assert.match(kit.detail, /kit's default rules/);
+  const shape = agySettingsCheck(JSON.stringify({ groups: {}, roles: { verifier: ["x"] } }), "repository");
+  assert.deepEqual([shape.ok, shape.level], [false, "error"]);
+});

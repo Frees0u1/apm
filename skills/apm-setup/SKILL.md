@@ -93,16 +93,13 @@ If the maintainer runs the overseer in Claude Code, offer `apm-flow hooks instal
 
 Only if the maintainer wants unattended runs:
 
-- **headless permissions first.** The default commands keep the provider's checks on (Claude Code `acceptEdits`, Codex `workspace-write` sandbox), which block `git push` and `gh` in headless runs. Show the maintainer what to allow, ask before writing to their settings, and add it:
-  - Claude Code: `permissions.allow` entries `"Bash(git push:*)"`, `"Bash(gh:*)"` and the test command (e.g. `"Bash(npm test:*)"`) in `~/.claude/settings.json`, or in the repository's `.claude/settings.json` if they want it per project;
-  - Codex: in `~/.codex/config.toml`, `[sandbox_workspace_write]` with `network_access = true` and the primary checkout's `.git` in `writable_roots`.
-  Then `apm-flow doctor` shows `headless.<provider>` as ok. Never switch to the `--dangerously-…` flags on your own; that is the maintainer's explicit choice (SECURITY.md);
+- For each dispatch provider the maintainer wants to use, run `apm-flow permissions init <provider>` for `agy`, `claude`, or `codex`. It prints a local profile shared by the checkout and its worktrees. Review the provider's example and have the maintainer choose which rules to add for the repository's actual commands. Run `apm-flow doctor` afterward to check the format and common headless prerequisites. Other providers use their own settings.
 
 - set `schedule.jobs` in the maintainer's own `.github/apm.yml` (`dispatch`, `report`, `audit`) and `schedule.intervalMinutes`;
 - run `apm-flow schedule install`. It writes launchd agents on macOS and systemd user timers on Linux, with PATH set explicitly. Elsewhere it prints a crontab line for the maintainer;
 - for desktop notifications, set `notify` (see the comments in the config file).
 
-Never schedule `dispatch` for a repository where an interactive overseer also runs.
+Scheduled dispatch can serve as a fallback on the overseer's host. While the interactive overseer has a fresh claim, dispatch skips the repository. After release or expiration, the next scheduled tick may take over and will hold ownership until it finishes.
 
 ## 9. Bot identity (strongly recommended, `identity: app`)
 

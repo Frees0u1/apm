@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
+import * as agy from "../workflow/lib/agysettings.mjs";
 import * as ci from "../workflow/lib/ci.mjs";
 import { CONFIG_PATH, ensureIgnored, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
 import YAML from "yaml";
@@ -18,6 +19,7 @@ import { hooks } from "../workflow/lib/hooks.mjs";
 import * as ident from "../workflow/lib/identity.mjs";
 import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
+import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, readPermissions, supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
 import { audit, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
 import { allParticipatingProviders, isUnsandboxed, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
 import { DISPATCH_ROLES, EFFORT_LEVELS, effortForIssue, effortForRole, MODEL_ROLES, modelFor, modelForRole, modelListFor, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
@@ -26,6 +28,7 @@ import * as envelope from "../workflow/lib/report.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
+import { spawnWorker } from "../workflow/lib/spawn.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
 import { repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
@@ -48,6 +51,11 @@ Setup
                                             Without an argument, the tiers, efforts, permissionMode and roles.
                                             --json includes the resolved effort and permissionMode
   doctor [--json] [--offline]               check every requirement; exits 1 with a fix per failure
+  permissions init <agy|claude|codex> [--example]
+                                            create an empty local permission profile or copy the example explicitly
+  permissions path <agy|claude|codex>        locate this repository's local permission profile
+  permissions run <claude|codex> -- <native arguments...>
+                                            launch that provider with this repository's local profile
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
   labels sync [--prune] [--dry-run]         make GitHub labels match the config
   labels check [--json]                     labels and every issue against the rules
@@ -91,6 +99,12 @@ Work
   overseer claim [--id <yours>] [--force] | release <id> | status
                                             one overseer per repository: claim before the loop (refused while
                                             another is online; --force takes over), release at the end
+  spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>]
+        [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run]
+                                            the overseer's way to start a worker from the shell: the run dispatch
+                                            would make (worktree, prompt, model, permissions), detached so it
+                                            outlives the shell call, logged in the state directory and recorded
+                                            in agents.md with its pid; watch wakes you when it ends
   pr-label <pr> <Working|PendingDesign|PendingReview|none>
   ci <pr> [--timeout <minutes>] [--head <sha>] [--json]
                                             wait for CI on the PR's head commit (default 30 min); exit 0 pass or
@@ -105,7 +119,7 @@ Work
                                             apm:report comment) and print one routing line
                                             (a missing v or next is filled in; a wrong next is an error)
   report post --pr <n>|--issue <n>          post the message on stdin as an apm:report comment (strict)
-  report start --issue <n> --role <role> --agent <id> [--provider <p>]
+  report start --issue <n>|--pr <n> --role <role> --agent <id> [--provider <p>]
                                             record in agents.md that an agent just started (running
                                             until its report is recorded on the same line)
   report template --role <r> --status <s> [--issue <n>] [--pr <n>]
@@ -117,6 +131,9 @@ Work
   quota resume [--hours <n>] [--provider <name>]
                                             clear PAUSED and ignore usage temporarily (globally or for one provider)
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
+  agy-settings --role <role> [--cwd <dir>]  write the agy permission rules for a role's headless run in <dir>
+                                            (default: here) from .github/apm/agy-settings.json (else the kit's
+                                            defaults) and print the file to pass as agy --settings <file>
   state                                     print this repository's state directory
   stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--json]
                                             runs, active time, tokens and an API-equivalent cost per agent role
@@ -168,6 +185,7 @@ const fail = (msg) => {
 const FLAGS = {
   init: { "--maintainer": true, "--force": false },
   doctor: { "--json": false, "--offline": false },
+  "permissions init": { "--example": false },
   config: { "--json": false },
   model: { "--provider": true, "--effort": true, "--json": false },
   skills: { "--provider": true, "--scope": true, "--force": false },
@@ -178,6 +196,7 @@ const FLAGS = {
   watch: { "--interval": true, "--id": true },
   ack: { "--id": true },
   overseer: { "--force": false, "--id": true },
+  spawn: { "--id": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--brief-file": true, "--dry-run": false },
   "identity facts": { "--slug": true },
   "identity guide": { "--name": true, "--org": true },
   "identity prompt": { "--name": true, "--org": true },
@@ -190,10 +209,11 @@ const FLAGS = {
   report: { "--force": false, "--dry-run": false },
   "report parse": { "--pr": true, "--issue": true, "--number": true, "--record": false, "--json": false, "--role": true, "--agent": true, "--provider": true },
   "report post": { "--pr": true, "--issue": true },
-  "report start": { "--issue": true, "--role": true, "--agent": true, "--provider": true },
+  "report start": { "--issue": true, "--pr": true, "--role": true, "--agent": true, "--provider": true },
   "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true },
   quota: { "--hours": true, "--role": true, "--provider": true, "--enabled": true, "--pause": true, "--backlog": true, "--json": false },
   review: { "--base": true, "--json": false },
+  "agy-settings": { "--role": true, "--cwd": true },
   stats: { "--since": true, "--by": true, "--json": false },
   schedule: { "--format": true },
   hooks: { "--provider": true, "--scope": true },
@@ -567,10 +587,10 @@ function reportCommand(sub) {
     const role = option("--role");
     const agent = option("--agent");
     const provider = option("--provider");
-    if (!issue || !role || !agent) fail("report start --issue <n> --role <role> --agent <id> [--provider <p>]");
+    if (!target || (issue && pr) || !role || !agent) fail("report start --issue <n>|--pr <n> --role <role> --agent <id> [--provider <p>]");
     if (!envelope.ROLES.includes(role)) fail(`--role is one of ${envelope.ROLES.join(", ")}`);
     if (!/^[\w.:-]+$/.test(agent) || (provider != null && !/^[\w.:-]+$/.test(provider))) fail("--agent and --provider take a single word");
-    const ref = `#${issue}`;
+    const ref = issue ? `#${issue}` : `PR #${pr}`;
     const kept = editLedger((old) => {
       // A missed report stays counted for the same agent: a resend keeps invalid/stuck, so the second miss still becomes
       // stuck. A different agent (a replacement) starts a fresh line.
@@ -715,6 +735,25 @@ async function main() {
       return console.log(`# example:  ${rel(files.example)}\n# personal: ${files.personal?.startsWith(root + path.sep) ? rel(files.personal) : files.personal ?? "none"}\n${YAML.stringify(effective)}`);
     }
 
+    case "permissions": {
+      const example = sub === "init" && flag("--example");
+      const args = sub === "init" ? argv.slice(2) : rest;
+      const [provider, separator, ...nativeArgs] = args;
+      if (sub === "run" && provider === "agy") fail("Use apm-flow agy-settings --role <role> for AGY.");
+      if (!PERMISSION_PROVIDERS.includes(provider) || !["init", "path", "run"].includes(sub) ||
+          (sub === "run" ? separator !== "--" || !nativeArgs.length : args.length !== 1)) fail(usage(cmd));
+      const root = repoRoot(sub === "run" ? permissionRunCwd(provider, nativeArgs) : undefined);
+      if (sub === "init") return console.log(initPermissions(root, provider, { example }));
+      if (sub === "path") return console.log(permissionLocation(root, provider).file);
+      const command = [provider, ...nativeArgs];
+      const profile = supportsLocalPermissions(command, provider) ? readPermissions(root, provider) : null;
+      const [exe, ...launchArgs] = applyLocalPermissions(command, provider, profile);
+      const result = spawnSync(exe, launchArgs, { stdio: "inherit" });
+      if (result.error) throw result.error;
+      process.exitCode = result.status ?? (128 + (os.constants.signals[result.signal] ?? 0));
+      return;
+    }
+
     case "model": {
       // The model to start an agent with: by an issue's labels (an implementer, and the same model when it is called
       // back to revise or land), or by role. Printed as a model id; "" means the provider's or agent's own default.
@@ -846,6 +885,10 @@ async function main() {
           return process.exit(1);
         }
         if (!r.ok) {
+          if (r.dispatcher) {
+            console.error(`dispatcher is running (pid ${r.dispatcher}). Retry the overseer claim when it finishes.`);
+            return process.exit(1);
+          }
           console.error(`another overseer is online: ${overseer.describe(r.other)}. Stop, or take over with --force if the maintainer says so.`);
           return process.exit(1);
         }
@@ -862,14 +905,46 @@ async function main() {
       }
       if (sub === "status" || !sub) {
         const lock = overseer.activeOverseer(dir);
-        return console.log(lock ? overseer.describe(lock) : "no overseer online");
+        const dispatcher = overseer.activeDispatcher(dir);
+        return console.log(lock ? overseer.describe(lock) : dispatcher ? `dispatcher running (pid ${dispatcher})` : "no overseer or dispatcher online");
       }
       return fail("overseer claim [--id <yours>] [--force] | release <id> | status");
+    }
+    case "spawn": {
+      const { config, gh } = ctx();
+      const num = (name) => {
+        const v = option(name, null);
+        if (v != null && !/^\d+$/.test(v)) fail(`${name} takes a number`);
+        return v == null ? null : Number(v);
+      };
+      const effort = option("--effort", null);
+      if (effort != null && !EFFORT_LEVELS.includes(effort)) fail(`--effort is one of ${EFFORT_LEVELS.join(", ")}`);
+      const briefFile = option("--brief-file", null);
+      const brief = briefFile == null ? "" : briefFile === "-" ? readStdin() : fs.readFileSync(briefFile, "utf8");
+      const usageLine = "spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>] [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run]";
+      try {
+        const r = await spawnWorker(config, gh, {
+          id: option("--id", null), issue: num("--issue"), pr: num("--pr"), phase: option("--phase", "implement"),
+          provider: option("--provider", null), model: option("--model", null), effort, brief, dryRun: flag("--dry-run"), editLedger,
+        });
+        if (r.pid == null) return console.log(`[dry-run] ${r.ref} ${r.role} on ${r.provider} (model ${r.model}, effort ${r.effort}) in ${r.cwd}\n${JSON.stringify(r.args)}`);
+        return console.log(`${r.ref} ${r.role} running · id:${r.id} · provider:${r.provider} · pid:${r.pid}\nlog: ${r.logFile}\nwhen it ends (watch says so): ${r.parse}`);
+      } catch (e) {
+        if (e.code === "NOT_CLAIM") {
+          console.error(e.message);
+          return process.exit(watchlock.EXIT_NOT_CLAIM);
+        }
+        if (/^--/.test(e.message)) fail(`${e.message}\n${usageLine}`);
+        throw e;
+      }
     }
     case "status": {
       const { config, gh } = ctx();
       const sum = summarize(scan(config, gh, { withUnanswered: !flag("--fast") }));
-      console.log(flag("--json") ? JSON.stringify({ ...sum, needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}`);
+      const ledger = path.join(stateDir(config.root), "agents.md");
+      const ended = envelope.endedAgents(fs.existsSync(ledger) ? fs.readFileSync(ledger, "utf8") : "");
+      const endedText = ended.length ? `\n\nEnded without a recorded report (record each):\n${ended.map((a) => `  ${a.ref} ${a.role} (pid ${a.pid} gone): ${envelope.parseCommandFor(a)}`).join("\n")}` : "";
+      console.log(flag("--json") ? JSON.stringify({ ...sum, ended: ended.map(({ line, ...a }) => a), needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}${endedText}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
@@ -1065,8 +1140,35 @@ async function main() {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
       const config = loadConfig(repoRoot());
       const base = option("--base", review.defaultBase(config.root));
-      const slices = review.plan(config, review.changedFiles(config.root, base), { base });
+      // A headless agy reviewer gets the repository's read-only rules for this checkout (issue #58), filled in from
+      // the primary checkout's config, not the branch's.
+      let slices;
+      try {
+        const primary = loadConfig(primaryRoot(config.root));
+        slices = review.plan(config, review.changedFiles(config.root, base), { base, settingsFor: (p) => agy.settingsFor(primary, p, "reviewer", config.root) });
+      } catch (e) {
+        fail(e.message);
+      }
       return console.log(flag("--json") ? JSON.stringify({ base, slices }, null, 2) : review.formatPlan(slices));
+    }
+    case "agy-settings": {
+      // For agy runs the overseer starts itself (a verifier, a planner): pass the printed file with --settings.
+      const role = option("--role", "");
+      if (!role) fail("agy-settings --role <role> [--cwd <dir>]");
+      const cwd = path.resolve(option("--cwd", process.cwd()));
+      // The rules, the paths and the commands all come from the primary checkout of <dir>'s repository, never from a
+      // PR branch's own config, which could widen what its verifier may read.
+      let config;
+      try {
+        config = loadConfig(primaryRoot(cwd));
+      } catch (e) {
+        fail(e.message);
+      }
+      try {
+        return console.log(agy.writeRoleSettings(config, role, cwd));
+      } catch (e) {
+        fail(e.message);
+      }
     }
     case "state": {
       return console.log(stateDir(repoRoot()));
