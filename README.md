@@ -37,6 +37,8 @@ Before asking for review, an implementer reviews its work in three rounds (a sel
 
 Agents name the first entry of `maintainers` as reviewer when they create a PR, drafts included (`gh pr create --reviewer <login>`), and check that GitHub recorded it; a request GitHub refuses is explained in the PR body. CI and the `apm:awaiting-approval` marker, not the request, still say when a PR is ready. GitHub never accepts a PR's author as its reviewer, so with `identity: human` a PR has no request and you use `/approve`. Your review removes your request, so whenever a PR waits on you again the agent, and after its run the dispatcher, restores it.
 
+**Design review happens on the draft PR's description.** For the first review and every revision of a `Design` draft, the design agent puts labeled **Before** and **After** screenshots of the same views and states, at comparable viewport sizes, in the draft PR's description. The description names the commit they were taken at. They are uploaded as GitHub attachments with `gh pr create --attach` or `gh pr edit --attach` (GitHub CLI 2.99.0 or newer), so they render inline and the diff carries no screenshot files just for review; when `gh` has no `--attach` or the upload fails, the agent blocks and asks you instead of committing them. When the Figma MCP server is set up and offers its zero-AI-credit Capture path, the agent also captures the running UI into Figma Design and links it next to the comparison; otherwise the description says why there is no link. Before accepting, check the rendered description: both images render, match, show the current proposal, and the Figma link or the reason is there; a verifier sent to a design draft checks the same ([design-review.md](workflow/spec/design-review.md)).
+
 Only maintainers give signals: an Approve review on the newest commit, `/approve` on their own PR after the newest commit, `/reject`, or any other review comment (rework). An approval covers the commit it was given on: any change after it, other than the lander's rebase and conflict resolution that changes no behavior, needs a new one. Agents mark their comments with `<!-- apm:… -->` and prefix them with `[<agent>]`, so they never count as signals. The full protocol is in [workflow/spec/states.md](workflow/spec/states.md).
 
 The overseer skill runs the loop: it dispatches implementers, sends an independent read-only verifier, and lands work after approval. Landing rebases the PR onto the default branch, merges it, and runs the post-merge flow: deploy, the repository's own `postMerge` steps, verification and cleanup ([landing.md](workflow/spec/landing.md)). It routes every agent by a one-line report envelope and a fixed table ([report.md](workflow/spec/report.md)), and never reads diffs or transcripts itself. Without an interactive session, `apm-flow dispatch` runs the same work headless on a schedule.
@@ -138,6 +140,17 @@ providers:
 | Antigravity CLI (`agy`) | `agy -p --settings <rules>` | `agy -p --mode plan --settings <rules>` | `~/.gemini/config/skills` | installed as a skill | `agy usage` |
 | Codex (`codex`) | `codex exec` | `codex exec review` | `~/.agents/skills` | `~/.codex/agents/apm-verifier.toml` | session logs |
 | other | `providers.<name>.command` | `providers.<name>.review` | `providers.<name>.skillsDir` | installed as a skill | — |
+
+### Figma for design review
+
+Recommended, never required: set up the Figma MCP server in your agent's MCP client, not in `.github/apm.yml`, so design drafts come with a Figma link. The rules the design agent follows are in [design-review.md](workflow/spec/design-review.md) section 3.
+
+1. **Connect:** add Figma's remote server `https://mcp.figma.com/mcp` (HTTP) to your MCP client, or install Figma's plugin for it. Capture needs the remote server, not the desktop one. See [Figma's setup guide](https://help.figma.com/hc/en-us/articles/32132100833559-Get-started-with-the-Figma-MCP-server).
+2. **Sign in:** sign in to Figma when the client first connects and choose **Allow access**; the `whoami` tool shows the account and plan.
+3. **Destination file:** captures go to a new file in your drafts, to an existing Figma Design file you can edit (give the agent its URL), or to the clipboard. Editing outside your drafts needs a Full seat; for a team-shared review file, give the signed-in account edit access first.
+4. **AI credits are not rate limits:** AI credits are spent only by generative tools (`generate_image`, and Figma Make's `send_prompt`), which design review never uses. Rate limits count calls to tools that read from Figma; Capture (`generate_figma_design`) writes, and is exempt. The Capture path is available when your Figma server lists `generate_figma_design` and your plan includes [Code to canvas](https://developers.figma.com/docs/figma-mcp-server/code-to-canvas/).
+5. **Test capture:** run the app, open a view in the browser, and ask your agent to capture it into a new file in your drafts with `generate_figma_design`; check the layers in Figma.
+6. **The link:** open the file (**Open file** in the agent's result), select the frame, **Copy link to selection**. That `https://www.figma.com/design/…?node-id=…` link is what goes into the draft PR. Captured layers are flat, not linked to your component libraries.
 
 ### Headless permissions
 
