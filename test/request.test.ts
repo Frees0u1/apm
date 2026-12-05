@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import {
-  answerJsonSchema, buildBody, changeLine, createLabels, draftPrompt, issueTypeOf, markerOf, parseAnswer, patchLabels, quoteOriginal,
+  answerJsonSchema, buildBody, canSendRequest, withEditedWords, changeLine, createLabels, draftPrompt, issueTypeOf, markerOf, parseAnswer, patchLabels, quoteOriginal,
   requestMarker, settingsSchema, stripMarkers, workflowSchema,
 } from "../shared/contracts.ts";
 import { fetchFormats, isFormFile, KIT_FORMS, kitFormats, parseForm } from "../server/formats.ts";
@@ -112,4 +112,25 @@ test("settings and workflow: requests and intake default sensibly", () => {
   assert.equal(remoteRepo("https://notgithub.com/acme/widgets"), null);
   assert.equal(remoteRepo("https://github.com.evil.net/acme/widgets"), null);
   assert.equal(remoteRepo("ssh://git@github.com/acme/widgets.git"), "acme/widgets");
+});
+
+test("send gate: words and a chosen, configured repository; nothing preselected", () => {
+  const repos = ["acme/widgets"];
+  assert.equal(canSendRequest(null, repos, "the login button is grey"), false, "no repository chosen, even with one configured");
+  assert.equal(canSendRequest("", repos, "the login button is grey"), false);
+  assert.equal(canSendRequest("acme/widgets", repos, "  \n "), false, "blank words");
+  assert.equal(canSendRequest("acme/gadgets", repos, "x"), false, "not a configured repository");
+  assert.equal(canSendRequest("acme/widgets", repos, "x"), true);
+});
+
+test("edit: a failed request's words come back without losing a newer draft", () => {
+  assert.equal(withEditedWords("", "the login button is grey"), "the login button is grey");
+  assert.equal(withEditedWords("  ", "the login button is grey"), "the login button is grey");
+  assert.equal(withEditedWords("the login button is grey", "the login button is grey"), "the login button is grey");
+  const both = withEditedWords("export as CSV", "the login button is grey");
+  assert.equal(both, "the login button is grey\n\nexport as CSV");
+  assert.equal(withEditedWords(both, "the login button is grey"), both, "a second Edit adds nothing");
+  assert.equal(withEditedWords("please add export as CSV", "export"), "export\n\nplease add export as CSV", "a word inside the draft is not a match");
+  assert.equal(withEditedWords("", "  hi\n\n"), "hi", "the words are trimmed");
+  assert.equal(withEditedWords("draft", "  hi \n"), "hi\n\ndraft");
 });

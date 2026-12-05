@@ -20,6 +20,12 @@ Why rebase only here: during work and review, the branch's commits are what revi
 
 Branch protection that dismisses stale approvals, or that requires approval of the most recent push, may drop the approval on the rebase push. The merge is then refused and step 7 asks for approval of the rebased head, so such a repository pays one more approval whenever the default branch moved.
 
+### Stand-alone approved PRs
+
+A ready, same-repository PR targeting the default branch without an issue branch enters the same land queue once a maintainer approves its current head. Forks, drafts, PRs still marked Working, and PRs with changes requested do not enter via this path. An overseer or dispatcher gives the lander the real head and base branch names and the full approved SHA.
+
+Work in a separate detached worktree at the approved head. Fetch `refs/pull/<pr>/head` and check that it still resolves to the approved full SHA before starting. Use the PR's actual base branch, push `HEAD` back to its actual head branch with the lease against the approved SHA, and run `apm-flow ci <pr> --head <rebased-sha>` before the pinned merge. If the rebase cannot preserve behavior or the merge stops after pushing, ask for fresh approval on the PR. Run repository post-merge steps for default-branch merges. Record the run with `apm-flow report start --pr <pr>` and report directly on the PR with `issue: null`. There is no issue to close or relabel.
+
 ## 2. After the merge: the common flow
 
 In this order:
@@ -45,6 +51,8 @@ A repository adds its own post-merge steps (deploy, smoke tests, cache purges, r
 - **When:** after the deploy step (section 2, step 2), before verification. Steps that touch the primary checkout follow the deploy rules.
 - **Limits:** the steps add to the kit's rules and never loosen them. A step never pushes to the default branch, approves anything or skips the cleanup.
 - **Failure:** stop at the failed step and follow "When a step fails" in section 2: "merged, post-merge step <n> failed: <reason>".
+
+The APM repository's [post-merge steps](../../.github/apm/post-merge.md) update the board on the landing host when its files change. Git installs update through Paseo. Directory installs pull and reload from the configured plugin checkout. Paseo stages Git installs and updates with the build declared in `paseo-plugin.json`.
 - **Missing file:** with `postMerge` set and the file absent on the default branch, that is a failed step too. `apm-flow doctor` warns ahead of time when the file is missing from the checkout it runs in.
 
 Example `.github/apm/post-merge.md`:

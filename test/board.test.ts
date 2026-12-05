@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blockerOf, bodyExcerpt, changesRequested, checksOf, verdictPassed, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, importLegacy, markerRegex, settingsSchema, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema } from "../shared/contracts.ts";
+import { acceptRefusal, blockerOf, bodyExcerpt, changesRequested, checksOf, verdictPassed, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, renderTemplate, signedOut } from "../server/logic.ts";
+import { BLOCKED_TEMPLATE, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, issueStage, moveRefusal, importLegacy, markerRegex, settingsSchema, STALE_DESIGN, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema } from "../shared/contracts.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
 
@@ -288,9 +288,116 @@ test("own PR self-approve: my newest exact command comment must be newer than th
   assert.equal(selfApproved([c("me", "/approve", "2026-12-04T11:00:00Z")], "me", "", head), false); // feature off
 });
 
+test("Accept: only a design draft, or an accepted design whose label move failed; never an ordinary code review", () => {
+  const head = "abc123";
+  const marker = (m: string) => ({ body: `<!-- apm:${m} -->\n[claude] text` });
+  const pr = (o: Partial<Parameters<typeof acceptRefusal>[0]> = {}) => ({
+    number: 7, isDraft: true, state: "OPEN", headRefOid: head, labels: ["PendingDesign"], comments: [marker("plan"), marker("design-review")], ...o,
+  });
+  assert.equal(acceptRefusal(pr(), head), null);
+  assert.equal(acceptRefusal(pr({ labels: ["PendingReview"] }), head), null);
+  // An accepted design whose label move failed: Ready for review, still labeled, newest marker still design-review.
+  assert.equal(acceptRefusal(pr({ isDraft: false }), head), null);
+  assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["PendingReview"] }), head), null);
+  // An ordinary code review (newest marker awaiting-approval) is refused, labeled PendingReview or PendingDesign.
+  const review = [marker("design-review"), marker("plan"), marker("awaiting-approval")];
+  assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["PendingReview"], comments: review }), head), "#7 is already ready for review.");
+  assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["PendingDesign"], comments: review }), head), "#7 is already ready for review.");
+  assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["PendingReview"], comments: [] }), head), "#7 is already ready for review.");
+  // Accepted and relabeled already.
+  assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["Working"] }), head), "#7 is already ready for review.");
+  assert.equal(acceptRefusal(pr({ state: "CLOSED" }), head), "#7 is no longer open.");
+  assert.match(acceptRefusal(pr({ labels: ["Working"] }), head)!, /not waiting on design review any more/);
+  assert.equal(acceptRefusal(pr({ headRefOid: "def456" }), head), STALE_DESIGN);
+  assert.match(acceptRefusal(pr({ comments: [marker("plan")] }), head)!, /no design draft posted for review/);
+  // A marker quoted inside a comment does not count.
+  assert.match(acceptRefusal(pr({ comments: [{ body: "see <!-- apm:design-review -->" }] }), head)!, /no design draft posted/);
+});
+
+test("Reviews placement: a failed read of a PR's comments leaves the card where its labels put it", async () => {
+  const fail = () => Promise.reject(new Error("HTTP 502"));
+  const ctx = { me: "me", mine: true, selfApprove: "/approve", trusted: (l: string) => l === "me" };
+  const p = (states: string[], isDraft = false) => ({ isDraft, headRefOid: "h1", reviews: [], states });
+  // My own PR: the self-approve read fails, both for a PR in review and one labeled Working.
+  assert.equal(await placePr(p(["PendingReview"]), ctx, fail), "review");
+  assert.equal(await placePr(p(["Working"]), ctx, fail), "working");
+  // Someone else's PR labeled Working: the verdict read fails.
+  assert.equal(await placePr(p(["Working"]), { ...ctx, mine: false }, fail), "working");
+  // The reads still place the card when they succeed.
+  const at = (createdAt: string, body: string, login = "me") => ({ author: { login }, body, createdAt });
+  const detail = (comments: ReturnType<typeof at>[]) => async () => ({ comments, commits: [{ oid: "h1", committedDate: "2026-12-04T10:00:00Z" }] });
+  assert.equal(await placePr(p(["PendingReview"]), ctx, detail([at("2026-12-04T11:00:00Z", "/approve")])), "merge");
+  const pass = "<!-- apm:report -->\n```apm-report\n{\"v\":1,\"role\":\"verifier\",\"status\":\"pass\"}\n```";
+  assert.equal(await placePr(p(["Working"]), { ...ctx, mine: false }, detail([at("2026-12-04T11:00:00Z", pass)])), "review");
+  // No read where it cannot move the card: a draft, or someone else's PR in review.
+  let reads = 0;
+  const counted = async () => { reads++; return { comments: [], commits: [] }; };
+  await placePr(p(["PendingDesign"], true), ctx, counted);
+  await placePr(p(["PendingReview"]), { ...ctx, mine: false }, counted);
+  assert.equal(reads, 0);
+});
+
 test("selfApprove config: trimmed, single line, empty allowed", () => {
   assert.equal(workflowSchema.parse({}).selfApprove, "/approve");
   assert.equal(workflowSchema.parse({ selfApprove: "  /lgtm " }).selfApprove, "/lgtm");
   assert.equal(workflowSchema.parse({ selfApprove: "" }).selfApprove, "");
   assert.ok(!workflowSchema.safeParse({ selfApprove: "/approve\nnow" }).success);
+});
+
+test("Tasks columns: kit states in board order, PendingDesign folded into Working, other states after in config order", () => {
+  assert.deepEqual(boardColumns(DEFAULT_STATES), ["PendingPick", "Working", "Blocked", "PendingReview", "Backlog", "Triage"]);
+  assert.deepEqual(boardColumns(["Done", "Triage", "PendingPick", "Later", "Archive"]), ["PendingPick", "Triage", "Done", "Later", "Archive"]);
+  // Without Working, PendingDesign keeps its own column (after the kit's ordered ones).
+  assert.deepEqual(boardColumns(["PendingDesign", "PendingPick"]), ["PendingPick", "PendingDesign"]);
+  // Several repositories: each folds by its own states.
+  assert.deepEqual(boardColumns(DEFAULT_STATES, ["PendingPick", "PendingDesign"]), ["PendingPick", "Working", "Blocked", "PendingReview", "Backlog", "Triage", "PendingDesign"]);
+  assert.equal(columnOf("PendingDesign", DEFAULT_STATES), "Working");
+  assert.equal(columnOf("PendingDesign", ["PendingDesign"]), "PendingDesign");
+  assert.equal(columnOf("Blocked", DEFAULT_STATES), "Blocked");
+  assert.equal(issueStage("PendingDesign", DEFAULT_STATES), "Design");
+  assert.equal(issueStage("Working", DEFAULT_STATES), "Coding");
+  assert.equal(issueStage("Blocked", DEFAULT_STATES), null);
+  assert.equal(issueStage("PendingDesign", ["PendingDesign"]), null); // its own column says it
+  assert.equal(issueStage(null, DEFAULT_STATES), null);
+});
+
+test("Tasks moves follow the state machine in workflow/spec/states.md", () => {
+  const K = DEFAULT_STATES;
+  const to = (from: string | null) => boardColumns(K).filter((s) => canMoveTo(from, s, K));
+  assert.deepEqual(to("Backlog"), ["PendingPick", "Blocked"]);
+  assert.deepEqual(to("Triage"), ["PendingPick", "Blocked", "Backlog"]);
+  assert.deepEqual(to("PendingPick"), ["Working", "Blocked"]);
+  assert.deepEqual(to("Working"), ["Blocked", "PendingReview"]);
+  assert.deepEqual(to("PendingDesign"), ["Working", "Blocked"]); // Move to Working: the design accepted, or feedback
+  assert.equal(dropTarget("PendingDesign", "Working", K), false); // but a drop on its own column is no move
+  assert.equal(dropTarget("PendingDesign", "Blocked", K), true);
+  assert.equal(dropTarget("Working", "Working", K), false);
+  assert.deepEqual(to("PendingReview"), ["Working", "Blocked", "Triage"]); // Triage: /reject
+  assert.deepEqual(to("Blocked"), ["PendingPick", "Working"]);
+  assert.deepEqual(to(null), ["Blocked", "Backlog", "Triage"]);
+  // The server checks the step on the issue's fresh labels.
+  assert.equal(moveRefusal(K, ["bug", "Backlog"], "Working"), "The workflow does not allow Backlog → Working.");
+  assert.equal(moveRefusal(K, ["Backlog"], "PendingPick"), null);
+  assert.equal(moveRefusal(K, ["Backlog"], "Backlog"), null); // already there: nothing to refuse
+  assert.equal(moveRefusal(K, [], "Working"), "The workflow does not allow No state → Working.");
+  assert.equal(moveRefusal(K, ["Backlog", "Working"], "PendingReview"), null); // two states: the move repairs it
+  assert.equal(canMove("PendingDesign", "Working", K), true);
+  assert.equal(canMove("Working", "PendingDesign", K), true);
+  assert.equal(canMove("Backlog", "Working", K), false);
+  assert.equal(canMove("PendingReview", "Backlog", K), false);
+  assert.equal(canMove("Working", "Working", K), false);
+  // States outside the kit are not restricted.
+  const extra = [...K, "Done"];
+  assert.equal(canMove("Done", "Backlog", extra), true);
+  assert.equal(canMove("PendingReview", "Done", extra), true);
+  assert.equal(canMove(null, "Done", extra), true);
+  assert.equal(canMove("Backlog", "Working", extra), false);
+  // A workflow without all of the kit's states moves freely, so no card is stuck; a column it lacks is no target.
+  const own = ["Triage", "Working", "PendingReview"];
+  assert.equal(canMove("Triage", "Working", own), true);
+  assert.deepEqual(boardColumns(own).filter((s) => canMoveTo("Triage", s, own)), ["Working", "PendingReview"]);
+  assert.equal(canMoveTo("Working", "Blocked", own), false);
+  // Another repository's PendingDesign column is no target for a repository that folds it into Working.
+  assert.equal(canMoveTo("Working", "PendingDesign", K), false);
+  assert.equal(canMoveTo("Triage", "PendingDesign", ["Triage", "PendingDesign"]), true); // no Working: its own column
 });

@@ -12,7 +12,7 @@ Colors are bound to the variable collections `Paseo theme / Light` and `Paseo th
 
 APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by what they wait on), and **Settings**.
 
-This document is the visual and interaction spec. A static prototype that renders every frame described here is at `docs/design/prototype.html`, using real Paseo token values. Open it with query params: `?theme=light|dark&view=tasks|reviews|settings|onboard|states&compact=1&drag=1&sheet=1`; the New request views and their params are listed in section 6. The screenshots in `docs/design/` were taken from it.
+This document is the visual and interaction spec. A static prototype that renders every frame described here is at `docs/design/prototype.html`, using real Paseo token values. Open it with query params: `?theme=light|dark&view=tasks|reviews|settings|onboard|states|avatars&compact=1&drag=1&sheet=1&col=<state>&agents=1`; the New request views and their params are listed in section 6, the repository lanes views in section 7. The screenshots in `docs/design/` were taken from it.
 
 The sidebar and screen header in the mockups approximate the host chrome; only the area under the header is ours.
 
@@ -27,8 +27,8 @@ The plugin gets exactly 11 colors from `props.theme.colors`. Below are the value
 | `surface0` | `#ffffff` | `#181B1A` | Screen background, active segment, input fields, sheet |
 | `surface1` | `#fafafa` | `#1E2120` | Cards, settings groups, error banner fill |
 | `surface2` | `#f4f4f5` | `#272A29` | Segmented-control track, state-label pill, secondary button, skeleton blocks, drop-target column fill |
-| `border` | `#e4e4e7` | `#252B2A` | Card outline, toolbar divider, summary divider, empty-column dashed slot |
-| `foreground` | `#1a1a1e` | `#fafafa` | Titles, primary text, active column pill fill (inverted) |
+| `border` | `#e4e4e7` | `#252B2A` | Card outline and empty-column dashed slot (in a neutral column; a toned one uses its border tone, 1.1.1), toolbar divider, summary divider |
+| `foreground` | `#1a1a1e` | `#fafafa` | Titles, primary text, the selected pill of a neutral column (inverted fill) |
 | `foregroundMuted` | `#71717a` | `#A1A5A4` | Metadata, counts, quiet buttons, section headings, icons |
 | `accent` | `#20744A` | `#20744A` (other dark themes: `#e4e4e7`, `#3b6fcf`, `#d97757`) | Drop-target outline and slot, confirm-approve fill, Save/Connect |
 | `accentForeground` | `#ffffff` | `#ffffff` (zinc dark: `#18181b`) | Text on accent fills only |
@@ -41,8 +41,43 @@ Rules that follow from the real palettes:
 - **Accent changes per theme.** It is green in the default themes, near-white in zinc dark, and blue or orange in others. Use it only as a fill under `accentForeground`, or as a 1px outline. Never use it as text on a surface.
 - **In dark themes, `border` is almost the same as `surface2`** (`#252B2A` vs `#272A29`). Separate things by surface step (surface0 → surface1 → surface2), not by borders alone. The card is `surface1` on a `surface0` screen, so it reads in both themes even if the border disappears.
 - **No alpha tints.** Do not build colors like `${c.statusDanger}1a`, as pr-views and the workbench do; the token format is not part of the contract. Status colors appear only as text, icons and 1px outlines. They are muted and text-safe in both palettes.
+- **State tones (issue #39) are the one exception, and are mixed, not alpha.** Each board column, and every card in it, has a soft color family of its state (1.1.1), mixed in `client/tint.ts` from the host's own tokens. It reads `surface0`, `surface1`, `surface2`, `border`, `foreground` and `foregroundMuted`; when any of them is not a plain `#rgb`, `#rrggbb` or `rgb(r, g, b)` color (8-digit hex, `rgba()` and `hsl()` are not read), the board draws neutral, as before.
 - **One shadow-free plane.** Cards have no shadow. The drag image on web is drawn by the browser.
-- **State never relies on color alone.** Checks show a distinct icon shape plus a word. The drop target changes fill and outline and shows an insertion slot. Errors carry an `AlertCircle` icon and text. The selected column pill is inverted and bold.
+- **State never relies on color alone.** Checks show a distinct icon shape plus a word. The drop target changes fill and outline and shows an insertion slot. Errors carry an `AlertCircle` icon and text. The selected column pill is bold and outlined in its state's dot color (inverted in a neutral column), and every pill and column title names its state.
+
+#### 1.1.1 State color families
+
+Each column has its own color family, and every card in it takes that family's background (maintainer review on PR #48: the card background changes with the column, one color family per column). The kit's families sit far apart on the color wheel, at least 40° between any two on the same board, so neighboring columns never look alike; `Backlog` is the one gray. A repository's own state labels take spare families from the gaps between them, 25–35° from their kit neighbors. They stay soft: pastel on a light theme, a muted deep tone on a dark one, never a saturated label color. The hues are fixed; how much of each goes into a surface depends on the theme, so they fit every Paseo palette.
+
+| Column | Family |
+| --- | --- |
+| `PendingPick` | 205 blue |
+| `Working` (Tasks and Reviews; also `PendingDesign` cards, which show there) | 140 green |
+| `Blocked` (each repository's blocked label, whatever its name) | 2 red |
+| `PendingReview`, **To review** | 270 purple |
+| `PendingDesign` (its own column only where a repository has no `Working`; also a PR's pill) | 322 magenta |
+| `Backlog` | gray (no hue) |
+| `Triage` | 46 amber |
+| **Pending merge** | 188 cyan |
+| A repository's own state labels (Tasks) | the spare families in column order: 93 lime, 172 teal, 238 indigo, 296 violet, then again from lime (`boardFamilies`) |
+| **No state**; on a PR pill, a label the kit does not define | none: neutral, as before |
+
+From the family, `hsl(h, 60%, 50%)` on a light theme or `hsl(h, 50%, 60%)` on a dark one (saturation 0 for the gray; dark: `surface0` luminance below 0.4), each token is mixed towards it in sRGB:
+
+| Tone | Mixed from | Light | Dark | Used for |
+| --- | --- | --- | --- | --- |
+| lane | `surface0` | 6% | 7% | The column's background (wide), the list's background (compact) |
+| card | `surface1` | 16% | 20% | Every card in the column |
+| border | `border` | 38% | 45% | Card outlines and the empty-column slot |
+| chip | `surface2` | 26% | 28% | Pills, secondary buttons, hovers and skeletons inside a card |
+| strong | `surface1` | 32% | 36% | The selected compact pill |
+| dot | `hsl(h, 55%, 48%)` / `hsl(h, 45%, 62%)` | | | An 8px dot before the column title and in its pill |
+| muted | `foregroundMuted` moved towards `foreground` | | | Muted text in the column, until it reads at 4.5:1 on lane, card, chip and strong |
+| success, warning, danger | the status tokens moved towards `foreground` | | | Check results and errors on a card, until they read at 4.5:1 on card and chip |
+
+Inside a column the tone replaces `surface1`, `surface2`, `border`, `foregroundMuted` and the three status colors, so everything in a card follows it (`ToneScope` in `client/Screen.tsx`); a sheet always draws on the host theme (`Sheet` in `client/kit.tsx`). Text stays `foreground`; `accent`, the drop target (neutral `surface2` with the `accent` outline) and the outline of a just-filed card keep the host's tokens. The state is never told by color alone: the column title and pill name it.
+
+The prototype (`docs/design/prototype.html`) applies the same math to its tokens, and the Tasks, Reviews, Settings and States PNGs were shot from it; the Figma frames and the New request frames of section 6 (`request-*.png`) predate the colors and are not updated.
 
 ### 1.2 Type, spacing, radius, touch (host scale)
 
@@ -90,7 +125,7 @@ Values come from the Paseo app bundle:
   - Host `Modal` for dialogs, host `Markdown` for bodies, monospace for code-like strings, and pull-to-refresh on compact.
   - pr-views kept (and later dropped) the same compact column-pill switcher I specify here.
 - **Not taken:**
-  - **Boxed columns** (kanban: `surface1` column with a 2px border holding `surface2` cards). That nests a box in a box; APM columns are unboxed and only the cards are surfaces.
+  - **Boxed columns** (kanban: `surface1` column with a 2px border holding `surface2` cards). That nests a box in a box; APM columns are unboxed and only the cards are surfaces. The state lane (1.1.1) is a borderless wash a few percent off the screen, not a box.
   - **Long-press-to-drag on native.** Kanban's only native move path is long-press drag, which conflicts with scrolling. APM uses the visible Move control instead.
   - **The workbench's hardcoded palettes and box shadows.**
   - **A second in-screen title.** The host already draws the screen header ("APM" with the sidebar icon), and the toolbar sits directly under it.
@@ -145,10 +180,11 @@ Frames: `tasks-wide-light-drag.png`, `tasks-wide-dark.png`, `tasks-compact-light
 
 #### 2.2.1 Columns (wide)
 
-- Width 272, gap 16, board padding 16, scrolling horizontally.
+- Width 272 plus an 8px lane on each side, gap 12, board padding 16, scrolling horizontally.
+- The lane is the column's state tone (1.1.1), radius 12, full height; a neutral column has none.
 - Each column scrolls vertically on its own, and the header stays visible.
-- Header: 28px tall. Label name 13/600 `foreground`, then count 12/500 `foregroundMuted` 8px to the right, tabular. No background, no box.
-- Columns follow config order. A leading **No state** column appears only when such issues exist. It is not a drop target, because removing the state label is not a move.
+- Header: 28px tall. The state's 8px dot, label name 13/600 `foreground`, then count 12/500 muted 8px to the right, tabular. No box.
+- Columns follow the board order (issue #29; `shared/contracts.ts` `boardColumns`): `PendingPick`, `Working`, `Blocked`, `PendingReview`, `Backlog`, `Triage`, then any other state labels in config order (first appearance across repositories). `PendingDesign` has no column of its own: those issues show in `Working` (when their repository has it, judged per repository), chipped **Design**. A leading **No state** column appears only when such issues exist. It is not a drop target, because removing the state label is not a move.
 - Cards stack with 8px gaps.
 
 #### 2.2.2 Issue card
@@ -157,18 +193,18 @@ Top to bottom:
 
 | Element | Spec |
 | --- | --- |
-| Container | `surface1`, 1px `border`, radius 8, padding 12, gap 8. No shadow. |
+| Container | The column's card tone (1.1.1; `surface1` in a neutral column), 1px border tone, radius 8, padding 12, gap 8. No shadow. |
 | Title | 14/500 `foreground`, line height 20, max 3 lines. Pressable as a link: opens the issue (`accessibilityRole="link"`, label "Open issue #N"). |
-| Meta row (min height 24) | `#188` · `6d` in 12/500 `foregroundMuted`, tabular. Age is `updatedAt` relative (`12m`, `5h`, `6d`, `2w`). Then a flexible spacer. |
+| Meta row (min height 24) | In the `Working` column only, a stage chip first: **Design** (labeled `PendingDesign`) or **Coding** (labeled `Working`), outlined like the Reviews stage chip (1px `border`, radius 4, padding 0×6, 12/600 `foreground`), 8px before the text. Then `#188` · `6d` in 12/500 `foregroundMuted`, tabular. Age is `updatedAt` relative (`12m`, `5h`, `6d`, `2w`). Then a flexible spacer. |
 | Move control | Right end of the meta row: `Move` 12/500 `foregroundMuted` plus `ChevronDown` 14. Visual 24 high with 6px padding and radius 6, pressed/hovered `surface2`. hitSlop to 44 on compact. Label "Move #188". |
 
-There is no state pill on issue cards because the column already says the state.
+There is no state pill on issue cards because the column already says the state; the Working chip tells its two states apart.
 
 #### 2.2.3 Move control
 
 1. Press Move. A host `Modal` opens titled `Move #214`. On compact it presents as a bottom sheet (assumed; see section 5).
-2. The body lists every configured state in column order as full-width rows, min height 44 (48 on compact), 14/500 `foreground`.
-3. The current state row is `foregroundMuted`, has a trailing `Check` icon, `accessibilityState={{ selected: true, disabled: true }}`, and does nothing on press.
+2. The body lists every column in board order as full-width rows, min height 44 (48 on compact), 14/500 `foreground`.
+3. The row of the card's state is `foregroundMuted`, has a trailing `Check` icon, `accessibilityState={{ selected: true, disabled: true }}`, and does nothing on press. A row the state machine does not allow from the card's state (`canMoveTo`, [states.md](../workflow/spec/states.md) section 1) is `foregroundMuted` and disabled the same way, without the check. A `PendingDesign` card has no checked row: it can move to `Working`, the column it shows in (the design accepted, or feedback), though a drop on that column is no move.
 4. Choosing a row closes the modal at once and runs the same optimistic move as a drop.
 5. Escape, the scrim, and the host close button dismiss it. Focus returns to the Move control.
 
@@ -179,8 +215,8 @@ There is no "Cancel" row; the host close is enough.
 | Phase | Visual |
 | --- | --- |
 | Pick up (`dragstart`) | The source card drops to opacity 0.4 and stays in place (keeps the gap). The browser draws the drag image; we add none. Cursor: `grab` at rest, `grabbing` while dragging. |
-| Over a valid target (`dragover` on another state column) | That column gets a `surface2` fill, a 1px `accent` outline, and radius 12 with 4px bleed. A 64px dashed 1px `accent` slot appears at the top of its list (where the card will land). The source column is never highlighted. |
-| Over an invalid area or the source column | No highlight; `dropEffect` stays `none`. |
+| Over a valid target (`dragover` on another state column the state machine allows from the card's state) | That column's lane (8px around its cards, radius 12, 1.1.1) gets a neutral `surface2` fill and a 1px `accent` outline in place of its tone; the outline is always there, transparent, so nothing shifts. A 64px dashed 1px `accent` slot appears at the top of its list (where the card will land). The source column is never highlighted. |
+| Over an invalid area, the source column, or a column the state machine does not allow | No highlight; `dropEffect` stays `none`. |
 | Drop | Optimistic: the card leaves the source and appears first in the target, fading in (3). Its meta row shows `Moving…` (12 muted) in place of the Move control until the server answers. The rest of the card is unchanged. |
 | Success | Nothing extra; the card's new place is the confirmation. A background refetch reconciles order. |
 | Failure | The card returns to its original column (same insert motion). Then `toast.error("Couldn't move #203. Moved back to Working.")`. The toast carries the reason when the server gives one. |
@@ -191,10 +227,10 @@ During a move, that card's Move control is disabled, so a second move cannot rac
 #### 2.2.5 Compact
 
 1. The column pill row sits under the toolbar: a horizontal ScrollView with 12px padding, 8px gaps and a bottom divider.
-2. Each pill is 32 high (44 hit), radius 16, `surface2`, 13/500 `foreground`, with the count 12 muted.
-3. The selected pill is a `foreground` fill with `surface0` text at 600, and the count at 0.7 opacity.
+2. Each pill is 32 high (44 hit), radius 16, `surface2`, the state's 8px dot, 13/500 `foreground`, with the count 12 muted.
+3. The selected pill is the state's strong tone with a 1px outline in its dot color, text at 600 and the count in the muted tone. A neutral column's selected pill is a `foreground` fill with `surface0` text at 600, and the count at 0.7 opacity.
 4. The selected pill is scrolled into view on mount and on change. The selection persists per view across visits.
-5. Below the row is the full-width list of the selected column: padding 12, gap 8, and pull-to-refresh.
+5. Below the row is the full-width list of the selected column on its lane tone: padding 12, gap 8, and pull-to-refresh.
 6. An empty column shows `No issues in Triage`, 13 muted, centred 48px from the top.
 
 ### 2.3 Reviews
@@ -207,7 +243,7 @@ The columns are fixed: **To review / Working / Pending merge** (issue #27; `serv
 - **Working**: every other open PR, i.e. an agent or the author is still on it.
 - **Pending merge**: approved at the head commit (my Approve review, or my approve comment on my own PR) and not merged. Drafts never are. Closed PRs are not shown.
 
-They are 304 wide; the extra width over Tasks is because the summary expands inline. Headers, gaps and the compact pill switcher work as in Tasks. PR cards are not draggable.
+They are 304 wide; the extra width over Tasks is because the summary expands inline. Headers, gaps, state color families (To review purple, Working green, Pending merge cyan; 1.1.1) and the compact pill switcher work as in Tasks. PR cards are not draggable.
 
 #### 2.3.1 PR card
 
@@ -216,7 +252,7 @@ They are 304 wide; the extra width over Tasks is because the summary expands inl
 | Container | Same as the issue card. |
 | Title | 14/500, max 3 lines, link to the PR. |
 | Meta line 1 | `#231 · dev-bot · 2h`, 12/500 muted, tabular. |
-| Meta line 2 | Stage chip, then "Your PR" and "You requested changes" (To review only) as 12/500 muted text, then the state-label pill, then checks. The stage chip says what the PR waits on or what is being done: **Code review** / **Design review** in To review, **Coding** / **Designing** (draft) in Working for a PR with a state label other than `Blocked` (whose pill says it), **Draft** for an unlabeled draft and no chip for an unlabeled open PR, none in Pending merge. It is outlined (1px `border`, no fill), radius 4, padding 0×6, 12/600 `foreground`, so it reads before the muted pill. The state-label pill shows in Working, and in To review when the label is not `PendingReview` or `PendingDesign` (a revised PR still labeled `Working`); elsewhere the column already says it; it is `surface2`, radius 4, padding 0×6, 12/500 muted. Checks are an icon at 14 plus a word at 12/500 in the status color: `CircleCheck` + "Checks passed" (`statusSuccess`), `CircleX` + "Checks failed" (`statusDanger`), `CircleDashed` + "Checks running" (`statusWarning`). With no checks the element is omitted, and the line too if both parts are absent. |
+| Meta line 2 | Stage chip, then "Your PR" and "You requested changes" (To review only) as 12/500 muted text, then the state-label pill, then checks. The stage chip says what the PR waits on or what is being done: **Code review** / **Design review** in To review, **Coding** / **Designing** (draft) in Working for a PR with a state label other than the repository's blocked label (`Blocked` by default, whose pill says it), **Draft** for an unlabeled draft and no chip for an unlabeled open PR, none in Pending merge. It is outlined (1px `border`, no fill), radius 4, padding 0×6, 12/600 `foreground`, so it reads before the muted pill. The state-label pill shows in Working, and in To review when the label is not `PendingReview` or `PendingDesign` (a revised PR still labeled `Working`); elsewhere the column already says it; it takes the chip and muted tones of its own state, not the column's (a revised PR in To review still reads as Working), else `surface2`, radius 4, padding 0×6, 12/500 muted. Checks are an icon at 14 plus a word at 12/500 in the status color: `CircleCheck` + "Checks passed" (`statusSuccess`), `CircleX` + "Checks failed" (`statusDanger`), `CircleDashed` + "Checks running" (`statusWarning`). With no checks the element is omitted, and the line too if both parts are absent. |
 | Actions row | Right-aligned, gap 8. **Summary** is a quiet button: 13/500 muted, `ChevronDown`/`ChevronUp` 14, `aria-expanded`. **Approve** is secondary: `surface2` fill, 13/600 `foreground`, `Check` 14, height 32 (44 touch), radius 6. In To review the action is **Approve** on a code review and **Accept** on a design review, with the same style. Working and Pending merge cards show only Summary. |
 | Summary | Inline below the actions (2.3.3). |
 
@@ -231,7 +267,7 @@ They are 304 wide; the extra width over Tasks is because the summary expands inl
 5. **Head changed** (server refuses a stale SHA): the button returns to Approve. An inline error appears under meta line 2 in `statusDanger` 12 with `AlertCircle`: "New commits since you looked. Not approved." The summary query is invalidated so the next look shows the new head.
 6. **Other failure**: the same inline error with the server message, plus Retry in the same row.
 
-**Accept** on a design review works the same way: confirm label `Accept 3f9c1e2`, submitting `Accepting…`, success toast "Accepted #231, now ready for review", then the refetch moves it to Working (Coding). It marks the draft Ready for review (`gh pr ready`), refused if the PR is no longer an open draft labeled `PendingDesign` or `PendingReview`, its newest agent phase marker is not `apm:design-review` (only then does the conversion start the implementation), or its head moved ("New commits since you looked. Not accepted."). `gh pr ready` takes no commit, so the server reads the head again afterwards and puts the PR back to draft if a push slipped in. Then it moves the PR's state label to `Working`, since the accepted design is implemented next. If only that label move failed, Retry moves just the label. Accessible label: "Accept design PR #231 at commit 3f9c1e2". It is offered on my own drafts too.
+**Accept** on a design review works the same way: confirm label `Accept 3f9c1e2`, submitting `Accepting…`, success toast "Accepted #231, now ready for review", then the refetch moves it to Working (Coding). It marks the draft Ready for review (`gh pr ready`), refused if the PR is not open, not labeled `PendingDesign` or `PendingReview`, its newest agent phase marker is not `apm:design-review` (only then does the conversion start the implementation), or its head moved ("New commits since you looked. Not accepted."). `gh pr ready` takes no commit, so the server reads the head again afterwards and puts the PR back to draft if a push slipped in. A PR that is already Ready for review is refused ("#231 is already ready for review."), so Accept never relabels a code review; the one exception is an accepted design whose label move failed (still labeled, newest marker still `apm:design-review`), where only the label moves. Then it moves the PR's state label to `Working`, since the accepted design is implemented next, trying twice: after the refetch the accepted PR is in Working and has no Accept to retry with. If both tries fail, the error says to move the label to `Working` on GitHub. Retry, where the card still shows it, repeats the action and commit that were confirmed (here Accept, a label-only move), never Approve. Accessible label: "Accept design PR #231 at commit 3f9c1e2". It is offered on my own drafts too.
 
 #### 2.3.3 Summary, expanded in place
 
@@ -295,6 +331,105 @@ Frames: `states-wide-light.png`, `states-wide-dark.png`.
 | Everything empty | The same per column. No special hero. |
 | Moving / approving / summary | See 2.2.4, 2.3.2, 2.3.3. |
 
+### 2.6 Agent avatars on Working cards
+
+Frames: `avatars-wide-light.png`, `avatars-wide-dark.png` (1440×1000), `avatars-compact-dark-sheet.png`. Prototype: `?view=avatars`, and `?view=tasks&compact=1&col=Working&agents=1` for the sheet. Issue #28.
+
+A Working card shows who is on it: one small avatar per agent recorded for the issue. Each agent has a Docker-style name (`brave_turing`), its provider's own avatar (Claude, Codex, agy), and its role's color within that provider's color family. Pressing an avatar (on touch, the avatar row) opens that agent's conversation in Paseo. Only Working cards get avatars, because on every other column no agent is running for the issue.
+
+Revised after the maintainer's comment on PR #30: agents get generated names like Docker's, the three providers get their own avatars, and the roles of one provider use different colors from one family. This replaces the first draft's random robot faces and per-role color families.
+
+Status: **accepted** (the draft was converted to Ready for review with no further comments, so the open decisions in 2.6.6 take their recommended options) and implemented in PR #30: `shared/agents.ts` (names, palette, ledger parsing, merge), `server/agents.ts` (the state directory), `client/Agents.tsx` (avatar, row, list). Three departures from the spec, found in review: `apm-flow report start` (new) writes the running line at dispatch, since nothing in the kit wrote one before; the host `Icon` takes no stroke width, so the badge icon uses the host's default stroke; ledger lines keyed by a PR (`PR #30 verifier …`, written when a report names no issue) are skipped, since the board cannot map a PR to its issue without another GitHub read.
+
+#### 2.6.1 Which agents, and what a press opens
+
+The board merges two sources, keyed by agent id:
+
+1. **The overseer's ledger**, `agents.md` in the repository's state directory (`${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<repo>/`, what `apm-flow state` prints). One line per agent: issue number, role, status, id, and (new, 2.6.2) the provider. The plugin server reads it for each configured repository and returns `agents: { role, id, status, since, provider }[]` on Working issues only (`shared/contracts.ts`; `provider` may be null). It accepts both line shapes found today (`#28 implementer awaiting-approval -> verify · since <iso> · id:<id>` and `28 implementer implement running <iso> <id>`), each with an optional `· provider:<name>` field. Only the overseer writes this file, for agents it starts. The headless `apm-flow dispatch` never writes it, so its runs do not appear on cards. A new overseer claim moves the previous overseer's ledger to `previous/`, so every line belongs to the current overseer. Roles outside the five below are ignored.
+2. **Paseo agents labelled for APM**: `useAgents()` filtered on the labels `apm.issue=<owner>/<repo>#<n>` and `apm.role=<role>`. These labels are what `paseo run --label` sets. Nothing sets them yet; see 2.6.6.
+
+**Merge:** first, a ledger line without an id takes the id of the newest earlier line for the same issue and role. `recordLine` keys on `#28 implementer `, so it neither replaces a hand-written `28 implementer …` line nor inherits its id. Then dedupe by id. Where both sources have the same id, the Paseo snapshot supplies status, provider and model. Then keep one agent per role, the newest by `since` (ledger) or `createdAt` (Paseo), so a finished implementer from an earlier round does not sit next to the current one.
+
+Each avatar resolves its press target on the client:
+
+| The agent is | Press opens | How it is found |
+| --- | --- | --- |
+| A Paseo agent | Its own conversation: `navigation.openAgent({ agentId })` | `useAgent(id)` returns a snapshot, or it came from the labels |
+| A subagent inside the overseer's Paseo conversation (how the overseer runs implementers today) | The overseer's conversation, where the subagent's work shows as a sub-agent item | The overseer's Paseo agent id, which `apm-flow overseer claim` records in `overseer.json` as `paseoAgentId` (from `PASEO_AGENT_ID`). Used only while the claim is fresh (refreshed within the last hour, the claim's own rule) and `useAgent(paseoAgentId)` resolves |
+| A ledger agent with neither (the overseer ran in a terminal, its claim is stale or released, or `paseoAgentId` is missing) | Nothing. The avatar is not pressable and its label says "no Paseo conversation" | Neither of the above |
+
+When `navigation` is undefined (an older host), no avatar is pressable. The avatars still show who is on the card.
+
+#### 2.6.2 The avatar
+
+Three things identify an agent, each with its own cue: the **provider** by the avatar's shape and face, the **role** by the badge icon and the shade, and the **agent itself** by its name. Nobody uploads or picks a picture.
+
+**Provider avatars.** One fixed avatar per provider, drawn with `View`s (white features on a filled shape; positions are fractions of the size, so it scales). The shape differs per provider, so the provider reads without color.
+
+| Provider | Shape | Face | Color family |
+| --- | --- | --- | --- |
+| `claude` | Circle | Two round dot eyes and a smile (the bottom half of a ring, a bordered `View`) | Terracotta |
+| `codex` | Rounded square (corner radius 22% of the size) | Two square eyes and a short underscore at lower left, a terminal cursor | Green-teal |
+| `agy` | Helmet: top corners fully round, bottom corners 18% | A white visor bar across the face with two eye dots in the fill color showing through it | Blue-indigo |
+| anything else, or unknown | Circle | Two dot eyes, no mouth | Neutral gray |
+
+The provider comes from the Paseo snapshot (`provider`) or the ledger's `provider:` field (2.6.1). A pool name is cut at the colon, so `agy:gemini` and `agy:claude-gpt` are both `agy`: the model is in the list's second line, not in the avatar. A ledger line without a provider (lines written before the kit change, checklist item 25) draws the neutral avatar.
+
+**Names, like Docker's.** Every agent gets a name `<adjective>_<surname>`, such as `brave_turing` or `quirky_hopper`, picked from two fixed word lists in `shared/agents.ts`: 64 friendly adjectives (Docker's list without its negative words: no `angry`, `sad`, `boring`) and 64 surnames of notable scientists and engineers (from Docker's list). That gives 4,096 names. The name is computed, not stored: `ADJECTIVES[h % 64] + "_" + SURNAMES[(h >>> 8) % 64]`, where `h` is 32-bit FNV-1a over the agent id's UTF-16 code units (`charCodeAt(i)`; ids are ASCII today). So the same agent has the same name on every device and in every refetch, and nothing needs a new file. If two agents on one card get the same name, the later one in the order below gets `_2` (Docker does the same on a clash). The name shows in the accessible label, the tooltip and the agents list (2.6.4); the card itself has no room for it.
+
+| Part | Spec |
+| --- | --- |
+| Size | 24 with a pointer (hitSlop 6, a 36 target), 28 on touch. 28 in the agents list. |
+| Fill | The shade for the provider and role, from the table below. |
+| Badge | A disk at the bottom right, offset −4: 14 with a 10 icon on the 24 avatar, 16 with an 11 icon on 28. It is in the same shade as the fill, with a 2px `surface1` ring (`surface0` in the list) that cuts it out of the avatar, and holds the role's Lucide icon, white, stroke 2.75. The badge icon is the role cue; the shade only supports it, since five shades of one family are close. The label and the list name the role in words. |
+| Order | Needs input first, then running, then by lifecycle: planner, implementer, verifier, lander, setup. So when the row truncates, the agents with a ring stay visible. |
+| Overflow | Up to 3 avatars, 12px apart with a pointer, so the 36 targets, the 4px badge overhang and the ring never touch the neighbour. From 4 agents up: the first 2 in the order above, then a `+N` chip (24/28 high, radius 12/14, `surface2`, 12/500 `foreground`, tabular) that opens the agents list. If a hidden agent needs input, the chip gets the same dashed `statusWarning` ring. |
+| Touch | On touch, the whole avatar row is one press target, at least 44 high, with hitSlop to 44. With one agent, it opens that agent. With several, it opens the agents list, where each row is 56 high. Avatars sit 10px apart (rings never touch) and are not separate targets, so small targets never crowd. |
+| Place | In the meta row, after the flexible spacer and 8px before Move, so Move stays at the same spot on every card. The meta text gives way (`numberOfLines={1}`, `flexShrink: 1`) before the avatars do, which matters for long `owner/name#n` tags on multi-repo boards. The avatars are their own press targets; the card itself has none (the title is the link). |
+| None recorded | Nothing is drawn: no placeholder, and the row looks as it does today. |
+
+Colors: one family per provider (its hue), one shade per role within it. Within a family the planner is the deepest and the lander the lightest, with the hue turning slightly from step to step; setup is the family's muted shade. Every shade is at least 3.1:1 against `surface1` in both bundled themes (`#fafafa` and `#1E2120`), and the white features and badge icon are at least 3.5:1 on it (WCAG 1.4.11 for graphics: they are shapes, never text). So one palette serves both themes and there is no theme detection.
+
+| Role | Badge icon | `claude` | `codex` | `agy` | other |
+| --- | --- | --- | --- | --- | --- |
+| Planner | `ListTree` | `#C3412E` | `#167E4D` | `#2C6FBB` | `#6E6E6E` |
+| Implementer | `Hammer` | `#C0592D` | `#188766` | `#4A73D4` | `#777777` |
+| Verifier | `ShieldCheck` | `#BD6B2C` | `#19907C` | `#6578DB` | `#808080` |
+| Lander | `PlaneLanding` | `#B87B2B` | `#1B9793` | `#7B7EE0` | `#888888` |
+| Setup | `Wrench` | `#906856` | `#4A7B6C` | `#5E719C` | `#717171` |
+
+Lowest ratios: 3.17:1 (`codex` planner on `#1E2120`), 3.41:1 (the landers on `#fafafa`), 3.56:1 (white on the landers).
+
+**This is a deliberate exception to 1.1 ("never hardcode").** The theme gives 11 colors and none of them can name three providers and five roles. These colors are identity data, like GitHub label colors, not theme surfaces: they are never text, never a surface the theme owns, and they always come with the provider's shape and the badge icon, so color is never the only cue. Implement them as one `AGENT_COLORS[provider][role]` table (`shared/agents.ts`), not scattered literals.
+
+#### 2.6.3 States
+
+| State | Source | Treatment |
+| --- | --- | --- |
+| Idle | Paseo `status` idle, `initializing` or `closed`; or a ledger line without `running` | No ring. |
+| Running | Paseo `status === "running"`. For an agent with no Paseo snapshot: a ledger line that says `running`, and only while the overseer's claim is fresh, so a crashed run does not keep its ring. The overseer writes it with `apm-flow report start` when it starts the agent (`#28 implementer running -> report · …`; a hand-written `28 implementer implement running …` counts too), and the agent's report replaces it on the same line | A solid 2px ring in the avatar's shade, 2px outside the avatar (gap in `surface1`). The ring follows the provider's shape: a circle, a rounded square or a helmet, each corner radius grown by 4. |
+| Needs input | Paseo `requiresAttention` with reason `permission` or `error`, or Paseo `status === "error"` (so only agents with a Paseo snapshot) | A dashed 2px ring in `statusWarning`, dashes about 3 long with 2 gaps (RN `borderStyle: "dashed"`). Dashed, so it differs from Running by shape, not only color. React Native draws dashed borders only with one radius, so this ring uses the shape's largest corner radius plus 4 (the helmet's ring is round). |
+| No conversation | 2.6.1, third row | Drawn as idle or running (it has no Paseo status, so never Needs input), not pressable, no pressed or hover fill. |
+
+The ring is the one status signal on the card. Words are in the accessible label and in the agents list.
+
+#### 2.6.4 Press, label, list
+
+- **Press** (pressable avatars): opens the target from 2.6.1. Pressed opacity 0.85. On web, hover adds no fill, because the avatar is already a filled shape.
+- **Accessible label**: "Open brave_turing, claude implementer for #28, running"; for a subagent, whose press opens the overseer, "Open the overseer's conversation for brave_turing, …". For an agent without a conversation, role "image" and "brave_turing, claude implementer for #28, no Paseo conversation". An agent of unknown provider drops the provider word ("brave_turing, implementer …"). On touch, the row's label lists them: "Agents on #28: brave_turing implementer running, quirky_hopper verifier idle. Open". On web, the same text is the `title` tooltip. Nothing depends on hover.
+- **Agents list** (the `+N` chip, or the row on touch): a host `Modal` titled `Agents on #198`, the same component as the Move picker, so it is a bottom sheet on compact. One row per agent, min height 56: avatar 28, then the name at 14/500 `foreground` with the role after it at 14/400 muted (`brave_turing · Implementer`), under it `claude · opus · Running · 6m` at 12 muted (the provider, from the snapshot or the ledger, omitted when unknown; the model from the Paseo snapshot when there is one; then the state word, always; then the time since the status changed), and a trailing `ChevronRight`. A long name truncates at the end, never the role. A row for an agent without a conversation keeps the name, role and avatar at full color, ends its second line with `· no Paseo conversation`, has no chevron, and does nothing. Choosing a row closes the modal and opens the agent.
+
+#### 2.6.5 Motion
+
+None of its own. An avatar appears and disappears with the board refetch, with no transition. A ring appears or changes instantly: it is state, not motion. The list modal is host-owned.
+
+#### 2.6.6 Decisions (resolved: the draft was accepted without comments, so each takes its recommended option)
+
+1. **Where a subagent's avatar leads.** Today the overseer runs implementers as subagents of its own Paseo conversation, so only the overseer's conversation exists in Paseo. Recommended: **A.** Ship as specified: a subagent avatar opens the overseer's conversation, and per-agent conversations follow as soon as agents are launched as Paseo agents. **B.** In a separate kit issue, have the overseer and `apm-flow dispatch` launch every agent with `paseo run --label apm.issue=… --label apm.role=…`, so every avatar opens its own conversation. A is useful on its own and B changes nothing in this design, so they can land in either order.
+2. **The ledger format.** `agents.md` holds two line shapes today: the specified `recordLine` shape and hand-written overseer lines. The board parses both. They use different keys (`28 implementer ` and `#28 implementer `), so a report never replaces the dispatch line, and the report line carries no id. The board copes (2.6.1, Merge). A small kit fix could make the overseer always write through `apm-flow report parse --record`, with the id, which leaves a single shape.
+3. **How the colors are read.** The comment asks that one provider's roles use different colors from one family. This draft reads it as: the hue says the provider, the shade says the role (2.6.2). The other reading, one hue per role shared across providers with the shape alone telling providers apart, is a swap of the table's rows and columns and changes nothing else; say so if that is what you meant.
+4. **Names outside the board.** The name is computed from the id in `shared/`, so the kit could print the same names (`apm-flow status`, the overseer's report, a Paseo agent's title once agents are launched as Paseo agents, decision 1B) by importing the same lists. Recommended: board only in this PR, the kit as a follow-up issue, so the board ships without a kit release.
+
 ## 3. Motion
 
 Motion here is feedback only. Use RN `Animated` with `useNativeDriver: true`, animate only opacity and transform, and add no new library.
@@ -320,8 +455,8 @@ Everything stays inside `client/`; `shared/contracts.ts` changes are marked as s
 
 1. Replace `Column` and `Card`:
    - Unboxed column: width 272 (304 on Reviews), header 13/600 plus count 12/500 muted.
-   - Card: `surface1`, 1px `border`, radius 8, padding 12, gap 8.
-   - Board: padding 16, gap 16.
+   - Card: `surface1`, 1px `border`, radius 8, padding 12, gap 8 (the column's tones since issue #39, 1.1.1).
+   - Board: padding 16, gap 16 (12 between the state lanes since issue #39, 2.2.1).
 2. Drop target: `surface2` fill plus 1px `accent` outline on the hovered column, plus the 64px dashed accent slot at the top of its list.
 3. `dnd.tsx`:
    - Dim the source on `dragstart` and restore on `dragend`.
@@ -369,6 +504,15 @@ Everything stays inside `client/`; `shared/contracts.ts` changes are marked as s
 22. Sidebar: `SidebarRow` `trailing` showing the To review count (12/500 muted, hidden at 0).
 23. Settings validation that each state label exists in the repo. Needs a server RPC listing labels; the mockup shows the error copy.
 
+### Agent avatars (issue #28, section 2.6)
+
+24. Server: read `agents.md` from each repository's state directory (both line shapes, the optional `provider:` field) and `overseer.json` (`paseoAgentId`, claim freshness). Return `agents: { role, id, status, since, provider }[]` on Working issues (`shared/contracts.ts`). A missing or unreadable file means no agents, never an error banner.
+25. Kit: `apm-flow overseer claim` records `paseoAgentId` from `PASEO_AGENT_ID` in `overseer.json`, and the server passes it on only while the claim is fresh. Without it, subagent avatars are simply not pressable. `apm-flow report parse --record` takes `--provider <name>` and writes `· provider:<name>` on the line (kept, like the id, when a later report omits it), and the overseer skill passes the provider it launched the agent with. Without it, avatars use the neutral one.
+26. Shared: `shared/agents.ts` with the two 64-word lists, FNV-1a, `agentName(id)` and the `_2` clash rule.
+27. Client: an `AgentAvatar` drawn with `View`s (no SVG dependency): the three provider avatars plus the neutral one, an `AGENT_COLORS[provider][role]` table, the role badge, and rings for running and needs-input that follow the shape. The avatar row in the Working card meta row, with a `+N` chip and the agents list (name, role, provider) in the host `Modal`.
+28. Press target from 2.6.1: Paseo agent, then the overseer, then not pressable. Hide presses when `navigation` is undefined.
+29. Tests: line parsing (both shapes, the `provider:` field, unknown roles dropped, an id-less report line inheriting the dispatch line's id), the merge (dedupe by id, newest per role), provider normalisation (`agy:gemini` is `agy`, unknown is other), names stable for an id (the same `charCodeAt(i)` loop) and the clash suffix, ordering and truncation (rings first), press-target resolution including a stale claim. README, `workflow/spec/` (the `overseer.json` field, the ledger's `provider:` field and `--provider` in `report.md`) and CHANGELOG in the same PR.
+
 ## 5. Not verified
 
 - **No screenshots of the real Paseo app.** macOS screen capture was not permitted for this session, and driving the web client would have meant pairing with the local daemon's credentials. The sidebar and header in the mockups are approximations.
@@ -376,6 +520,7 @@ Everything stays inside `client/`; `shared/contracts.ts` changes are marked as s
 - **Host `Modal` behaviour on compact** (bottom sheet versus centred dialog) and the exact host header height were not observed.
 - **Whether `Icon name="KanbanSquare"` still resolves.** Lucide renamed it `SquareKanban`; check that the sidebar icon renders and prefer `SquareKanban`.
 - **The prototype is static HTML.** Motion timings, real HTML5 drag behaviour in react-native-web, and screen-reader output were not run.
+- **Agent avatars (2.6)** are drawn in the static prototype only. `PASEO_AGENT_ID` was seen set to the overseer's id inside a Claude Code subagent the overseer started; a codex or agy overseer was not checked. Whether `openAgent` on a subagent's parent conversation scrolls to the sub-agent item, how 10px badge icons render on a 1x non-retina screen, and the `View`-drawn provider avatars (the smile arc and the helmet's per-corner radii) in react-native-web were not run. Whether the five shades of one family stay apart for color-blind users was not checked with a simulator; the badge icon carries the role regardless. The Docker word lists are not yet chosen word by word; the prototype uses a 16 by 16 sample.
 
 ## 6. New request (issue #6)
 
@@ -430,12 +575,13 @@ Not used, and why: Paseo's own composer cannot be opened as a "new agent draft" 
 
 A host `Modal`: a bottom sheet on compact, a 560-wide dialog on wide.
 
-- **Header:** `New request`, with the repository as the subtitle. With more than one repository on the board the subtitle has a `ChevronDown` and opens a `PickRow` list; default is the repository the board shows, else the last one used.
+- **Header:** `New request`.
+- **Repository** (issue #56): a label `Repository` (12, semibold, muted) over a selector (radius 8, 1px `border`, 44 high on compact, 36 on wide, `ChevronDown`) that opens a `PickRow` list of the board's configured repositories. It is always shown, even with one configured repository, and a new form (toolbar, floating button, command center, `/request` without words) opens with **no repository selected**: the selector reads "Choose a repository" in `foregroundMuted`, then `owner/name` once one is picked. Nothing is preselected, not the repository the board shows, not the board's only repository and not the last one used, so a request cannot land in a repository the user did not choose. **Edit** on a failed request reopens it with the repository it was sent to, or with none if that repository is no longer configured; a repository removed from the settings while the form is open shows as not selected. On compact the text field is focused only once a repository is chosen, so the keyboard does not cover the list; on wide it is focused at once.
 - **Composer box** (radius 12, 1px `border`, `foregroundMuted` border when focused), styled like Paseo's chat input so it reads as "send a message", not "fill in a form":
   - Host `TextInput`, multiline, autofocused, min height 120 (compact) / 132 (wide), 16px on compact (no iOS zoom), grows with the text. Placeholder "Say what you need, in your own words."
-  - Bottom row: helper 12 muted "Filed as an issue in a minute. Change it later in the agent's chat." and **Send** (`accent`, `ArrowUp` 14, 44 high and pill-shaped on compact, 36 on wide), disabled until the text has a non-space character. Cmd/Ctrl+Enter sends on wide.
+  - Bottom row: helper 12 muted "Filed as an issue in a minute. Change it later in the agent's chat." and **Send** (`accent`, `ArrowUp` 14, 44 high and pill-shaped on compact, 36 on wide), disabled until the text has a non-space character and a repository is selected; while none is, the helper reads "Choose a repository to send." Cmd/Ctrl+Enter sends on wide, under the same conditions.
 - Nothing else: the phone keyboard's own dictation works in the field, and screenshots are a follow-up (6.13).
-- The typed text is kept per repository until it is sent, so closing the sheet by accident loses nothing.
+- The typed text is kept until it is sent (it leaves the draft when Send is pressed and comes back if the send fails; if a new form is open by then, the failure toast's **Edit** brings it back), so closing the sheet by accident loses nothing, and changing the repository keeps it. **Edit** on a failed request puts its words back, with any words typed since for another request kept below them.
 
 ### 6.4 Filing (no screen)
 
@@ -593,3 +739,150 @@ Still open:
 4. `client/`: Request button and sheet, the toast, the Requests indicator and list, command center item and `/request` slash command, the timeline renderer for the issue card, `onNotificationOpen`, Settings rows.
 5. README, OVERVIEW and CHANGELOG: the feature, the setting, and what it touches (the agent sees only the prompt; the server files one issue and may update or close it on the maintainer's word).
 6. `workflow/spec/states.md` section 7: the no-prefix exception for requests filed from the board.
+
+## 7. Board by repository, with each overseer's status (issue #43)
+
+Status: **accepted** (PR #47) and implemented in the same PR, with the decisions answered on #43 (7.7).
+
+The ask: group the board by repository, and show for each repository what its APM overseer is doing, as one number and one current state.
+
+Today, with more than one repository, both boards merge every repository into one set of columns and mark each card with its repository's name (`tagOf`/`refOf` in `client/Screen.tsx`). Nothing on the board says whether anyone is working a repository. The overseer's state exists only on the host it runs on, in `${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<name>/` (`workflow/lib/state.mjs`).
+
+Frames (`?view=lanes&board=tasks|reviews`, `&compact=1`, `&shut=1` collapses the second lane, `&drag=1`, `&scrollx=<px>` scrolls the board sideways, `&detail=running|scheduled|paused|stopped|off|unknown` opens the overseer sheet; `?view=lanes-states` in `prototype.html`):
+
+| Frame | Wide | Compact |
+| --- | --- | --- |
+| Tasks in lanes, one lane collapsed, a drag over Triage; the same scrolled sideways (`&scrollx=700`), lane headers pinned | `lanes-tasks-wide-light.png`, `lanes-tasks-scrolled-wide-dark.png` | `lanes-tasks-compact-light.png`, `lanes-tasks-compact-dark.png` (one section collapsed) |
+| Reviews in lanes | `lanes-reviews-wide-dark.png` | — |
+| Overseer sheet | `overseer-running-wide-light.png`, `overseer-paused-wide-dark.png` | `overseer-off-compact-light.png`, `overseer-unknown-compact-dark.png` |
+| Every overseer state and the edge cases | `lanes-states-wide-light.png`, `lanes-states-wide-dark.png` | — |
+
+No Figma frames were added for this section (see 7.9). The prototype and its frames predate the answer to decision 2: their chips say `3 at work` and the sheet lists items labeled `Working`; the board says `N dispatched` and lists the dispatched items still open (7.3, 7.4).
+
+### 7.1 Lanes (wide)
+
+Both boards become a grid: columns across, one **lane** per repository down. Columns stay what they are today (Tasks: every repository's state labels in order of first appearance; Reviews: To review, Working, Pending merge).
+
+- **One scroll area** for the whole board, both directions. The column header row sticks to the top; it keeps today's header style (13/600 title, 12/500 muted count), and its count is the total across lanes. Each lane header sticks to the left edge, so the repository and its status stay in view while the board scrolls sideways. Columns keep their widths (272 Tasks, 304 Reviews) and 16 gap, so a column lines up through every lane.
+- **Lane order** is the order of `repos` in Settings. Lanes are separated by 24px of space and a 1px `border` rule above the lane header; the lane itself has no box or fill (1.5: no box in a box).
+- **Lane header** (40 high, gap 12):
+  1. Collapse control, `ChevronDown`/`ChevronRight` 14 in a 28 button (`aria-expanded`, label "Collapse acme/widgets"). Hidden with one repository.
+  2. Repository name 14/600 `foreground` with `ExternalLink` 12 muted, a link to the repository. With one repository, the toolbar's repository link (2.1) moves here; with several, the toolbar keeps its `N repos` text.
+  3. The lane total, 12/500 muted: `8 issues` / `3 PRs`.
+  4. The **overseer chip** (7.3).
+- **Cards** in a lane drop the repository name from their meta line (the lane names it); their accessible labels keep `owner/name#n` with several repositories.
+- **State colors** (issue #39): each cell takes its column's tone in every lane (the lane fill, its cards, the empty slot), and the column header keeps its dot. Lane headers and the overseer chip keep the host's colors; on compact the section headers sit on the selected column's lane color.
+- **Cells.** A lane's cards for one column stack in its cell, 8 gap, as in a column today. A cell with no cards shows the dashed empty slot at 40 high (64 in a column today; lanes repeat it, so it is shorter). A state that is not in this repository's workflow shows `Not a state here` (12 muted) instead, and is not a drop target.
+- **Collapsed lane:** the header stays, and each cell shows only its count (12/500 muted), or `–` for a state the repository does not have, so a quiet repository takes one line. The collapsed set is a view choice, not a setting: it is kept per repository in a store of its own (7.6), never in the plugin settings that the Settings form edits, so collapsing a lane cannot conflict with an unsaved Settings form, and saving Settings cannot reset it.
+- **One repository:** the same layout with one lane and no collapse control, so the overseer status is visible there too.
+- **Drag and drop** stays inside a lane: an issue can only move to a state of its own repository. The drop target is the cell (`surface2` fill, 1px `accent` outline, radius 12, the dashed accent slot at its top), not the whole column. Other lanes' cells never highlight. This also stops a drop into a column whose state the issue's repository does not have, which today fails on the server.
+- **Loading:** lane headers appear as soon as Settings are read (the repository list is known); cells show the skeleton blocks of 2.5; the chip is a placeholder of its size.
+- **A repository that failed to load:** its banner (2.5) sits in its own lane, under the lane header, instead of above the whole board. The lane's status chip still shows, since it does not depend on that read.
+
+### 7.2 Compact
+
+- The column pill row stays, with counts summed across repositories.
+- The list of the selected column is split into one **section per repository**, in Settings order. The section header (min 44 high, sticky at the top of the list, `surface0`): collapse control (32, hitSlop to 44), repository name 13/600 (one line, ellipsized), then the overseer chip without its detail word (7.3). 16px between sections.
+- An empty section shows `No issues in Working` / `No pull requests in To review` (13 muted), so every repository's status stays visible in every column. A state the repository does not have shows `Not a state in acme/docs-site`.
+- A collapsed section keeps its header and shows its count in that column after the name.
+- With one repository there is one section header, without the collapse control.
+
+### 7.3 The overseer chip
+
+One pressable, outlined element (1px `border`, radius 6, 28 high, 32 on compact; hitSlop to 44 on touch; `surface0` fill), so it reads as a control and not as another card:
+
+`[icon] State` `detail` `|` `12 dispatched`
+
+- **State:** a Lucide icon at 14 and one word at 12/600, in the state's color. The word is always there, so the state never relies on color alone (1.1).
+- **Detail** (12/500 muted, wide only): what qualifies the state, e.g. `quota`, `seen 9h ago`.
+- **Count:** the number 12/600 `foreground` (tabular), then `dispatched` 12/500 muted. It is the number of distinct issues and PRs this host's overseer or scheduled dispatcher has dispatched in that repository (decision 2), read from the records the kit already keeps in the state directory, the current ones and the archived copies under `previous/*/`:
+  - `handled.txt`: the numbers the overseer dispatched (apm-overseer skill), one per line;
+  - `agents.md`: one line per agent that reported (`#12 implementer …`, `PR #30 verifier …`; older lines `12 …`);
+  - `dispatch.json` `handled` keys (`issue12`, `pr13`): the signals the dispatcher acted on;
+  - `logs/dispatch.log`: `start <phase> issue #12 PR #13`, every run the dispatcher started.
+
+  A PR that the log ties to its issue counts once, as the issue (GitHub numbers issues and PRs in one sequence). Nothing is written for the count, and no GitHub read is needed for it. Not on this host shows `0`.
+- Accessible label: "Overseer of acme/widgets: Paused, quota, 12 dispatched. Open details".
+- Pressing it opens the overseer sheet (7.4).
+
+States, derived on the board's server from the repository's state directory on the Paseo host. The first row that matches wins:
+
+| State | Icon, color | When | Detail |
+| --- | --- | --- | --- |
+| **Stopped** | `CircleStop`, `foregroundMuted` | `PAUSED_DISPATCH` exists: a maintainer said stop. An overseer may still be online then, finishing only what the maintainer asks (apm-overseer skill) | `overseer online` when the lock is fresh, else — |
+| **Paused** | `CirclePause`, `statusWarning` | `PAUSED` exists: the quota guard stopped new work (`workflow/lib/watch.mjs` `quotaGate`) | `quota` |
+| **Running** | `Activity`, `statusSuccess` | `overseer.json` was refreshed within 60 minutes (`STALE_MS` in `workflow/lib/overseer.mjs`) | — |
+| **Scheduled** | `Clock`, `foregroundMuted` | No overseer, and `dispatch.json` `lastRunAt` (epoch milliseconds) is within the last 30 minutes. The scheduled dispatcher runs every `schedule.intervalMinutes` (default 10), a personal setting the board cannot read, so it allows three default intervals; with a longer interval a healthy schedule can show Off between runs (7.9) | — |
+| **Off** | `PowerOff`, `foregroundMuted` | The state directory exists, but none of the above | `seen 9h ago`: the newest of the lock's `seen` (ISO time) and the dispatcher's `lastRunAt` (epoch milliseconds); none when neither was ever written |
+| **Not on this host** | `CircleHelp`, `foregroundMuted` | No state directory for this repository on the Paseo host | — |
+
+`statusWarning` is used only for Paused, because it is the one state where work the maintainer expects has stopped without the maintainer asking. Stopped is the maintainer's own choice, Off may be on purpose, and neither is an alarm. `statusDanger` is not used: nothing here is a failure of the board.
+
+Edge states: while the status loads, the chip is a `surface2` block of its size; if the status cannot be read (the RPC failed), the chip says `Status unavailable` with `AlertCircle`, muted, and the lane and its cards are unaffected.
+
+### 7.4 The overseer sheet
+
+A host `Modal`: a bottom sheet on compact, a 560-wide dialog on wide. Title `Overseer`, the repository as the subtitle. Read-only.
+
+1. **State line:** the icon at 18 and the word at 16/600 in the state's color, then the detail. Under it, 13 muted, one sentence about the state: `Since 5h ago on mira-mini · seen 2m ago` (Running), `Quota guard stopped new work · overseer seen 6m ago` (Paused), `No overseer or dispatcher run lately · last seen 9h ago` (Off), `This host has no APM state for acme/billing` (Not on this host).
+2. **Facts** (label 13 muted, value 13 `foreground`; left out for Not on this host):
+   - **Watch:** `Waiting for signals` while `watch.json` belongs to the current overseer and its process is alive (same host only), else `Not running`.
+   - **Dispatcher:** `Last run 14 min ago` from `dispatch.json`, or `Not scheduled` when it has never run on this host.
+   - **Quota:** the `PAUSED` text when paused; otherwise the newest cached usage per provider from `quota-<provider>.json` (`claude 41%, agy:gemini 63%`), or `—`.
+3. **Dispatched** with the count and `· M open`: one row per dispatched issue or PR that is still open (`#203` or `PR #204`, title, state label, age), newest first, 36 high (44 on compact); a row opens it on GitHub. They are read from GitHub only when the sheet opens (`apm.overseer.items`). Nothing dispatched: `Nothing dispatched on this host yet.` None open: `All of them are closed.` Unreadable: the inline error with Retry.
+4. **What to do**, only where a step exists: Off shows "Start one from an agent chat in this host's checkout of acme/api:" and a mono row `run the apm-overseer skill` with a Copy button (`copyText`); Paused names `apm-flow quota resume`; Not on this host says the overseer keeps its state in the checkout on the machine it runs on.
+
+There are no start, stop or resume buttons in this design (7.8).
+
+### 7.5 Reviews
+
+The same lanes, chip and sheet on the Reviews board. The `Reviews` count in the toolbar stays the total across repositories. A PR's place inside a lane follows `prColumn` as today.
+
+### 7.6 Contract and server
+
+- `shared/contracts.ts`: a new RPC `apm.overseers`, input `{}`, output `{ overseers: Overseer[] }` with one entry per repository in Settings:
+  ```
+  { repo, state: "stopped" | "paused" | "running" | "scheduled" | "off" | "unknown",
+    detail: string | null,          // "quota", "seen 9h ago"
+    host: string | null, since: string | null, seen: string | null,   // overseer.json
+    watching: boolean, dispatcherAt: string | null,   // ISO; converted from lastRunAt's epoch milliseconds
+    quota: string | null,
+    dispatched: number[],            // the count is its length (7.3)
+    dir: string | null }             // the state directory, shown in the sheet
+  ```
+  and `apm.overseer.items`, input `{ repo }`, output `{ open: { number, title, url, updatedAt, pr, state }[] }`: the dispatched numbers that are still open, read from GitHub by number (`gh api graphql`, one `issueOrPullRequest` alias per number, 50 per request; a number that no longer resolves is dropped and the request asked again), only when the sheet opens, so a busy repository never cuts the list short.
+  The collapsed lanes are not part of `settingsSchema`: a second settings definition `apmView = defineSettings({ id: "apm-view", scope: "host", schema: { collapsed: string[] } })` holds them, so the Settings form never reads or writes them. If the host cannot read or save it, the toggle still works for the session.
+- `server/overseer.ts` (new): reads the state directory with the same rules as the kit (`stateDir` and `activeOverseer`: the directory is `<owner>-<name>` under `$XDG_STATE_HOME/apm`, else `~/.local/state/apm`; a lock is online for 60 minutes). It reads files only and never writes, takes no lock and runs no `apm-flow`. Repository names are matched case-insensitively against the directory names. The derivation in 7.3 is a pure function of the files' contents and the time, with tests on fixtures (`test/overseer.test.ts`).
+- The client refetches `apm.overseers` with the boards (every 60 s) and on Refresh. The board RPCs do not change: lanes are grouped on the client from `repo`, which every card already carries; a column's cell in a lane is `Not a state here` when the repository's `repoStates` lack it.
+
+### 7.7 Decisions (answered on #43)
+
+1. **Layout: lanes** (1A).
+2. **The number on the chip: every issue or PR that went through the overseer's dispatch.** The maintainer left open whether it must be stored and asked for an exploration. The kit already stores enough: `handled.txt`, `agents.md` (with their archived copies), `dispatch.json` and `logs/dispatch.log` together name every dispatched number, so the board reads them and the kit is unchanged (7.3). Their limits: `handled.txt` is written by the overseer agent following its skill, not by kit code; a new issue the scheduled dispatcher picked is only in `dispatch.log`; deleting the state directory resets the count. A durable ledger appended by `apm-flow` itself is a possible follow-up (7.8).
+3. **Where the status comes from: the state directory of this host's checkout of the repository** (3A), the overseer agent working in the local folder that belongs to the GitHub repository.
+
+### 7.8 Not in this design (follow-ups)
+
+- Start, stop and resume controls on the chip or the sheet (writing `PAUSED_DISPATCH`, or starting the apm-overseer skill in a Paseo agent). The sheet shows the command instead.
+- Reordering lanes by drag; the order is Settings' `repos`.
+- An overseer summary in Paseo's sidebar row (`SidebarRow` `trailing`).
+- A dispatch ledger written by `apm-flow` itself (for example `dispatched.jsonl`, one line per dispatch with the phase and time), so the count does not depend on the overseer agent keeping `handled.txt` (decision 2).
+
+### 7.9 Not verified
+
+- The prototype is static HTML; sticky lane headers inside a two-way scroll on react-native-web and on native (nested `ScrollView`s; a `FlatList` per lane with `stickyHeaderIndices` on compact) were not built.
+- That the Paseo daemon's environment has the same `HOME`/`XDG_STATE_HOME` as the shell that runs `apm-flow`; if not, every repository shows as "Not on this host". On the build machine the state directory was found and read by the server code (`readOverseers`) in the same user's environment, not through a running daemon.
+- The 30-minute Scheduled window. A follow-up in the kit could write the interval into `dispatch.json`, so the board would not have to guess.
+- Whether the host allows a second `defineSettings` per plugin (for `apm-view`): the SDK types allow it (`registerSettings` takes any definition), not tried in a running host; the session fallback covers a refusal.
+- The wide board's vertical scroll is inside the horizontal one, so with more columns than fit, its scrollbar shows only when scrolled to the right edge; on web the lane header follows the scroll through JS (`Animated.event` without the native driver) and may trail it by a frame. A web-only `position: sticky` would avoid both, if the host's views pass it through.
+- The lanes UI was type-checked, not rendered: the sticky column header (`stickyHeaderIndices` in a vertical `ScrollView` inside a horizontal one) and the lane header pinned with `translateX` from the horizontal scroll were not seen on react-native-web or native.
+- Two repositories whose owner and name join to the same directory name (`a-b/c` and `a/b-c`) share a state directory in the kit itself; the board inherits that.
+- No Figma frames: the prototype and the PNGs are the reference for this section.
+
+### 7.10 Implementation slices (the issue is Size:L)
+
+Planned to merge on their own; after the decisions were answered they shipped together in PR #47, one commit per slice (the compact sections with the wide lanes, since one `Board` draws both):
+
+1. **Overseer status, server and chip:** `apm.overseers`, `server/overseer.ts` with fixture tests, and the chip plus sheet shown above today's board, one per repository (no lanes yet). README, CHANGELOG.
+2. **Lanes on wide:** the grid with sticky headers, lane headers with the chip, per-lane drop targets, collapse (the `apm-view` store), per-lane banners. README, CHANGELOG.
+3. **Sections on compact:** the per-repository sections in the selected column, collapse, empty and not-a-state lines. README, CHANGELOG.

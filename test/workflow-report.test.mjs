@@ -70,6 +70,17 @@ test("agents.md: one line per agent; invalid twice becomes stuck; the agent id i
   assert.equal(statusOf(recordLine(text, { ref: "#12", role: "verifier", status: "invalid", next: "resend" }), "#12", "verifier"), "invalid");
 });
 
+test("agents.md: the provider is written once and kept, like the id", () => {
+  let text = recordLine("", { ref: "#12", role: "implementer", status: "working", next: "none", id: "a1", provider: "agy:gemini" }, "T1");
+  text = recordLine(text, { ref: "#12", role: "implementer", status: "awaiting-approval", next: "verify" }, "T2");
+  assert.equal(text, "#12 implementer awaiting-approval -> verify · since T2 · id:a1 · provider:agy:gemini\n");
+  text = recordLine(text, { ref: "#12", role: "implementer", status: "done", next: "none", provider: "claude" }, "T3");
+  assert.match(text, / · provider:claude\n$/);
+  // A new agent on the same line does not inherit the old agent's provider.
+  assert.equal(recordLine(text, { ref: "#12", role: "implementer", status: "running", next: "report", id: "a2" }, "T4"), "#12 implementer running -> report · since T4 · id:a2\n");
+  assert.deepEqual(missEntry("invalid", "#12", "verifier", "v1", "codex"), { ref: "#12", role: "verifier", status: "stuck", next: "maintainer", id: "v1", provider: "codex" });
+});
+
 test("report comment: marker first, message after", () => {
   assert.ok(reportComment(msg(base)).startsWith("<!-- apm:report -->\nDetails"));
 });
@@ -136,6 +147,10 @@ test("dispatcher: a report must come from the role of the phase that ran", async
   assert.equal(r.report, null);
   assert.match(r.errors[0], /role implementer does not match the land phase \(expected lander\)/);
   assert.ok(reportFor({ phase: "land" }, msg({ ...base, role: "lander", status: "done", next: "none" })).report);
+  const standalone = { phase: "land", issue: null, pr: 53 };
+  const done = { ...base, role: "lander", status: "done", next: "none", issue: null, pr: 53 };
+  assert.ok(reportFor(standalone, msg(done)).report);
+  assert.equal(reportFor(standalone, msg({ ...done, pr: 54 })).report, null);
 });
 
 test("dispatcher: a lander that changed the PR after approval hands it back for approval", async () => {

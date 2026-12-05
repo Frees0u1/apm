@@ -5,21 +5,24 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  acceptDesign, apmSettings, approvePr, boardIssues, boardPrs, checkRepos, commentIssue, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
+  acceptDesign, apmSettings, apmView, approvePr, boardIssues, boardPrs, checkRepos, commentIssue, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, overseerItems, overseers, prSummary,
   reopenRequest, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, selfApprovePr, submitRequest, undoRequest, whoami,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
-import { gh, whoami as ghWhoami } from "./server/gh";
+import { checkRepo, gh, whoami as ghWhoami } from "./server/gh";
 import { allWorkflows, clearWorkflowCache, repoWorkflow } from "./server/workflow";
 import { clearFormatCache, repoFormats as formatsOf } from "./server/formats";
 import { createIntake } from "./server/intake";
 import { remoteRepo } from "./server/logic";
+import { readOverseers } from "./server/overseer";
 
 const run = promisify(execFile);
 
 export default function contribute(server: PluginServerContext) {
   useStore(server.registerSettings(apmSettings));
+  // Board view choices (collapsed lanes), stored apart from the settings the Settings form edits.
+  server.registerSettings(apmView);
   // New request (docs/design.md section 6).
   const intake = createIntake({
     gh: (args, input) => gh(args, input),
@@ -94,8 +97,8 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(listRepos, async () => ({ repos: await board.listRepos() }));
   server.handle(boardIssues, async () => {
-    const { items, errors, states, blocked } = await board.listIssues();
-    return { issues: items, errors, states, blocked };
+    const { items, errors, states, repoStates, blocked, blockedLabels, overseers } = await board.listIssues();
+    return { issues: items, errors, states, repoStates, blocked, blockedLabels, overseers };
   });
   server.handle(moveIssue, ({ repo, number, to, reason, needed }) => board.moveIssue(repo, number, to, { reason, needed }));
   server.handle(commentIssue, async ({ repo, number, body, unblock }) => ({
@@ -118,5 +121,15 @@ export default function contribute(server: PluginServerContext) {
     return { ok: true as const };
   });
   server.handle(prSummary, ({ repo, number }) => board.summarize(repo, number));
+  // Each repository's overseer, from this host's state directory (docs/design.md section 7).
+  server.handle(overseers, async () => {
+    const { repos } = await readSettings();
+    return { overseers: await readOverseers(repos) };
+  });
+  server.handle(overseerItems, async ({ repo }) => {
+    await checkRepo(repo); // only configured repositories, before touching the state directory
+    const [o] = await readOverseers([repo]);
+    return { open: await board.openDispatched(repo, o.dispatched) };
+  });
   return () => stopHook();
 }

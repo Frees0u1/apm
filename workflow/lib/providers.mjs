@@ -91,6 +91,8 @@ export const PROVIDERS = {
       skill: null,
       command: ["agy", "-p", "Review the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done.", "--model={model}", "--effort={effort}", "--mode", "plan"],
     },
+    // agy keeps no readable transcript, so the dispatcher asks for a JSON result and records its usage (stats.mjs).
+    result: { args: ["--output-format", "json"], parse: parseAgyResult },
     skillsDir: { user: () => path.join(home(), ".gemini", "config", "skills"), project: ".agents/skills" },
     // Antigravity CLI also discovers shared skills under ~/.agents/skills (checked read-only for designSkills).
     extraSkillsDirs: () => [path.join(home(), ".agents", "skills")],
@@ -193,6 +195,78 @@ export function expandCommand(template, vars) {
     if (!empty) out.push(value);
   }
   return out;
+}
+
+// The command with the provider's result-format flags added, when it runs the provider's own CLI (not a wrapper
+// script) and does not set the format already (--output-format, -o). They go before a `--` that ends the options.
+export function withResultFormat(args, provider) {
+  const extra = provider.result?.args || [];
+  const end = args.indexOf("--");
+  const options = end < 0 ? args : args.slice(0, end);
+  const setsFormat = options.some((a) => a === "--output-format" || a.startsWith("--output-format=") || (a.startsWith("-o") && !a.startsWith("--")));
+  if (!extra.length || path.basename(args[0] || "").replace(/\.(exe|cmd|bat)$/i, "") !== provider.name || setsFormat) return [...args];
+  return end < 0 ? [...args, ...extra] : [...args.slice(0, end), ...extra, ...args.slice(end)];
+}
+
+// Whether the command asks for the provider's structured result (the format named in its result args).
+export function requestsResult(args, provider) {
+  const want = provider.result?.args?.at(-1);
+  if (!want) return false;
+  return (args || []).some((a, i) => a === `--output-format=${want}` || a === `-o${want}` || a === `-o=${want}` || ((a === "--output-format" || a === "-o") && args[i + 1] === want));
+}
+
+const resultObject = (text) => {
+  try {
+    const r = JSON.parse(text);
+    // agy's result carries its conversation id or status beside the response or usage; a stray JSON line does not.
+    return r && typeof r === "object" && !Array.isArray(r) && ("response" in r || "usage" in r) && ("conversation_id" in r || "status" in r) ? r : null;
+  } catch {
+    return null;
+  }
+};
+
+// The result object and the lines it spans, searched from the end: one line, which may follow other text on that line
+// (a stderr message without a newline), or an object printed over several lines, from a line "{" to a line "}".
+function findResult(lines) {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    // Every place an object with a key starts: text before the result may hold braces of its own.
+    for (let at = lines[i].indexOf('{"'); at >= 0; at = lines[i].indexOf('{"', at + 1)) {
+      const r = resultObject(lines[i].slice(at));
+      if (r) return { r, from: i, to: i + 1, before: lines[i].slice(0, at).trim() };
+    }
+    if (lines[i].trim() !== "{") continue;
+    const close = lines.findIndex((l, j) => j > i && l.trimEnd() === "}");
+    const multi = close > i ? resultObject(lines.slice(i, close + 1).join("\n")) : null;
+    if (multi) return { r: multi, from: i, to: close + 1, before: "" };
+  }
+  return null;
+}
+
+// `agy -p … --output-format json` ends with one line {conversation_id, status, response, duration_seconds, num_turns,
+// usage: {input_tokens, output_tokens, thinking_tokens, cache_read_tokens, total_tokens}}. input_tokens includes the
+// cache reads (total = input + output). Returns { text, notes, run }. text is the other output (stderr), then the
+// response (the agent's own text, which carries its report), then the status and error when the status is not
+// SUCCESS. notes is the other output and that status alone, for a rate-limit check that a long response would push
+// out of the tail. run is the usage in stats.mjs token keys (thinking tokens count as output). run is null when no
+// result is found: a run killed by the timeout prints none.
+export function parseAgyResult(raw) {
+  const lines = String(raw || "").split("\n");
+  const found = findResult(lines);
+  if (!found) return { text: String(raw || ""), notes: "", run: null };
+  const { r, from, to, before } = found;
+  const u = r.usage && typeof r.usage === "object" ? r.usage : {};
+  const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+  const cacheRead = n(u.cache_read_tokens);
+  const tokens = { input: Math.max(0, n(u.input_tokens) - cacheRead), output: n(u.output_tokens) + n(u.thinking_tokens), cacheRead, cacheWrite: 0, cacheWrite1h: 0 };
+  const rest = [...lines.slice(0, from), before, ...lines.slice(to)].join("\n").trim();
+  const response = typeof r.response === "string" ? r.response.trimEnd() : "";
+  const error = [r.error?.message, r.error, r.message].find((x) => typeof x === "string" && x);
+  const status = r.status && r.status !== "SUCCESS" ? `agy status ${r.status}${error ? `: ${error}` : ""}` : error || "";
+  return {
+    text: [rest, response, status].filter(Boolean).join("\n"),
+    notes: [rest, status].filter(Boolean).join("\n"),
+    run: { id: r.conversation_id || null, status: r.status || null, durationSeconds: Number.isFinite(r.duration_seconds) ? r.duration_seconds : null, turns: Number.isFinite(r.num_turns) ? r.num_turns : null, tokens, usage: r.usage || null },
+  };
 }
 
 // Quota: { windows: [{ name, usedPercent, resetsAt (epoch s) }], error } or null when unknown.
@@ -321,30 +395,33 @@ function tail(file, bytes) {
 export const UNSANDBOXED_FLAGS = ["--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox"];
 export const isUnsandboxed = (command = []) => command.some((a) => UNSANDBOXED_FLAGS.includes(a));
 
+const allowFrom = (read, file) => {
+  try {
+    const allow = JSON.parse(read(file) || "{}").permissions?.allow;
+    return Array.isArray(allow) ? allow.filter((rule) => typeof rule === "string") : [];
+  } catch {
+    return [];
+  }
+};
+
 // What a headless run with the default (checked or sandboxed) command still cannot do, judged from the provider's own
 // settings files. read(path) -> text | null. Returns the gaps to report; [] when allowed or when the check is unknown.
 // shortcut: a text check of the settings files, not the provider's full permission evaluation; it can miss
 // equivalent rules written differently (wildcards, managed settings), which is why doctor only warns.
 export const HEADLESS_ACCESS = {
-  claude(read, root) {
+  claude(read, root, local = {}) {
     const files = [path.join(home(), ".claude", "settings.json"), path.join(root, ".claude", "settings.json"), path.join(root, ".claude", "settings.local.json")];
-    const allow = files.flatMap((f) => {
-      try {
-        return JSON.parse(read(f) || "{}").permissions?.allow || [];
-      } catch {
-        return [];
-      }
-    });
+    const allow = [...files.flatMap((file) => allowFrom(read, file)), ...(local.permissions?.allow || [])];
     const has = (re) => allow.some((rule) => re.test(rule));
     return [
       ...(has(/^Bash\(git push\b/) || has(/^Bash\(git\b[: ]?\*?\)$/) ? [] : ["`git push` is not allowed (permissions.allow: \"Bash(git push:*)\")"]),
       ...(has(/^Bash\(gh\b/) ? [] : ["`gh` is not allowed (permissions.allow: \"Bash(gh:*)\")"]),
     ];
   },
-  codex(read) {
+  codex(read, root, local = {}) {
     const config = read(path.join(codexHome(), "config.toml")) || "";
     // The section runs up to the next header line; values such as `writable_roots = [...]` may contain brackets.
     const section = /^\[sandbox_workspace_write\][ \t]*(?:#.*)?$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(config)?.[1] ?? "";
-    return /^\s*network_access\s*=\s*true\b/m.test(section) ? [] : ["the workspace-write sandbox has no network, so push and gh fail ([sandbox_workspace_write] network_access = true)"];
+    return (local.networkAccess ?? /^\s*network_access\s*=\s*true\b/m.test(section)) ? [] : ["the workspace-write sandbox has no network, so push and gh fail (networkAccess: true in the local profile, or [sandbox_workspace_write] network_access = true in Codex settings)"];
   },
 };

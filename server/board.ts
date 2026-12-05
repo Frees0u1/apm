@@ -1,7 +1,8 @@
-import { blockedLabel, markerRegex, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
-import { blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, DESIGN_STATE, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, prColumn, WORKING_STATE, renderTemplate, result, selfApproved, verdictPassed } from "./logic";
+import { blockedLabel, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
+import { acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, WORKING_STATE, renderTemplate, result } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
+import { agentsOf, repoAgents } from "./agents";
 
 type Label = { name: string };
 const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels.some((l) => l.name === s)) ?? null;
@@ -9,14 +10,15 @@ const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels
 type RawIssue = { number: number; title: string; url: string; labels: Label[]; updatedAt: string };
 const ISSUE_FIELDS = "number,title,url,labels,updatedAt";
 const toIssue = (repo: string, states: string[], i: RawIssue): Issue => ({
-  repo, number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null,
+  repo, number: i.number, title: i.title, url: i.url, state: stateOf(states, i.labels), updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null, agents: [],
 });
 
 // A repository's workflow file problems are shown with the board errors; its cards still load with defaults.
 const configErrors = (workflows: PromiseSettledResult<RepoWorkflow>[]) =>
   workflows.flatMap((w) => (w.status === "fulfilled" && w.value.error ? [{ repo: w.value.repo, message: w.value.error }] : []));
 
-// Columns are every repository's states, in order of first appearance.
+// Every repository's states in order of first appearance, and each one's own; the board orders the columns
+// (shared/contracts.ts boardColumns).
 export async function listIssues() {
   const repos = await reposOf();
   const workflows = await Promise.allSettled(repos.map(repoWorkflow));
@@ -27,8 +29,20 @@ export async function listIssues() {
   })));
   const flows = workflows.flatMap((w) => (w.status === "fulfilled" ? [w.value.workflow] : []));
   const states = [...new Set(flows.flatMap((w) => w.stateLabels))];
-  const blocked = flows.map(blockedLabel).find(Boolean) ?? null;
-  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, blocked };
+  const blockedLabels = [...new Set(flows.map(blockedLabel).filter((b): b is string => !!b))];
+  const blocked = blockedLabels[0] ?? null;
+  // Agent avatars (docs/design.md 2.6): the overseer's ledger on this host, for Working issues only.
+  const overseers: { repo: string; agentId: string }[] = [];
+  for (const repo of repos) {
+    // Only repositories with a Working issue read their state directory.
+    if (!merged.items.some((i) => i.repo === repo && i.state === WORKING_STATE)) continue;
+    const r = repoAgents(repo);
+    if (r.overseer) overseers.push({ repo, agentId: r.overseer });
+    for (const i of merged.items) if (i.repo === repo && i.state === WORKING_STATE) i.agents = agentsOf(r, i.number);
+  }
+  // Each repository's own states, so the board folds columns and checks moves per issue.
+  const repoStates = Object.fromEntries(workflows.flatMap((w) => (w.status === "fulfilled" ? [[w.value.repo, w.value.workflow.stateLabels]] : [])));
+  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels, overseers };
 }
 
 async function repoIssues(repo: string, config: Workflow): Promise<Issue[]> {
@@ -78,6 +92,9 @@ export async function moveIssue(repo: string, number: number, to: string, note?:
   if (!stateLabels.includes(to)) throw new Error(`"${to}" is not a state in ${repo}'s workflow.`);
   const view = () => ghJson<RawIssue>(["issue", "view", String(number), "-R", repo, "--json", ISSUE_FIELDS]);
   const have = (await view()).labels.map((l) => l.name);
+  // Checked on the fresh labels, so a board that is behind cannot skip a step of the state machine.
+  const refusal = moveRefusal(stateLabels, have, to);
+  if (refusal) throw new Error(refusal);
   if (to === blockedLabel(config) && !have.includes(to)) {
     const reason = note?.reason?.trim(), needed = note?.needed?.trim();
     if (!reason || !needed) throw new Error("Reason and Needed are both required to block an issue.");
@@ -107,9 +124,9 @@ export async function listPrs() {
   return { ...merged, errors: [...merged.errors, ...configErrors(workflows)] };
 }
 
-type OwnDetail = { comments: { author: { login: string } | null; body: string; createdAt: string }[]; commits: { oid: string; committedDate: string }[] };
-
-async function repoPrs(repo: string, { stateLabels, selfApprove, maintainers }: Workflow, me: string): Promise<Pr[]> {
+async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]> {
+  const { stateLabels, selfApprove, maintainers } = config;
+  const blockedState = blockedLabel(config);
   const owner = repo.split("/")[0];
   const people = [me, ...maintainers.map((m) => (m === "@owner" ? owner : m))].map((m) => m.toLowerCase());
   const trusted = (login: string) => people.includes(login.toLowerCase());
@@ -120,23 +137,12 @@ async function repoPrs(repo: string, { stateLabels, selfApprove, maintainers }: 
     const state = stateOf(stateLabels, p.labels);
     // Columns read the kit's PendingReview/PendingDesign labels; a workflow without PendingReview is placed as unlabeled.
     const states = stateLabels.includes(REVIEW_STATE) ? stateLabels.filter((s) => p.labels.some((l) => l.name === s)) : [];
-    let selfOk = false, passed = false;
-    // Comments and commits are fetched only where they can move the card: my own PRs, placed by my self-approve
-    // comment, and open PRs labeled Working, which a passing verifier verdict puts in To review. A failed verdict
-    // read leaves the card in Working, not the board empty.
-    const needSelf = mine && !!selfApprove && !p.isDraft;
-    const needVerdict = !p.isDraft && states.includes(WORKING_STATE) && prColumn({ ...p, states }, me) === "working";
-    if (needSelf || needVerdict) {
-      const read = ghJson<OwnDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]);
-      const d = needSelf ? await read : await read.catch(() => null);
-      const head = d && (d.commits.find((c) => c.oid === p.headRefOid) ?? d.commits.at(-1));
-      selfOk = needSelf && !!head && selfApproved(d.comments, me, selfApprove, head.committedDate);
-      passed = needVerdict && !!head && verdictPassed(d.comments, head.committedDate, trusted);
-    }
+    const column = await placePr({ ...p, states }, { me, mine, selfApprove: selfApprove || null, trusted },
+      () => ghJson<PrDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]));
     return {
-      repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column: prColumn({ ...p, states }, me, selfOk, passed),
+      repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
       draft: p.isDraft, changes: changesRequested(p.reviews, me),
-      checks: checksOf(p.statusCheckRollup), state, headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
+      checks: checksOf(p.statusCheckRollup), state, blocked: !!state && state === blockedState, headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
       selfApprove: mine && selfApprove ? selfApprove : null,
     };
   }));
@@ -173,9 +179,10 @@ export async function approvePr(repo: string, number: number, headSha: string): 
 // Accepting a design is marking its draft PR Ready for review (workflow/spec/states.md: the maintainer converts it;
 // agents never do). Refused unless it is an open draft labeled PendingDesign or PendingReview at the head the user saw,
 // whose newest phase marker is apm:design-review: only then does the conversion count as accepting (design-ok).
-// `gh pr ready` takes no commit, so the head is read again after it: if a push slipped in, the PR goes back to draft.
-// Then the state label moves to Working. A retry after that label move failed only moves the label.
-const PHASE_MARKER = /^\s*<!-- apm:(plan|design-review|awaiting-approval|needs-user|done|rejected) -->/; // protocol.mjs PHASES
+// A PR already Ready for review is refused too (logic.ts acceptRefusal), except an accepted design whose label move
+// failed: then only the label moves. `gh pr ready` takes no commit, so the head is read again after it: if a push
+// slipped in, the PR goes back to draft. Then the state label moves to Working, tried twice: once accepted, the card
+// is in Working and offers no Accept to retry with.
 export async function acceptDesign(repo: string, number: number, headSha: string): Promise<void> {
   await checkRepo(repo);
   const { stateLabels } = (await repoWorkflow(repo)).workflow;
@@ -183,13 +190,9 @@ export async function acceptDesign(repo: string, number: number, headSha: string
   type View = { headRefOid: string; isDraft: boolean; state: string; labels: Label[]; comments: { body: string }[] };
   const view = () => ghJson<View>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,isDraft,state,labels,comments"]);
   const pr = await view();
-  const waiting = pr.labels.some((l) => l.name === DESIGN_STATE || l.name === REVIEW_STATE);
-  if (pr.state !== "OPEN") throw new Error(`#${number} is no longer open.`);
-  if (!waiting) throw new Error(pr.isDraft ? `#${number} is not waiting on design review any more. Refresh the board.` : `#${number} is already ready for review.`);
-  if (pr.headRefOid !== headSha) throw new Error(STALE_DESIGN);
+  const refused = acceptRefusal({ ...pr, number, labels: pr.labels.map((l) => l.name) }, headSha);
+  if (refused) throw new Error(refused);
   if (pr.isDraft) {
-    const phase = pr.comments.map((c) => PHASE_MARKER.exec(c.body)?.[1]).filter(Boolean).at(-1);
-    if (phase !== "design-review") throw new Error(`#${number} has no design draft posted for review (its newest agent marker is not apm:design-review), so accepting would not start the implementation.`);
     await gh(["pr", "ready", String(number), "-R", repo]);
     if ((await view()).headRefOid !== headSha) {
       try {
@@ -204,10 +207,11 @@ export async function acceptDesign(repo: string, number: number, headSha: string
   // than showing as a code review while still labeled PendingDesign or PendingReview.
   const edits = stateLabels.includes(WORKING_STATE) ? labelEdits(stateLabels, pr.labels.map((l) => l.name), WORKING_STATE) : [];
   if (edits.length) {
+    const move = () => gh(["pr", "edit", String(number), "-R", repo, ...edits]);
     try {
-      await gh(["pr", "edit", String(number), "-R", repo, ...edits]);
+      await move().catch(move);
     } catch (e) {
-      throw new Error(`Accepted #${number}, but its label could not be moved to ${WORKING_STATE} (${(e as Error).message}). Retry moves only the label.`);
+      throw new Error(`Accepted #${number}, but its label could not be moved to ${WORKING_STATE} (${(e as Error).message}). Move it to ${WORKING_STATE} on GitHub.`);
     }
   }
 }
@@ -242,4 +246,38 @@ export async function summarize(repo: string, number: number) {
 export async function listRepos(): Promise<Repo[]> {
   return parseRepos(await gh(["api", "--paginate", "user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member",
     "--jq", ".[] | {name: .full_name, private: .private, pushedAt: .pushed_at}"]));
+}
+
+// The overseer sheet's open items: the dispatched numbers (server/overseer.ts) that are open issues or PRs now.
+// Asked by number (GraphQL aliases, 50 per request), so a busy repository never cuts the list short.
+export async function openDispatched(repo: string, dispatched: number[]) {
+  const [owner, name] = (await checkRepo(repo)).split("/");
+  const numbers = [...new Set(dispatched)].filter((n) => Number.isSafeInteger(n) && n > 0);
+  if (!numbers.length) return [];
+  type Raw = { __typename: string; number: number; title: string; url: string; updatedAt: string; state: string; labels: { nodes: Label[] } } | null;
+  const fields = "number title url updatedAt state labels(first: 50) { nodes { name } }";
+  const chunks: number[][] = [];
+  for (let i = 0; i < numbers.length; i += 50) chunks.push(numbers.slice(i, i + 50));
+  const [pages, { stateLabels }] = await Promise.all([
+    Promise.all(chunks.map(async (first) => {
+      // A number that no longer resolves (deleted, transferred) fails the whole request; ask again without it.
+      for (let ns = first; ns.length;) {
+        const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${
+          ns.map((n) => `n${n}: issueOrPullRequest(number: ${n}) { __typename ... on Issue { ${fields} } ... on PullRequest { ${fields} } }`).join(" ")} } }`;
+        try {
+          return await ghJson<{ data: { repository: Record<string, Raw> } }>(["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `name=${name}`]);
+        } catch (e) {
+          const gone = new Set([...String((e as Error).message).matchAll(/with the number of (\d+)/g)].map((m) => Number(m[1])));
+          if (!gone.size || !ns.some((n) => gone.has(n))) throw e;
+          ns = ns.filter((n) => !gone.has(n));
+        }
+      }
+      return { data: { repository: {} as Record<string, Raw> } };
+    })),
+    repoWorkflow(repo).then((w) => w.workflow),
+  ]);
+  return pages.flatMap((p) => Object.values(p.data.repository))
+    .filter((x): x is NonNullable<Raw> => !!x && x.state === "OPEN")
+    .map((x) => ({ number: x.number, title: x.title, url: x.url, updatedAt: x.updatedAt, pr: x.__typename === "PullRequest", state: stateOf(stateLabels, x.labels.nodes) }))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }

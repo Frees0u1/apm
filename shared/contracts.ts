@@ -1,5 +1,6 @@
 import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { AGENT_ROLES } from "./agents.ts";
 import { intakeSchema, labelSchema, requestIdPattern, requestRowSchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -11,8 +12,64 @@ export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i
 // Markers follow the workflow kit's protocol (workflow/spec/states.md): `<!-- apm:blocked -->` from people,
 // `<!-- apm:needs-user -->` from an agent that got stuck.
 export const BLOCKED_TEMPLATE = "<!-- apm:blocked -->\n**Reason**\n\n{reason}\n\n**Needed**\n\n{needed}\n";
-// The kit's default states, in column order.
+// The kit's default states, in catalog order (the board shows them in BOARD_ORDER).
 export const DEFAULT_STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"];
+
+/* ---------- Tasks board: column order and the moves the state machine allows (workflow/spec/states.md) ---------- */
+
+// The kit's states in board order: what agents pick up, what they work on, what waits on me, then the queues.
+// Other state labels follow in config order.
+export const BOARD_ORDER = ["PendingPick", "Working", "Blocked", "PendingReview", "Backlog", "Triage"];
+// A design waiting on review is still the agent's work in progress: shown in Working, chipped Design.
+const FOLDED: Record<string, string> = { PendingDesign: "Working" };
+// The column a state shows in, given its repository's states (the fold needs that repository to have Working).
+export const columnOf = (state: string, states: string[]) => (FOLDED[state] && states.includes(FOLDED[state]) ? FOLDED[state] : state);
+// The board's columns for one repository's states, or for several repositories' (each folded by its own states).
+export function boardColumns(...repos: string[][]): string[] {
+  const cols = [...new Set(repos.flatMap((states) => states.map((s) => columnOf(s, states))))];
+  const rank = (s: string) => (BOARD_ORDER.includes(s) ? BOARD_ORDER.indexOf(s) : BOARD_ORDER.length + cols.indexOf(s));
+  return [...cols].sort((a, b) => rank(a) - rank(b));
+}
+// The issue card's chip in the Working column: what the agent is on.
+export const issueStage = (state: string | null, states: string[]) =>
+  state === null || columnOf(state, states) !== "Working" ? null : state === "PendingDesign" ? "Design" : state === "Working" ? "Coding" : null;
+
+// Edges of the state diagram in states.md section 1, plus two steps from its table: any state to Blocked, and
+// PendingReview to Triage (/reject). null is an open issue with no state, which enters the workflow like a new one.
+// Only a repository with all of the kit's states is held to it: a workflow of its own (fewer or renamed states)
+// would have cards it cannot move, so it moves freely, as do states outside the kit.
+const TRANSITIONS: Record<string, string[]> = {
+  "": ["Backlog", "Triage"],
+  Backlog: ["PendingPick"],
+  Triage: ["PendingPick", "Backlog"],
+  PendingPick: ["Working"],
+  Working: ["PendingDesign", "PendingReview"],
+  PendingDesign: ["Working"],
+  PendingReview: ["Working", "Triage"],
+  Blocked: ["Working", "PendingPick"],
+};
+const isKit = (s: string) => DEFAULT_STATES.includes(s);
+// states: the issue's repository's state labels.
+export function canMove(from: string | null, to: string, states: string[]): boolean {
+  if (from === to) return false;
+  if (!DEFAULT_STATES.every((s) => states.includes(s))) return true;
+  if (!isKit(to) || (from !== null && !isKit(from))) return true;
+  return to === "Blocked" || TRANSITIONS[from ?? ""].includes(to);
+}
+// A Move onto a column: one the repository shows as a column of its own (not folded, e.g. another repository's
+// PendingDesign column), allowed from the card's state. A PendingDesign card may move to Working, its own column
+// (the design accepted, or feedback); a drop needs another column (dropTarget).
+export const canMoveTo = (from: string | null, column: string, states: string[]) =>
+  states.includes(column) && columnOf(column, states) === column && canMove(from, column, states);
+export const dropTarget = (from: string | null, column: string, states: string[]) =>
+  (from === null || columnOf(from, states) !== column) && canMoveTo(from, column, states);
+// The server's check on the issue's fresh labels: null when the move may go ahead, else why not. An issue with two
+// state labels is not checked: which one it is in is unclear, and the move repairs it to one.
+export function moveRefusal(states: string[], labels: string[], to: string): string | null {
+  const current = states.filter((s) => labels.includes(s));
+  const from = current[0] ?? null;
+  return current.length > 1 || from === to || canMove(from, to, states) ? null : `The workflow does not allow ${from ?? "No state"} → ${to}.`;
+}
 const blockedSchema = z
   .object({
     // The state label that means "waiting on me". The feature is off when it is not one of stateLabels.
@@ -66,10 +123,48 @@ export type Settings = z.infer<typeof settingsSchema>;
 export const importLegacy = (current: Settings, found: Pick<Settings, "repos" | "ghUser" | "ghPath"> | null): Settings =>
   ({ ...current, ...(found && !current.repos.length ? found : {}), legacyImported: true });
 export const apmSettings = defineSettings({ id: "apm", scope: "host", version: 1, schema: settingsSchema });
+// Board view choices, kept apart from the settings the Settings form edits (docs/design.md 7.1): saving one never
+// conflicts with or resets the other. collapsed: repositories whose lane is collapsed.
+export const viewSchema = z.object({ collapsed: z.array(z.string()).default([]) });
+export const apmView = defineSettings({ id: "apm-view", scope: "host", version: 1, schema: viewSchema });
+
+/* ---------- Overseer status per repository (docs/design.md section 7) ---------- */
+
+export const OVERSEER_STATES = ["stopped", "paused", "running", "scheduled", "off", "unknown"] as const;
+export type OverseerState = (typeof OVERSEER_STATES)[number];
+export const overseerSchema = z.object({
+  repo: z.string(),
+  state: z.enum(OVERSEER_STATES),
+  // What qualifies the state: "quota", "overseer online", or the last sign of life for off.
+  detail: z.string().nullable(),
+  // The overseer lock (overseer.json), fresh or stale; null when there is none.
+  host: z.string().nullable(),
+  since: z.string().nullable(),
+  seen: z.string().nullable(),
+  // The overseer's watch runs (watch.json held by the current overseer, its process alive on this host).
+  watching: z.boolean(),
+  // The scheduled dispatcher's last run (dispatch.json lastRunAt), ISO.
+  dispatcherAt: z.string().nullable(),
+  // The PAUSED reason when paused; otherwise the cached usage per provider; null when none is cached.
+  quota: z.string().nullable(),
+  // Every issue or PR number the overseer and the dispatcher dispatched on this host, from their records.
+  dispatched: z.array(z.number()),
+  // Where the records were read: the state directory, or null when this host has none for the repository.
+  dir: z.string().nullable(),
+});
+export type Overseer = z.infer<typeof overseerSchema>;
+export const overseers = defineRpc({ name: "apm.overseers", input: z.object({}), output: z.object({ overseers: z.array(overseerSchema) }) });
+// The dispatched items that are still open, for the overseer sheet; closed ones are only counted.
+export const dispatchedItemSchema = z.object({ number: z.number(), title: z.string(), url: z.string(), updatedAt: z.string(), pr: z.boolean(), state: z.string().nullable() });
+export const overseerItems = defineRpc({
+  name: "apm.overseer.items",
+  input: z.object({ repo: z.string() }),
+  output: z.object({ open: z.array(dispatchedItemSchema) }),
+});
 
 // One repository's workflow, resolved from its .github/apm.yml (server/workflow.ts). Defaults are the kit's.
 export const workflowSchema = z.object({
-  // Board columns = issue state labels, at most one per open issue; order is column order.
+  // Board columns = issue state labels, at most one per open issue; the board orders them (BOARD_ORDER).
   stateLabels: z.array(z.string().min(1)).min(1, "Add at least one state label").default(DEFAULT_STATES),
   // The newest PR comment whose start matches this regex is shown as the verdict in the summary.
   verdictPattern: z.string().refine((p) => { try { new RegExp(p); return true; } catch { return false; } }, "Not a valid regular expression").default("verdict|review"),
@@ -112,6 +207,16 @@ const ref = { repo: z.string(), number: z.number() };
 // One repository failing to load does not hide the others; it is reported here instead.
 const repoErrors = z.array(z.object({ repo: z.string(), message: z.string() }));
 
+// One agent from the overseer's ledger: status is "running" only for a dispatch line while the claim is fresh.
+export const ledgerAgentSchema = z.object({
+  id: z.string(),
+  role: z.enum(AGENT_ROLES),
+  status: z.enum(["running", "idle"]),
+  since: z.string().nullable(),
+  provider: z.string().nullable(),
+});
+export type LedgerAgentView = z.infer<typeof ledgerAgentSchema>;
+
 export const issueSchema = z.object({
   repo: z.string(),
   number: z.number(),
@@ -125,6 +230,8 @@ export const issueSchema = z.object({
   context: z.string().nullable(),
   // Blocked issues only: where "Reply & unblock" moves it in its repository; null when nowhere.
   unblockTo: z.string().nullable(),
+  // Working issues only: the agents the overseer's ledger records for it (docs/design.md 2.6.1); [] otherwise.
+  agents: z.array(ledgerAgentSchema).default([]),
 });
 export type Issue = z.infer<typeof issueSchema>;
 
@@ -144,6 +251,8 @@ export const prSchema = z.object({
   changes: z.boolean(),
   checks: z.enum(["pass", "fail", "pending", "none"]),
   state: z.string().nullable(),
+  // state is the repository's blocked label (board.blocked), whatever it is named.
+  blocked: z.boolean(),
   headSha: z.string(),
   updatedAt: z.string(),
   // Authored by the signed-in user: GitHub refuses to let you approve it.
@@ -184,11 +293,19 @@ export const repoWorkflowSchema = z.object({
 });
 export type RepoWorkflow = z.infer<typeof repoWorkflowSchema>;
 export const repoWorkflows = defineRpc({ name: "apm.workflows", input: z.object({}), output: z.object({ workflows: z.array(repoWorkflowSchema) }) });
-// states: every repository's state labels in order; blocked: the blocked label when any repository has one.
+// states: every repository's state labels in order; repoStates: each repository's own (a repository whose workflow
+// file could not be read is missing); blocked: the blocked label when any repository has one.
 export const boardIssues = defineRpc({
   name: "apm.issues",
   input: z.object({}),
-  output: z.object({ issues: z.array(issueSchema), errors: repoErrors, states: z.array(z.string()), blocked: z.string().nullable() }),
+  // overseers: per repository, the Paseo agent id of an overseer whose claim is fresh (2.6.1), where a subagent's avatar leads.
+  output: z.object({
+    issues: z.array(issueSchema), errors: repoErrors, states: z.array(z.string()),
+    repoStates: z.record(z.string(), z.array(z.string())), blocked: z.string().nullable(),
+    // Every repository's blocked label, for the column colors when repositories name it differently.
+    blockedLabels: z.array(z.string()),
+    overseers: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
+  }),
 });
 // reason and needed are required when `to` is the blocked label; the server posts the blocker comment before moving.
 export const moveIssue = defineRpc({
