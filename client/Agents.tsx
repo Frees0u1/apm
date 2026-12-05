@@ -1,15 +1,16 @@
-// Agent avatars on Working cards (docs/design.md 2.6): one avatar per agent, the provider's own shape and face, the
-// role's shade of that provider's family and its badge, a Docker-style name. Pressing opens the agent in Paseo.
+// Agent avatars on PR cards (docs/design.md 2.6): one avatar per current or past agent, the provider's own shape and
+// face, the role's shade of that provider's family and its badge, a Docker-style name. Active agents pulse with a
+// breathing ring in their own shade; past agents have no ring. Pressing opens the agent in Paseo.
 import { useAgents, type Group, type AgentRef } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
-import { Pressable, Text, View, type ViewStyle } from "react-native";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Animated, Easing, Platform, Pressable, Text, View, type ViewStyle } from "react-native";
 import {
   AGENT_COLORS, AGENT_ROLES, agentLabel, cardAgents, ROLE_ICON, ROLE_LABEL, rowLabel, stateWord, visibleAgents,
   type AgentProvider, type CardAgent, type PaseoAgentInfo,
 } from "../shared/agents";
-import type { Issue } from "../shared/contracts";
+import type { Pr } from "../shared/contracts";
 import { age } from "./format";
 import { Sheet, TABULAR, useUi } from "./kit";
 
@@ -21,10 +22,11 @@ const AgentsContext = createContext<AgentsCtx | null>(null);
 // every card and re-renders when a status changes.
 function useSnapshots(wanted: Set<string>): Map<string, PaseoAgentInfo> {
   const query = useMemo(() => ({
-    where: (a: PluginAgentSnapshot) => wanted.has(a.id) || !!a.labels["apm.issue"],
+    where: (a: PluginAgentSnapshot) => wanted.has(a.id) || !!a.labels["apm.issue"] || !!a.labels["apm.pr"],
     groupBy: (a: PluginAgentSnapshot) => JSON.stringify({
       id: a.id, provider: a.provider, model: a.model, status: a.status, requiresAttention: a.requiresAttention,
-      attentionReason: a.attentionReason, createdAt: a.createdAt, labels: { "apm.issue": a.labels["apm.issue"] ?? "", "apm.role": a.labels["apm.role"] ?? "" },
+      attentionReason: a.attentionReason, createdAt: a.createdAt,
+      labels: { "apm.issue": a.labels["apm.issue"] ?? "", "apm.pr": a.labels["apm.pr"] ?? "", "apm.role": a.labels["apm.role"] ?? "" },
     } satisfies PaseoAgentInfo),
   }), [wanted]);
   const groups = useAgents(query) as readonly Group<AgentRef>[];
@@ -41,8 +43,8 @@ function useSnapshots(wanted: Set<string>): Map<string, PaseoAgentInfo> {
   }, [keys]);
 }
 
-export function AgentsProvider(p: { issues: Issue[]; overseers: { repo: string; agentId: string }[]; openAgent?: (agentId: string) => void; children: ReactNode }) {
-  const wantedKey = [...p.issues.flatMap((i) => i.agents.map((a) => a.id)), ...p.overseers.map((o) => o.agentId)].sort().join(",");
+export function AgentsProvider(p: { prs: Pr[]; overseers: { repo: string; agentId: string }[]; openAgent?: (agentId: string) => void; children: ReactNode }) {
+  const wantedKey = [...p.prs.flatMap((pr) => pr.agents.map((a) => a.id)), ...p.overseers.map((o) => o.agentId)].sort().join(",");
   const wanted = useMemo(() => new Set(wantedKey ? wantedKey.split(",") : []), [wantedKey]);
   const snapshots = useSnapshots(wanted);
   const overseerKey = p.overseers.map((o) => `${o.repo.toLowerCase()}=${o.agentId}`).join(",");
@@ -52,18 +54,18 @@ export function AgentsProvider(p: { issues: Issue[]; overseers: { repo: string; 
   return <AgentsContext.Provider value={value}>{p.children}</AgentsContext.Provider>;
 }
 
-// The agents of one Working card, merged and ordered; [] outside a provider.
-function useCardAgents(issue: Issue): { list: CardAgent[]; press(a: CardAgent): (() => void) | null } {
+// The agents of one PR card (current and past, across the PR and its linked issues), merged and ordered; [] outside a provider.
+function useCardAgents(pr: Pr): { list: CardAgent[]; press(a: CardAgent): (() => void) | null } {
   const ctx = useContext(AgentsContext);
   return useMemo(() => {
     if (!ctx) return { list: [], press: () => null };
-    const overseer = ctx.overseers.get(issue.repo.toLowerCase()) ?? null;
-    const list = cardAgents({ repo: issue.repo, number: issue.number, ledger: issue.agents, snapshots: ctx.snapshots, overseer });
+    const overseer = ctx.overseers.get(pr.repo.toLowerCase()) ?? null;
+    const list = cardAgents({ repo: pr.repo, number: pr.number, numbers: [pr.number, ...pr.issues], ledger: pr.agents, snapshots: ctx.snapshots, overseer });
     const open = ctx.openAgent;
     // No navigation (an older host): nothing is pressable, the avatars still show who is on the card.
     const press = (a: CardAgent) => (!open || !a.open ? null : () => open(a.open === "self" ? a.id : overseer!));
     return { list, press };
-  }, [ctx, issue]);
+  }, [ctx, pr]);
 }
 
 /* ---------- The avatar ---------- */
@@ -120,6 +122,46 @@ function Face({ provider, size: s, fill }: { provider: AgentProvider; size: numb
   }
 }
 
+// Slow breathing glow around an active (running) avatar, matched to its color scheme.
+// Respects reduceMotion by rendering a static solid ring.
+function RunningRing({ size, radius, color }: { size: number; radius: ReturnType<Shape["radius"]>; color: string }) {
+  const { reduceMotion } = useUi();
+  const breath = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (reduceMotion) {
+      breath.setValue(1);
+      return;
+    }
+    const useNativeDriver = Platform.OS !== "web";
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(breath, { toValue: 1, duration: 1200, easing: Easing.inOut(Easing.sin), useNativeDriver }),
+        Animated.timing(breath, { toValue: 0, duration: 1200, easing: Easing.inOut(Easing.sin), useNativeDriver }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [breath, reduceMotion]);
+
+  if (reduceMotion) {
+    return (
+      <View pointerEvents="none" style={{ position: "absolute", left: -4, top: -4, width: size + 8, height: size + 8, borderWidth: 2, borderStyle: "solid", borderColor: color, ...grow(radius, 4) }} />
+    );
+  }
+  const ringOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] });
+  const ringScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.99, 1.04] });
+  const glowOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0.06, 0.36] });
+  const glowScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.98, 1.1] });
+  return (
+    <>
+      <Animated.View pointerEvents="none" style={{ position: "absolute", left: -6, top: -6, width: size + 12, height: size + 12, borderWidth: 2, borderStyle: "solid", borderColor: color,
+        ...grow(radius, 6), opacity: glowOpacity, transform: [{ scale: glowScale }] }} />
+      <Animated.View pointerEvents="none" style={{ position: "absolute", left: -4, top: -4, width: size + 8, height: size + 8, borderWidth: 2, borderStyle: "solid", borderColor: color,
+        ...grow(radius, 4), opacity: ringOpacity, transform: [{ scale: ringScale }] }} />
+    </>
+  );
+}
+
 // The face, the ring for its state and the role badge. `cut` is the surface the badge is cut out of.
 export function AgentAvatar({ agent, size, cut }: { agent: CardAgent; size: number; cut: string }) {
   const { c } = useUi();
@@ -128,12 +170,12 @@ export function AgentAvatar({ agent, size, cut }: { agent: CardAgent; size: numb
   const badge = size >= 28 ? 16 : 14;
   return (
     <View style={{ width: size, height: size }}>
-      {agent.status === "idle" ? null : (
-        // A dashed border renders only with a single radius on native, so the attention ring takes the largest corner.
-        <View style={{ position: "absolute", left: -4, top: -4, width: size + 8, height: size + 8, borderWidth: 2,
-          ...(agent.status === "attention" ? { borderRadius: Math.max(...Object.values(radius).map(Number)) + 4, borderStyle: "dashed", borderColor: c.statusWarning }
-            : { ...grow(radius, 4), borderStyle: "solid", borderColor: fill }) }} />
-      )}
+      {agent.status === "idle" ? null
+        : agent.status === "attention" ? (
+          // A dashed border renders only with a single radius on native, so the attention ring takes the largest corner.
+          <View pointerEvents="none" style={{ position: "absolute", left: -4, top: -4, width: size + 8, height: size + 8, borderWidth: 2,
+            borderRadius: Math.max(...Object.values(radius).map(Number)) + 4, borderStyle: "dashed", borderColor: c.statusWarning }} />
+        ) : <RunningRing size={size} radius={radius} color={fill} />}
       <View style={{ width: size, height: size, overflow: "hidden", backgroundColor: fill, ...radius }}>
         <Face provider={agent.provider} size={size} fill={fill} />
       </View>
@@ -147,9 +189,9 @@ export function AgentAvatar({ agent, size, cut }: { agent: CardAgent; size: numb
 
 /* ---------- The row on a card ---------- */
 
-export function AgentRow({ issue, refText }: { issue: Issue; refText: string }) {
+export function AgentRow({ pr, refText }: { pr: Pr; refText: string }) {
   const { c, touch } = useUi();
-  const { list, press } = useCardAgents(issue);
+  const { list, press } = useCardAgents(pr);
   const [listOpen, setListOpen] = useState(false);
   if (!list.length) return null;
   const { shown, hidden } = visibleAgents(list);
@@ -162,7 +204,7 @@ export function AgentRow({ issue, refText }: { issue: Issue; refText: string }) 
       <Text style={{ fontSize: 12, fontWeight: "500", color: c.foreground, fontVariant: TABULAR }}>+{hidden.length}</Text>
     </View>
   ) : null;
-  // Mounted only while open: every Working card would otherwise hold a closed host Modal.
+  // Mounted only while open: every PR card would otherwise hold a closed host Modal.
   const sheet = listOpen ? <AgentsSheet title={`Agents on ${refText}`} list={list} refText={refText} press={press} open onClose={() => setListOpen(false)} /> : null;
   // Touch: the whole row is one target of at least 44, opening the agent, or the list when there are several.
   if (touch) {
@@ -172,7 +214,7 @@ export function AgentRow({ issue, refText }: { issue: Issue; refText: string }) 
     return (
       <>
         <Pressable accessibilityRole={onPress ? "button" : "image"} accessibilityLabel={label} disabled={!onPress} onPress={onPress ?? undefined} hitSlop={8}
-          style={({ pressed }) => ({ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, marginRight: 8, opacity: pressed ? 0.85 : 1 })}>
+          style={({ pressed }) => ({ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, opacity: pressed ? 0.85 : 1 })}>
           {shown.map((a) => <AgentAvatar key={a.id} agent={a} size={size} cut={c.surface1} />)}
           {more}
         </Pressable>
@@ -181,7 +223,7 @@ export function AgentRow({ issue, refText }: { issue: Issue; refText: string }) 
     );
   }
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginRight: 8, flexShrink: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 4, paddingVertical: 4, flexShrink: 0 }}>
       {shown.map((a) => {
         const onPress = press(a);
         const label = agentLabel(a, refText, !!onPress);
@@ -213,8 +255,8 @@ export function AgentRow({ issue, refText }: { issue: Issue; refText: string }) 
 /* ---------- The agents list ---------- */
 
 function AgentsSheet(p: { title: string; list: CardAgent[]; refText: string; press(a: CardAgent): (() => void) | null; open: boolean; onClose(): void }) {
-  // Lifecycle order in the list; the card's order (rings first) is for truncation.
-  const rows = [...p.list].sort((x, y) => lifecycle(x) - lifecycle(y));
+  // Lifecycle order in the list (active before past within a role); the card's order (rings first) is for truncation.
+  const rows = [...p.list].sort((x, y) => lifecycle(x) - lifecycle(y) || activeRank(x) - activeRank(y) || sinceTime(y) - sinceTime(x));
   return (
     <Sheet title={p.title} open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ paddingVertical: 8, gap: 0 }}>
       {rows.map((a) => <AgentListRow key={a.id} agent={a} refText={p.refText} onPress={p.press(a)} onClose={p.onClose} />)}
@@ -222,6 +264,8 @@ function AgentsSheet(p: { title: string; list: CardAgent[]; refText: string; pre
   );
 }
 const lifecycle = (a: CardAgent) => AGENT_ROLES.indexOf(a.role);
+const activeRank = (a: CardAgent) => (a.status === "attention" ? 0 : a.status === "running" ? 1 : 2);
+const sinceTime = (a: CardAgent) => { const t = a.since ? Date.parse(a.since) : NaN; return Number.isNaN(t) ? -Infinity : t; };
 
 const STATE_TEXT = (a: CardAgent) => {
   const w = stateWord(a);

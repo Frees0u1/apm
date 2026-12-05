@@ -184,6 +184,8 @@ export const workflowSchema = z.object({
   // Whose verifier reports place a card, with the signed-in user: maintainers ("@owner" = the repository owner), as in
   // the kit's trustedReport (workflow/lib/report.mjs). An App's bot is not trusted here: gh shows no bot flag.
   maintainers: z.array(z.string()).default([]),
+  // Branch prefix that maps a PR branch back to its issue (e.g. "agent/issue-72" -> #72).
+  branchPrefix: z.string().min(1).default("agent/issue-"),
 });
 export type Workflow = z.infer<typeof workflowSchema>;
 export const DEFAULT_WORKFLOW: Workflow = workflowSchema.parse({});
@@ -234,8 +236,6 @@ export const issueSchema = z.object({
   context: z.string().nullable(),
   // Blocked issues only: where "Reply & unblock" moves it in its repository; null when nowhere.
   unblockTo: z.string().nullable(),
-  // Working issues only: the agents the overseer's ledger records for it (docs/design.md 2.6.1); [] otherwise.
-  agents: z.array(ledgerAgentSchema).default([]),
 });
 export type Issue = z.infer<typeof issueSchema>;
 
@@ -263,6 +263,10 @@ export const prSchema = z.object({
   mine: z.boolean(),
   // Own PRs only: the repository's approve comment (approveCommand in .github/apm.yml); null otherwise.
   selfApprove: z.string().nullable(),
+  // Linked issue numbers (from the branch name and closing keywords in the PR body), for matching agents.
+  issues: z.array(z.number()).default([]),
+  // Agents recorded in the overseer's ledger (current and archived) for this PR and its linked issues (docs/design.md 2.6).
+  agents: z.array(ledgerAgentSchema).default([]),
 });
 export type Pr = z.infer<typeof prSchema>;
 
@@ -302,13 +306,11 @@ export const repoWorkflows = defineRpc({ name: "apm.workflows", input: z.object(
 export const boardIssues = defineRpc({
   name: "apm.issues",
   input: z.object({}),
-  // overseers: per repository, the Paseo agent id of an overseer whose claim is fresh (2.6.1), where a subagent's avatar leads.
   output: z.object({
     issues: z.array(issueSchema), errors: repoErrors, states: z.array(z.string()),
     repoStates: z.record(z.string(), z.array(z.string())), blocked: z.string().nullable(),
     // Every repository's blocked label, for the column colors when repositories name it differently.
     blockedLabels: z.array(z.string()),
-    overseers: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
   }),
 });
 // reason and needed are required when `to` is the blocked label; the server posts the blocker comment before moving.
@@ -323,7 +325,16 @@ export const commentIssue = defineRpc({
   input: z.object({ ...ref, body: z.string().trim().min(1), unblock: z.boolean().optional() }),
   output: z.object({ movedTo: z.string().nullable() }),
 });
-export const boardPrs = defineRpc({ name: "apm.prs", input: z.object({}), output: z.object({ prs: z.array(prSchema), errors: repoErrors }) });
+// overseers: per repository, the Paseo agent id of an overseer whose claim is fresh (2.6.1), where a subagent's avatar leads.
+export const boardPrs = defineRpc({
+  name: "apm.prs",
+  input: z.object({}),
+  output: z.object({
+    prs: z.array(prSchema),
+    errors: repoErrors,
+    overseers: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
+  }),
+});
 export const approvePr = defineRpc({
   name: "apm.approve",
   input: z.object({ ...ref, headSha: z.string() }),

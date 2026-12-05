@@ -21,6 +21,23 @@ export const REVIEW_STATE = "PendingReview";
 export const DESIGN_STATE = "PendingDesign";
 export const WORKING_STATE = "Working";
 
+// Issue numbers linked to a PR: from its branch name (matching branchPrefix) and closing keywords in its body
+// (`Closes #72`, `Fixes owner/repo#72`, etc.). Same-repository references only.
+export function prLinkedIssues(repo: string, headRefName: string, body: string, branchPrefix: string): number[] {
+  const out: number[] = [];
+  const add = (n: number) => { if (Number.isSafeInteger(n) && n > 0 && !out.includes(n)) out.push(n); };
+  if (branchPrefix && headRefName.startsWith(branchPrefix)) {
+    const rest = headRefName.slice(branchPrefix.length);
+    if (/^\d+$/.test(rest)) add(Number(rest));
+  }
+  const want = repo.toLowerCase();
+  for (const m of body.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:([\w.-]+\/[\w.-]+))?#(\d+)\b/gi)) {
+    if (m[1] && m[1].toLowerCase() !== want) continue;
+    add(Number(m[2]));
+  }
+  return out;
+}
+
 type Review = { author: { login: string } | null; state: string; commit?: { oid: string } | null };
 const verdictOf = (reviews: Review[], me: string) =>
   reviews.filter((r) => r.author?.login.toLowerCase() === me.toLowerCase() && (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED")).at(-1);

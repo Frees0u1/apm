@@ -40,6 +40,10 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     errors.push("maintainers: list at least one GitHub login");
     delete doc.maintainers;
   }
+  if (doc.branchPrefix !== undefined && !(typeof doc.branchPrefix === "string" && doc.branchPrefix)) {
+    errors.push("branchPrefix: required");
+    delete doc.branchPrefix;
+  }
   const states = Array.isArray(doc.labels) ? doc.labels.map(obj).filter((l) => l?.group === "state").map((l) => l!.name) : [];
   // Labels: an entry without a name or with an unknown group is dropped with an error; the others still apply.
   const labels: Raw[] = [];
@@ -84,6 +88,7 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     issueTypes: doc.issueTypes,
     labels,
     maintainers: doc.maintainers,
+    branchPrefix: doc.branchPrefix,
   };
   // The YAML keys behind each workflow field, for error messages.
   const KEY: Record<string, string> = {
