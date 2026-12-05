@@ -65,10 +65,12 @@ export function createIntake(deps: IntakeDeps) {
   type SyncedIssue = { title: string | null; issueType: string | null; githubState: "open" | "closed"; state: string | null };
   const synced = new Map<string, SyncedIssue>();
   const syncVer = new Map<string, number>();
+  // Monotonic and never reset, so a pruned-then-recreated key cannot match an old snapshot version.
+  let syncClock = 0;
   const issueKey = (repo: string, number: number) => `${repo.toLowerCase()}#${number}`;
   const setSynced = (repo: string, number: number, next: SyncedIssue) => {
     const key = issueKey(repo, number);
-    syncVer.set(key, (syncVer.get(key) ?? 0) + 1);
+    syncVer.set(key, ++syncClock);
     synced.set(key, next);
   };
   const subscribers = new Set<(rows: RequestRow[]) => void>();
@@ -482,7 +484,6 @@ export function createIntake(deps: IntakeDeps) {
     for (const key of [...synced.keys()]) {
       if (!liveKeys.has(key)) {
         synced.delete(key);
-        syncVer.delete(key);
       }
     }
     publish();
@@ -689,8 +690,8 @@ export function createIntake(deps: IntakeDeps) {
         if (issue.state !== "closed") return;
         const labels = [...issue.labels.map((l) => l.name).filter((l) => !workflow.stateLabels.includes(l)), workflow.intake.state];
         await patch(row.repo, number, { state: "open", labels });
-        setSynced(row.repo, number, { title: issue.title, issueType: issue.type?.name ?? null, githubState: "open", state: workflow.intake.state });
         const { h, meta } = await fresh(api, row.agentId!);
+        setSynced(row.repo, number, { title: issue.title, issueType: issue.type?.name ?? null, githubState: "open", state: workflow.intake.state });
         if (meta) {
           Object.assign(meta, { closed: false, state: workflow.intake.state });
           await save(h, meta).catch(() => {});
@@ -730,6 +731,8 @@ export function createIntake(deps: IntakeDeps) {
     },
 
     async refresh(api: Api) {
+      // A pass already running may have read GitHub before the user's change: wait for it, then run a fresh one.
+      if (reconciling) await reconciling;
       await reconcile(api);
     },
   };

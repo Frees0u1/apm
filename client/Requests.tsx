@@ -571,7 +571,7 @@ function RequestsListBody(p: {
       {submitted.length ? (
         <View style={{ gap: 8, ...(attention.length ? { borderTopWidth: 1, borderTopColor: c.border, paddingTop: 10 } : {}) }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <Pressable accessibilityRole="button" aria-expanded={p.submittedOpen}
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: p.submittedOpen }} aria-expanded={p.submittedOpen}
               accessibilityLabel={`Submitted requests, ${submitted.length}`} onPress={p.onToggleSubmitted}
               style={(s) => ({
                 flex: 1, flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 44 : 32, paddingHorizontal: 8, borderRadius: 6,
