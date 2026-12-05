@@ -237,7 +237,7 @@ export function createIntake(deps: IntakeDeps) {
       }
       setRow(meta, h?.id ?? null);
       await tell({
-        title: "Couldn't update your draft", body: `${reason}. Previous draft kept.`, key: `${meta.id}:${turnId ?? meta.attempt}:revise-failed`,
+        title: "Couldn't update your draft", body: `${reason}. Previous draft kept.`, key: `${meta.id}:${turnId ?? meta.turnStartedAt ?? meta.attempt}:revise-failed`,
         open: { type: "screen", screenId: "apm", params: { preview: meta.id } }, data: { requestId: meta.id, preview: meta.id },
       });
       return;
@@ -258,6 +258,8 @@ export function createIntake(deps: IntakeDeps) {
   // Steps 4 and 5 of 6.4: wait, check the turn, file. budget: what is left of the five minutes.
   async function follow(h: PaseoAgentHandle, meta: RequestMeta, budget: number) {
     const deadline = deps.now() + budget;
+    // A failed turn is recorded by id, so neither the turn hook nor a reconcile handles it a second time.
+    const failTurn = async (reason: string) => fail(h, meta, reason, (await readTurn(h, null).catch(() => null))?.turnId ?? null);
     let plan = "";
     let res = await h.waitForFinish(Math.max(1, budget));
     if (res.status === "permission") {
@@ -270,12 +272,12 @@ export function createIntake(deps: IntakeDeps) {
           response: { behavior: "deny", message: exitOnly ? "Stay in plan mode: answer with the JSON in your message." : "No tools: answer from the prompt alone.", interrupt: !exitOnly },
         });
       }
-      if (!exitOnly) return fail(h, meta, USED_TOOL);
+      if (!exitOnly) return failTurn(USED_TOOL);
       res = await h.waitForFinish(Math.max(1, deadline - deps.now()));
-      if (res.status === "permission") return fail(h, meta, USED_TOOL);
+      if (res.status === "permission") return failTurn(USED_TOOL);
     }
-    if (res.status === "timeout") return fail(h, meta, "The agent didn't answer within 5 minutes");
-    if (res.status === "error") return fail(h, meta, `The agent stopped${res.error ? `: ${res.error}` : ""}`);
+    if (res.status === "timeout") return failTurn("The agent didn't answer within 5 minutes");
+    if (res.status === "error") return failTurn(`The agent stopped${res.error ? `: ${res.error}` : ""}`);
     const turn = await readTurn(h, null);
     await settle(h, meta, turn, res.lastMessage ?? "", plan);
   }
@@ -345,7 +347,23 @@ export function createIntake(deps: IntakeDeps) {
   }
 
   async function file(h: PaseoAgentHandle, meta: RequestMeta, answer: Answer, turnId: string | null) {
-    const [workflow, formats] = await Promise.all([deps.workflow(meta.repo), deps.formats(meta.repo)]);
+    const failFile = async (e: unknown) => {
+      meta.filing = false;
+      meta.fileError = `GitHub: ${(e as Error).message.split("\n")[0]}`;
+      await save(h, meta).catch(() => {});
+      setRow(meta, h.id);
+      return tell({
+        title: "Couldn't file your request", body: `${meta.fileError}. Your words are kept.`, key: `${meta.id}:${meta.attempt}:github`,
+        open: { type: "screen", screenId: "apm", params: { requests: "1" } }, data: { requestId: meta.id, requests: "1" },
+      });
+    };
+    let workflow: Awaited<ReturnType<typeof deps.workflow>>;
+    let formats: Awaited<ReturnType<typeof deps.formats>>;
+    try {
+      [workflow, formats] = await Promise.all([deps.workflow(meta.repo), deps.formats(meta.repo)]);
+    } catch (e) {
+      return failFile(e);
+    }
     const state = workflow.intake.state;
     const title = stripMarkers(answer.title).trim();
     // Stored before the create, so a failed create can be retried without a new agent.
@@ -366,14 +384,7 @@ export function createIntake(deps: IntakeDeps) {
         issue = JSON.parse(await deps.gh(["api", "-X", "POST", `repos/${meta.repo}/issues`, "--input", "-"], JSON.stringify(payload)));
       }
     } catch (e) {
-      meta.filing = false;
-      meta.fileError = `GitHub: ${(e as Error).message.split("\n")[0]}`;
-      await save(h, meta);
-      setRow(meta, h.id);
-      return tell({
-        title: "Couldn't file your request", body: `${meta.fileError}. Your words are kept.`, key: `${meta.id}:${meta.attempt}:github`,
-        open: { type: "screen", screenId: "apm", params: { requests: "1" } }, data: { requestId: meta.id, requests: "1" },
-      });
+      return failFile(e);
     }
     const n = issue!;
     meta.filing = false;
@@ -533,7 +544,9 @@ export function createIntake(deps: IntakeDeps) {
       }
       for (const { agent, meta } of latest.values()) {
         const last = Date.parse(agent.updatedAt) || Date.parse(meta.startedAt);
-        const active = !meta.failed && !meta.fileError && !meta.filed && !meta.closed && !agent.archivedAt;
+        // A draft nobody confirmed ages out with the rest of the list after a day: the agent is archived and nothing is filed.
+        const unconfirmed = !!meta.draft && !meta.drafting && !meta.filing && !meta.filed;
+        const active = !meta.failed && !meta.fileError && !meta.filed && !meta.closed && !agent.archivedAt && !(unconfirmed && now - last > REQUEST_TTL_MS);
         if (!active && now - last > REQUEST_TTL_MS) {
           // Filed rows go after a day, and the agent with them.
           if (!agent.archivedAt) await api.agents.ref(agent).archive().catch(() => {});
@@ -779,8 +792,13 @@ export function createIntake(deps: IntakeDeps) {
       });
       if (refused) throw new Error(refused);
       if (followUp) {
-        const { h, meta } = followUp;
-        void hold(id, guarded(h, meta, () => follow(h, meta, FILING_TIMEOUT_MS)));
+        const agentId = row.agentId;
+        // Read the request again when its turn comes: a discard that ran in between must stand.
+        void hold(id, async () => {
+          const got = await fresh(api, agentId);
+          if (!got.meta || got.meta.closed || got.h.archivedAt) return;
+          await guarded(got.h, got.meta, () => follow(got.h, got.meta!, FILING_TIMEOUT_MS))();
+        });
       }
     },
 

@@ -160,20 +160,29 @@ export function RequestsProvider(p: {
   };
   const doConfirm = (row: RequestRow) => act(row.id, "confirm", async () => {
     mine.current.add(row.id);
+    const before = seen.current.get(row.id);
     seen.current.set(row.id, "filing");
     setToast({ kind: "filing", repo: row.repo });
     try {
       await confirm({ requestId: row.id });
     } catch (e) {
       setToast((t) => (t?.kind === "filing" ? null : t));
+      // Put the status back, so the next feed event is not mistaken for a new transition (a "ready" toast or sheet).
+      if (before) seen.current.set(row.id, before);
       throw e;
     }
     setPreviewId((cur) => (cur === row.id ? null : cur));
   });
   const doRevise = (row: RequestRow, feedback: string) => act(row.id, "revise", async () => {
     mine.current.add(row.id);
+    const before = seen.current.get(row.id);
     seen.current.set(row.id, "drafting");
-    await revise({ requestId: row.id, feedback });
+    try {
+      await revise({ requestId: row.id, feedback });
+    } catch (e) {
+      if (before) seen.current.set(row.id, before);
+      throw e;
+    }
   });
   const doDiscard = (row: RequestRow) => act(row.id, "discard", async () => {
     await discard({ requestId: row.id });
@@ -403,8 +412,10 @@ function PreviewBody(p: {
   const filing = r.status === "filing" || p.busy === `${r.id}:confirm`;
   const discarding = p.busy === `${r.id}:discard`;
   const locked = regenerating || filing || discarding;
-  const canConfirm = !!d && r.status === "preview" && !locked && p.signedIn;
-  const canRevise = !!d && r.status === "preview" && !locked && feedback.trim().length > 0;
+  // A filing that failed on GitHub (retry "github") keeps its draft: the sheet stays usable to confirm again or to revise it.
+  const editable = r.status === "preview" || (r.status === "failed" && r.retry === "github");
+  const canConfirm = !!d && editable && !locked && p.signedIn;
+  const canRevise = !!d && editable && !locked && feedback.trim().length > 0;
   const sendFeedback = () => {
     if (!canRevise) return;
     const text = feedback.trim();
@@ -426,8 +437,8 @@ function PreviewBody(p: {
           <Text style={{ fontSize: 15, fontWeight: "600", color: c.foreground }}>{d.title}</Text>
           {tags.length ? (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              {tags.map((t) => (
-                <View key={t} style={{ borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, backgroundColor: c.surface2 }}>
+              {tags.map((t, i) => (
+                <View key={`${i}:${t}`} style={{ borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, backgroundColor: c.surface2 }}>
                   <Text style={{ fontSize: 11, fontWeight: "500", color: c.foreground }}>{t}</Text>
                 </View>
               ))}

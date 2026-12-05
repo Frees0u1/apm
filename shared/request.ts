@@ -331,7 +331,7 @@ export function paginate<T>(items: readonly T[], page: number, pageSize = SUBMIT
 
 export type RequestChip = { kind: "type" | "github" | "apm"; label: string };
 // Chips for a submitted request: native issue type, GitHub status (Open/Closed), and current APM state label.
-export function requestChips(row: Pick<RequestRow, "status" | "issueType" | "githubState" | "state"> & { number?: number | null }): RequestChip[] {
+export function requestChips(row: Pick<RequestRow, "status" | "issueType" | "githubState" | "state"> & { number: number | null }): RequestChip[] {
   if (row.status !== "filed" && row.status !== "closed") return [];
   // A discarded draft was never filed: no issue, no chips.
   if (row.number === null) return [];
