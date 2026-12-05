@@ -18,6 +18,8 @@ Every **open** issue carries exactly one state label. A **closed** issue carries
 
 Pull requests carry at most one of `Working`, `PendingDesign`, `PendingReview`, and none once merged or closed.
 
+**The review request.** An agent names the first maintainer as reviewer when it creates a PR, draft or not (`gh pr create --reviewer <login>`), and checks that GitHub recorded it (`reviewRequests`). If not, it requests it through `POST repos/{owner}/{repo}/pulls/<pr>/requested_reviewers` and puts any refusal from GitHub in the PR body. GitHub never accepts a PR's author as its reviewer, so a PR opened under the maintainer's own login (`identity: human`) has no request, and the maintainer approves with `/approve`. The request does not make a PR ready: CI, `PendingReview` and the `apm:awaiting-approval` marker still decide that. A maintainer's review removes their request, so whenever a PR waits on them again (`apm:awaiting-approval` or `apm:design-review`) the agent restores a missing one, and the dispatcher does the same after such a run (`ensureReviewer` in [`ops.mjs`](../lib/ops.mjs), called from `settlePr` in [`dispatch.mjs`](../lib/dispatch.mjs)).
+
 ```mermaid
 stateDiagram-v2
   [*] --> Backlog: maintainer or agent files work
