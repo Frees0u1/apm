@@ -103,6 +103,28 @@ test("labels check: states, exclusivity, types, Blocked needs a blocker comment"
   assert.deepEqual(checkIssues([{ number: 1, state: "open", labels: ["Backlog"], type: null }], { ...config, issueTypes: [] }), []);
 });
 
+test("labels check: reports an open PR still Blocked while its linked issue is not", () => {
+  const config = {
+    issueTypes: [],
+    labels: ["PendingPick", "Working", "PendingReview", "Blocked"].map((name) => ({ name, group: "state" })),
+  };
+  const issues = [
+    { number: 10, state: "open", labels: ["PendingPick"], type: null },
+    { number: 11, state: "open", pr: true, issue: 10, labels: ["Blocked"] },
+    { number: 12, state: "closed", labels: [], type: null },
+    { number: 13, state: "open", pr: true, issue: 12, labels: ["Blocked"] },
+    { number: 14, state: "open", labels: ["Blocked"], type: null, comments: [{ body: "<!-- apm:blocked -->\n**Reason**" }] },
+    { number: 15, state: "open", pr: true, issue: 14, labels: ["Blocked"] },
+    { number: 16, state: "open", pr: true, issue: 10, labels: ["Working"] },
+    { number: 17, state: "open", pr: true, issue: null, labels: ["Blocked"] },
+  ];
+  const problems = checkIssues(issues, config);
+  assert.deepEqual(problems, [
+    "PR #11: Blocked while issue #10 is PendingPick (run apm-flow pr-label 11 <state>)",
+    "PR #13: Blocked while issue #12 is closed (run apm-flow pr-label 13 <state>)",
+  ]);
+});
+
 test("labels: custom and area belong to the repository; kit keys and duplicate names conflict", async () => {
   const { keyConflicts } = await import("../workflow/lib/config.mjs");
   const base = parseConfig(template).config.labels;

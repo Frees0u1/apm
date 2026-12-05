@@ -203,3 +203,52 @@ test("cli: report start after a missed report keeps it counted, so a second miss
     fs.rmSync(state, { recursive: true, force: true });
   }
 });
+
+test("cli: status warns when an overseer is online without a live watch, and stays quiet with a live watch", () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-state-"));
+  try {
+    spawnSync("git", ["init", "-q"], { cwd: repo });
+    fs.mkdirSync(path.join(repo, ".github"));
+    const template = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
+    fs.writeFileSync(path.join(repo, ".github", "apm.yml"), template.replace("[octocat]", "[alice]"));
+    const env = { ...process.env, XDG_STATE_HOME: state, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    const run = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env });
+    const dir = run("state").stdout.trim();
+    const lock = path.join(dir, "watch.json");
+
+    // No overseer online: no warning.
+    const offline = run("status", "--fast");
+    assert.equal(offline.status, 0, offline.stderr);
+    assert.doesNotMatch(offline.stdout, /No watch is running/);
+
+    // Overseer online and no watch.json: prints the warning.
+    const id = /overseer (\w+) online/.exec(run("overseer", "claim").stdout)[1];
+    const missing = run("status", "--fast");
+    assert.equal(missing.status, 0, missing.stderr);
+    assert.match(missing.stdout, new RegExp(`No watch is running for overseer ${id}`));
+
+    // Stale watch.json (dead pid): prints the warning.
+    fs.writeFileSync(lock, JSON.stringify({ pid: 999999, id, host: os.hostname(), token: "x", since: new Date().toISOString(), seen: new Date().toISOString(), intervalMs: 120000 }));
+    const dead = run("status", "--fast");
+    assert.equal(dead.status, 0, dead.stderr);
+    assert.match(dead.stdout, new RegExp(`No watch is running for overseer ${id}`));
+
+    // Stale watch.json (expired heartbeat): prints the warning.
+    const old = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, id, host: os.hostname(), token: "x", since: old, seen: old, intervalMs: 120000 }));
+    const stale = run("status", "--fast");
+    assert.equal(stale.status, 0, stale.stderr);
+    assert.match(stale.stdout, new RegExp(`No watch is running for overseer ${id}`));
+
+    // Live watch.json: warning is not printed.
+    const now = new Date().toISOString();
+    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, id, host: os.hostname(), token: "x", since: now, seen: now, intervalMs: 120000 }));
+    const live = run("status", "--fast");
+    assert.equal(live.status, 0, live.stderr);
+    assert.doesNotMatch(live.stdout, /No watch is running/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(state, { recursive: true, force: true });
+  }
+});

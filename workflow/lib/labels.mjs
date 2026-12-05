@@ -43,11 +43,13 @@ export function planSync(live, catalog, { prune = false, usage = new Map() } = {
 export const describeStep = (s) =>
   ({ create: `create ${s.name}`, update: `update ${s.from === s.name ? s.name : `${s.from} -> ${s.name}`}`, rename: `rename ${s.from} -> ${s.name}`, delete: `delete ${s.name}` })[s.op];
 
-// issues: [{number, state:"open"|"closed", labels:[name], type, pr?:bool, comments?:[{body}]}]
-// comments are needed only for open Blocked issues. Returns problem strings; empty means compliant.
+// issues: [{number, state:"open"|"closed", labels:[name], type, pr?:bool, issue?:number|null, comments?:[{body}]}]
+// comments are needed only for open Blocked issues; issue is the linked issue number for open Blocked PRs.
+// Returns problem strings; empty means compliant.
 export function checkIssues(issues, config) {
   const groups = new Map(config.labels.map((l) => [l.name, l.group]));
   const types = config.issueTypes || [];
+  const byNumber = new Map(issues.filter((i) => !i.pr).map((i) => [i.number, i]));
   const problems = [];
   for (const i of issues) {
     const ref = `${i.pr ? "PR" : "issue"} #${i.number}`;
@@ -59,6 +61,13 @@ export function checkIssues(issues, config) {
     if (i.pr) {
       if (i.state === "open" && states.length > 1) problems.push(`${ref}: more than one state: ${states.join(", ")}`);
       if (i.state === "open" && verdicts.length > 1) problems.push(`${ref}: more than one verdict: ${verdicts.join(", ")} (run apm-flow verdict ${i.number})`);
+      if (i.state === "open" && states.includes("Blocked") && i.issue != null) {
+        const issue = byNumber.get(i.issue);
+        if (issue && (issue.state !== "open" || !issue.labels.includes("Blocked"))) {
+          const current = issue.state === "closed" ? "closed" : issue.labels.filter((l) => groups.get(l) === "state").join(", ") || "no state";
+          problems.push(`${ref}: Blocked while issue #${i.issue} is ${current} (run apm-flow pr-label ${i.number} <state>)`);
+        }
+      }
       continue;
     }
     if (verdicts.length) problems.push(`${ref}: a verdict label is for PRs only: ${verdicts.join(", ")}`);
