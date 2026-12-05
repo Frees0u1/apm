@@ -132,6 +132,6 @@ test("watch: wakes when a spawned worker's process has ended", async () => {
     // A pid far above any real one: the process is gone.
     fs.writeFileSync(path.join(dir, "agents.md"), "#5 implementer running -> report · since T · id:a1 · provider:claude · pid:2147483000\n");
     const gh = { openIssues: () => [], openPrs: () => [], issueItems: () => [] };
-    assert.match(await watch(config, gh, [], { intervalMs: 1 }), /^agent ended: #5 implementer \(pid 2147483000\); record it: apm-flow report parse --issue 5 --record --role implementer --agent a1 --provider claude$/);
+    assert.match(await watch(config, gh, [], { intervalMs: 1 }), /^agent ended: #5 implementer \(pid 2147483000 gone\); record it: apm-flow report parse --issue 5 --record --role implementer --agent a1 --provider claude$/);
   });
 });
