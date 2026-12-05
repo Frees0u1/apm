@@ -67,7 +67,7 @@ function useCardAgents(item: AgentCardTarget, activeOnly: boolean): { list: Card
     const list = activeOnly ? issueCardAgents(all, false) : all;
     const open = ctx.openAgent;
     // No navigation (an older host): nothing is pressable, the avatars still show who is on the card.
-    const press = (a: CardAgent) => (!open || !a.open ? null : () => open(a.open === "self" ? a.id : overseer!));
+    const press = (a: CardAgent) => (!open || !a.open || (a.open === "overseer" && !overseer) ? null : () => open(a.open === "self" ? a.id : overseer!));
     return { list, press };
   }, [ctx, item, activeOnly]);
 }
@@ -160,7 +160,7 @@ function RunningRing({ size, radius, color }: { size: number; radius: ReturnType
   const ringScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1.14] });
   const glowOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0, 0.75] });
   const haloOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0, 0.22] });
-  const glowScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1.45] });
+  const glowScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1.3] });
   return (
     <>
       <Animated.View pointerEvents="none" style={{ position: "absolute", left: -6, top: -6, width: size + 12, height: size + 12, backgroundColor: color,
@@ -204,7 +204,9 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
   const { c, touch } = useUi();
   const { list, press } = useCardAgents(item, activeOnly);
   const [listOpen, setListOpen] = useState(false);
-  const [profile, setProfile] = useState<CardAgent | null>(null);
+  const [profileId, setProfileId] = useState<string | null>(null);
+  // Looked up on every render, so the sheet follows the agent's status and closes when the agent leaves the card.
+  const profile = profileId ? list.find((a) => a.id === profileId) ?? null : null;
   if (!list.length) return null;
   const { shown, hidden } = visibleAgents(list);
   const size = touch ? 28 : 24;
@@ -217,12 +219,12 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
     </View>
   ) : null;
   // Mounted only while open: every PR card would otherwise hold a closed host Modal.
-  const profileSheet = profile ? <AgentProfile agent={profile} refText={refText} onOpen={press(profile)} onClose={() => setProfile(null)} /> : null;
-  const sheet = listOpen ? <AgentsSheet title={`Agents on ${refText}`} list={list} refText={refText} press={press} open onClose={() => setListOpen(false)} /> : null;
+  const profileSheet = profile ? <AgentProfile agent={profile} refText={refText} onOpen={press(profile)} onClose={() => setProfileId(null)} /> : null;
+  const sheet = listOpen ? <AgentsSheet title={`Agents on ${refText}`} list={list} refText={refText} onProfile={(a) => { setListOpen(false); setProfileId(a.id); }} open onClose={() => setListOpen(false)} /> : null;
   // Touch: the whole row is one target of at least 44, opening the agent, or the list when there are several.
   if (touch) {
     const only = list.length === 1 ? list[0] : null;
-    const onPress = only ? () => setProfile(only) : () => setListOpen(true);
+    const onPress = only ? () => setProfileId(only.id) : () => setListOpen(true);
     const label = only ? profileLabel(only, refText) : rowLabel(list, refText);
     return (
       <>
@@ -241,7 +243,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
       {shown.map((a) => {
         const label = profileLabel(a, refText);
         return (
-          <Pressable key={a.id} accessibilityRole="button" accessibilityLabel={label} onPress={() => setProfile(a)} hitSlop={6}
+          <Pressable key={a.id} accessibilityRole="button" accessibilityLabel={label} onPress={() => setProfileId(a.id)} hitSlop={6}
             // @ts-expect-error react-native-web renders `title` as the tooltip; RN's types do not declare it.
             title={agentLabel(a, refText, false)}
             style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}>
@@ -308,12 +310,12 @@ function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (() => voi
 
 /* ---------- The agents list ---------- */
 
-function AgentsSheet(p: { title: string; list: CardAgent[]; refText: string; press(a: CardAgent): (() => void) | null; open: boolean; onClose(): void }) {
+function AgentsSheet(p: { title: string; list: CardAgent[]; refText: string; onProfile(a: CardAgent): void; open: boolean; onClose(): void }) {
   // Lifecycle order in the list (active before past within a role); the card's order (rings first) is for truncation.
   const rows = [...p.list].sort((x, y) => lifecycle(x) - lifecycle(y) || statusRank(x) - statusRank(y) || time(y.since) - time(x.since));
   return (
     <Sheet title={p.title} open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ paddingVertical: 8, gap: 0 }}>
-      {rows.map((a) => <AgentListRow key={a.id} agent={a} refText={p.refText} onPress={p.press(a)} onClose={p.onClose} />)}
+      {rows.map((a) => <AgentListRow key={a.id} agent={a} refText={p.refText} onPress={() => p.onProfile(a)} />)}
     </Sheet>
   );
 }
@@ -324,12 +326,11 @@ const STATE_TEXT = (a: CardAgent) => {
   return a.status === "attention" ? "Needs input" : w[0].toUpperCase() + w.slice(1);
 };
 
-function AgentListRow({ agent: a, refText, onPress, onClose }: { agent: CardAgent; refText: string; onPress: (() => void) | null; onClose(): void }) {
+function AgentListRow({ agent: a, refText, onPress }: { agent: CardAgent; refText: string; onPress(): void }) {
   const { c } = useUi();
   const detail = [a.provider === "other" ? null : a.provider, a.model, STATE_TEXT(a), a.since ? age(a.since) : null, a.open ? null : "no Paseo conversation"].filter(Boolean).join(" · ");
   return (
-    <Pressable accessibilityRole={onPress ? "button" : "text"} accessibilityLabel={agentLabel(a, refText, !!onPress)} disabled={!onPress}
-      onPress={onPress ? () => { onClose(); onPress(); } : undefined}
+    <Pressable accessibilityRole="button" accessibilityLabel={profileLabel(a, refText)} onPress={onPress}
       style={({ pressed }) => ({ minHeight: 56, paddingHorizontal: 16, paddingVertical: 8, flexDirection: "row", alignItems: "center", gap: 12, opacity: pressed ? 0.85 : 1 })}>
       <AgentAvatar agent={a} size={28} cut={c.surface0} />
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -339,7 +340,7 @@ function AgentListRow({ agent: a, refText, onPress, onClose }: { agent: CardAgen
         </View>
         <Text numberOfLines={2} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted }}>{detail}</Text>
       </View>
-      {onPress ? <Icon name="ChevronRight" size={16} color={c.foregroundMuted} /> : null}
+      <Icon name="ChevronRight" size={16} color={c.foregroundMuted} />
     </Pressable>
   );
 }
