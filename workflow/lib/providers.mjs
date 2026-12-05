@@ -197,14 +197,22 @@ export function expandCommand(template, vars) {
   return out;
 }
 
-// The command with the provider's result-format flags added, unless it already sets the format (--output-format or
-// -o). They go before a `--` that ends the options, else at the end.
+// The command with the provider's result-format flags added, when it runs the provider's own CLI (not a wrapper
+// script) and does not set the format already (--output-format, -o). They go before a `--` that ends the options.
 export function withResultFormat(args, provider) {
   const extra = provider.result?.args || [];
   const end = args.indexOf("--");
   const options = end < 0 ? args : args.slice(0, end);
-  if (!extra.length || options.some((a) => a === "--output-format" || a.startsWith("--output-format=") || a === "-o")) return [...args];
+  const setsFormat = options.some((a) => a === "--output-format" || a.startsWith("--output-format=") || (a.startsWith("-o") && !a.startsWith("--")));
+  if (!extra.length || path.basename(args[0] || "") !== provider.name || setsFormat) return [...args];
   return end < 0 ? [...args, ...extra] : [...args.slice(0, end), ...extra, ...args.slice(end)];
+}
+
+// Whether the command asks for the provider's structured result (the format named in its result args).
+export function requestsResult(args, provider) {
+  const want = provider.result?.args?.at(-1);
+  if (!want) return false;
+  return (args || []).some((a, i) => a === `--output-format=${want}` || a === `-o${want}` || a === `-o=${want}` || ((a === "--output-format" || a === "-o") && args[i + 1] === want));
 }
 
 const resultObject = (text) => {
@@ -217,35 +225,47 @@ const resultObject = (text) => {
   }
 };
 
+// The result object and the lines it spans, searched from the end: one line, which may follow other text on that line
+// (a stderr message without a newline), or an object printed over several lines, from a line "{" to a line "}".
+function findResult(lines) {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const at = lines[i].indexOf("{");
+    if (at < 0) continue;
+    const r = resultObject(lines[i].slice(at));
+    if (r) return { r, from: i, to: i + 1, before: lines[i].slice(0, at).trim() };
+    if (lines[i].trim() !== "{") continue;
+    const close = lines.findIndex((l, j) => j > i && l.trimEnd() === "}");
+    const multi = close > i ? resultObject(lines.slice(i, close + 1).join("\n")) : null;
+    if (multi) return { r: multi, from: i, to: close + 1, before: "" };
+  }
+  return null;
+}
+
 // `agy -p … --output-format json` ends with one line {conversation_id, status, response, duration_seconds, num_turns,
 // usage: {input_tokens, output_tokens, thinking_tokens, cache_read_tokens, total_tokens}}. input_tokens includes the
-// cache reads (total = input + output). Returns { text, run }. text is the response (the agent's own text, which carries
-// its report), then the other output lines (stderr), then the status and error when the status is not SUCCESS, so a
-// rate-limit message stays within the tail the dispatcher checks. run is the usage in stats.mjs token keys (thinking
-// tokens count as output). run is null when no result is found: a run killed by the timeout prints none.
+// cache reads (total = input + output). Returns { text, notes, run }. text is the other output (stderr), then the
+// response (the agent's own text, which carries its report), then the status and error when the status is not
+// SUCCESS. notes is the other output and that status alone, for a rate-limit check that a long response would push
+// out of the tail. run is the usage in stats.mjs token keys (thinking tokens count as output). run is null when no
+// result is found: a run killed by the timeout prints none.
 export function parseAgyResult(raw) {
   const lines = String(raw || "").split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (!lines[i].trim().startsWith("{")) continue;
-    // One line, or an object printed over several lines that ends the output.
-    let r = resultObject(lines[i]);
-    let next = i + 1;
-    if (!r && (r = resultObject(lines.slice(i).join("\n")))) next = lines.length;
-    if (!r) continue;
-    const u = r.usage && typeof r.usage === "object" ? r.usage : {};
-    const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
-    const cacheRead = n(u.cache_read_tokens);
-    const tokens = { input: Math.max(0, n(u.input_tokens) - cacheRead), output: n(u.output_tokens) + n(u.thinking_tokens), cacheRead, cacheWrite: 0, cacheWrite1h: 0 };
-    const rest = [...lines.slice(0, i), ...lines.slice(next)].join("\n").trim();
-    const response = typeof r.response === "string" ? r.response.trimEnd() : "";
-    const error = [r.error?.message, r.error, r.message].find((x) => typeof x === "string" && x);
-    const status = r.status && r.status !== "SUCCESS" ? `agy status ${r.status}${error ? `: ${error}` : ""}` : error || "";
-    return {
-      text: [response, rest, status].filter(Boolean).join("\n"),
-      run: { id: r.conversation_id || null, status: r.status || null, durationSeconds: Number.isFinite(r.duration_seconds) ? r.duration_seconds : null, turns: Number.isFinite(r.num_turns) ? r.num_turns : null, tokens, usage: r.usage || null },
-    };
-  }
-  return { text: String(raw || ""), run: null };
+  const found = findResult(lines);
+  if (!found) return { text: String(raw || ""), notes: "", run: null };
+  const { r, from, to, before } = found;
+  const u = r.usage && typeof r.usage === "object" ? r.usage : {};
+  const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+  const cacheRead = n(u.cache_read_tokens);
+  const tokens = { input: Math.max(0, n(u.input_tokens) - cacheRead), output: n(u.output_tokens) + n(u.thinking_tokens), cacheRead, cacheWrite: 0, cacheWrite1h: 0 };
+  const rest = [...lines.slice(0, from), before, ...lines.slice(to)].join("\n").trim();
+  const response = typeof r.response === "string" ? r.response.trimEnd() : "";
+  const error = [r.error?.message, r.error, r.message].find((x) => typeof x === "string" && x);
+  const status = r.status && r.status !== "SUCCESS" ? `agy status ${r.status}${error ? `: ${error}` : ""}` : error || "";
+  return {
+    text: [rest, response, status].filter(Boolean).join("\n"),
+    notes: [rest, status].filter(Boolean).join("\n"),
+    run: { id: r.conversation_id || null, status: r.status || null, durationSeconds: Number.isFinite(r.duration_seconds) ? r.duration_seconds : null, turns: Number.isFinite(r.num_turns) ? r.num_turns : null, tokens, usage: r.usage || null },
+  };
 }
 
 // Quota: { windows: [{ name, usedPercent, resetsAt (epoch s) }], error } or null when unknown.

@@ -6,7 +6,7 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, issueFromDir, parseSince, priceFor, readClaude, readRunLog, recordRun } from "../workflow/lib/stats.mjs";
 import { agentResult, usageRecord } from "../workflow/lib/dispatch.mjs";
-import { parseAgyResult, resolveProvider, withResultFormat } from "../workflow/lib/providers.mjs";
+import { parseAgyResult, requestsResult, resolveProvider, withResultFormat } from "../workflow/lib/providers.mjs";
 import { isRateLimited } from "../workflow/lib/protocol.mjs";
 
 const user = (t, text, extra = {}) => ({ type: "user", timestamp: t, message: { role: "user", content: text }, ...extra });
@@ -191,7 +191,8 @@ const agyLine = (response, usage = { input_tokens: 20000, output_tokens: 300, th
 test("stats: agy's JSON result gives the agent's text and its usage", () => {
   const report = 'Done.\n```apm-report\n{"v":1}\n```';
   const r = parseAgyResult(`warming up\n${agyLine(report)}\n`);
-  assert.equal(r.text, `${report}\nwarming up`); // the response first, the other output after it
+  assert.equal(r.text, `warming up\n${report}`); // the response last, for the blocker snippet
+  assert.equal(r.notes, "warming up");
   assert.deepEqual(r.run.tokens, { input: 4000, output: 350, cacheRead: 16000, cacheWrite: 0, cacheWrite1h: 0 }); // cache reads are inside input_tokens
   assert.deepEqual([r.run.id, r.run.status, r.run.durationSeconds, r.run.turns], ["c-1", "SUCCESS", 125.5, 7]);
   assert.equal(parseAgyResult("killed by the timeout\n{not json").run, null);
@@ -203,13 +204,22 @@ test("stats: agy's JSON result gives the agent's text and its usage", () => {
   assert.ok(isRateLimited(limited.text));
   // A result printed over several lines.
   const pretty = parseAgyResult(`note\n${JSON.stringify({ status: "SUCCESS", response: report, usage: { input_tokens: 5, output_tokens: 1 } }, null, 2)}`);
-  assert.equal(pretty.text, `${report}\nnote`);
+  assert.equal(pretty.text, `note\n${report}`);
+  // A result after a stderr message without a newline, and a pretty result followed by more output.
+  assert.equal(parseAgyResult(`Working...\r${agyLine(report)}`).run.id, "c-1");
+  const trailing = parseAgyResult(`${JSON.stringify({ status: "SUCCESS", response: report, usage: {} }, null, 2)}\nbye`);
+  assert.equal(trailing.text, `bye\n${report}`);
   assert.equal(pretty.run.tokens.input, 5);
   // The flag is added once, and not over a command that already sets it.
   const agy = resolveProvider({ providers: {} }, "agy:gemini");
   assert.deepEqual(withResultFormat(["agy", "-p", "x"], agy), ["agy", "-p", "x", "--output-format", "json"]);
   assert.deepEqual(withResultFormat(["agy", "-p", "x", "--output-format=text"], agy), ["agy", "-p", "x", "--output-format=text"]);
   assert.deepEqual(withResultFormat(["agy", "-o", "text", "-p", "x"], agy), ["agy", "-o", "text", "-p", "x"]);
+  assert.deepEqual(withResultFormat(["agy", "-otext", "-p", "x"], agy), ["agy", "-otext", "-p", "x"]);
+  assert.deepEqual(withResultFormat(["/opt/bin/agy", "-p", "x"], agy), ["/opt/bin/agy", "-p", "x", "--output-format", "json"]);
+  assert.deepEqual(withResultFormat(["my-agy-wrapper", "x"], agy), ["my-agy-wrapper", "x"]); // a wrapper script is left alone
+  assert.ok(requestsResult(["agy", "--output-format", "json"], agy) && requestsResult(["agy", "-o=json"], agy));
+  assert.ok(!requestsResult(["agy", "-o", "text"], agy) && !requestsResult(["my-agy-wrapper", "x"], agy));
   assert.deepEqual(withResultFormat(["agy", "-p", "--", "x"], agy), ["agy", "-p", "--output-format", "json", "--", "x"]);
   assert.deepEqual(withResultFormat(["claude", "-p", "x"], resolveProvider({ providers: {} }, "claude")), ["claude", "-p", "x"]);
   // A user's command override keeps the built-in result format.
@@ -223,13 +233,15 @@ test("stats: the dispatcher records an agy run in runs.jsonl, and stats counts i
   // The result line is longer than the 40000-character tail runAgent returns, so it is read from the whole log.
   fs.writeFileSync(logFile, `${agyLine(`${"x".repeat(50000)}\n${report}`)}\n`);
   const agy = resolveProvider({ providers: {} }, "agy:gemini");
-  const { output, run } = agentResult(agy, logFile, "tail only");
+  const asked = ["agy", "-p", "x", "--output-format", "json"];
+  const { output, run } = agentResult(agy, logFile, "tail only", asked);
   assert.ok(output.endsWith(report));
-  assert.equal(agentResult(resolveProvider({ providers: {} }, "claude"), logFile, "plain").output, "plain");
+  assert.equal(agentResult(resolveProvider({ providers: {} }, "claude"), logFile, "plain", ["claude"]).output, "plain");
   assert.match(fs.readFileSync(logFile, "utf8"), /--- agy response ---\n/); // the log reads as text too
   const killed = path.join(tmp, "killed.log");
   fs.writeFileSync(killed, "working\n");
-  assert.deepEqual(agentResult(agy, killed, "working"), { output: "working\nagy printed no JSON result (killed by the timeout, crashed, or its command sets another output format); its usage is not recorded.", run: null });
+  assert.deepEqual(agentResult(agy, killed, "working", asked), { output: "working\nagy printed no JSON result (killed by the timeout, or it crashed); its usage is not recorded.", notes: "", run: null });
+  assert.deepEqual(agentResult(agy, killed, "working", ["my-agy-wrapper", "x"]), { output: "working", notes: "", run: null }); // a text-mode command is read as text
   const job = { phase: "implement", issue: 51, model: "gemini-4-neon-high" };
   const rec = usageRecord(job, agy, run, { start: "2026-12-05T10:00:00.000Z", end: "2026-12-05T10:03:00.000Z", pr: 60 });
   assert.deepEqual([rec.provider, rec.pool, rec.model, rec.role, rec.phase, rec.issue, rec.pr], ["agy", "gemini", "gemini-4-neon-high", "implementer", "implement", 51, 60]);
