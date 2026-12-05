@@ -10,6 +10,8 @@
          &col=<state> &agents=1 (both only with compact=1: the selected column, and the agents sheet for #198)
   New request (issue #6): &view=request &step=compose|filing|filed|notified|change (compose: &empty=1, &repo=1 for a picked repository), &view=request-flow,
   &view=request-states, &view=request-settings (each with &theme and &compact=1 where it applies).
+  Repository lanes (issue #43): &view=lanes &board=tasks|reviews [&shut=1] [&drag=1] [&scrollx=<px>] [&detail=running|scheduled|paused|stopped|off|unknown],
+  &view=lanes-states (each with &theme and &compact=1).
   Token values are copied from Paseo 0.18.2's built-in "light" and default dark themes
   (app-dist bundle). The implementation must read them from props.theme.colors, never hardcode.
   Host chrome (sidebar, screen header) is an approximation drawn only for context.
@@ -282,6 +284,66 @@
   .phone .fab,.phone .toast,.phone .notif,.phone .scrim{position:absolute}
   .phone .list{overflow:hidden}
   .phone .host-head{flex:none}
+
+  /* ---------- Repository lanes and overseer status (issue #43) ---------- */
+  /* One scroll area for the whole board: column headers stick to the top, lane headers to the left. */
+  .lanes{flex:1;overflow:auto;padding:0 16px 24px;position:relative}
+  .scrim{z-index:10}
+  .sgrid figure > .ovs{align-self:flex-start}
+  .ovs{white-space:nowrap}
+  .lanes-states .sgrid{grid-template-columns:repeat(3,1fr)}
+  .lanes .grid{display:grid;grid-template-columns:repeat(var(--cols),272px);column-gap:16px;width:max-content}
+  .reviews .lanes .grid{grid-template-columns:repeat(var(--cols),304px)}
+  .lanes .heads{position:sticky;top:0;z-index:2;background:var(--surface0);padding-top:12px;border-bottom:1px solid var(--border)}
+  .lanes .heads .colh{padding:0 4px 8px;height:auto}
+  .lane{padding-top:16px;width:max-content;min-width:100%}
+  .lane+.lane{margin-top:8px;border-top:1px solid var(--border)}
+  .laneh{position:sticky;left:0;display:flex;align-items:center;gap:12px;height:40px;width:max-content}
+  svg.i12{width:12px;height:12px}
+  .laneh .chev{width:28px;height:28px;margin-left:-6px;display:grid;place-items:center;border-radius:6px;color:var(--foregroundMuted)}
+  .laneh .name{font-size:14px;font-weight:600;color:var(--foreground);display:flex;align-items:center;gap:4px}
+  .laneh .name svg{color:var(--foregroundMuted)}
+  .laneh .tot{font-size:12px;font-weight:500;color:var(--foregroundMuted)}
+  .cell{display:flex;flex-direction:column;gap:8px;padding-top:8px;min-width:0}
+  .cell .slot{height:40px}
+  .cell.na{justify-content:flex-start}
+  .cell.na span{font-size:12px;color:var(--foregroundMuted);padding:10px 4px}
+  .cell.target{background:var(--surface2);outline:1px solid var(--accent);border-radius:12px;margin:0 -4px;padding:8px 4px 4px}
+  .cell.target .slot.drop{border-color:var(--accent)}
+  .lane.shut .cell{padding-top:0}
+  .lane.shut .cell .cnt{font-size:12px;font-weight:500;color:var(--foregroundMuted);padding:0 4px 4px}
+  /* The overseer chip: one state word with its icon, then the count. Pressable: opens the overseer sheet. */
+  .ovs{height:28px;display:inline-flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--border);border-radius:6px;font-size:12px;font-weight:600;background:var(--surface0)}
+  .compact .ovs{height:32px}
+  .ovs .w{display:inline-flex;align-items:center;gap:4px}
+  .ovs .sep{width:1px;height:14px;background:var(--border)}
+  .ovs .k{color:var(--foreground);font-weight:600}
+  .ovs .k small{font-size:12px;font-weight:500;color:var(--foregroundMuted)}
+  .ovs .d{font-weight:500;color:var(--foregroundMuted)}
+  .st-running{color:var(--statusSuccess)} .st-paused{color:var(--statusWarning)}
+  .st-scheduled,.st-stopped,.st-off,.st-unknown{color:var(--foregroundMuted)}
+  /* compact: sections in the selected column's list */
+  .rsec{display:flex;flex-direction:column;gap:8px}
+  .rsec+.rsec{margin-top:16px}
+  .rsech{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;min-height:44px;background:var(--surface0);margin:0 -12px;padding:0 12px}
+  .rsech .name{font-size:13px;font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rsech .tot{font-size:12px;color:var(--foregroundMuted);font-weight:500}
+  .none{font-size:13px;color:var(--foregroundMuted);padding:4px 0 8px}
+  /* overseer sheet / dialog */
+  .ovhead{display:flex;flex-direction:column;gap:4px;padding:4px 0 8px}
+  .ovhead .big{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600}
+  .ovhead .big svg{width:18px;height:18px}
+  .ovhead .sub2{font-size:13px;color:var(--foregroundMuted)}
+  .kv{display:grid;grid-template-columns:120px 1fr;gap:8px 12px;font-size:13px;padding:12px 0;border-top:1px solid var(--border)}
+  .kv dt{color:var(--foregroundMuted);font-weight:500}
+  .kv dd{color:var(--foreground)}
+  .atwork{display:flex;flex-direction:column;border-top:1px solid var(--border);padding-top:12px;gap:2px}
+  .atwork h5{font-size:12px;font-weight:600;color:var(--foregroundMuted);margin-bottom:4px;display:flex;gap:6px}
+  .atwork a{display:flex;gap:8px;align-items:center;min-height:36px;font-size:13px;color:var(--foreground)}
+  .compact .atwork a{min-height:44px}
+  .atwork a .grow{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hintbox{font-size:13px;color:var(--foregroundMuted);border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:8px}
+  .hintbox .cmdrow{display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:var(--surface2);border-radius:6px;color:var(--foreground)}
 </style>
 </head>
 <body>
@@ -437,11 +499,11 @@ const host = (body, title='APM') => `<div class="app">
   </nav>
   <section class="screen ${view}"><header class="host-head">${title}</header>${body}</section></div>`;
 
-let barExtra = ''; // the New request views add their toolbar entry here; the original frames leave it empty
+let barExtra = '', reviewCount = 4; // the lanes views set reviewCount from their own fixture // the New request views add their toolbar entry here; the original frames leave it empty
 const bar = (tab) => `<div class="bar" role="toolbar">
   <div class="seg" role="tablist">
     <button role="tab" class="${tab==='tasks'?'on':''}" aria-selected="${tab==='tasks'}">Tasks</button>
-    <button role="tab" class="${tab==='reviews'?'on':''}" aria-selected="${tab==='reviews'}">Reviews<span class="n">4</span></button>
+    <button role="tab" class="${tab==='reviews'?'on':''}" aria-selected="${tab==='reviews'}">Reviews<span class="n">${reviewCount}</span></button>
   </div>
   <span class="grow"></span>
   <a class="repo">acme/widgets${I('ext','i14')}</a>
@@ -745,7 +807,149 @@ function requestSettings() {
 }
 const REQUEST_VIEWS = { request, 'request-flow': requestFlow, 'request-states': requestStates, 'request-settings': requestSettings };
 
-document.getElementById('root').innerHTML = ({tasks, reviews, settings, onboard, states, avatars, ...REQUEST_VIEWS})[view]();
+/* ---------- Repository lanes and overseer status (issue #43) ----------
+   ?view=lanes&board=tasks|reviews [&compact=1] [&shut=1: second lane collapsed] [&drag=1] [&detail=running|scheduled|paused|stopped|off|unknown]
+   ?view=lanes-states: every overseer state and the edge cases on one sheet. */
+Object.assign(P, {
+  activity:'<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
+  pause:'<circle cx="12" cy="12" r="10"/><path d="M10 15V9M14 15V9"/>',
+  clock:'<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  stop:'<circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
+  off:'<path d="M18.36 6.64A9 9 0 0 1 20.77 15M6.16 6.16a9 9 0 1 0 12.68 12.68M12 2v4M2 2l20 20"/>',
+  help:'<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/>',
+  right:'<path d="m9 18 6-6-6-6"/>',
+});
+// One word per state, its icon and color. The word always shows: color is never the only signal.
+const OV = {
+  running:  { icon:'activity', word:'Running' },
+  scheduled:{ icon:'clock',    word:'Scheduled' },
+  paused:   { icon:'pause',    word:'Paused' },
+  stopped:  { icon:'stop',     word:'Stopped' },
+  off:      { icon:'off',      word:'Off' },
+  unknown:  { icon:'help',     word:'Not on this host' },
+};
+const KIT = ['Backlog','Triage','PendingPick','Working','PendingDesign','PendingReview','Blocked'];
+const REPOS = [
+  { name:'acme/widgets', ov:{ state:'running', at:3, since:'09:14', host:'mira-mini', seen:'2 min ago', watch:'Waiting for signals, every 2 min', disp:'Not scheduled (the overseer dispatches)', quota:'claude 41%, agy:gemini 63%' },
+    states:KIT,
+    issues:{ Backlog:[[188,'Export board as CSV for weekly review','6d']], Triage:[[214,'Approve button stays disabled after force-push','1h']],
+      PendingPick:[[209,'Show agent run link on cards that are in progress','5h']],
+      Working:[[203,'Dark theme: drop target border is invisible on some hosts','12m'],[198,'Summary should list failing checks before passing ones','40m'],[215,'Group the board by repository','3m']],
+      PendingDesign:[], PendingReview:[[211,'Pin approval to head commit and refuse stale approvals','2h']], Blocked:[[190,'Decide whether drafts belong on the review board','1d']] },
+    prs:{ review:[{n:231,t:'Pin approval to head commit and refuse stale approvals',a:'dev-bot',c:'pass',ago:'2h'}],
+      working:[{n:226,t:'Read gh token from the user keychain, never from GH_TOKEN',a:'dev-bot',s:'Working',c:'fail',ago:'5h'},{n:235,t:'Design: empty states for every column',a:'dev-bot',s:'PendingDesign',c:'none',ago:'20m',draft:true}],
+      merge:[] } },
+  { name:'acme/docs-site', ov:{ state:'paused', at:1, detail:'quota', since:'08:02', host:'mira-mini', seen:'6 min ago', watch:'Not running', disp:'Not scheduled', quota:'Paused 10:41: claude 92% (5h window), agy:gemini 95%' },
+    states:['Backlog','Triage','PendingPick','Working','PendingReview','Blocked'],
+    issues:{ Backlog:[], Triage:[[57,'Search results ignore the version selector','2d']], PendingPick:[], Working:[[61,'Move the changelog page to the new layout','1h']],
+      PendingReview:[], Blocked:[] },
+    prs:{ review:[{n:64,t:'Changelog page on the new layout',a:'dev-bot',c:'pending',ago:'15m'}], working:[], merge:[{n:59,t:'Fix broken anchors in the CLI reference',a:'mira',c:'pass',ago:'1d'}] } },
+  { name:'acme/api', ov:{ state:'off', at:0, detail:'seen 9h ago', host:'mira-mini', seen:'9h ago', watch:'Not running', disp:'Last run 9h ago', quota:'—' },
+    states:KIT,
+    issues:{ Backlog:[[402,'Rate-limit the export endpoint per token','3w']], Triage:[], PendingPick:[[398,'Return 404, not 500, for a deleted workspace','4d']], Working:[], PendingDesign:[], PendingReview:[], Blocked:[] },
+    prs:{ review:[], working:[], merge:[] } },
+];
+// Sheet fixtures for the states no lane shows.
+const EXTRA = {
+  scheduled:{ name:'acme/mobile', ov:{ state:'scheduled', at:1, watch:'Not running', disp:'Last run 6 min ago, every 10 min', quota:'claude 22%' }, issues:{ Working:[[88,'Offline mode for the sync screen','18m']] } },
+  stopped:{ name:'acme/mobile', ov:{ state:'stopped', at:0, detail:'overseer online', since:'08:40', host:'mira-mini', seen:'4 min ago', watch:'Waiting for signals, every 2 min', disp:'Not scheduled', quota:'claude 22%' }, issues:{ Working:[] } },
+  unknown:{ name:'acme/billing', ov:{ state:'unknown', at:2 } },
+};
+const ovChip = (o, compactChip=false) => {
+  const s = OV[o.state];
+  const detail = o.detail && !compactChip ? `<span class="d">${o.detail}</span>` : '';
+  return `<button class="ovs" aria-label="Overseer: ${s.word}${o.detail?`, ${o.detail}`:''}, ${o.at} ${o.at===1?'agent':'agents'} at work. Open details">
+    <span class="w st-${o.state}">${I(s.icon,'i14')}${s.word}</span>${detail}<span class="sep"></span><span class="k">${o.at} <small>at work</small></span></button>`;
+};
+const laneTotal = (r, board) => board === 'tasks'
+  ? Object.values(r.issues).flat().length + ' issues'
+  : Object.values(r.prs).flat().length + ' PRs';
+const laneHead = (r, board, shut) => `<div class="laneh">
+  <button class="chev" aria-expanded="${!shut}" aria-label="${shut?'Expand':'Collapse'} ${r.name}">${I(shut?'right':'down','i14')}</button>
+  <a class="name" aria-label="Open ${r.name} on GitHub">${r.name}${I('ext','i12')}</a><span class="tot">${laneTotal(r, board)}</span>${ovChip(r.ov)}</div>`;
+
+function lanes() {
+  const board = q.get('board') || 'tasks';
+  reviewCount = REPOS.reduce((n, r) => n + r.prs.review.length, 0);
+  const shut = q.get('shut') === '1';
+  const detail = q.get('detail');
+  const cols = board === 'tasks' ? KIT : Object.keys(PCOL);
+  const titleOf = (k) => board === 'tasks' ? k : PCOL[k];
+  const itemsOf = (r, k) => board === 'tasks' ? (r.states.includes(k) ? r.issues[k] : null) : r.prs[k];
+  const card = (x, k) => board === 'tasks' ? issueCard(x, k, drag && x[0]===209 ? 'lifted' : '') : prCard(x, k);
+  const total = (k) => REPOS.reduce((n, r) => n + (itemsOf(r, k) || []).length, 0);
+  let body;
+  if (compact) {
+    const cur = board === 'tasks' ? 'Working' : 'review';
+    body = `<div class="pills" role="tablist">${cols.map(k=>`<button class="${k===cur?'on':''}" role="tab">${titleOf(k)}<span class="n">${total(k)}</span></button>`).join('')}</div>
+      <div class="list">${REPOS.map((r, ri) => {
+        const items = itemsOf(r, cur);
+        const closed = shut && ri === 1;
+        const inner = closed ? '' : items === null ? `<div class="none">Not a state in ${r.name}</div>`
+          : items.length ? items.map(x => card(x, cur)).join('') : `<div class="none">No ${board==='tasks'?'issues':'pull requests'} in ${titleOf(cur)}</div>`;
+        return `<section class="rsec" aria-label="${r.name}"><div class="rsech">
+          <button class="chev ib" style="width:32px;height:32px;margin-left:-8px" aria-expanded="${!closed}" aria-label="${closed?'Expand':'Collapse'} ${r.name}">${I(closed?'right':'down','i14')}</button>
+          <span class="name">${r.name}</span>${closed&&items?`<span class="tot">${items.length}</span>`:''}${ovChip(r.ov, true)}</div>${inner}</section>`;
+      }).join('')}</div>`;
+  } else {
+    const heads = `<div class="grid heads" style="--cols:${cols.length}">${cols.map(k=>`<div class="colh"><h2>${titleOf(k)}</h2><span class="n">${total(k)}</span></div>`).join('')}</div>`;
+    const lanesHtml = REPOS.map((r, ri) => {
+      const closed = shut && ri === 1;
+      const cells = cols.map(k => {
+        const items = itemsOf(r, k);
+        if (closed) return `<div class="cell"><span class="cnt" ${items === null ? 'aria-label="Not a state here"' : ''}>${items === null ? '–' : items.length}</span></div>`;
+        if (items === null) return `<div class="cell na"><span>Not a state here</span></div>`;
+        const target = drag && ri === 0 && k === 'Triage';
+        return `<div class="cell ${target?'target':''}">${target?'<div class="slot drop"></div>':''}${items.map(x => card(x, k)).join('') || (target?'':'<div class="slot"></div>')}</div>`;
+      }).join('');
+      return `<section class="lane ${closed?'shut':''}" aria-label="${r.name}">${laneHead(r, board, closed)}<div class="grid" style="--cols:${cols.length}">${cells}</div></section>`;
+    }).join('');
+    body = `<div class="lanes">${heads}${lanesHtml}</div>`;
+  }
+  const out = host(bar(board).replace(/<a class="repo">[\s\S]*?<\/a>/, '<span class="repo">3 repos</span>') + body).replace('class="screen lanes"', `class="screen ${board}"`);
+  return out + (detail ? overseerSheet(REPOS.find(r => r.ov.state === detail) || EXTRA[detail] || EXTRA.unknown) : '');
+}
+
+// The overseer details: read-only. Wide: a 560-wide dialog; compact: a bottom sheet.
+function overseerSheet(r) {
+  const o = r.ov, s = OV[o.state];
+  const line = { running:`Since ${o.since} on ${o.host} · seen ${o.seen}`, paused:`Quota guard, since 10:41 · overseer seen ${o.seen}`,
+    off:`No overseer and no dispatcher run since 9h ago`, unknown:`This host has no APM state for ${r.name}`,
+    scheduled:'No overseer; the scheduled dispatcher picks up work', stopped:`A maintainer stopped dispatching · overseer seen ${o.seen}` }[o.state];
+  const work = (r.issues?.Working || [[63,'Retry failed uploads with backoff','25m'],[66,'Move billing emails to the queue','2h']]);
+  const kv = o.state === 'unknown' ? '' : `<dl class="kv"><dt>Watch</dt><dd>${o.watch}</dd><dt>Dispatcher</dt><dd>${o.disp}</dd><dt>Quota</dt><dd>${o.quota}</dd></dl>`;
+  const at = `<div class="atwork"><h5>At work <span class="muted" style="font-weight:500">${work.length}</span></h5>${work.length ? work.map(([n,t,ago])=>`<a>#${n}<span class="grow">${t}</span><span class="muted">${ago}</span></a>`).join('') : '<span class="muted" style="font-size:13px">Nothing is labeled Working.</span>'}</div>`;
+  const hint = o.state === 'off' ? `<div class="hintbox"><span>Start one from an agent chat in a checkout of ${r.name}:</span><span class="cmdrow mono">run the apm-overseer skill<button class="ib" aria-label="Copy" style="width:24px;height:24px">${I('copy','i14')}</button></span></div>`
+    : o.state === 'paused' ? `<div class="hintbox"><span>New work starts again when the quota window resets, or after <span class="mono">apm-flow quota resume</span> in the repository.</span></div>`
+    : o.state === 'unknown' ? `<div class="hintbox"><span>The overseer may run on another machine; its status is read from the host Paseo runs on. The count comes from GitHub.</span></div>` : '';
+  const content = `<div class="ovhead"><span class="big st-${o.state}">${I(s.icon)}${s.word}${o.detail?`<span class="muted" style="font-weight:500;font-size:14px">· ${o.detail}</span>`:''}</span><span class="sub2">${line}</span></div>${kv}${at}${hint}`;
+  return compact ? sheetWrap('Overseer', r.name, content) : dialogWrap('Overseer', r.name, content);
+}
+
+function lanesStates() {
+  reviewCount = REPOS.reduce((n, r) => n + r.prs.review.length, 0);
+  const fig = (cap, html) => `<figure><figcaption>${cap}</figcaption>${html}</figure>`;
+  const ex = (o) => ovChip(o);
+  return host(bar('tasks').replace(/<a class="repo">[\s\S]*?<\/a>/, '<span class="repo">3 repos</span>') + `<div class="sgrid">
+    ${fig('Running: an overseer holds the lock (seen within 60 min)', ex({state:'running',at:3}))}
+    ${fig('Scheduled: no overseer; the dispatcher ran in the last 30 min', ex({state:'scheduled',at:1}))}
+    ${fig('Paused: the quota guard wrote PAUSED', ex({state:'paused',at:1,detail:'quota'}))}
+    ${fig('Stopped: a maintainer wrote PAUSED_DISPATCH (an overseer may still answer requests)', ex({state:'stopped',at:0,detail:'overseer online'}))}
+    ${fig('Off: nothing has run lately; the last sign of life', ex({state:'off',at:0,detail:'seen 9h ago'}))}
+    ${fig('Not on this host: no state directory here; the count still comes from GitHub', ex({state:'unknown',at:2}))}
+    ${fig('Loading: the chip is a placeholder of the same size', `<span class="sk" style="display:inline-block;width:150px;height:28px;border-radius:6px"></span>`)}
+    ${fig('Count unreadable (gh failed for this repository): the state still shows', `<button class="ovs" aria-label="Overseer: Running, agents at work unknown. Open details"><span class="w st-running">${I('activity','i14')}Running</span><span class="sep"></span><span class="k">– <small>at work</small></span></button>`)}
+    ${fig('Status unreadable: the lane and its cards still show', `<button class="ovs" aria-label="Overseer status unavailable"><span class="w st-unknown">${I('alert','i14')}Status unavailable</span></button>`)}
+    ${fig('One repository: the lane header stays (no collapse control), so the status is always visible', `<div class="laneh" style="position:static"><a class="name">acme/widgets${I('ext','i12')}</a><span class="tot">9 issues</span>${ex({state:'running',at:3})}</div>`)}
+    ${fig('A state another repository has: the cell says so and is not a drop target', `<div class="cell na" style="border:1px dashed var(--border);border-radius:8px"><span>Not a state here</span></div>`)}
+    ${fig('Collapsed lane: per-column counts stay in the cells', `<section class="lane shut"><div class="laneh" style="position:static"><button class="chev" aria-expanded="false">${I('right','i14')}</button><a class="name">acme/docs-site</a><span class="tot">2 issues</span>${ex({state:'paused',at:1,detail:'quota'})}</div></section>`)}
+    ${fig('Repository failed to load: its banner sits in its lane', `<div class="banner" role="alert">${I('alert')}<span class="grow">Couldn’t load issues from acme/api: GitHub returned 502</span><button class="btn">Retry</button></div>`)}
+  </div>`);
+}
+
+document.getElementById('root').innerHTML = ({tasks, reviews, settings, onboard, states, avatars, lanes, 'lanes-states': lanesStates, ...REQUEST_VIEWS})[view]();
+// &scrollx=<px>: the lanes board scrolled sideways, to check that lane headers stay pinned.
+if (q.get('scrollx')) document.querySelector('.lanes')?.scrollTo(Number(q.get('scrollx')), 0);
 </script>
 </body>
 </html>
