@@ -171,7 +171,7 @@ export const latestReport = (items, config) =>
 // same issue is never read as this run's. With `role`, only that role's reports. With `run`, a report that names another
 // run is skipped; one without a run (posted before runIds existed) falls back to the time and role filters. When no
 // valid report matches, the newest invalid block in the window is returned, so a malformed report is "invalid", not "missing".
-export function selectReport(items, config, { role = null, since = null, run = null } = {}) {
+export function selectReportItem(items, config, { role = null, since = null, run = null } = {}) {
   const from = since ? Date.parse(since) - 1000 : null;
   const inWindow = items
     .filter((i) => trustedReport(i, config) && (from === null || Number.isNaN(from) || Date.parse(i.at) >= from))
@@ -181,10 +181,17 @@ export function selectReport(items, config, { role = null, since = null, run = n
   if (match.length) {
     // A report that names this run beats a legacy one posted later.
     const named = match.filter((x) => run && x.report.run === run);
-    return (named.length ? named : match).at(-1).i.body;
+    return (named.length ? named : match).at(-1).i;
   }
-  return parsed.filter((x) => !x.report).at(-1)?.i.body ?? "";
+  // A malformed block that names another role or run is not this agent's.
+  const mine = (b) => {
+    const named = /"role"\s*:\s*"([^"]*)"/.exec(b)?.[1];
+    const ran = /"run"\s*:\s*"([^"]*)"/.exec(b)?.[1];
+    return !(role && named && named !== role) && !(run && ran && ran !== run);
+  };
+  return parsed.filter((x) => !x.report && mine(x.i.body)).at(-1)?.i ?? null;
 }
+export const selectReport = (items, config, opts) => selectReportItem(items, config, opts)?.body ?? "";
 
 // agents.md: one line per agent, keyed by number and role:
 // `#12 implementer awaiting-approval -> verify · since <iso> · id:<agent> · provider:<provider>`.

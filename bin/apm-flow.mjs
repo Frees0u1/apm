@@ -703,8 +703,9 @@ function reportCommand(sub) {
   if (sub === "post") {
     if (!target) fail("report post --pr <n>|--issue <n> < message");
     let text = readStdin();
-    // The run id (--run, else APM_RUN_ID set by `apm-flow spawn`) goes into the block, so `report parse` finds this run's report.
-    const run = option("--run") ?? process.env.APM_RUN_ID ?? null;
+    // The run id goes into the block, so `report parse` finds this run's report. Only an explicit --run: an environment
+    // variable would pass from a worker to the subagents it starts, which have runs of their own.
+    const run = option("--run") ?? null;
     if (run !== null && !envelope.RUN_ID.test(run)) fail("--run takes a run id: 1-64 letters, digits, . : _ -");
     if (run) {
       try {

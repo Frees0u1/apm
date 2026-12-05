@@ -97,7 +97,7 @@ test("spawn: starts detached, records running with its pid, moves the issue to W
     assert.deepEqual(states, [[5, "Working"], [9, "Working"]]);
     assert.equal(r.parse, `apm-flow report parse --issue 5 --record --role implementer --agent ${r.id} --provider claude --run ${r.run}`);
     assert.match(r.run, /^[0-9a-f]{12}$/);
-    assert.equal(started.env.APM_RUN_ID, r.run);
+    assert.equal(started.env.APM_RUN_ID, undefined);
     assert.ok(started.args.some((a) => a.includes(`report post --issue 5 --run ${r.run}`)));
     assert.ok(r.logFile.startsWith(path.join(stateDir(root), "logs")));
   });

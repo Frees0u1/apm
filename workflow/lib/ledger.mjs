@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { LEDGER_MUTEX, withMutex } from "./overseer.mjs";
-import { pidAlive, selectReport, extractReport } from "./report.mjs";
+import { pidAlive, selectReportItem, extractReport } from "./report.mjs";
 
 const LINE = /^(PR #|#)(\d+) (\S+) (\S+) -> (\S+) · since (\S+)/;
 // { ref, number, pr, role, status, next, since, id, provider, run, pid } or null.
@@ -48,10 +48,9 @@ export function reportedSince(config, gh, agent) {
       for (const p of prs) items = items.concat(gh.issueItems(p.number));
     }
     // The same selection `report parse` uses: this agent's role, posted since its line started, and its run when known.
-    const body = selectReport(items, config, { role: agent.role, since: agent.since, run: agent.run });
-    const report = body ? extractReport(body, { lenient: true }).report : null;
-    if (!report) return null;
-    return { at: items.find((i) => i.body === body)?.at, r: report };
+    const item = selectReportItem(items, config, { role: agent.role, since: agent.since, run: agent.run });
+    const report = item ? extractReport(item.body, { lenient: true }).report : null;
+    return report ? { at: item.at, r: report } : null;
   } catch {
     // A failed GitHub call is "not known": it never closes a line or ends a watch.
     return null;

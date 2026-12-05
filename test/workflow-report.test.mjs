@@ -356,3 +356,13 @@ test("agents.md: the run id is written on the running line and dropped by the re
   assert.equal(missEntry(null, "#5", "implementer", "a1", undefined, "ra").run, "ra");
   assert.ok(!("run" in missEntry(null, "#5", "implementer", "a1", undefined, undefined)));
 });
+
+test("selectReport: a malformed block of another role or run is not this agent's, so its own report is missing", async () => {
+  const { selectReport } = await import("../workflow/lib/report.mjs");
+  const config = { maintainers: ["alice"], identity: "human" };
+  const broken = (role, run) => ({ body: `<!-- apm:report -->\n\`\`\`apm-report\n{"role":"${role}"${run ? `,"run":"${run}"` : ""},\n\`\`\``, login: "alice", bot: false, at: "2026-12-05T12:00:00Z" });
+  const o = { role: "verifier", since: "2026-12-05T11:00:00Z", run: "rv" };
+  assert.equal(selectReport([broken("implementer")], config, o), "");
+  assert.equal(selectReport([broken("verifier", "other")], config, o), "");
+  assert.notEqual(selectReport([broken("verifier", "rv")], config, o), "");
+});

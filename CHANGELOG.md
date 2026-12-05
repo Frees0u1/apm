@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- A per-run `runId`: `apm-flow spawn` and `apm-flow report start` give each agent run a unique id (`run:<id>` in `agents.md`), `apm-flow report post --run <id>` embeds it in the `apm-report` block as the optional `run` key, and `report parse --run <id>` matches it, so concurrent or back-to-back runs of one role never collide. Reports without `run` still parse by time and role. `workflow/spec/report.md` and its JSON Schema changed; run `apm-flow skills update --provider <name>` (issue #115).
+
 ### Fixed
 
 - `apm-flow report parse` no longer reads a report left by an earlier run on the same issue or PR: it considers only trusted reports of the agent's role posted since its run started (`--since`, or the start time on its `agents.md` line), so a worker that exits without posting is recorded as missing (issue #115).
@@ -17,7 +21,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `apm-flow spawn --provider <p>` now checks `<p>`'s quota and cooldown and fails (exit 3) with the reason and the options instead of launching it; it never switches provider on its own.
 - A spawned worker that ends on a rate limit (429, `RESOURCE_EXHAUSTED`) records a provider cooldown when the overseer runs the `report parse --record` command that `watch` prints.
 - Dispatch, worker exits and `quota resume` change `dispatch.json` under one mutex, so concurrent runs cannot lose a cooldown. Existing quota configuration is unchanged (issue #116). Docs and the overseer skill changed: run `apm-flow skills update --provider <name>`.
-- A per-run `runId`: `apm-flow spawn` and `apm-flow report start` give each agent run a unique id (`run:<id>` in `agents.md`, `APM_RUN_ID`), `apm-flow report post --run <id>` embeds it in the `apm-report` block as the optional `run` key, and `report parse --run <id>` matches it, so concurrent or back-to-back runs of one role never collide. Reports without `run` still parse by time and role. `workflow/spec/report.md` and its JSON Schema changed; run `apm-flow skills update --provider <name>` (issue #115).
+- A per-run `runId`: `apm-flow spawn` and `apm-flow report start` give each agent run a unique id (`run:<id>` in `agents.md`), `apm-flow report post --run <id>` embeds it in the `apm-report` block as the optional `run` key, and `report parse --run <id>` matches it, so concurrent or back-to-back runs of one role never collide. Reports without `run` still parse by time and role. `workflow/spec/report.md` and its JSON Schema changed; run `apm-flow skills update --provider <name>` (issue #115).
 
 ### Changed
 

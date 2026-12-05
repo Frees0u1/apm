@@ -121,7 +121,7 @@ export async function spawnWorker(config, gh, opts, deps = {}) {
   };
   if (dryRun) return { ...result, pid: null };
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
-  const pid = await (deps.startDetached || startDetached)(args, { cwd, env: { ...workerEnv(config.identity === "app"), APM_RUN_ID: run }, logFile });
+  const pid = await (deps.startDetached || startDetached)(args, { cwd, env: workerEnv(config.identity === "app"), logFile });
   editLedger((old) => ({ text: recordLine(old, { ref, role, status: "running", next: "report", id: agent, provider: providerTarget, run, pid }) }));
   // The same states dispatch sets: the issue is Working, and a revise takes its PR off the maintainer's review list.
   gh.setState(job.issue, STATES, "Working");

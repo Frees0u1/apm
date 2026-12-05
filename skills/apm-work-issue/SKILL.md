@@ -161,4 +161,4 @@ Every run ends with a report: details for the GitHub trail (per review round: fi
 
 `needs` is the question for the maintainer when `status` is `needs-user` (the same as **Needed** in your blocker comment), otherwise `null`. Use `failed` only when you could not finish and a call-back can continue from your checkpoint.
 
-Post the whole message on the PR (or on the issue when there is none) before ending: `apm-flow report post --pr <n>` with the message on stdin (when your brief or prompt names a run id, add `--run <id>`: it goes into the block so the overseer matches the report to your run; `APM_RUN_ID` in your environment does the same). It refuses a message without a valid block, so fix the block if it does. Then end with the same message.
+Post the whole message on the PR (or on the issue when there is none) before ending: `apm-flow report post --pr <n>` with the message on stdin (when your brief or prompt names a run id, add `--run <id>`: it goes into the block so the overseer matches the report to your run). It refuses a message without a valid block, so fix the block if it does. Then end with the same message.
