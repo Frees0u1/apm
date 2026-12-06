@@ -119,7 +119,8 @@ test("gatherAdmitContext: counts registry runs only and reads pauses, holds and 
   assert.deepEqual(ctx.held.map((h) => h.pr), [5]);
   assert.ok(ctx.deferred.has(9));
   assert.ok(!ctx.deferred.has(10));
-  assert.equal(gatherAdmitContext(config, dir, { store, now, working: 4, issue: null, openIssues: new Set() }).active.implementer, 4);
+  // A Working label on GitHub takes no slot: only registry runs do (an orphan becomes a lost run, adoptOrphans).
+  assert.equal(gatherAdmitContext(config, dir, { store, now, working: 4, issue: null, openIssues: new Set() }).active.implementer, 1);
   const d = admit({ role: "implementer", issue: 9 }, ctx);
   assert.match(d.reasons.join("\n"), /paused: release day[\s\S]*deferred: #9 \(no size/);
   // A provider pause skips that provider; the next allowed one takes the work. A named paused provider is refused.

@@ -49,7 +49,7 @@ Each incident from [1.1](01-findings.md#11-measured-on-this-machine) becomes an 
 | A9 | Overseer start-up | `overseer start` returns in under 10 s; `status` under 1 s on a warm snapshot |
 | A10 | An approved, green PR lands while another worker has pushed a revision and waits for CI | the PR merges without waiting for that worker; branch and worktree are cleaned up; one `merged` event is recorded |
 | A11 | Maintainer says "Size:S first" | rule recorded and survives an overseer restart; the overseer applies it by queueing the ready Size:S issues with `apm-flow start`, which the engine starts before other ready work (the engine never reads rule text) |
-| A12 | Migration from today's state directory | old files mapped; today's orphans (#88, #109-type) appear as `lost` runs to retry |
+| A12 | Migration from today's state directory | old files mapped; today's orphans (#88, #109-type: `Working` with no agent) appear as `lost` runs and are put to the overseer as decisions, not retried by themselves; they take no capacity |
 | A13 | Stale hook path in provider settings | `doctor` and the engine's preflight report it with the fix command |
 
 Unit tests cover:

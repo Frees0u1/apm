@@ -77,7 +77,7 @@ Gates, in order:
 
 1. **Pause**: a `pause` entry without a provider stops everything.
 2. **Duplicate**: a live registry run (`queued`, `starting`, `running`, `waiting`) of the same role on the same target.
-3. **Capacity per role**: live registry runs of the role; for implementers also the `Working` count from the snapshot. Caps: `dispatch.capacity.<role>`, else implementer `dispatch.maxImplementers` and planner 2, verifier 3, reviewer 4, lander 1, setup 1.
+3. **Capacity per role**: live registry runs of the role, nothing else (a `Working` label on GitHub takes no slot; a `Working` issue without a run is an orphan, below). Caps: `dispatch.capacity.<role>`, else implementer `dispatch.maxImplementers` and planner 2, verifier 3, reviewer 4, lander 1, setup 1.
 4. **Dependencies and deferrals** (implementer, planner): issues named by `dependsPattern` in the body that are still open; a `defer` entry for the issue (a label condition counts until the issue has a matching label). **Holds**: a `hold` entry whose number is the job's issue or PR.
 5. **Providers**: a named `provider` must be in the role's providers (`dispatch.roles`, else `dispatch.providers`, else `dispatch.provider`), unless `force`, and is never swapped. A provider `pause` (a rate-limit cooldown is one) refuses a named provider, `force` or not; without a named provider the first one that is not paused (and, when the caller passes a provider status, has quota) wins, with a `fallback to …` note saying why the earlier ones were skipped. `force` ignores quota, never a pause. Admission reads cached quota only, it never starts a probe. `engine panel` reports the same status per provider.
 
@@ -115,6 +115,7 @@ Model and thinking come from the issue's labels for implementers and landers, an
 
    Hook events are hints only (spike S1): they are lost while the plugin reloads, so the listing on every tick decides.
    Then the **verifier timeout**: a live verifier run older than `verifier.timeoutMinutes` (default 20) since it started (its `started` time; a `starting` run without one counts from `starting`, else `admitted`) is archived on its backend and becomes `lost` with the note `timed out after <n> min`, so routing retries it or asks.
+   Then the **orphans**: a `Working` issue in the snapshot that no implementer or planner run of the registry covers (a v1 orphan, a label set by hand) is adopted once as a `lost` implementer run (`startedBy.kind` `orphan`, `revise` when the issue has an open agent PR, else `implement`). Routing never retries an orphan by itself: it opens a decision request, because the work may no longer be wanted.
 3. **Collect.** For an `ended` run, the two delivery sources in order (below, "Delivery"); a valid report makes the run `reported`. A block whose `run`, `issue` or `pr` names another run, issue or PR does not count; a last message that is only the JSON envelope counts too (Codex under `outputSchema`).
    - Without one, the agent is re-asked (up to 2 times; the run goes back to `running`). After that the run is `no_report`, with the sources checked.
    - A re-asked agent whose last turn is still the one that failed is left alone until a newer turn arrives (at most the 2-minute start grace), so a backend that still lists it idle does not burn both re-asks in one go.
