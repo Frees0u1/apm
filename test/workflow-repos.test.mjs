@@ -258,3 +258,22 @@ test("repos: scanRepos ignores non-existent dirs and respects maxDepth", () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("repos: corrupt .git file is skipped cleanly without stderr noise", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-badgit-"));
+  const xdg = path.join(tmp, "xdg");
+  try {
+    const broken = path.join(tmp, "scan", "broken");
+    fs.mkdirSync(path.join(broken, ".github"), { recursive: true });
+    fs.writeFileSync(path.join(broken, ".github", "apm.yml"), "maintainers: [alice]\n");
+    fs.writeFileSync(path.join(broken, ".git"), "gitdir: /nonexistent/worktree\n");
+    const r = runCli(tmp, { XDG_CONFIG_HOME: xdg }, "repos", "--json", "--scan", path.join(tmp, "scan"));
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr, "");
+    const parsed = JSON.parse(r.stdout);
+    assert.equal(parsed.repos.length, 0);
+    assert.ok(parsed.skipped.some((s) => s.path === fs.realpathSync(broken) && /not a git checkout/.test(s.reason)));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -474,7 +474,7 @@ async function identityCommand(sub) {
   if (sub === "prompt") return console.log(ident.browserPrompt(slug, opts()));
   if (sub === "guide") {
     const o = opts();
-    const config = loadConfig(root);
+    const config = loadRepoConfig(root);
     const dir = ident.appDir(slug);
     const keys = ["client-id", "app.pem"].every((f) => fs.existsSync(path.join(dir, f)));
     const facts = keys ? await ident.appFacts(slug) : null;
@@ -1035,7 +1035,7 @@ async function main() {
       let config, root;
       try {
         root = repoRoot();
-        config = loadConfig(root);
+        config = loadRepoConfig(root);
       } catch {
         // Installing at user scope works outside a configured repository.
         if (scope === "project") throw new Error(`Project scope needs ${CONFIG_PATH}; run apm-flow init first.`);
@@ -1695,12 +1695,12 @@ async function main() {
       const scope = option("--scope", "user");
       if (!provider || !["user", "project"].includes(scope)) fail("--provider <name> [--scope user|project]");
       const root = repoRoot();
-      return console.log(hooks(sub, loadConfig(root), provider, scope, root));
+      return console.log(hooks(sub, loadRepoConfig(root), provider, scope, root));
     }
 
     case "memory": {
       const root = repoRoot();
-      const rel = loadConfig(root).verifierMemory;
+      const rel = loadRepoConfig(root).verifierMemory;
       // In a linked worktree a git-ignored memory is the primary checkout's file.
       const file = memoryFile(root, rel);
       if (sub === "path") return console.log(file === path.join(root, rel) ? rel : file);

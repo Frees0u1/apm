@@ -185,6 +185,7 @@ export function scanRepos(dirs, { env = process.env, maxDepth = DEFAULT_MAX_DEPT
       if (depth === 0) skipped.push({ slug: null, path: resolved, source: "scan", reason: `unreadable directory (${e.code || e.message})` });
       return;
     }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       if (!entry.isDirectory() || SKIP_DIRS.has(entry.name)) continue;
       walk(path.join(resolved, entry.name), depth + 1);

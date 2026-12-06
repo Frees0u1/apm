@@ -257,7 +257,7 @@ export function repoRoot(cwd = process.cwd()) {
   }
 }
 
-export const gitCommonDir = (cwd) => execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, encoding: "utf8" }).trim();
+export const gitCommonDir = (cwd) => execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 
 // The primary checkout (not a linked worktree): deploys and worktrees are anchored there.
 export function primaryRoot(cwd = process.cwd()) {
