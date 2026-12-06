@@ -1525,6 +1525,8 @@ async function main() {
         const summary = option("--summary", null);
         const links = options("--link");
         const failure = option("--failure", null);
+        const extra = positional(2);
+        if (extra.length) fail(`deploy record: unexpected argument ${extra[0]}\n${usage(cmd)}`);
         let dir, repo;
         if (repoOpt) {
           dir = deployLedger.statePathForRepo(repoOpt);
@@ -1559,6 +1561,8 @@ async function main() {
         const limitOpt = option("--limit", null);
         if (limitOpt !== null && !/^[1-9]\d*$/.test(limitOpt)) fail("deploy list: --limit must be a positive integer");
         const json = flag("--json");
+        const extra = positional(2);
+        if (extra.length) fail(`deploy list: unexpected argument ${extra[0]}\n${usage(cmd)}`);
         const dir = repoOpt ? deployLedger.statePathForRepo(repoOpt) : statePath(repoRoot());
         const { deployments, warnings } = deployLedger.listDeployments(dir, { repo: repoOpt, limit: limitOpt ? Number(limitOpt) : null });
         for (const w of warnings) console.error(`warning: ${w}`);

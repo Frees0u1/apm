@@ -254,10 +254,12 @@ test("cli: apm-flow deploy record and deploy list work end-to-end", () => {
     assert.equal(JSON.parse(withWarn.stdout).length, 1);
     assert.match(withWarn.stderr, /warning: deployments\.jsonl:2: malformed JSON/);
 
-    // Invalid flag combinations exit 2.
+    // Invalid flag combinations and stray positional arguments exit 2.
     assert.equal(cli("deploy", "record", "--start", "--end", "--sha", "abc").status, 2);
     assert.equal(cli("deploy", "record", "--start", "--sha", "abc", "--status", "succeeded").status, 2);
+    assert.equal(cli("deploy", "record", "--start", "--sha", "abc", "stray").status, 2);
     assert.equal(cli("deploy", "list", "--limit", "0").status, 2);
+    assert.equal(cli("deploy", "list", "stray").status, 2);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
     fs.rmSync(state, { recursive: true, force: true });

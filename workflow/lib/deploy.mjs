@@ -24,8 +24,13 @@ export function generateDeploymentId(sha, startedAt) {
 
 function atomicWrite(file, content) {
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  fs.writeFileSync(tmp, content);
-  fs.renameSync(tmp, file);
+  try {
+    fs.writeFileSync(tmp, content);
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
 }
 
 function withDeploymentsLock(dir, now, fn) {
@@ -96,6 +101,9 @@ export function recordEnd(dir, { id, status, summary = null, links = [], failure
       }
     }
     if (matchIndex < 0 || !existing) throw new Error(`deployment ${id} not found`);
+    if (typeof existing.sha !== "string" || !existing.sha.trim() || typeof existing.startedAt !== "string" || !Number.isFinite(Date.parse(existing.startedAt))) {
+      throw new Error(`deployment ${id} is malformed in ${DEPLOYMENTS_FILE}`);
+    }
     if (existing.status !== "running") {
       throw new Error(`deployment ${id} already ended (${existing.status}); start a new deployment for a retry`);
     }
@@ -124,6 +132,9 @@ export function recordEnd(dir, { id, status, summary = null, links = [], failure
 
 // Read-only lookup of a repository's state directory by owner/name (case-insensitive, matching server/overseer.ts).
 export function statePathForRepo(repo, env = process.env) {
+  if (typeof repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.includes("..")) {
+    throw new Error(`invalid repository name "${String(repo ?? "")}": expected owner/name`);
+  }
   const base = env.XDG_STATE_HOME || path.join(env.HOME || os.homedir(), ".local", "state");
   const root = path.join(base, "apm");
   const want = repo.replace("/", "-").toLowerCase();

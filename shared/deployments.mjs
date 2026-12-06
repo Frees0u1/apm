@@ -36,7 +36,7 @@ export function parseDeploymentLine(line, lineNumber = 1) {
       ref: typeof raw.ref === "string" ? raw.ref : null,
       status: raw.status,
       startedAt: raw.startedAt,
-      endedAt: typeof raw.endedAt === "string" ? raw.endedAt : null,
+      endedAt: typeof raw.endedAt === "string" && Number.isFinite(Date.parse(raw.endedAt)) ? raw.endedAt : null,
       actor: typeof raw.actor === "string" ? raw.actor : null,
       agentId: typeof raw.agentId === "string" ? raw.agentId : null,
       run: typeof raw.run === "string" ? raw.run : null,
