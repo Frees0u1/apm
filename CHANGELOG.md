@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-06
+
 ### Added
 
 - Architecture v2: an engine with a run registry, and config v2 (epic #169; specs `workflow/spec/engine.md` and `workflow/spec/config.md`). No v1 compatibility code: v1 state is imported once by `apm-flow migrate`.
