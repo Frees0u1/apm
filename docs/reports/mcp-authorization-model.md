@@ -8,7 +8,7 @@ Scope: the four providers the Kit dispatches — `claude` (Claude Code), `codebu
 
 ## Conclusions
 
-1. **All four providers keep MCP server definitions in a small, well-known config file at user scope, and three of the four also read a project-scope file checked into the repository.** The user-scope file is the natural place for a cross-repository inventory: it lists every server that loads in every project for that provider. The project-scope file is how a team shares a server definition across clones of one repository. The file paths and keys are:
+1. **All four providers keep MCP server definitions in a small, well-known config file at user scope, and all four also read a project-scope (or workspace-scope) file that can be checked into the repository.** The user-scope file is the natural place for a cross-repository inventory: it lists every server that loads in every project for that provider. The project-scope file is how a team shares a server definition across clones of one repository (codex loads it only for trusted projects). The file paths and keys are:
 
    | Provider | User-scope file (server list key) | Project-scope file (server list key) |
    |---|---|---|
@@ -62,6 +62,8 @@ The same six questions are answered for each provider, with the exact file path,
 **Feasibility verdict for the batch command: supported.** `codex mcp list --json` gives a machine-readable inventory; `codex mcp login --no-browser` is a real headless OAuth path; tokens are per-user so a shared server is one sign-in. The one gap is that `list` does not print a live valid/expired status, so `--expired-only` must consult the credential store or attempt a connection (see follow-up).
 
 ### codebuddy — CodeBuddy Code
+
+The Kit's `codebuddy` CLI is documented on the WorkBuddy/CodeBuddy CLI docs (`workbuddy.ai`) and the CodeBuddy IDE docs (`codebuddy.cn`); both use the same `~/.codebuddy/` home, so the paths below hold for either.
 
 | Q | Answer | Evidence |
 |---|---|---|
