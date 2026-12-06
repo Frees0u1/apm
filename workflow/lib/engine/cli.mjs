@@ -3,6 +3,7 @@ import { repoSlug } from "../state.mjs";
 import { allDecisions, describeDecision, openDecisions } from "./decisions.mjs";
 import { ACTIVE_STATES } from "./runs.mjs";
 import { pendingSignals } from "./signals.mjs";
+import { ghMergedFacts } from "./landing.mjs";
 import { refreshSnapshot } from "./snapshot.mjs";
 import { engineStale, readHealth, readQueue } from "./tick.mjs";
 
@@ -15,6 +16,7 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, now =
     backends: {},
     launcher: null,
     github: refresh ? { refresh: () => refreshSnapshot(dir, gh, config.root) } : null,
+    mergedFacts: gh ? ghMergedFacts(gh) : null,
   };
 }
 

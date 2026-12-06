@@ -1,6 +1,5 @@
 // The agents.md ledger and what keeps it true. A line says an agent is running until its report replaces it, so a line
-// that nothing replaces is a ghost: the board draws a running agent that is not there, and the merge lock's fleet hold
-// (mergelock.mjs) waits for it. Three things kept producing ghosts (PR #86's verifier, PR #72's lander):
+// that nothing replaces is a ghost: the board draws a running agent that is not there. Three things kept producing ghosts (PR #86's verifier, PR #72's lander):
 //   1. a key mismatch: `report start --pr <n>` wrote `PR #<n>` while the verifier's report was recorded on the issue's
 //      line (`#<issue>`), so the running line was never replaced. refFor gives both the same key.
 //   2. a finished agent nobody recorded: its report is on GitHub, the shared truth, but the ledger said running. A

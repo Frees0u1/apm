@@ -9,7 +9,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { agentArgs, agentRole, ensureWorktree, jobModel, prompt, workerEnv } from "./dispatch.mjs";
 import { primaryRoot } from "./config.mjs";
-import { describeLock, fleetHold } from "./mergelock.mjs";
 import { currentClaim } from "./overseer.mjs";
 import { describeSize, effortFromModel, modelChoice, STATES, usesEffortPlaceholder } from "./protocol.mjs";
 import { resolveProvider } from "./providers.mjs";
@@ -57,12 +56,6 @@ export async function spawnWorker(config, gh, opts, deps = {}) {
   if (!overseerId || claim?.id !== overseerId) {
     const e = new Error(`overseer ${overseerId || "(none)"} does not hold the claim (${claim ? `overseer ${claim.id} does` : "no overseer is online"}); only the overseer spawns workers.`);
     e.code = "NOT_CLAIM";
-    throw e;
-  }
-  const held = (deps.fleetHold || fleetHold)(dir);
-  if (held) {
-    const e = new Error(`not started: ${describeLock(held)}. Wait until \`apm-flow merge-lock status\` shows no fleet hold, then spawn again.`);
-    e.code = "HELD";
     throw e;
   }
   const job = spawnJob(opts);

@@ -5,7 +5,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { pruneAcks, readAcks } from "./acks.mjs";
 import { earliestHoldExpiry, pruneHolds, readHeldKeys } from "./holds.mjs";
-import { describeLock, fleetHold } from "./mergelock.mjs";
 import { audit, pool } from "./ops.mjs";
 import { withMutex } from "./overseer.mjs";
 import { isRateLimited, parseRetryAt, rateLimitReason } from "./protocol.mjs";
@@ -495,7 +494,6 @@ export async function watch(config, gh, exclude, { intervalMs = 120_000, guard =
   const dir = stateDir(config.root);
   let lastBeat = now();
   let pausedState = fs.existsSync(path.join(dir, "PAUSED"));
-  let held = null;
   const holdWaitMs = (after) => {
     const exp = earliestHoldExpiry(dir, after);
     if (!exp) return intervalMs;
@@ -509,15 +507,6 @@ export async function watch(config, gh, exclude, { intervalMs = 120_000, guard =
     const ledger = path.join(dir, "agents.md");
     const ended = endedAgents(fs.existsSync(ledger) ? fs.readFileSync(ledger, "utf8") : "", pidAlive, (a) => Boolean(reportedSince(config, gh, a)));
     if (ended.length) return `agent ended: ${ended.map((a) => `${a.ref} ${a.role} (${a.why}); record it: ${parseCommandFor(a)}`).join("; ")}`;
-    // While an upgrade lands the fleet is held (mergelock.mjs): nothing can be dispatched, so signals that only
-    // lead to dispatching stay quiet. One notice follows when the hold ends.
-    const hold = fleetHold(dir);
-    if (hold) {
-      held = hold;
-      await sleep(intervalMs);
-      continue;
-    }
-    if (held) return `fleet hold released (${describeLock(held)}); resume dispatching`;
     const scannedAt = now();
     const s = scan(config, gh, { withUnanswered: true });
     const sum = summarize(s);

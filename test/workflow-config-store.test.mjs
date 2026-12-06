@@ -238,12 +238,9 @@ test("store: concurrent profile edits from several processes all land", async ()
   for (const [key] of edits) assert.match(text, new RegExp(`${key.split(".").at(-1)}:`), `${key} kept`);
 });
 
-test("schema: postMerge is only the brief's path, a repository fact; there are no pipelines", () => {
+test("schema: postMerge is retired: an unknown key in the repository config, a warning, not a hook", () => {
   const { store } = setup({ example: "maintainers: [alice]\nlabels: []\npostMerge: docs/post-merge.md\n" });
-  assert.throws(() => store.writeProfileText("q", "postMerge: docs/other.md\n", { by: "alice" }), /postMerge is a repository fact/);
-  assert.equal(resolveConfig(store).config.postMerge, "docs/post-merge.md");
-  const { store: s2 } = setup({ example: "maintainers: [alice]\nlabels: []\npostMerge:\n  pipelines: []\n" });
-  assert.match(resolveConfig(s2).errors.join() + validateValue({ postMerge: { pipelines: [] } }).errors.join(), /postMerge: a string/);
+  assert.match(resolveConfig(store).warnings.join(), /postMerge: unknown key/);
 });
 
 test("actor: --by, APM_ACTOR, the first maintainer, then the OS user", () => {

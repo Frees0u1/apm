@@ -97,16 +97,6 @@
       },
       "x-apm-scope": "repo"
     },
-    "preMerge": {
-      "type": "string",
-      "x-apm-scope": "repo",
-      "default": ""
-    },
-    "postMerge": {
-      "type": "string",
-      "x-apm-scope": "repo",
-      "default": ""
-    },
     "designSkills": {
       "type": "object",
       "properties": {
@@ -716,6 +706,46 @@
             "xhigh",
             "max"
           ]
+        }
+      },
+      "x-apm-scope": "policy"
+    },
+    "permissions": {
+      "type": "object",
+      "properties": {
+        "policies": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "read",
+                "test",
+                "write",
+                "git",
+                "push",
+                "gh-read",
+                "gh-write",
+                "merge",
+                "state",
+                "primary",
+                "install",
+                "paseo-plugin",
+                "admin"
+              ]
+            }
+          },
+          "propertyNames": {
+            "enum": [
+              "read",
+              "review",
+              "implement",
+              "land",
+              "overseer"
+            ]
+          },
+          "description": "replace a role policy's capability list (workflow/spec/permissions.md)",
+          "default": {}
         }
       },
       "x-apm-scope": "policy"

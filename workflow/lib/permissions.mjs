@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { gitCommonDir, KIT_ROOT } from "./config.mjs";
+import { gitCommonDir } from "./config.mjs";
+import { exampleProfile } from "./policy.mjs";
 import { isUnsandboxed } from "./providers.mjs";
 
 export const PERMISSION_PROVIDERS = ["agy", "claude", "codex", "codebuddy"];
@@ -19,12 +20,11 @@ export function permissionLocation(root, provider) {
   return { gitDir, file: path.resolve(base, "apm", "repositories", key, "permissions", `${provider}.json`) };
 }
 
-export function initPermissions(root, provider, { example = false } = {}) {
+// example: the profile compiled from the implement policy (policy.mjs exampleProfile), not a hand-written file.
+export function initPermissions(root, provider, { example = false, config = {} } = {}) {
   const { file } = permissionLocation(root, provider);
   const initial = provider === "agy" ? { roles: {} } : provider === "claude" || provider === "codebuddy" ? { permissions: { allow: [] } } : {};
-  const contents = example
-    ? fs.readFileSync(path.join(KIT_ROOT, "templates", "permissions", `${provider}.example.json`))
-    : JSON.stringify(initial, null, 2) + "\n";
+  const contents = JSON.stringify(example ? exampleProfile(provider, config) : initial, null, 2) + "\n";
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   try {
     fs.writeFileSync(file, contents, { flag: "wx", mode: 0o600 });

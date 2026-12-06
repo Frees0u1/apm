@@ -12,7 +12,8 @@ import * as v2 from "../workflow/lib/config/commands.mjs";
 import { actor } from "../workflow/lib/config/store.mjs";
 import YAML from "yaml";
 import { dispatch } from "../workflow/lib/dispatch.mjs";
-import { failures, formatDoctor, runDoctor } from "../workflow/lib/doctor.mjs";
+import { defaultProbe, failures, formatDoctor, identityChecks, runDoctor } from "../workflow/lib/doctor.mjs";
+import * as policy from "../workflow/lib/policy.mjs";
 import * as acks from "../workflow/lib/acks.mjs";
 import * as holds from "../workflow/lib/holds.mjs";
 import * as feedback from "../workflow/lib/feedback.mjs";
@@ -25,7 +26,7 @@ import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
 import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, readPermissions, supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
 import { audit, issueState, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
-import { allParticipatingProviders, discoverableProviders, isUnsandboxed, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
+import { allParticipatingProviders, discoverableProviders, isUnsandboxed, parseTarget, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
 import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, MODEL_ROLES, modelChoice, modelForRole, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
 import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
@@ -100,10 +101,17 @@ Setup
                                             a role (verifier, reviewer, planner, setup); "(default)" when none.
                                             Without an argument, the tiers, efforts, permissionMode and roles.
                                             --json includes the resolved effort and permissionMode
-  doctor [--json] [--offline]               check every requirement; exits 1 with a fix per failure
-  permissions init <agy|claude|codex> [--example]
-                                            create an empty local permission profile or copy the example explicitly
+  doctor [--json] [--offline]               check every requirement, including the engine's preflight (Paseo version,
+                                            hook paths, compiled policies, engine health); exits 1 with a fix per
+                                            failure
+  permissions init <agy|claude|codex|codebuddy> [--example]
+                                            create an empty local permission profile, or one compiled from the
+                                            implement policy (--example)
   permissions path <agy|claude|codex>        locate this repository's local permission profile
+  permissions policy [<role>] [--provider <name>] [--cwd <dir>] [--json]
+                                            a role's permission policy (read, review, implement, land, overseer)
+                                            compiled for a provider: its capabilities, mode and the settings or
+                                            sandbox arguments; without <role>, one line per role. Exit 1 on a problem
   permissions ls [--json]                   permission grants ("always allow"), applied under every profile
   permissions grant --role <role|*> --pattern <glob> [--reason <text>]
                                             record a grant
@@ -134,6 +142,8 @@ Setup
                                             .claude/settings.local.json
   identity run -- <command...>              run any agent CLI with the gh/git wrapper first on PATH and APM_IDENTITY=app
   identity path|token [--optional]          the GitHub App wrapper dir, or a token (identity: app)
+  identity check [--json] [--offline]       who agents write to GitHub as: the identity checks of doctor alone;
+                                            exit 1 on a failure
   memory path|check                         the verifier memory file, and its size and sections
   memory add --section <${Object.keys(SECTIONS).join("|")}> [--] "<entry>"
   memory collect --pr <n>|--issue <n>       add the lessons a verifier proposed in its latest apm:report comment
@@ -168,12 +178,12 @@ Work
   overseer claim [--id <yours>] [--force] | release <id> | status
                                             one overseer per repository: claim before the loop (refused while
                                             another is online; --force takes over), release at the end
-  merge-lock acquire --pr <n> [--issue <n>] [--fleet] [--timeout <minutes>] | release --pr <n> | status
-                                            one landing at a time: a lander acquires before its rebase (waiting
-                                            for another lander's turn) and releases after its post-merge steps or
-                                            whenever it stops; --fleet (from the preMerge steps) also stops spawn
-                                            and dispatch and waits until no other agent runs. Exit 3 on timeout
-                                            (default 30); a lock not refreshed for 2 hours is ignored
+  merge-lock acquire --pr <n> [--base <branch>] [--timeout <minutes>] | release --pr <n> [--base <branch>] | status
+                                            orders landers on the same base branch (default main): a lander acquires
+                                            before its rebase (waiting for another lander's turn) and releases after
+                                            the merge and its cleanup, or whenever it stops. It never waits for other
+                                            runs. Exit 3 on timeout (default 30); a lock not refreshed for 2 hours is
+                                            ignored
   spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>] [--continue]
         [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run] [--force]
                                             the overseer's way to start a worker from the shell: the run dispatch
@@ -237,8 +247,8 @@ Work
                                             and optionally run dispatch immediately (--dispatch)
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
   agy-settings --role <role> [--cwd <dir>]  write the agy permission rules for a role's headless run in <dir>
-                                            (default: here) from .github/apm/agy-settings.json (else the kit's
-                                            defaults) and print the file to pass as agy --settings <file>
+                                            (default: here): the kit's rules plus .github/apm/agy-settings.json's
+                                            additions; print the file to pass as agy --settings <file>
   state                                     print this repository's state directory
   stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--json]
                                             runs, active time, tokens and an API-equivalent cost per agent role
@@ -322,7 +332,7 @@ const FLAGS = {
   "hold release": { "--id": true },
   "hold list": { "--json": false },
   overseer: { "--force": false, "--id": true },
-  "merge-lock": { "--pr": true, "--issue": true, "--fleet": false, "--timeout": true },
+  "merge-lock": { "--pr": true, "--base": true, "--timeout": true },
   admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
   decide: { "--note": true },
   "decide list": { "--all": false, "--json": false },
@@ -334,6 +344,8 @@ const FLAGS = {
   "engine ack": { "--by": true },
   spawn: { "--id": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--brief-file": true, "--dry-run": false, "--force": false, "--continue": false },
   "identity facts": { "--slug": true },
+  "identity check": { "--json": false, "--offline": false },
+  "permissions policy": { "--provider": true, "--cwd": true, "--json": false },
   "identity guide": { "--name": true, "--org": true },
   "identity prompt": { "--name": true, "--org": true },
   "identity keys": { "--client-id": true, "--pem": true, "--slug": true },
@@ -1045,6 +1057,24 @@ async function main() {
     }
 
     case "permissions": {
+      if (sub === "policy") {
+        // The compiled policy of one role, or every role, for a provider (default: the dispatch provider).
+        const root = repoRoot();
+        const config = loadConfig(root);
+        const provider = parseTarget(option("--provider", config.dispatch.provider)).provider;
+        const json = flag("--json");
+        const cwd = path.resolve(option("--cwd", root));
+        const vars = { ...agy.placeholderValues(config, cwd) };
+        const role = positional(2)[0];
+        if (role && !policy.POLICY_ROLES.includes(role)) fail(`role is one of ${policy.POLICY_ROLES.join(", ")}`);
+        const out = (role ? [role] : policy.POLICY_ROLES).map((r) => policy.compile(config, r, provider, vars));
+        if (json) return console.log(JSON.stringify(role ? out[0] : out, null, 2));
+        for (const c of out) {
+          console.log(`${c.role}: policy ${c.policy} (${c.caps.join(", ")}) on ${provider}, mode ${c.mode}${c.problems.length ? `\n  problems: ${c.problems.join("; ")}` : ""}`);
+          if (role) console.log(c.args ? `  args: ${c.args.join(" ")}` : JSON.stringify(c.settings, null, 2));
+        }
+        return process.exit(out.some((c) => c.problems.length) ? 1 : 0);
+      }
       if (["ls", "list", "grant", "revoke"].includes(sub)) {
         const { store, root } = v2ctx();
         if (sub === "ls" || sub === "list") return emit(cmd, () => v2.grantsList(store, { json: flag("--json") }));
@@ -1322,39 +1352,30 @@ async function main() {
     }
     case "merge-lock": {
       const dir = stateDir(repoRoot());
-      const usageLine = "merge-lock acquire --pr <n> [--issue <n>] [--fleet] [--timeout <minutes>] | release --pr <n> | status";
+      const usageLine = "merge-lock acquire --pr <n> [--base <branch>] [--timeout <minutes>] | release --pr <n> [--base <branch>] | status";
       const num = (name) => {
         const v = option(name, null);
         if (v != null && !/^\d+$/.test(v)) fail(`${name} takes a number\n${usageLine}`);
         return v == null ? null : Number(v);
       };
+      const base = option("--base", null) ?? mergelock.defaultBase(repoRoot());
       if (sub === "status" || !sub) {
-        const l = mergelock.activeLock(dir);
-        return console.log(l ? mergelock.describeLock(l) : "no landing holds the merge lock");
+        const locks = mergelock.activeLocks(dir);
+        return console.log(locks.length ? locks.map(mergelock.describeLock).join("\n") : "no landing holds the merge lock");
       }
       const pr = num("--pr");
       if (!pr) fail(usageLine);
       if (sub === "release") {
-        const err = mergelock.releaseLock(dir, pr);
+        const err = mergelock.releaseLock(dir, pr, base);
         if (err) fail(err);
-        return console.log(`merge lock released by PR #${pr}`);
+        return console.log(`merge lock on ${base} released by PR #${pr}`);
       }
       if (sub === "acquire") {
         const timeout = Number(option("--timeout", "30"));
         if (!(timeout > 0)) fail(usageLine);
-        const { config, gh } = ctx();
-        const file = path.join(dir, "agents.md");
-        // The fleet wait judges a healed ledger without the agents whose report is due: they are finished, not busy.
-        const current = async () => {
-          agentsLedger.syncLedger(dir, config, gh);
-          const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-          const due = new Set(envelope.endedAgents(text, undefined, (a) => Boolean(agentsLedger.reportedSince(config, gh, a))).map((a) => a.line));
-          return text.split("\n").filter((l) => !due.has(l)).join("\n");
-        };
-        const r = await mergelock.acquire(dir, { pr, issue: num("--issue"), fleet: flag("--fleet"), timeoutMs: timeout * 60_000, log: (l) => console.error(l), ledger: current });
-        if (r.ok) return console.log(`merge lock held by PR #${pr}${r.lock.fleet ? "; the fleet is held: spawn and dispatch start nothing until release" : ""}`);
-        if (r.other) console.error(`still waiting after ${timeout} min: ${mergelock.describeLock(r.other)}. Do not merge; hand back and land later.`);
-        else console.error(`agents still running after ${timeout} min: ${r.busy.join(", ")}. Do not merge; the fleet hold is dropped. Release the lock and hand back.`);
+        const r = await mergelock.acquire(dir, { pr, base, timeoutMs: timeout * 60_000, log: (l) => console.error(l) });
+        if (r.ok) return console.log(`merge lock on ${base} held by PR #${pr}`);
+        console.error(`still waiting after ${timeout} min: ${mergelock.describeLock(r.other)}. Do not merge; hand back and land later.`);
         return process.exit(3);
       }
       return fail(usageLine);
@@ -1925,6 +1946,14 @@ async function main() {
         }
       }
       if (sub === "facts") return console.log(JSON.stringify(await ident.appFacts(option("--slug", null) || repoSlug(repoRoot()))));
+      if (sub === "check") {
+        // One answer to "who do agents write as" (#119): doctor's identity checks only. Exit 1 on a failed check.
+        const root = repoRoot();
+        const results = identityChecks(loadConfig(root), defaultProbe(root), { offline: flag("--offline"), root });
+        const bad = failures(results).length;
+        console.log(flag("--json") ? JSON.stringify({ ok: !bad, checks: results }, null, 2) : formatDoctor(results));
+        return process.exit(bad ? 1 : 0);
+      }
       return identityCommand(sub);
     }
 

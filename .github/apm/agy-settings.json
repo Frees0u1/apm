@@ -1,141 +1,27 @@
 {
   "$comment": [
-    "Permission rules for headless agy runs in this repository: the kit's defaults (workflow/templates/agy-settings.json) plus this repository's tests and post-merge steps. apm-flow renders a role's groups into an agy settings file and passes it with --settings; while a run uses it, its allow list replaces the one in ~/.gemini/antigravity-cli/settings.json.",
-    "Rules are action(target). A path covers everything inside it. agy needs absolute paths, so paths are placeholders apm-flow fills in on each machine:",
-    "{repo} the primary checkout, {worktree} the run's directory, {state} the apm-flow state directory, {skills} agy's user skills directory (the verifier and other skills), {test}, {setup} and {deploy} commands.test, commands.setup and commands.deploy; an allow rule whose value is empty is left out.",
-    "A command rule matches word by word from the start: command(git status) allows `git status --short`, and also every flag after it. command(regex:...) matches the whole command line, which is how the read group refuses write flags.",
-    "Never add read_file(*), write_file(*) or command(*): apm-flow doctor warns about them."
+    "This repository's additions to the kit's agy rules. The kit's rules are generated from the role policies and the command manifest (workflow/lib/policy.mjs, `apm-flow permissions policy <role> --provider agy`); this file only adds groups and the groups each role gets on top of the kit's. It never names an apm-flow command and never redefines a kit group: apm-flow doctor refuses both.",
+    "Rules are action(target); placeholders ({repo}, {worktree}, {state}, {skills}, {gitdir}, {gitcommon}, {test}, {setup}) are filled in on each machine."
   ],
   "groups": {
-    "read": {
-      "description": "Read only: the repository and its worktrees, apm-flow state, installed skills, git history and GitHub. git diff, show, log and diff-tree are one regex rule that refuses --output (which writes a file). Every gh command is a regex rule without --jq, -q, --template or --web: gh's jq and templates can read the environment, and the gh identity wrapper puts the App token in GH_TOKEN, so a filter such as --jq env would print it. gh api allows only GET requests on repos/ paths (no -X, --method, -f, -F or --input, and no .. in the path). agy matches a regex rule against the raw command line, before the shell expands it, so every word is limited to plain characters (letters, digits and _ . / : @ ~ % = + -): no quotes, braces, globs (* ? [, and ^, a glob in zsh's extended_glob; write HEAD~1, not HEAD^) or backslashes the shell could use to rebuild a refused word (--o''utput, --o{u,u}tput), and no ; & | < > $ or backtick. The only exceptions are the literal {owner} and {repo} in a gh api path, which the shell leaves alone, and the commas of a --json field list.",
+    "repo-checks": {
+      "description": "This repository's checks besides commands.test, which the kit's test capability already covers.",
       "allow": [
-        "read_file({repo})",
-        "read_file({worktree})",
-        "read_file({state})",
-        "read_file({skills})",
-        "command(regex:git (diff|show|log|diff-tree)( (--|[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|-[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|--[A-Za-np-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*|--o[A-Za-tv-z0-9_./:@~%+-][A-Za-z0-9_./:@~%=+-]*|--ou[A-Za-su-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*))*)",
-        "command(git status)",
-        "command(git rev-parse)",
-        "command(git merge-base)",
-        "command(git ls-files)",
-        "command(regex:gh api repos/(\\{owner\\}|\\{repo\\}|[A-Za-z0-9_/:@~%=+-]|\\.[A-Za-z0-9_:@~%=+-])+( --paginate| --slurp)*)",
-        "command(regex:gh pr view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
-        "command(regex:gh issue view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
-        "command(regex:gh pr diff( [0-9]+)?( --name-only| --patch)*)",
-        "command(regex:gh pr checks( [0-9]+)?( --required)?)",
-        "command(regex:gh run view [0-9]+( --log-failed| --log| --job [0-9]+)*)",
-        "command(regex:gh run list( --branch [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --limit [0-9]+| --workflow [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --status [a-z_]+)*)",
-        "command(apm-flow status)",
-        "command(apm-flow pool)",
-        "command(apm-flow quota check)",
-        "command(apm-flow doctor)",
-        "command(apm-flow model)",
-        "command(apm-flow config)",
-        "command(apm-flow state)",
-        "command(apm-flow memory path)",
-        "command(apm-flow report parse)",
-        "command(apm-flow report template)",
-        "command(apm-flow ci)",
-        "command(apm-flow identity check)"
-      ]
-    },
-    "tests": {
-      "description": "Runs repository code. Implementers and landers have it. Giving it to the verifier is a maintainer's decision: add \"tests\" to roles.verifier.",
-      "allow": [
-        "command(npm test)",
         "command(npm run typecheck)",
         "command(node bin/apm-flow.mjs lint)"
       ]
     },
-    "write": {
-      "description": "Changes code and GitHub: edits in the run's own worktree, and the git, gh and apm-flow writes the apm-work-issue and apm-polish-pr skills use.",
-      "allow": [
-        "write_file({worktree})",
-        "command(git add)",
-        "command(git commit)",
-        "command(git push)",
-        "command(git fetch)",
-        "command(git pull)",
-        "command(git merge)",
-        "command(git rebase)",
-        "command(git cherry-pick)",
-        "command(git stash)",
-        "command(git checkout)",
-        "command(git switch)",
-        "command(git reset)",
-        "command(git restore)",
-        "command(git rm)",
-        "command(git mv)",
-        "command(git branch)",
-        "command(git worktree)",
-        "command(git ls-remote)",
-        "command(gh api)",
-        "command(gh pr create)",
-        "command(gh pr edit)",
-        "command(gh pr comment)",
-        "command(gh issue edit)",
-        "command(gh issue comment)",
-        "command(gh issue create)",
-        "command(gh issue close)",
-        "command(gh run rerun)",
-        "command(apm-flow issue-state)",
-        "command(apm-flow pr-label)",
-        "command(apm-flow report post)",
-        "command(apm-flow review plan)",
-        "command({setup})"
-      ]
-    },
-    "git-worktree": {
-      "description": "Filesystem authorization for git in a linked worktree (separate from the command rules in write): git add, commit, merge and rebase write the worktree's own git directory ({gitdir}, <primary>/.git/worktrees/<name>) and the shared objects, refs, logs and packed-refs of {gitcommon} (<primary>/.git). Nothing else of the shared .git: not its config or hooks (a hook or core.hooksPath would run outside the sandbox). In the primary checkout {gitdir} is the shared .git itself, so that rule is left out there. The refs rule lets a run rewrite local branch refs; GitHub still protects the remote. Implementers and landers only; read-only roles never get a write_file rule. A rule whose directory is unknown is left out.",
-      "allow": [
-        "write_file({gitdir})",
-        "write_file({gitcommon}/objects)",
-        "write_file({gitcommon}/refs)",
-        "write_file({gitcommon}/logs)",
-        "write_file({gitcommon}/packed-refs)"
-      ]
-    },
     "review": {
-      "description": "NOT given to any role by default; adding it is the maintainer's decision. It lets implementers and landers start the round-two reviewers apm-flow review plan returns (headless agy, claude or codex). These rules match by words from the start, so they also allow each CLI's flags that skip its own permission checks (agy --dangerously-skip-permissions, claude --dangerously-skip-permissions, codex exec --dangerously-bypass-approvals-and-sandbox): a run that has this group can leave these rules entirely. Deny rules for those flags do not close it, because a flag can be reordered or abbreviated. Without the group, an agy implementer marks the round-two slices it cannot start as not done.",
+      "description": "NOT given to any role by default; adding it is the maintainer's decision. It lets implementers and landers start the round-two reviewers apm-flow review plan returns (headless agy, claude or codex). These rules match by words from the start, so they also allow each CLI's flags that skip its own permission checks: a run that has this group can leave these rules entirely.",
       "allow": [
         "command(agy -p)",
         "command(claude -p)",
         "command(codex exec)"
       ]
-    },
-    "land": {
-      "description": "Landing: the merge and the post-merge steps in .github/apm/post-merge.md. Only the lander has it.",
-      "allow": [
-        "command(apm-flow merge-lock)",
-        "command(gh pr merge)",
-        "command({deploy})",
-        "command(paseo plugin reload apm)"
-      ]
     }
   },
   "roles": {
-    "verifier": [
-      "read"
-    ],
-    "reviewer": [
-      "read"
-    ],
-    "planner": [
-      "read"
-    ],
-    "implementer": [
-      "read",
-      "tests",
-      "write",
-      "git-worktree"
-    ],
-    "lander": [
-      "read",
-      "tests",
-      "write",
-      "git-worktree",
-      "land"
-    ]
+    "implementer": ["repo-checks"],
+    "lander": ["repo-checks"]
   }
 }

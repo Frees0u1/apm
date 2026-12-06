@@ -33,13 +33,13 @@ All in the repository's state directory (`apm-flow state`). They belong to the r
   "startedBy": { "kind": "engine", "cause": "<run or decision id>" },
   "backend": { "kind": "paseo", "agentId": "…" },
   "provider": "codebuddy", "model": "deepseek-v4-pro", "thinking": "high",
-  "permission": { "policy": "review", "mode": "accept-edits" },
+  "permission": { "policy": "review", "caps": ["read", "gh-read", "test"], "mode": "auto" },
   "times": { "admitted": "…", "starting": "…", "started": "…", "ended": null, "reported": null, "published": null, "recorded": null, "updated": "…" },
   "note": null, "result": null, "delivery": null, "routed": null
 }
 ```
 
-`role` is one of `implementer`, `lander`, `verifier`, `planner`, `reviewer`, `setup`, `deployer`. `phase` defaults from the role (`implement`, `land`, `verify`, `plan`, `review`, `setup`, `deploy`); an implementer's revise run has phase `revise`. `result` is the run's report (the `apm-report` envelope, [report.md](report.md)); `delivery` says where it came from (`last-turn`, `comment`) and how often the agent was re-asked.
+`role` is one of `implementer`, `lander`, `verifier`, `planner`, `reviewer`, `setup`. `phase` defaults from the role (`implement`, `land`, `verify`, `plan`, `review`, `setup`); an implementer's revise run has phase `revise`. `result` is the run's report (the `apm-report` envelope, [report.md](report.md)); `delivery` says where it came from (`last-turn`, `comment`) and how often the agent was re-asked.
 
 ## States
 
@@ -75,17 +75,17 @@ Gates, in order:
 
 1. **Pause**: a `pause` entry without a provider stops everything.
 2. **Duplicate**: a live registry run (`queued`, `starting`, `running`, `waiting`) of the same role on the same target.
-3. **Capacity per role**: live registry runs of the role; for implementers also the `Working` count from the snapshot. Caps: `dispatch.capacity.<role>`, else implementer `dispatch.maxImplementers` and planner 2, verifier 3, reviewer 4, lander 1, setup 1, deployer 1.
+3. **Capacity per role**: live registry runs of the role; for implementers also the `Working` count from the snapshot. Caps: `dispatch.capacity.<role>`, else implementer `dispatch.maxImplementers` and planner 2, verifier 3, reviewer 4, lander 1, setup 1.
 4. **Dependencies and deferrals** (implementer, planner): issues named by `dependsPattern` in the body that are still open; a `defer` entry for the issue (a label condition counts until the issue has a matching label). **Holds**: a `hold` entry whose number is the job's issue or PR.
 5. **Providers**: a named `provider` must be in the role's providers (`dispatch.roles`, else `dispatch.providers`, else `dispatch.provider`), unless `force`, and is never swapped. A provider `pause` (a rate-limit cooldown is one) refuses a named provider, `force` or not; without a named provider the first one that is not paused (and, when the caller passes a provider status, has quota) wins, with a `fallback to …` note saying why the earlier ones were skipped. `force` ignores quota, never a pause. Admission reads cached quota only, it never starts a probe.
 
-Model and thinking come from the issue's labels for implementers and landers, and from `providers.<name>.roles` for the other roles; `--model` and `--effort` override. `paseo` holds the same in Paseo terms (provider `agy` is `antigravity`, `codebuddy` is `codebuddy-code`; Claude aliases resolve to full ids; agy's effort suffix becomes the thinking level; CodeBuddy thinking is `enabled` or `high`). `permission` is `{ policy, mode }`: the role's policy name (`implement`, `land`, `review`, `read`, `deploy`) and, until the per-provider compiler lands (W4), `dispatch.permissionMode`.
+Model and thinking come from the issue's labels for implementers and landers, and from `providers.<name>.roles` for the other roles; `--model` and `--effort` override. `paseo` holds the same in Paseo terms (provider `agy` is `antigravity`, `codebuddy` is `codebuddy-code`; Claude aliases resolve to full ids; agy's effort suffix becomes the thinking level; CodeBuddy thinking is `enabled` or `high`). `permission` is `{ policy, caps, mode }`: the role's policy (`read`, `review`, `implement`, `land`, `overseer`), its capabilities with the active profile's override, and the mode the policy compiler chooses for the provider ([permissions.md](permissions.md)).
 
 ## Signal queue
 
-`signals/` holds one file per key: `{ key, kind, text, ref, at, queued, ack }`. Kinds: `github`, `run`, `decision`, `ready`, `quota`, `engine`.
+`signals/` holds one file per key: `{ key, kind, text, ref, at, queued, ack }`. Kinds: `github`, `run`, `decision`, `ready`, `quota`, `engine`, `permission` (a request the broker left for the maintainer, [permissions.md](permissions.md)), `merged`.
 
-- Keys: GitHub signals use the `ack` form (`<n>:<signal>`, `<n>:comment@<time>`); engine signals use `run:<id>:<status|state>`, `decision:<id>` and `ready:<role>:pr-<n>` (a job on a PR) or `ready:<role>:issue-<n>`. Key files percent-encode capitals and dots, so keys that differ only in case never share a file on a case-insensitive file system.
+- Keys: GitHub signals use the `ack` form (`<n>:<signal>`, `<n>:comment@<time>`); engine signals use `run:<id>:<status|state>`, `decision:<id>`, `permission:<run>:<request id>`, `merged:pr-<n>` and `ready:<role>:pr-<n>` (a job on a PR) or `ready:<role>:issue-<n>`. Key files percent-encode capitals and dots, so keys that differ only in case never share a file on a case-insensitive file system.
 - **Dedupe.** Enqueueing a key that is already queued, acked or not, changes nothing, unless the new signal names an `at` newer than the queued one: the same situation came back, and the signal reopens.
 - **Ack.** `apm-flow engine ack <key>...` acks a signal. Acking twice keeps the first ack.
 - **Prune.** A tick drops acked `github` and `ready` signals whose situation is gone, so the same situation later wakes again.
@@ -122,6 +122,7 @@ Model and thinking come from the issue's labels for implementers and landers, an
    - `retry` queues the next attempt within the budget, else opens a decision.
    - `lost`, `no_report` and `failed` runs are retried within the budget, else they open a decision.
    - A published run becomes `recorded`.
+   - A lander's `done` becomes one `merged` event `{ repo, pr, issue, base, sha, files }` in `events.jsonl` and a `merged` signal, from the PR's facts on GitHub, and the issue's ended agents are archived ([landing.md](landing.md) section 3). Without the facts (GitHub unreachable) it waits for a later tick.
 6. **Fill.** First the queued jobs, then ready work from the snapshot (`PendingPick`, no agent PR, in pick order, not taken by an implementer run admitted since the issue last changed), each through `admit()`.
    - With a launcher, an admitted job becomes a run: `queued`, then `starting`, then `create()` on the backend, then `running`, or `failed` with the error.
    - Without a launcher, an admitted job becomes a `ready` signal. A queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses no work.
@@ -166,5 +167,6 @@ One GraphQL query per page reads every open issue and PR: labels, issue type, th
 
 - **W2:** collect a re-asked run only after a newer turn than the one that failed (a real backend may still list the agent idle on the next tick, which would burn both re-asks at once); the Paseo backend (`agents.create` with labels and `workspaceId`, label listing over the engine's own daemon connection, timeline read, archive), the engine host in the plugin, the launcher (prompt and worktree), and the engine starting work instead of `spawn`.
 - **W3:** the publisher, outbox and `report post --file`.
-- **W4:** the per-provider permission compiler.
-- **W6:** removing the v1 paths (`spawn`, `dispatch`, `watch`, the merge lock, `agents.md`, `handled.txt`, `acks/`, `holds/`, `PAUSED*`) and `overseer claim`'s archiving of them; `watch --loop` reading `signals/`.
+- **W2 (from W4):** wire the permission broker (`onPermission`, answering Paseo's `agent.permission.before`) and the compiled settings into the Paseo backend's launch; read the cached preflight before starting work. `onPermission` moves a run to `waiting` on a pending request; nothing moves it back yet: when the maintainer answers (allow once, always allow, deny), the backend moves the run back to `running` (reconcile also does, once the agent has no pending permission). Pass the run's worktree and repository as the broker's `ctx`, so reads outside them stay pending.
+- **W6 (from W4):** `skills/apm-work-issue/SKILL.md` and `skills/apm-overseer/SKILL.md` still tell workers to run `apm-flow report post`, which the manifest and the broker deny for every worker role (the engine publishes reports). Rewrite those steps when the skills move to v2.
+- **W6:** removing the v1 paths (`spawn`, `dispatch`, `watch`, `agents.md`, `handled.txt`, `acks/`, `holds/`, `PAUSED*`) and `overseer claim`'s archiving of them; `watch --loop` reading `signals/`.

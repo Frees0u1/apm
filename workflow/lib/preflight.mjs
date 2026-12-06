@@ -1,0 +1,121 @@
+// Preflight (docs/architecture-v2/03 section 3.6, spec: workflow/spec/permissions.md): the checks the engine and
+// `apm-flow doctor` run before work starts, cached in the state directory (preflight.json) so the engine can ask on
+// every start-up without paying for them each time.
+//   preflight.identity  who agents write to GitHub as (doctor's identity checks, one line) (#119)
+//   paseo.version       the Paseo CLI is at least paseo-plugin.json requirements.paseo
+//   hooks.paths         every hook command in the providers' settings names a file that exists (a stale plugin path)
+//   policies            every role's policy compiles for every participating provider
+//   engine              engine.json is fresh (a crashed engine is not restarted by Paseo, spike S1)
+// Each check is { id, ok, level, detail, fix } as doctor.mjs makes them.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { atLeast, check, identityChecks, parseVersion } from "./doctor.mjs";
+import { engineStale, readHealth } from "./engine/tick.mjs";
+import { COMPILED_PROVIDERS, policyProblems } from "./policy.mjs";
+import { allParticipatingProviders } from "./providers.mjs";
+import { readJson, writeJson } from "./state.mjs";
+
+export const PREFLIGHT = "preflight.json";
+export const PREFLIGHT_MAX_AGE_MS = 10 * 60_000;
+const PLUGIN_MANIFEST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "paseo-plugin.json");
+
+// ">=0.19.1" -> [0, 19, 1]; null without a floor.
+export function paseoRequirement(manifestText = fs.readFileSync(PLUGIN_MANIFEST, "utf8")) {
+  const req = JSON.parse(manifestText).requirements?.paseo;
+  const m = /^>=\s*(\d+)\.(\d+)\.(\d+)/.exec(req || "");
+  return m ? m.slice(1, 4).map(Number) : null;
+}
+
+export function paseoVersionCheck(run, want = paseoRequirement()) {
+  const r = run("paseo", ["--version"]);
+  if (!r.ok) return check("paseo.version", false, "paseo is not callable", "install Paseo (the engine runs inside its daemon) and put its CLI on PATH", "warn");
+  const have = parseVersion(r.out);
+  const ok = !want || atLeast(have, want);
+  return check("paseo.version", ok, `paseo ${have.join(".")}${want ? ` (needs ${want.join(".")} or newer)` : ""}`, `update Paseo to ${want?.join(".")} or newer`);
+}
+
+// The settings files whose hooks run commands: Claude Code and CodeBuddy Code, user and repository scope.
+export function hookSettingsFiles(root, home = process.env.HOME || os.homedir()) {
+  return ["claude", "codebuddy"].flatMap((p) => [path.join(home, `.${p}`, "settings.json"), path.join(root, `.${p}`, "settings.json"), path.join(root, `.${p}`, "settings.local.json")]);
+}
+
+// The files a hook command names: absolute or ~ paths, and relative paths of a script (.mjs, .js, .sh ...).
+export function commandPaths(command, home = process.env.HOME || os.homedir()) {
+  const words = String(command).match(/"[^"]*"|'[^']*'|\S+/g) || [];
+  return words
+    .map((w) => w.replace(/^["']|["']$/g, ""))
+    .filter((w) => !w.includes("$") && (w.startsWith("/") || w.startsWith("~/") || /^[\w.-]+\/.*\.(mjs|cjs|js|ts|sh|py)$/.test(w)))
+    .map((w) => (w.startsWith("~/") ? path.join(home, w.slice(2)) : w));
+}
+
+// Hook commands whose files are missing: [{ file, event, path }]. read(file) -> text | null.
+export function staleHooks(files, read, exists, root) {
+  const out = [];
+  for (const file of files) {
+    let settings;
+    try {
+      settings = JSON.parse(read(file) ?? "null");
+    } catch {
+      continue; // an unreadable settings file is the provider's problem, reported by the provider
+    }
+    for (const [event, groups] of Object.entries(settings?.hooks || {}))
+      for (const g of Array.isArray(groups) ? groups : [])
+        for (const h of g?.hooks || [])
+          for (const p of commandPaths(h?.command || "")) if (!exists(path.isAbsolute(p) ? p : path.join(root, p))) out.push({ file, event, path: p });
+  }
+  return out;
+}
+
+export function hooksCheck(stale) {
+  if (!stale.length) return check("hooks.paths", true, "every hook command names a file that exists");
+  const list = stale.map((s) => `${s.event} hook in ${s.file} runs ${s.path}, which does not exist`);
+  return check("hooks.paths", false, list.join("; "), `edit or remove those hooks; for APM's own overseer guard run apm-flow hooks install --provider claude (it rewrites the path)`);
+}
+
+export function policiesCheck(config, root) {
+  const providers = allParticipatingProviders(config).filter((p) => COMPILED_PROVIDERS.includes(p));
+  const vars = { repo: root, worktree: root, state: root, skills: root, gitdir: "", gitcommon: path.join(root, ".git"), test: config.commands?.test || "", setup: config.commands?.setup || "" };
+  const problems = policyProblems(config, providers, vars);
+  return check("policies", !problems.length, problems.length ? problems.join("; ") : `every role compiles for ${providers.join(", ") || "no provider"}`, "fix permissions.policies in your local profile (apm-flow profile set; workflow/spec/permissions.md)");
+}
+
+export function engineCheck(dir, now = Date.now()) {
+  const h = readHealth(dir);
+  if (!h) return check("engine", false, "the engine has not ticked in this repository yet", "start Paseo with the APM plugin enabled (paseo plugin ls), or run apm-flow engine tick once", "warn");
+  if (!engineStale(h, now)) return check("engine", true, `last tick ${h.lastTick} on ${h.host}`);
+  return check("engine", false, `engine.json is stale: last tick ${h.lastTick} on ${h.host}${h.error ? ` (${h.error})` : ""}; Paseo does not restart a crashed plugin`, "paseo plugin reload apm");
+}
+
+// The checks, run now. probe: doctor's probe ({ run, exists, read?, which, ... }).
+export function preflightChecks({ config, root = config.root, dir, probe, now = Date.now(), home } = {}) {
+  const read = probe.read || ((f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null));
+  const ident = identityChecks(config, probe, { offline: true, root });
+  const bad = ident.filter((r) => !r.ok && r.level === "error");
+  return [
+    check("preflight.identity", !bad.length, bad.length ? bad.map((r) => r.detail).join("; ") : `identity ${config.identity}`, bad[0]?.fix ?? null),
+    paseoVersionCheck(probe.run),
+    hooksCheck(staleHooks(hookSettingsFiles(root, home), read, probe.exists, root)),
+    policiesCheck(config, root),
+    engineCheck(dir, now),
+  ];
+}
+
+// The cached preflight: preflight.json when younger than maxAgeMs (and not forced), else a fresh run that is written
+// back. Returns { at, cached, results }.
+export function preflight(opts) {
+  const { dir, now = Date.now(), maxAgeMs = PREFLIGHT_MAX_AGE_MS, force = false } = opts;
+  const file = path.join(dir, PREFLIGHT);
+  const old = readJson(file, null);
+  if (!force && old?.at && now - Date.parse(old.at) < maxAgeMs && Array.isArray(old.results)) return { ...old, cached: true };
+  const results = preflightChecks({ ...opts, now });
+  const out = { at: new Date(now).toISOString(), results };
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    writeJson(file, out);
+  } catch {
+    // a read-only state directory only loses the cache
+  }
+  return { ...out, cached: false };
+}

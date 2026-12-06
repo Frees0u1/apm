@@ -49,17 +49,8 @@ commands:
   test: npm test
   # Run once in a new agent worktree, e.g. npm ci; empty means nothing.
   setup: ""
-  # Run in the primary checkout after a merge; empty means no deploy step.
+  # For a separate deploy flow; landing never runs it (workflow/spec/landing.md). Empty means none.
   deploy: ""
-
-# The repository's own pre-merge steps: a Markdown file the merging agent follows after the CI gate and right
-# before the merge, e.g. holding the agent fleet when the merge changes what running agents use (workflow/spec/landing.md).
-# "" means none.
-preMerge: ""
-
-# The repository's own post-merge steps (deploy, smoke tests, release notes ...): a Markdown file the merging agent
-# follows after the common post-merge flow and commands.deploy (workflow/spec/landing.md). "" means none.
-postMerge: ""
 
 # Design skills recommended for Design work: one primary that leads, and up to two secondary ones for a second
 # opinion or one aspect (motion, a platform). Recommendations, not requirements: the design agent uses those that are

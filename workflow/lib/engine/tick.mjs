@@ -13,6 +13,7 @@
 //   providerStatus(target, {role, land, startWork}) -> { available, detail } | null   (null: every provider available)
 //   github: { refresh() -> snapshot } | null                 null: the cached snapshot is used
 //   gh: the live gh helper (for scan() on the snapshot) | null
+//   mergedFacts(pr) -> { merged, sha, base, files } | null   (landing.mjs; without it a lander's done waits)
 //   retryBudget (default 1), startGraceMs (default 120 s), reasks (default 2), now()
 // }
 import fs from "node:fs";
@@ -25,6 +26,7 @@ import { signalKeys } from "../watch.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
 import { answeredDecisions, markApplied, requestDecision } from "./decisions.mjs";
+import { recordLandings } from "./landing.mjs";
 import { createRun, listRuns, newRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { readSnapshot, snapshotGh } from "./snapshot.mjs";
@@ -328,6 +330,8 @@ async function tickOnce(engine) {
   // 3. Route.
   const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [] });
   result.routed = routed.routed;
+  // A lander's `done`: the merged event, its signal, and the issue's agents archived (landing.mjs).
+  result.merged = await step("merged", () => recordLandings(engine, listRuns(engine.dir)), []);
   // 4. Fill.
   const filled = await step("fill", () => fill(engine, routed.jobs, snap), { started: [], admitted: [], refused: [] });
   result.started = filled.started;

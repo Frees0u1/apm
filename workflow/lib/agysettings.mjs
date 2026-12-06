@@ -1,7 +1,10 @@
-// Permission rules for headless Antigravity CLI (agy) runs, shipped with the repository (issue #58).
-// `agy -p` cannot prompt, so every tool that needs a permission is denied unless a rule allows it. The repository's
-// .github/apm/agy-settings.json (else the kit's template) names rule groups and the groups each role gets; this module
-// renders a role's rules with this machine's absolute paths and writes them where `agy --settings <file>` reads them.
+// Permission rules for headless Antigravity CLI (agy) runs (issue #58).
+// `agy -p` cannot prompt, so every tool that needs a permission is denied unless a rule allows it. The rules are the
+// kit's, generated from the role policies and the command manifest (policy.mjs agyKitSpec); a repository's
+// .github/apm/agy-settings.json only adds to them: its own groups (for example its test commands) and the groups each
+// role gets on top of the kit's. It never names an apm-flow command (those come from the manifest) and never
+// redefines a kit group. This module renders a role's rules with this machine's absolute paths and writes them where
+// `agy --settings <file>` reads them.
 // Tested with agy 1.5.24: `--settings` replaces the user's permissions.allow (lists are replaced, other keys merge),
 // rule paths must be absolute real paths (no `~`, no variables, no `..`), and a path rule covers everything inside it.
 import { execFileSync } from "node:child_process";
@@ -9,23 +12,79 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 // config.mjs imports review.mjs, which imports this module: take only functions from it, used after loading.
 import { primaryRoot } from "./config.mjs";
 import { AGY_LOCAL_ROLES, readPermissions } from "./permissions.mjs";
+import { apmFlowCommand } from "./broker.mjs";
+import { allows, lookup } from "./manifest.mjs";
+import { agyKitSpec } from "./policy.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import { stateDir } from "./state.mjs";
 
 export const AGY_SETTINGS_PATH = ".github/apm/agy-settings.json";
-export const AGY_SETTINGS_TEMPLATE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "agy-settings.json");
 const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "gitcommon", "test", "setup", "deploy"];
 // Every role an agy run can have: a file without one would stop that run only once it starts.
 export const AGY_ROLES = ["implementer", "lander", "verifier", "reviewer", "planner"];
 
-// The repository's file when it has one, else the kit's defaults. { file, source: "repository" | "kit" }.
-export function settingsSource(root) {
+// The repository's additions when it has the file, else the kit's rules alone. { file, source: "repository" } or
+// { file: null, source: "kit", text } (the kit's rules are generated, not a file).
+export function settingsSource(root, config = {}) {
   const own = path.join(root, AGY_SETTINGS_PATH);
-  return fs.existsSync(own) ? { file: own, source: "repository" } : { file: AGY_SETTINGS_TEMPLATE, source: "kit" };
+  return fs.existsSync(own) ? { file: own, source: "repository" } : { file: null, source: "kit", text: JSON.stringify(agyKitSpec(config), null, 2) };
+}
+
+// A rule that names an apm-flow command (also as `node bin/apm-flow.mjs`): the command manifest decides who runs those.
+const APM_RULE = /^command\((regex:)?\s*(npx\s+)?(apm-flow|node\s+\S*bin\/apm-flow\.mjs)\b/;
+
+// Problems of a repository's additions (own) to the kit's rules (kit); [] when usable.
+export function additionProblems(own, kit) {
+  if (!own || typeof own !== "object" || Array.isArray(own)) return ["the file must be a JSON object"];
+  const problems = [];
+  const groups = own.groups ?? {};
+  if (typeof groups !== "object" || Array.isArray(groups)) problems.push("groups must be an object of named rule groups");
+  else
+    for (const [name, g] of Object.entries(groups)) {
+      if (Object.hasOwn(kit.groups, name)) problems.push(`groups.${name} redefines the kit's group of that name: give yours another name`);
+      for (const key of ["allow", "deny"]) if (g?.[key] !== undefined && (!Array.isArray(g[key]) || g[key].some((r) => typeof r !== "string"))) problems.push(`groups.${name}.${key} must be a list of rules`);
+    }
+  const roles = own.roles ?? {};
+  if (typeof roles !== "object" || Array.isArray(roles)) problems.push("roles must map a role to the groups it gets on top of the kit's");
+  else
+    for (const [role, list] of Object.entries(roles)) {
+      if (!AGY_ROLES.includes(role)) problems.push(`roles.${role} is not an agy role (${AGY_ROLES.join(", ")})`);
+      if (!Array.isArray(list)) problems.push(`roles.${role} must be a list of group names`);
+      else for (const g of list) if (!(groups && Object.hasOwn(groups, g)) && !Object.hasOwn(kit.groups, g)) problems.push(`roles.${role} names an unknown group "${g}"`);
+    }
+  const ownGroups = typeof groups === "object" && !Array.isArray(groups) ? groups : {};
+  // An apm-flow command a role gets from this file must be one the command manifest gives that role.
+  for (const [role, list] of Object.entries(typeof roles === "object" && !Array.isArray(roles) ? roles : {}))
+    for (const g of Array.isArray(list) ? list : [])
+      for (const r of Array.isArray(ownGroups[g]?.allow) ? ownGroups[g].allow : []) {
+        if (typeof r !== "string" || !APM_RULE.test(r)) continue;
+        const c = r.startsWith("command(regex:") ? null : apmFlowCommand(r.slice("command(".length, -1).trim());
+        const entry = c && lookup(c[0], c[1]);
+        if (!entry || !allows(entry, role)) problems.push(`roles.${role}: "${r}" is an apm-flow command the command manifest does not give the ${role}`);
+      }
+  problems.push(...ruleProblems(allRules({ groups: ownGroups })));
+  return problems;
+}
+
+// The kit's rules with a repository's additions: its groups, and each role's extra groups after the kit's.
+export function mergeSettings(kit, own) {
+  const roles = {};
+  for (const [role, list] of Object.entries(kit.roles)) roles[role] = [...new Set([...list, ...(own?.roles?.[role] || [])])];
+  return { groups: { ...kit.groups, ...(own?.groups || {}) }, roles };
+}
+
+// The effective spec from a source's text: { spec, problems }. A repository file is read as additions to the kit's.
+export function effectiveSpec(text, source, config = {}) {
+  const parsed = JSON.parse(text);
+  if (source === "kit") return { spec: parsed, problems: validateSettings(parsed) };
+  const kit = agyKitSpec(config);
+  const problems = additionProblems(parsed, kit);
+  if (problems.length) return { spec: kit, problems };
+  const spec = mergeSettings(kit, parsed);
+  return { spec, problems: validateSettings(spec) };
 }
 
 // Validates the file's shape; returns the problems ([] when usable).
@@ -68,11 +127,10 @@ const allRules = (spec) => Object.values(spec?.groups || {}).flatMap((g) => [...
 // Only allow lists count: a deny rule of command(*) is a safe choice. A target made only of `*` and `/` matches everything.
 export const wildcardRules = (spec) => [...new Set(Object.values(spec?.groups || {}).flatMap((g) => (Array.isArray(g?.allow) ? g.allow : [])).filter((r) => typeof r === "string" && /^[a-z_]+\(\s*[*/]+\s*\)$/.test(r)))];
 
-export function loadSettings(root) {
-  const { file, source } = settingsSource(root);
-  const spec = JSON.parse(fs.readFileSync(file, "utf8"));
-  const problems = validateSettings(spec);
-  if (problems.length) throw new Error(`${source === "kit" ? file : AGY_SETTINGS_PATH}: ${problems.join("; ")}`);
+export function loadSettings(root, config = {}) {
+  const { file, source, text } = settingsSource(root, config);
+  const { spec, problems } = effectiveSpec(text ?? fs.readFileSync(file, "utf8"), source, config);
+  if (problems.length) throw new Error(`${source === "kit" ? "the kit's agy rules" : AGY_SETTINGS_PATH}: ${problems.join("; ")}`);
   return { spec, file, source };
 }
 
@@ -160,7 +218,7 @@ const dirKey = (realDir) => crypto.createHash("sha1").update(realDir).digest("he
 export function renderProblems(config, cwd = process.cwd()) {
   try {
     const root = primaryRoot(cwd);
-    const { spec } = loadSettings(root);
+    const { spec } = loadSettings(root, config);
     const vars = placeholderValues(config, cwd);
     const local = readPermissions(root, "agy");
     for (const role of Object.keys(spec.roles)) renderEffectiveRules(spec, role, vars, local);
@@ -198,7 +256,7 @@ export function removeDirSettings(root, dir) {
 // Writes the role's settings for a run in `cwd` into the state directory and returns the file's path.
 export function writeRoleSettings(config, role, cwd = process.cwd()) {
   const root = primaryRoot(fs.existsSync(cwd) ? cwd : config.root || process.cwd());
-  const { spec } = loadSettings(root);
+  const { spec } = loadSettings(root, config);
   const vars = placeholderValues(config, cwd);
   const profile = AGY_LOCAL_ROLES.includes(role) ? readPermissions(root, "agy") : null;
   const { allow, deny } = renderEffectiveRules(spec, role, vars, profile);

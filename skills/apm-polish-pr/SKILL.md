@@ -7,7 +7,7 @@ compatibility: Requires git, GitHub CLI 2.48+, the apm-flow CLI, the public pony
 
 # Polish a PR
 
-Asking for a polish authorizes the whole sequence: commit, push, open the PR, fix review findings, rebase, merge, delete the branch, deploy, run the repository's post-merge steps. The only exceptions are the stop conditions at the end. Inside apm-work-issue, run rounds 1-3 only and stop before merging.
+Asking for a polish authorizes the whole sequence: commit, push, open the PR, fix review findings, rebase, merge, delete the branch and clean up. The only exceptions are the stop conditions at the end. Inside apm-work-issue, run rounds 1-3 only and stop before merging.
 
 Preflight: `apm-flow doctor --offline` must pass. If it does not, stop and point to the apm-setup skill.
 
@@ -15,7 +15,7 @@ With `agentPrefix: true` in `apm-flow config`, every title, body and comment on 
 
 ## Every round
 
-**One command per shell call.** Run every `git`, `gh` and `apm-flow` command as its own call: never chain commands with `&&`, `;`, `||` or `|`, and never put a merge, a push or a deletion in a chain. A provider's permission rules (for example `Bash(gh:*)`) allow a call only when every command in it is allowed; a chain with anything else goes to the provider's approval check, which may refuse an irreversible step because it cannot see that the maintainer authorized it. **When a command is refused** by the permission system, do not retry it in another form or work around it: say so, with the exact command, in the report or comment you post next. Before the merge, a refused push or merge stops the run: if the rebase was already pushed, follow landing step 7 (post `apm:awaiting-approval`, hand back `awaiting-approval`); otherwise hand back `needs-user` with the command in `needs`. After the merge, a refused command is a failed post-merge step (landing section 2, "When a step fails") or, for a cleanup step such as removing a worktree or branch, a leftover listed in the close-out.
+**One command per shell call.** Run every `git`, `gh` and `apm-flow` command as its own call: never chain commands with `&&`, `;`, `||` or `|`, and never put a merge, a push or a deletion in a chain. A provider's permission rules (for example `Bash(gh:*)`) allow a call only when every command in it is allowed; a chain with anything else goes to the provider's approval check, which may refuse an irreversible step because it cannot see that the maintainer authorized it. **When a command is refused** by the permission system, do not retry it in another form or work around it: say so, with the exact command, in the report or comment you post next. Before the merge, a refused push or merge stops the run: if the rebase was already pushed, follow landing step 8 (post `apm:awaiting-approval`, hand back `awaiting-approval`); otherwise hand back `needs-user` with the command in `needs`. After the merge, a refused cleanup command is a leftover listed in the close-out.
 
 ## 0. Commit and open the PR
 
@@ -73,12 +73,12 @@ After everything is pushed and **before** merging, run ponytail-review again on 
 
 The full rules are in the kit's `workflow/spec/landing.md`. In short:
 
-0. **Take the merge lock** first: `apm-flow merge-lock acquire --pr <n>` (it waits for another landing's turn; exit 3 means stop and try later). If `preMerge` is set, follow that file now, before the rebase. Release the lock (`apm-flow merge-lock release --pr <n>`) when you finish or stop, merged or not.
+0. **Take the merge lock** for the PR's base first: `apm-flow merge-lock acquire --pr <n> --base <base>` (it waits only for another landing on that base; exit 3 means stop and try later). Release it (`apm-flow merge-lock release --pr <n> --base <base>`) when you finish or stop, merged or not.
 1. **Rebase** right before merging, the only time a pushed branch is rewritten: `git fetch origin`, `git status --porcelain` prints nothing, `git rebase origin/<default>`, resolving conflicts only where both sides' changes can be kept, then the full test command. Push with `git push --force-with-lease=<branch>:<origin head before the rebase> origin HEAD:<branch>`.
 2. If the PR was approved, the approval covers only that commit plus this rebase. Any other change after it, including a fix for a test the rebase broke, needs a green CI gate (`apm-flow ci <pr>`) and then a new approval before merging. If you stop after pushing the rebase without merging, ask for approval of the rebased head.
 3. Update the PR body to its final state with `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -f body=…`.
 4. Wait until `apm-flow ci <n>` exits 0 on the rebased head (a failed check is a failing test: fix it, and with an approval it needs a new one). Then `gh pr merge <n> --squash --match-head-commit <rebased head>` as its own command; on a non-zero exit, `gh pr view <n> --json state` says whether it merged. Merge only after all three rounds really ran.
-5. Post-merge, in this order: delete the remote branch if `git ls-remote --heads origin <branch>` still shows it; if `commands.deploy` is set and production is not on the merged code, deploy from the primary checkout and confirm the new version is live; if `postMerge` is set, `git fetch origin` and follow that file's steps from `origin/<default>`.
+5. Delete the remote branch if `git ls-remote --heads origin <branch>` still shows it. Landing runs no deploy and no repository post-merge steps.
 6. Clean up: put the primary checkout back on the default branch and pull; delete the local branch and any worktree; delete screenshots, temp scripts, temp directories, stashes and test instances this work created.
 
 ## Stop and ask
@@ -86,12 +86,11 @@ The full rules are in the kit's `workflow/spec/landing.md`. In short:
 - Must fix items remain after the final round's second repeat.
 - A finding's fix would change behavior or design the maintainer confirmed.
 - Tests or CI cannot be made to pass, or a merge or rebase conflict is not mechanical.
-- A post-merge step fails (the merge stays; never revert it on your own).
 - The fix needs something the repository reserves for people (secrets, deleting data, infrastructure).
 
 ## Report
 
-The findings and fixes per round, what was not fixed and why, the PR link and merge result, whether production runs the new version, each post-merge step and its outcome, and what remains unverified. Then exactly one `apm-report` block, nothing after it (kit spec `workflow/spec/report.md`):
+The findings and fixes per round, what was not fixed and why, the PR link and merge result, what was cleaned up, and what remains unverified. Then exactly one `apm-report` block, nothing after it (kit spec `workflow/spec/report.md`):
 
 - inside apm-work-issue, these details go into that skill's report, which carries the block;
 - stand-alone and stopped before merging: role `implementer`, status `awaiting-approval` (next `verify`) only once `apm-flow ci <n>` exits 0, or `needs-user` (next `maintainer`) on a stop condition, with the question in `needs`;
@@ -100,5 +99,5 @@ The findings and fixes per round, what was not fixed and why, the PR link and me
 `apm-flow report template --role <role> --status <status> --issue <n>` prints a valid block to fill in.
 
 ```apm-report
-{"v":1,"role":"lander","issue":null,"pr":130,"status":"done","next":"none","needs":null,"summary":"merged after three rounds, deployed"}
+{"v":1,"role":"lander","issue":null,"pr":130,"status":"done","next":"none","needs":null,"summary":"merged after three rounds, cleaned up"}
 ```

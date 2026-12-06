@@ -165,10 +165,10 @@ test("migrate: a repository from before the split (facts only in apm.yml, no exa
   assert.equal(fs.readFileSync(path.join(root, ".github", "apm.yml"), "utf8"), legacy);
 });
 
-test("migrate: a postMerge brief path in apm.yml is a repository fact, left out of the profile", () => {
+test("migrate: the retired landing hooks (preMerge, postMerge) in apm.yml are dropped, with a note", () => {
   const { root, store } = setup();
-  fs.writeFileSync(path.join(root, ".github", "apm.yml"), `${PERSONAL}postMerge: docs/post-merge.md\n`);
+  fs.writeFileSync(path.join(root, ".github", "apm.yml"), `${PERSONAL}preMerge: .github/apm/pre-merge.md\npostMerge: docs/post-merge.md\n`);
   const plan = planMigration(store);
-  assert.ok(plan.facts.includes("postMerge"));
-  assert.doesNotMatch(plan.profile.text, /post-merge\.md/);
+  assert.doesNotMatch(plan.profile.text, /pre-merge|post-merge/);
+  assert.match(plan.notes.join("\n"), /preMerge, postMerge dropped: landing in v2 only merges and cleans up/);
 });
