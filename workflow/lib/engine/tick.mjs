@@ -268,9 +268,9 @@ export async function launch(engine, job, decision) {
 // The durable job queue: jobs routing made (a verifier to start, a retry) survive a refusal (capacity, quota, a hold)
 // and are tried again every tick. A job refused because the same run is already live is dropped.
 const PR_ROLES = ["lander", "verifier", "reviewer"];
-// A retry (a continuation of a lost, failed or no_report run, or a decision's retry) whose issue or PR is still missing
-// from a snapshot taken this long after it was queued is dropped: the work was closed meanwhile, or it is a migrated v1
-// run of closed work (A12). Until then it waits, so a snapshot that lags behind GitHub drops nothing.
+// A queued job (a retry, or any job queued before the snapshot) whose issue or PR is still missing from a snapshot taken
+// this long after it was queued is dropped: the work was closed meanwhile (a lander queued for a PR that has merged), or
+// it is a migrated v1 run of closed work (A12). Until then it waits, so a snapshot that lags behind GitHub drops nothing.
 export const GONE_GRACE_MS = 2 * 60_000;
 const jobKey = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}:${j.phase ?? "-"}:${j.attempt ?? 1}`;
 export const readQueue = (dir) => readJson(path.join(dir, QUEUE), { v: 1, jobs: [] }).jobs || [];
@@ -318,7 +318,9 @@ export async function fill(engine, jobs, snap) {
   for (const entry of [...queued, ...ready.map((j) => ({ key: null, job: j }))]) {
     const { key } = entry;
     let { job } = entry;
-    if (snap && key && job.continuation) {
+    // A retry, or any job queued before this snapshot was taken (its target must show in it if the work is still open):
+    // a lander queued on approval of a PR that has since merged must not start. A job queued this tick is taken as is.
+    if (snap && key && (job.continuation || Date.parse(entry.at ?? snap.at) < Date.parse(snap.at))) {
       const t = openTarget(job, snap, engine.config);
       if (t.gone) {
         if (Date.parse(snap.at) - Date.parse(entry.at ?? snap.at) >= GONE_GRACE_MS) {

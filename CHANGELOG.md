@@ -8,6 +8,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - Paseo agents started by the engine are named by role (`Implementer`, `Implementer · revise`, `Verifier`, `Lander`, `Overseer · <owner/name>`), and their workspace is named after the issue (`#183 <issue title>`, set again on every run, so a renamed issue renames it). Runs that belong to no issue share a workspace named `No issue`. When a PR's merge is recorded, the issue's agents are archived and then its workspace. The name `[apm:<role> #n] <title>` is gone; the `apm.*` labels carry the facts (#194).
 
+## [0.7.1] - 2026-12-06
+
+### Fixed
+
+- A job queued before the current snapshot whose PR or issue has since closed no longer starts. It waits 2 minutes for a lagging snapshot, then leaves the queue. Before, only retries were checked, so a lander queued on the approval of a PR that merged meanwhile (the v0.7.0 release PR) still started and was stopped two minutes later.
+- The board's engine host finds a repository's checkout in the machine's repository list (`apm-flow repos`) before looking at Paseo workspaces, so archiving a repository's last workspace no longer stops its engine ("no local checkout of … on this host"). The Settings path still wins, and the **Agent statistics** hint says where the checkout came from.
+
 ## [0.7.0] - 2026-12-06
 
 ### Added

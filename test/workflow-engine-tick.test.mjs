@@ -22,6 +22,8 @@ const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", prov
 const report = (r) => "Done.\n\n```apm-report\n" + JSON.stringify({ v: 1, needs: null, summary: "ok", ...r }) + "\n```\n";
 const issue = (number, labels) => ({ number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), items: [], complete: true });
 
+// An open PR with no labels (no PendingReview rule applies): the target a queued job names.
+const bare = (number, issueNo) => ({ number, title: `PR ${number}`, isDraft: false, author: { login: "bot" }, headRefName: `agent/issue-${issueNo}`, baseRefName: "main", isCrossRepository: false, headRefOid: "f".repeat(40), labels: [], comments: [], reviewItems: [], complete: true });
 function setup(t, { launcher = true, issues = [], prs = [] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -205,7 +207,7 @@ test("tick: a worker that ends without a report is re-asked twice, then no_repor
 });
 
 test("tick: a job refused for capacity waits in the queue and starts when a slot frees", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [], prs: [bare(109, 9)] });
   engine.config = { ...config, dispatch: { ...config.dispatch, maxImplementers: 3 } };
   // Three verifiers' worth of PRs fill the verifier slots (default 3), then a fourth implementer report asks for one.
   const mk = (n) => {
@@ -304,7 +306,7 @@ test("collect: a report naming another run, issue or PR does not mark this run r
 });
 
 test("fill: without a launcher an admitted queued job stays queued until a run for it exists", async (t) => {
-  const { dir, engine, advance } = setup(t, { launcher: false });
+  const { dir, engine, advance } = setup(t, { launcher: false, prs: [bare(30, 12)] });
   enqueueJobs(dir, [{ role: "verifier", issue: 12, pr: 30, cause: "x" }], engine.now());
   const t1 = await tick(engine);
   assert.deepEqual(t1.signals, ["ready:verifier:pr-30"]);
@@ -437,4 +439,19 @@ test("closed work: a live verifier on a merged PR is stopped after the grace, a 
   assert.deepEqual(archived, ["v1"]);
   assert.equal(runs.readRun(dir, lander).state, "running");
   assert.equal(runs.readRun(dir, live).state, "running");
+});
+
+test("fill: a job queued before the snapshot whose PR has merged waits, then is dropped, and never starts (live acceptance)", async (t) => {
+  const { dir, engine, built, advance } = setup(t, { prs: [] });
+  // The maintainer approved release PR 198 and the engine queued a lander; the PR merged before the lander started.
+  enqueueJobs(dir, [{ role: "lander", issue: null, pr: 198, cause: "signal:pr-198" }], engine.now());
+  advance(30_000);
+  const t1 = await tick(engine);
+  assert.equal(built.length, 0);
+  assert.equal(readQueue(dir).length, 1);
+  advance(GONE_GRACE_MS);
+  const t2 = await tick(engine);
+  assert.equal(built.length, 0);
+  assert.deepEqual(t2.dropped.map((d) => d.job.pr), [198]);
+  assert.equal(readQueue(dir).length, 0);
 });

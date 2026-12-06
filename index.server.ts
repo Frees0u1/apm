@@ -18,7 +18,7 @@ import { clearFormatCache, repoFormats as formatsOf } from "./server/formats";
 import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
 import { remoteRepo } from "./server/logic";
-import { createStats, primaryOf, runBundled } from "./server/stats";
+import { createStats, primaryOf, readRepoRegistry, runBundled } from "./server/stats";
 import { createEngineHost, runCli, runEngineTick } from "./server/engine-host";
 import { createApm, type Part } from "./server/apm";
 import { connectBoard } from "./server/paseo-connection";
@@ -66,6 +66,7 @@ export default function contribute(server: PluginServerContext) {
     settings: readSettings,
     remoteOf,
     primaryOf,
+    registry: () => readRepoRegistry(),
     run: (cwd, window) => runBundled(cwd, window),
     titles: issueTitles,
     closingIssues: async (repo, pr) => {
