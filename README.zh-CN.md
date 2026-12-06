@@ -22,7 +22,7 @@ APM（Agent Program Manager）承担技术项目经理（TPM）的协调工作�
 
 1. **排队和派工。** 监工从 GitHub 队列里取可执行的任务，按优先级、依赖、并发上限和可用额度派发。需要拆解的大任务可以先交给规划智能体，独立任务则可以同时开工。
 2. **实现和审查。** 实现智能体在单独的 Git worktree 里改代码、跑测试、开 PR。评审经过自审、独立评审和最终自审，CI 对推送的提交做检查。独立验证员再核对需求、评审记录和当前提交，发现问题就交回修订。
-3. **审批和合入。** 维护者批准具体提交后，合入智能体负责变基和检查、合并、执行仓库配置的合入后步骤，再做验证和清理。需要人决定的事情会标出阻塞原因，让其他任务继续推进。
+3. **审批和合入。** 维护者批准具体提交后，合入智能体按 PR 的目标分支取合入锁，变基、等待检查、合并并清理；它不等待其他智能体，引擎把每次合入记为一条 `merged` 事件。需要人决定的事情会标出阻塞原因，让其他任务继续推进。
 
 ## 把 AI 订阅的潜力用足
 
@@ -37,7 +37,7 @@ APM（Agent Program Manager）承担技术项目经理（TPM）的协调工作�
 - **不同智能体可以分工。** 你可以搭配 Claude Code、CodeBuddy Code（`codebuddy`）、Codex、Antigravity CLI（`agy`）或自定义 CLI，按角色配置模型、推理档位和额度池。额度用完后可按配置切换。`apm-flow spawn` 与 `apm-flow dispatch` 共用同一套额度检查和冷却记录；用 `--provider` 指定的智能体若不可用会直接报错而不是悄悄换一个，可用 `--force` 强制放行。无头 `agy` 按角色使用 `.github/apm/agy-settings.json` 中的权限规则，包括在不关闭沙箱的前提下于链接 worktree 中使用 git（[详情](docs/headless-permissions.md)）。
 - **三轮评审，CI 通过才交给维护者。** 实现者先自审，再交给独立评审者并行检查，最后自己复查。`apm-flow ci` 等待推送的提交通过检查。每次智能体运行都带有唯一的运行 ID，先前运行留下的报告不会被当成当前运行的结果。
 - **Issue 规范问题会提示，但不挡交付。** CI 会报告现有 issue 的标签和类型问题，但不会因此阻塞代码检查和 PR 合入。
-- **支持后台运行、机器人身份和用量统计。** 可以交互式运行监工，也能用 `apm-flow dispatch` 定时运行。用 `apm-flow permissions` 限定本地权限，用 GitHub App 区分智能体身份（令牌无法生成时直接报错，绝不悄悄退回你自己的登录），再通过 `apm-flow stats` 查看各角色的工时、用量和估算成本。
+- **支持后台运行、机器人身份和用量统计。** 可以交互式运行监工，也能用 `apm-flow dispatch` 定时运行。每个角色有一份按能力列出的权限策略，按智能体分别编译（`apm-flow permissions policy`），权限代理批准策略内的请求、拒绝角色明显不该做的事，其余交给你决定（“始终允许”会记一条授权），用 GitHub App 区分智能体身份（令牌无法生成时直接报错，绝不悄悄退回你自己的登录），再通过 `apm-flow stats` 查看各角色的工时、用量和估算成本。
 - **一条命令初始化仓库。** `apm-flow setup` 检查环境、写入配置、同步标签、安装技能并运行 doctor。
 - **配置档（profile）与运行时覆盖。** 运行策略放在检出目录之外的本地配置档里，用 `apm-flow profile use <name>` 一步切换；仓库可以提供模板供复制（`apm-flow profile new <name> --from repo:<template>`，工具包自带 `balanced`、`claude-only`、`codebuddy-only`、`frugal`）。用 `apm-flow override` 临时改一个值，用 `apm-flow pause` 暂停派发，用 `apm-flow defer` 带原因推迟 Issue，用 `apm-flow config explain` 查看每个值来自哪一层。`.github/apm.yml` 不再被读取：`apm-flow migrate` 一次性导入它和 v1 状态文件（暂停、冷却、推迟、保留、仍在运行的智能体）；仓库事实仍只写在该文件里时会拒绝迁移（[详情](docs/configuration.md#profiles-overrides-and-the-runtime-layer)）。
 - **可选的 Paseo 看板。** 按仓库查看任务、阻塞项和活跃智能体，打开 PR 摘要、批准具体提交或接受设计稿，也可以预览带截图的新需求和查看用量统计。
@@ -82,7 +82,7 @@ paseo plugin install git:Frees0u1/apm
 | 模型路由、额度、并发和仓库配置 | [配置](docs/configuration.md) · [单个 Claude 订阅的配置与停派线](docs/configuration.md#single-claude-subscription) |
 | 监工、watch、后台调度和统计 | [运行智能体](docs/overseer.md) |
 | 引擎预览：运行登记、统一准入（`apm-flow admit`）、信号队列、决策请求（`apm-flow decide`）、`apm-flow engine` | [运行智能体](docs/overseer.md#engine-core) · [规范](workflow/spec/engine.md) |
-| 后台运行权限与机器人身份 | [权限](docs/headless-permissions.md)、[GitHub App](docs/bot-identity.md) |
+| 权限（角色策略、权限代理、预检：`apm-flow doctor`、`apm-flow identity check`）与机器人身份 | [权限](docs/headless-permissions.md) · [规范](workflow/spec/permissions.md)、[GitHub App](docs/bot-identity.md) |
 | 设计评审与 Figma | [设计评审](docs/figma-design-review.md) |
 | 反馈、开发和版本发布 | [开发指南](docs/development.md) |
 

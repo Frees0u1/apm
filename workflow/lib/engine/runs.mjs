@@ -39,7 +39,7 @@ export const TRANSITIONS = {
   cancelled: [],
 };
 
-export const ROLE_PHASE = { implementer: "implement", lander: "land", verifier: "verify", planner: "plan", reviewer: "review", setup: "setup", deployer: "deploy" };
+export const ROLE_PHASE = { implementer: "implement", lander: "land", verifier: "verify", planner: "plan", reviewer: "review", setup: "setup" };
 export const RUN_ROLES = Object.keys(ROLE_PHASE);
 const TIME_OF = { queued: "admitted", starting: "starting", running: "started", ended: "ended", reported: "reported", published: "published", recorded: "recorded", failed: "ended", lost: "ended", no_report: "ended", cancelled: "ended" };
 const RUN_ID = /^[\w.:-]{1,64}$/;

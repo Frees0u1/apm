@@ -149,6 +149,9 @@ export function lostRunsFromLedger(stateDir, { repo = null, now = Date.now() } =
 
 // Returns { legacy, profile: {name, text, keys, exists, same}, facts: [keys], runtime: [entries], runs: [records],
 // notes, blockers }. blockers are the reasons --apply refuses.
+// v1 keys with no v2 meaning.
+export const RETIRED_KEYS = ["preMerge", "postMerge"];
+
 export function planMigration(store, { name = "default", primary = null, stateDir = null } = {}) {
   const notes = [];
   const blockers = [];
@@ -161,6 +164,10 @@ export function planMigration(store, { name = "default", primary = null, stateDi
     facts = misplacedKeys(raw, ["policy"]);
     const doc = YAML.parseDocument(fs.readFileSync(legacy, "utf8"));
     for (const k of facts) doc.deleteIn(k.split("."));
+    // The v1 landing hooks are retired (landing only merges and cleans up): never carried into a profile.
+    const retired = RETIRED_KEYS.filter((k) => Object.hasOwn(raw, k));
+    for (const k of retired) doc.delete(k);
+    if (retired.length) notes.push(`${retired.join(", ")} dropped: landing in v2 only merges and cleans up (workflow/spec/landing.md); a post-merge file stays as your own checklist`);
     doc.commentBefore = ` Local profile "${name}", migrated by apm-flow migrate from ${CONFIG_PATH} on ${iso(now).slice(0, 10)}.\n Run policy only; repository facts belong in .github/apm.example.yml.${doc.commentBefore ? `\n${doc.commentBefore}` : ""}`;
     text = String(doc);
     if (facts.length) notes.push(`repository facts in ${CONFIG_PATH} (${facts.join(", ")}): move them into .github/apm.example.yml by PR if they should hold for everyone; the profile leaves them out`);

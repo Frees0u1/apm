@@ -3,7 +3,7 @@ import { BLOCKED_STATE, queuedReason, acceptRefusal, blockerOf, bodyExcerpt, cha
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
 import { issueChips } from "../shared/chips";
-import { agentsOf, mergeLockOf, repoAgents } from "./agents";
+import { agentsOf, mergeLocksOf, repoAgents } from "./agents";
 
 type Label = { name: string };
 const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels.some((l) => l.name === s)) ?? null;
@@ -124,7 +124,7 @@ export async function moveIssue(repo: string, number: number, to: string, note?:
 
 
 type RawPr = {
-  number: number; title: string; url: string; isDraft: boolean; updatedAt: string; headRefName?: string; headRefOid: string; body?: string;
+  number: number; title: string; url: string; isDraft: boolean; updatedAt: string; headRefName?: string; headRefOid: string; baseRefName?: string; body?: string;
   author: { login: string }; labels: Label[]; statusCheckRollup: Check[];
   reviews: { author: { login: string } | null; state: string; commit?: { oid: string } | null }[];
 };
@@ -157,7 +157,7 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
   const people = [me, ...maintainers.map((m) => (m === "@owner" ? owner : m))].map((m) => m.toLowerCase());
   const trusted = (login: string) => people.includes(login.toLowerCase());
   const raw = await ghJson<RawPr[]>(["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json",
-    "number,title,url,isDraft,updatedAt,headRefName,headRefOid,body,author,labels,statusCheckRollup,reviews"]);
+    "number,title,url,isDraft,updatedAt,headRefName,headRefOid,baseRefName,body,author,labels,statusCheckRollup,reviews"]);
   // An approved PR whose issue is Blocked (a lander stopped, the PR label was never moved) is blocked too: the issue's
   // state decides, so one read of the repository's blocked issues places every PR. A failed read changes nothing.
   const blockedIssues = new Set<number>(blockedState
@@ -165,7 +165,7 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
       .then((l) => l.map((i) => i.number)).catch(() => [])
     : []);
   const marker = markerRegex(config.blocked.markerPattern);
-  const lock = mergeLockOf(repo);
+  const locks = mergeLocksOf(repo);
   return Promise.all(raw.map(async (p): Promise<Pr> => {
     const mine = p.author.login.toLowerCase() === me.toLowerCase();
     const issues = prLinkedIssues(repo, p.headRefName ?? "", mine || trusted(p.author.login) ? p.body ?? "" : "", branchPrefix);
@@ -186,7 +186,7 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
     return {
       repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
       draft: p.isDraft, changes: changesRequested(p.reviews, me), verdict: shown, blocker,
-      queued: column === "merge" ? queuedReason(lock, p.number) : null,
+      queued: column === "merge" ? queuedReason(locks, p.number, p.baseRefName ?? "main") : null,
       checks: checksOf(p.statusCheckRollup), state, blocked: isBlocked, headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
       selfApprove: mine && selfApprove ? selfApprove : null,
       // Closing keywords count only from a trusted author: anyone can write `Fixes #28` in a PR body.

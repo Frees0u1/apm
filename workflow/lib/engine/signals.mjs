@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { appendEvent, fileKey, locked, readJson, readRecords, SIGNALS, writeJson } from "./store.mjs";
 
-export const SIGNAL_KINDS = ["github", "run", "decision", "ready", "quota", "engine"];
+export const SIGNAL_KINDS = ["github", "run", "decision", "ready", "quota", "engine", "permission", "merged"];
 const KEY = /^[\w#@.:+-]{1,200}$/;
 const MUTEX = "signals.lock";
 const fileOf = (dir, key) => path.join(dir, SIGNALS, `${fileKey(key)}.json`);

@@ -2,10 +2,11 @@
 // relative links resolve, and every `apm-flow <command>` a skill mentions exists.
 import fs from "node:fs";
 import path from "node:path";
+import { COMMANDS } from "./manifest.mjs";
 import { splitFrontmatter } from "./skills.mjs";
 
-// Top-level apm-flow commands; skills may only mention these (bin/apm-flow.mjs dispatches on them).
-export const CLI_COMMANDS = ["setup", "init", "config", "profile", "override", "pause", "resume", "defer", "undefer", "rules", "runtime", "migrate", "model", "doctor", "permissions", "skills", "labels", "schedule", "hooks", "identity", "memory", "status", "pool", "promote", "watch", "ack", "hold", "overseer", "spawn", "admit", "decide", "engine", "merge-lock", "pr-label", "verdict", "issue-state", "ci", "audit", "dispatch", "report", "quota", "review", "agy-settings", "state", "stats", "feedback", "lint", "version", "help"];
+// Top-level apm-flow commands; skills may only mention these. The command manifest is their one list.
+export const CLI_COMMANDS = COMMANDS;
 const PORTABLE_KEYS = ["name", "description", "license", "compatibility", "metadata", "allowed-tools"];
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const MAX_LINES = 500;

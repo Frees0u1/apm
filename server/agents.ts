@@ -66,15 +66,17 @@ export function repoAgents(repo: string, base = stateBase(), now = Date.now()): 
   return { ledger: [...archived, ...current], overseer: paseoAgentId };
 }
 
-// The merge lock `apm-flow merge-lock` holds for this repository on this host, or null (none or unreadable).
-export function mergeLockOf(repo: string, base = stateBase()): MergeLock | null {
+// The merge locks `apm-flow merge-lock` holds for this repository on this host, one per base branch; [] when none
+// or unreadable.
+export function mergeLocksOf(repo: string, base = stateBase()): MergeLock[] {
   const dir = stateDirOf(repo, base);
-  if (!dir) return null;
+  if (!dir) return [];
   try {
     const l = JSON.parse(read(path.join(dir, "merge-lock.json")) ?? "null");
-    return l && typeof l === "object" ? (l as MergeLock) : null;
+    if (l?.v !== 2 || !l.locks || typeof l.locks !== "object") return [];
+    return Object.values(l.locks).filter((x): x is MergeLock => !!x && typeof x === "object" && typeof (x as MergeLock).pr === "number");
   } catch {
-    return null;
+    return [];
   }
 }
 

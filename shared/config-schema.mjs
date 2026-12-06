@@ -17,6 +17,9 @@ export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
 export const SCHEDULE_JOBS = ["dispatch", "report", "audit"];
 export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "verdict", "area", "custom"];
 export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule"];
+// Permission policies and capabilities (03 section 3.6; the kit's lists and the compiler: workflow/lib/policy.mjs).
+export const POLICY_NAMES = ["read", "review", "implement", "land", "overseer"];
+export const CAPABILITY_NAMES = ["read", "test", "write", "git", "push", "gh-read", "gh-write", "merge", "state", "primary", "install", "paseo-plugin", "admin"];
 
 // Review slices by domain; the first domain whose globs match a file takes it (workflow/lib/review.mjs).
 export const DEFAULT_DOMAINS = [
@@ -66,9 +69,6 @@ export const SCHEMA = obj({
   intake: obj({ state: str({ default: "Triage" }), language: str({ default: "" }), guidance: str({ default: "" }) }, { scope: "repo" }),
   nativeStatus: bool({ scope: "repo", default: false }),
   commands: obj({ test: str({ default: "npm test" }), setup: str({ default: "" }), deploy: str({ default: "" }) }, { scope: "repo" }),
-  preMerge: str({ scope: "repo", default: "" }),
-  // The lander's Markdown brief of steps after a merge (v1; landing in v2 only merges and cleans up).
-  postMerge: str({ scope: "repo", default: "" }),
   designSkills: obj({ primary: str({ default: "" }), secondary: list(str(), { default: [], max: 2 }) }, { scope: "any" }),
   schedule: obj({ jobs: list(oneOf(SCHEDULE_JOBS), { default: [] }), intervalMinutes: int({ default: 10, min: 1 }) }, { scope: "policy" }),
   review: obj(
@@ -117,6 +117,10 @@ export const SCHEMA = obj({
   engine: obj({ intervalSeconds: int({ default: 30, min: 5 }) }, { scope: "policy" }),
   verifier: obj({ timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }) }, { scope: "policy" }),
   overseer: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS) }, { scope: "policy" }),
+  permissions: obj(
+    { policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }) },
+    { scope: "policy" },
+  ),
   labels: list(
     obj({ name: str({ min: 1 }), group: oneOf(LABEL_GROUPS), color: str({ pattern: "^[0-9a-fA-F]{6}$" }), description: str(), aliases: list(str()) }, { required: ["name"] }),
     { scope: "repo", default: [] },

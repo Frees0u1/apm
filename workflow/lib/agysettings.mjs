@@ -1,6 +1,7 @@
 // Permission rules for headless Antigravity CLI (agy) runs, shipped with the repository (issue #58).
 // `agy -p` cannot prompt, so every tool that needs a permission is denied unless a rule allows it. The repository's
-// .github/apm/agy-settings.json (else the kit's template) names rule groups and the groups each role gets; this module
+// .github/apm/agy-settings.json (else the kit's rules, generated from the role policies by policy.mjs) names rule
+// groups and the groups each role gets; this module
 // renders a role's rules with this machine's absolute paths and writes them where `agy --settings <file>` reads them.
 // Tested with agy 1.5.24: `--settings` replaces the user's permissions.allow (lists are replaced, other keys merge),
 // rule paths must be absolute real paths (no `~`, no variables, no `..`), and a path rule covers everything inside it.
@@ -9,23 +10,23 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 // config.mjs imports review.mjs, which imports this module: take only functions from it, used after loading.
 import { primaryRoot } from "./config.mjs";
 import { AGY_LOCAL_ROLES, readPermissions } from "./permissions.mjs";
+import { agyKitSpec } from "./policy.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import { stateDir } from "./state.mjs";
 
 export const AGY_SETTINGS_PATH = ".github/apm/agy-settings.json";
-export const AGY_SETTINGS_TEMPLATE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "agy-settings.json");
 const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "gitcommon", "test", "setup", "deploy"];
 // Every role an agy run can have: a file without one would stop that run only once it starts.
 export const AGY_ROLES = ["implementer", "lander", "verifier", "reviewer", "planner"];
 
-// The repository's file when it has one, else the kit's defaults. { file, source: "repository" | "kit" }.
-export function settingsSource(root) {
+// The repository's file when it has one, else the kit's rules. { file, source: "repository" } or { file: null,
+// source: "kit", text } (the kit's rules are generated, not a file).
+export function settingsSource(root, config = {}) {
   const own = path.join(root, AGY_SETTINGS_PATH);
-  return fs.existsSync(own) ? { file: own, source: "repository" } : { file: AGY_SETTINGS_TEMPLATE, source: "kit" };
+  return fs.existsSync(own) ? { file: own, source: "repository" } : { file: null, source: "kit", text: JSON.stringify(agyKitSpec(config), null, 2) };
 }
 
 // Validates the file's shape; returns the problems ([] when usable).
@@ -68,11 +69,11 @@ const allRules = (spec) => Object.values(spec?.groups || {}).flatMap((g) => [...
 // Only allow lists count: a deny rule of command(*) is a safe choice. A target made only of `*` and `/` matches everything.
 export const wildcardRules = (spec) => [...new Set(Object.values(spec?.groups || {}).flatMap((g) => (Array.isArray(g?.allow) ? g.allow : [])).filter((r) => typeof r === "string" && /^[a-z_]+\(\s*[*/]+\s*\)$/.test(r)))];
 
-export function loadSettings(root) {
-  const { file, source } = settingsSource(root);
-  const spec = JSON.parse(fs.readFileSync(file, "utf8"));
+export function loadSettings(root, config = {}) {
+  const { file, source, text } = settingsSource(root, config);
+  const spec = JSON.parse(text ?? fs.readFileSync(file, "utf8"));
   const problems = validateSettings(spec);
-  if (problems.length) throw new Error(`${source === "kit" ? file : AGY_SETTINGS_PATH}: ${problems.join("; ")}`);
+  if (problems.length) throw new Error(`${source === "kit" ? "the kit's agy rules" : AGY_SETTINGS_PATH}: ${problems.join("; ")}`);
   return { spec, file, source };
 }
 
@@ -160,7 +161,7 @@ const dirKey = (realDir) => crypto.createHash("sha1").update(realDir).digest("he
 export function renderProblems(config, cwd = process.cwd()) {
   try {
     const root = primaryRoot(cwd);
-    const { spec } = loadSettings(root);
+    const { spec } = loadSettings(root, config);
     const vars = placeholderValues(config, cwd);
     const local = readPermissions(root, "agy");
     for (const role of Object.keys(spec.roles)) renderEffectiveRules(spec, role, vars, local);
@@ -198,7 +199,7 @@ export function removeDirSettings(root, dir) {
 // Writes the role's settings for a run in `cwd` into the state directory and returns the file's path.
 export function writeRoleSettings(config, role, cwd = process.cwd()) {
   const root = primaryRoot(fs.existsSync(cwd) ? cwd : config.root || process.cwd());
-  const { spec } = loadSettings(root);
+  const { spec } = loadSettings(root, config);
   const vars = placeholderValues(config, cwd);
   const profile = AGY_LOCAL_ROLES.includes(role) ? readPermissions(root, "agy") : null;
   const { allow, deny } = renderEffectiveRules(spec, role, vars, profile);

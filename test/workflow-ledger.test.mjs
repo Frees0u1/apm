@@ -90,7 +90,6 @@ test("ledger: a running line is due once a trusted report of its role is newer t
 });
 
 import os from "node:os";
-import { acquire, releaseLock } from "../workflow/lib/mergelock.mjs";
 import { syncLedger } from "../workflow/lib/ledger.mjs";
 
 test("ledger sync: heals agents.md on disk and leaves a line whose report is on GitHub for the overseer to record", () => {
@@ -115,16 +114,6 @@ test("ledger sync: heals agents.md on disk and leaves a line whose report is on 
   assert.match(lines.join("\n"), /^#9 implementer closed -> none/m);
   assert.deepEqual(notes.sort(), ["#9 implementer: running -> closed (its issue or PR is closed)", "PR #86 verifier: dropped, its report is on #72 (pass)"]);
   assert.deepEqual(syncLedger(dir, config, gh, { alive: () => false, now: NOW }), []);
-});
-
-test("merge lock: the fleet wait judges the ledger the CLI passes (healed, without agents whose report is due)", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-fleetwait-"));
-  fs.writeFileSync(path.join(dir, "agents.md"), "PR #86 verifier running -> report · since T · id:ghost\n");
-  const stale = await acquire(dir, { pr: 7, fleet: true, timeoutMs: 20, intervalMs: 5 });
-  assert.equal(stale.ok, false);
-  releaseLock(dir, 7);
-  const healed = await acquire(dir, { pr: 7, fleet: true, timeoutMs: 20, intervalMs: 5, ledger: async () => "" });
-  assert.equal(healed.ok, true);
 });
 
 test("ledger: a report of an earlier run, or of another run id, never makes a running line due", async () => {

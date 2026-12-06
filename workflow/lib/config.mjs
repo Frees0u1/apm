@@ -44,8 +44,6 @@ const DEFAULTS = {
   intake: { state: "Triage", language: "", guidance: "" },
   nativeStatus: false,
   commands: { test: "npm test", setup: "", deploy: "" },
-  preMerge: "",
-  postMerge: "",
   designSkills: { primary: "", secondary: [] },
   schedule: { jobs: [], intervalMinutes: 10 },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS },
@@ -206,8 +204,6 @@ export function validateConfig(raw) {
   if (typeof c.report.language !== "string" || !/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(c.report.language)) errors.push("report.language: a language tag such as en or zh-CN");
   if (typeof c.approveCommand !== "string" || !/^\S+$/.test(c.approveCommand)) errors.push("approveCommand: one word, e.g. /approve");
   if (typeof c.verifierMemory !== "string" || !insideRepo(c.verifierMemory)) errors.push("verifierMemory: a path inside the repository");
-  if (typeof c.preMerge !== "string" || (c.preMerge && !(insideRepo(c.preMerge) && /\.md$/i.test(c.preMerge)))) errors.push("preMerge: a Markdown file inside the repository, or \"\" for none");
-  if (typeof c.postMerge !== "string" || (c.postMerge && !(insideRepo(c.postMerge) && /\.md$/i.test(c.postMerge)))) errors.push(`postMerge: a Markdown file inside the repository, or "" for none`);
   const ds = c.designSkills;
   const skillName = (s) => typeof s === "string" && /^[\w.-]+(:[\w.-]+)?$/.test(s);
   if (!(ds.primary === "" || skillName(ds.primary))) errors.push("designSkills.primary: a skill name such as oil-ui, or \"\" for none");

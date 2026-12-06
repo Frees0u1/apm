@@ -7,7 +7,8 @@
 //   { ok, provider, model, thinking, permission, reasons[], notes[], paseo, job }
 // where reasons[] lists every gate that refused (all of them, not just the first) and notes[] what the caller should
 // know without refusing (a fallback provider, a thinking level mapped down).
-import { modelChoice, modelForRole, effortForRole, PERMISSION_MODES } from "../protocol.mjs";
+import { modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
+import { modeFor, rolePolicy } from "../policy.mjs";
 import { resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { toPaseo } from "./models.mjs";
@@ -15,10 +16,7 @@ import { activeByRole, isActive, listRuns, refOf, ROLE_PHASE, RUN_ROLES } from "
 
 // Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the implementer cap is
 // dispatch.maxImplementers and the other roles take these kit defaults.
-export const DEFAULT_CAPACITY = { planner: 2, verifier: 3, reviewer: 4, lander: 1, setup: 1, deployer: 1 };
-// Role -> permission policy (03 section 3.6). The per-provider compiler is W4; until then every policy runs in
-// dispatch.permissionMode, as today.
-export const ROLE_POLICY = { implementer: "implement", lander: "land", verifier: "review", reviewer: "review", planner: "read", setup: "implement", deployer: "deploy" };
+export const DEFAULT_CAPACITY = { planner: 2, verifier: 3, reviewer: 4, lander: 1, setup: 1 };
 // The roles that start work on an issue (dependencies and deferrals apply to them).
 const STARTS_WORK = ["implementer", "planner"];
 
@@ -129,8 +127,9 @@ export function admit(job, ctx) {
       notes.push(...paseo.notes);
     }
   }
-  const mode = PERMISSION_MODES.includes(config.dispatch?.permissionMode) ? config.dispatch.permissionMode : "accept-edits";
-  const permission = { policy: ROLE_POLICY[role], mode };
+  // The role's policy (with the profile's override); the mode comes from the policy compiler (03 section 3.6).
+  const rp = rolePolicy(config, role);
+  const permission = { policy: rp.policy, caps: rp.caps, mode: modeFor(provider ? parseTarget(provider).provider : null, rp.caps) };
   return { ok: reasons.length === 0, provider, model: model || null, thinking: thinking || null, permission, reasons, notes, paseo, job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
 }
 

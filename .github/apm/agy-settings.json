@@ -1,6 +1,6 @@
 {
   "$comment": [
-    "Permission rules for headless agy runs in this repository: the kit's defaults (workflow/templates/agy-settings.json) plus this repository's tests and post-merge steps. apm-flow renders a role's groups into an agy settings file and passes it with --settings; while a run uses it, its allow list replaces the one in ~/.gemini/antigravity-cli/settings.json.",
+    "Permission rules for headless agy runs in this repository: the kit's defaults (generated from the role policies, workflow/lib/policy.mjs) plus this repository's tests. apm-flow renders a role's groups into an agy settings file and passes it with --settings; while a run uses it, its allow list replaces the one in ~/.gemini/antigravity-cli/settings.json.",
     "Rules are action(target). A path covers everything inside it. agy needs absolute paths, so paths are placeholders apm-flow fills in on each machine:",
     "{repo} the primary checkout, {worktree} the run's directory, {state} the apm-flow state directory, {skills} agy's user skills directory (the verifier and other skills), {test}, {setup} and {deploy} commands.test, commands.setup and commands.deploy; an allow rule whose value is empty is left out.",
     "A command rule matches word by word from the start: command(git status) allows `git status --short`, and also every flag after it. command(regex:...) matches the whole command line, which is how the read group refuses write flags.",
@@ -105,12 +105,10 @@
       ]
     },
     "land": {
-      "description": "Landing: the merge and the post-merge steps in .github/apm/post-merge.md. Only the lander has it.",
+      "description": "Landing: the merge lock and the merge. Only the lander has it.",
       "allow": [
         "command(apm-flow merge-lock)",
-        "command(gh pr merge)",
-        "command({deploy})",
-        "command(paseo plugin reload apm)"
+        "command(gh pr merge)"
       ]
     }
   },

@@ -1,0 +1,72 @@
+// After a landing (05 section 5.4, spec: workflow/spec/landing.md). When a lander reports `done`, the engine checks the
+// PR really merged, appends one `merged` event { repo, pr, issue, base, sha, files } to events.jsonl and queues a
+// `merged` signal, then archives the issue's ended agents. The `merged` event is the only hook v2 leaves for a
+// deploy flow; nothing in the kit consumes it. Each lander run is handled once (run.merged), and a failed attempt
+// (GitHub unreachable) is retried on the next tick.
+import { appendEvent, readEvents } from "./store.mjs";
+import { isActive, listRuns, updateRun } from "./runs.mjs";
+import { enqueue } from "./signals.mjs";
+
+// The facts of a merged PR from gh: { merged, sha, base, files } (merged false while it is open or closed unmerged).
+export function ghMergedFacts(gh) {
+  return (pr) => {
+    const p = gh.json("pr", "view", String(pr), "--json", "state,mergeCommit,baseRefName,files");
+    return { merged: p.state === "MERGED", sha: p.mergeCommit?.oid ?? null, base: p.baseRefName ?? null, files: (p.files || []).map((f) => f.path) };
+  };
+}
+
+// Lander runs whose `done` report has not been turned into a merged event yet.
+export const pendingLandings = (runs) => runs.filter((r) => r.role === "lander" && r.result?.status === "done" && !r.merged && ["reported", "published", "recorded"].includes(r.state));
+
+// engine: { dir, repo, backends, mergedFacts(pr) -> facts | Promise, now() }. Returns one entry per landing handled.
+export async function recordLandings(engine, runs = listRuns(engine.dir)) {
+  const out = [];
+  for (const r of pendingLandings(runs)) {
+    const now = engine.now();
+    const pr = r.ref?.pr ?? r.result.pr ?? null;
+    const issue = r.ref?.issue ?? r.result.issue ?? null;
+    if (!pr) {
+      updateRun(engine.dir, r.run, { merged: { at: new Date(now).toISOString(), skipped: "no PR in the report" } }, now);
+      continue;
+    }
+    if (!engine.mergedFacts) break; // no source for the merged commit: try again when there is one
+    const facts = await engine.mergedFacts(pr);
+    if (!facts?.merged) {
+      // The report says done but GitHub does not show a merge: a signal for the overseer, and no event.
+      enqueue(engine.dir, { key: `run:${r.run}:not-merged`, kind: "run", text: `lander for PR #${pr} reported done, but the PR is not merged (run ${r.run})`, ref: r.ref }, now);
+      updateRun(engine.dir, r.run, { merged: { at: new Date(now).toISOString(), skipped: "PR not merged" } }, now);
+      out.push({ run: r.run, pr, merged: false });
+      continue;
+    }
+    const event = { repo: engine.repo ?? null, pr, issue, base: facts.base, sha: facts.sha, files: facts.files || [] };
+    // One event per PR, also when a second lander run reports the same merge.
+    if (!readEvents(engine.dir, { kind: "merged" }).some((e) => e.pr === pr && e.sha === facts.sha)) {
+      appendEvent(engine.dir, { kind: "merged", ...event }, now);
+      enqueue(engine.dir, { key: `merged:pr-${pr}`, kind: "merged", text: `PR #${pr}${issue ? ` (#${issue})` : ""} merged into ${facts.base} at ${String(facts.sha).slice(0, 12)}`, ref: { issue, pr } }, now);
+    }
+    const archived = await archiveAgents(engine, { issue, pr });
+    updateRun(engine.dir, r.run, { merged: { at: new Date(now).toISOString(), sha: facts.sha } }, now);
+    out.push({ run: r.run, pr, merged: true, sha: facts.sha, archived });
+  }
+  return out;
+}
+
+// Archives the agents of an issue and its PR whose runs are no longer live (a live run is left alone: the engine
+// reconciles it as usual). Returns the archived run ids; one failing archive does not stop the others.
+export async function archiveAgents(engine, { issue = null, pr = null }) {
+  const out = [];
+  for (const r of listRuns(engine.dir)) {
+    const mine = (issue && r.ref?.issue === issue) || (pr && r.ref?.pr === pr);
+    if (!mine || isActive(r) || r.archived || !r.backend?.agentId) continue;
+    const backend = engine.backends?.[r.backend.kind];
+    if (!backend) continue;
+    try {
+      await backend.archive(r.backend);
+      updateRun(engine.dir, r.run, { archived: new Date(engine.now()).toISOString() }, engine.now());
+      out.push(r.run);
+    } catch {
+      // left for the next landing or the maintainer; never stops the event
+    }
+  }
+  return out;
+}

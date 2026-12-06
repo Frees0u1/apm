@@ -30,11 +30,16 @@ test("config schema: unknown keys are warnings with a suggestion, wrong types ar
   assert.deepEqual(validateValue({ providers: { claude: { someNewKey: 1, tiers: { light: "haiku" } } } }), { errors: [], warnings: [] });
 });
 
-test("config schema: postMerge is only the brief's path; there are no post-merge pipelines", () => {
-  assert.deepEqual(validateValue({ postMerge: ".github/apm/post-merge.md" }).errors, []);
-  assert.deepEqual(validateValue({ postMerge: { pipelines: [] } }).errors, ["postMerge: a string, not {\"pipelines\":[]}"]);
-  assert.ok(validateValue({ postMerge: 3 }).errors.length);
-  assert.equal(nodeAt("postMerge.pipelines"), null);
+test("config schema: landing has no hooks (preMerge, postMerge) and the profile can replace a permission policy", () => {
+  for (const key of ["preMerge", "postMerge"]) {
+    assert.equal(nodeAt(key), null);
+    assert.deepEqual(validateValue({ [key]: ".github/apm/x.md" }).errors, []);
+    assert.match(validateValue({ [key]: ".github/apm/x.md" }).warnings.join(), new RegExp(`${key}: unknown key`));
+  }
+  assert.deepEqual(validateValue({ permissions: { policies: { review: ["read", "gh-read"] } } }), { errors: [], warnings: [] });
+  assert.ok(validateValue({ permissions: { policies: { review: ["fly"] } } }).errors.length);
+  assert.ok(validateValue({ permissions: { policies: { deploy: ["read"] } } }).errors.length);
+  assert.equal(scopeOf("permissions.policies"), "policy");
 });
 
 test("config schema: scopes put repository facts and run policy in their layers", () => {
@@ -42,10 +47,10 @@ test("config schema: scopes put repository facts and run policy in their layers"
   assert.equal(scopeOf("dispatch.providers"), "policy");
   assert.equal(scopeOf("review.domains"), "repo");
   assert.equal(scopeOf("review.providers"), "policy");
-  assert.equal(scopeOf("postMerge"), "repo");
+  assert.equal(scopeOf("verifierMemory"), "repo");
   assert.equal(scopeOf("providers.claude.tiers.light"), "policy");
   assert.equal(nodeAt("no.such.key"), null);
-  assert.deepEqual(misplacedKeys({ maintainers: [], dispatch: { provider: "claude" }, review: { domains: [], providers: [] }, postMerge: "docs/x.md", designSkills: { primary: "" } }, ["policy"]), ["maintainers", "review.domains", "postMerge"]);
+  assert.deepEqual(misplacedKeys({ maintainers: [], dispatch: { provider: "claude" }, review: { domains: [], providers: [] }, verifierMemory: "docs/x.md", designSkills: { primary: "" } }, ["policy"]), ["maintainers", "review.domains", "verifierMemory"]);
 });
 
 test("config schema: coherence keeps roles and reviewers inside the allowed providers and parseOnly out of work", () => {

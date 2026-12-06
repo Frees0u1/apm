@@ -7,7 +7,7 @@ import {
   ADJECTIVES, AGENT_COLORS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, issueCardAgents, itemAgents, namesFor, parseLedger, profileAction, providerOf, rowLabel, SURNAMES, visibleAgents,
   type PaseoAgentInfo,
 } from "../shared/agents.ts";
-import { agentsOf, freshOverseer, MAX_ARCHIVES, mergeLockOf, repoAgents, stateDirOf } from "../server/agents.ts";
+import { agentsOf, freshOverseer, MAX_ARCHIVES, mergeLocksOf, repoAgents, stateDirOf } from "../server/agents.ts";
 
 test("names: 64 x 64 Docker-style words, stable for an id, _2 on a clash", () => {
   assert.equal(ADJECTIVES.length, 64);
@@ -279,16 +279,17 @@ test("profileAction: own conversation, the overseer's, or nothing", () => {
   assert.equal(profileAction({ open: "self" }, false).kind, "none");
 });
 
-test("mergeLockOf reads the repository's merge-lock.json from its state directory", () => {
+test("mergeLocksOf reads the repository's merge-lock.json (one lock per base) from its state directory", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-lock-"));
   try {
-    assert.equal(mergeLockOf("acme/widgets", base), null);
+    assert.deepEqual(mergeLocksOf("acme/widgets", base), []);
     fs.mkdirSync(path.join(base, "acme-widgets"));
-    assert.equal(mergeLockOf("acme/widgets", base), null);
-    fs.writeFileSync(path.join(base, "acme-widgets", "merge-lock.json"), JSON.stringify({ pr: 5, fleet: true }));
-    assert.deepEqual(mergeLockOf("Acme/Widgets", base), { pr: 5, fleet: true });
+    assert.deepEqual(mergeLocksOf("acme/widgets", base), []);
+    const lock = { pr: 5, base: "main", host: "h", since: "T", seen: "T" };
+    fs.writeFileSync(path.join(base, "acme-widgets", "merge-lock.json"), JSON.stringify({ v: 2, locks: { main: lock } }));
+    assert.deepEqual(mergeLocksOf("Acme/Widgets", base), [lock]);
     fs.writeFileSync(path.join(base, "acme-widgets", "merge-lock.json"), "{");
-    assert.equal(mergeLockOf("acme/widgets", base), null);
+    assert.deepEqual(mergeLocksOf("acme/widgets", base), []);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

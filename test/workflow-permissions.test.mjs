@@ -60,9 +60,11 @@ test("local provider profiles are shared by worktrees and isolated from other cl
     "-c", "sandbox_workspace_write.network_access=true", ...codexArgs,
   ]);
   const agy = apm(repo, "init", "agy", "--example");
-  assert.ok(JSON.parse(fs.readFileSync(agy)).roles.implementer.allow.includes("command(npm run typecheck)"));
+  assert.deepEqual(JSON.parse(fs.readFileSync(agy)).roles.implementer.allow, []);
+  // The example is compiled from the implement policy, not a hand-written file: its git, gh and apm-flow commands.
   const claude = JSON.parse(fs.readFileSync(apm(other, "init", "claude", "--example")));
-  assert.ok(claude.permissions.allow.includes("Bash(git push:*)"));
+  for (const rule of ["Bash(git push:*)", "Bash(gh pr create:*)", "Bash(npm test:*)", "Bash(apm-flow pr-label:*)"]) assert.ok(claude.permissions.allow.includes(rule), rule);
+  assert.ok(!claude.permissions.allow.includes("Bash(gh pr merge:*)"));
   assert.equal(JSON.parse(fs.readFileSync(apm(repo, "init", "codex", "--example"))).networkAccess, true);
 
   fs.writeFileSync(agy, JSON.stringify({ roles: { implementer: { allow: ["command(npm run apm-local-test)"], deny: ["command(git push)"] } } }));

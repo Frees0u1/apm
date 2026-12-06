@@ -56,6 +56,8 @@ export const PERMISSION_MODES: string[];
 export const SCHEDULE_JOBS: string[];
 export const LABEL_GROUPS: string[];
 export const RUNTIME_KINDS: RuntimeEntry["kind"][];
+export const POLICY_NAMES: string[];
+export const CAPABILITY_NAMES: string[];
 export const DEFAULT_DOMAINS: { name: string; paths: string[]; focus: string }[];
 export const SCHEMA: SchemaNode;
 export const RUNTIME_ENTRY: SchemaNode;

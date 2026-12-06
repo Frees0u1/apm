@@ -5,6 +5,6 @@
   "media": [],
   "build": [["npm", "ci", "--include=dev", "--ignore-scripts"]],
   "requirements": {
-    "paseo": ">=0.18.2"
+    "paseo": ">=0.19.1"
   }
 }
