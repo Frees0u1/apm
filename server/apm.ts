@@ -129,10 +129,7 @@ export function createApm(deps: ApmDeps) {
   }
 
   // A write: the repository is selected, the checkout exists, and the CLI runs with the maintainer's login.
-  async function write(repo: string, args: string[]): Promise<{ ok: true; message: string }> {
-    await deps.checkRepo(repo);
-    const checkout = await deps.checkoutOf(repo);
-    if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
+  async function writeIn(repo: string, checkout: string, args: string[]): Promise<{ ok: true; message: string }> {
     const by = await deps.login();
     try {
       const out = await deps.cli(checkout, [...args, "--by", by]);
@@ -141,6 +138,12 @@ export function createApm(deps: ApmDeps) {
       changed(repo);
       deps.nudge(repo);
     }
+  }
+  async function write(repo: string, args: string[]): Promise<{ ok: true; message: string }> {
+    await deps.checkRepo(repo);
+    const checkout = await deps.checkoutOf(repo);
+    if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
+    return writeIn(repo, checkout, args);
   }
   const checkValue = (key: string, value: unknown) => {
     const errors = changeErrors(key, value);
@@ -217,7 +220,7 @@ export function createApm(deps: ApmDeps) {
         const why = Array.isArray(admitted?.reasons) && admitted.reasons.length ? admitted.reasons.join("; ") : "The engine refused to start this issue.";
         throw new Error(why);
       }
-      return write(repo, ["start", "implementer", String(issue)]);
+      return writeIn(repo, checkout, ["start", "implementer", String(issue)]);
     },
     async tickNow(repo: string) {
       await deps.checkRepo(repo);

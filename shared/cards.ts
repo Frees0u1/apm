@@ -119,9 +119,13 @@ export function linkedPrForIssue(prs: readonly Pr[], repo: string, issueNumber: 
   return matches.find((p) => p.column === "review" && !p.draft) ?? matches.find((p) => p.column === "review") ?? matches[0];
 }
 
-// The most relevant engine run for an issue: a live run first, else the most recent run for that issue.
+// The most relevant engine run for an issue: a live implementer run first, then any live run, else the most recent run.
 export function workingRunForIssue(runs: readonly RunRow[], issueNumber: number): RunRow | null {
   const matches = runs.filter((r) => r.ref?.issue === issueNumber);
   if (!matches.length) return null;
-  return matches.find((r) => LIVE_RUN_STATES.includes(r.state)) ?? matches[0];
+  return (
+    matches.find((r) => r.role === "implementer" && LIVE_RUN_STATES.includes(r.state)) ??
+    matches.find((r) => LIVE_RUN_STATES.includes(r.state)) ??
+    matches[0]
+  );
 }

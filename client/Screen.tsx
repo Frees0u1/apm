@@ -200,7 +200,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
           {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
             : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => setSettingsOpen(true)} />
-            : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} tab={apmTab} onTab={setApmTab} openAgent={openAgent} openRun={apmRun} onOpenReviews={() => setView("reviews")} />
+            : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} tab={apmTab} onTab={setApmTab} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} onOpenReviews={() => setView("reviews")} />
             : <ReviewBoard picked={picked.reviews} onPick={pick} openAgent={openAgent} />}
           </FocusPrContext.Provider>
           </OpenApmContext.Provider>
@@ -295,6 +295,18 @@ function RepoEngineSub({ repo, onUpdate }: { repo: string; onUpdate(repo: string
 
 function RepoEnginesProvider({ repos, children }: { repos: string[]; children: ReactNode }) {
   const [map, setMap] = useState<Map<string, RepoEngineSnapshot>>(() => new Map());
+  const repoKey = repos.map((r) => r.toLowerCase()).join("\0");
+  useEffect(() => {
+    const keep = new Set(repoKey ? repoKey.split("\0") : []);
+    setMap((prev) => {
+      let stale = false;
+      for (const k of prev.keys()) if (!keep.has(k)) { stale = true; break; }
+      if (!stale) return prev;
+      const next = new Map<string, RepoEngineSnapshot>();
+      for (const [k, v] of prev) if (keep.has(k)) next.set(k, v);
+      return next;
+    });
+  }, [repoKey]);
   const onUpdate = useMemo(() => (repo: string, snap: RepoEngineSnapshot) => {
     const k = repo.toLowerCase();
     setMap((prev) => {
