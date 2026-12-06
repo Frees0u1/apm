@@ -129,7 +129,7 @@ function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastAp
   const exp = useRpc(profileExport);
   const requests = useRequests();
   const [switching, setSwitching] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ diff: { key: string; a: unknown; b: unknown }[] } | { error: string } | null>(null);
+  const [preview, setPreview] = useState<{ diff: { key: string; a?: unknown; b?: unknown }[] } | { error: string } | null>(null);
   const [creating, setCreating] = useState<string | null | false>(false);
   const [diffing, setDiffing] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -223,7 +223,7 @@ function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastAp
   );
 }
 
-function DiffList({ diff, a, b }: { diff: { key: string; a: unknown; b: unknown }[]; a: string; b: string }) {
+function DiffList({ diff, a, b }: { diff: { key: string; a?: unknown; b?: unknown }[]; a: string; b: string }) {
   const { c } = useUi();
   if (!diff.length) return <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{a} and {b} set the same values.</Text>;
   return (
@@ -237,7 +237,7 @@ function DiffList({ diff, a, b }: { diff: { key: string; a: unknown; b: unknown 
     </View>
   );
 }
-function OldNew({ a, b }: { a: unknown; b: unknown }) {
+function OldNew({ a, b }: { a?: unknown; b?: unknown }) {
   const { c } = useUi();
   const cell = (v: unknown, strong: boolean) => (
     <Text selectable style={{ fontFamily: MONO, fontSize: 12, color: strong ? c.foreground : c.foregroundMuted, backgroundColor: c.surface2, borderRadius: 4, paddingHorizontal: 4 }}>{v === undefined ? "(unset)" : showValue(v)}</Text>

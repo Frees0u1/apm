@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createApm, partOf, type ApmDeps } from "../server/apm.ts";
+import { configExplain, profileDiff } from "../shared/contracts.ts";
 import {
   canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, providerWord, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
   type EngineStatus, type Panel, type RunRow,
@@ -204,4 +205,25 @@ test("panel view: config rows are grouped, badges name their source, values pars
   assert.equal(overrideUntil("2h", "", NOW), "2h");
   const t = new Date(overrideUntil("tomorrow", "", NOW));
   assert.deepEqual([t.getHours(), t.getMinutes(), t.getDate()], [9, 0, new Date(NOW + 86_400_000).getDate()]);
+});
+
+test("RPC contracts: profileDiff and configExplain accept JSON-omitted undefined values", () => {
+  const parsedDiff = profileDiff.output.parse(JSON.parse(JSON.stringify({
+    a: "default",
+    b: "frugal",
+    diff: [
+      { key: "dispatch.maxImplementers", a: 2, b: 1 },
+      { key: "quota.startWorkPercent", a: 75, b: undefined },
+      { key: "providers.claude.models.S", a: undefined, b: "standard" },
+    ],
+  })));
+  assert.equal(parsedDiff.diff.length, 3);
+  assert.equal(parsedDiff.diff[1].b, undefined);
+  assert.equal(parsedDiff.diff[2].a, undefined);
+
+  const parsedExplain = configExplain.output.parse(JSON.parse(JSON.stringify({
+    key: "providers.claude.models.S",
+    value: undefined,
+  })));
+  assert.equal(parsedExplain.value, undefined);
 });

@@ -166,9 +166,9 @@ export function createApm(deps: ApmDeps) {
         profiles: list, grants, file: list.find((p) => p.active)?.file ?? null,
       });
     },
-    explain: async (repo: string, key: string) => (await readOnly(repo, ["config", "explain", key, "--json"])).json as { key: string; value: unknown },
+    explain: async (repo: string, key: string) => (await readOnly(repo, ["config", "explain", key, "--json"])).json as { key: string; value?: unknown },
     run: async (repo: string, run: string) => (await readOnly(repo, ["engine", "run", run, "--json"])).json as { run: Record<string, unknown>; events: Record<string, unknown>[] },
-    diff: async (repo: string, a: string, b?: string) => (await readOnly(repo, ["profile", "diff", a, ...(b ? [b] : []), "--json"])).json as { a: string; b: string; diff: { key: string; a: unknown; b: unknown }[] },
+    diff: async (repo: string, a: string, b?: string) => (await readOnly(repo, ["profile", "diff", a, ...(b ? [b] : []), "--json"])).json as { a: string; b: string; diff: { key: string; a?: unknown; b?: unknown }[] },
     async exportProfile(repo: string, name: string) {
       await deps.checkRepo(repo);
       const checkout = await deps.checkoutOf(repo);
