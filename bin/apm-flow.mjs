@@ -289,6 +289,15 @@ const option = (name, fallback) => {
   argv.splice(i, 2);
   return v;
 };
+// Every value of a repeatable option (`--scan a --scan b`), removed from argv.
+const options = (name) => {
+  const out = [];
+  for (let i = flagIndex(name); i >= 0; i = flagIndex(name)) {
+    out.push(argv[i + 1]);
+    argv.splice(i, 2);
+  }
+  return out;
+};
 const fail = (msg) => {
   console.error(msg);
   process.exit(2);
@@ -867,6 +876,7 @@ async function main() {
       if (!isTracked(root, memoryRel) && ensureIgnored(root, memoryRel)) console.log(`added ${memoryRel} to .gitignore (local verifier memory)`);
       // The engine reads worker reports from <worktree>/.apm/outbox/<run>/; never committed.
       if (ensureIgnored(root, ".apm/")) console.log("added /.apm/ to .gitignore (worker outbox)");
+      repos.tryRegisterRepo(root);
       return console.log("Next: review the files, then `apm-flow labels sync` and `apm-flow skills install --provider <name>`.");
     }
 
@@ -891,7 +901,7 @@ async function main() {
         const { store, primary } = v2ctx();
         return emit(cmd, () => v2.configSources(store, { json: flag("--json"), primary }));
       }
-      const config = loadConfig(repoRoot());
+      const config = loadRepoConfig();
       const { root, files, ...effective } = config;
       const rel = (f) => (f ? path.relative(root, f) || f : "none");
       if (flag("--json")) return console.log(JSON.stringify({ files, profile: config.v2.profile, revision: config.v2.revision, config: effective }, null, 2));

@@ -28,11 +28,13 @@ function runCli(cwd, env, ...args) {
   return spawnSync(process.execPath, [CLI, ...args], {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, ...env },
+    // APM's config home follows XDG_CONFIG_HOME here (test/setup.mjs sets APM_CONFIG_HOME, which would win).
+    env: { ...process.env, ...env, ...(env.XDG_CONFIG_HOME ? { APM_CONFIG_HOME: path.join(env.XDG_CONFIG_HOME, "apm") } : {}) },
   });
 }
 
-test("repos: registryPath honors absolute XDG_CONFIG_HOME and ignores relative values", () => {
+test("repos: registryPath honors APM_CONFIG_HOME, then an absolute XDG_CONFIG_HOME, and ignores relative values", () => {
+  assert.equal(registryPath({ APM_CONFIG_HOME: "/tmp/apm-home", XDG_CONFIG_HOME: "/tmp/xdg-cfg" }), path.resolve("/tmp/apm-home", "repositories.json"));
   assert.equal(registryPath({ XDG_CONFIG_HOME: "/tmp/xdg-cfg", HOME: "/tmp/home" }), path.resolve("/tmp/xdg-cfg", "apm", "repositories.json"));
   assert.equal(registryPath({ XDG_CONFIG_HOME: "relative/path", HOME: "/tmp/home" }), path.resolve("/tmp/home", ".config", "apm", "repositories.json"));
   assert.equal(registryPath({ HOME: "/tmp/home" }), path.resolve("/tmp/home", ".config", "apm", "repositories.json"));
@@ -327,7 +329,9 @@ test("repos: concurrent registerRepo calls preserve all entries under the regist
     const repoB = makeRepo(path.join(tmp, "b"), { remote: "https://github.com/Acme/ConcB.git" });
     const runAsync = (cwd) =>
       new Promise((resolve, reject) => {
-        const p = spawn(process.execPath, [CLI, "config"], { cwd, env: { ...process.env, XDG_CONFIG_HOME: xdg } });
+        // Two processes register at once (in v2 a repo-scoped command needs a local profile first, so call it directly).
+        const mod = new URL("../workflow/lib/repos.mjs", import.meta.url).href;
+        const p = spawn(process.execPath, ["--input-type=module", "-e", `const r = await import(${JSON.stringify(mod)}); if (!r.registerRepo(process.cwd())) process.exit(1);`], { cwd, env: { ...process.env, XDG_CONFIG_HOME: xdg, APM_CONFIG_HOME: path.join(xdg, "apm") } });
         p.on("error", reject);
         p.on("exit", (code) => resolve(code));
       });

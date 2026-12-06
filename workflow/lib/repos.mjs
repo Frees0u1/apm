@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CONFIG_PATH, EXAMPLE_PATH } from "./config.mjs";
+import { configHome } from "./config/paths.mjs";
 
 const SKIP_DIRS = new Set([
   ".git",
@@ -125,10 +126,12 @@ function withRegistryLock(target, fn) {
   }
 }
 
-// Registry file beside the per-repository permission profiles under ${XDG_CONFIG_HOME:-~/.config}/apm/.
+// Registry file in APM's config home, beside the per-repository profiles: ${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}.
 export function registryPath(env = process.env) {
-  const configHome = env.XDG_CONFIG_HOME || "";
-  const base = path.isAbsolute(configHome) ? configHome : path.join(env.HOME || os.homedir(), ".config");
+  if (env.APM_CONFIG_HOME) return path.join(configHome(env), "repositories.json");
+  // A relative XDG_CONFIG_HOME is ignored, as the XDG spec says.
+  const xdg = env.XDG_CONFIG_HOME || "";
+  const base = path.isAbsolute(xdg) ? xdg : path.join(env.HOME || os.homedir(), ".config");
   return path.resolve(base, "apm", "repositories.json");
 }
 
