@@ -52,7 +52,7 @@ Setup
   init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), your git-ignored ${CONFIG_PATH},
                                             issue forms and PR template
   config [--json]                           the effective config: your ${CONFIG_PATH} over ${EXAMPLE_PATH}
-  repos [list] [--json] [--scan <dir>...]   list APM repositories on this machine from the registry and optional scan roots
+  repos [list] [--json] [--scan <dir>]...   list APM repositories on this machine from the registry and optional scan roots
   model [<issue>|<role>] [--provider <name>] [--effort <level>] [--json]
                                             the model to start an agent with: for an issue (its implementer) or
                                             a role (verifier, reviewer, planner, setup); "(default)" when none.
@@ -919,7 +919,7 @@ async function main() {
       const scanDirs = options("--scan");
       const argsLeft = positional(1);
       const action = argsLeft[0] || "list";
-      if (action !== "list" || argsLeft.length > 1) fail("repos [list] [--json] [--scan <dir>...]");
+      if (action !== "list" || argsLeft.length > 1) fail("repos [list] [--json] [--scan <dir>]...");
       const result = repos.discoverRepos({ scanDirs });
       return console.log(json ? JSON.stringify(result, null, 2) : repos.formatRepos(result));
     }

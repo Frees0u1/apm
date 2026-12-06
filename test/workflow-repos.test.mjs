@@ -277,3 +277,68 @@ test("repos: corrupt .git file is skipped cleanly without stderr noise", () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("repos: empty --scan path, relative registry path, unsupported version and ambient GIT_DIR are handled safely", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-edge-"));
+  const xdg = path.join(tmp, "xdg");
+  const env = { XDG_CONFIG_HOME: xdg };
+  try {
+    // Empty scan path is skipped rather than scanning process.cwd().
+    const emptyScan = scanRepos([""]);
+    assert.equal(emptyScan.repos.length, 0);
+    assert.ok(emptyScan.skipped.some((s) => /empty scan path/.test(s.reason)));
+
+    // Relative path in registry is rejected as skipped.
+    writeRegistry({ version: 1, repos: [{ slug: "Acme/Rel", path: ".", lastSeen: null }] }, { env });
+    const rel = discoverRepos({ env });
+    assert.equal(rel.repos.length, 0);
+    assert.ok(rel.skipped.some((s) => s.slug === "Acme/Rel" && /path must be absolute/.test(s.reason)));
+
+    // Unsupported registry version is rejected cleanly.
+    const file = registryPath(env);
+    fs.writeFileSync(file, JSON.stringify({ version: 2, repos: [] }));
+    assert.throws(() => readRegistry({ env }), /unsupported registry version/);
+
+    // Ambient GIT_DIR does not poison checkout inspection.
+    const repoA = makeRepo(path.join(tmp, "a"), { remote: "https://github.com/Acme/A.git" });
+    const repoB = makeRepo(path.join(tmp, "b"), { remote: "https://github.com/Acme/B.git" });
+    fs.writeFileSync(file, JSON.stringify({ version: 1, repos: [] }));
+    const prevGitDir = process.env.GIT_DIR;
+    process.env.GIT_DIR = path.join(repoA, ".git");
+    try {
+      const entry = registerRepo(repoB, { env });
+      assert.equal(entry.slug, "Acme/B");
+      assert.equal(entry.path, repoB);
+    } finally {
+      if (prevGitDir === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = prevGitDir;
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("repos: concurrent registerRepo calls preserve all entries under the registry lock", async () => {
+  const { spawn } = await import("node:child_process");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-lock-"));
+  const xdg = path.join(tmp, "xdg");
+  try {
+    const repoA = makeRepo(path.join(tmp, "a"), { remote: "https://github.com/Acme/ConcA.git" });
+    const repoB = makeRepo(path.join(tmp, "b"), { remote: "https://github.com/Acme/ConcB.git" });
+    const runAsync = (cwd) =>
+      new Promise((resolve, reject) => {
+        const p = spawn(process.execPath, [CLI, "config"], { cwd, env: { ...process.env, XDG_CONFIG_HOME: xdg } });
+        p.on("error", reject);
+        p.on("exit", (code) => resolve(code));
+      });
+    const codes = await Promise.all([runAsync(repoA), runAsync(repoB)]);
+    assert.deepEqual(codes, [0, 0]);
+    const reg = readRegistry({ env: { XDG_CONFIG_HOME: xdg } });
+    assert.deepEqual(
+      reg.repos.map((r) => r.slug),
+      ["Acme/ConcA", "Acme/ConcB"],
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
