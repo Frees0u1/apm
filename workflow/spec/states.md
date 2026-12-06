@@ -43,6 +43,7 @@ stateDiagram-v2
   PendingReview --> Verifying: merged, a maintainer asked for /verify (section 1.2)
   Verifying --> [*]: verified, closed
   Verifying --> PendingPick: the check failed, fix needed
+  Verifying --> Working: the check failed, fix needed
   Triage --> [*]: recovered, closed
 ```
 
@@ -76,7 +77,7 @@ Some work only counts once it is checked in the real environment after the merge
 - **In.** The lander, after its post-merge steps (landing.md): it posts `<!-- apm:done -->` listing what is still to verify, runs `apm-flow issue-state <n> Verifying`, leaves the issue open and reports `done`. Its PR ends with `Refs #<n>` instead of `Closes #<n>`, so the merge does not close the issue. The dispatcher's hand-back keeps `Verifying` on an open issue after a `done` land run instead of removing the state.
 - **Out.** Whoever confirms the check closes the issue and removes `Verifying`; a failed check goes back to `PendingPick` (or `Blocked` with a blocker comment) with a comment saying what failed. No agent role or report status exists for the check: it is a person's, or the overseer's after a person confirmed it.
 - **Checks.** An open `Verifying` issue is a state like any other: `apm-flow labels check` and `audit` need exactly one state label on it, and none once it is closed. Native Status (`nativeStatus`) shows it as `In review`, like a merged `PendingReview` issue.
-- **On the board.** A `Verifying` column after To review, in its own color family (teal). The board does not move an issue into it; from it, Move offers `Working` and `PendingPick`.
+- **On the board.** A `Verifying` column after `PendingReview`, in its own color family (teal). The board does not move an issue into it; from it, Move offers `Working` and `PendingPick`.
 
 ### 1.1 Picking from Backlog
 

@@ -124,13 +124,14 @@ export function strandedLandNote(job, pr, prefix = "") {
 }
 
 // What happens after a run that ended without a valid report. limited: the provider hit its usage limit (the job is
-// retried after the cooldown); closed: the land run's merge closed the issue; pr: { state, headRefOid } after a land run.
+// retried after the cooldown); closed: the land run's merge closed the issue; verifying: the land run merged a /verify
+// issue, which stays open in Verifying instead of closing; pr: { state, headRefOid } after a land run.
 // Returns the issue state (null: none), whether to ask for approval of a moved head, to post the needs-user comment
-// with the log, and to remove the worktree. A closed issue is never retried, so it always gets the comment.
-export function afterNoReport(job, { limited, closed, pr }) {
-  const stranded = !closed && Boolean(strandedLandNote(job, pr));
-  const state = closed ? null : stranded ? "PendingReview" : !limited ? "Blocked" : job.phase === "implement" && !job.pr ? "PendingPick" : "PendingReview";
-  return { state, stranded, blocker: closed || (!limited && !stranded), removeWorktree: closed };
+// with the log, and to remove the worktree. A closed or verifying issue is never retried, so it always gets the comment.
+export function afterNoReport(job, { limited, closed, pr, verifying }) {
+  const stranded = !closed && !verifying && Boolean(strandedLandNote(job, pr));
+  const state = closed ? null : verifying ? "Verifying" : stranded ? "PendingReview" : !limited ? "Blocked" : job.phase === "implement" && !job.pr ? "PendingPick" : "PendingReview";
+  return { state, stranded, blocker: verifying || closed || (!limited && !stranded), removeWorktree: Boolean(closed || verifying) };
 }
 
 // A run that ends in Blocked needs a blocker comment, or a maintainer's reply would never resume it (states.md §4).
@@ -568,7 +569,10 @@ async function handle(job, { config, root, dir, gh, initialTarget, readyIssue = 
     }
     // A land run may have merged, and so closed the issue, before it stopped: a closed issue never gets a state back.
     const landingPr = job.phase === "land" ? gh.json("pr", "view", String(job.pr), "--json", "state,headRefOid") : null;
-    const closed = standalone ? landingPr?.state === "MERGED" : job.phase === "land" && gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`)?.state === "closed";
+    const landedIssue = job.phase === "land" && !standalone ? gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`) : null;
+    const closed = standalone ? landingPr?.state === "MERGED" : landedIssue?.state === "closed";
+    // A /verify issue the land run left open in Verifying (states.md 1.2): still labeled so after the merge.
+    const verifyingLabel = Boolean(landedIssue) && !closed && (landedIssue.labels || []).some((l) => l.name === "Verifying");
     // The run may have pushed: re-derive the verdict label for the PR's head now, whatever the attempt's outcome.
     // The job's own PR decides; the PR number in the agent's report only names a PR the run opened (implement).
     const runPr = job.pr ?? result?.pr;
@@ -576,7 +580,8 @@ async function handle(job, { config, root, dir, gh, initialTarget, readyIssue = 
     if (!result) {
       const limited = isRateLimited(output) || isRateLimited(notes);
       const pr = !closed ? landingPr : null;
-      const next = afterNoReport(attemptJob, { limited, closed, pr });
+      const verifying = verifyingLabel && landingPr?.state === "MERGED";
+      const next = afterNoReport(attemptJob, { limited, closed, pr, verifying });
       if (limited) {
         const atNow = now();
         const entry = cooldownEntry(config, [notes, output], atNow);
@@ -598,7 +603,9 @@ async function handle(job, { config, root, dir, gh, initialTarget, readyIssue = 
       // The comment comes before the cooldown return: a closed issue is never retried, so it must get it now.
       if (next.blocker) {
         const snippet = output.split("\n").slice(-30).join("\n");
-        const needed = closed
+        const needed = verifying
+          ? "The PR is merged and the issue is in Verifying. Check which post-merge steps ran and finish the verification by hand; then close the issue or send it back to PendingPick."
+          : closed
           ? "The PR is merged and the issue closed, so no run resumes it. Check which post-merge steps ran (deploy, the repository's post-merge steps, verification, cleanup) and finish them by hand."
           : standalone ? "Look at the log, fix the cause, then approve the current PR head again." : "Look at the log, fix the cause, then reply here and the phase starts again.";
         gh.comment(subject, `${marker("needs-user")}\n${prefix}The ${job.phase} run ended without a valid report (exit code ${code}: ${errors.join("; ")}).\n\n**Reason**\n\n\`\`\`\n${snippet}\n\`\`\`\nFull log on the dispatcher machine: \`${logFile}\`.\n\n**Needed**\n\n${needed}`);
@@ -651,7 +658,7 @@ async function handle(job, { config, root, dir, gh, initialTarget, readyIssue = 
     if (needsBlocker(result, gh.issueItems(subject).filter((i) => i.at >= started))) gh.comment(subject, blockerFor(result, prefix));
     // Safety net when the agent forgot its label: the issue never stays in Working, and a closed one keeps no state.
     // A land run that left the issue open in Verifying (a maintainer asked for a check after the merge) keeps that state.
-    const verifying = !closed && !standalone && result.status === "done" && (gh.json("api", `repos/{owner}/{repo}/issues/${subject}`)?.labels || []).some((l) => l.name === "Verifying");
+    const verifying = verifyingLabel && result.status === "done";
     gh.setState(subject, STATES, closed ? null : verifying ? "Verifying" : stateAfter(result.status));
     // The same for the PR, after a run that waits on the maintainer again.
     if (!closed && pr && (result.status === "awaiting-approval" || result.status === "design-review")) settlePr(config, gh, pr, log);

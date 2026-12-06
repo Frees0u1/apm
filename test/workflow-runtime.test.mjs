@@ -176,6 +176,8 @@ test("dispatch: a run without a report: retry after a limit, approval for a move
   for (const limited of [true, false]) assert.deepEqual(afterNoReport(land, { limited, closed: false, pr: open("bbb") }), { state: "PendingReview", stranded: true, blocker: false, removeWorktree: false });
   // Stopped after the merge closed the issue: nothing retries it, so it gets no state, always the comment, and the worktree goes.
   for (const limited of [true, false]) assert.deepEqual(afterNoReport(land, { limited, closed: true, pr: null }), { state: null, stranded: false, blocker: true, removeWorktree: true });
+  // Stopped after merging a /verify issue, which stays open in Verifying: keep it there, always the comment, and the worktree goes.
+  for (const limited of [true, false]) assert.deepEqual(afterNoReport(land, { limited, closed: false, pr: { state: "MERGED", headRefOid: "aaa" }, verifying: true }), { state: "Verifying", stranded: false, blocker: true, removeWorktree: true });
   // Other phases keep their old outcomes.
   assert.equal(afterNoReport({ phase: "implement", issue: 3 }, { limited: true, closed: false, pr: null }).state, "PendingPick");
   assert.equal(afterNoReport({ phase: "revise", issue: 3, pr: 12 }, { limited: true, closed: false, pr: null }).state, "PendingReview");
