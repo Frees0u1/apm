@@ -1343,7 +1343,7 @@ async function main() {
         const job = startJob({
           role: sub, target: rest[0] ?? null, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", null),
           provider: option("--provider", null), model: option("--model", null), effort, force: flag("--force"),
-          by: os.userInfo().username, snapshot: readSnapshot(dir),
+          by: option("--by", os.userInfo().username), snapshot: readSnapshot(dir),
         });
         const queued = queueStart(dir, job);
         if (flag("--json")) return console.log(JSON.stringify(queued, null, 2));

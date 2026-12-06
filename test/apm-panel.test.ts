@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createApm, partOf, type ApmDeps } from "../server/apm.ts";
-import { configExplain, profileDiff } from "../shared/contracts.ts";
+import { configExplain, profileDiff, startWork } from "../shared/contracts.ts";
 import {
   canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, providerWord, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
   type EngineStatus, type Panel, type RunRow,
@@ -248,4 +248,40 @@ test("RPC contracts: profileDiff and configExplain accept JSON-omitted undefined
     value: undefined,
   })));
   assert.equal(parsedExplain.value, undefined);
+});
+
+test("apm server: startWork checks admit before queueing start implementer, surfaces refusal reasons and missing checkout", async () => {
+  // Admitted: runs admit then start implementer <n> --by <login>, then nudges.
+  const f = fakes();
+  f.outputs["admit --role implementer --issue 191 --json"] = { ok: true, reasons: [] };
+  const apm = createApm(f.deps);
+  const res = await apm.startWork("acme/widgets", 191);
+  assert.deepEqual(startWork.output.parse(res), { ok: true, message: "done" });
+  assert.deepEqual(f.calls.map((c) => [c.checkout, c.args.join(" ")]), [
+    ["/src/widgets", "admit --role implementer --issue 191 --json"],
+    ["/src/widgets", "start implementer 191 --by alice"],
+  ]);
+  assert.equal(f.nudges(), 1);
+
+  // Refused (exit 3 with JSON on stdout): rejects with admit's reasons and never calls start.
+  const refusedCalls: string[] = [];
+  const fRefused = fakes({
+    cli: async (_checkout, args) => {
+      refusedCalls.push(args.join(" "));
+      throw Object.assign(new Error("exit 3"), {
+        stdout: JSON.stringify({ ok: false, reasons: ["paused: maintenance", "capacity: 2 of 2 implementer slots busy"] }),
+      });
+    },
+  });
+  await assert.rejects(
+    createApm(fRefused.deps).startWork("acme/widgets", 191),
+    /paused: maintenance; capacity: 2 of 2 implementer slots busy/,
+  );
+  assert.deepEqual(refusedCalls, ["admit --role implementer --issue 191 --json"]);
+  assert.equal(fRefused.nudges(), 0);
+
+  // No checkout / unconfigured repo.
+  await assert.rejects(apm.startWork("acme/empty", 191), /No checkout of acme\/empty/);
+  await assert.rejects(apm.startWork("evil/repo", 191), /not one of the configured repositories/);
+  assert.deepEqual(startWork.input.parse({ repo: "acme/widgets", issue: 191 }), { repo: "acme/widgets", issue: 191 });
 });

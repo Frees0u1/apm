@@ -206,6 +206,19 @@ export function createApm(deps: ApmDeps) {
       return write(repo, ["override", "add", key, JSON.stringify(value), "--for", forWhat, "--reason", reason]);
     },
     revoke: (repo: string, id: string) => write(repo, ["permissions", "revoke", id]),
+    // "Start now" on a PendingPick card (issue #191): check admission first so a refusal returns the exact
+    // `apm-flow admit` reasons without queueing, then queue `apm-flow start implementer <n>` and nudge the engine.
+    async startWork(repo: string, issue: number) {
+      await deps.checkRepo(repo);
+      const checkout = await deps.checkoutOf(repo);
+      if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
+      const admitted = (await cliJson(deps, checkout, ["admit", "--role", "implementer", "--issue", String(issue), "--json"])) as { ok?: boolean; reasons?: string[] };
+      if (!admitted?.ok) {
+        const why = Array.isArray(admitted?.reasons) && admitted.reasons.length ? admitted.reasons.join("; ") : "The engine refused to start this issue.";
+        throw new Error(why);
+      }
+      return write(repo, ["start", "implementer", String(issue)]);
+    },
     async tickNow(repo: string) {
       await deps.checkRepo(repo);
       deps.nudge(repo, { refreshGithub: true });

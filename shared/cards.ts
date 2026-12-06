@@ -1,0 +1,127 @@
+// Tasks card primary action button (issue #191): maps each kit-workflow state to its one-click v2 action,
+// computes Start now refusal reasons from the repository's engine panel data, and resolves linked PRs / runs.
+// No Node imports: loaded by both client and tests.
+import type { Issue, Pr } from "./contracts.ts";
+import { quotaText, type EngineStatus, type Inbox, type RunRow, type RuntimeEntry } from "./panel.ts";
+
+// The kit's seven workflow states (kept in sync with DEFAULT_STATES in contracts.ts).
+const KIT_STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"] as const;
+const LIVE_RUN_STATES = ["queued", "starting", "running", "waiting"];
+
+// Left-to-right order of the right-hand controls on a Tasks card's action row.
+export const ISSUE_CARD_ACTIONS_ORDER = ["agents", "move", "primary"] as const;
+
+export type PrimaryAction =
+  | { kind: "ready"; label: "Ready"; to: "PendingPick" }
+  | { kind: "start"; label: "Start now"; disabledReason: string | null }
+  | { kind: "open-agent"; label: "Open agent" }
+  | { kind: "review-design"; label: "Review design" }
+  | { kind: "review"; label: "Review" }
+  | { kind: "answer"; label: "Answer"; target: "blocked" | "apm" };
+
+export type RepoEngineSnapshot = {
+  status: EngineStatus | null;
+  inbox: Inbox | null;
+  runs: RunRow[] | null;
+  runtime: RuntimeEntry[] | null;
+};
+
+// A repository uses the kit's workflow when it has all seven kit state labels.
+export const isKitWorkflow = (states: readonly string[]) => KIT_STATES.every((s) => states.includes(s));
+
+// Whether something in the engine's inbox (an open decision or a pending permission request) waits on this issue.
+export function hasIssueEngineWait(inbox: Inbox | null | undefined, issueNumber: number): boolean {
+  if (!inbox) return false;
+  return (
+    inbox.decisions.some((d) => d.ref?.issue === issueNumber) ||
+    inbox.permissions.some((p) => p.ref?.issue === issueNumber)
+  );
+}
+
+// Why the engine would refuse `apm-flow start implementer <n>` right now, matching workflow/lib/engine/admit.mjs:
+// no checkout, dispatch-wide pause, already running implementer, capacity full, hold/deferral, or all allowed
+// providers paused/out of quota. null when allowed (or before status loads, in which case the server checks admit).
+export function startWorkRefusal(
+  repo: string,
+  issueNumber: number,
+  data: Pick<RepoEngineSnapshot, "status" | "runs" | "runtime"> | null | undefined,
+): string | null {
+  const s = data?.status;
+  if (!s) return null;
+  if (!s.host?.checkout && !s.panel?.health) return s.error ?? `No checkout of ${repo} on this host.`;
+  const reasons: string[] = [];
+
+  const allPause = s.pauses.find((e) => !e.provider && !e.expired);
+  if (allPause) reasons.push(`paused: ${allPause.reason || "dispatch paused"}`);
+
+  const dup = (data.runs ?? []).find((r) => r.role === "implementer" && r.ref?.issue === issueNumber && LIVE_RUN_STATES.includes(r.state));
+  if (dup) reasons.push(`already running: #${issueNumber} implementer (run ${dup.run})`);
+
+  const cap = s.panel?.capacity.find((c) => c.role === "implementer");
+  if (cap && cap.active >= cap.max) reasons.push(`capacity: ${cap.active} of ${cap.max} implementer slots busy`);
+
+  for (const e of (data.runtime ?? []).filter((x) => !x.expired)) {
+    if (e.kind === "hold" && (e.issue === issueNumber || e.pr === issueNumber)) {
+      reasons.push(`held: #${issueNumber} (${e.reason || "no reason"})`);
+    } else if (e.kind === "defer" && e.issue === issueNumber) {
+      reasons.push(`deferred: #${issueNumber}${e.reason ? ` (${e.reason})` : ""}`);
+    }
+  }
+
+  const allowed = s.panel?.providers.filter((p) => p.allowed) ?? [];
+  if (allowed.length > 0 && allowed.every((p) => p.pause || p.status?.available === false)) {
+    const details = allowed.map((p) => (p.pause ? `${p.name} paused (${p.pause.reason || "paused"})` : quotaText(p)));
+    reasons.push(`no implementer provider available (${details.join("; ")})`);
+  }
+
+  return reasons.length ? reasons.join("; ") : null;
+}
+
+// The primary button for an issue card, or null when the repository or the card's state is outside the kit's workflow.
+export function issuePrimaryAction(
+  issue: Pick<Issue, "repo" | "number" | "state" | "blocker">,
+  states: readonly string[],
+  engine?: RepoEngineSnapshot | null,
+): PrimaryAction | null {
+  if (!isKitWorkflow(states)) return null;
+  if (issue.state !== null && !(KIT_STATES as readonly string[]).includes(issue.state)) return null;
+  switch (issue.state) {
+    case null:
+    case "Triage":
+    case "Backlog":
+      return { kind: "ready", label: "Ready", to: "PendingPick" };
+    case "PendingPick":
+      return { kind: "start", label: "Start now", disabledReason: startWorkRefusal(issue.repo, issue.number, engine) };
+    case "Working":
+      return { kind: "open-agent", label: "Open agent" };
+    case "PendingDesign":
+      return { kind: "review-design", label: "Review design" };
+    case "PendingReview":
+      return { kind: "review", label: "Review" };
+    case "Blocked": {
+      const hasBlocker = Boolean(issue.blocker);
+      const hasEngineWait = hasIssueEngineWait(engine?.inbox, issue.number);
+      if (hasBlocker || hasEngineWait) {
+        return { kind: "answer", label: "Answer", target: hasBlocker ? "blocked" : "apm" };
+      }
+      return { kind: "ready", label: "Ready", to: "PendingPick" };
+    }
+    default:
+      return null;
+  }
+}
+
+// The PR linked to an issue on the Reviews board, preferring a draft for PendingDesign and a review-column PR for PendingReview.
+export function linkedPrForIssue(prs: readonly Pr[], repo: string, issueNumber: number, preferDraft = false): Pr | null {
+  const matches = prs.filter((p) => p.repo.toLowerCase() === repo.toLowerCase() && p.issues.includes(issueNumber));
+  if (!matches.length) return null;
+  if (preferDraft) return matches.find((p) => p.draft) ?? matches[0];
+  return matches.find((p) => p.column === "review" && !p.draft) ?? matches.find((p) => p.column === "review") ?? matches[0];
+}
+
+// The most relevant engine run for an issue: a live run first, else the most recent run for that issue.
+export function workingRunForIssue(runs: readonly RunRow[], issueNumber: number): RunRow | null {
+  const matches = runs.filter((r) => r.ref?.issue === issueNumber);
+  if (!matches.length) return null;
+  return matches.find((r) => LIVE_RUN_STATES.includes(r.state)) ?? matches[0];
+}

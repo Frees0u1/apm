@@ -8,7 +8,7 @@ import { Pressable, Text, View } from "react-native";
 import {
   ago, apmView, canCancel, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
   overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
-  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, type EngineStatus, type Inbox, type InboxItem, type Promotion, type ProviderBlock, type RunFilter, type RunRow, type RuntimeEntry,
+  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, type EngineStatus, type Inbox, type InboxItem, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { ApmSettingsTab } from "./ApmSettings";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, type PressState } from "./kit";
@@ -27,6 +27,18 @@ function useFeed<T>(sub: Parameters<typeof useSubscription>[0], repo: string) {
   return { data: data?.repo === repo ? data.value : null, state };
 }
 export const useEngineStatus = (repo: string) => useFeed<EngineStatus>(engineStatus as never, repo);
+export function useRepoEngineSnapshot(repo: string): RepoEngineSnapshot {
+  const status = useEngineStatus(repo);
+  const box = useFeed<Inbox>(inbox as never, repo);
+  const runs = useFeed<{ runs: RunRow[]; error: string | null }>(runsFeed as never, repo);
+  const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, repo);
+  return {
+    status: status.data,
+    inbox: box.data,
+    runs: runs.data?.runs ?? null,
+    runtime: runtime.data?.entries ?? null,
+  };
+}
 
 // Runs a write, shows what it said as a toast (or the error), and tracks which one is busy.
 function useAct(toast: ToastApi) {
@@ -144,7 +156,7 @@ export function useCollapsed() {
 
 /* ---------- The APM view (9.2) ---------- */
 
-export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): void; tab: ApmTab; onTab(t: ApmTab): void; openAgent?: (agentId: string) => void; onOpenReviews(): void }) {
+export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): void; tab: ApmTab; onTab(t: ApmTab): void; openAgent?: (agentId: string) => void; onOpenReviews(): void; openRun?: { run: string; nonce: number } | null }) {
   const { c, compact } = useUi();
   const toast = useToast();
   const [picking, setPicking] = useState(false);
@@ -178,7 +190,7 @@ export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): v
         {compact ? tabs : picker}
       </View>
       {p.tab === "status"
-        ? <StatusTab key={repo} repo={repo} toast={toast} openAgent={p.openAgent} onSettings={() => p.onTab("settings")} onOpenReviews={p.onOpenReviews} />
+        ? <StatusTab key={repo} repo={repo} toast={toast} openAgent={p.openAgent} onSettings={() => p.onTab("settings")} onOpenReviews={p.onOpenReviews} openRun={p.openRun} />
         : <ApmSettingsTab key={repo} repo={repo} toast={toast} />}
       <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: 8 }}>
         {p.repos.map((r) => <PickRow key={r} label={r} current={r === repo} onPress={() => { setPicking(false); p.onRepo(r); }} />)}
@@ -189,7 +201,7 @@ export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): v
 
 /* ---------- Status tab (9.3) ---------- */
 
-function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: string) => void; onSettings(): void; onOpenReviews(): void }) {
+function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: string) => void; onSettings(): void; onOpenReviews(): void; openRun?: { run: string; nonce: number } | null }) {
   const { compact } = useUi();
   const status = useEngineStatus(p.repo);
   const box = useFeed<Inbox>(inbox as never, p.repo);
@@ -197,6 +209,15 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, p.repo);
   const a = useAct(p.toast);
   const [sheet, setSheet] = useState<RunRow | null>(null);
+  const openedRun = useRef<number>(0);
+  useEffect(() => {
+    if (!p.openRun || p.openRun.nonce === openedRun.current) return;
+    const hit = runs.data?.runs.find((r) => r.run === p.openRun!.run);
+    if (hit) {
+      openedRun.current = p.openRun.nonce;
+      setSheet(hit);
+    }
+  }, [p.openRun, runs.data]);
   const me = useMe();
   const lost = status.state.status === "error" && !status.data;
   const left = (
