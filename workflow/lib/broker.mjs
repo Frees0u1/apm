@@ -34,6 +34,9 @@ const CLASSIFIERS = [
   [/^gh (pr (create|edit|comment|ready|close|reopen)|issue (create|edit|comment|close|reopen)|run rerun|label)\b/, "gh-write"],
   [/^(npm (install|i) (-g|--global)|pnpm add -g|yarn global add|brew install|pip3? install)\b/, "install"],
   [/^paseo plugin\b/, "paseo-plugin"],
+  // The repository's own checks run its code like the test command: `npm test`, `npm run test|typecheck|lint|check|build`
+  // (also `npm run lint:skills`). Other scripts (release, deploy, publish) stay unclassified.
+  [/^npm (test|run (test|typecheck|lint|check|build)(:[\w-]+)?)(\s|$)/, "test"],
   [/^(cat|head|tail|wc|ls|pwd|grep|rg|stat|file|diff|sort|cut|tr|echo|basename|dirname|which|true)\b/, "read"],
 ];
 // A line that joins commands is classified when every part is a read (read or gh-read) and nothing in it hides a
@@ -71,12 +74,17 @@ export function apmFlowCommand(cmd) {
 }
 
 // Whether every path a read names lies in the run's worktree, the repository, the APM state or the kit the agent
-// follows (ctx.worktree, ctx.repo, ctx.state, ctx.kit: its installed APM skills and agent files, the apm-flow package). Relative paths are taken from the worktree (the run's working directory); a path the shell would
+// follows (ctx.worktree, ctx.repo, ctx.state, ctx.kit: its provider's skills and agents directories, the apm-flow package). Relative paths are taken from the worktree (the run's working directory); a path the shell would
 // expand ($VAR, ~) is never inside.
 const readable = (p, ctx) => {
   const dirs = [ctx.worktree, ctx.repo, ctx.state, ...(ctx.kit || [])].filter(Boolean);
   if (!dirs.length) return false;
-  if (/[$`]/.test(p) || p.startsWith("~")) return false;
+  if (/[$`]/.test(p)) return false;
+  // `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not.
+  if (p.startsWith("~")) {
+    if (!ctx.home || !(p === "~" || p.startsWith("~/"))) return false;
+    p = path.join(ctx.home, p.slice(1));
+  }
   const file = path.resolve(ctx.worktree || ctx.repo || ctx.state, p);
   return dirs.some((d) => inside(file, d));
 };
