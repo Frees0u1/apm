@@ -574,8 +574,12 @@ test("start-work quota reserve keeps pending work queued without globally pausin
     }, { currentClaim: () => ({ id: "ov1" }) });
     await assert.rejects(spawn({}), { code: "QUOTA_EXHAUSTED" });
     await assert.rejects(spawn({ provider: "claude" }), { code: "QUOTA_EXHAUSTED" });
+    assert.equal((await spawn({ continuation: true })).provider, "claude");
     assert.equal((await spawn({ phase: "revise", pr: 74 })).provider, "claude");
     assert.equal((await spawn({ force: true })).provider, "claude");
+    cacheUsage(90);
+    await assert.rejects(spawn({ continuation: true }), { code: "QUOTA_EXHAUSTED" });
+    cacheUsage(75);
 
     let passes = 0;
     const wake = await watch(cfg, gh, [], {

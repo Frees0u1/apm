@@ -67,7 +67,7 @@ export async function spawnWorker(config, gh, opts, deps = {}) {
   }
   const job = spawnJob(opts);
   const role = agentRole(job);
-  const startWork = job.phase === "implement" && !job.pr;
+  const startWork = job.phase === "implement" && !job.pr && !opts.continuation;
   let picked = null;
   let name = providerName;
   if (!name) {

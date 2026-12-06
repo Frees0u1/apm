@@ -6,7 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
-- Optional `quota.startWorkPercent` reserves provider quota for work already in flight by deferring new implementations and automatic Backlog promotions. The personal config template includes a single-Claude example with a 75% start threshold, two implementers, one independent reviewer per PR in round two, and Sonnet model settings by size and role.
+- Optional `quota.startWorkPercent` reserves provider quota for work already in flight by deferring new implementations and automatic Backlog promotions. The personal config template includes a single-Claude example with a 75% start threshold, two implementers, one independent reviewer per PR in round two, and Sonnet model settings by size and role. Update the overseer skill with `apm-flow skills update --provider <name>` for interactive dispatch.
 - A per-run `runId`: `apm-flow spawn` and `apm-flow report start` give each agent run a unique id (`run:<id>` in `agents.md`), `apm-flow report post --run <id>` embeds it in the `apm-report` block as the optional `run` key, and `report parse --run <id>` matches it, so concurrent or back-to-back runs of one role never collide. Reports without `run` still parse by time and role. `workflow/spec/report.md` and its JSON Schema changed; run `apm-flow skills update --provider <name>` (issue #115).
 
 ### Fixed

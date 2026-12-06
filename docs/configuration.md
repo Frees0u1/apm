@@ -50,6 +50,8 @@ At 75% in any quota window, that provider stops taking new implementations, incl
 
 Choose the interactive overseer's model in the launcher or Paseo session. Haiku with low effort is a starting point for routine coordination. Landing normally inherits the implementer's model.
 
+When resuming an implementation that stopped before opening a PR, add `--continue` to `apm-flow spawn --phase implement`. This applies the ordinary quota and cooldown rules.
+
 ## Other configuration
 
 **Design skills are recommended, never required.** `designSkills` names one primary skill that leads `Design` work and up to two secondary ones; the kit recommends only `oil-ui`, and a repository puts its recommendation in `.github/apm.example.yml` (this one: `oil-ui`). The design agent uses those that are installed and designs without them otherwise. `apm-flow doctor` warns (`design.skills`) when one is missing for the dispatch provider, and the overseer then asks you once whether to install it.
