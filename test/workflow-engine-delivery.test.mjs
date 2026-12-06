@@ -170,6 +170,7 @@ test("publisher: posts the report with the run id, syncs the verdict label, arch
   assert.equal(got.delivery.published.comment, "posted");
   assert.equal(got.delivery.published.verdict, "Verdict:Pass");
   assert.equal(got.delivery.published.archived, true);
+  assert.ok(got.archived, "the run records the archive, so landing cleanup skips it");
   assert.equal(s.mem.byRun(r.run).archived, true);
   const posted = gh.issueItems(30);
   assert.equal(posted.length, 1);

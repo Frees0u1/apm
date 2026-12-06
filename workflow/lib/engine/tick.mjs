@@ -91,7 +91,8 @@ export async function publish(engine, runs) {
     try {
       const res = await engine.publisher(r);
       if (res?.published) {
-        transition(engine.dir, r.run, "published", { delivery: { ...(r.delivery || {}), published: res, publishError: null, publishFailures: 0 } }, now);
+        // archived: the publisher archived the agent (its role's policy), so landing cleanup does not archive it again.
+        transition(engine.dir, r.run, "published", { delivery: { ...(r.delivery || {}), published: res, publishError: null, publishFailures: 0 }, ...(res.archived ? { archived: new Date(now).toISOString() } : {}) }, now);
         out.push({ run: r.run, to: "published", target: res.target ?? null });
       }
     } catch (e) {
