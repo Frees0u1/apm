@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  ADJECTIVES, AGENT_COLORS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, issueCardAgents, itemAgents, namesFor, parseLedger, profileAction, providerOf, rowLabel, SURNAMES, visibleAgents,
+  ADJECTIVES, AGENT_COLORS, AGENT_ROLES, agentLabel, agentName, cardAgents, fnv1a, isAgentRole, issueAgents, issueCardAgents, itemAgents, namesFor, parseLedger, profileAction, providerOf, ROLE_ICON, ROLE_LABEL, rowLabel, SURNAMES, visibleAgents,
   type PaseoAgentInfo,
 } from "../shared/agents.ts";
 import { agentsOf, freshOverseer, MAX_ARCHIVES, mergeLockOf, repoAgents, stateDirOf } from "../server/agents.ts";
@@ -42,6 +42,9 @@ test("palette: every shade reads on both card surfaces, and white reads on every
     for (const surface of ["#fafafa", "#1E2120"]) assert.ok(ratio(hex, surface) >= 3.1, `${provider} ${role} on ${surface}`);
     assert.ok(ratio(hex, "#ffffff") >= 3.5, `white on ${provider} ${role}`);
   }
+  assert.ok(AGENT_ROLES.includes("deployer") && isAgentRole("deployer"));
+  assert.equal(ROLE_LABEL.deployer, "Deployer");
+  assert.equal(ROLE_ICON.deployer, "Rocket");
 });
 
 const LEDGER = [

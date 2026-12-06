@@ -19,6 +19,13 @@ test("report: a valid block at the end parses to one routing line", () => {
   const needs = { ...base, role: "lander", status: "needs-user", next: "maintainer", needs: "Merge conflict in\nconfig: keep A or B?" };
   assert.equal(formatLine(extractReport(msg(needs)).report), "#12 lander needs-user -> maintainer · needs: Merge conflict in config: keep A or B?");
   assert.equal(formatLine(extractReport(msg({ ...base, role: "setup", issue: null, pr: null, status: "ready", next: "none", summary: "doctor green" })).report), "setup setup ready -> none");
+  assert.equal(formatLine(extractReport(msg({ ...base, role: "deployer", issue: null, pr: null, status: "succeeded", next: "none", summary: "deployed v0.6.1" })).report), "deployer deployer succeeded -> none");
+  assert.equal(formatLine(extractReport(msg({ ...base, role: "deployer", issue: null, pr: null, status: "succeeded", next: "none", deploy: "dep-2026-01", summary: "deployed v0.6.1" })).report), "deploy:dep-2026-01 deployer succeeded -> none");
+  assert.equal(formatLine(extractReport(msg({ ...base, role: "deployer", issue: null, pr: null, status: "failed", next: "retry", summary: "healthcheck timed out" })).report), "deployer deployer failed -> retry");
+  assert.equal(formatLine(extractReport(msg({ ...base, role: "deployer", issue: null, pr: null, status: "needs-user", next: "maintainer", needs: "Approve rollback?", summary: "smoke check failed" })).report), "deployer deployer needs-user -> maintainer · needs: Approve rollback?");
+  assert.ok(extractReport(reportTemplate("deployer", "succeeded")).report);
+  assert.equal(extractReport(reportTemplate("deployer", "succeeded", { deploy: "dep-42" })).report.deploy, "dep-42");
+  assert.throws(() => reportTemplate("implementer", "awaiting-approval", { issue: 1, deploy: "dep-42" }), /--deploy is only for the deployer/);
 });
 
 test("report: missing, malformed and off-enum blocks are rejected with the reason", () => {
@@ -34,6 +41,8 @@ test("report: missing, malformed and off-enum blocks are rejected with the reaso
     [msg({ ...base, issue: null, pr: null }), /issue or pr is required/],
     [msg({ ...base, issue: "12" }), /positive integers or null/],
     [msg({ ...base, extra: 1 }), /unknown keys: extra/],
+    [msg({ ...base, deploy: "dep-1" }), /deploy is only for the deployer/],
+    [msg({ ...base, role: "deployer", issue: null, pr: null, status: "succeeded", next: "none", deploy: "bad id!" }), /deploy is the deployment id/],
     [msg({ v: 1, role: "verifier" }), /missing keys/],
   ];
   for (const [text, re] of cases) {
@@ -53,7 +62,7 @@ test("routing: the overseer skill and the spec carry the exact table from code",
   const table = routingTable();
   for (const rel of ["skills/apm-overseer/SKILL.md", "workflow/spec/report.md"]) assert.ok(fs.readFileSync(path.join(PKG, rel), "utf8").includes(table), `${rel} is out of date; paste routingTable()`);
   // Every status of every role routes somewhere, and roles cover the whole cast.
-  assert.deepEqual(Object.keys(ROUTES), ["implementer", "verifier", "lander", "planner", "setup"]);
+  assert.deepEqual(Object.keys(ROUTES), ["implementer", "verifier", "lander", "planner", "deployer", "setup"]);
   assert.equal(ROUTES.verifier.fail.next, "implementer");
   assert.equal(ROUTES.implementer["awaiting-approval"].next, "verify");
   // A lander that changed the PR after approval sends it back through verification and approval.

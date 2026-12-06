@@ -38,6 +38,7 @@ test("stats: classify reads the role, phase, issue and PR from a prompt", () => 
   assert.equal(classify("Please verify the dashboard loads"), null);
   assert.equal(classify("The verifier passed PR #45 on abc; alice approved. Land it.").role, "lander");
   assert.equal(classify("Implement issue #3; the verifier checks it after.").role, "implementer");
+  assert.equal(classify("Run deployer for commit abc1234").role, "deployer");
   assert.equal(issueFromDir("/repo/.worktrees/issue-9"), 9);
   assert.equal(issueFromDir("-repo--worktrees-issue-12"), 12);
   assert.equal(classify("Run the apm-overseer for this repository"), null); // the overseer is found by what it ran
@@ -250,20 +251,24 @@ test("stats: the dispatcher records an agy run in runs.jsonl, and stats counts i
   const runLog = path.join(tmp, "state", "runs.jsonl");
   recordRun(runLog, rec);
   recordRun(runLog, { ...rec, phase: "land", role: "lander", model: null, start: "2026-11-01T10:00:00.000Z", end: "2026-11-01T10:10:00.000Z", durationSeconds: null });
+  recordRun(runLog, { ...rec, phase: null, role: "deployer", issue: null, pr: null, start: "2026-12-05T11:00:00.000Z", end: "2026-12-05T11:02:00.000Z" });
   recordRun(runLog, { ...rec, provider: "claude" }); // read from its transcripts instead
   fs.appendFileSync(runLog, "not json\n");
   const prices = { "gemini-4-neon": { input: 2, output: 12, cacheRead: 0.2 } };
   const runs = readRunLog(runLog, { prices });
-  assert.equal(runs.length, 2);
-  const [impl, land] = runs;
+  assert.equal(runs.length, 3);
+  const [impl, land, dep] = runs;
+  assert.equal(dep.role, "deployer");
+  assert.ok(group(runs, "role").some((r) => r.key === "deployer" && r.runs === 1));
   assert.deepEqual([impl.provider, impl.role, impl.issue, impl.pr, impl.label, impl.messages, impl.activeMs], ["agy", "implementer", 51, 60, "agy:gemini", 7, 125500]);
   // input 4000 at 2, output 350 at 12, cache read 16000 at 0.2: 8000 + 4200 + 3200 per million
   assert.equal(impl.costUsd, 0.0154);
   assert.deepEqual([land.role, land.activeMs, land.costUsd, land.unpriced], ["lander", 600_000, null, ["agy"]]); // no model: unpriced, time from start and end
-  assert.equal(readRunLog(runLog, { since: Date.parse("2026-12-01") }).length, 1);
+  assert.equal(readRunLog(runLog, { since: Date.parse("2026-12-01") }).length, 2);
   assert.equal(readRunLog(path.join(tmp, "missing.jsonl")).length, 0);
   const config = { root: "/x/repo", worktreeDir: ".worktrees", stats: { prices } };
   const all = collect(config, { projects: path.join(tmp, "none"), sessions: path.join(tmp, "none"), runLog });
-  assert.deepEqual(group(all, "provider").map((r) => [r.key, r.runs]), [["agy", 2]]);
+  assert.deepEqual(group(all, "provider").map((r) => [r.key, r.runs]), [["agy", 3]]);
+  assert.deepEqual(group(all, "role").map((r) => [r.key, r.runs]), [["implementer", 1], ["lander", 1], ["deployer", 1]]);
   fs.rmSync(tmp, { recursive: true, force: true });
 });

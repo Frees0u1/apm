@@ -110,6 +110,12 @@
         "command(gh pr merge)",
         "command({deploy})"
       ]
+    },
+    "deploy": {
+      "description": "Deployment: runs the repository's deploy command. Only the deployer has it (the lander keeps {deploy} in land as legacy fallback).",
+      "allow": [
+        "command({deploy})"
+      ]
     }
   },
   "roles": {
@@ -134,6 +140,10 @@
       "write",
       "git-worktree",
       "land"
+    ],
+    "deployer": [
+      "read",
+      "deploy"
     ]
   }
 }

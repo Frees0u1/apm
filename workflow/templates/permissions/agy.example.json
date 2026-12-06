@@ -6,6 +6,10 @@
     "lander": {
       "allow": ["command(npm run typecheck)"],
       "deny": []
+    },
+    "deployer": {
+      "allow": ["command({deploy})"],
+      "deny": []
     }
   }
 }

@@ -37,6 +37,11 @@ export const ROUTES = {
     "needs-user": MAINTAINER("scope decision"),
     failed: RETRY,
   },
+  deployer: {
+    succeeded: { next: "none", action: "Deployment succeeded; report the result to the maintainer." },
+    "needs-user": { next: "maintainer", action: "Pass `needs` to the maintainer verbatim (deployment needs a decision)." },
+    failed: RETRY,
+  },
   setup: {
     ready: { next: "none", action: "Continue the loop." },
     "needs-user": { next: "maintainer", action: "Stop the loop and pass `needs` to the maintainer verbatim." },
@@ -50,8 +55,10 @@ const KEYS = ["v", "role", "issue", "pr", "status", "next", "needs", "summary"];
 // Required on its pass and fail, allowed on its other statuses, and no other role has it.
 // The optional `run`: the id of the agent run that wrote the report (`report post --run`), so `report parse` can tell
 // concurrent or back-to-back runs of one role apart. Any role may carry it; reports without it are legacy and still parse.
-const OPTIONAL = ["head", "run"];
+// The optional `deploy`: the deployment id for a deployer run; allowed only for the deployer role.
+const OPTIONAL = ["head", "run", "deploy"];
 export const RUN_ID = /^[\w.:-]{1,64}$/;
+export const DEPLOY_ID = /^[\w.:-]{1,64}$/;
 export const HEAD_STATUSES = ["pass", "fail"];
 const SHA = /^[0-9a-f]{40}$/;
 export const needsHead = (r) => r?.role === "verifier" && HEAD_STATUSES.includes(r.status);
@@ -77,10 +84,12 @@ export function validateReport(r) {
   else if (!routes[r.status]) errors.push(`status for ${r.role} must be one of ${Object.keys(routes).join(", ")}`);
   else if (r.next !== routes[r.status].next) errors.push(`next for ${r.role} ${r.status} must be ${routes[r.status].next}`);
   if (!isNum(r.issue) || !isNum(r.pr)) errors.push("issue and pr are positive integers or null");
-  if (r.issue === null && r.pr === null && r.role !== "setup") errors.push("issue or pr is required");
+  if (r.issue === null && r.pr === null && r.role !== "setup" && r.role !== "deployer") errors.push("issue or pr is required");
   if (r.status === "needs-user" ? typeof r.needs !== "string" || !r.needs.trim() : r.needs !== null) errors.push("needs is the maintainer question when status is needs-user, otherwise null");
   if (typeof r.summary !== "string" || !r.summary.trim() || r.summary.length > SUMMARY_MAX || /\n/.test(r.summary)) errors.push(`summary is one line of 1-${SUMMARY_MAX} characters`);
   if ("run" in r && (typeof r.run !== "string" || !RUN_ID.test(r.run))) errors.push("run is the run id: 1-64 letters, digits, . : _ -");
+  if ("deploy" in r && r.role !== "deployer") errors.push("deploy is only for the deployer");
+  else if ("deploy" in r && (typeof r.deploy !== "string" || !DEPLOY_ID.test(r.deploy))) errors.push("deploy is the deployment id: 1-64 letters, digits, . : _ -");
   if ("head" in r && r.role !== "verifier") errors.push("head is only for the verifier");
   else if ("head" in r ? typeof r.head !== "string" || !SHA.test(r.head) : needsHead(r)) errors.push("head is the full SHA of the PR head commit the verifier checked (lowercase hex)");
   return errors;
@@ -97,12 +106,14 @@ export function completeReport(r) {
 // A valid block to fill in, for `apm-flow report template`. A verifier's pass or fail carries `head`: the given SHA,
 // else a placeholder to replace (validated as if filled in).
 export const HEAD_PLACEHOLDER = "<the full SHA of the PR head you checked>";
-export function reportTemplate(role, status, { issue = null, pr = null, head = null } = {}) {
+export function reportTemplate(role, status, { issue = null, pr = null, head = null, deploy = null } = {}) {
   const route = ROUTES[role]?.[status];
   if (!route) throw new Error(ROUTES[role] ? `status for ${role} must be one of ${Object.keys(ROUTES[role]).join(", ")}` : `role must be one of ${ROLES.join(", ")}`);
   const r = { v: 1, role, issue, pr, status, next: route.next, needs: status === "needs-user" ? "<the question for the maintainer>" : null, summary: "<one line: what happened>" };
   if (head !== null && role !== "verifier") throw new Error("--head is only for the verifier");
+  if (deploy !== null && role !== "deployer") throw new Error("--deploy is only for the deployer");
   if (head !== null || needsHead(r)) r.head = head ?? HEAD_PLACEHOLDER;
+  if (deploy !== null) r.deploy = deploy;
   const errors = validateReport(r.head === HEAD_PLACEHOLDER ? { ...r, head: "0".repeat(40) } : r);
   if (errors.length) throw new Error(errors.join("; "));
   return "```" + FENCE + "\n" + JSON.stringify(r, null, 2) + "\n```";
@@ -151,7 +162,7 @@ export function reportText(text) {
   return last ? source.slice(0, last.index + last[0].length) : source;
 }
 
-const ref = (r) => (r.issue ? `#${r.issue}` : r.pr ? `PR #${r.pr}` : "setup");
+const ref = (r) => (r.issue ? `#${r.issue}` : r.pr ? `PR #${r.pr}` : r.role === "deployer" ? (r.deploy ? `deploy:${r.deploy}` : "deployer") : "setup");
 // One line for the overseer: `#12 implementer awaiting-approval -> verify`.
 export const formatLine = (r) => `${ref(r)} ${r.role} ${r.status} -> ${r.next}${r.needs ? ` · needs: ${r.needs.replace(/\s+/g, " ")}` : ""}`;
 export const routeOf = (r) => ROUTES[r.role][r.status];
@@ -277,11 +288,13 @@ export function reportSchema() {
       summary: { type: "string", minLength: 1, maxLength: SUMMARY_MAX, pattern: "^[^\\n]*$" },
       head: { type: "string", pattern: SHA.source },
       run: { type: "string", pattern: RUN_ID.source },
+      deploy: { type: "string", pattern: DEPLOY_ID.source },
     },
     allOf: ROLES.map((role) => ({
       if: { properties: { role: { const: role } } },
       then: {
         ...(role === "verifier" ? {} : { not: { required: ["head"] } }),
+        ...(role === "deployer" ? {} : { not: { required: ["deploy"] } }),
         oneOf: Object.entries(ROUTES[role]).map(([status, r]) => ({
           properties: { status: { const: status }, next: { const: r.next }, needs: status === "needs-user" ? { type: "string", minLength: 1 } : { type: "null" } },
           ...(needsHead({ role, status }) ? { required: ["head"] } : {}),

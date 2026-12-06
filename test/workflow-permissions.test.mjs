@@ -61,6 +61,7 @@ test("local provider profiles are shared by worktrees and isolated from other cl
   ]);
   const agy = apm(repo, "init", "agy", "--example");
   assert.ok(JSON.parse(fs.readFileSync(agy)).roles.implementer.allow.includes("command(npm run typecheck)"));
+  assert.ok(JSON.parse(fs.readFileSync(agy)).roles.deployer.allow.includes("command({deploy})"));
   const claude = JSON.parse(fs.readFileSync(apm(other, "init", "claude", "--example")));
   assert.ok(claude.permissions.allow.includes("Bash(git push:*)"));
   assert.equal(JSON.parse(fs.readFileSync(apm(repo, "init", "codex", "--example"))).networkAccess, true);
@@ -76,11 +77,15 @@ test("local provider profiles are shared by worktrees and isolated from other cl
   assert.ok(active.allow.includes("command(npm test)"));
   assert.ok(active.allow.includes("command(npm run apm-local-test)"));
   assert.ok(active.deny.includes("command(git push)"));
-  for (const role of ["lander", "verifier", "reviewer", "planner"]) {
+  for (const role of ["lander", "deployer", "verifier", "reviewer", "planner"]) {
     const run = render(role);
     assert.equal(run.status, 0, run.stderr);
     assert.ok(!JSON.parse(fs.readFileSync(run.stdout.trim())).permissions.allow.includes("command(npm run apm-local-test)"));
   }
+  fs.writeFileSync(agy, JSON.stringify({ roles: { deployer: { allow: ["command(npm run apm-local-deploy)"] } } }));
+  const dep = render("deployer");
+  assert.equal(dep.status, 0, dep.stderr);
+  assert.ok(JSON.parse(fs.readFileSync(dep.stdout.trim())).permissions.allow.includes("command(npm run apm-local-deploy)"));
   fs.writeFileSync(agy, '{"roles":{"verifier":{"allow":["command(npm test)"]}}}');
   assert.notEqual(render("implementer").status, 0);
   assert.equal(render("verifier").status, 0);
