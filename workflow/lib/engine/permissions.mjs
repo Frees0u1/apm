@@ -55,6 +55,7 @@ export async function brokerRequests(engine, r, agent, backend) {
   const requests = Array.isArray(agent?.requests) ? agent.requests.filter((q) => q?.id) : [];
   if (!requests.length) return agent?.pendingPermissions ?? 0;
   const seen = { ...(r.permissions || {}) };
+  const asks = { ...(r.asks || {}) };
   let left = 0;
   for (const q of requests) {
     if (seen[q.id] === "pending") {
@@ -72,9 +73,31 @@ export async function brokerRequests(engine, r, agent, backend) {
       }
     } else {
       seen[q.id] = "pending";
+      // What the maintainer is asked (the board's "Waits on you"), and the grant "Always allow" would write.
+      asks[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q), at: new Date(engine.now()).toISOString() };
       left++;
     }
   }
-  updateRun(engine.dir, r.run, { permissions: seen }, engine.now());
+  updateRun(engine.dir, r.run, { permissions: seen, asks }, engine.now());
   return left;
+}
+
+export const PERMISSION_ANSWERS = ["deny", "once", "always"];
+
+// The maintainer's answer to a request the broker left pending (the board's Deny / Allow once / Always allow):
+// "always" first writes a grant for the run's role (alwaysAllow, applied under every profile), then the request is
+// answered on the backend, recorded on the run and logged with who answered. Throws when the request is not pending.
+export async function answerPermission(engine, run, requestId, answer, { by, backend }) {
+  if (!PERMISSION_ANSWERS.includes(answer)) throw new Error(`answer is one of ${PERMISSION_ANSWERS.join(", ")}`);
+  const r = readRun(engine.dir, run);
+  if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
+  if (r.permissions?.[requestId] !== "pending") throw Object.assign(new Error(`run ${run} has no pending request ${requestId}`), { code: "NOT_PENDING" });
+  const ask = r.asks?.[requestId] ?? null;
+  const grant = answer === "always" ? alwaysAllow(engine, { run }, { id: requestId }, { by, pattern: ask?.pattern ?? null }) : null;
+  const response = answer === "deny" ? { behavior: "deny", message: `The maintainer (${by}) denied this. Say so in your report instead of working around it.` } : { behavior: "allow" };
+  await backend.respondToPermission(r.backend, requestId, response);
+  const { [requestId]: _answered, ...asks } = r.asks || {};
+  updateRun(engine.dir, run, { permissions: { ...r.permissions, [requestId]: answer === "deny" ? "deny" : "approve" }, asks }, engine.now());
+  appendEvent(engine.dir, { kind: "permission.answer", run, request: requestId, answer, by, subject: ask?.subject ?? null, ...(grant ? { grant: grant.id } : {}) }, engine.now());
+  return { run, request: requestId, answer, grant };
 }

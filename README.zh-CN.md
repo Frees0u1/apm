@@ -40,7 +40,7 @@ APM（Agent Program Manager）承担技术项目经理（TPM）的协调工作�
 - **支持后台运行、机器人身份和用量统计。** 可以交互式运行监工，也能用 `apm-flow dispatch` 定时运行。每个角色有一份按能力列出的权限策略，按智能体分别编译（`apm-flow permissions policy`），权限代理批准策略内的请求、拒绝角色明显不该做的事，其余交给你决定（“始终允许”会记一条授权），用 GitHub App 区分智能体身份（令牌无法生成时直接报错，绝不悄悄退回你自己的登录），再通过 `apm-flow stats` 查看各角色的工时、用量和估算成本。
 - **一条命令初始化仓库。** `apm-flow setup` 检查环境、写入配置、同步标签、安装技能并运行 doctor。
 - **配置档（profile）与运行时覆盖。** 运行策略放在检出目录之外的本地配置档里，用 `apm-flow profile use <name>` 一步切换；仓库可以提供模板供复制（`apm-flow profile new <name> --from repo:<template>`，工具包自带 `balanced`、`claude-only`、`codebuddy-only`、`frugal`）。用 `apm-flow override` 临时改一个值，用 `apm-flow pause` 暂停派发，用 `apm-flow defer` 带原因推迟 Issue，用 `apm-flow config explain` 查看每个值来自哪一层。`.github/apm.yml` 不再被读取：`apm-flow migrate` 一次性导入它和 v1 状态文件（暂停、冷却、推迟、保留、仍在运行的智能体）；仓库事实仍只写在该文件里时会拒绝迁移（[详情](docs/configuration.md#profiles-overrides-and-the-runtime-layer)）。
-- **可选的 Paseo 看板。** 按仓库查看任务、阻塞项和活跃智能体，打开 PR 摘要、批准具体提交或接受设计稿，也可以预览带截图的新需求和查看用量统计。
+- **可选的 Paseo 看板。** 按仓库查看任务、阻塞项和活跃智能体，在 **APM** 面板里查看引擎状态、处理等你回应的事项（决策、权限请求）并修改运行设置，打开 PR 摘要、批准具体提交或接受设计稿，也可以预览带截图的新需求和查看用量统计。
 
 ## 快速开始
 

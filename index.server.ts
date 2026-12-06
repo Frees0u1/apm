@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  acceptDesign, agentStats, apmSettings, apmView, approvePr, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, overseerItems, overseers, prSummary,
+  acceptDesign, agentStats, apmSettings, apmView, approvePr, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, undoRequest, whoami,
+  configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
+  profileUse, providerPause, runCancel, runGet, runRetry, runsFeed, runtimeDone, runtimeExtend, runtimeFeed, runtimeRelease,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -16,9 +18,9 @@ import { clearFormatCache, repoFormats as formatsOf } from "./server/formats";
 import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
 import { remoteRepo } from "./server/logic";
-import { readOverseers } from "./server/overseer";
 import { createStats, primaryOf, runBundled } from "./server/stats";
-import { createEngineHost, runEngineTick } from "./server/engine-host";
+import { createEngineHost, runCli, runEngineTick } from "./server/engine-host";
+import { createApm, type Part } from "./server/apm";
 import { connectBoard } from "./server/paseo-connection";
 
 const run = promisify(execFile);
@@ -111,6 +113,55 @@ export default function contribute(server: PluginServerContext) {
     log: (m) => console.warn(m),
   });
   void engines.start();
+  // The APM status panel (docs/architecture-v2/06): reads and writes through the bundled apm-flow in the checkout.
+  const apm = createApm({
+    checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
+    host: (repo) => engines.status().find((r) => r.repo === repo) ?? null,
+    cli: async (checkout, args) => (await runCli(checkout, args)).stdout,
+    checkRepo,
+    login: ghWhoami,
+    nudge: () => engines.nudge(),
+    createOverseer: async ({ repo, cwd, provider, model, thinking }) => {
+      const api = await paseoApi();
+      const id = model || (await api.providers.listModels(provider)).models?.find((m) => m.isDefault)?.id || (await api.providers.listModels(provider)).models?.[0]?.id;
+      if (!id) throw new Error(`Paseo lists no model for ${provider}.`);
+      const handle = await api.agents.create({
+        cwd, prompt: `Run the apm-overseer skill for ${repo}: answer the engine's decision requests and keep the maintainer's rules.`, title: `[apm:overseer] ${repo}`,
+        config: { provider: `${provider}/${id}`, ...(thinking ? { thinkingOptionId: thinking } : {}) }, labels: { "apm.repo": repo, "apm.role": "overseer" },
+      });
+      return handle.id;
+    },
+    now: Date.now,
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+  });
+  const watchPart = (part: Part) => ({ repo }: { repo: string }, { push, signal }: { push(e: unknown): Promise<void>; signal: AbortSignal }) => {
+    void apm.watch(repo, part, push, signal).catch((e) => console.warn(`apm ${part} ${repo}: ${(e as Error).message}`));
+  };
+  server.handle(engineStatus, watchPart("status"));
+  server.handle(inbox, watchPart("inbox"));
+  server.handle(runsFeed, watchPart("runs"));
+  server.handle(runtimeFeed, watchPart("runtime"));
+  server.handle(configGet, ({ repo }) => apm.config(repo));
+  server.handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
+  server.handle(runGet, ({ repo, run }) => apm.run(repo, run));
+  server.handle(profileDiff, ({ repo, a, b }) => apm.diff(repo, a, b));
+  server.handle(profileExport, ({ repo, name }) => apm.exportProfile(repo, name));
+  server.handle(decideRpc, ({ repo, id, option, note }) => apm.decide(repo, id, option, note));
+  server.handle(permissionRespond, ({ repo, run, request, answer }) => apm.permission(repo, run, request, answer));
+  server.handle(runRetry, ({ repo, run }) => apm.retry(repo, run));
+  server.handle(runCancel, ({ repo, run }) => apm.cancel(repo, run));
+  server.handle(providerPause, ({ repo, provider, pause, reason }) => apm.pause(repo, { provider, pause, reason }));
+  server.handle(engineTickNow, ({ repo }) => apm.tickNow(repo));
+  server.handle(overseerStart, ({ repo }) => apm.startOverseer(repo));
+  server.handle(runtimeRelease, ({ repo, id }) => apm.release(repo, id));
+  server.handle(runtimeDone, ({ repo, id }) => apm.release(repo, id));
+  server.handle(runtimeExtend, ({ repo, id, for: f }) => apm.extend(repo, id, f));
+  server.handle(profileUse, ({ repo, name }) => apm.use(repo, name));
+  server.handle(profileNew, ({ repo, name, from }) => apm.newProfile(repo, name, from));
+  server.handle(profileSave, ({ repo, name, changes }) => apm.save(repo, name, changes));
+  server.handle(overrideAdd, ({ repo, key, value, for: f, reason }) => apm.override(repo, key, value, f, reason));
+  server.handle(grantRevoke, ({ repo, id }) => apm.revoke(repo, id));
   // Hook events are hints only (spike S1): an APM run's turn, close or permission request ticks the engines early.
   const isRun = (agent: { metadata?: Record<string, unknown> }) => typeof agent.metadata?.["apm.run"] === "string";
   const stopHook = server.addHook("agent.turn.after", async (payload, { paseo }) => {
@@ -207,16 +258,6 @@ export default function contribute(server: PluginServerContext) {
     return { ok: true as const };
   });
   server.handle(prSummary, ({ repo, number }) => board.summarize(repo, number));
-  // Each repository's overseer, from this host's state directory (docs/design.md section 7).
-  server.handle(overseers, async () => {
-    const { repos } = await readSettings();
-    return { overseers: await readOverseers(repos) };
-  });
-  server.handle(overseerItems, async ({ repo }) => {
-    await checkRepo(repo); // only configured repositories, before touching the state directory
-    const [o] = await readOverseers([repo]);
-    return { open: await board.openDispatched(repo, o.dispatched) };
-  });
   server.handle(agentStats, (input, { paseo }) => stats.agentStats(paseo, input));
   server.handle(statsCheckouts, (_input, { paseo }) => stats.checkouts(paseo));
   server.handle(checkCheckouts, ({ checkouts }) => stats.check(checkouts));

@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { deriveOverseer } from "../server/overseer.ts";
 import { overlay, parseConfig, validateConfig } from "../workflow/lib/config.mjs";
 import { dispatch, nextJob } from "../workflow/lib/dispatch.mjs";
 import { isRateLimited, parseRetryAt, rateLimitReason } from "../workflow/lib/protocol.mjs";
@@ -148,13 +147,6 @@ test("quota exhaustion: names every provider, skip reason and earliest reset tim
     assert.equal(gate.status, "paused");
     const pausedContent = fs.readFileSync(path.join(dir, "PAUSED"), "utf8");
     assert.match(pausedContent, /all providers unavailable:.*earliest reset 2026-12-05T14:20:00Z/);
-
-    // Board OverseerSheet reads PAUSED verbatim (read-only contract).
-    const board = deriveOverseer("acme/widgets", dir, {
-      pausedDispatch: null, paused: pausedContent, overseer: null, watch: null, dispatch: null, dispatchLog: null, agents: [], handled: [], quotas: [],
-    }, t0);
-    assert.equal(board.state, "paused");
-    assert.equal(board.quota, pausedContent.trim());
 
     // Auto-recovery once earliest reset (+20m) passes: PAUSED is cleared automatically!
     const stillPaused = evaluateQuotaGate(cfg, dir, "implementer", { now: t0 + 10 * 60_000 });

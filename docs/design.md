@@ -10,7 +10,7 @@ The file has three pages, because the Starter plan allows no more:
 
 Colors are bound to the variable collections `Paseo theme / Light` and `Paseo theme / Dark`. Starter allows one mode per collection, so dark frames bind to the Dark collection instead of switching modes. On a Professional plan the two collections can be merged into one collection with Light/Dark modes.
 
-APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by what they wait on), and **Settings**. Section 8 adds a fourth, **Stats** (agent statistics).
+APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by what they wait on), and **Settings**. Section 8 adds a fourth, **Stats** (agent statistics), and section 9 a fifth, **APM** (the engine's status panel); the gear is **Board settings**.
 
 This document is the visual and interaction spec. A static prototype that renders every frame described here is at `docs/design/prototype.html`, using real Paseo token values. Open it with query params: `?theme=light|dark&view=tasks|reviews|settings|onboard|states|avatars&compact=1&drag=1&sheet=1&col=<state>&agents=1`; the New request views and their params are listed in section 6, the repository lanes views in section 7, the agent statistics views in section 8. The screenshots in `docs/design/` were taken from it.
 
@@ -798,6 +798,8 @@ Both boards become a grid: columns across, one **lane** per repository down. Col
 
 ### 7.3 The overseer chip
 
+> Superseded by the engine chip (9.2) in architecture v2. The overseer chip and its server (`server/overseer.ts`, `apm.overseers`) are gone; this section is kept for the history of #43.
+
 One pressable, outlined element (1px `border`, radius 6, 28 high, 32 on compact; hitSlop to 44 on touch; `surface0` fill), so it reads as a control and not as another card:
 
 `[icon] State` `detail` `|` `12 dispatched`
@@ -830,6 +832,8 @@ States, derived on the board's server from the repository's state directory on t
 Edge states: while the status loads, the chip is a `surface2` block of its size; if the status cannot be read (the RPC failed), the chip says `Status unavailable` with `AlertCircle`, muted, and the lane and its cards are unaffected.
 
 ### 7.4 The overseer sheet
+
+> Replaced by the APM panel (section 9) in architecture v2.
 
 A host `Modal`: a bottom sheet on compact, a 560-wide dialog on wide. Title `Overseer`, the repository as the subtitle. Read-only.
 
@@ -1019,3 +1023,50 @@ Frame: `stats-states-wide-light.png`.
 3. `server/stats.ts`: checkout discovery (workspaces, override), the child process with timeout, the cache and in-flight map, issue titles; tests with a fake `PaseoApi`, a fake runner and a fixture JSON.
 4. `client/`: the `Stats` segment and view (wide and compact), the PR summary section, the Settings section, the states in 8.7, the accessibility in 8.2.
 5. README (the Stats view, what it reads, the estimate caveat), OVERVIEW, CHANGELOG; `docs/reports/agent-stats.md` slice 1 marked done.
+
+## 9. The APM panel (architecture v2)
+
+The engine's status panel, specified in [architecture-v2/06](architecture-v2/06-status-panel-design.md) with its Figma file ([architecture-v2 README](architecture-v2/README.md#status-panel-figma)). It replaces the overseer chip and sheet (7.3, 7.4). This section records what the board implements; 06 holds the reasoning and the decisions.
+
+### 9.1 Where it lives
+
+- A fourth toolbar segment, **APM**, after Stats. It opens the panel on the repository last shown (the first one at first), with a repository picker as in Stats (8.2).
+- The lane header's chip is the **engine chip** (9.2); pressing it opens the panel on that repository, Status tab.
+- Tabs `Status | Settings` as a segmented control under the toolbar (32 high, hit area 44 on touch). The board's gear is labeled **Board settings** so it cannot be confused with the Settings tab, which holds the repository's run configuration on this host.
+- Wide: max width 1120; Status has two columns (2/3, 1/3). Compact: one column, inbox first; Runs as two-line rows; the confirm and override dialogs are bottom sheets.
+
+### 9.2 The engine chip
+
+One outlined pressable (1px `border`, radius 6, 28 high, 32 on compact, `surface0`): `[icon] State · profile | N runs · M wait`.
+
+- **State:** icon at 14 and word at 12/600 in the state's color, from the same rules as the panel header (9.3): Running (`Activity`, success), Paused (`CirclePause`, warning), Stopped (`CircleStop`, muted), Error (`AlertCircle`, danger), Overseer missing (`UserX`, warning), Not set up (`CircleHelp`, muted).
+- **Profile** (wide only), 12/500 muted.
+- **Counts:** runs that are queued, starting, running or waiting, then the items in Waits on you in `statusDanger` text (left out at 0).
+- Loading: a `surface2` block. Unreadable: `Status unavailable` with `AlertCircle`, muted, still pressable. The lane and its cards never depend on it.
+- Accessible label: "APM engine of acme/api: Running, profile frugal, 3 runs, 2 waiting on you. Open the APM panel".
+
+### 9.3 Status tab
+
+- **Header:** state icon at 18 and word at 16/600, the detail line (`tick 12 s ago · overseer idle`), the profile chip (`frugal · 2 overrides`, opens Settings) and the state's actions: Pause all / Resume, Retry now (error), Start overseer (overseer missing: a Paseo agent in the checkout on the profile's overseer provider and model), Open overseer, Set up (not set up: a sheet with the commands). A stale panel (the last tick failed) keeps its data and says since when. A failed preflight adds one row per failed check with a `statusWarning` 1px outline and the fix.
+- **Waits on you** (the lead block): decisions with their options as small buttons; permission requests with **Deny** (danger outline), **Allow once** and **Always allow**, which asks once more in place ("Allow for implementer in all profiles") before it writes a grant; reviews (Verdict:Pass, not yet approved) with **Open in Reviews**; PRs with no verdict and no verifier with **Start now** (ticks the engine). Empty: "Nothing waits on you."
+- **Runs:** filter pills Active, Needs attention, All (24 h); wide is a table (avatar, role and target, provider and model, state pill, age, started by), compact two-line rows. State pills use the tint families (1.1.1): `running` working, `waiting` blocked, `lost` and `no report` a `statusDanger` outline, the rest muted. A row opens the run sheet: the timeline from `events.jsonl`, the delivery sources the engine checked, Retry (failed, lost, no report, cancelled), Cancel (in two steps) and Open conversation.
+- **Providers:** allowed or not in the profile, running count, quota windows as thin meters (`5h 41% · resets 17:20`), and Pause provider / Resume.
+- **Runtime:** pauses, holds, deferrals and rules with reason, author and expiry; Release, Extend (+1 h), Mark done. Expired entries stay 10 minutes, struck through.
+- **Capacity:** `implementer 2/3 · verifier 1/2 · …` on one line.
+
+### 9.4 Settings tab
+
+- **Profile bar:** one card per local profile and repository template (`Active` with a check; Switch, or Create from template), New profile, Diff, Suggest as template (exports the profile and opens a New request with it; copies it when requests are unavailable). Switching first shows the diff, then the toast "Switched to X · takes effect within 30 s". Compact: a picker row.
+- **Overrides strip:** one chip per active override (`capacity.implementer = 1 · until 18:00 · by alice · land one at a time ✕`) with a `statusWarning` 1px outline; ✕ removes it.
+- **Effective config:** groups Providers and policy, Roles and models, Capacity, Quota, Review, Permissions, Engine and notify, then **From the repository** (read-only, "change by PR"). Wide has a group list on the left as a filter, with the override count per group. Each row: key and doc, the value (a switch for booleans, a text field otherwise, an `edited` marker and inline schema errors), the source badge (9.4.1) and a row menu: Change in profile, Override for a while…, Reset to base (or Remove the override), Explain (the chain from `config explain`).
+- **Permissions** lists the grants with the badge `grant · all profiles` and Revoke in two steps.
+- **Saving:** edits collect in a sticky footer (`3 changes to frugal`, Discard, Review and save). The confirm dialog lists each change old → new with the layer it writes to and its errors; Save (`accent`) is disabled while any exists. Success: the toast "Saved to X"; failure: an inline error with Retry. Writes go to the local profile (`profile edit`), never to a committed file.
+- **Override dialog:** new value, For (1 h, 2 h, Until 09:00, Custom: `45m`, `3h`, `1d` or a time), a reason (required); it writes a runtime entry, and says the profile value comes back when it expires.
+
+#### 9.4.1 The source badge
+
+12/500 text on `surface2`, radius 4, 20 high, padding 6: `kit` and `repo` muted, `profile: <name>` and `grant · all profiles` in `foreground`, `override · until 18:00` in `statusWarning` with a 1px `statusWarning` outline. On compact it sits under the value. It names the layer that set the value, so a value is never shown without where it came from.
+
+### 9.5 Data
+
+The board's server (`server/apm.ts`) cannot import the engine (the plugin boundary), so it runs the bundled `apm-flow` in the repository's checkout, as the engine host does: `engine panel --json` once per 3 s per repository, shared by the four subscriptions `apm.engine.status`, `apm.inbox`, `apm.runs` and `apm.runtime` (pushed every 10 s and right after a write); `config --sources --json`, `profile ls --json` and `permissions ls --json` for `apm.config.get`. Every write checks that the repository is selected in Board settings, validates config values with the shared schema, and runs the CLI command with `--by <gh login>`, so the event in `events.jsonl` names the maintainer: `decide`, `engine permission`, `engine retry|cancel`, `pause`/`resume`, `runtime rm|extend`, `profile use|new|edit`, `override add`, `permissions revoke`.

@@ -1,0 +1,711 @@
+// The APM status panel (docs/design.md section 9, docs/architecture-v2/06): the engine chip in each lane header, the
+// APM view with its Status and Settings tabs, and the Status tab. Settings is in ApmSettings.tsx. Every read is a
+// subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
+import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
+import { copyText, Icon, ScrollView, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Pressable, Text, View } from "react-native";
+import {
+  ago, apmView, canCancel, canRetry, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
+  overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runPill, runRetry, runsFeed, runtimeAction, runtimeDone, runtimeExtend,
+  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, type EngineStatus, type Inbox, type InboxItem, type ProviderBlock, type RunFilter, type RunRow, type RuntimeEntry,
+} from "../shared/contracts";
+import { ApmSettingsTab } from "./ApmSettings";
+import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, type PressState } from "./kit";
+import { cachedTone, stateFamily } from "./tint";
+
+export type ApmTab = "status" | "settings";
+const gh = (repo: string, n: number, pr: boolean) => `https://github.com/${repo}/${pr ? "pull" : "issues"}/${n}`;
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+/* ---------- Data ---------- */
+
+// The latest event of a subscription, with its connection state. A new repository starts empty.
+function useFeed<T>(sub: Parameters<typeof useSubscription>[0], repo: string) {
+  const [data, setData] = useState<{ repo: string; value: T } | null>(null);
+  const state = useSubscription(sub, { repo }, (e) => setData({ repo, value: e as T }));
+  return { data: data?.repo === repo ? data.value : null, state };
+}
+export const useEngineStatus = (repo: string) => useFeed<EngineStatus>(engineStatus as never, repo);
+
+// Runs a write, shows what it said as a toast (or the error), and tracks which one is busy.
+function useAct(toast: ToastApi) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const act = async (key: string, fn: () => Promise<{ message?: string }>, done?: string) => {
+    setBusy(key);
+    try {
+      const r = await fn();
+      toast.show(done ?? r.message ?? "Done", { variant: "success" });
+      return true;
+    } catch (e) {
+      toast.error(msg(e));
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  };
+  return { busy, act };
+}
+export type Act = ReturnType<typeof useAct>;
+
+/* ---------- Lane chip (9.1) ---------- */
+
+// [icon] State · profile | N runs · M wait. Compact drops the profile; the panel has it.
+export function EngineChip({ repo, onOpen }: { repo: string; onOpen(): void }) {
+  const { c, compact, touch } = useUi();
+  const { data, state } = useEngineStatus(repo);
+  const height = compact ? 32 : 28;
+  const now = Date.now();
+  if (!data) {
+    if (state.status === "error") {
+      return (
+        <Pressable accessibilityRole="button" accessibilityLabel={`APM status of ${repo} unavailable. Open the APM panel`} onPress={onOpen}
+          style={{ height, paddingHorizontal: 8, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <Icon name="AlertCircle" size={14} color={c.foregroundMuted} />
+          <Text style={{ fontSize: 12, fontWeight: "600", color: c.foregroundMuted }}>Status unavailable</Text>
+        </Pressable>
+      );
+    }
+    return <View accessibilityLabel={`Loading the APM status of ${repo}`} aria-busy style={{ width: 160, height, borderRadius: 6, backgroundColor: c.surface2 }} />;
+  }
+  const h = engineHeader(data, now);
+  const s = ENGINE[h.state];
+  const profile = compact ? null : data.panel?.profile.name;
+  return (
+    <Pressable accessibilityRole="button" onPress={onOpen} hitSlop={touch ? 8 : 2}
+      accessibilityLabel={`APM engine of ${repo}: ${s.word}${profile ? `, profile ${profile}` : ""}, ${plural(data.counts.runs, "run")}, ${data.counts.waits} waiting on you. Open the APM panel`}
+      style={(st) => ({
+        height, paddingHorizontal: 8, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
+        backgroundColor: (st as PressState).hovered || st.pressed ? c.surface2 : c.surface0, opacity: st.pressed ? 0.85 : 1,
+      })}>
+      <Icon name={s.icon} size={14} color={c[s.color]} />
+      <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "600", color: c[s.color] }}>{s.word}</Text>
+      {profile ? <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>· {profile}</Text> : null}
+      <View style={{ width: 1, height: 14, backgroundColor: c.border }} />
+      <Text style={{ fontSize: 12, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{data.counts.runs}</Text>
+      <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, marginLeft: -2 }}>{data.counts.runs === 1 ? "run" : "runs"}</Text>
+      {data.counts.waits ? (
+        <>
+          <Text style={{ fontSize: 12, fontWeight: "600", color: c.statusDanger, fontVariant: TABULAR }}>· {data.counts.waits}</Text>
+          <Text style={{ fontSize: 12, fontWeight: "500", color: c.statusDanger, marginLeft: -2 }}>wait</Text>
+        </>
+      ) : null}
+    </Pressable>
+  );
+}
+
+/* ---------- Collapsed lanes (docs/design.md 7.1) ---------- */
+
+const same = (a: string[], b: string[]) => [...a].sort().join("\0") === [...b].sort().join("\0");
+// Collapsed lanes, kept in their own settings document (apm-view), so the Settings form never conflicts with them.
+// The toggle shows at once and one save at a time writes the latest choice (3 tries on a lost race).
+export function useCollapsed() {
+  const store = useSettings(apmView);
+  const saved = store.status === "ready" ? store.values.collapsed : null;
+  const [want, setWant] = useState<string[] | null>(null);
+  const [settled, setSettled] = useState(0);
+  const busy = useRef(false);
+  const tries = useRef(0);
+  const revision = store.status === "ready" ? store.revision : null;
+  useEffect(() => {
+    if (!want || store.status !== "ready" || busy.current) return;
+    if (same(want, store.values.collapsed)) { setWant(null); return; }
+    if (tries.current >= 3) return;
+    busy.current = true;
+    tries.current += 1;
+    void store.save({ collapsed: want }, store.revision)
+      .then((ok) => (ok ? undefined : store.reload()))
+      .catch(() => undefined)
+      .finally(() => { busy.current = false; setSettled((n) => n + 1); });
+  }, [want, revision, settled]); // eslint-disable-line react-hooks/exhaustive-deps -- store is read fresh each render
+  const collapsed = want ?? saved ?? [];
+  const toggle = (repo: string) => {
+    tries.current = 0;
+    setWant((cur) => {
+      const base = cur ?? saved ?? [];
+      return base.includes(repo) ? base.filter((r) => r !== repo) : [...base, repo];
+    });
+  };
+  return { isCollapsed: (repo: string) => collapsed.includes(repo), toggle };
+}
+
+/* ---------- The APM view (9.2) ---------- */
+
+export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): void; tab: ApmTab; onTab(t: ApmTab): void; openAgent?: (agentId: string) => void; onOpenReviews(): void }) {
+  const { c, compact } = useUi();
+  const toast = useToast();
+  const [picking, setPicking] = useState(false);
+  const repo = p.repos.includes(p.repo) ? p.repo : p.repos[0];
+  const tabs = (
+    <View accessibilityRole="tablist" style={{ flexDirection: "row", backgroundColor: c.surface2, borderRadius: 8, padding: 2 }}>
+      {(["status", "settings"] as const).map((t) => {
+        const on = p.tab === t;
+        return (
+          <Pressable key={t} accessibilityRole="tab" aria-selected={on} onPress={() => p.onTab(t)} hitSlop={compact ? 6 : { top: 4, bottom: 4 }}
+            style={({ pressed }) => ({ height: compact ? 32 : 28, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, justifyContent: "center",
+              borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent", opacity: pressed ? 0.85 : 1 })}>
+            <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{t === "status" ? "Status" : "Settings"}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+  const picker = (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)} disabled={p.repos.length < 2}
+      style={({ pressed }) => ({ minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6, opacity: pressed ? 0.85 : 1 })}>
+      <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{repo}</Text>
+      {p.repos.length > 1 ? <Icon name="ChevronDown" size={14} color={c.foregroundMuted} /> : null}
+    </Pressable>
+  );
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: compact ? 12 : 24, paddingTop: compact ? 12 : 16, paddingBottom: compact ? 4 : 8, width: "100%", maxWidth: 1120 + 48, alignSelf: "center" }}>
+        {compact ? picker : tabs}
+        <View style={{ flex: 1 }} />
+        {compact ? tabs : picker}
+      </View>
+      {p.tab === "status"
+        ? <StatusTab key={repo} repo={repo} toast={toast} openAgent={p.openAgent} onSettings={() => p.onTab("settings")} onOpenReviews={p.onOpenReviews} />
+        : <ApmSettingsTab key={repo} repo={repo} toast={toast} />}
+      <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: 8 }}>
+        {p.repos.map((r) => <PickRow key={r} label={r} current={r === repo} onPress={() => { setPicking(false); p.onRepo(r); }} />)}
+      </Sheet>
+    </View>
+  );
+}
+
+/* ---------- Status tab (9.3) ---------- */
+
+function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: string) => void; onSettings(): void; onOpenReviews(): void }) {
+  const { compact } = useUi();
+  const status = useEngineStatus(p.repo);
+  const box = useFeed<Inbox>(inbox as never, p.repo);
+  const runs = useFeed<{ runs: RunRow[]; error: string | null }>(runsFeed as never, p.repo);
+  const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, p.repo);
+  const a = useAct(p.toast);
+  const [sheet, setSheet] = useState<RunRow | null>(null);
+  const lost = status.state.status === "error" && !status.data;
+  const left = (
+    <>
+      <WaitsOnYou repo={p.repo} data={box.data} status={status.data} a={a} onOpenReviews={p.onOpenReviews} />
+      <Runs data={runs.data?.runs ?? null} onOpen={setSheet} />
+    </>
+  );
+  const right = (
+    <>
+      <Providers data={status.data} repo={p.repo} a={a} />
+      <Capacity data={status.data} onSettings={p.onSettings} />
+      <Runtime repo={p.repo} entries={runtime.data?.entries ?? null} error={runtime.data?.error ?? null} a={a} />
+    </>
+  );
+  return (
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: compact ? 12 : 24, paddingTop: 8, paddingBottom: 32 }}>
+      <View style={{ width: "100%", maxWidth: 1120, alignSelf: "center", gap: compact ? 16 : 24 }}>
+        {lost ? <Banner text={`Couldn't read the APM status: ${msg(status.state.status === "error" ? status.state.error : "")}`} /> : null}
+        <Header repo={p.repo} data={status.data} a={a} openAgent={p.openAgent} onSettings={p.onSettings} />
+        {compact ? <View style={{ gap: 16 }}>{left}{right}</View> : (
+          <View style={{ flexDirection: "row", gap: 24, alignItems: "flex-start" }}>
+            <View style={{ flex: 2, gap: 24, minWidth: 0 }}>{left}</View>
+            <View style={{ flex: 1, gap: 24, minWidth: 0 }}>{right}</View>
+          </View>
+        )}
+      </View>
+      <RunSheet repo={p.repo} run={sheet} a={a} toast={p.toast} openAgent={p.openAgent} onClose={() => setSheet(null)} />
+    </ScrollView>
+  );
+}
+
+function Title({ text, count, right }: { text: string; count?: number | string; right?: ReactNode }) {
+  const { c } = useUi();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 28 }}>
+      <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{text}</Text>
+      {count !== undefined ? <Text style={{ fontSize: 13, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{count}</Text> : null}
+      <View style={{ flex: 1 }} />
+      {right}
+    </View>
+  );
+}
+function Group({ children, outline }: { children: ReactNode; outline?: string }) {
+  const { c } = useUi();
+  return <View style={{ backgroundColor: c.surface1, borderRadius: 12, borderWidth: 1, borderColor: outline ?? c.border, overflow: "hidden" }}>{children}</View>;
+}
+function Row({ children, first, onPress, label }: { children: ReactNode; first?: boolean; onPress?(): void; label?: string }) {
+  const { c, compact } = useUi();
+  const style = { paddingHorizontal: 16, paddingVertical: 12, gap: 4, borderTopWidth: first ? 0 : 1, borderColor: c.border, minHeight: compact ? 48 : 44 } as const;
+  if (!onPress) return <View style={style}>{children}</View>;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+      style={(s) => ({ ...style, backgroundColor: (s as PressState).hovered || s.pressed ? c.surface2 : "transparent" })}>{children}</Pressable>
+  );
+}
+const Meta = ({ text }: { text: string }) => {
+  const { c } = useUi();
+  return <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{text}</Text>;
+};
+const Skeleton = ({ h = 44 }: { h?: number }) => {
+  const { c } = useUi();
+  return <View aria-busy style={{ height: h, borderRadius: 12, backgroundColor: c.surface2 }} />;
+};
+
+// The engine header (06 section 6.3 table): state, detail line, profile chip and the state's actions.
+function Header(p: { repo: string; data: EngineStatus | null; a: Act; openAgent?: (agentId: string) => void; onSettings(): void }) {
+  const { c, compact } = useUi();
+  const tick = useRpc(engineTickNow);
+  const pause = useRpc(providerPause);
+  const start = useRpc(overseerStart);
+  const [setup, setSetup] = useState(false);
+  if (!p.data) return <Skeleton h={72} />;
+  const now = Date.now();
+  const h = engineHeader(p.data, now);
+  const s = ENGINE[h.state];
+  const prof = p.data.panel?.profile;
+  const agentId = p.data.panel?.overseer?.agentId;
+  const busy = p.a.busy;
+  const actions: ReactNode[] = [];
+  if (h.state === "running") actions.push(<Btn key="pause" kind="secondary" label="Pause all" a11y="Pause dispatch in this repository" disabled={!!busy} onPress={() => void p.a.act("pause", () => pause({ repo: p.repo, pause: true }))} />);
+  if (h.state === "paused" || h.state === "stopped") actions.push(<Btn key="resume" kind="secondary" label="Resume" a11y="Resume dispatch" disabled={!!busy} onPress={() => void p.a.act("resume", () => pause({ repo: p.repo, pause: false }))} />);
+  if (h.state === "error") actions.push(<Btn key="retry" kind="secondary" label="Retry now" a11y="Tick the engine now" disabled={!!busy} onPress={() => void p.a.act("tick", () => tick({ repo: p.repo }))} />);
+  if (h.state === "overseer-missing") actions.push(<Btn key="start" kind="accent" label="Start overseer" a11y="Start the overseer agent" disabled={!!busy} onPress={() => void p.a.act("start", () => start({ repo: p.repo }))} />);
+  if (h.state === "unset") actions.push(<Btn key="setup" kind="secondary" label="Set up" a11y="How to set up APM here" onPress={() => setSetup(true)} />);
+  if (agentId && p.openAgent && h.state !== "overseer-missing") actions.push(<Btn key="open" kind="quiet" label="Open overseer" a11y="Open the overseer's conversation" onPress={() => p.openAgent!(agentId)} />);
+  const failed = p.data.panel?.preflight?.failed ?? [];
+  const host = p.data.panel?.health?.host;
+  return (
+    <View style={{ gap: 12 }}>
+      <Group outline={h.state === "error" ? c.statusDanger : undefined}>
+        <View style={{ padding: 16, gap: 12, flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center" }}>
+          <View style={{ flex: compact ? undefined : 1, gap: 4, minWidth: 0 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <Icon name={s.icon} size={18} color={c[s.color]} />
+              <Text style={{ fontSize: 16, fontWeight: "600", color: c[s.color] }}>{s.word}</Text>
+              {host && !compact ? <Text style={{ fontSize: 13, fontWeight: "500", color: c.foregroundMuted }}>· engine on {host}</Text> : null}
+            </View>
+            <Text selectable style={{ fontSize: 13, color: c.foregroundMuted }}>{h.line}</Text>
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            {prof ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Profile ${prof.name ?? "none"}, ${plural(prof.overrides, "override")}. Open Settings`} onPress={p.onSettings}
+                style={(st) => ({ minHeight: 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
+                  backgroundColor: (st as PressState).hovered || st.pressed ? c.surface2 : c.surface0 })}>
+                <Icon name="SlidersHorizontal" size={14} color={c.foregroundMuted} />
+                <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{prof.name ?? "no profile"}</Text>
+                {prof.overrides ? <Text style={{ fontSize: 13, fontWeight: "500", color: c.statusWarning }}>· {plural(prof.overrides, "override")}</Text> : null}
+              </Pressable>
+            ) : null}
+            {actions}
+          </View>
+        </View>
+      </Group>
+      {failed.map((f) => (
+        <View key={f.id} accessibilityRole="alert" style={{ borderWidth: 1, borderColor: c.statusWarning, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8, gap: 8, flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center" }}>
+          <View style={{ flexDirection: "row", gap: 8, alignItems: "center", flex: compact ? undefined : 1 }}>
+            <Icon name="TriangleAlert" size={16} color={c.statusWarning} />
+            <Text style={{ flexShrink: 1, fontSize: 13, color: c.foreground }}>Preflight: {f.detail}</Text>
+          </View>
+          {f.fix ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: c.surface2, borderRadius: 6, paddingLeft: 8, flexShrink: 1 }}>
+              <Text selectable numberOfLines={2} style={{ flexShrink: 1, fontFamily: MONO, fontSize: 12, color: c.foreground }}>{f.fix}</Text>
+              <IconButton icon="Copy" label="Copy the fix" onPress={() => void copyText(f.fix!).then(() => p.a.act("copy", async () => ({}), "Copied"))} />
+            </View>
+          ) : null}
+        </View>
+      ))}
+      <Sheet title="Set up APM here" open={setup} onOpenChange={setSetup} contentContainerStyle={{ gap: 12 }}>
+        <Text style={{ fontSize: 13, color: c.foreground }}>
+          {p.data.host?.checkout ? `The engine has not ticked in ${p.repo} yet. Run setup in its checkout:` : `This host has no checkout of ${p.repo}. Open one as a Paseo workspace, then run setup in it:`}
+        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: c.surface2, borderRadius: 6, paddingLeft: 8 }}>
+          <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: 12, color: c.foreground }}>apm-flow setup</Text>
+          <IconButton icon="Copy" label="Copy command" onPress={() => void copyText("apm-flow setup")} />
+        </View>
+      </Sheet>
+    </View>
+  );
+}
+
+// Waits on you (9.3.1): the lead element. Every row has an icon, one sentence and its action.
+function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus | null; a: Act; onOpenReviews(): void }) {
+  const { c, compact } = useUi();
+  const decide = useRpc(decideRpc);
+  const respond = useRpc(permissionRespond);
+  const tick = useRpc(engineTickNow);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
+  if (!p.data) return <View style={{ gap: 8 }}><Title text="Waits on you" /><Skeleton h={88} /></View>;
+  const items = inboxItems(p.data);
+  const shown = compact && !more ? items.slice(0, 2) : items;
+  const now = Date.now();
+  const verifier = p.status?.panel?.capacity.find((x) => x.role === "verifier");
+  const busy = p.a.busy;
+  const head = (icon: string, color: string, title: ReactNode, meta: string) => (
+    <View style={{ flexDirection: "row", gap: 12 }}>
+      <View style={{ paddingTop: 2 }}><Icon name={icon} size={16} color={color} /></View>
+      <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{title}</View>
+        <Meta text={meta} />
+      </View>
+    </View>
+  );
+  const strong = (t: string) => <Text style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}>{t}</Text>;
+  const actions = (children: ReactNode) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingLeft: 28, paddingTop: 4 }}>{children}</View>;
+  const row = (it: InboxItem, i: number) => {
+    if (it.kind === "permission") {
+      const q = it.ask;
+      const who = `${refText(q.ref, q.role)} ${q.role}`;
+      const always = confirm === it.key;
+      return (
+        <Row key={it.key} first={i === 0}>
+          {head("ShieldQuestion", c.statusDanger, <>{strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: 12, color: c.foreground, backgroundColor: c.surface2, borderRadius: 4, paddingHorizontal: 4 }}>{q.subject}</Text> : null}</>,
+            [q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null, q.rule ? `rule ${q.rule}` : null].filter(Boolean).join(" · "))}
+          {actions(<>
+            <DangerBtn label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
+            <Btn kind="secondary" label="Allow once" a11y={`Allow once: ${q.subject}`} disabled={!!busy} onPress={() => void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "once" }), "Allowed once")} />
+            <Btn kind={always ? "accent" : "secondary"} label={always ? `Allow ${q.pattern ?? q.subject} in all profiles` : "Always allow"} a11y={always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`} disabled={!!busy}
+              onPress={() => {
+                if (!always) return setConfirm(it.key);
+                setConfirm(null);
+                void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "always" }), `Allowed for ${q.role} in all profiles`);
+              }} />
+            {always ? <Btn kind="quiet" label="Cancel" a11y="Cancel" onPress={() => setConfirm(null)} /> : null}
+          </>)}
+        </Row>
+      );
+    }
+    if (it.kind === "decision") {
+      const d = it.decision;
+      const target = d.ref?.pr ? { n: d.ref.pr, pr: true } : d.ref?.issue ? { n: d.ref.issue, pr: false } : null;
+      return (
+        <Row key={it.key} first={i === 0}>
+          {head("CircleHelp", c.foreground, strong(d.question), `decision ${d.id} · ${ago(d.at, now)}`)}
+          {actions(<>
+            {d.options.map((o) => <Btn key={o.id} kind="secondary" label={`${o.id} · ${o.label}`} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy}
+              onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />)}
+            {target ? <Btn kind="quiet" label="Open" a11y={`Open ${target.pr ? "PR" : "issue"} #${target.n}`} onPress={() => open(gh(p.repo, target.n, target.pr))} /> : null}
+          </>)}
+        </Row>
+      );
+    }
+    if (it.kind === "noVerdict") {
+      return (
+        <Row key={it.key} first={i === 0}>
+          {head("CircleDashed", c.foregroundMuted, strong(`PR #${it.pr} has no verdict and no verifier`),
+            ["The engine starts one at the next free slot", verifier ? `verifier ${verifier.active}/${verifier.max} busy` : null, it.since ? ago(it.since, now) : null].filter(Boolean).join(" · "))}
+          {actions(<Btn kind="secondary" label="Start now" a11y={`Start a verifier for PR #${it.pr} now`} disabled={!!busy} onPress={() => void p.a.act(it.key, () => tick({ repo: p.repo }))} />)}
+        </Row>
+      );
+    }
+    return (
+      <Row key={it.key} first={i === 0}>
+        {head("Eye", c.foregroundMuted, strong(`PR #${it.pr} Verdict:Pass${it.head ? ` at ${it.head}` : ""}`), `${it.title ? `${it.title} · ` : ""}waits for your approval`)}
+        {actions(<Btn kind="quiet" label="Open in Reviews" a11y={`Open PR #${it.pr} in Reviews`} onPress={p.onOpenReviews} />)}
+      </Row>
+    );
+  };
+  return (
+    <View style={{ gap: 8 }}>
+      <Title text="Waits on you" count={items.length} />
+      {p.data.error ? <InlineError text={`Couldn't read what waits: ${p.data.error}`} /> : null}
+      {!items.length ? <Text style={{ fontSize: 13, color: c.foregroundMuted }}>Nothing waits on you.</Text> : (
+        <Group>
+          {shown.map(row)}
+          {shown.length < items.length ? (
+            <Row onPress={() => setMore(true)} label="Show every item">
+              <Meta text={`${items.length - shown.length} more · ${items.slice(shown.length).map((x) => (x.kind === "noVerdict" ? `PR #${x.pr} no verdict` : x.kind === "review" ? `PR #${x.pr} to approve` : x.kind === "decision" ? x.decision.id : "permission")).join(", ")}`} />
+            </Row>
+          ) : null}
+        </Group>
+      )}
+    </View>
+  );
+}
+
+function DangerBtn(p: { label: string; a11y: string; onPress(): void; disabled?: boolean }) {
+  const { c, touch } = useUi();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={p.a11y} disabled={p.disabled} onPress={p.onPress}
+      style={(s) => ({ minHeight: touch ? 44 : 32, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, borderColor: c.statusDanger, justifyContent: "center",
+        backgroundColor: (s as PressState).hovered || s.pressed ? c.surface2 : c.surface0, opacity: p.disabled ? 0.5 : 1 })}>
+      <Text style={{ fontSize: 13, fontWeight: "600", color: c.statusDanger }}>{p.label}</Text>
+    </Pressable>
+  );
+}
+
+// The run state pill (06 section 6.3): word plus icon; waiting and running take client/tint.ts families.
+export function StatePill({ state }: { state: string }) {
+  const { c, base } = useUi();
+  const pill = runPill(state);
+  const tone = pill.family ? cachedTone(base, stateFamily(pill.family)) : null;
+  const fg = pill.outline ? c[pill.outline] : tone ? c.foreground : c.foregroundMuted;
+  return (
+    <View accessibilityLabel={`State: ${pill.word}`} style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4, height: 24, paddingHorizontal: 8, borderRadius: 4, borderWidth: 1,
+      borderColor: pill.outline ? c[pill.outline] : tone ? tone.border : "transparent", backgroundColor: tone ? tone.chip : pill.outline ? c.surface0 : c.surface2 }}>
+      <Icon name={pill.icon} size={12} color={tone ? tone.dot : fg} />
+      <Text style={{ fontSize: 12, fontWeight: "600", color: fg }}>{pill.word}</Text>
+    </View>
+  );
+}
+
+// A provider's initials in a circle, outlined by the run's state (lost runs dashed), as the agent avatars (2.6).
+function RunAvatar({ r }: { r: RunRow }) {
+  const { c } = useUi();
+  const name = (r.provider ?? "?").split(":")[0];
+  const initials = name === "codebuddy" ? "CB" : name === "claude" ? "CL" : name === "agy" ? "AG" : name === "codex" ? "CX" : name.slice(0, 2).toUpperCase();
+  const pill = runPill(r.state);
+  const color = pill.outline ? c[pill.outline] : pill.family === "blocked" ? c.statusDanger : pill.family === "working" ? c.statusSuccess : c.border;
+  return (
+    <View style={{ width: 28, height: 28, borderRadius: 14, borderWidth: 1.5, borderStyle: r.state === "lost" ? "dashed" : "solid", borderColor: color, alignItems: "center", justifyContent: "center", backgroundColor: c.surface0 }}>
+      <Text style={{ fontSize: 12, fontWeight: "600", color: c.foreground }}>{initials}</Text>
+    </View>
+  );
+}
+
+const runTitle = (r: RunRow) => `${r.role} · ${refText(r.ref, r.role)}`;
+const runSub = (r: RunRow) => r.note ?? r.result?.summary ?? (r.delivery?.lastError ? `no report: ${r.delivery.lastError}` : "");
+const runAge = (r: RunRow, now: number) => ago(r.times.started ?? r.times.admitted ?? null, now).replace(" ago", "");
+
+// Runs (9.3.2): a table like Stats By role; two-line rows on compact.
+function Runs({ data, onOpen }: { data: RunRow[] | null; onOpen(r: RunRow): void }) {
+  const { c, compact } = useUi();
+  const [filter, setFilter] = useState<RunFilter>("active");
+  if (!data) return <View style={{ gap: 8 }}><Title text="Runs" /><Skeleton h={132} /></View>;
+  const now = Date.now();
+  const count = (f: RunFilter) => filterRuns(data, f).length;
+  const label = (f: RunFilter) => (f === "active" ? `Active ${count(f)}` : f === "attention" ? `Needs attention ${count(f)}` : "All · 24 h");
+  const shown = filterRuns(data, filter);
+  const pills = (
+    <View accessibilityRole="radiogroup" accessibilityLabel="Show runs" style={{ flexDirection: "row", backgroundColor: c.surface2, borderRadius: 8, padding: 2 }}>
+      {RUN_FILTERS.map((f) => {
+        const on = f === filter;
+        return (
+          <Pressable key={f} accessibilityRole="radio" aria-checked={on} accessibilityState={{ checked: on }} onPress={() => setFilter(f)} hitSlop={{ top: 6, bottom: 6 }}
+            style={{ height: 28, paddingHorizontal: compact ? 8 : 12, borderRadius: 6, borderWidth: 1, justifyContent: "center", borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent" }}>
+            <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted, fontVariant: TABULAR }}>{compact && f === "attention" ? `Attention ${count(f)}` : label(f)}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+  const head = (t: string, flex: number) => <Text style={{ flex, fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{t}</Text>;
+  return (
+    <View style={{ gap: 8 }}>
+      <Title text="Runs" count={shown.length} right={compact ? null : pills} />
+      {compact ? pills : null}
+      {!shown.length ? <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{filter === "attention" ? "No run needs attention." : filter === "active" ? "No run is active." : "No runs in the last 24 hours."}</Text> : (
+        <Group>
+          {compact ? null : (
+            <View style={{ flexDirection: "row", gap: 12, paddingHorizontal: 16, paddingVertical: 8, paddingLeft: 56 }}>
+              {head("Run", 3)}{head("Provider", 2)}{head("State", 2)}{head("Age", 1)}{head("Started by", 1.4)}
+            </View>
+          )}
+          {shown.map((r, i) => (
+            <Row key={r.run} first={compact && i === 0} onPress={() => onOpen(r)} label={`${runTitle(r)}, ${runPill(r.state).word}. Open details`}>
+              {compact ? (
+                <View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}>
+                  <RunAvatar r={r} />
+                  <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, fontWeight: "600", color: c.foreground }}>{runTitle(r)}</Text>
+                      <StatePill state={r.state} />
+                    </View>
+                    <Meta text={[r.provider, r.model, runAge(r, now), startedByText(r, null)].filter(Boolean).join(" · ")} />
+                  </View>
+                </View>
+              ) : (
+                <View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}>
+                  <RunAvatar r={r} />
+                  <View style={{ flex: 3, minWidth: 0 }}>
+                    <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}>{runTitle(r)}</Text>
+                    {runSub(r) ? <Text numberOfLines={1} style={{ fontSize: 12, color: c.foregroundMuted }}>{runSub(r)}</Text> : null}
+                  </View>
+                  <Text numberOfLines={1} style={{ flex: 2, fontSize: 13, color: c.foregroundMuted }}>{[r.provider, r.model].filter(Boolean).join(" · ")}</Text>
+                  <View style={{ flex: 2 }}><StatePill state={r.state} /></View>
+                  <Text style={{ flex: 1, fontSize: 13, color: c.foregroundMuted, fontVariant: TABULAR }}>{runAge(r, now)}</Text>
+                  <Text numberOfLines={1} style={{ flex: 1.4, fontSize: 13, color: c.foregroundMuted }}>{startedByText(r, null)}</Text>
+                </View>
+              )}
+            </Row>
+          ))}
+        </Group>
+      )}
+    </View>
+  );
+}
+
+type RunDetail = { run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; subject?: string; answer?: string }[] };
+const eventText = (e: RunDetail["events"][number]) =>
+  e.kind === "run" ? `${e.from ? `${e.from} → ` : ""}${e.to}${e.note ? ` · ${e.note}` : ""}`
+  : e.kind === "permission" ? `permission ${e.decision}: ${e.subject}`
+  : e.kind === "permission.answer" ? `${e.by} answered ${e.answer}: ${e.subject ?? ""}`
+  : e.kind === "run.cancel" ? `cancelled by ${e.by}` : e.kind === "run.retry" ? `retry queued by ${e.by}` : e.kind ?? "";
+
+// The run sheet (9.3.3): timeline, delivery sources, and Retry / Cancel / Open conversation.
+function RunSheet(p: { repo: string; run: RunRow | null; a: Act; toast: ToastApi; openAgent?: (agentId: string) => void; onClose(): void }) {
+  const { c } = useUi();
+  const get = useRpc(runGet);
+  const retry = useRpc(runRetry);
+  const cancel = useRpc(runCancel);
+  const [detail, setDetail] = useState<{ key: string; data?: RunDetail; error?: string } | null>(null);
+  const [sure, setSure] = useState(false);
+  const r = p.run;
+  useEffect(() => {
+    setSure(false);
+    if (!r) return;
+    let live = true;
+    setDetail({ key: r.run });
+    get({ repo: p.repo, run: r.run }).then((d) => live && setDetail({ key: r.run, data: d as RunDetail }), (e) => live && setDetail({ key: r.run, error: msg(e) }));
+    return () => { live = false; };
+  }, [r?.run, r?.state]); // eslint-disable-line react-hooks/exhaustive-deps -- refetch when the run changes state
+  const now = Date.now();
+  const del = r?.delivery;
+  const checked = Array.isArray(del?.checked) ? (del!.checked as unknown[]).map(String).join(" · ") : null;
+  return (
+    <Sheet title={r ? runTitle(r) : "Run"} open={!!r} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ gap: 12 }}>
+      {r ? (
+        <>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <RunAvatar r={r} />
+            <View style={{ flex: 1 }}><Text selectable style={{ fontFamily: MONO, fontSize: 12, color: c.foregroundMuted }}>{`run ${r.run} · ${[r.provider, r.model].filter(Boolean).join(" · ")} · attempt ${r.attempt} · started by ${startedByText(r, null)} ${runAge(r, now)} ago`}</Text></View>
+            <StatePill state={r.state} />
+          </View>
+          <View style={{ gap: 4 }}>
+            {detail?.error ? <InlineError text={`Couldn't read the run: ${detail.error}`} /> : !detail?.data ? <View style={{ height: 48, borderRadius: 8, backgroundColor: c.surface2 }} /> :
+              detail.data.events.filter((e) => e.kind !== "run.update").map((e, i) => (
+                <View key={i} style={{ flexDirection: "row", gap: 12 }}>
+                  <Text style={{ width: 44, fontFamily: MONO, fontSize: 12, color: c.foregroundMuted }}>{e.at ? clock(e.at, now) : ""}</Text>
+                  <Text selectable style={{ flex: 1, fontSize: 13, color: e.to && ["lost", "no_report", "failed"].includes(e.to) ? c.statusDanger : c.foreground }}>{eventText(e)}</Text>
+                </View>
+              ))}
+          </View>
+          {del || ["lost", "no_report"].includes(r.state) ? (
+            <Text selectable style={{ fontSize: 12, color: needsAttention(r) ? c.statusDanger : c.foregroundMuted }}>
+              Delivery: {del?.source ? `report from ${del.source}` : "no report yet"}{checked ? ` · checked ${checked}` : ""}{del?.lastError ? ` · ${del.lastError}` : ""}{del?.publishError ? ` · publish failed: ${del.publishError}` : ""}
+            </Text>
+          ) : null}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {canRetry(r) ? <Btn kind="accent" label="Retry" a11y={`Retry ${runTitle(r)}`} disabled={!!p.a.busy} onPress={() => void p.a.act(r.run, () => retry({ repo: p.repo, run: r.run })).then((ok) => ok && p.onClose())} /> : null}
+            {r.agentId && p.openAgent ? <Btn kind="secondary" label="Open conversation" a11y="Open the agent's conversation" onPress={() => { p.onClose(); p.openAgent!(r.agentId!); }} /> : null}
+            {canCancel(r) ? (sure
+              ? <DangerBtn label="Cancel the run and archive its agent" a11y="Confirm cancel" disabled={!!p.a.busy} onPress={() => void p.a.act(r.run, () => cancel({ repo: p.repo, run: r.run })).then((ok) => ok && p.onClose())} />
+              : <Btn kind="quiet" label="Cancel run" a11y={`Cancel ${runTitle(r)}`} onPress={() => setSure(true)} />) : null}
+          </View>
+        </>
+      ) : null}
+    </Sheet>
+  );
+}
+
+const pct = (w: { usedPercent: number | null }) => (w.usedPercent == null ? "–" : `${Math.round(w.usedPercent)}%`);
+
+// Providers (9.3.4): one block per provider in the active profile, plus any provider with running agents.
+function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string; a: Act }) {
+  const { c } = useUi();
+  const pause = useRpc(providerPause);
+  if (!data?.panel) return data ? null : <View style={{ gap: 8 }}><Title text="Providers" /><Skeleton h={96} /></View>;
+  const now = Date.now();
+  const list = data.panel.providers;
+  const word = (x: ProviderBlock) => (x.pause ? { t: `paused${x.pause.reason ? ` · ${x.pause.reason}` : ""}`, col: c.statusWarning } : !x.allowed ? { t: "not in profile", col: x.running.length ? c.statusWarning : c.foregroundMuted } : { t: "allowed", col: c.statusSuccess });
+  return (
+    <View style={{ gap: 8 }}>
+      <Title text="Providers" count={list.length} />
+      {!list.length ? <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No provider in the active profile.</Text> : (
+        <Group>
+          {list.map((x, i) => {
+            const w = word(x);
+            return (
+              <Row key={x.name} first={i === 0}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Text style={{ flex: 1, fontSize: 14, fontWeight: "600", color: c.foreground }}>{x.name}</Text>
+                  <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 12, fontWeight: "500", color: w.col }}>{w.t}</Text>
+                </View>
+                {x.quota?.error ? <Meta text={`quota: ${x.quota.error}`} /> : null}
+                {(x.quota?.windows ?? []).map((q) => (
+                  <View key={q.name} style={{ gap: 4 }}>
+                    <Text style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>
+                      <Text style={{ fontWeight: "600", color: c.foreground }}>{q.name} </Text>
+                      <Text style={{ fontWeight: "600", color: (q.usedPercent ?? 0) >= 90 ? c.statusWarning : c.foreground }}>{pct(q)}</Text>
+                      {q.resetsAt ? ` · resets ${clock(q.resetsAt, now)}` : ""}
+                    </Text>
+                    <View accessibilityLabel={`${q.name} ${pct(q)} used`} style={{ height: 4, borderRadius: 2, backgroundColor: c.surface2, overflow: "hidden" }}>
+                      <View style={{ width: `${Math.min(100, Math.max(0, q.usedPercent ?? 0))}%`, height: 4, backgroundColor: c.foregroundMuted }} />
+                    </View>
+                  </View>
+                ))}
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Text style={{ flex: 1, fontSize: 12, color: c.foregroundMuted }}>
+                    {x.running.length ? `${plural(x.running.length, "run")} on it${!x.allowed ? ` (${x.running.map((r) => `${r.role} · ${refText(r.ref, r.role)}`).join(", ")})` : ""}` : "no run on it"}
+                    {x.pause?.until ? ` · ${untilText(x.pause.until, now)}` : ""}
+                  </Text>
+                  <Btn kind="quiet" label={x.pause ? "Resume" : "Pause"} a11y={`${x.pause ? "Resume" : "Pause"} ${x.name}`} disabled={!!a.busy}
+                    onPress={() => void a.act(`p:${x.name}`, () => pause({ repo, provider: x.name, pause: !x.pause }))} />
+                </View>
+              </Row>
+            );
+          })}
+        </Group>
+      )}
+    </View>
+  );
+}
+
+// Capacity (9.3.5): busy and allowed slots per role; pressing opens Settings.
+function Capacity({ data, onSettings }: { data: EngineStatus | null; onSettings(): void }) {
+  const { c } = useUi();
+  if (!data?.panel) return null;
+  return (
+    <View style={{ gap: 8 }}>
+      <Title text="Capacity" right={<Btn kind="quiet" label="Change" a11y="Change capacity in Settings" onPress={onSettings} />} />
+      <Group>
+        {data.panel.capacity.map((x, i) => (
+          <Row key={x.role} first={i === 0}>
+            <View style={{ flexDirection: "row", alignItems: "center" }}>
+              <Text style={{ flex: 1, fontSize: 13, fontWeight: "500", color: c.foreground }}>{x.role}</Text>
+              <Text style={{ fontSize: 13, fontWeight: "600", color: x.active >= x.max ? c.foreground : c.foregroundMuted, fontVariant: TABULAR }}>{x.active}/{x.max}</Text>
+            </View>
+          </Row>
+        ))}
+      </Group>
+    </View>
+  );
+}
+
+// Runtime (9.3.6): pauses, holds, deferrals, rules and overrides, with reason, author and expiry. Expired entries stay
+// ten minutes, struck through, without actions.
+function Runtime({ repo, entries, error, a }: { repo: string; entries: RuntimeEntry[] | null; error: string | null; a: Act }) {
+  const { c } = useUi();
+  const release = useRpc(runtimeRelease);
+  const done = useRpc(runtimeDone);
+  const extend = useRpc(runtimeExtend);
+  if (!entries) return <View style={{ gap: 8 }}><Title text="Runtime" /><Skeleton h={88} /></View>;
+  const now = Date.now();
+  return (
+    <View style={{ gap: 8 }}>
+      <Title text="Runtime" count={entries.filter((e) => !e.expired).length} />
+      {error ? <InlineError text={error} /> : null}
+      {!entries.length ? <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No pauses, holds, deferrals, rules or overrides.</Text> : (
+        <Group>
+          {entries.map((e, i) => (
+            <Row key={e.id} first={i === 0}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <View style={{ height: 20, paddingHorizontal: 6, borderRadius: 4, justifyContent: "center", backgroundColor: c.surface2, borderWidth: 1, borderColor: e.kind === "override" && !e.expired ? c.statusWarning : "transparent" }}>
+                  <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{e.kind}</Text>
+                </View>
+                <Text numberOfLines={2} style={{ flex: 1, fontSize: 13, fontWeight: "600", color: e.expired ? c.foregroundMuted : c.foreground, textDecorationLine: e.expired ? "line-through" : "none" }}>{runtimeWhat(e)}</Text>
+                {e.expired ? null : (
+                  <>
+                    {typeof e.until === "string" ? <Btn kind="quiet" label="+1 h" a11y={`Extend ${runtimeWhat(e)} by an hour`} disabled={!!a.busy} onPress={() => void a.act(e.id, () => extend({ repo, id: e.id, for: new Date(Date.parse(e.until as string) + 3600_000).toISOString() }))} /> : null}
+                    <Btn kind="quiet" label={runtimeAction(e)} a11y={`${runtimeAction(e)}: ${runtimeWhat(e)}`} disabled={!!a.busy}
+                      onPress={() => void a.act(e.id, () => (e.kind === "rule" ? done : release)({ repo, id: e.id }))} />
+                  </>
+                )}
+              </View>
+              <Meta text={[e.reason, e.expired ? "expired" : untilText(e.until, now), `by ${e.by}`].filter(Boolean).join(" · ")} />
+            </Row>
+          ))}
+        </Group>
+      )}
+    </View>
+  );
+}
+
+export type { C };

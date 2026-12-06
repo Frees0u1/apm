@@ -232,6 +232,25 @@ export class ConfigStore {
     });
   }
 
+  // Sets or removes several keys of a local profile in one validated, atomic write (the board's "Review and save"):
+  // changes maps a key to its new value, or to null to remove it. Nothing is written when any key or the result is
+  // invalid.
+  editProfileMany(name, changes, { by } = {}) {
+    const file = this.profileFile(name);
+    const keys = Object.keys(changes || {});
+    if (!keys.length) throw new Error("no changes");
+    for (const k of keys) if (!nodeAt(k)) throw new Error(`${k}: not a config key (apm-flow config schema lists them)`);
+    return withLock(this.dir, () => {
+      if (!fs.existsSync(file)) throw new Error(`no local profile "${name}"`);
+      const doc = YAML.parseDocument(fs.readFileSync(file, "utf8"));
+      for (const k of keys) {
+        if (changes[k] === null) doc.deleteIn(splitKey(k));
+        else doc.setIn(splitKey(k), changes[k]);
+      }
+      return this.#writeProfileLocked(name, String(doc), { by, replace: true, event: "profile.edit" });
+    });
+  }
+
   // --- runtime layer
   // The entries in runtime.json; a missing file has none. An unreadable file throws (RuntimeFileError) instead of
   // reading as empty: a write built on "empty" would silently drop every pause, deferral, override and rule.
@@ -300,6 +319,20 @@ export class ConfigStore {
         for (const e of removed) this.event("runtime.remove", { id: e.id, kind: e.kind, by, reason });
       }
       return removed;
+    });
+  }
+  // Moves an entry's expiry (the board's Extend). Returns the updated entry.
+  extendRuntime(id, until, { by } = {}) {
+    if (typeof until !== "string") throw new Error("extend needs a time (--for 1h or --until <time>)");
+    return this.#updateRuntime((entries) => {
+      const cur = entries.find((e) => e.id === id);
+      if (!cur) throw new Error(`no runtime entry ${id}`);
+      const entry = { ...cur, until };
+      const errors = validateRuntimeEntry(entry);
+      if (errors.length) throw new Error(`not extended:\n- ${errors.join("\n- ")}`);
+      this.#writeRuntime(entries.map((e) => (e.id === id ? entry : e)));
+      this.event("runtime.extend", { id, until, by });
+      return entry;
     });
   }
   // Drops expired entries and records each expiry. Returns the dropped ones.

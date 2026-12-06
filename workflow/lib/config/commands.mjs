@@ -149,6 +149,20 @@ export function profileSet(store, name, key, value, { by } = {}) {
   return { out: `profile ${name}: ${key} = ${show(parseValue(value))}` };
 }
 
+// Several keys of a local profile in one write: changes is a JSON object, key -> value (null removes the key).
+export function profileEdit(store, name, changesText, { by } = {}) {
+  if (!name || !changesText) throw usage("profile edit <name> --changes '{\"key\": value, \"other\": null}'");
+  let changes;
+  try {
+    changes = JSON.parse(changesText);
+  } catch (e) {
+    throw new Error(`--changes: not JSON (${e.message})`);
+  }
+  if (!isObj(changes)) throw new Error("--changes: a JSON object of key -> value (null removes the key)");
+  store.editProfileMany(name, changes, { by });
+  return { out: Object.entries(changes).map(([k, v]) => `profile ${name}: ${k} ${v === null ? "removed" : `= ${show(v)}`}`).join("\n") };
+}
+
 export function profileUnset(store, name, key, { by } = {}) {
   if (!name || !key) throw usage("profile unset <name> <key>");
   store.editProfile(name, key, undefined, { by });
@@ -217,6 +231,12 @@ export function runtimeRemove(store, id, { kind, by } = {}) {
   const removed = store.removeRuntime((e) => e.id === id && (!kind || e.kind === kind), { by });
   if (!removed.length) throw new Error(`no ${kind || "runtime"} entry ${id}`);
   return { out: `removed ${id}` };
+}
+
+export function runtimeExtend(store, id, opts = {}) {
+  if (!id || !(opts.for || opts.until)) throw usage("runtime extend <id> --for <dur>|--until <time>");
+  const e = store.extendRuntime(id, parseUntil(opts.for ?? opts.until, store.now()), { by: opts.by });
+  return { out: describeEntry(e) };
 }
 
 export function pause(store, { provider, by, reason, ...opts } = {}) {

@@ -1,0 +1,176 @@
+// The APM status panel (docs/architecture-v2/06, docs/design.md section 9): the server's reads and writes through
+// the bundled apm-flow (server/apm.ts, with fakes), and the pure view steps the client draws from (shared/panel.ts).
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createApm, partOf, type ApmDeps } from "../server/apm.ts";
+import {
+  changeErrors, configRows, engineHeader, filterRuns, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
+  type EngineStatus, type Panel, type RunRow,
+} from "../shared/panel.ts";
+
+const NOW = Date.parse("2026-12-06T10:00:00Z");
+const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
+
+const run = (over: Partial<RunRow> = {}): RunRow => ({
+  run: "r1", role: "implementer", phase: "implement", ref: { issue: 98, pr: null }, state: "running", attempt: 1, provider: "codebuddy", model: "v4-pro",
+  startedBy: { kind: "engine" }, times: { admitted: iso(60_000), updated: iso(1000) }, note: null, agentId: "a1", result: null, delivery: null, routed: null, ...over,
+});
+
+const panel = (over: Partial<Panel> = {}): Panel => ({
+  at: iso(0), health: { host: "mira", lastTick: iso(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
+  overseer: { id: "o1", host: "mira", since: iso(3600_000), seen: iso(60_000), agentId: "agent-o", online: true },
+  preflight: { at: iso(0), failed: [] }, profile: { name: "codebuddy-only", overrides: 2 }, runtime: [], runtimeError: null,
+  decisions: [], permissions: [], noVerdict: [], toApprove: [], runs: [run()], attention: 0,
+  capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, signals: 0, ...over,
+});
+
+function fakes(over: Partial<ApmDeps> = {}) {
+  const calls: { checkout: string; args: string[] }[] = [];
+  const timers: (() => void)[] = [];
+  let nudged = 0;
+  const outputs: Record<string, unknown> = { "engine panel --json": panel() };
+  const deps: ApmDeps = {
+    checkoutOf: async (repo) => (repo === "acme/widgets" ? "/src/widgets" : null),
+    host: () => ({ checkout: "/src/widgets", running: false, lastTick: NOW - 12_000, error: null }),
+    cli: async (checkout, args) => {
+      calls.push({ checkout, args });
+      const key = args.filter((a, i) => !(a === "--by" || args[i - 1] === "--by")).join(" ");
+      return key in outputs ? JSON.stringify(outputs[key]) : "done";
+    },
+    checkRepo: async (repo) => {
+      if (!["acme/widgets", "acme/empty"].includes(repo)) throw new Error(`${repo} is not one of the configured repositories.`);
+      return repo;
+    },
+    login: async () => "alice",
+    nudge: () => void nudged++,
+    createOverseer: async () => "agent-new",
+    now: () => NOW,
+    setTimer: (fn) => (timers.push(fn), timers.length),
+    clearTimer: () => {},
+    ...over,
+  };
+  return { deps, calls, outputs, timers, nudges: () => nudged };
+}
+
+test("apm server: every write checks the repository, runs the CLI in the checkout with --by <gh login>, then nudges", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  await assert.rejects(apm.retry("evil/repo", "r1"), /not one of the configured repositories/);
+  assert.equal(f.calls.length, 0);
+  await apm.permission("acme/widgets", "r1", "req-1", "always");
+  await apm.decide("acme/widgets", "d-17", "A", "after rebase");
+  await apm.pause("acme/widgets", { pause: true });
+  await apm.pause("acme/widgets", { provider: "claude", pause: false });
+  await apm.extend("acme/widgets", "override-1", "1h");
+  assert.deepEqual(f.calls.map((c) => [c.checkout, c.args.join(" ")]), [
+    ["/src/widgets", "engine permission r1 req-1 always --by alice"],
+    ["/src/widgets", "decide d-17 A --note after rebase --by alice"],
+    ["/src/widgets", "pause --reason paused from the board --by alice"],
+    ["/src/widgets", "resume --provider claude --by alice"],
+    ["/src/widgets", "runtime extend override-1 --for 1h --by alice"],
+  ]);
+  assert.equal(f.nudges(), 5);
+  await assert.rejects(apm.cancel("acme/empty", "r1"), /No checkout of acme\/empty/);
+});
+
+test("apm server: config writes are validated with the shared schema before the CLI runs", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  await assert.rejects(apm.save("acme/widgets", "fast", { "engine.intervalSeconds": 1 }), /intervalSeconds/);
+  await assert.rejects(apm.save("acme/widgets", "fast", { branchPrefix: "x/" }), /repository fact/);
+  await assert.rejects(apm.override("acme/widgets", "no.such", 1, "2h", "why"), /not a config key/);
+  assert.equal(f.calls.length, 0);
+  await apm.save("acme/widgets", "fast", { "dispatch.capacity.implementer": 1, "quota.enabled": null });
+  await apm.override("acme/widgets", "dispatch.capacity.implementer", 1, "2h", "land one at a time");
+  assert.deepEqual(f.calls.map((c) => c.args), [
+    ["profile", "edit", "fast", "--changes", JSON.stringify({ "dispatch.capacity.implementer": 1, "quota.enabled": null }), "--by", "alice"],
+    ["override", "add", "dispatch.capacity.implementer", "1", "--for", "2h", "--reason", "land one at a time", "--by", "alice"],
+  ]);
+});
+
+test("apm server: a subscription pushes its part now, after a write, and stops when aborted; reads are shared", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  const pushed: unknown[] = [];
+  const inboxPushed: unknown[] = [];
+  const ctl = new AbortController();
+  await apm.watch("acme/widgets", "status", (e) => void pushed.push(e), ctl.signal);
+  await apm.watch("acme/widgets", "inbox", (e) => void inboxPushed.push(e), ctl.signal);
+  assert.equal(f.calls.filter((c) => c.args[1] === "panel").length, 1, "both parts share one read");
+  const s = pushed[0] as EngineStatus;
+  assert.deepEqual([s.panel?.profile.name, s.counts.runs, s.counts.waits], ["codebuddy-only", 1, 0]);
+  f.outputs["engine panel --json"] = panel({ decisions: [{ id: "d-1", question: "Retry?", options: [{ id: "A", label: "retry" }, { id: "B", label: "drop" }], ref: { pr: 137 }, run: null, at: iso(0) }] });
+  await apm.decide("acme/widgets", "d-0", "A");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal((pushed.at(-1) as EngineStatus).counts.waits, 1);
+  assert.equal(inboxPushed.length, 2);
+  ctl.abort();
+  f.outputs["engine panel --json"] = panel();
+  await apm.decide("acme/widgets", "d-1", "A");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(inboxPushed.length, 2, "nothing after abort");
+  await assert.rejects(apm.watch("evil/repo", "status", () => {}, new AbortController().signal), /not one of/);
+});
+
+test("apm server: an unreadable panel is an error the header shows; no checkout means not set up", async () => {
+  const f = fakes({ cli: async () => Promise.reject(Object.assign(new Error("config: profile fast is invalid\nmore"), { stdout: "" })) });
+  const r = await createApm(f.deps).read("acme/widgets");
+  assert.deepEqual([r.panel, r.error], [null, "config: profile fast is invalid"]);
+  const status = partOf("acme/empty", "status", { checkout: null, panel: null, error: null }, null, NOW) as EngineStatus;
+  assert.equal(engineHeader(status, NOW).state, "unset");
+});
+
+test("apm server: Start overseer uses the profile's overseer provider and model", async () => {
+  let spec: unknown = null;
+  const f = fakes({ createOverseer: async (s) => ((spec = s), "agent-new") });
+  f.outputs["config get overseer --json"] = { provider: "codebuddy", model: "deepseek-v4-flash" };
+  const r = await createApm(f.deps).startOverseer("acme/widgets");
+  assert.equal(r.agentId, "agent-new");
+  assert.deepEqual(spec, { repo: "acme/widgets", cwd: "/src/widgets", provider: "codebuddy", model: "deepseek-v4-flash", thinking: null });
+});
+
+const status = (p: Partial<Panel> = {}, over: Partial<EngineStatus> = {}): EngineStatus =>
+  partOf("acme/widgets", "status", { checkout: "/src/widgets", panel: panel(p), error: null }, { checkout: "/src/widgets", running: false, lastTick: NOW, error: null }, NOW) as EngineStatus & typeof over;
+
+test("panel view: the header's six states, first match wins", () => {
+  assert.deepEqual(engineHeader(status(), NOW), { state: "running", line: "tick 12 s ago · overseer idle · 0 need attention" });
+  assert.equal(engineHeader({ ...status(), host: { checkout: "/x", running: false, lastTick: null, error: "snapshot: GitHub 502" } }, NOW).state, "error");
+  assert.equal(engineHeader(status({ stale: true }), NOW).state, "error");
+  const pause = { id: "pause-1", kind: "pause" as const, at: iso(0), by: "alice" };
+  assert.match(engineHeader(status({ runtime: [pause] }), NOW).line, /dispatch stopped by alice/);
+  assert.equal(engineHeader(status({ runtime: [{ ...pause, until: iso(-3600_000) }] }), NOW).state, "paused");
+  const quota = status({ providers: [{ name: "claude", allowed: true, running: [], pause: { ...pause, provider: "claude", until: iso(-60_000), reason: "5h 92%" }, quota: null }] });
+  assert.equal(engineHeader(quota, NOW).state, "paused");
+  const missing = status({ overseer: null, decisions: [{ id: "d-1", question: "q", options: [], ref: null, run: null, at: iso(0) }, { id: "d-2", question: "q", options: [], ref: null, run: null, at: iso(0) }] });
+  assert.deepEqual(engineHeader(missing, NOW), { state: "overseer-missing", line: "no overseer agent · 2 decisions wait" });
+});
+
+test("panel view: inbox order, run filters and pills", () => {
+  const ask = { run: "r1", request: "q1", role: "implementer", provider: "codebuddy", model: null, ref: { issue: 98 }, agentId: "a1", subject: "npm view x", rule: "unclassified", pattern: "npm view *", at: iso(0) };
+  const items = inboxItems({ decisions: [{ id: "d-1", question: "q", options: [], ref: null, run: null, at: iso(0) }], permissions: [ask], noVerdict: [{ pr: 144, issue: null, title: null, since: null }], toApprove: [{ pr: 166, title: "x", head: "a3f9c1e" }] });
+  assert.deepEqual(items.map((i) => i.kind), ["permission", "decision", "noVerdict", "review"]);
+  const runs = [run(), run({ run: "r2", state: "lost" }), run({ run: "r3", state: "recorded" }), run({ run: "r4", state: "lost", routed: { next: "retry" } })];
+  assert.deepEqual(filterRuns(runs, "active").map((r) => r.run), ["r1", "r2"]);
+  assert.deepEqual(filterRuns(runs, "attention").map((r) => r.run), ["r2"]);
+  assert.equal(filterRuns(runs, "all").length, 4);
+  assert.deepEqual([runPill("waiting").family, runPill("running").family, runPill("lost").outline, runPill("no_report").word], ["blocked", "working", "statusDanger", "no report"]);
+});
+
+test("panel view: config rows are grouped, badges name their source, values parse and validate by the schema", () => {
+  assert.deepEqual(["dispatch.providers", "dispatch.roles.verifier", "dispatch.capacity.implementer", "quota.pausePercent", "review.providers", "permissions.policies.read", "engine.intervalSeconds", "branchPrefix"].map(groupOf),
+    ["Providers and policy", "Roles and models", "Capacity", "Quota", "Review", "Permissions", "Engine and notify", "From the repository"]);
+  const rows = configRows({ config: { branchPrefix: "agent/issue-", dispatch: { capacity: { implementer: 1 } } }, sources: { branchPrefix: { layer: "repo" }, "dispatch.capacity.implementer": { layer: "runtime", id: "o1", until: "2026-12-06T18:00:00", by: "alice" } } });
+  assert.deepEqual(rows.get("Capacity")!.map((r) => [r.key, r.value, r.editable]), [["dispatch.capacity.implementer", 1, true]]);
+  assert.equal(rows.get("From the repository")![0].editable, false);
+  assert.deepEqual(sourceBadge({ layer: "profile", profile: "codebuddy-only" }, NOW), { text: "profile: codebuddy-only", kind: "profile" });
+  assert.deepEqual(sourceBadge({ layer: "runtime", until: "2026-12-06T18:00:00" }, NOW), { text: "override · until 18:00", kind: "override" });
+  assert.equal(sourceBadge("grant", NOW).text, "grant · all profiles");
+  assert.equal(sourceBadge({ layer: "kit" }, NOW).text, "kit");
+  assert.deepEqual([parseValue("3", "dispatch.maxImplementers"), parseValue("codebuddy, claude", "dispatch.providers"), parseValue("claude", "dispatch.provider")], [3, ["codebuddy", "claude"], "claude"]);
+  assert.deepEqual(changeErrors("dispatch.maxImplementers", 3), []);
+  assert.ok(changeErrors("dispatch.maxImplementers", 0).length);
+  assert.match(changeErrors("labels", [])[0], /repository fact/);
+  assert.equal(overrideUntil("2h", "", NOW), "2h");
+  const t = new Date(overrideUntil("tomorrow", "", NOW));
+  assert.deepEqual([t.getHours(), t.getMinutes(), t.getDate()], [9, 0, new Date(NOW + 86_400_000).getDate()]);
+});
