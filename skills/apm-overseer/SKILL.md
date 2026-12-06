@@ -45,6 +45,7 @@ Write each instruction where the engine reads it, never only in the chat:
 | The maintainer says | Run |
 |---|---|
 | a standing preference ("land docs-only PRs without asking", "no work on the billing area this week") | `apm-flow rules add "<text>" [--for <dur>] [--scope <text>]` |
+| an order for ready work ("Size:S first", "#12 before #15") | record it with `rules add`, then `apm-flow start implementer <n>` for each ready issue it puts first: queued jobs start before other ready work. The engine never reads rule text, so apply the rule again when you see new ready work |
 | stop new work, or stop one provider | `apm-flow pause [--provider <p>] [--for <dur>] --reason "<why>"`; lift with `apm-flow resume` |
 | leave an issue or PR alone | `apm-flow hold <n> --reason "<why>" [--for <dur>]`; lift with `apm-flow hold release <n>` |
 | not yet, until something happens | `apm-flow defer <issue> --reason "<why>" [--until-label <glob>]` |
