@@ -2,19 +2,22 @@
 import { repoSlug } from "../state.mjs";
 import { allDecisions, describeDecision, openDecisions } from "./decisions.mjs";
 import { ACTIVE_STATES } from "./runs.mjs";
+import { botGh, makePublisher } from "./publisher.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { ghMergedFacts } from "./landing.mjs";
 import { refreshSnapshot } from "./snapshot.mjs";
 import { engineStale, readHealth, readQueue } from "./tick.mjs";
 
 // The engine `apm-flow engine tick` runs: no backend and no launcher yet (the Paseo backend and launcher are W2:
-// admitted work becomes a `ready` signal), the runtime layer from store, the snapshot refreshed from GitHub unless
-// refresh is false.
-export function cliEngine(config, gh, dir, { store = null, refresh = true, now = () => Date.now() } = {}) {
+// admitted work becomes a `ready` signal), the publisher with the bot identity (botGh, or `publishGh` when given), the
+// runtime layer from store, the snapshot refreshed from GitHub unless refresh is false.
+export function cliEngine(config, gh, dir, { store = null, refresh = true, now = () => Date.now(), publishGh = null } = {}) {
+  const backends = {};
   return {
     dir, config, store, repo: repoSlug(config.root), now, gh,
-    backends: {},
+    backends,
     launcher: null,
+    publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends }),
     github: refresh ? { refresh: () => refreshSnapshot(dir, gh, config.root) } : null,
     mergedFacts: gh ? ghMergedFacts(gh) : null,
   };

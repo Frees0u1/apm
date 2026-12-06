@@ -39,7 +39,7 @@ All in the repository's state directory (`apm-flow state`). They belong to the r
 }
 ```
 
-`role` is one of `implementer`, `lander`, `verifier`, `planner`, `reviewer`, `setup`. `phase` defaults from the role (`implement`, `land`, `verify`, `plan`, `review`, `setup`); an implementer's revise run has phase `revise`. `result` is the run's report (the `apm-report` envelope, [report.md](report.md)); `delivery` says where it came from (`last-turn`, `comment`) and how often the agent was re-asked.
+`role` is one of `implementer`, `lander`, `verifier`, `planner`, `reviewer`, `setup`. `phase` defaults from the role (`implement`, `land`, `verify`, `plan`, `review`, `setup`); an implementer's revise run has phase `revise`. `cwd` is the agent's worktree (the backend's, else the launcher's), where the outbox is read. `result` is the run's report (the `apm-report` envelope, [report.md](report.md)); `delivery` says where it came from (`source`: `last-message` or `outbox`, `path`, `text`: the details and the block), the sources `checked`, how often the agent was re-asked (`asks`), and the publisher's result (`published`) or its last error (`publishError`).
 
 ## States
 
@@ -51,7 +51,7 @@ All in the repository's state directory (`apm-flow state`). They belong to the r
 | `waiting` | running, but a permission request or a question is pending | `running`, `ended`, `lost`, `cancelled` |
 | `ended` | the turn completed or the process exited; the report is being collected | `reported`, `no_report`, `running` (re-asked), `cancelled` |
 | `reported` | a valid report was found | `published`, `recorded`, `cancelled` |
-| `published` | the report is on GitHub with its labels (W3's publisher) | `recorded` |
+| `published` | the report is on GitHub with its labels (the publisher, below) | `recorded` |
 | `recorded` | routing was applied | terminal |
 | `failed` | the start failed | terminal |
 | `lost` | the backend has no agent for the run and no end was seen | terminal |
@@ -112,17 +112,17 @@ Model and thinking come from the issue's labels for implementers and landers, an
    - idle, closed, archived or error: `ended`.
 
    Hook events are hints only (spike S1): they are lost while the plugin reloads, so the listing on every tick decides.
-3. **Collect.** For an `ended` run, read its last turn and take the last `apm-report` block of the run's role. A block whose `run`, `issue` or `pr` names another run, issue or PR does not count.
-   - A valid block makes the run `reported`.
-   - Without one, the agent is re-asked (up to 2 times; the run goes back to `running`). After that the run is `no_report`, with the sources checked.
-4. **Publish.** With a publisher (W3), `reported` runs become `published`.
-5. **Route.** The routing table ([report.md](report.md)) applies to each reported run once (`routed`), and each result is queued as a `run` signal.
+   Then the **verifier timeout**: a live verifier run older than `verifier.timeoutMinutes` (default 20) since it started (its `started` time; a `starting` run without one counts from `starting`, else `admitted`) is archived on its backend and becomes `lost` with the note `timed out after <n> min`, so routing retries it or asks.
+3. **Collect.** For an `ended` run, the two delivery sources in order (below, "Delivery"); a valid report makes the run `reported`. Without one, the agent is re-asked (up to 2 times; the run goes back to `running`). After that the run is `no_report`, with the sources checked.
+4. **Publish.** The publisher (below) puts each `reported` run's report on GitHub; the run becomes `published`. A run that fails to publish stays `reported` with `delivery.publishError` and `delivery.publishFailures`, the tick's health names it, and every tick tries again; the other runs still publish. From the third failure in a row the tick queues one `run` signal `run:<id>:publish-failing` naming the error, so the maintainer hears of it; the run still waits for publishing to work (no decision: there is nothing to choose but to fix GitHub access).
+5. **Route.** The routing table ([report.md](report.md)) applies to each report once (`routed`), and each result is queued as a `run` signal. With a publisher, a report is routed once it is `published` (a revise reads it on GitHub); without one (tests), once `reported`.
    - `verify` queues a verifier job for the PR.
    - `implementer` queues a revise job.
    - `retry` queues the next attempt within the budget, else opens a decision.
    - `lost`, `no_report` and `failed` runs are retried within the budget, else they open a decision.
    - A published run becomes `recorded`.
    - A lander's `done` becomes one `merged` event `{ repo, pr, issue, base, sha, files }` in `events.jsonl` and a `merged` signal, from the PR's facts on GitHub, and the issue's ended agents are archived ([landing.md](landing.md) section 3). Without the facts (GitHub unreachable) it waits for a later tick.
+   Then the **PendingReview rule** (below) queues a verifier for every PendingReview PR that has neither a verdict for its head nor a verifier.
 6. **Fill.** First the queued jobs, then ready work from the snapshot (`PendingPick`, no agent PR, in pick order, not taken by an implementer run admitted since the issue last changed), each through `admit()`.
    - With a launcher, an admitted job becomes a run: `queued`, then `starting`, then `create()` on the backend, then `running`, or `failed` with the error.
    - Without a launcher, an admitted job becomes a `ready` signal. A queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses no work.
@@ -130,15 +130,46 @@ Model and thinking come from the issue's labels for implementers and landers, an
 7. **Signals.** Queue run outcomes, ready work and the GitHub signals the snapshot shows; prune what is gone.
 8. **Health.** Write `engine.json`. The engine is stale when its last tick is older than three intervals (default interval 30 s).
 
+## Delivery
+
+Spec of [03 section 3.4](../../docs/architecture-v2/03-lifecycle-architecture.md#34-result-delivery); code: [`engine/delivery.mjs`](../lib/engine/delivery.mjs) and [`engine/publisher.mjs`](../lib/engine/publisher.mjs). The engine collects and publishes every report; a worker only has to produce it and never posts to GitHub itself.
+
+**The report contract.** The launcher appends it to every worker prompt: the report JSON Schema ([report.schema.json](report.schema.json)), the run id to put in the block (`"run": "<id>"`), the outbox path, and the rule that the engine publishes.
+
+**Sources, in order.** For an `ended` run:
+
+1. **The last message.** The last `apm-report` block in the agent's final assistant message (backend `lastTurn`). Provider output after the block is dropped.
+2. **The outbox file** `<worktree>/.apm/outbox/<run>/report.md`, for a report too long for a message or with artifacts (screenshots, logs) next to it: the details, then the block, as in a message. It is inside the worktree so every sandbox can write it; `apm-flow init` adds `/.apm/` to `.gitignore`, and the launch adds `/.apm/` to the repository's `info/exclude` (shared by its worktrees) so a repository set up earlier never commits it either. Only a regular file whose real path is inside the worktree is read (no symlinks out of it); files over 1 MiB are not read.
+
+A block counts only when it is valid and belongs to the run: the run's role, and its `run`, `issue` and `pr` where the block names them. The last message wins when both hold one. When neither does, the agent is re-asked with `send` (the message names the outbox) at most twice; then the run is `no_report`, its note gives the reason per source and `delivery.checked` lists them (`last message` and the outbox path, or `outbox (no worktree recorded for the run)`).
+
+**The publisher** runs inside the engine with the bot identity: with `identity: app`, `gh` runs with the App's installation token in `GH_TOKEN` (`identity.mjs`); otherwise as the person's own `gh` login. For each `reported` run it:
+
+1. validates the report against the envelope;
+2. replaces the agent's block with the validated report plus the run id, so a lenient block (without `v` or `next`, which collection completes) is posted complete and every strict reader (verdict labels, the PendingReview rule, a revise) parses it; the comment must parse strictly or nothing is posted. It posts `<!-- apm:report -->`, the details and the block on the PR, or on the issue when there is no PR (a run with neither, `setup`, posts nothing). Details are trimmed to fit one GitHub comment; the block always stays. **Idempotent:** when a trusted report comment (the same rule verdict reads use) naming this run is already there, nothing is posted again;
+3. for a verifier report on a PR, syncs the verdict label for the PR's current head ([report.md](report.md#verdict-labels));
+4. archives the agent on its backend when the role's policy says so: always for `verifier`, `reviewer` and `lander`; for the other roles unless the status is `needs-user` or `failed`, so the maintainer can still open the agent. Once the agent is archived, the run's outbox folder is removed; otherwise it stays with the agent.
+
+Every GitHub write goes through one injected `gh` layer (`github.mjs` shape); tests use a fake. `apm-flow engine tick` publishes with the bot identity.
+
+**Verifier rules.**
+
+- **Timeout.** `verifier.timeoutMinutes` (default 20), counted from the run's `started` time (for a `starting` run without one, from `starting`, else `admitted`): past it, the agent is archived and the run is `lost` (`timed out after <n> min`), then retried within the budget or put to the overseer.
+- **Every PendingReview PR has a verdict for its head or a verifier.** For each open, non-draft PR in `PendingReview` (its own label, or its agent issue's), the engine queues a verifier job, which `admit()` then gates like any job, unless:
+  - a verifier run for the PR is live or still being delivered (`queued` to `published`);
+  - a verifier run's result, or a trusted `apm:report` on the PR, completed a verification of the current head (`pass`, `fail`, or `needs-user`, which waits on the maintainer);
+  - a verifier job for the PR is already queued or routed this tick;
+  - the newest verifier run for the PR, admitted after the head commit, was routed to a decision: the overseer decides, and a new head starts over.
+
 ## Backend interface
 
 A backend (`engine/backend.mjs`) has `kind` and:
 
 | Method | Returns |
 |---|---|
-| `create(spec)` | the handle `{ kind, agentId, workspaceId? }`. `spec`: `run`, `title` (`[apm:<role> PR #n] …` or `[apm:<role> #n] …`), `cwd`, `worktree`, `prompt`, `provider`, `model`, `thinking` (Paseo terms), `mode`, `labels`, `metadata` (`apm.run`), `idempotencyKey` (= run id, so a retried create returns the same agent) |
+| `create(spec)` | the handle `{ kind, agentId, workspaceId?, cwd? }` (`cwd`: the agent's worktree, where the outbox is read). `spec`: `run`, `title` (`[apm:<role> PR #n] …` or `[apm:<role> #n] …`), `cwd`, `worktree`, `prompt`, `provider`, `model`, `thinking` (Paseo terms), `mode`, `labels`, `metadata` (`apm.run`), `idempotencyKey` (= run id, so a retried create returns the same agent) |
 | `list({ labels, runs })` | `[{ handle, labels, status, pendingPermissions, archived }]` for every agent carrying the labels; `status` is `initializing`, `running`, `idle`, `error` or `closed` |
-| `lastTurn(handle)` | `{ text, at }` or null |
+| `lastTurn(handle)` | `{ text, at }` or null: the final assistant message, the first delivery source |
 | `send(handle, text)` | continues the agent (a re-ask, an overseer brief) |
 | `archive(handle)` | archives the agent; the engine archives after `published`, never with `autoArchive` (spike S5) |
 
@@ -170,3 +201,6 @@ One GraphQL query per page reads every open issue and PR: labels, issue type, th
 - **W2 (from W4):** wire the permission broker (`onPermission`, answering Paseo's `agent.permission.before`) and the compiled settings into the Paseo backend's launch; read the cached preflight before starting work. `onPermission` moves a run to `waiting` on a pending request; nothing moves it back yet: when the maintainer answers (allow once, always allow, deny), the backend moves the run back to `running` (reconcile also does, once the agent has no pending permission). Pass the run's worktree and repository as the broker's `ctx`, so reads outside them stay pending.
 - **W6 (from W4):** `skills/apm-work-issue/SKILL.md` and `skills/apm-overseer/SKILL.md` still tell workers to run `apm-flow report post`, which the manifest and the broker deny for every worker role (the engine publishes reports). Rewrite those steps when the skills move to v2.
 - **W6:** removing the v1 paths (`spawn`, `dispatch`, `watch`, `agents.md`, `handled.txt`, `acks/`, `holds/`, `PAUSED*`) and `overseer claim`'s archiving of them; `watch --loop` reading `signals/`.
+- **W2/W4:** removing an agent's worktree after its report is published and the agent archived (03 section 3.4 names it with the publisher; the publisher here archives the agent and removes only the run's outbox folder).
+- **W4:** the per-provider permission compiler.
+- **W6:** removing the v1 paths (`spawn`, `dispatch`, `watch`, the merge lock, `agents.md`, `handled.txt`, `acks/`, `holds/`, `PAUSED*`) and `overseer claim`'s archiving of them; `watch --loop` reading `signals/`.

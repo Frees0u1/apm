@@ -144,6 +144,16 @@ export function withRun(text, run) {
   return source.slice(0, last.index) + block + source.slice(last.index + last[0].length);
 }
 
+// The message with its last apm-report block replaced by `report` (the validated, completed report), so what is posted
+// is exactly what strict readers parse. Text without a block gets the block appended.
+export function replaceBlock(text, report) {
+  const source = String(text || "").replace(/\r\n?/g, "\n");
+  const block = "```" + FENCE + "\n" + JSON.stringify(report, null, 2) + "\n```";
+  const last = [...source.matchAll(new RegExp("```" + FENCE + "[ \\t]*\\n[\\s\\S]*?\\n?```", "g"))].at(-1);
+  if (!last) return `${source.trimEnd()}\n\n${block}`.trimStart();
+  return source.slice(0, last.index) + block + source.slice(last.index + last[0].length);
+}
+
 // The text up to and including the closing fence of the last block, without provider output after it.
 export function reportText(text) {
   const source = String(text || "").replace(/\r\n?/g, "\n");

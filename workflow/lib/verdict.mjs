@@ -7,7 +7,7 @@ import { extractReport, trustedReport } from "./report.mjs";
 export { VERDICT_LABELS };
 export const VERDICT_NAMES = Object.values(VERDICT_LABELS);
 // Statuses that complete a verification. needs-user is one too: the verdict waits on a decision, so neither label.
-const COMPLETED = ["pass", "fail", "needs-user"];
+export const COMPLETED = ["pass", "fail", "needs-user"];
 
 // The verdict for `head`: the newest trusted verifier report that checked exactly this commit ("pass", "fail"), or
 // null. A report for another head (an older one arriving late, or one before a push) never counts. A needs-user
@@ -16,6 +16,14 @@ const COMPLETED = ["pass", "fail", "needs-user"];
 // gh.issueItems, in any order (the sort is stable, so equal times keep GitHub's order).
 // since: an ISO time; reports at or before it do not count (a design draft's verdict, once the draft is Ready).
 export function verdictFor(items, head, config, since = null) {
+  const last = verifiedFor(items, head, config, since);
+  return last === "pass" || last === "fail" ? last : null;
+}
+
+// The status of the newest trusted verifier report that completed a verification of `head`: "pass", "fail",
+// "needs-user" (a needs-user without a head counts for any head), or null when none did. The engine's PendingReview
+// rule uses it: a PR whose head has one needs no new verifier, even when the verdict is a question for the maintainer.
+export function verifiedFor(items, head, config, since = null) {
   if (!head) return null;
   let last = null;
   for (const i of [...items].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))) {
@@ -24,7 +32,7 @@ export function verdictFor(items, head, config, since = null) {
     if (report?.role !== "verifier" || !COMPLETED.includes(report.status)) continue;
     if (report.head === head || (report.status === "needs-user" && !report.head)) last = report.status;
   }
-  return last === "pass" || last === "fail" ? last : null;
+  return last;
 }
 
 // The label PR `pr` should carry and the labels to remove, given its labels and verdict. Only labels the repository

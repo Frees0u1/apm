@@ -201,8 +201,9 @@ Work
   decide <id> <option> [--note <text>]      answer an engine decision request (the overseer or the maintainer)
   decide list [--all] [--json]              open decision requests (--all: answered ones too)
   engine tick [--no-refresh] [--json]       one engine pass: refresh the GitHub snapshot (one GraphQL query), reconcile
-                                            runs, collect reports, route, queue signals and write engine.json. Starts
-                                            nothing in this release (admitted work becomes a ready signal)
+                                            runs, collect and publish reports (bot identity), route, queue signals and
+                                            write engine.json. Starts nothing in this release (admitted work, including a
+                                            verifier for a PendingReview PR without one, becomes a ready signal)
   engine status [--json]                    engine health, snapshot age, runs by state, queue, signals, decisions
   engine runs [--all] [--json]              the run registry: live runs and those needing attention (--all: every run)
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
@@ -1024,6 +1025,8 @@ async function main() {
       }
       // Local to this checkout: lessons are collected without a PR. A repository that already tracks it keeps that.
       if (!isTracked(root, memoryRel) && ensureIgnored(root, memoryRel)) console.log(`added ${memoryRel} to .gitignore (local verifier memory)`);
+      // The engine reads worker reports from <worktree>/.apm/outbox/<run>/; never committed.
+      if (ensureIgnored(root, ".apm/")) console.log("added /.apm/ to .gitignore (worker outbox)");
       return console.log("Next: review the files, then `apm-flow labels sync` and `apm-flow skills install --provider <name>`.");
     }
 

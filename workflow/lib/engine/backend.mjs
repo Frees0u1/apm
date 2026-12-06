@@ -4,13 +4,14 @@
 // this interface and nothing else: the engine does not change for it.
 //
 //   kind                     "paseo" | "memory" | the name of another backend
-//   create(spec)             -> { kind, agentId, workspaceId? } the handle. spec: { run, title, cwd, worktree?, provider,
+//   create(spec)             -> { kind, agentId, workspaceId?, cwd? } the handle (cwd: the agent's worktree, where the
+//                               engine reads the outbox, delivery.mjs). spec: { run, title, cwd, worktree?, provider,
 //                               model, thinking, mode, prompt, labels, metadata, idempotencyKey } (idempotencyKey = run
 //                               id: a retried create returns the same agent)
 //   list({ labels, runs })   -> [{ handle, labels, status, pendingPermissions, archived }], every agent carrying the
 //                               labels (Paseo: agents.list by label over the engine's own daemon connection).
 //                               status: "initializing" | "running" | "idle" | "error" | "closed"
-//   lastTurn(handle)         -> { text, at } | null, the final assistant turn (the report source)
+//   lastTurn(handle)         -> { text, at } | null, the final assistant turn (the first report source)
 //   send(handle, text)       -> continues the agent with a message (re-ask for a report, overseer briefs)
 //   archive(handle)          -> archives the agent (after published; never autoArchive, spike S5)
 //
