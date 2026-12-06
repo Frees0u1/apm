@@ -55,6 +55,12 @@ test("report: missing, malformed and off-enum blocks are rejected with the reaso
 test("report: the committed JSON Schema is generated from the routing table", () => {
   const file = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, "spec", "report.schema.json"), "utf8"));
   assert.deepEqual(file, reportSchema());
+  const implRule = file.allOf.find((r) => r.if.properties.role.const === "implementer");
+  assert.deepEqual(implRule.then.not, { anyOf: [{ required: ["head"] }, { required: ["deploy"] }] });
+  const depRule = file.allOf.find((r) => r.if.properties.role.const === "deployer");
+  assert.deepEqual(depRule.then.not, { required: ["head"] });
+  const verRule = file.allOf.find((r) => r.if.properties.role.const === "verifier");
+  assert.deepEqual(verRule.then.not, { required: ["deploy"] });
   for (const routes of Object.values(ROUTES)) for (const r of Object.values(routes)) assert.ok(NEXTS.includes(r.next));
 });
 

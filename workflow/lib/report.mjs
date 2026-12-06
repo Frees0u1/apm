@@ -290,17 +290,20 @@ export function reportSchema() {
       run: { type: "string", pattern: RUN_ID.source },
       deploy: { type: "string", pattern: DEPLOY_ID.source },
     },
-    allOf: ROLES.map((role) => ({
-      if: { properties: { role: { const: role } } },
-      then: {
-        ...(role === "verifier" ? {} : { not: { required: ["head"] } }),
-        ...(role === "deployer" ? {} : { not: { required: ["deploy"] } }),
-        oneOf: Object.entries(ROUTES[role]).map(([status, r]) => ({
-          properties: { status: { const: status }, next: { const: r.next }, needs: status === "needs-user" ? { type: "string", minLength: 1 } : { type: "null" } },
-          ...(needsHead({ role, status }) ? { required: ["head"] } : {}),
-        })),
-      },
-    })),
+    allOf: ROLES.map((role) => {
+      const forbidden = [...(role === "verifier" ? [] : ["head"]), ...(role === "deployer" ? [] : ["deploy"])];
+      const forbid = forbidden.length === 1 ? { not: { required: forbidden } } : forbidden.length > 1 ? { not: { anyOf: forbidden.map((k) => ({ required: [k] })) } } : {};
+      return {
+        if: { properties: { role: { const: role } } },
+        then: {
+          ...forbid,
+          oneOf: Object.entries(ROUTES[role]).map(([status, r]) => ({
+            properties: { status: { const: status }, next: { const: r.next }, needs: status === "needs-user" ? { type: "string", minLength: 1 } : { type: "null" } },
+            ...(needsHead({ role, status }) ? { required: ["head"] } : {}),
+          })),
+        },
+      };
+    }),
   };
 }
 

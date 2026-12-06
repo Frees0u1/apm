@@ -103,8 +103,17 @@
       },
       "then": {
         "not": {
-          "required": [
-            "deploy"
+          "anyOf": [
+            {
+              "required": [
+                "head"
+              ]
+            },
+            {
+              "required": [
+                "deploy"
+              ]
+            }
           ]
         },
         "oneOf": [
@@ -264,8 +273,17 @@
       },
       "then": {
         "not": {
-          "required": [
-            "deploy"
+          "anyOf": [
+            {
+              "required": [
+                "head"
+              ]
+            },
+            {
+              "required": [
+                "deploy"
+              ]
+            }
           ]
         },
         "oneOf": [
@@ -335,8 +353,17 @@
       },
       "then": {
         "not": {
-          "required": [
-            "deploy"
+          "anyOf": [
+            {
+              "required": [
+                "head"
+              ]
+            },
+            {
+              "required": [
+                "deploy"
+              ]
+            }
           ]
         },
         "oneOf": [
@@ -451,8 +478,17 @@
       },
       "then": {
         "not": {
-          "required": [
-            "deploy"
+          "anyOf": [
+            {
+              "required": [
+                "head"
+              ]
+            },
+            {
+              "required": [
+                "deploy"
+              ]
+            }
           ]
         },
         "oneOf": [
