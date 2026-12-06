@@ -2,7 +2,10 @@
 
 import { hasMarker, PHASES, phaseOf } from "../../shared/markers.mjs";
 
-export const STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"];
+// Every state label the workflow knows. Verifying is optional: a repository whose label list lacks it still validates,
+// and nothing uses it there (workflow/spec/states.md section 1.2). The rest are required.
+export const STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked", "Verifying"];
+export const REQUIRED_STATES = STATES.filter((s) => s !== "Verifying");
 export const PR_STATES = ["Working", "PendingDesign", "PendingReview", "Blocked"];
 // The verifier's verdict on a PR's current head (group verdict, workflow/spec/labels.md); fixed names, like the states.
 export const VERDICT_LABELS = { pass: "Verdict:Pass", fail: "Verdict:Fail" };
@@ -127,8 +130,8 @@ export function backlogCandidates(issues, { open, skip = new Set(), linked = new
 
 // Agents other than implementers get their model by role. The lander is the implementer called back, so it keeps the
 // implementer's model (a fresh land or revise run uses the issue's model, as the implementer did).
-export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
-export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "lander", "setup"];
+export const MODEL_ROLES = ["verifier", "reviewer", "planner", "deployer", "setup"];
+export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "lander", "deployer", "setup"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
 

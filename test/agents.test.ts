@@ -4,10 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  ADJECTIVES, AGENT_COLORS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, issueCardAgents, itemAgents, namesFor, parseLedger, providerOf, rowLabel, SURNAMES, visibleAgents,
+  ADJECTIVES, AGENT_COLORS, AGENT_ROLES, agentLabel, agentName, cardAgents, fnv1a, isAgentRole, issueAgents, issueCardAgents, itemAgents, namesFor, parseLedger, profileAction, providerOf, ROLE_ICON, ROLE_LABEL, rowLabel, SURNAMES, visibleAgents,
   type PaseoAgentInfo,
 } from "../shared/agents.ts";
-import { agentsOf, freshOverseer, MAX_ARCHIVES, repoAgents, stateDirOf } from "../server/agents.ts";
+import { agentsOf, freshOverseer, MAX_ARCHIVES, mergeLockOf, repoAgents, stateDirOf } from "../server/agents.ts";
 
 test("names: 64 x 64 Docker-style words, stable for an id, _2 on a clash", () => {
   assert.equal(ADJECTIVES.length, 64);
@@ -42,6 +42,9 @@ test("palette: every shade reads on both card surfaces, and white reads on every
     for (const surface of ["#fafafa", "#1E2120"]) assert.ok(ratio(hex, surface) >= 3.1, `${provider} ${role} on ${surface}`);
     assert.ok(ratio(hex, "#ffffff") >= 3.5, `white on ${provider} ${role}`);
   }
+  assert.ok(AGENT_ROLES.includes("deployer") && isAgentRole("deployer"));
+  assert.equal(ROLE_LABEL.deployer, "Deployer");
+  assert.equal(ROLE_ICON.deployer, "Rocket");
 });
 
 const LEDGER = [
@@ -265,6 +268,30 @@ test("issue cards: lookup by #<issue>, Working shows active and past, other colu
     const attnSnap = new Map([["att1", snap("att1", { requiresAttention: true, attentionReason: "permission", labels: { "apm.issue": "acme/widgets#102", "apm.role": "verifier" } })]]);
     const attnIssue = cardAgents({ repo: "acme/widgets", number: 102, ledger: agentsOf(r, 102), snapshots: attnSnap, overseer: null });
     assert.deepEqual(issueCardAgents(attnIssue, false).map((a) => [a.id, a.status]), [["att1", "attention"], ["done1", "idle"]]);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("profileAction: own conversation, the overseer's, or nothing", () => {
+  assert.deepEqual(profileAction({ open: "self" }, true), { kind: "open", label: "Open conversation", note: null });
+  const sub = profileAction({ open: "overseer" }, true);
+  assert.equal(sub.kind === "open" && sub.label, "Open overseer conversation");
+  assert.equal(profileAction({ open: null }, false).kind, "none");
+  assert.match(profileAction({ open: null }, false).note ?? "", /archived or gone/);
+  assert.equal(profileAction({ open: "self" }, false).kind, "none");
+});
+
+test("mergeLockOf reads the repository's merge-lock.json from its state directory", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-lock-"));
+  try {
+    assert.equal(mergeLockOf("acme/widgets", base), null);
+    fs.mkdirSync(path.join(base, "acme-widgets"));
+    assert.equal(mergeLockOf("acme/widgets", base), null);
+    fs.writeFileSync(path.join(base, "acme-widgets", "merge-lock.json"), JSON.stringify({ pr: 5, fleet: true }));
+    assert.deepEqual(mergeLockOf("Acme/Widgets", base), { pr: 5, fleet: true });
+    fs.writeFileSync(path.join(base, "acme-widgets", "merge-lock.json"), "{");
+    assert.equal(mergeLockOf("acme/widgets", base), null);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

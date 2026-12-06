@@ -6,7 +6,7 @@
 <title>apm design prototype</title>
 <!--
   Static design prototype for the apm Paseo plugin. Not shipped.
-  Query: ?theme=light|dark &view=tasks|reviews|settings|onboard|states|avatars &compact=1 &drag=1 &sheet=1 &chips=0 (the board before issue #104: no chips on Tasks cards)
+  Query: ?theme=light|dark &view=tasks|reviews|settings|onboard|states|avatars &compact=1 &drag=1 &sheet=1 &chips=0 (the board before issue #104: no chips on Tasks cards) &verifying=0 (before issue #102: no Verifying column)
          &col=<state> &agents=1 (both only with compact=1: the selected column, also review|revise|working|merge on Reviews, and the agents sheet for #198)
   New request (issue #6): &view=request &step=compose|filing|filed|notified|change (compose: &empty=1, &repo=1 for a picked repository), &view=request-flow,
   &view=request-states, &view=request-settings (each with &theme and &compact=1 where it applies).
@@ -183,7 +183,24 @@
   .av .f{position:absolute;inset:0;border-radius:var(--r);overflow:hidden}
   .av .f i{position:absolute;background:#fff;display:block}
   .av .f i.arc{background:none;border:.07em solid #fff;border-top:0;border-radius:0 0 .22em .22em}
-  .av.run::before{content:"";position:absolute;inset:-4px;border-radius:var(--rr);border:2px solid var(--ring)}
+  /* Breathing (issue #94): ring, outer ring and a soft halo. --o0/--o1 opacity, --s0/--s1 scale of the ring; --g* the outer ring. */
+  .av{--o0:.2;--o1:1;--s0:.94;--s1:1.14;--go1:.75;--gs0:.9;--gs1:1.3;--ho:.22}
+  .legacy .av{--o0:.4;--o1:1;--s0:.99;--s1:1.04;--go0:.06;--go1:.36;--gs0:.98;--gs1:1.1;--ho:0}
+  .av.run::before{content:"";position:absolute;inset:-4px;border-radius:var(--rr);border:2px solid var(--ring);animation:ring 2s ease-in-out infinite}
+  .av.run::after{content:"";position:absolute;inset:-6px;border-radius:var(--rr);border:2px solid var(--ring);
+    background:color-mix(in srgb,var(--ring) calc(var(--ho) * 100%),transparent);animation:glow 2s ease-in-out infinite}
+  @keyframes ring{0%,100%{opacity:var(--o0);transform:scale(var(--s0))}50%{opacity:var(--o1);transform:scale(var(--s1))}}
+  @keyframes glow{0%,100%{opacity:var(--go0,0);transform:scale(var(--gs0))}50%{opacity:var(--go1);transform:scale(var(--gs1))}}
+  .still-rest .av.run::before,.still-rest .av.run::after{animation-play-state:paused;animation-delay:0s}
+  .still-peak .av.run::before,.still-peak .av.run::after{animation-play-state:paused;animation-delay:-1s}
+  @media (prefers-reduced-motion:reduce){.av.run::before,.av.run::after{animation:none}.av.run::after{display:none}.av.run::before{opacity:1}}
+  .prof{padding:8px 20px 4px;display:flex;flex-direction:column;gap:16px}
+  .prof .top{display:flex;align-items:center;gap:14px}.prof .top .pa{padding:8px}
+  .prof .top b{display:block;font-size:16px;font-weight:600}.prof .top .who2{font-size:13px;color:var(--foregroundMuted)}
+  .prof dl{display:grid;grid-template-columns:84px 1fr;gap:6px 12px;font-size:13px}.prof dt{color:var(--foregroundMuted)}.prof dd{font-weight:500}
+  .prof .go{height:44px;border-radius:6px;background:var(--foreground);color:var(--surface0);font-weight:600;font-size:13px;display:flex;align-items:center;justify-content:center;gap:6px}
+  .prof .av{display:block}.prof .av.lg{width:40px;height:40px;font-size:40px}.prof .top b{color:var(--foreground)}
+  .prof .nt{font-size:12px;line-height:16px;color:var(--foregroundMuted)}
   .av.att::before,.more.att::before{content:"";position:absolute;inset:-4px;border-radius:var(--rr);border:2px dashed var(--statusWarning)}
   .more.att{position:relative}.more.att::before{border-radius:16px}
   .av .b{position:absolute;right:-4px;bottom:-4px;width:14px;height:14px;border-radius:50%;display:grid;place-items:center;
@@ -407,10 +424,12 @@
 const q = new URLSearchParams(location.search);
 const theme = q.get('theme') || 'light', view = q.get('view') || 'tasks', compact = q.get('compact') === '1';
 const drag = q.get('drag') === '1', sheet = q.get('sheet') === '1';
-const col = q.get('col'), agentsSheet = q.get('agents') === '1';
+const col = q.get('col'), agentsSheet = q.get('agents') === '1', profileSheet = q.get('profile') === '1';
 const branded = q.get('brand') !== '0'; // &brand=0 shows the pre-#105 UI for Before/After comparisons
 document.documentElement.dataset.theme = theme;
 if (compact) document.body.classList.add('compact');
+if (q.get('legacy') === '1') document.body.classList.add('legacy');
+if (q.get('breath')) document.body.classList.add('still-' + q.get('breath'));
 if (view.startsWith('request')) document.body.classList.add('req');
 
 const P = { // lucide paths
@@ -435,9 +454,11 @@ const P = { // lucide paths
 };
 const I = (n, s='') => `<svg class="i ${s}" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
 
-const STATES = ['PendingPick','Working','Blocked','PendingReview','Backlog','Triage']; // board order (issue #29); PendingDesign shows in Working
-// State tints (issue #39): the same math as client/tint.ts, on this page's theme tokens.
-const FAM = {pendingpick:[205,1],working:[140,1],blocked:[2,1],pendingreview:[270,1],pendingdesign:[322,1],backlog:[0,0],triage:[46,1], review:[270,1],revise:[46,1],merge:[188,1]}; // revise takes Triage's amber (never on Reviews)
+const STATES = q.get('verifying') === '0'
+  ? ['PendingPick','Working','Blocked','PendingReview','Backlog','Triage']
+  : ['PendingPick','Working','Blocked','PendingReview','Verifying','Backlog','Triage']; // board order (issue #29, #102); PendingDesign shows in Working
+// State tints (issue #39, #102): the same math as client/tint.ts, on this page's theme tokens.
+const FAM = {pendingpick:[205,1],working:[140,1],blocked:[2,1],pendingreview:[270,1],pendingdesign:[322,1],verifying:[93,1],backlog:[0,0],triage:[46,1], review:[270,1],revise:[46,1],merge:[188,1]}; // revise takes Triage's amber (never on Reviews)
 const tokens = () => { const cs = getComputedStyle(document.documentElement); return k => cs.getPropertyValue('--'+k).trim(); };
 const rgb = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16));
 const mixc = (a,b,t) => a.map((x,i) => Math.round(x + (b[i]-x)*t));
@@ -531,6 +552,14 @@ function agentRow(a) {
   return `<div class="agrow ${a.open === false ? 'off' : ''}">${avatar(a, 'lg')}
     <span class="who"><b><span class="nm">${a.name}</span><span class="rol">· ${r.label}</span></b><span>${[PROVIDER_LABEL[p], a.model, state, a.since].filter(Boolean).join(' · ')}</span></span>${a.open === false ? '' : `<span class="muted">${I('right')}</span>`}</div>`;
 }
+function profileBody(a, n) {
+  const r = ROLES[a.role], p = providerOf(a.provider);
+  const st = a.status === 'running' ? 'Running' : a.status === 'attention' ? 'Needs input' : 'Idle';
+  return `<div class="prof"><div class="top"><span class="pa">${avatar({...a, open:false}, 'lg')}</span><span class="who2"><b>${a.name}</b>${r.label}</span></div>
+    <dl><dt>Role</dt><dd>${r.label}</dd><dt>Provider</dt><dd>${PROVIDER_LABEL[p]}</dd>${a.model ? `<dt>Model</dt><dd>${a.model}</dd>` : ''}<dt>State</dt><dd>${st}</dd><dt>Since</dt><dd>${a.since} ago</dd><dt>Working on</dt><dd>#${n}</dd></dl>
+    ${a.open === false ? `<span class="nt" style="font-size:13px;line-height:18px">No Paseo conversation: the agent is archived or gone, or was never a Paseo agent.</span>`
+      : `<div><div class="go">${I('ext','i14')}Open conversation</div></div>`}</div>`;
+}
 const agentsList = (n) => byRole(withNames(byRing(AGENTS[n]))).map(agentRow).join('');
 
 const ISSUES = {
@@ -539,12 +568,13 @@ const ISSUES = {
   PendingPick:[[209,'Show agent run link on cards that are in progress','5h']],
   Working:[[203,'Dark theme: drop target border is invisible on some hosts','12m'],[198,'Summary should list failing checks before passing ones and collapse the long tail','40m'],[216,'Design: per-state colors for columns and cards','2h']],
   PendingReview:[[207,'Requests list: keep the typed words after a failed send','3h']],
+  Verifying:[[211,'Verify release 0.7.0 on staging after merge','20m']],
   Blocked:[[190,'Decide whether drafts belong on the review board at all','1d']],
 };
 // Issue #104: priority, size, type, mode (at most three shown, "+N" for the rest); ?chips=0 draws the board before.
 const CHIPS = {
   209:[['p1','P1'],['','Size M'],['','Feature']], 203:[['p0','P0'],['','Size S'],['','Bug']], 198:[['','P2'],['','Size L'],['','Task'],['','Explore']],
-  216:[['','P2'],['','Size M']], 207:[['p1','P1'],['','Size S'],['','Bug']], 190:[['p1','P1'],['','Feature'],['','Design']],
+  216:[['','P2'],['','Size M']], 207:[['p1','P1'],['','Size S'],['','Bug']], 211:[['p1','P1'],['','Size S'],['','Task']], 190:[['p1','P1'],['','Feature'],['','Design']],
   214:[['p0','P0'],['','Bug']], 212:[['','P3'],['','Size S'],['','Bug']], 188:[['','P3'],['','Size M'],['','Feature']], 175:[['','P3'],['','Feature']],
 };
 const chipRow = (n) => { const c = q.get('chips') === '0' ? null : CHIPS[n]; if (!c) return ''; const more = c.length - 3;
@@ -606,6 +636,7 @@ function tasks() {
     const cur = STATES.includes(col) ? col : 'Working';
     return host(bar('tasks') + `<div class="pills" role="tablist">${STATES.map(s=>`<button class="${s===cur?'on':''}" role="tab" ${toneAttr(s)}>${dot(s)}${s}<span class="n">${ISSUES[s].length}</span></button>`).join('')}</div>
       <div class="list" ${toneAttr(cur)}>${ISSUES[cur].map(i=>issueCard(i,cur, sheet && i[0]===203 ? '' : '')).join('')}</div>` +
+      (profileSheet ? `<div class="scrim"><div class="sheet" role="dialog" aria-label="Agent profile"><div class="grab"></div><h4>Agent profile</h4>${profileBody(withNames(byRing(AGENTS[198])).find((a) => a.role === 'verifier'), 198)}</div></div>` : '') +
       (agentsSheet ? `<div class="scrim"><div class="sheet" role="dialog" aria-label="Agents on #198"><div class="grab"></div><h4>Agents on #198</h4>${agentsList(198)}</div></div>` : '') +
       (sheet ? `<div class="scrim"><div class="sheet" role="dialog" aria-label="Move #203"><div class="grab"></div><h4>Move #203</h4>
         ${STATES.map(s=>`<div class="opt ${s===cur?'cur':''}"><span class="grow">${s}</span>${s===cur?I('check'):''}</div>`).join('')}</div></div>` : ''));

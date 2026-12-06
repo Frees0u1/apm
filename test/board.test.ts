@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acceptRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
+import { acceptRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, queuedReason, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
 import { BLOCKED_TEMPLATE, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, issueStage, moveRefusal, importLegacy, markerRegex, settingsSchema, STALE_DESIGN, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema } from "../shared/contracts.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
@@ -391,6 +391,18 @@ test("Tasks columns: kit states in board order, PendingDesign folded into Workin
   assert.equal(issueStage(null, DEFAULT_STATES), null);
 });
 
+test("Verifying is an optional state: after PendingReview, entered by the lander, left to Working, PendingPick or Blocked", () => {
+  const V = [...DEFAULT_STATES, "Verifying"];
+  assert.deepEqual(boardColumns(V), ["PendingPick", "Working", "Blocked", "PendingReview", "Verifying", "Backlog", "Triage"]);
+  assert.deepEqual(boardColumns(DEFAULT_STATES), ["PendingPick", "Working", "Blocked", "PendingReview", "Backlog", "Triage"]);
+  const to = (from: string | null) => boardColumns(V).filter((s) => canMoveTo(from, s, V));
+  assert.deepEqual(to("Verifying"), ["PendingPick", "Working", "Blocked"]);
+  assert.equal(canMove("PendingReview", "Verifying", V), false); // the lander moves it, not the board
+  assert.equal(canMove("Working", "Verifying", V), false);
+  // A repository without the label keeps the kit's rules, and its own workflow still moves freely.
+  assert.equal(canMove("Backlog", "Working", DEFAULT_STATES), false);
+});
+
 test("Tasks moves follow the state machine in workflow/spec/states.md", () => {
   const K = DEFAULT_STATES;
   const to = (from: string | null) => boardColumns(K).filter((s) => canMoveTo(from, s, K));
@@ -430,4 +442,20 @@ test("Tasks moves follow the state machine in workflow/spec/states.md", () => {
   // Another repository's PendingDesign column is no target for a repository that folds it into Working.
   assert.equal(canMoveTo("Working", "PendingDesign", K), false);
   assert.equal(canMoveTo("Triage", "PendingDesign", ["Triage", "PendingDesign"]), true); // no Working: its own column
+});
+
+test("queuedReason: another PR's fresh merge lock queues an approved PR; its own, a stale one and none do not", () => {
+  const now = Date.parse("2026-12-06T12:00:00Z");
+  const lock = { pr: 7, fleet: false, since: "2026-12-06T11:30:00Z", seen: "2026-12-06T11:59:00Z" };
+  assert.equal(queuedReason(lock, 9, now), "PR #7 is landing");
+  assert.match(queuedReason({ ...lock, fleet: true }, 9, now) ?? "", /PR #7 is landing an upgrade/);
+  assert.equal(queuedReason(lock, 7, now), null);
+  assert.equal(queuedReason({ ...lock, seen: "2026-12-06T08:00:00Z" }, 9, now), null);
+  assert.equal(queuedReason(null, 9, now), null);
+});
+
+test("a PR whose issue is blocked is not Pending merge once Blocked is among its states", () => {
+  const approved = [{ author: { login: "me" }, state: "APPROVED" }];
+  assert.equal(prColumn({ isDraft: false, states: ["PendingReview"], reviews: approved }, "me"), "merge");
+  assert.equal(prColumn({ isDraft: false, states: ["PendingReview", "Blocked"], reviews: approved }, "me"), "working");
 });

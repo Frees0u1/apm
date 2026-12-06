@@ -23,6 +23,7 @@
         "verifier",
         "lander",
         "planner",
+        "deployer",
         "setup"
       ]
     },
@@ -85,6 +86,10 @@
     "run": {
       "type": "string",
       "pattern": "^[\\w.:-]{1,64}$"
+    },
+    "deploy": {
+      "type": "string",
+      "pattern": "^[\\w.:-]{1,64}$"
     }
   },
   "allOf": [
@@ -98,8 +103,17 @@
       },
       "then": {
         "not": {
-          "required": [
-            "head"
+          "anyOf": [
+            {
+              "required": [
+                "head"
+              ]
+            },
+            {
+              "required": [
+                "deploy"
+              ]
+            }
           ]
         },
         "oneOf": [
@@ -181,6 +195,11 @@
         }
       },
       "then": {
+        "not": {
+          "required": [
+            "deploy"
+          ]
+        },
         "oneOf": [
           {
             "properties": {
@@ -254,8 +273,17 @@
       },
       "then": {
         "not": {
-          "required": [
-            "head"
+          "anyOf": [
+            {
+              "required": [
+                "head"
+              ]
+            },
+            {
+              "required": [
+                "deploy"
+              ]
+            }
           ]
         },
         "oneOf": [
@@ -325,8 +353,17 @@
       },
       "then": {
         "not": {
-          "required": [
-            "head"
+          "anyOf": [
+            {
+              "required": [
+                "head"
+              ]
+            },
+            {
+              "required": [
+                "deploy"
+              ]
+            }
           ]
         },
         "oneOf": [
@@ -377,7 +414,7 @@
       "if": {
         "properties": {
           "role": {
-            "const": "setup"
+            "const": "deployer"
           }
         }
       },
@@ -385,6 +422,73 @@
         "not": {
           "required": [
             "head"
+          ]
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "status": {
+                "const": "succeeded"
+              },
+              "next": {
+                "const": "none"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "needs-user"
+              },
+              "next": {
+                "const": "maintainer"
+              },
+              "needs": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "failed"
+              },
+              "next": {
+                "const": "retry"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "setup"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "head"
+              ]
+            },
+            {
+              "required": [
+                "deploy"
+              ]
+            }
           ]
         },
         "oneOf": [

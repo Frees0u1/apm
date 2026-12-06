@@ -65,7 +65,7 @@ test("cli: after `--` everything is positional, so an entry may start with a das
 test("cli: every flag the commands read is in FLAGS", () => {
   const source = fs.readFileSync(path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "utf8");
   const table = source.slice(source.indexOf("const FLAGS = {"), source.indexOf("\n};", source.indexOf("const FLAGS = {")));
-  const used = new Set([...source.matchAll(/\b(?:option|flag)\("(--[a-z-]+)"/g), ...source.matchAll(/argv\.includes\("(--[a-z-]+)"\)/g)].map((m) => m[1]));
+  const used = new Set([...source.matchAll(/\b(?:options?|flag)\("(--[a-z-]+)"/g), ...source.matchAll(/argv\.includes\("(--[a-z-]+)"\)/g)].map((m) => m[1]));
   assert.ok(used.size > 10);
   for (const name of used) assert.ok(table.includes(`"${name}":`), `${name} is read but not in FLAGS`);
 });

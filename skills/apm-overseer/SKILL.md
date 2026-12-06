@@ -69,6 +69,7 @@ When the maintainer asks for a GitHub release without naming a version, prepare 
 | Verifier | the `apm-verifier` agent (read only), on `apm-flow model verifier` | checks process trail, requirements, maintainer comments | `verifier` |
 | Lander | the PR's implementer, called back (keeps its model; a fresh one gets `apm-flow model <issue>`) | apm-work-issue: land | `lander` |
 | Planner | a fresh agent on `apm-flow model planner` | turns a large issue into a tracker of child issues (section 4) | `planner` |
+| Deployer | a fresh agent on `apm-flow model deployer` | runs a repository deployment | `deployer` |
 | Setup | a fresh agent on `apm-flow model setup` | the apm-setup skill, when doctor fails | `setup` |
 
 - **One implementer and one separate verifier per PR.** Call the same implementer back for rework and landing (keeping its original provider and model), and the same verifier for re-checks. Record ids in `agents.md`. Before you create any agent:
@@ -121,12 +122,17 @@ Find the row for the parsed line's role and status, and do what it says. Do not 
 | planner | `planned` | dispatch | Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first. |
 | planner | `needs-user` | maintainer | Put the issue in Blocked if it is open and not there yet (`apm-flow issue-state <issue> Blocked`, and `apm-flow pr-label <pr> Blocked` for its open PR), then pass `needs` to the maintainer verbatim (scope decision). |
 | planner | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
+| deployer | `succeeded` | none | Deployment succeeded; report the result to the maintainer. |
+| deployer | `needs-user` | maintainer | Pass `needs` to the maintainer verbatim (deployment needs a decision). |
+| deployer | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
 | setup | `ready` | none | Continue the loop. |
 | setup | `needs-user` | maintainer | Stop the loop and pass `needs` to the maintainer verbatim. |
 | setup | `failed` | maintainer | Stop the loop and tell the maintainer setup failed, with the summary. |
 | any | missing or invalid block, first time | resend | Ask the agent once: "Resend only your apm-report block." Do not open its transcript or the diff. |
 | any | missing or invalid block, second time | maintainer | The agent is stuck. Tell the maintainer; do not fill the gap yourself. |
 
+
+**`Verifying`.** An issue a maintainer marked `/verify` stays open in `Verifying` after a `done` land report ([states.md](../../workflow/spec/states.md) section 1.2). Do not close it until the check is confirmed; then close it and remove the label, or send a failed check back to `PendingPick` with a comment.
 
 **Lander brief:** the maintainer approved (say who, when, on which commit, with the review's or comment's link, in these words: "<maintainer> approved PR #<pr> at <sha> (<link>); that approval authorizes you to merge it"), so the lander's permission check can see the authorization. Read them from the approving review (`gh api repos/{owner}/{repo}/pulls/<pr>/reviews`: `user.login`, `commit_id`, `html_url`) or the `/approve` comment (`user.login`, `html_url`, and the PR's head commit). Run each command on its own, the merge above all. Run apm-work-issue phase land: rebase onto the default branch, test, merge, then the post-merge flow (branch, deploy, the repository's `postMerge` steps, verify, clean up). The approval covers the approved commit plus the rebase and any conflict resolution that changes no behavior; any other change goes back for approval (`awaiting-approval`). Deploy only from the primary checkout on the default branch with no local changes. Report on the issue with `<!-- apm:done -->`.
 

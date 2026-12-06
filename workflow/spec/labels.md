@@ -14,11 +14,11 @@ No spaces around the colon. These are conventions for the kit's labels; a reposi
 
 ## Groups
 
-Every label has a `group`. The kit finds labels by group, never by name: only the seven state names and the two verdict names are fixed. The group decides what the kit does with a label and which rule `labels check` applies.
+Every label has a `group`. The kit finds labels by group, never by name: only the seven required state names, the optional `Verifying`, and the two verdict names are fixed. The group decides what the kit does with a label and which rule `labels check` applies.
 
 | Group | Values in the default set | The kit | Rule |
 |---|---|---|---|
-| `state` | `Backlog`, `Triage`, `PendingPick`, `Working`, `PendingDesign`, `PendingReview`, `Blocked` | drives the workflow ([states.md](states.md)); `Backlog` means acceptable to schedule, so agents may pick it on their own when a maintainer or the trusted bot opened the issue or added the label, and `Triage` means a maintainer must decide first | exactly one on every open issue, none on closed issues, at most one on an open PR |
+| `state` | `Backlog`, `Triage`, `PendingPick`, `Working`, `PendingDesign`, `PendingReview`, `Blocked`, and optionally `Verifying` | drives the workflow ([states.md](states.md)); `Backlog` means acceptable to schedule, so agents may pick it on their own when a maintainer or the trusted bot opened the issue or added the label, and `Triage` means a maintainer must decide first | exactly one on every open issue, none on closed issues, at most one on an open PR |
 | `priority` | `Priority:P0` broken or losing data, `P1` clear pain, `P2` nice to have, `P3` low | orders the queue and the Backlog pick by list order, first is highest; no priority sorts last | at most one |
 | `size` | `Size:S` about an hour, `Size:M` 1–3 hours, `Size:L` should be split | selects the model: `providers.<name>.models` by full label name, or by the part after `Key:` (`S`); list them smallest first: the Backlog pick prefers smaller, and the last (largest) is split by a planner, never auto-implemented | at most one |
 | `mode` | `Explore` delivers a report, `Design` puts a design draft first on a draft PR ([design-review.md](design-review.md)) | decides the model alone: its entry in `models`, else `default` (size is then ignored); the skills give `Explore` and `Design` their meaning | at most one |
@@ -31,7 +31,7 @@ Every label has a `group`. The kit finds labels by group, never by name: only th
 
 The kit reserves:
 
-- the seven state names and the two verdict names;
+- the seven required state names, the optional `Verifying`, and the two verdict names;
 - the groups it interprets: `state`, `priority`, `size`, `mode`, `source`, `verdict`;
 - `<!-- apm:… -->` comment markers.
 

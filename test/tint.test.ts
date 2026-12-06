@@ -9,16 +9,19 @@ const LIGHT = { surface0: "#ffffff", surface1: "#fafafa", surface2: "#f4f4f5", b
 const DARK = { surface0: "#181B1A", surface1: "#1E2120", surface2: "#272A29", border: "#252B2A", foreground: "#fafafa", foregroundMuted: "#A1A5A4",
   statusSuccess: "#6cb17b", statusWarning: "#c09664", statusDanger: "#d8847b" };
 
+const KIT_STATES = [...DEFAULT_STATES, "Verifying"] as const;
+
 const hueGap = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
 const channelGap = (a: string, b: string) => Math.max(...parse(a)!.map((x, i) => Math.abs(x - parse(b)![i])));
 
 test("every kit state has its own color family, far apart on the wheel; unknown labels and no state stay neutral", () => {
-  const fams = DEFAULT_STATES.map((s) => stateFamily(s)!);
+  const fams = KIT_STATES.map((s) => stateFamily(s)!);
   assert.ok(fams.every(Boolean));
   const chromatic = fams.filter((f) => f.sat >= 0.5);
-  assert.equal(chromatic.length, DEFAULT_STATES.length - 1); // Backlog is the one gray
+  assert.equal(chromatic.length, KIT_STATES.length - 1); // Backlog is the one gray
   for (const a of chromatic) for (const b of chromatic) if (a !== b) assert.ok(hueGap(a.hue, b.hue) >= 40, `${a.hue} vs ${b.hue}`);
   assert.equal(stateFamily("Working"), stateFamily("working"));
+  assert.equal(stateFamily("Verifying"), stateFamily("verifying"));
   assert.equal(stateFamily("Shipping"), null);
   assert.equal(stateFamily(null), null);
   assert.equal(stateFamily(""), null);
@@ -34,7 +37,7 @@ test("review columns share the family of the state they hold; pending merge has 
   assert.equal(columnFamily("working"), stateFamily("Working"));
   const merge = columnFamily("merge")!;
   assert.ok(merge);
-  assert.ok(DEFAULT_STATES.every((s) => stateFamily(s) !== merge));
+  assert.ok(KIT_STATES.every((s) => stateFamily(s) !== merge));
   const cols = ["review", "working", "merge"].map((c) => columnFamily(c)!);
   for (const a of cols) for (const b of cols) if (a !== b) assert.ok(hueGap(a.hue, b.hue) >= 40);
   assert.equal(columnFamily("other"), null);
@@ -55,7 +58,7 @@ test("colors parse from hex and rgb(); anything else leaves the board neutral", 
 test("cards are clearly colored per column, soft, and keep text readable, in light and dark", () => {
   for (const theme of [LIGHT, DARK]) {
     const cards: string[] = [];
-    for (const s of DEFAULT_STATES) {
+    for (const s of KIT_STATES) {
       const t = tone(theme, stateFamily(s))!;
       const [r, g, b] = parse(t.card)!;
       // Soft: a pastel (light) or a muted deep tone (dark), never a strong color.
@@ -74,7 +77,7 @@ test("cards are clearly colored per column, soft, and keep text readable, in lig
     // Clearly not the neutral card, and clearly not each other's: the card tells its column.
     for (const card of cards) assert.ok(channelGap(card, theme.surface1) >= 10, `${card} too close to neutral`);
     for (let i = 0; i < cards.length; i++) for (let j = i + 1; j < cards.length; j++) {
-      assert.ok(channelGap(cards[i], cards[j]) >= 10, `${DEFAULT_STATES[i]} ${cards[i]} vs ${DEFAULT_STATES[j]} ${cards[j]}`);
+      assert.ok(channelGap(cards[i], cards[j]) >= 10, `${KIT_STATES[i]} ${cards[i]} vs ${KIT_STATES[j]} ${cards[j]}`);
     }
   }
 });
@@ -106,7 +109,7 @@ test("a repository's own state labels get the spare families, so every Tasks col
   // Each spare sits in a gap of the kit's wheel, at least 25 degrees from every kit family.
   for (const c of ["Shipping", "Verify", "QA"]) {
     const f = fams.get(c)!;
-    for (const s of DEFAULT_STATES) if (stateFamily(s)!.sat) assert.ok(hueGap(f.hue, stateFamily(s)!.hue) >= 25, `${c} vs ${s}`);
+    for (const s of KIT_STATES) if (stateFamily(s)!.sat) assert.ok(hueGap(f.hue, stateFamily(s)!.hue) >= 25, `${c} vs ${s}`);
   }
   assert.equal(boardFamilies([]).size, 0);
 });

@@ -27,15 +27,17 @@ import { allParticipatingProviders, discoverableProviders, isUnsandboxed, provid
 import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, MODEL_ROLES, modelChoice, modelForRole, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
 import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
+import * as repos from "../workflow/lib/repos.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
 import { spawnWorker } from "../workflow/lib/spawn.mjs";
 import * as mergelock from "../workflow/lib/mergelock.mjs";
 import * as agentsLedger from "../workflow/lib/ledger.mjs";
+import * as deployLedger from "../workflow/lib/deploy.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
-import { readJson, repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
+import { readJson, repoSlug, stateDir, statePath, writeJson } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { backlogBudget, evaluateQuotaGate, providerQuotaStatus, quotaSettingsFor, readProviderCooldowns, readQuotaState, recordWorkerExit, report, resumeQuota, signalKeys, watch } from "../workflow/lib/watch.mjs";
 
@@ -50,9 +52,10 @@ Setup
   init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), your git-ignored ${CONFIG_PATH},
                                             issue forms and PR template
   config [--json]                           the effective config: your ${CONFIG_PATH} over ${EXAMPLE_PATH}
+  repos [list] [--json] [--scan <dir>]...   list APM repositories on this machine from the registry and optional scan roots
   model [<issue>|<role>] [--provider <name>] [--effort <level>] [--json]
                                             the model to start an agent with: for an issue (its implementer) or
-                                            a role (verifier, reviewer, planner, setup); "(default)" when none.
+                                            a role (verifier, reviewer, planner, deployer, setup); "(default)" when none.
                                             Without an argument, the tiers, efforts, permissionMode and roles.
                                             --json includes the resolved effort and permissionMode
   doctor [--json] [--offline]               check every requirement; exits 1 with a fix per failure
@@ -157,9 +160,16 @@ Work
   report start --issue <n>|--pr <n> --role <role> --agent <id> [--provider <p>] [--run <id>]
                                             record in agents.md that an agent just started (running
                                             until its report is recorded on the same line)
-  report template --role <r> --status <s> [--issue <n>] [--pr <n>] [--head <sha>]
+  report template --role <r> --status <s> [--issue <n>] [--pr <n>] [--head <sha>] [--deploy <id>]
                                             print a valid apm-report block to fill in (--head: the PR head
-                                            a verifier checked; required in its pass and fail)
+                                            a verifier checked; required in its pass and fail; --deploy: deployment id for deployer)
+  deploy record --start --sha <sha> [--ref <ref>] [--actor <name>] [--agent <id>] [--run <id>] [--repo <owner/name>]
+                                            record the start of a deployment in deployments.jsonl and print its id
+  deploy record --end --id <id> --status <succeeded|failed|needs-user> [--summary <text>] [--link <url>]...
+                [--failure <text>] [--agent <id>] [--run <id>] [--actor <name>] [--repo <owner/name>]
+                                            finish a running deployment in deployments.jsonl
+  deploy list [--repo <owner/name>] [--limit <n>] [--json]
+                                            list recorded deployments from deployments.jsonl, newest first
   quota [check] [--role <role>] [--provider <name>] [--start-work] [--json]
                                             check quota and cooldowns across participating providers and print the active (or fallback) provider
   quota set [--enabled true|false] [--pause <1-100>] [--backlog <1-100>] [--provider <name>]
@@ -211,6 +221,14 @@ const option = (name, fallback) => {
   argv.splice(i, 2);
   return v;
 };
+const options = (name) => {
+  const out = [];
+  for (let i = flagIndex(name); i >= 0; i = flagIndex(name)) {
+    out.push(argv[i + 1]);
+    argv.splice(i, 2);
+  }
+  return out;
+};
 const fail = (msg) => {
   console.error(msg);
   process.exit(2);
@@ -224,6 +242,8 @@ const FLAGS = {
   doctor: { "--json": false, "--offline": false },
   "permissions init": { "--example": false },
   config: { "--json": false },
+  repos: { "--json": false, "--scan": true },
+  "repos list": { "--json": false, "--scan": true },
   model: { "--provider": true, "--effort": true, "--json": false },
   skills: { "--provider": true, "--scope": true, "--force": false },
   "labels sync": { "--prune": false, "--dry-run": false },
@@ -253,7 +273,9 @@ const FLAGS = {
   "report parse": { "--pr": true, "--issue": true, "--number": true, "--record": false, "--json": false, "--role": true, "--agent": true, "--provider": true, "--since": true, "--run": true },
   "report post": { "--pr": true, "--issue": true, "--run": true },
   "report start": { "--issue": true, "--pr": true, "--role": true, "--agent": true, "--provider": true, "--run": true },
-  "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true, "--head": true },
+  "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true, "--head": true, "--deploy": true },
+  "deploy record": { "--start": false, "--end": false, "--sha": true, "--ref": true, "--id": true, "--status": true, "--summary": true, "--link": true, "--failure": true, "--agent": true, "--run": true, "--actor": true, "--repo": true },
+  "deploy list": { "--repo": true, "--limit": true, "--json": false },
   quota: { "--role": true, "--provider": true, "--start-work": false, "--json": false },
   "quota check": { "--role": true, "--provider": true, "--start-work": false, "--json": false },
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
@@ -302,8 +324,13 @@ function checkArgs(cmd, args) {
   if (bad.length) fail(`apm-flow ${cmd}: unknown flag ${bad.join(", ")} (put \`--\` before a value that starts with -)\n${usage(cmd)}`);
 }
 
+const loadRepoConfig = (root = repoRoot()) => {
+  const config = loadConfig(root);
+  repos.tryRegisterRepo(config.root);
+  return config;
+};
 const ctx = () => {
-  const config = loadConfig(repoRoot());
+  const config = loadRepoConfig();
   return { config, gh: makeGh(config.root) };
 };
 const doctorGate = () => failures(runDoctor({ cwd: process.cwd(), offline: true })).map((r) => `${r.id}: ${r.detail}`);
@@ -413,6 +440,7 @@ async function setupCommand() {
     ok(`skills for ${name} (apm-flow skills install --provider ${name})`);
   }
   if (dryRun) return console.log("\nDry run: nothing was written. The checks and \"What is left\" come with the real run: apm-flow setup.");
+  repos.tryRegisterRepo(root);
 
   // 7. Doctor.
   const results = runDoctor({ cwd: root });
@@ -446,7 +474,7 @@ async function identityCommand(sub) {
   if (sub === "prompt") return console.log(ident.browserPrompt(slug, opts()));
   if (sub === "guide") {
     const o = opts();
-    const config = loadConfig(root);
+    const config = loadRepoConfig(root);
     const dir = ident.appDir(slug);
     const keys = ["client-id", "app.pem"].every((f) => fs.existsSync(path.join(dir, f)));
     const facts = keys ? await ident.appFacts(slug) : null;
@@ -662,9 +690,9 @@ function reportCommand(sub) {
   for (const n of [target, number]) if (n && !/^\d+$/.test(n)) fail("--pr, --issue and --number take a number");
   if (sub === "template") {
     try {
-      return console.log(envelope.reportTemplate(option("--role"), option("--status"), { issue: issue ? Number(issue) : null, pr: pr ? Number(pr) : null, head: option("--head") ?? null }));
+      return console.log(envelope.reportTemplate(option("--role"), option("--status"), { issue: issue ? Number(issue) : null, pr: pr ? Number(pr) : null, head: option("--head") ?? null, deploy: option("--deploy") ?? null }));
     } catch (e) {
-      fail(`report template --role <role> --status <status> [--issue <n>] [--pr <n>] [--head <sha>]: ${e.message}`);
+      fail(`report template --role <role> --status <status> [--issue <n>] [--pr <n>] [--head <sha>] [--deploy <id>]: ${e.message}`);
     }
   }
   // At dispatch: the agent's line says running until its report replaces it (the APM board draws a running ring).
@@ -783,7 +811,7 @@ function reportCommand(sub) {
       const n = agentsLedger.issueOfPr(config, gh, r.pr);
       if (n) key = String(n);
     }
-    const ref = r ? (r.issue ? `#${r.issue}` : r.pr && key ? `#${key}` : r.pr ? `PR #${r.pr}` : "setup") : key ? `#${key}` : pr ? `PR #${pr}` : null;
+    const ref = r ? (r.issue ? `#${r.issue}` : r.pr && key ? `#${key}` : r.pr ? `PR #${r.pr}` : r.role === "deployer" ? (r.deploy ? `deploy:${r.deploy}` : "deployer") : "setup") : key ? `#${key}` : pr ? `PR #${pr}` : null;
     const who = r?.role ?? role;
     // Without a number an invalid report would land on a shared key and mark other agents stuck.
     if (!r && (!who || !ref)) fail("--record of an invalid report needs --role and --issue, --pr or --number");
@@ -866,7 +894,7 @@ async function main() {
         fs.copyFileSync(path.join(gh, rel), to);
         console.log(`wrote .github/${rel}`);
       }
-      const memoryRel = loadConfig(root).verifierMemory;
+      const memoryRel = loadRepoConfig(root).verifierMemory;
       const memory = path.join(root, memoryRel);
       if (!fs.existsSync(memory)) {
         fs.mkdirSync(path.dirname(memory), { recursive: true });
@@ -879,11 +907,21 @@ async function main() {
     }
 
     case "config": {
-      const config = loadConfig(repoRoot());
+      const config = loadRepoConfig();
       const { root, files, ...effective } = config;
       const rel = (f) => (f ? path.relative(root, f) || f : "none");
       if (flag("--json")) return console.log(JSON.stringify({ files: { example: files.example, personal: files.personal }, config: effective }, null, 2));
       return console.log(`# example:  ${rel(files.example)}\n# personal: ${files.personal?.startsWith(root + path.sep) ? rel(files.personal) : files.personal ?? "none"}\n${YAML.stringify(effective)}`);
+    }
+
+    case "repos": {
+      const json = flag("--json");
+      const scanDirs = options("--scan");
+      const argsLeft = positional(1);
+      const action = argsLeft[0] || "list";
+      if (action !== "list" || argsLeft.length > 1) fail("repos [list] [--json] [--scan <dir>]...");
+      const result = repos.discoverRepos({ scanDirs });
+      return console.log(json ? JSON.stringify(result, null, 2) : repos.formatRepos(result));
     }
 
     case "permissions": {
@@ -908,7 +946,7 @@ async function main() {
     case "model": {
       // The model to start an agent with: by an issue's labels (an implementer, and the same model when it is called
       // back to revise or land), or by role. Printed as a model id; "" means the provider's or agent's own default.
-      const config = loadConfig(repoRoot());
+      const config = loadRepoConfig();
       const json = flag("--json");
       const effortOver = option("--effort", "");
       if (effortOver && !EFFORT_LEVELS.includes(effortOver)) fail(`--effort must be one of: ${EFFORT_LEVELS.join(", ")}`);
@@ -981,6 +1019,9 @@ async function main() {
       return console.log(model || "(default)");
     }
     case "doctor": {
+      try {
+        repos.tryRegisterRepo(repoRoot());
+      } catch {}
       const results = runDoctor({ offline: flag("--offline") });
       console.log(argv.includes("--json") ? JSON.stringify({ ok: !failures(results).length, version: skills.VERSION, checks: results }, null, 2) : formatDoctor(results));
       return process.exit(failures(results).length ? 1 : 0);
@@ -994,7 +1035,7 @@ async function main() {
       let config, root;
       try {
         root = repoRoot();
-        config = loadConfig(root);
+        config = loadRepoConfig(root);
       } catch {
         // Installing at user scope works outside a configured repository.
         if (scope === "project") throw new Error(`Project scope needs ${CONFIG_PATH}; run apm-flow init first.`);
@@ -1457,7 +1498,7 @@ async function main() {
     }
     case "review": {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
-      const config = loadConfig(repoRoot());
+      const config = loadRepoConfig();
       const base = option("--base", review.defaultBase(config.root));
       // A headless agy reviewer gets the repository's read-only rules for this checkout (issue #58), filled in from
       // the primary checkout's config, not the branch's.
@@ -1489,11 +1530,74 @@ async function main() {
         fail(e.message);
       }
     }
+    case "deploy": {
+      if (sub === "record") {
+        const start = flag("--start");
+        const end = flag("--end");
+        if (start === end) fail(`deploy record requires exactly one of --start or --end\n${usage(cmd)}`);
+        const repoOpt = option("--repo", null);
+        if (repoOpt !== null && (!/^[\w.-]+\/[\w.-]+$/.test(repoOpt) || repoOpt.includes(".."))) fail("deploy record: --repo must be owner/name");
+        const actor = option("--actor", null);
+        const agentId = option("--agent", null);
+        const run = option("--run", null);
+        if (run !== null && !envelope.RUN_ID.test(run)) fail("--run takes a run id: 1-64 letters, digits, . : _ -");
+        const sha = option("--sha", null);
+        const ref = option("--ref", null);
+        const id = option("--id", null);
+        const status = option("--status", null);
+        const summary = option("--summary", null);
+        const links = options("--link");
+        const failure = option("--failure", null);
+        const extra = positional(2);
+        if (extra.length) fail(`deploy record: unexpected argument ${extra[0]}\n${usage(cmd)}`);
+        if (start) {
+          if (id !== null || status !== null || summary !== null || links.length > 0 || failure !== null) {
+            fail(`deploy record --start does not accept --id, --status, --summary, --link or --failure\n${usage(cmd)}`);
+          }
+          if (!sha) fail(`deploy record --start requires --sha <sha>\n${usage(cmd)}`);
+          const root = repoOpt ? null : repoRoot();
+          const dir = repoOpt ? deployLedger.statePathForRepo(repoOpt) : stateDir(root);
+          const repo = repoOpt || repoSlug(root);
+          try {
+            const rec = deployLedger.recordStart(dir, { repo, sha, ref, actor, agentId, run });
+            return console.log(rec.id);
+          } catch (e) {
+            fail(e.message);
+          }
+        }
+        if (sha !== null || ref !== null) fail(`deploy record --end does not accept --sha or --ref\n${usage(cmd)}`);
+        if (!id || !status) fail(`deploy record --end requires --id <id> --status <${deployLedger.END_STATUSES.join("|")}>\n${usage(cmd)}`);
+        const dir = repoOpt ? deployLedger.statePathForRepo(repoOpt) : statePath(repoRoot());
+        try {
+          const rec = deployLedger.recordEnd(dir, { id, status, summary, links, failure, actor, agentId, run });
+          return console.log(`${rec.id} ${rec.status}`);
+        } catch (e) {
+          fail(e.message);
+        }
+      }
+      if (sub === "list") {
+        const repoOpt = option("--repo", null);
+        if (repoOpt !== null && (!/^[\w.-]+\/[\w.-]+$/.test(repoOpt) || repoOpt.includes(".."))) fail("deploy list: --repo must be owner/name");
+        const limitOpt = option("--limit", null);
+        if (limitOpt !== null && !/^[1-9]\d*$/.test(limitOpt)) fail("deploy list: --limit must be a positive integer");
+        const json = flag("--json");
+        const extra = positional(2);
+        if (extra.length) fail(`deploy list: unexpected argument ${extra[0]}\n${usage(cmd)}`);
+        const root = repoOpt ? null : repoRoot();
+        const dir = repoOpt ? deployLedger.statePathForRepo(repoOpt) : statePath(root);
+        const repo = repoOpt || repoSlug(root);
+        const { deployments, warnings } = deployLedger.listDeployments(dir, { repo, limit: limitOpt ? Number(limitOpt) : null });
+        for (const w of warnings) console.error(`warning: ${w}`);
+        return console.log(json ? JSON.stringify(deployments, null, 2) : deployLedger.formatDeployments(deployments));
+      }
+      fail(usage(cmd));
+    }
+
     case "state": {
       return console.log(stateDir(repoRoot()));
     }
     case "stats": {
-      const config = loadConfig(repoRoot());
+      const config = loadRepoConfig();
       const by = option("--by", "role");
       if (!stats.GROUP_BY.includes(by)) fail(`apm-flow stats: --by is one of ${stats.GROUP_BY.join(", ")}`);
       let since;
@@ -1591,12 +1695,12 @@ async function main() {
       const scope = option("--scope", "user");
       if (!provider || !["user", "project"].includes(scope)) fail("--provider <name> [--scope user|project]");
       const root = repoRoot();
-      return console.log(hooks(sub, loadConfig(root), provider, scope, root));
+      return console.log(hooks(sub, loadRepoConfig(root), provider, scope, root));
     }
 
     case "memory": {
       const root = repoRoot();
-      const rel = loadConfig(root).verifierMemory;
+      const rel = loadRepoConfig(root).verifierMemory;
       // In a linked worktree a git-ignored memory is the primary checkout's file.
       const file = memoryFile(root, rel);
       if (sub === "path") return console.log(file === path.join(root, rel) ? rel : file);

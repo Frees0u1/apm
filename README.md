@@ -20,9 +20,9 @@ APM (Agent Program Manager) takes on the coordination work of a technical progra
 
 ![Delivery flow from the GitHub queue through dispatch, implementation, review and revision, maintainer approval, and merge with follow-up.](docs/assets/readme-delivery-flow-en.png)
 
-- **Dispatch and implement.** The overseer picks eligible issues using the queue, dependencies, available worker slots and quota. Different issues can run in parallel, each in its own Git worktree. Larger work can go to a planner first.
-- **Review and verify.** An implementer runs three rounds of review and checks CI on the pushed head. A separate verifier checks the PR against the task and sends it back for revision when needed. Each agent run carries a unique run id, and a report from an earlier run is not read as the current one.
-- **Approve and land.** A maintainer approves a specific commit. The lander rebases and checks the PR, merges it, runs configured post-merge steps and cleans up. Agents surface blockers that require a decision so other work can continue.
+1. **Dispatch and implement.** The overseer picks eligible issues using the queue, dependencies, available worker slots and quota. Different issues can run in parallel, each in its own Git worktree. Larger work can go to a planner first.
+2. **Review and verify.** An implementer runs three rounds of review and checks CI on the pushed head. A separate verifier checks the PR against the task and sends it back for revision when needed. Each agent run carries a unique run id, and a report from an earlier run is not read as the current one.
+3. **Approve and land.** A maintainer approves a specific commit. The lander rebases and checks the PR, merges it, runs configured post-merge steps and cleans up. Agents surface blockers that require a decision so other work can continue.
 
 ## Get more out of your AI subscriptions
 
@@ -33,12 +33,12 @@ APM (Agent Program Manager) takes on the coordination work of a technical progra
 
 ## Highlights
 
-- **GitHub-native state machine.** Issues and PRs move through explicit GitHub labels from the backlog through design, implementation, review, or a blocker. A maintainer approves a specific commit.
-- **Multi-agent orchestration across providers.** Use Claude Code, CodeBuddy Code (`codebuddy`), Codex, Antigravity CLI (`agy`), or a configured CLI. Set models, reasoning effort and quota pools by role, with configurable fallback when a provider reaches its limit. `apm-flow spawn` and `apm-flow dispatch` share the same quota gate and cooldowns; a provider you name with `--provider` that is unavailable is an error, not a silent switch, and `--force` overrides it. Headless `agy` runs get per-role permission rules from `.github/apm/agy-settings.json`, including git access in linked worktrees with the sandbox on ([details](docs/headless-permissions.md)).
+- **GitHub-native state machine.** Issues and PRs move through explicit GitHub labels from the backlog through design, implementation, review, or a blocker. A maintainer approves a specific commit. An issue marked `/verify` waits in the optional `Verifying` state after its merge until the live check is confirmed.
+- **Multi-agent orchestration across providers.** Use Claude Code, CodeBuddy Code (`codebuddy`), Codex, Antigravity CLI (`agy`), or a configured CLI. Set models, reasoning effort and quota pools by role (including `deployer`), with configurable fallback when a provider reaches its limit. `apm-flow spawn` and `apm-flow dispatch` share the same quota gate and cooldowns; a provider you name with `--provider` that is unavailable is an error, not a silent switch, and `--force` overrides it. Headless `agy` runs get per-role permission rules from `.github/apm/agy-settings.json`, including git access in linked worktrees with the sandbox on ([details](docs/headless-permissions.md)).
 - **Three rounds of review and a CI gate.** The implementer runs a self-review, independent review in parallel and a final self-review. `apm-flow ci` checks the pushed head before it goes to the maintainer.
 - **Issue hygiene stays visible without blocking delivery.** CI reports label and type problems in existing issues as a warning; code checks on pull requests remain blocking.
 - **Scheduled runs, bot identity and usage stats.** Run an interactive overseer or schedule `apm-flow dispatch`. Scope local permissions with `apm-flow permissions`, attribute agent work to a GitHub App (agents never silently fall back to your own login), and track time, tokens and estimated cost by role with `apm-flow stats`.
-- **One-command repository setup.** `apm-flow setup` checks prerequisites, writes config, syncs labels, installs skills and runs doctor.
+- **One-command repository setup and discovery.** `apm-flow setup` checks prerequisites, writes config, syncs labels, installs skills and runs doctor. `apm-flow repos` lists every APM repository on the machine from the local registry (`${XDG_CONFIG_HOME:-~/.config}/apm/repositories.json`) and optional `--scan` roots.
 - **Optional Paseo board.** Track each repository in its own lane, see active agents and blockers, open PR summaries, approve a specific commit or accept a design draft, preview new requests with screenshots, and inspect agent stats.
 
 ## Quick start
@@ -57,7 +57,7 @@ To start an interactive overseer in that repository, run `APM_ROLE=overseer clau
 
 ## Optional visualization
 
-The Paseo board gives you a view of the pipeline: queued work, active agents, blockers and PRs waiting for review. A Tasks card shows chips for whichever of priority, size, issue type and mode it has. The board currently runs as a Paseo plugin. A standalone web page is one possible future interface for the same workflow. You can run and review work through the terminal and GitHub today.
+The Paseo board gives you a view of the pipeline: queued work, active agents, blockers and PRs waiting for review. A Tasks card shows chips for whichever of priority, size, issue type and mode it has. On the Reviews board, an approved PR whose issue is Blocked leaves Pending merge and shows what the maintainer must answer, and an approved PR waiting behind another landing shows why ("Queued: PR #N is landing"). The board currently runs as a Paseo plugin. A standalone web page is one possible future interface for the same workflow. You can run and review work through the terminal and GitHub today.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-tasks-dark.png">
@@ -65,10 +65,11 @@ The Paseo board gives you a view of the pipeline: queued work, active agents, bl
 </picture>
 
 ```sh
-paseo plugin install git:Frees0u1/apm
+paseo plugin install git:Frees0u1/apm --ref v<version>
+paseo plugin update apm --ref v<version>
 ```
 
-Select your repositories in the board after installing it. See the [board guide and screenshots](docs/board.md).
+Install and upgrade from a release tag (a directory install is for developing the board only). Select your repositories in the board after installing it. See the [board guide and screenshots](docs/board.md).
 
 ## Documentation and contributing
 
@@ -77,11 +78,11 @@ Select your repositories in the board after installing it. See the [board guide 
 | Installation, upgrades and troubleshooting | [Setup](docs/setup.md) |
 | Issue states, review, verification and landing | [Workflow](docs/workflow.md) |
 | Models, quota, concurrency and repository settings | [Configuration](docs/configuration.md) · [Single Claude subscription and quota reserve](docs/configuration.md#single-claude-subscription) |
-| Overseer, watch, scheduled dispatch and stats | [Running the agents](docs/overseer.md) |
+| Overseer, watch, scheduled dispatch, stats and deployments | [Running the agents](docs/overseer.md) · [Deployment ledger](docs/deploy.md) |
 | Headless permissions and bot attribution | [Permissions](docs/headless-permissions.md), [GitHub App](docs/bot-identity.md) |
 | Design review and Figma | [Design review](docs/figma-design-review.md) |
 | Feedback, development and releases | [Development](docs/development.md) |
 
-Formal releases use plain `0.6.x` versions by default. Only the repository owner can authorize the next minor. Builds after a release tag include a commit hash.
+Formal releases use plain `0.6.x` versions by default. Only the repository owner can authorize the next minor. CI and the Release workflow verify that the board installs from Git and reaches `running` before a release is tagged. Builds after a release tag include a commit hash.
 
 When contributing a user-visible change, update both READMEs, the relevant docs and spec, and the changelog in the same PR. See [Contributing](CONTRIBUTING.md), [agent instructions](AGENTS.md) and [Security](SECURITY.md).

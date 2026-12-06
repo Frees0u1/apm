@@ -50,7 +50,11 @@ test("agy settings: the kit's defaults and this repository's file are valid, nar
       assert.ok(spec.groups.review.allow.includes(`command(${bin} ${sub})`), `${name}: ${p} reviewer`);
     }
     assert.ok(renderRules(spec, "lander", { ...vars, deploy: "./deploy.sh" }).allow.includes("command(./deploy.sh)"), `${name}: deploy`);
-    assert.ok(!renderRules(spec, "implementer", { ...vars, deploy: "./deploy.sh" }).allow.includes("command(./deploy.sh)"), `${name}: only the lander deploys`);
+    assert.ok(renderRules(spec, "deployer", { ...vars, deploy: "./deploy.sh" }).allow.includes("command(./deploy.sh)"), `${name}: deployer deploy`);
+    assert.ok(renderRules(spec, "deployer", vars).allow.includes("read_file(/r)"), `${name}: deployer reads`);
+    assert.ok(!renderRules(spec, "deployer", vars).allow.includes("command(gh pr merge)"), `${name}: deployer does not merge`);
+    assert.ok(!renderRules(spec, "deployer", vars).allow.some((r) => r.startsWith("write_file(")), `${name}: deployer has no write_file`);
+    assert.ok(!renderRules(spec, "implementer", { ...vars, deploy: "./deploy.sh" }).allow.includes("command(./deploy.sh)"), `${name}: implementer does not deploy`);
     // No real home paths, logins or emails in the committed files: paths are placeholders.
     assert.doesNotMatch(JSON.stringify(spec), /\/Users\/|\/home\/|@[a-z0-9-]+\.[a-z]/i, name);
   }

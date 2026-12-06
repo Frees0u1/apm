@@ -15,6 +15,7 @@ const STATES: Record<string, Family> = {
   pendingdesign: family(322), // magenta: a design waits on the maintainer
   backlog: family(0, 0), // gray: deferred, nobody holds it
   triage: family(46), // amber: the maintainer decides
+  verifying: family(93), // lime: merged, waits on a live check
 };
 // The Reviews board's columns (server/logic.ts prColumn): the same family as the state they hold.
 // Revise (the verifier failed the head) takes Triage's amber, which never shows on the Reviews board: 44° from the
@@ -30,8 +31,8 @@ export function stateFamily(state: string | null | undefined, blocked?: string |
 }
 export const columnFamily = (column: string): Family | null => COLUMNS[column] ?? null;
 
-// Families for state labels the kit does not define, in the gaps between the kit's hues: lime, teal, indigo, violet.
-const SPARE: Family[] = [family(93), family(172), family(238), family(296)];
+// Families for state labels the kit does not define, in the gaps between the kit's hues: teal, indigo, violet.
+const SPARE: Family[] = [family(172), family(238), family(296)];
 
 // Every Tasks column's family: the kit's own for kit states (and the blocked label), then the spare families in
 // column order for the repository's other labels, so no two columns share one until the spares run out.

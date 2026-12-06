@@ -20,7 +20,7 @@ import { OverseerChip, OverseerSheet, useCollapsed, useOverseers } from "./Overs
 import { AgentRow, AgentsProvider } from "./Agents";
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
-import { age, enterChoice, firstLine, matchesRepo, neededPreview } from "./format";
+import { age, enterChoice, firstLine, matchesRepo, neededPreview, stageOf } from "./format";
 import { ApmBrandMark, ApmLockup } from "./brand";
 import { boardFamilies, cachedTone, columnFamily, stateFamily, type Family, type Tone } from "./tint";
 
@@ -586,16 +586,6 @@ const VERDICTS = {
 } as const;
 // Code reviews only: a design review (a draft, or an accepted design still labeled PendingDesign) has no verdict.
 const verdictShown = (pr: Pr) => !pr.draft && pr.state !== "PendingDesign" && (pr.column === "review" || pr.column === "revise");
-// The stage chip: what the PR waits on (To review) or what is being done (Working). Pending merge needs none.
-// In Working the chip says what an agent is doing, so only for a PR in the workflow: none when blocked (the pill says
-// so), and an unlabeled PR is only marked when it is a draft.
-const stageOf = (pr: Pr) =>
-  pr.column === "review" ? (pr.draft ? "Design review" : "Code review")
-  : pr.column !== "working" ? null
-  : !pr.state ? (pr.draft ? "Draft" : null)
-  : pr.blocked ? null
-  : pr.draft ? "Designing" : "Coding";
-
 function ReviewBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void }) {
   const q = usePrs();
   const prs = q.data?.prs ?? NO_PRS;
@@ -611,7 +601,13 @@ function ReviewBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k:
 // To review holds the card's one action, in two steps and pinned to the head commit: Approve on a code review, or
 // Accept on a design review (marks the draft Ready for review). On your own PRs (GitHub forbids self-approval)
 // Approve posts the repository's approve comment instead.
+// A blocked PR takes the Blocked state's colors, whatever column it sits in.
 function PrCard({ pr }: { pr: Pr }) {
+  const toneFor = useTone();
+  return <ToneScope t={pr.blocked ? toneFor(stateFamily(pr.state, pr.state)) : null}><PrCardBody pr={pr} /></ToneScope>;
+}
+
+function PrCardBody({ pr }: { pr: Pr }) {
   const selfApprove = pr.selfApprove ?? "";
   const { c, multi } = useUi();
   const qc = useQueryClient();
@@ -683,6 +679,11 @@ function PrCard({ pr }: { pr: Pr }) {
             </View>
           ) : null}
         </View>
+      ) : null}
+      {pr.blocked ? (
+        <Text numberOfLines={2} style={{ fontSize: 13, lineHeight: 18, color: pr.blocker ? c.foreground : c.foregroundMuted }}>
+          {pr.blocker ? neededPreview(pr.blocker) : "No reason given"}
+        </Text>
       ) : null}
       {mut.error && mut.variables ? <InlineError text={stale ? (mut.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(mut.error)} onRetry={stale ? undefined : () => mut.mutate(mut.variables!)} /> : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>

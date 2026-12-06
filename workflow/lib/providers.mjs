@@ -19,7 +19,7 @@ export const PROVIDERS = {
     // Unsized work (no Size label) runs as M: medium effort, not the deepest setting. Size picks the model list,
     // efforts picks the reasoning depth.
     models: { S: "standard", M: ["deep", "standard"], L: "deep", Design: "deep", default: "M" },
-    roles: { verifier: "standard" },
+    roles: { verifier: "standard", deployer: "standard" },
     efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
     // Read-only review: the code-review skill inside a session, or headless through the CLI.
     review: {
@@ -57,7 +57,7 @@ export const PROVIDERS = {
     permissionModes: { "accept-edits": "accept-edits", auto: "auto", plan: "plan" },
     tiers: { light: "gemini-4-carbon-low", standard: "gemini-4-neon-medium", deep: "gemini-4-neon-high" },
     models: { S: ["standard"], M: ["standard", "deep"], L: ["gemini-4-neon-xhigh", "deep"], default: "M" },
-    roles: { verifier: "standard", reviewer: "standard", planner: "deep", setup: "light" },
+    roles: { verifier: "standard", reviewer: "standard", planner: "deep", deployer: "standard", setup: "light" },
     efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
     // agy tracks Gemini and Claude/GPT quotas in separate buckets; address them as agy:gemini and agy:claude-gpt.
     pools: {
@@ -72,7 +72,7 @@ export const PROVIDERS = {
           Design: ["gemini-4-neon-high"],
           default: "M",
         },
-        roles: { verifier: ["gemini-4-neon-medium"], reviewer: ["gemini-4-neon-medium"], planner: ["gemini-4-neon-high"], setup: ["gemini-4-carbon-low"] },
+        roles: { verifier: ["gemini-4-neon-medium"], reviewer: ["gemini-4-neon-medium"], planner: ["gemini-4-neon-high"], deployer: ["gemini-4-neon-medium"], setup: ["gemini-4-carbon-low"] },
         efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
       },
       "claude-gpt": {
@@ -86,7 +86,7 @@ export const PROVIDERS = {
           Design: ["claude-opus-5-5-high"],
           default: "M",
         },
-        roles: { verifier: ["claude-sonnet-5-5-high"], reviewer: ["claude-sonnet-5-5-high"], planner: ["claude-opus-5-5-high"], setup: ["claude-sonnet-5-5-low"] },
+        roles: { verifier: ["claude-sonnet-5-5-high"], reviewer: ["claude-sonnet-5-5-high"], planner: ["claude-opus-5-5-high"], deployer: ["claude-sonnet-5-5-high"], setup: ["claude-sonnet-5-5-low"] },
         efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
       },
     },
@@ -111,7 +111,7 @@ export const PROVIDERS = {
     // Unsized work (no Size label) runs as M: medium effort, not the deepest setting. Size picks the model list,
     // efforts picks the reasoning depth.
     models: { S: "standard", M: ["deep", "standard"], L: "deep", Design: "deep", default: "M" },
-    roles: { verifier: "standard" },
+    roles: { verifier: "standard", deployer: "standard" },
     efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
     // Read-only review: the code-review skill inside a session, or headless through the CLI.
     review: {

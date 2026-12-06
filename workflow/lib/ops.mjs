@@ -62,7 +62,7 @@ export function nativeStatusFor(labels, prStates) {
   if (labels.includes("Backlog") || labels.includes("Triage")) return "Backlog";
   if (labels.includes("PendingPick")) return "Todo";
   if (labels.includes("Blocked")) return "In progress";
-  if (["Working", "PendingDesign", "PendingReview"].some((s) => labels.includes(s))) {
+  if (["Working", "PendingDesign", "PendingReview", "Verifying"].some((s) => labels.includes(s))) {
     return !prStates.includes("OPEN") && prStates.includes("MERGED") ? "In review" : "In progress";
   }
   return null;

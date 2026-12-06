@@ -1,7 +1,7 @@
 // Agent avatars on PR and issue cards (docs/design.md 2.6): who works or worked on a card, as the overseer's ledger and Paseo see it.
 // Pure, so the server (ledger), the client (Paseo snapshots) and the tests share one definition.
 
-export const AGENT_ROLES = ["planner", "implementer", "verifier", "lander", "setup"] as const;
+export const AGENT_ROLES = ["planner", "implementer", "verifier", "lander", "deployer", "setup"] as const;
 export type AgentRole = (typeof AGENT_ROLES)[number];
 export const isAgentRole = (s: string): s is AgentRole => (AGENT_ROLES as readonly string[]).includes(s);
 
@@ -17,14 +17,14 @@ export const providerOf = (p: string | null | undefined): AgentProvider => {
 // themes (#fafafa, #1E2120); white features on it are >= 3.5:1. Identity data like label colors: a deliberate
 // exception to "never hardcode" (design 2.6.2), and never the only cue (shape and badge carry the same).
 export const AGENT_COLORS: Record<AgentProvider, Record<AgentRole, string>> = {
-  claude: { planner: "#C3412E", implementer: "#C0592D", verifier: "#BD6B2C", lander: "#B87B2B", setup: "#906856" },
-  codex: { planner: "#167E4D", implementer: "#188766", verifier: "#19907C", lander: "#1B9793", setup: "#4A7B6C" },
-  agy: { planner: "#2C6FBB", implementer: "#4A73D4", verifier: "#6578DB", lander: "#7B7EE0", setup: "#5E719C" },
-  other: { planner: "#6E6E6E", implementer: "#777777", verifier: "#808080", lander: "#888888", setup: "#717171" },
+  claude: { planner: "#C3412E", implementer: "#C0592D", verifier: "#BD6B2C", lander: "#B87B2B", deployer: "#AE6B2C", setup: "#906856" },
+  codex: { planner: "#167E4D", implementer: "#188766", verifier: "#19907C", lander: "#1B9793", deployer: "#1D899B", setup: "#4A7B6C" },
+  agy: { planner: "#2C6FBB", implementer: "#4A73D4", verifier: "#6578DB", lander: "#7B7EE0", deployer: "#846FD8", setup: "#5E719C" },
+  other: { planner: "#6E6E6E", implementer: "#777777", verifier: "#808080", lander: "#888888", deployer: "#747474", setup: "#717171" },
 };
-export const ROLE_LABEL: Record<AgentRole, string> = { planner: "Planner", implementer: "Implementer", verifier: "Verifier", lander: "Lander", setup: "Setup" };
+export const ROLE_LABEL: Record<AgentRole, string> = { planner: "Planner", implementer: "Implementer", verifier: "Verifier", lander: "Lander", deployer: "Deployer", setup: "Setup" };
 // Lucide names for the role badge.
-export const ROLE_ICON: Record<AgentRole, string> = { planner: "ListTree", implementer: "Hammer", verifier: "ShieldCheck", lander: "PlaneLanding", setup: "Wrench" };
+export const ROLE_ICON: Record<AgentRole, string> = { planner: "ListTree", implementer: "Hammer", verifier: "ShieldCheck", lander: "PlaneLanding", deployer: "Rocket", setup: "Wrench" };
 
 /* ---------- Names, like Docker's: adjective_surname, computed from the agent id ---------- */
 
@@ -224,3 +224,15 @@ export function agentLabel(a: CardAgent, ref: string, pressable: boolean): strin
 }
 export const rowLabel = (list: CardAgent[], ref: string) =>
   `Agents on ${ref}: ${list.map((a) => `${a.name} ${a.role} ${STATE_WORD[a.status]}`).join(", ")}. Open`;
+
+// The profile sheet's wording for the conversation button (issue #94): what it opens, or why there is nothing to open.
+// An agent that has no Paseo snapshot (archived, deleted, or only in the ledger) leads to the overseer's conversation, or to nothing.
+export type ProfileAction = { kind: "open"; label: string; note: string | null } | { kind: "none"; note: string };
+export function profileAction(a: Pick<CardAgent, "open">, pressable: boolean): ProfileAction {
+  if (a.open && pressable) {
+    return a.open === "overseer"
+      ? { kind: "open", label: "Open overseer conversation", note: "This agent runs inside the overseer's conversation, so the button opens that." }
+      : { kind: "open", label: "Open conversation", note: null };
+  }
+  return { kind: "none", note: a.open ? "Paseo navigation is not available here." : "No Paseo conversation: the agent is archived or gone, or was never a Paseo agent." };
+}

@@ -15,12 +15,16 @@ export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i
 export const BLOCKED_TEMPLATE = "<!-- apm:blocked -->\n**Reason**\n\n{reason}\n\n**Needed**\n\n{needed}\n";
 // The kit's default states, in catalog order (the board shows them in BOARD_ORDER).
 export const DEFAULT_STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"];
+// An optional state: after the merge, an issue a maintainer marked `/verify` waits here for a live check
+// (workflow/spec/states.md section 1.2). A repository without the label never uses it, and the kit's states stay the
+// seven above, so repositories that do not have it are not held to a smaller workflow.
+export const VERIFYING_STATE = "Verifying";
 
 /* ---------- Tasks board: column order and the moves the state machine allows (workflow/spec/states.md) ---------- */
 
 // The kit's states in board order: what agents pick up, what they work on, what waits on me, then the queues.
 // Other state labels follow in config order.
-export const BOARD_ORDER = ["PendingPick", "Working", "Blocked", "PendingReview", "Backlog", "Triage"];
+export const BOARD_ORDER = ["PendingPick", "Working", "Blocked", "PendingReview", VERIFYING_STATE, "Backlog", "Triage"];
 // A design waiting on review is still the agent's work in progress: shown in Working, chipped Design.
 const FOLDED: Record<string, string> = { PendingDesign: "Working" };
 // The column a state shows in, given its repository's states (the fold needs that repository to have Working).
@@ -48,8 +52,10 @@ const TRANSITIONS: Record<string, string[]> = {
   PendingDesign: ["Working"],
   PendingReview: ["Working", "Triage"],
   Blocked: ["Working", "PendingPick"],
+  // Verifying is entered by the lander after the merge, never from the board; a failed check goes back to an agent.
+  [VERIFYING_STATE]: ["Working", "PendingPick"],
 };
-const isKit = (s: string) => DEFAULT_STATES.includes(s);
+const isKit = (s: string) => DEFAULT_STATES.includes(s) || s === VERIFYING_STATE;
 // states: the issue's repository's state labels.
 export function canMove(from: string | null, to: string, states: string[]): boolean {
   if (from === to) return false;
@@ -275,6 +281,10 @@ export const prSchema = z.object({
   selfApprove: z.string().nullable(),
   // Linked issue numbers (from the branch name and closing keywords in the PR body), for matching agents.
   issues: z.array(z.number()).default([]),
+  // Blocked PRs: the body of the blocking issue's newest blocker comment (its "Needed" section is shown); null when none.
+  blocker: z.string().nullable().default(null),
+  // Pending merge only: why an approved PR is not landing yet (another PR holds the merge lock on this host), else null.
+  queued: z.string().nullable().default(null),
   // Agents recorded in the overseer's ledger (current and archived) for this PR and its linked issues (docs/design.md 2.6).
   agents: z.array(ledgerAgentSchema).default([]),
 });
