@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- Architecture v2 design draft: permissions declared in config and enforced by tooling ([docs/architecture-v2/07-permissions-design.md](docs/architecture-v2/07-permissions-design.md), issue #206). A command parser, declarative per-role rules (`allow` / `ask` / `deny`), `apm-flow permissions explain` and `replay`, measured asking with timeouts and notification, reviewable grants with scope and expiry, and a written statement of what the maintainer's approval authorizes the engine to do. Design draft only; no code changes.
 - Engine Paseo handoff (`forkContext`): when a worker run is retried (automatically, via decision `A`, or via `apm-flow engine retry`) or an engine-owned overseer switches away from a paused or over-quota provider to the next available provider in the active profile, the engine calls Paseo's `buildAgentForkContext` and attaches the prior agent's conversation context to the replacement agent (recording `run.handoff` / `overseer.handoff` events).
 
 ### Fixed
