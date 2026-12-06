@@ -18,6 +18,8 @@ import { createIntake } from "./server/intake";
 import { remoteRepo } from "./server/logic";
 import { readOverseers } from "./server/overseer";
 import { createStats, primaryOf, runBundled } from "./server/stats";
+import { createEngineHost, runEngineTick } from "./server/engine-host";
+import { connectBoard } from "./server/paseo-connection";
 
 const run = promisify(execFile);
 const cache = join(homedir(), ".cache", "apm");
@@ -94,8 +96,32 @@ export default function contribute(server: PluginServerContext) {
     now: Date.now,
     log: (m) => console.warn(m),
   });
+  // The engine (docs/architecture-v2/03 3.5): one per board repository, each tick a child `apm-flow engine tick
+  // --paseo`. Finding a repository's checkout needs the Paseo workspaces, through the board's own daemon connection
+  // (the server context has no PaseoApi, spike S1).
+  let connection: ReturnType<typeof connectBoard> | null = null;
+  const paseoApi = async () => (await (connection ??= connectBoard().catch((e) => { connection = null; throw e; }))).api;
+  const engines = createEngineHost({
+    repos: async () => (await readSettings()).repos,
+    checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
+    tick: (checkout) => runEngineTick(checkout),
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    now: Date.now,
+    log: (m) => console.warn(m),
+  });
+  void engines.start();
+  // Hook events are hints only (spike S1): an APM run's turn, close or permission request ticks the engines early.
+  const isRun = (agent: { metadata?: Record<string, unknown> }) => typeof agent.metadata?.["apm.run"] === "string";
   const stopHook = server.addHook("agent.turn.after", async (payload, { paseo }) => {
+    if (isRun(payload.agent)) engines.nudge();
     await intake.onTurn(paseo, payload);
+  });
+  const stopClose = server.addHook("agent.close.after", async ({ agent }) => {
+    if (isRun(agent)) engines.nudge();
+  });
+  const stopPermission = server.addHook("agent.permission.before", async ({ agent }) => {
+    if (isRun(agent)) engines.nudge();
   });
   server.handle(submitRequest, ({ repo, cwd, text, requestId, images }, { paseo }) => intake.submit(paseo, { repo, cwd, text, requestId, images }));
   server.handle(confirmRequest, ({ requestId }, { paseo }) => intake.confirm(paseo, requestId));
@@ -194,5 +220,11 @@ export default function contribute(server: PluginServerContext) {
   server.handle(agentStats, (input, { paseo }) => stats.agentStats(paseo, input));
   server.handle(statsCheckouts, (_input, { paseo }) => stats.checkouts(paseo));
   server.handle(checkCheckouts, ({ checkouts }) => stats.check(checkouts));
-  return () => stopHook();
+  return () => {
+    stopHook();
+    stopClose();
+    stopPermission();
+    engines.stop();
+    void connection?.then((c) => c.close(), () => {});
+  };
 }

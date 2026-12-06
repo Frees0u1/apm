@@ -87,7 +87,7 @@ export function recordRateLimit(config, dir, target, texts, { now = Date.now() }
   return saved ? { target, ...entry } : null;
 }
 
-// A detached worker (`apm-flow spawn`) has ended without a report: when its log ends in a rate limit, the provider
+// A detached v1 worker has ended without a report: when its log ends in a rate limit, the provider
 // it ran on cools down, as it does for a dispatched run. The log's name carries the agent id.
 export function recordWorkerExit(config, dir, { agent, provider, now = Date.now() }) {
   if (!agent || !provider) return null;

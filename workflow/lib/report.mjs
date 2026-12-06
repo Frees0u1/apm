@@ -91,7 +91,9 @@ export function validateReport(r) {
 export function completeReport(r) {
   if (!r || typeof r !== "object" || Array.isArray(r)) return r;
   const route = ROUTES[r.role]?.[r.status];
-  return { v: 1, ...(route ? { next: route.next } : {}), ...r };
+  const { head, ...rest } = r;
+  // A null head (Codex's strict schema makes every key required) is no head.
+  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...(head === null || head === undefined ? {} : { head }) };
 }
 
 // A valid block to fill in, for `apm-flow report template`. A verifier's pass or fail carries `head`: the given SHA,
@@ -113,10 +115,12 @@ export function reportTemplate(role, status, { issue = null, pr = null, head = n
 export function extractReport(text, { lenient = false } = {}) {
   const source = String(text || "").replace(/\r\n?/g, "\n");
   const blocks = [...source.matchAll(new RegExp("```" + FENCE + "[ \\t]*\\n([\\s\\S]*?)\\n?```", "g"))];
-  if (!blocks.length) return { report: null, errors: [`no \`\`\`${FENCE} block`] };
+  // Lenient (the engine): a message that is only the JSON envelope counts too, as Codex answers under outputSchema.
+  const bare = lenient && !blocks.length && /^\{[\s\S]*\}$/.test(source.trim()) ? source.trim() : null;
+  if (!blocks.length && !bare) return { report: null, errors: [`no \`\`\`${FENCE} block`] };
   let report;
   try {
-    report = JSON.parse(blocks.at(-1)[1]);
+    report = JSON.parse(bare ?? blocks.at(-1)[1]);
     if (lenient) report = completeReport(report);
   } catch (e) {
     return { report: null, errors: [`the block is not valid JSON: ${e.message}`] };
@@ -215,7 +219,7 @@ export function recordLine(text, entry, now = new Date().toISOString()) {
   const oldId = / · id:(\S+)/.exec(old || "")?.[1];
   const provider = entry.provider ?? (entry.id == null || entry.id === oldId ? / · provider:(\S+)/.exec(old || "")?.[1] : undefined);
   // run: the id of this agent run, only on its running line; the report that replaces the line drops it.
-  // pid: the process `apm-flow spawn` started, only on its running line (a report replaces the line without it).
+  // pid: the process a v1 detached worker ran, only on its running line (a report replaces the line without it).
   const line = `${key}${entry.status} -> ${entry.next} · since ${now}${id ? ` · id:${id}` : ""}${provider ? ` · provider:${provider}` : ""}${entry.run ? ` · run:${entry.run}` : ""}${entry.pid ? ` · pid:${entry.pid}` : ""}`;
   return [...lines.filter((l) => !l.startsWith(key)), line].join("\n") + "\n";
 }
@@ -234,7 +238,7 @@ export const pidAlive = (pid) => {
   }
 };
 
-// Running lines whose report is due: the agent's process (recorded by `apm-flow spawn`) is gone, or `reported(agent)`
+// Running lines whose report is due: the agent's process (recorded by v1 tooling) is gone, or `reported(agent)`
 // finds a report of its role on GitHub newer than the line, which no one recorded yet. Lines without a pid (subagents)
 // are due only when reported. [{ ref, role, number, pr, id, provider, pid, since, why, line }]
 export function endedAgents(text, alive = pidAlive, reported = () => false) {

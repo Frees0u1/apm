@@ -5,21 +5,24 @@ import { ACTIVE_STATES } from "./runs.mjs";
 import { botGh, makePublisher } from "./publisher.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { ghMergedFacts } from "./landing.mjs";
+import { createLauncher } from "./launcher.mjs";
 import { refreshSnapshot } from "./snapshot.mjs";
-import { engineStale, readHealth, readQueue } from "./tick.mjs";
+import { DEFAULT_INTERVAL_SECONDS, engineStale, readHealth, readQueue } from "./tick.mjs";
 
-// The engine `apm-flow engine tick` runs: no backend and no launcher yet (the Paseo backend and launcher are W2:
-// admitted work becomes a `ready` signal), the publisher with the bot identity (botGh, or `publishGh` when given), the
-// runtime layer from store, the snapshot refreshed from GitHub unless refresh is false.
-export function cliEngine(config, gh, dir, { store = null, refresh = true, now = () => Date.now(), publishGh = null } = {}) {
-  const backends = {};
+// The engine `apm-flow engine tick` runs. Without a backend it starts nothing: admitted work becomes a `ready` signal.
+// With one (`engine tick --paseo`, how the board's engine host runs every tick) the launcher starts admitted work on
+// it. The publisher posts reports with the bot identity (botGh, or `publishGh` when given) and archives agents on the
+// backend. The runtime layer comes from store; the snapshot is refreshed from GitHub unless refresh is false.
+export function cliEngine(config, gh, dir, { store = null, refresh = true, now = () => Date.now(), backend = null, launcherDeps = {}, publishGh = null } = {}) {
+  const backends = backend ? { [backend.kind]: backend } : {};
   return {
     dir, config, store, repo: repoSlug(config.root), now, gh,
     backends,
-    launcher: null,
+    launcher: backend ? createLauncher(config, dir, { backend: backend.kind, ...launcherDeps }) : null,
     publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends }),
     github: refresh ? { refresh: () => refreshSnapshot(dir, gh, config.root) } : null,
     mergedFacts: gh ? ghMergedFacts(gh) : null,
+    intervalSeconds: config.engine?.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS,
   };
 }
 

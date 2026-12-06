@@ -27,7 +27,7 @@ import { scan, summarize } from "../status.mjs";
 import { signalKeys } from "../watch.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
-import { collect, excludeOutbox, pendingReviewJobs, reportContract, verifierTimeouts } from "./delivery.mjs";
+import { collect, excludeOutbox, pendingReviewJobs, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { recordLandings } from "./landing.mjs";
 import { createRun, listRuns, newRun, transition, updateRun } from "./runs.mjs";
@@ -53,10 +53,14 @@ export async function reconcile(engine, runs) {
     if (!mine.length) continue;
     const agents = await backend.list({ labels: { "apm.repo": engine.repo }, runs: mine });
     const byRun = new Map(agents.map((a) => [a.labels?.["apm.run"], a]));
-    for (const r of mine) {
+    for (let r of mine) {
       const agent = byRun.get(r.run) ?? null;
       // A run that is still starting may not be listed yet.
       if (!agent && r.state === "starting" && now - Date.parse(r.times.starting || r.times.admitted) < (engine.startGraceMs ?? 120_000)) continue;
+      // A tick that died between create() and the `running` transition left the run without its agent's handle: adopt
+      // the listed agent's, or collect, send and archive would have nothing to address.
+      const adopt = agent?.handle?.agentId && !r.backend?.agentId ? { backend: { ...agent.handle, kind }, ...(agent.handle.cwd && !r.cwd ? { cwd: agent.handle.cwd } : {}) } : null;
+      if (adopt) r = updateRun(engine.dir, r.run, adopt, now);
       const to = stateFromAgent(agent);
       if (!to || to === r.state) continue;
       const note = to === "lost" ? "backend gone, no end event" : to === "ended" && agent?.status === "error" ? "agent ended in error" : null;
@@ -178,7 +182,8 @@ export async function launch(engine, job, decision) {
   try {
     const built = await engine.launcher.build(job, decision, record);
     const handle = await backend.create({
-      run: record.run, title: runTitle(record, built.title), cwd: built.cwd, worktree: built.worktree ?? null, prompt: `${built.prompt}\n\n${reportContract(record)}`,
+      run: record.run, title: runTitle(record, built.title), cwd: built.cwd, worktree: built.worktree ?? null, worktreeKey: built.worktreeKey ?? null,
+      prompt: built.prompt, outputSchema: built.outputSchema ?? null,
       provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
       mode: decision.permission?.mode, labels: runLabels(record), metadata: { "apm.run": record.run }, idempotencyKey: record.run,
     });

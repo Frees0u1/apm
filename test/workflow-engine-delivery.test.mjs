@@ -10,7 +10,8 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cliEngine } from "../workflow/lib/engine/cli.mjs";
-import { excludeOutbox, outboxDir, outboxReport, pendingReviewJobs, readOutbox, reask, reportContract, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
+import { excludeOutbox, outboxDir, outboxReport, pendingReviewJobs, readOutbox, reask, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
+import { reportContract } from "../workflow/lib/engine/launcher.mjs";
 import { archiveAfterPublish, botGh, COMMENT_MAX, commentBody, makePublisher, targetOf } from "../workflow/lib/engine/publisher.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
@@ -84,18 +85,18 @@ const openPr = (labels = ["PendingReview"], extra = {}) => ({ number: 30, title:
 const ghPr = (labels = []) => ({ state: "OPEN", isDraft: false, headRefOid: HEAD, labels: names(labels) });
 
 test("contract: the prompt carries the schema, the run id and the outbox; the re-ask names the outbox", () => {
-  const c = reportContract({ run: "r-42" });
+  const c = reportContract({ role: "verifier", issue: 12, pr: 30 }, "r-42");
   assert.match(c, /"run": "r-42"/);
   assert.ok(c.includes(JSON.stringify(reportSchema())), "the full schema");
   assert.match(c, /\.apm\/outbox\/r-42\/report\.md/);
-  assert.match(c, /Do not post the report to GitHub/);
+  assert.match(c, /Do not post your report on GitHub/);
   assert.match(reask("r-42"), /\.apm\/outbox\/r-42\/report\.md/);
 });
 
-test("collect: a report in the last message is taken first; the launcher's prompt carries the contract", async (t) => {
+test("collect: a report in the last message is taken first", async (t) => {
   const s = setup(t, { issues: [{ number: 12, title: "x", body: "", labels: names(["PendingPick"]), items: [], complete: true }] });
   const started = (await tick(s.engine)).started[0].run;
-  assert.match(s.mem.byRun(started).spec.prompt, /^verify it\n\n## Your report \(required\)/);
+  assert.equal(s.mem.byRun(started).spec.prompt, "verify it", "the prompt is the launcher's (it carries the contract)");
   assert.equal(runs.readRun(s.dir, started).cwd, s.wt, "the worktree is recorded for the outbox");
   // An outbox report is there too, but the last message wins.
   fs.mkdirSync(path.dirname(outboxReport(s.wt, started)), { recursive: true });

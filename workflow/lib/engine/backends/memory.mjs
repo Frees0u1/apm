@@ -4,6 +4,7 @@ export function memoryBackend({ kind = "memory" } = {}) {
   const agents = new Map();
   const sent = [];
   let seq = 0;
+  let turnSeq = 0;
   const byRun = (run) => [...agents.values()].find((a) => a.labels["apm.run"] === run);
   const get = (h) => agents.get(typeof h === "string" ? h : h?.agentId);
   return {
@@ -23,6 +24,16 @@ export function memoryBackend({ kind = "memory" } = {}) {
         .filter((a) => Object.entries(labels).every(([k, v]) => a.labels[k] === v))
         .map((a) => ({ handle: a.handle, labels: a.labels, status: a.status, pendingPermissions: a.pendingPermissions, archived: a.archived }));
     },
+    status(h) {
+      const a = get(h);
+      return a ? { handle: a.handle, labels: a.labels, status: a.status, pendingPermissions: a.pendingPermissions, archived: a.archived } : null;
+    },
+    respondToPermission(h, requestId, response) {
+      const a = get(h);
+      if (!a) throw new Error(`no agent ${h?.agentId ?? h}`);
+      sent.push({ agentId: a.handle.agentId, permission: requestId, response });
+      a.pendingPermissions = Math.max(0, a.pendingPermissions - 1);
+    },
     lastTurn(h) {
       const a = get(h);
       return a?.turns.at(-1) ?? null;
@@ -41,7 +52,7 @@ export function memoryBackend({ kind = "memory" } = {}) {
     byRun,
     finish(run, text, at = new Date().toISOString()) {
       const a = byRun(run);
-      a.turns.push({ text, at });
+      a.turns.push({ id: `turn-${++turnSeq}`, text, at });
       a.status = "idle";
     },
     fail(run) {

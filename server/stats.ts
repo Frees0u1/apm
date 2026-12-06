@@ -109,6 +109,11 @@ export function createStats(deps: StatsDeps) {
   }
 
   return {
+    // The repository's primary checkout on this host (the statsCheckouts setting, else a Paseo workspace), or null.
+    // The engine host runs each repository's engine in it.
+    async checkout(api: Api, repo: string): Promise<string | null> {
+      return (await resolve(api, repo, false))?.path ?? null;
+    },
     async agentStats(api: Api, input: { repo: string; window: StatsWindow; pr?: number; issues?: { offset: number; limit: number }; refresh?: boolean }): Promise<Result> {
       const { repos } = await deps.settings();
       if (!repos.includes(input.repo)) throw new Error(`${input.repo} is not one of the configured repositories.`);

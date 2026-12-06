@@ -12,7 +12,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { extractReport, FENCE, reportSchema, reportText } from "../report.mjs";
+import { extractReport, FENCE, reportText } from "../report.mjs";
 import { verifiedFor, COMPLETED } from "../verdict.mjs";
 import { ACTIVE_STATES, OPEN_STATES, transition } from "./runs.mjs";
 
@@ -28,24 +28,6 @@ export const DEFAULT_VERIFIER_TIMEOUT_MINUTES = 20;
 // The message that re-asks an agent for its report (spike S3: the same loop the Paseo CLI uses).
 export const reask = (run) =>
   `Your run ended without a valid apm-report block. Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.`;
-
-// The report contract the engine adds to every worker prompt: the schema, the run id, the outbox and the rule that the
-// worker never posts to GitHub itself.
-export function reportContract(run) {
-  return [
-    "## Your report (required)",
-    "",
-    `End your final message with exactly one fenced \`\`\`${FENCE} block holding one JSON object that matches this JSON Schema, with "run": "${run.run}". Text above the block is the details for the GitHub trail (findings, fixes, test results, blocking items).`,
-    "",
-    "```json",
-    JSON.stringify(reportSchema()),
-    "```",
-    "",
-    `If the details are too long for a message, or you have artifacts (screenshots, logs), write the whole report (details, then the block) to \`${outboxRel(run.run)}\` in your worktree and put the artifacts next to it. Do not commit that folder.`,
-    "",
-    "Do not post the report to GitHub and do not set verdict labels: the engine publishes your report with the bot identity.",
-  ].join("\n");
-}
 
 // Whether a report found for a run belongs to it: its role, and its run id, issue and PR where the report names them.
 export function reportMatches(report, r) {
@@ -110,6 +92,9 @@ export function excludeOutbox(cwd) {
   }
 }
 
+// A turn's identity: its id when the backend has one, else its time.
+const turnKey = (turn) => String(turn.id ?? turn.at ?? "");
+
 // Collect: for each ended run, the last message, then the outbox file; re-ask up to `engine.reasks` (2) times; then
 // no_report with the sources checked.
 export async function collect(engine, runs) {
@@ -121,6 +106,11 @@ export async function collect(engine, runs) {
     const checked = [];
     const why = [];
     const turn = await backend.lastTurn(r.backend);
+    // A re-asked run is collected only from a turn newer than the one that failed: a backend may still list the agent
+    // idle with that turn on the next tick, which would burn every re-ask at once. Up to the start grace; after it the
+    // agent's silence counts as the answer.
+    const asked = r.delivery?.askedAt;
+    if (asked && turn && turnKey(turn) === r.delivery?.failedTurn && now - Date.parse(asked) < (engine.startGraceMs ?? 120_000)) continue;
     checked.push("last message");
     let found = reportIn(turn?.text ?? null, r);
     let source = "last-message";
@@ -145,7 +135,7 @@ export async function collect(engine, runs) {
     const lastError = why.join("; ");
     if (asks < (engine.reasks ?? 2)) {
       await backend.send(r.backend, reask(r.run));
-      transition(engine.dir, r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked } }, now);
+      transition(engine.dir, r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked, askedAt: new Date(now).toISOString(), failedTurn: turn ? turnKey(turn) : null } }, now);
       out.push({ run: r.run, to: "running", reask: asks + 1 });
     } else {
       transition(engine.dir, r.run, "no_report", { note: `no report: ${lastError}`, delivery: { ...(r.delivery || {}), checked, lastError } }, now);

@@ -5,20 +5,23 @@
 //
 //   kind                     "paseo" | "memory" | the name of another backend
 //   create(spec)             -> { kind, agentId, workspaceId?, cwd? } the handle (cwd: the agent's worktree, where the
-//                               engine reads the outbox, delivery.mjs). spec: { run, title, cwd, worktree?, provider,
-//                               model, thinking, mode, prompt, labels, metadata, idempotencyKey } (idempotencyKey = run
-//                               id: a retried create returns the same agent)
+//                               engine reads the outbox, delivery.mjs). spec: { run, title, cwd, worktree?,
+//                               worktreeKey?, provider, model, thinking, mode, prompt, outputSchema?, labels, metadata,
+//                               idempotencyKey } (idempotencyKey = run id: a retried create returns the same agent)
 //   list({ labels, runs })   -> [{ handle, labels, status, pendingPermissions, archived }], every agent carrying the
 //                               labels (Paseo: agents.list by label over the engine's own daemon connection).
 //                               status: "initializing" | "running" | "idle" | "error" | "closed"
-//   lastTurn(handle)         -> { text, at } | null, the final assistant turn (the first report source)
+//   status(handle)           -> one agent in list()'s shape, or null when the backend has no such agent
+//   lastTurn(handle)         -> { id?, text, at } | null, the final assistant turn (the first report source)
 //   send(handle, text)       -> continues the agent with a message (re-ask for a report, overseer briefs)
+//   respondToPermission(handle, requestId, response)
+//                            -> answers a pending permission request ({ behavior: "allow" | "deny", message? })
 //   archive(handle)          -> archives the agent (after published; never autoArchive, spike S5)
 //
 // The engine always collects the report itself (lastTurn); no backend relies on a worker posting its own report.
 // Spike S1: hook events (agent.turn.after, agent.close.after) are hints only; they are lost while the plugin reloads.
 // The engine reconciles by listing agents by label on every tick, so a missed event costs one tick, not a run.
-export const BACKEND_METHODS = ["create", "list", "lastTurn", "send", "archive"];
+export const BACKEND_METHODS = ["create", "list", "status", "lastTurn", "send", "respondToPermission", "archive"];
 
 export function assertBackend(b) {
   const missing = BACKEND_METHODS.filter((m) => typeof b?.[m] !== "function");

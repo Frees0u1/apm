@@ -47,7 +47,7 @@ export const MANIFEST = {
   ack: e(["state"], OVERSEER),
   hold: e(["state"], OVERSEER, { list: read }),
   overseer: e(["state"], OVERSEER, { status: read }),
-  spawn: e(["state"], OVERSEER),
+  start: e(["state"], OVERSEER),
   admit: read,
   decide: e(["state"], OVERSEER, { list: read }),
   engine: e(["read"], ALL, { tick: e(["state", "gh-read"], OVERSEER), ack: e(["state"], OVERSEER) }),
