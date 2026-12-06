@@ -473,6 +473,7 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
       capacity: [{ role: "implementer", active: 0, max: 2 }],
       attention: 0,
       queue: 0,
+      promotions: [],
     },
     pauses: [],
     overrides: [],
@@ -501,6 +502,16 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
   const held: RuntimeEntry = { id: "h1", kind: "hold", at: "2026-12-06T11:00:00Z", by: "alice", issue: 191, reason: "waiting on spec" };
   assert.match(startWorkRefusal("acme/widgets", 191, engine({ runtime: [held] })) ?? "", /held: #191 \(waiting on spec\)/);
   assert.equal(startWorkRefusal("acme/widgets", 192, engine({ runtime: [held] })), null);
+  assert.equal(startWorkRefusal("acme/widgets", 191, engine({ runtime: [{ ...held, expired: true }] })), null);
+  const deferred: RuntimeEntry = { id: "d1", kind: "defer", at: "2026-12-06T11:00:00Z", by: "alice", issue: 191, reason: "next sprint" };
+  assert.match(startWorkRefusal("acme/widgets", 191, engine({ runtime: [deferred] })) ?? "", /deferred: #191 \(next sprint\)/);
+  const liveRun: RunRow = {
+    run: "r9", role: "implementer", phase: "implement", ref: { issue: 191, pr: null }, state: "running", attempt: 1,
+    provider: "claude", model: "sonnet", startedBy: { kind: "engine" }, times: { admitted: "2026-12-06T11:00:00Z" },
+    note: null, agentId: "a1", result: null, delivery: null, routed: null,
+  };
+  assert.match(startWorkRefusal("acme/widgets", 191, engine({ runs: [liveRun] })) ?? "", /already running: #191 implementer \(run r9\)/);
+  assert.equal(startWorkRefusal("acme/widgets", 191, engine({ runs: [{ ...liveRun, state: "recorded" }] })), null);
   const fullStatus = baseStatus({ panel: { ...baseStatus().panel!, capacity: [{ role: "implementer", active: 2, max: 2 }] } });
   assert.match(startWorkRefusal("acme/widgets", 191, engine({ status: fullStatus })) ?? "", /capacity: 2 of 2 implementer slots busy/);
   const quotaStatus = baseStatus({
