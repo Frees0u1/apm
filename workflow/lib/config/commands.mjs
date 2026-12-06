@@ -100,7 +100,7 @@ export function profileList(store, { json = false } = {}) {
   if (!local.length) lines.push("no local profiles (apm-flow migrate imports .github/apm.yml; or apm-flow profile new <name> [--from repo:<template>])");
   for (const p of local) lines.push(`${p.active ? "*" : " "} ${p.name}`);
   if (active && !local.some((p) => p.active)) lines.push(`! active profile "${active}" does not exist`);
-  if (templates.length) lines.push("templates (from the repository; profile new <name> --from <template> copies one):", ...templates.map((p) => `  ${p.name}`));
+  if (templates.length) lines.push("templates (built into the kit, or from .github/apm/profiles/; profile new <name> --from <template> copies one):", ...templates.map((p) => `  ${p.name}`));
   return { out: lines.join("\n") };
 }
 

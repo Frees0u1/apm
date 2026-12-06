@@ -22,9 +22,8 @@ function repo(name) {
   const root = tmp(`apm-cli-${name}-`);
   execFileSync("git", ["init", "-q"], { cwd: root });
   execFileSync("git", ["remote", "add", "origin", `https://github.com/acme/${name}.git`], { cwd: root });
-  fs.mkdirSync(path.join(root, ".github", "apm", "profiles"), { recursive: true });
+  fs.mkdirSync(path.join(root, ".github"), { recursive: true });
   fs.writeFileSync(path.join(root, ".github", "apm.example.yml"), example);
-  for (const f of fs.readdirSync(path.join(PACKAGE_ROOT, ".github", "apm", "profiles"))) fs.copyFileSync(path.join(PACKAGE_ROOT, ".github", "apm", "profiles", f), path.join(root, ".github", "apm", "profiles", f));
   return root;
 }
 const ok = (r) => {
@@ -74,8 +73,9 @@ test("cli v2: profile new --from a template copies it once; use, set, diff again
   const refused = cli(root, "profile", "set", "claude-only", "labels", "[]");
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /labels is a repository fact/);
-  // A later change to the template does not flow into the copy; diff shows it.
-  fs.appendFileSync(path.join(root, ".github", "apm", "profiles", "claude-only.yml"), "notify: [say, hi]\n");
+  // A later repo override of the template does not flow into the copy; diff shows it.
+  fs.mkdirSync(path.join(root, ".github", "apm", "profiles"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".github", "apm", "profiles", "claude-only.yml"), fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "profiles", "claude-only.yml"), "utf8") + "\nnotify: [say, hi]\n");
   assert.deepEqual(loadConfig(root).notify, []);
   const diff = ok(cli(root, "profile", "diff", "claude-only", "repo:claude-only"));
   assert.match(diff, /dispatch\.maxImplementers: 3 -> 2/);
@@ -117,9 +117,13 @@ test("cli v2: every template makes a valid profile, and codebuddy-only routes no
   const r = cli(root, "profile", "set", "codebuddy-only", "dispatch.roles.verifier", "[claude]");
   assert.equal(r.status, 1);
   assert.match(r.stderr, /not in dispatch\.providers/);
-  // The kit's templates ship the same profile templates.
-  for (const f of fs.readdirSync(path.join(PACKAGE_ROOT, ".github", "apm", "profiles")))
-    assert.equal(fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "github", "apm", "profiles", f), "utf8"), fs.readFileSync(path.join(PACKAGE_ROOT, ".github", "apm", "profiles", f), "utf8"), f);
+  // Kit templates are available directly without copying them into the repository; a repo template of the same name overrides the kit's.
+  assert.equal(fs.existsSync(path.join(root, ".github", "apm", "profiles")), false, "no repo templates directory needed");
+  fs.mkdirSync(path.join(root, ".github", "apm", "profiles"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".github", "apm", "profiles", "frugal.yml"), "dispatch:\n  provider: codex\n  providers: [codex]\n  maxImplementers: 1\n");
+  ok(cli(root, "profile", "new", "frugal-override", "--from", "repo:frugal"));
+  ok(cli(root, "profile", "use", "frugal-override"));
+  assert.equal(loadConfig(root).dispatch.provider, "codex");
 });
 
 test("cli v2: pause stops admission, resume lifts it; hold, defer, rules, runtime ls and permission grants", async () => {
