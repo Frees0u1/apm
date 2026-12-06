@@ -160,13 +160,12 @@ export function runtimeGates(store, { issue = null } = {}) {
 }
 
 // Everything admit() needs. config is the effective config, dir the state directory (run registry), store the
-// ConfigStore (runtime layer). opts: { gh, job, now, working (Working-labelled issues from a snapshot), issue,
+// ConfigStore (runtime layer). opts: { gh, job, now, issue,
 // openIssues, providerStatus }.
-export function gatherAdmitContext(config, dir, { store = null, gh = null, job = {}, now = Date.now(), working = null, issue = undefined, openIssues = undefined, providerStatus = null } = {}) {
+export function gatherAdmitContext(config, dir, { store = null, gh = null, job = {}, now = Date.now(), issue = undefined, openIssues = undefined, providerStatus = null } = {}) {
   const runs = listRuns(dir);
   const activeRuns = runs.filter(isActive).map((r) => ({ role: r.role, ref: refOf(r), run: r.run }));
   const active = activeByRole(runs);
-  if (working != null) active.implementer = Math.max(active.implementer || 0, working);
   let iss = issue;
   if (iss === undefined && gh && job.issue) {
     try {

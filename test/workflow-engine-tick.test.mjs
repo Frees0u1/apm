@@ -128,19 +128,22 @@ test("tick: ready work starts on a free slot, ends with a report, and routing st
 
 test("tick: capacity full means no ready signal; a freed slot announces the work once (A7, #138)", async (t) => {
   const { dir, engine, advance } = setup(t, { launcher: false, issues: [issue(12, ["PendingPick"]), issue(14, ["Working"])] });
-  // #14 is Working: the one implementer slot is taken.
+  // A live implementer run on #14 takes the one implementer slot.
+  const busy = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 14, role: "implementer", run: "i14" }, engine.now()), engine.now());
+  runs.transition(dir, busy.run, "starting", {}, engine.now());
   const t1 = await tick(engine);
   assert.equal(t1.admitted.length, 0);
   assert.match(t1.refused[0].reasons.join(), /capacity: 1 of 1 implementer/);
   assert.equal(signals.pendingSignals(dir).filter((s) => s.kind === "ready").length, 0);
-  // #14 leaves Working: the slot is free, one ready signal; a second tick does not repeat it.
+  // The run ends (cancelled): the slot is free, one ready signal; a second tick does not repeat it.
+  runs.transition(dir, busy.run, "cancelled", { routed: { at: new Date(engine.now()).toISOString(), next: "none" } }, engine.now());
   engine.github = { refresh: () => ({ v: 1, repo: "acme/widgets", at: new Date(engine.now()).toISOString(), defaultBranch: "main", issues: [issue(12, ["PendingPick"]), issue(14, ["PendingReview"])], prs: [] }) };
   advance(30_000);
   const t2 = await tick(engine);
   assert.deepEqual(t2.signals, ["ready:implementer:issue-12"]);
   advance(30_000);
   assert.deepEqual((await tick(engine)).signals, []);
-  assert.equal(runs.listRuns(dir).length, 0); // no launcher: nothing started
+  assert.equal(runs.listRuns(dir).length, 1); // no launcher: nothing started (only #14's run)
 });
 
 test("tick: a dead worker is lost within one tick, retried within budget, then raises a decision (A4)", async (t) => {
@@ -378,4 +381,24 @@ test("tick: work the overseer queues with apm-flow start goes before other ready
   const t1 = await tick(engine);
   assert.deepEqual(t1.started.map((s) => s.job.issue), [21]);
   assert.match(t1.refused.find((r) => r.job.issue === 20).reasons.join(), /capacity/);
+});
+
+test("tick: a Working issue without a run takes no slot; it is adopted as a lost run and put to a decision, never retried (A12)", async (t) => {
+  const { dir, engine, advance } = setup(t, { launcher: false, issues: [issue(12, ["PendingPick"]), issue(88, ["Working"])], prs: [] });
+  const t1 = await tick(engine);
+  assert.deepEqual(t1.orphans.map((o) => o.issue), [88]);
+  assert.deepEqual(t1.signals.filter((s) => s.startsWith("ready:")), ["ready:implementer:issue-12"]);
+  const orphan = runs.listRuns(dir, { issue: 88 })[0];
+  assert.equal(orphan.state, "lost");
+  assert.equal(orphan.startedBy.kind, "orphan");
+  assert.equal(orphan.routed.next, "decision");
+  const open = decisions.openDecisions(dir);
+  assert.equal(open.length, 1);
+  assert.match(open[0].question, /#88 .* is Working on GitHub, but no agent works on it/);
+  // Adopted once: later ticks add no run and no decision.
+  advance(30_000);
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.orphans, []);
+  assert.equal(runs.listRuns(dir, { issue: 88 }).length, 1);
+  assert.equal(decisions.openDecisions(dir).length, 1);
 });

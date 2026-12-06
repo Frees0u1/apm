@@ -107,6 +107,26 @@ export async function publish(engine, runs) {
   return out;
 }
 
+// A Working issue on GitHub that no implementer or planner run of the registry covers (a v1 orphan, such as #88 or
+// #109 when v2 was installed, or a label set by hand) is adopted as one lost implementer run (A12). It is never retried
+// by itself: routing puts it to the overseer as a decision, because the work may no longer be wanted. Returns the runs.
+export function adoptOrphans(engine, snap, runsList) {
+  if (!snap) return [];
+  const now = engine.now();
+  const out = [];
+  for (const i of snap.issues.filter((x) => names(x).includes("Working"))) {
+    if (runsList.some((r) => ["implementer", "planner"].includes(r.role) && r.ref?.issue === i.number)) continue;
+    const pr = snap.prs.find((p) => p.headRefName === `${engine.config.branchPrefix}${i.number}`)?.number ?? null;
+    const record = newRun({ repo: engine.repo, issue: i.number, pr, role: "implementer", phase: pr ? "revise" : "implement", startedBy: { kind: "orphan" } }, now);
+    record.state = "lost";
+    record.note = "Working on GitHub with no run in the registry: no agent works on it";
+    record.times.ended = new Date(now).toISOString();
+    createRun(engine.dir, record, now);
+    out.push({ run: record.run, issue: i.number, pr });
+  }
+  return out;
+}
+
 const retryDecision = (r, what) => ({
   key: `run:${r.run}:${r.state}`,
   question: `${r.role} for ${r.ref?.pr ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} (run ${r.run}, attempt ${r.attempt}) ${what}.`,
@@ -147,10 +167,12 @@ export function route(engine, runs) {
     } else if (["lost", "no_report", "failed"].includes(r.state)) {
       const what = r.state === "lost" ? "was lost (its agent is gone and no end was seen)" : r.state === "failed" ? `failed to start (${r.note || "no detail"})` : `ended without a report (${r.note || "checked the last turn"})`;
       sigs.push({ key: `run:${r.run}:${r.state}`, kind: "run", text: `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} ${r.role} ${r.state} (run ${r.run})`, ref: r.ref });
-      if ((r.attempt ?? 1) <= budget) jobs.push(jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: r.run, continuation: true }));
-      else requestDecision(engine.dir, retryDecision(r, what), now);
-      updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next: (r.attempt ?? 1) <= budget ? "retry" : "decision" } }, now);
-      routed.push({ run: r.run, next: (r.attempt ?? 1) <= budget ? "retry" : "decision" });
+      // An adopted orphan is never retried by itself (adoptOrphans).
+      const retry = (r.attempt ?? 1) <= budget && r.startedBy?.kind !== "orphan";
+      if (retry) jobs.push(jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: r.run, continuation: true }));
+      else requestDecision(engine.dir, retryDecision(r, r.startedBy?.kind === "orphan" ? "is Working on GitHub, but no agent works on it" : what), now);
+      updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next: retry ? "retry" : "decision" } }, now);
+      routed.push({ run: r.run, next: retry ? "retry" : "decision" });
     }
   }
   // Answered decisions about runs: A retry, B a signal for the maintainer, C nothing.
@@ -254,7 +276,6 @@ export async function fill(engine, jobs, snap) {
   const done = new Set();
   const why = new Map();
   const open = snap ? new Set(snap.issues.map((i) => i.number)) : undefined;
-  const working = snap ? snap.issues.filter((i) => names(i).includes("Working")).length : null;
   const extra = {};
   const ready = readyFromSnapshot(snap, engine.config, listRuns(engine.dir)).map((i) => ({ role: "implementer", issue: i.number, phase: "implement", ready: true }));
   const providerStatus = engine.providerStatus ?? usageProviderStatus(engine.config, readUsage(engine.dir), engine.now());
@@ -273,7 +294,7 @@ export async function fill(engine, jobs, snap) {
       job = t.job;
     }
     const issue = snap && job.issue ? snap.issues.find((i) => i.number === job.issue) ?? null : undefined;
-    const ctx = gatherAdmitContext(engine.config, engine.dir, { store: engine.store ?? null, job, now: engine.now(), working, issue, openIssues: open, providerStatus });
+    const ctx = gatherAdmitContext(engine.config, engine.dir, { store: engine.store ?? null, job, now: engine.now(), issue, openIssues: open, providerStatus });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     const d = admit(job, ctx);
     if (!d.ok) {
@@ -390,6 +411,7 @@ async function tickOnce(engine) {
   for (const p of result.published.filter((x) => x.error)) errors.push({ step: "publish", error: `run ${p.run}: ${p.error}` });
   // Quota from the backend's usage report: cached for admission, provider pauses written and cleared (quota.mjs).
   result.quota = await step("quota", () => refreshQuota(engine), null);
+  result.orphans = await step("orphans", () => adoptOrphans(engine, snap, listRuns(engine.dir)), []);
   // 3. Route.
   const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [] });
   result.routed = routed.routed;
