@@ -14,6 +14,7 @@ import { reportedSince, syncLedger } from "./ledger.mjs";
 import { endedAgents, parseCommandFor, pidAlive } from "./report.mjs";
 import { numbersIn, readJson, stateDir, writeJson } from "./state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "./status.mjs";
+import { deferredIssues } from "./config/runtime.mjs";
 
 const safeFile = (s) => String(s || "").replace(/[^a-z0-9._-]+/gi, "_");
 const quotaFile = (dir, baseProvider) => path.join(dir, `quota-${safeFile(baseProvider)}.json`);
@@ -535,7 +536,7 @@ export async function watch(config, gh, exclude, { intervalMs = 120_000, guard =
       await sleep(Math.min(qWait, holdWaitMs(scannedAt)));
       continue;
     }
-    const handled = new Set([...numbersIn(path.join(dir, "handled.txt")), ...numbersIn(path.join(dir, "deferred.txt"))]);
+    const handled = new Set([...numbersIn(path.join(dir, "handled.txt")), ...numbersIn(path.join(dir, "deferred.txt")), ...deferredIssues(config.root, { issues: s.ready })]);
     const canStart = config.quota.startWorkPercent == null ||
       Boolean(selectProvider(config, dir, "implementer", { now: scannedAt, startWork: true }).provider);
     const fresh = canStart ? s.ready.filter((i) => !handled.has(i.number)).map((i) => `#${i.number}`) : [];

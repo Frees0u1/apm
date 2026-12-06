@@ -1,0 +1,461 @@
+// The one config schema (architecture v2, docs/architecture-v2/04-config-and-runtime-state.md 4.3), shared by the CLI
+// (workflow/lib/config/), the engine and the board (server/). Plain JavaScript with types in config-schema.d.mts, so
+// `node bin/apm-flow.mjs` loads it without a TypeScript loader. Normative text: workflow/spec/config.md.
+//
+// A node describes one value: its type, its kit default (layer 0), and its scope:
+//   repo    a repository fact: the same for everyone, set in .github/apm.example.yml; an error in a profile;
+//   policy  run policy: chosen per machine in a local profile; the repository config may recommend a value;
+//   any     either (e.g. designSkills, which a repository recommends and a maintainer may change).
+// Lists replace on merge unless the node is marked `additive` (then the layers' items are concatenated, deduplicated).
+
+export const LAYERS = ["kit", "repo", "template", "profile", "legacy", "runtime"];
+export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy"];
+export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "lander", "setup"];
+export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
+export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
+export const SCHEDULE_JOBS = ["dispatch", "report", "audit"];
+export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "verdict", "area", "custom"];
+export const RUNTIME_KINDS = ["override", "pause", "providerCooldown", "hold", "fleetHold", "defer", "rule"];
+
+// Review slices by domain; the first domain whose globs match a file takes it (workflow/lib/review.mjs).
+export const DEFAULT_DOMAINS = [
+  { name: "frontend", paths: ["client/**", "frontend/**", "web/**", "ui/**", "public/**", "**/*.{tsx,jsx,vue,svelte,css,scss,html}"], focus: "UI states (loading, empty, error), accessibility, rendering cost, client/server contract" },
+  { name: "backend", paths: ["server/**", "src/**", "lib/**", "api/**", "bin/**", "scripts/**", "workflow/lib/**", "**/*.{js,mjs,cjs,ts,py,go,rs,java,rb,sh}"], focus: "correctness, error handling, security at trust boundaries, data loss, concurrency, performance" },
+  { name: "docs", paths: ["docs/**", "**/*.md", "**/*.{yml,yaml,json,toml}"], focus: "accuracy against the code, commands and links that work, config that parses" },
+];
+
+const node = (t, o = {}) => ({ t, ...o });
+const str = (o) => node("string", o);
+const bool = (o) => node("boolean", o);
+const int = (o) => node("integer", o);
+const num = (o) => node("number", o);
+const oneOf = (values, o) => node("enum", { values, ...o });
+const list = (items, o) => node("list", { items, ...o });
+const obj = (fields, o) => node("object", { fields, ...o });
+const map = (values, o) => node("map", { values, ...o });
+const any = (o) => node("any", o);
+const union = (variants, o) => node("union", { variants, ...o });
+
+const strOrList = union([str({ min: 1 }), list(str({ min: 1 }), { min: 1 })]);
+const strMap = map(str({ min: 1 }));
+const strOrListMap = map(strOrList);
+const providerBlockFields = {
+  command: list(str(), { doc: "the CLI and its arguments; placeholders {prompt} {model} {cwd}" }),
+  tiers: map(str({ min: 1 }), { doc: "tier name to model id" }),
+  models: strOrListMap,
+  roles: map(strOrList, { keys: MODEL_ROLES }),
+  efforts: map(oneOf(EFFORT_LEVELS)),
+  quotaGroup: str(),
+  review: any(),
+  skillsDir: str(),
+  agentsDir: str(),
+  parseOnly: bool({ doc: "kept only to parse old reports; never receives work" }),
+};
+const providerBlock = obj({ ...providerBlockFields, pools: map(obj(providerBlockFields, { open: true })) }, { open: true });
+
+// Post-merge pipelines (05-delivery-plan.md 5.4). `when` conditions all must match.
+const step = obj({
+  id: str({ min: 1, pattern: "^[A-Za-z0-9_.-]+$" }),
+  run: str({ min: 1 }),
+  cwd: str({ doc: "primary | worktree | <path>" }),
+  machine: bool({ doc: "changes this machine; a profile may skip or override it" }),
+  expect: str({ doc: "the output must contain this; {{mergedSha7}} is the merged commit" }),
+  timeoutMinutes: num({ min: 0 }),
+}, { required: ["id", "run"] });
+const pipeline = obj({
+  id: str({ min: 1, pattern: "^[A-Za-z0-9_.-]+$" }),
+  when: obj({
+    base: strOrList,
+    head: strOrList,
+    paths: list(str({ min: 1 })),
+    only: bool({ doc: "every changed file must match paths" }),
+    labels: list(str({ min: 1 })),
+    type: strOrList,
+  }),
+  exclusive: bool(),
+  steps: list(step),
+  onFailure: oneOf(["deployer", "maintainer", "ignore"]),
+  deployer: obj({ brief: str(), when: oneOf(["on-failure", "always", "never"]) }),
+}, { required: ["id"] });
+
+export const SCHEMA = obj({
+  maintainers: list(str({ min: 1 }), { scope: "repo", default: [], doc: "GitHub logins whose signals count; @owner is the origin owner" }),
+  identity: oneOf(["human", "app"], { scope: "policy", default: "human" }),
+  appSlug: str({ scope: "policy", default: "" }),
+  agentPrefix: bool({ scope: "repo", default: true }),
+  branchPrefix: str({ scope: "repo", default: "agent/issue-", min: 1 }),
+  worktreeDir: str({ scope: "repo", default: ".worktrees" }),
+  dependsPattern: str({ scope: "repo", default: "Depends on #(\\d+)" }),
+  issueTypes: list(str(), { scope: "repo", default: [] }),
+  intake: obj({ state: str({ default: "Triage" }), language: str({ default: "" }), guidance: str({ default: "" }) }, { scope: "repo" }),
+  nativeStatus: bool({ scope: "repo", default: false }),
+  commands: obj({ test: str({ default: "npm test" }), setup: str({ default: "" }), deploy: str({ default: "" }) }, { scope: "repo" }),
+  preMerge: str({ scope: "repo", default: "" }),
+  // A Markdown brief (the format before pipelines), or the pipelines mapping: `brief` and `pipelines` are repository
+  // facts, `skip`, `env` and `overrides` belong to the local profile (machine-specific steps only).
+  postMerge: union(
+    [
+      str(),
+      obj({
+        brief: str({ scope: "repo" }),
+        pipelines: list(pipeline, { scope: "repo" }),
+        skip: list(str({ min: 1 }), { scope: "policy" }),
+        env: map(str(), { scope: "policy" }),
+        overrides: map(obj({ run: str({ min: 1 }), cwd: str(), expect: str(), timeoutMinutes: num({ min: 0 }) }), { scope: "policy" }),
+      }),
+    ],
+    { scope: "any", default: "" },
+  ),
+  designSkills: obj({ primary: str({ default: "" }), secondary: list(str(), { default: [], max: 2 }) }, { scope: "any" }),
+  schedule: obj({ jobs: list(oneOf(SCHEDULE_JOBS), { default: [] }), intervalMinutes: int({ default: 10, min: 1 }) }, { scope: "policy" }),
+  review: obj(
+    {
+      providers: list(str({ min: 1 }), { default: [], scope: "policy" }),
+      maxReviewers: int({ default: 2, min: 1, scope: "policy" }),
+      domains: list(obj({ name: str({ min: 1 }), paths: list(str(), { min: 1 }), focus: str() }, { required: ["name", "paths"] }), { default: DEFAULT_DOMAINS, scope: "repo" }),
+    },
+    { scope: "any" },
+  ),
+  approveCommand: str({ scope: "repo", default: "/approve", pattern: "^\\S+$" }),
+  report: obj({ language: str({ default: "en", pattern: "^[a-z]{2,3}(-[A-Za-z0-9]+)*$" }) }, { scope: "policy" }),
+  verifierMemory: str({ scope: "repo", default: ".github/apm/verifier-memory.md" }),
+  board: obj({ unblockTo: str({ default: "PendingPick" }), verdictPattern: str({ default: "verdict|review" }), blockedTemplate: str({ default: "" }) }, { scope: "repo" }),
+  dispatch: obj(
+    {
+      provider: str({ default: "claude", min: 1 }),
+      providers: list(str({ min: 1 }), { default: [] }),
+      roles: map(strOrList, { keys: DISPATCH_ROLES, default: {} }),
+      permissionMode: oneOf(PERMISSION_MODES, { default: "accept-edits" }),
+      maxImplementers: int({ default: 5, min: 1 }),
+      capacity: map(int({ min: 0 }), { keys: DISPATCH_ROLES, doc: "running agents allowed per role" }),
+      timeoutMinutes: num({ default: 240, min: 0, exclusiveMin: true }),
+      cooldownMinutes: num({ default: 30, min: 0, exclusiveMin: true }),
+      backlog: obj({
+        enabled: bool({ default: true }),
+        quotaPercent: num({ default: 70, min: 0, exclusiveMin: true, max: 100 }),
+        maxPerRun: union([int({ min: 1 }), node("null")], { default: null }),
+        exclude: list(str(), { default: [] }),
+      }),
+    },
+    { scope: "policy" },
+  ),
+  quota: obj(
+    {
+      enabled: bool({ default: false }),
+      pausePercent: num({ default: 90, min: 0, exclusiveMin: true, max: 100 }),
+      startWorkPercent: union([num({ min: 1, max: 100 }), node("null")], { default: null }),
+      providers: map(obj({ enabled: bool(), pausePercent: num({ min: 0, exclusiveMin: true, max: 100 }) }), { default: {} }),
+    },
+    { scope: "policy" },
+  ),
+  stats: obj({ prices: map(obj({ input: num({ min: 0 }), output: num({ min: 0 }), cacheRead: num({ min: 0 }), cacheWrite: num({ min: 0 }), cacheWrite1h: num({ min: 0 }) }), { default: {} }) }, { scope: "policy" }),
+  providers: map(providerBlock, { scope: "policy", default: {} }),
+  notify: list(str(), { scope: "policy", default: [] }),
+  engine: obj({ intervalSeconds: int({ default: 30, min: 5 }) }, { scope: "policy" }),
+  verifier: obj({ timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }) }, { scope: "policy" }),
+  overseer: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS) }, { scope: "policy" }),
+  labels: list(
+    obj({ name: str({ min: 1 }), group: oneOf(LABEL_GROUPS), color: str({ pattern: "^[0-9a-fA-F]{6}$" }), description: str(), aliases: list(str()) }, { required: ["name"] }),
+    { scope: "repo", default: [] },
+  ),
+});
+
+const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+export const splitKey = (key) => (Array.isArray(key) ? key : String(key).split(".").filter(Boolean));
+export const joinKey = (parts) => parts.join(".");
+
+// The schema node for a dotted key, following object fields, map values and the object variant of a union. null
+// when the key is not in the schema. The scope is inherited from the nearest ancestor that sets one.
+export function nodeAt(key, root = SCHEMA) {
+  let n = root;
+  let scope = root.scope;
+  for (const part of splitKey(key)) {
+    if (n.t === "union") n = n.variants.find((v) => v.t === "object" || v.t === "map") || n;
+    if (n.t === "object" && n.fields[part]) n = n.fields[part];
+    else if (n.t === "object" && n.open) n = any();
+    else if (n.t === "map") n = n.values;
+    else if (n.t === "any") return { ...n, scope: n.scope ?? scope };
+    else return null;
+    if (n.scope) scope = n.scope;
+  }
+  return { ...n, scope: n.scope ?? scope };
+}
+
+export const scopeOf = (key) => nodeAt(key)?.scope ?? "any";
+
+// Layer 0: every default the schema declares, nested.
+export function kitDefaults(n = SCHEMA) {
+  if (n.t !== "object" || n.default !== undefined) return structuredClone(n.default);
+  const out = {};
+  for (const [k, f] of Object.entries(n.fields)) if (hasDefaults(f)) out[k] = kitDefaults(f);
+  return out;
+}
+const hasDefaults = (n) => n.default !== undefined || (n.t === "object" && Object.values(n.fields).some(hasDefaults));
+
+// Levenshtein distance, for "did you mean" on unknown keys.
+function distance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+export function suggest(word, candidates) {
+  let best = null;
+  for (const c of candidates) {
+    const dist = distance(word.toLowerCase(), c.toLowerCase());
+    if (dist <= Math.max(1, Math.floor(c.length / 3)) && (!best || dist < best.dist)) best = { c, dist };
+  }
+  return best?.c ?? null;
+}
+
+const typeName = (n) =>
+  n.t === "enum" ? `one of ${n.values.join(", ")}` : n.t === "list" ? "a list" : n.t === "object" || n.t === "map" ? "a mapping" : n.t === "union" ? n.variants.map(typeName).join(" or ") : n.t === "integer" ? "a whole number" : `a ${n.t}`;
+
+// Checks one value against a node. Returns { errors, warnings } of "key: message" strings. Unknown keys are warnings
+// (with a suggestion when one is close); a wrong type is an error.
+export function validateValue(value, n = SCHEMA, at = []) {
+  const errors = [];
+  const warnings = [];
+  const where = at.length ? joinKey(at) : "(root)";
+  const check = (v, nd, path) => {
+    const r = validateValue(v, nd, path);
+    errors.push(...r.errors);
+    warnings.push(...r.warnings);
+    return r.errors.length === 0;
+  };
+  if (value === undefined) return { errors, warnings };
+  switch (n.t) {
+    case "any":
+      break;
+    case "null":
+      if (value !== null) errors.push(`${where}: must be null`);
+      break;
+    case "string":
+      if (typeof value !== "string") errors.push(`${where}: ${typeName(n)}, not ${JSON.stringify(value)}`);
+      else if (n.min && value.length < n.min) errors.push(`${where}: must not be empty`);
+      else if (n.pattern && !new RegExp(n.pattern).test(value)) errors.push(`${where}: "${value}" does not match ${n.pattern}`);
+      break;
+    case "boolean":
+      if (typeof value !== "boolean") errors.push(`${where}: true or false`);
+      break;
+    case "integer":
+    case "number": {
+      const ok = typeof value === "number" && Number.isFinite(value) && (n.t === "number" || Number.isInteger(value));
+      if (!ok) errors.push(`${where}: ${typeName(n)}`);
+      else if (n.min !== undefined && (n.exclusiveMin ? value <= n.min : value < n.min)) errors.push(`${where}: at least ${n.exclusiveMin ? `more than ${n.min}` : n.min}`);
+      else if (n.max !== undefined && value > n.max) errors.push(`${where}: at most ${n.max}`);
+      break;
+    }
+    case "enum":
+      if (!n.values.includes(value)) errors.push(`${where}: ${typeName(n)}, not ${JSON.stringify(value)}`);
+      break;
+    case "list":
+      if (!Array.isArray(value)) errors.push(`${where}: ${typeName(n)}`);
+      else {
+        if (n.min && value.length < n.min) errors.push(`${where}: at least ${n.min} item(s)`);
+        if (n.max !== undefined && value.length > n.max) errors.push(`${where}: at most ${n.max} item(s)`);
+        value.forEach((v, i) => check(v, n.items, [...at.slice(0, -1), `${at.at(-1) ?? ""}[${i}]`]));
+      }
+      break;
+    case "object":
+      if (!isObj(value)) errors.push(`${where}: ${typeName(n)}`);
+      else {
+        for (const k of n.required || []) if (value[k] === undefined) errors.push(`${joinKey([...at, k])}: required`);
+        for (const [k, v] of Object.entries(value)) {
+          if (n.fields[k]) check(v, n.fields[k], [...at, k]);
+          else if (!n.open) {
+            const s = suggest(k, Object.keys(n.fields));
+            warnings.push(`${joinKey([...at, k])}: unknown key${s ? ` (did you mean ${joinKey([...at, s])}?)` : ""}`);
+          }
+        }
+      }
+      break;
+    case "map":
+      if (!isObj(value)) errors.push(`${where}: ${typeName(n)}`);
+      else
+        for (const [k, v] of Object.entries(value)) {
+          if (n.keys && !n.keys.includes(k)) {
+            const s = suggest(k, n.keys);
+            errors.push(`${joinKey([...at, k])}: "${k}" is not one of ${n.keys.join(", ")}${s ? ` (did you mean ${s}?)` : ""}`);
+          }
+          check(v, n.values, [...at, k]);
+        }
+      break;
+    case "union": {
+      const tries = n.variants.map((vn) => validateValue(value, vn, at));
+      const ok = tries.find((r) => !r.errors.length);
+      if (ok) warnings.push(...ok.warnings);
+      else {
+        const shaped = tries.find((r, i) => sameShape(value, n.variants[i]));
+        if (shaped) {
+          errors.push(...shaped.errors);
+          warnings.push(...shaped.warnings);
+        } else errors.push(`${where}: ${typeName(n)}`);
+      }
+      break;
+    }
+  }
+  return { errors, warnings };
+}
+const sameShape = (v, n) => (n.t === "object" || n.t === "map" ? isObj(v) : n.t === "list" ? Array.isArray(v) : n.t === "string" ? typeof v === "string" : false);
+
+// Keys present in a layer whose scope does not belong there: repository facts in a profile, for example.
+export function misplacedKeys(value, allowed, n = SCHEMA, at = [], inherited = n.scope) {
+  const out = [];
+  if (!isObj(value)) return out;
+  const fields = n.t === "object" ? n.fields : null;
+  const variant = n.t === "union" ? n.variants.find((v) => v.t === "object") : null;
+  if (variant) return misplacedKeys(value, allowed, variant, at, n.scope ?? inherited);
+  if (!fields) return out;
+  for (const [k, v] of Object.entries(value)) {
+    const f = fields[k];
+    if (!f) continue;
+    const scope = f.scope ?? inherited ?? "any";
+    const hasChildScopes = (f.t === "object" && Object.values(f.fields).some((x) => x.scope)) || (f.t === "union" && f.variants.some((x) => x.t === "object" && Object.values(x.fields).some((y) => y.scope)));
+    if (hasChildScopes && isObj(v)) out.push(...misplacedKeys(v, allowed, f, [...at, k], scope));
+    else if (scope !== "any" && !allowed.includes(scope)) out.push(joinKey([...at, k]));
+  }
+  return out;
+}
+
+// Run-policy coherence (4.3): a role's provider is allowed; review providers are allowed; parseOnly providers never
+// receive work. `config` is the merged config (defaults filled or not). Returns error strings.
+export function coherence(config) {
+  const errors = [];
+  const d = config?.dispatch || {};
+  const providers = isObj(config?.providers) ? config.providers : {};
+  const base = (t) => String(t).split(":")[0];
+  const parseOnly = new Set(Object.entries(providers).filter(([, p]) => isObj(p) && p.parseOnly === true).map(([k]) => k));
+  const allowed = Array.isArray(d.providers) && d.providers.length ? d.providers : d.provider ? [d.provider] : [];
+  const allowedBases = new Set(allowed.map(base));
+  const inAllowed = (t) => allowed.includes(t) || (!String(t).includes(":") && allowedBases.has(t)) || allowed.includes(base(t));
+  for (const p of allowed) if (parseOnly.has(base(p))) errors.push(`dispatch.providers: "${p}" is parseOnly and never receives work`);
+  if (isObj(d.roles))
+    for (const [role, v] of Object.entries(d.roles))
+      for (const t of Array.isArray(v) ? v : [v]) {
+        if (typeof t !== "string") continue;
+        if (parseOnly.has(base(t))) errors.push(`dispatch.roles.${role}: "${t}" is parseOnly and never receives work`);
+        else if (Array.isArray(d.providers) && d.providers.length && !inAllowed(t)) errors.push(`dispatch.roles.${role}: "${t}" is not in dispatch.providers (${d.providers.join(", ")})`);
+      }
+  const rp = config?.review?.providers;
+  if (Array.isArray(rp))
+    for (const t of rp) {
+      if (parseOnly.has(base(t))) errors.push(`review.providers: "${t}" is parseOnly and never receives work`);
+      else if (Array.isArray(d.providers) && d.providers.length && !inAllowed(t)) errors.push(`review.providers: "${t}" is not in dispatch.providers (${d.providers.join(", ")})`);
+    }
+  const pm = config?.postMerge;
+  if (isObj(pm) && Array.isArray(pm.pipelines)) {
+    const ids = new Set();
+    const steps = new Map();
+    for (const p of pm.pipelines) {
+      if (!isObj(p)) continue;
+      if (ids.has(p.id)) errors.push(`postMerge.pipelines: duplicate id "${p.id}"`);
+      ids.add(p.id);
+      const seen = new Set();
+      for (const s of Array.isArray(p.steps) ? p.steps : []) {
+        if (!isObj(s)) continue;
+        if (seen.has(s.id)) errors.push(`postMerge.pipelines.${p.id}: duplicate step id "${s.id}"`);
+        seen.add(s.id);
+        steps.set(`${p.id}.${s.id}`, s);
+        steps.set(s.id, steps.has(s.id) ? null : s);
+      }
+    }
+    for (const id of Array.isArray(pm.skip) ? pm.skip : []) {
+      const s = steps.get(id);
+      if (s === undefined) errors.push(`postMerge.skip: no step "${id}"`);
+      else if (s === null) errors.push(`postMerge.skip: "${id}" names steps in several pipelines; use <pipeline>.<step>`);
+      else if (s.machine !== true) errors.push(`postMerge.skip: "${id}" is not a machine step; only steps marked machine: true can be skipped`);
+    }
+    for (const id of Object.keys(isObj(pm.overrides) ? pm.overrides : {})) {
+      const s = steps.get(id);
+      if (s === undefined) errors.push(`postMerge.overrides: no step "${id}"`);
+      else if (s === null) errors.push(`postMerge.overrides: "${id}" names steps in several pipelines; use <pipeline>.<step>`);
+      else if (s.machine !== true) errors.push(`postMerge.overrides: "${id}" is not a machine step; only steps marked machine: true can be overridden`);
+    }
+  }
+  return errors;
+}
+
+// JSON Schema (draft 2020-12) for editors and docs; workflow/spec/config.schema.json is generated from it.
+export function toJsonSchema(n = SCHEMA, top = true) {
+  const meta = {};
+  if (n.doc) meta.description = n.doc;
+  if (n.default !== undefined) meta.default = n.default;
+  let out;
+  switch (n.t) {
+    case "any":
+      out = {};
+      break;
+    case "null":
+      out = { type: "null" };
+      break;
+    case "string":
+      out = { type: "string", ...(n.min ? { minLength: n.min } : {}), ...(n.pattern ? { pattern: n.pattern } : {}) };
+      break;
+    case "boolean":
+      out = { type: "boolean" };
+      break;
+    case "integer":
+    case "number":
+      out = { type: n.t, ...(n.min !== undefined ? (n.exclusiveMin ? { exclusiveMinimum: n.min } : { minimum: n.min }) : {}), ...(n.max !== undefined ? { maximum: n.max } : {}) };
+      break;
+    case "enum":
+      out = { enum: n.values };
+      break;
+    case "list":
+      out = { type: "array", items: toJsonSchema(n.items, false), ...(n.min ? { minItems: n.min } : {}), ...(n.max !== undefined ? { maxItems: n.max } : {}) };
+      break;
+    case "object":
+      out = { type: "object", properties: Object.fromEntries(Object.entries(n.fields).map(([k, f]) => [k, toJsonSchema(f, false)])), ...(n.required ? { required: n.required } : {}) };
+      break;
+    case "map":
+      out = { type: "object", additionalProperties: toJsonSchema(n.values, false), ...(n.keys ? { propertyNames: { enum: n.keys } } : {}) };
+      break;
+    case "union":
+      out = { anyOf: n.variants.map((v) => toJsonSchema(v, false)) };
+      break;
+  }
+  if (n.scope) out["x-apm-scope"] = n.scope;
+  const res = { ...out, ...meta };
+  return top ? { $schema: "https://json-schema.org/draft/2020-12/schema", $id: "https://github.com/Frees0u1/apm/workflow/spec/config.schema.json", title: "APM configuration (one layer)", ...res } : res;
+}
+
+// Runtime entries (4.4): typed, expiring. `until` is an ISO time or a condition {labelled: "<glob>"}.
+export const RUNTIME_ENTRY = obj({
+  id: str({ min: 1 }),
+  kind: oneOf(RUNTIME_KINDS),
+  at: str({ min: 1 }),
+  by: str({ min: 1 }),
+  reason: str(),
+  until: union([str({ min: 1 }), obj({ labelled: str({ min: 1 }) }), node("null")]),
+  scope: any(),
+  key: str({ min: 1 }),
+  value: any(),
+  provider: str(),
+  issue: int({ min: 1 }),
+  pr: int({ min: 1 }),
+  text: str(),
+});
+
+// Per-kind required fields, beyond id, kind, at and by.
+export const RUNTIME_REQUIRED = { override: ["key", "value"], pause: [], providerCooldown: ["provider", "until"], hold: [], fleetHold: [], defer: ["issue"], rule: ["text"] };
+
+export function validateRuntimeEntry(e) {
+  const { errors } = validateValue(e, RUNTIME_ENTRY, ["runtime"]);
+  if (!isObj(e)) return errors.length ? errors : ["runtime: an entry must be a mapping"];
+  for (const k of ["id", "kind", "at", "by"]) if (e[k] === undefined) errors.push(`runtime.${k}: required`);
+  for (const k of RUNTIME_REQUIRED[e.kind] || []) if (e[k] === undefined) errors.push(`runtime ${e.kind}: ${k} is required`);
+  if (e.kind === "hold" && e.issue === undefined && e.pr === undefined) errors.push("runtime hold: issue or pr is required");
+  if (typeof e.until === "string" && Number.isNaN(Date.parse(e.until))) errors.push(`runtime.until: "${e.until}" is not a time`);
+  if (e.kind === "override" && typeof e.key === "string") {
+    const n = nodeAt(e.key);
+    if (!n) errors.push(`runtime override: "${e.key}" is not a config key`);
+    else if (n.scope === "repo") errors.push(`runtime override: "${e.key}" is a repository fact; change it in .github/apm.example.yml by PR`);
+    else errors.push(...validateValue(e.value, n, splitKey(e.key)).errors);
+  }
+  return errors;
+}
+
+// Permission grants (03 3.6, 04 4.3): "always allow" answers, applied under every profile.
+export const GRANT = obj({ id: str({ min: 1 }), role: str({ min: 1 }), pattern: str({ min: 1 }), by: str({ min: 1 }), at: str({ min: 1 }), reason: str(), provider: str() });

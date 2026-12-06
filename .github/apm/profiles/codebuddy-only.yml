@@ -1,0 +1,12 @@
+# Recommended profile "codebuddy-only": every role on CodeBuddy. No run, reviewer slice or verifier on another provider.
+dispatch:
+  provider: codebuddy
+  providers: [codebuddy]
+  roles: {}
+  maxImplementers: 2
+quota:
+  enabled: true
+  pausePercent: 90
+review:
+  providers: [codebuddy]
+  maxReviewers: 1

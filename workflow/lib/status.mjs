@@ -3,6 +3,7 @@ import path from "node:path";
 import { backlogCandidates, blockedReply, isMaintainer, isSignalItem, issueFromBranch, phaseOf, pickIssue, resumeSignal, userSignal } from "./protocol.mjs";
 import { providerNames } from "./providers.mjs";
 import { numbersIn, stateDir } from "./state.mjs";
+import { deferredIssues } from "./config/runtime.mjs";
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 const byTime = (items) => [...items].sort((a, b) => a.at.localeCompare(b.at));
@@ -33,7 +34,7 @@ export const isUnanswered = (items, opts) => {
 // Backlog candidates (backlogCandidates) for these open issues; linked: issue numbers an open PR works on.
 export function backlogOf(config, gh, issues, linked) {
   const dir = stateDir(config.root);
-  const skip = new Set([...numbersIn(path.join(dir, "handled.txt")), ...numbersIn(path.join(dir, "deferred.txt"))]);
+  const skip = new Set([...numbersIn(path.join(dir, "handled.txt")), ...numbersIn(path.join(dir, "deferred.txt")), ...deferredIssues(config.root, { issues })]);
   const open = new Set(issues.map((i) => i.number));
   return backlogCandidates(issues, { open, skip, linked, dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: config.dispatch.backlog.exclude, trust: config, labeler: (n) => gh.labeler(n, "Backlog") });
 }

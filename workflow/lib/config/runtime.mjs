@@ -1,0 +1,56 @@
+// The runtime layer as the current commands read it (04 4.4): a dispatch-wide pause stops `apm-flow dispatch`, and
+// deferrals keep issues out of pool, status, watch and Backlog promotion, next to the old PAUSED_DISPATCH and
+// deferred.txt files. Provider pauses and cooldowns are recorded and listed; the engine (W1) enforces them.
+// Readers never throw: a broken runtime.json must not stop the old paths.
+import path from "node:path";
+import { repoSlug } from "../state.mjs";
+import { ConfigStore } from "./store.mjs";
+
+export const storeFor = (root, opts = {}) => new ConfigStore({ root, slug: repoSlug(root), ...opts });
+
+const safe = (fn, fallback) => {
+  try {
+    return fn();
+  } catch {
+    return fallback;
+  }
+};
+
+// The active dispatch-wide pause entry (no provider), or null.
+export const dispatchPause = (root, opts) => safe(() => storeFor(root, opts).runtime({ kind: "pause" }).find((e) => !e.provider) ?? null, null);
+
+// Whether a label condition {labelled: "<glob>"} is met by an issue's labels.
+export const conditionMet = (until, labels = []) =>
+  Boolean(until && typeof until === "object" && until.labelled && labels.some((l) => path.matchesGlob(String(l).replace(/\//g, "∕"), until.labelled.replace(/\//g, "∕"))));
+
+const labelNames = (issue) => (issue?.labels || []).map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean);
+
+// Issue numbers deferred in the runtime layer. With issues (from GitHub), a deferral whose label condition is met no
+// longer counts, so stale deferrals clear themselves (#139).
+export function deferredIssues(root, { issues = null, ...opts } = {}) {
+  return safe(() => {
+    const byNumber = new Map((issues || []).map((i) => [i.number, i]));
+    const out = new Set();
+    for (const e of storeFor(root, opts).runtime({ kind: "defer" })) {
+      const issue = byNumber.get(e.issue);
+      if (issue && conditionMet(e.until, labelNames(issue))) continue;
+      out.add(e.issue);
+    }
+    return out;
+  }, new Set());
+}
+
+// One line per entry, for runtime ls and the kind-specific lists.
+export function describeEntry(e) {
+  const until = e.until == null ? "" : typeof e.until === "string" ? ` until ${e.until}` : ` until labelled ${e.until.labelled}`;
+  const what =
+    e.kind === "override" ? `${e.key} = ${JSON.stringify(e.value)}`
+    : e.kind === "pause" ? `dispatch${e.provider ? ` on ${e.provider}` : ""} paused`
+    : e.kind === "providerCooldown" ? `${e.provider} cooling down`
+    : e.kind === "defer" ? `#${e.issue} deferred`
+    : e.kind === "hold" ? `${e.pr ? `PR #${e.pr}` : `#${e.issue}`} held`
+    : e.kind === "fleetHold" ? "fleet held"
+    : e.kind === "rule" ? `rule: ${e.text}`
+    : e.kind;
+  return `${e.id}  ${what}${until}  (${e.by}${e.reason ? `: ${e.reason}` : ""})`;
+}

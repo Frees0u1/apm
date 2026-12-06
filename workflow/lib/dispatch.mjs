@@ -20,6 +20,7 @@ import { claimDispatcher, describe as describeOverseer, DISPATCH_LOCK } from "./
 import { scan } from "./status.mjs";
 import { sweepVerdicts, syncVerdict } from "./verdict.mjs";
 import { backlogBudget, cooldownEntry, evaluateQuotaGate, pruneProviderCooldowns, selectProvider, sendNotify, withDispatchState } from "./watch.mjs";
+import { dispatchPause } from "./config/runtime.mjs";
 
 // The next job, or null. handled: { key: signal time already acted on }.
 // Order: approved PRs first (fast, unblocks the maintainer), other PR signals, blocked issues answered, new work,
@@ -297,6 +298,8 @@ export async function dispatch(config, { dryRun = false, force = false, doctor, 
   const now = deps.now || (() => Date.now());
   const log = deps.log || ((line) => process.stdout.write(appendLog(dir, "dispatch", line)));
   if (fs.existsSync(path.join(dir, "PAUSED_DISPATCH"))) return log(`paused (${path.join(dir, "PAUSED_DISPATCH")} exists)`);
+  const runtimePause = (deps.dispatchPause || dispatchPause)(root);
+  if (runtimePause) return log(`paused (runtime ${runtimePause.id}${runtimePause.until ? ` until ${runtimePause.until}` : ""}: ${runtimePause.reason || "no reason given"}; apm-flow resume)`);
   const held = (deps.fleetHold || fleetHold)(dir);
   if (held) return log(`not dispatching: ${describeLock(held)}`);
   const claim = (deps.claimDispatcher || claimDispatcher)(dir, { dryRun });
@@ -388,7 +391,7 @@ export async function dispatch(config, { dryRun = false, force = false, doctor, 
       if (picked.fallback) log(`provider fallback (${jobRole}): ${picked.reason}`);
       const outcome = await handle(job, { config, root, dir, gh, initialTarget: chosenName, readyIssue, force, state, statePath, log, notify, deps, now });
       saveState(statePath, state);
-      if (outcome === "cooldown" || fs.existsSync(path.join(dir, "PAUSED_DISPATCH"))) return;
+      if (outcome === "cooldown" || fs.existsSync(path.join(dir, "PAUSED_DISPATCH")) || (deps.dispatchPause || dispatchPause)(root)) return;
     }
   } catch (e) {
     log(`dispatcher error: ${e.stack || e.message}`);
