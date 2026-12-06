@@ -1,0 +1,52 @@
+// The launcher backend interface (03 sections 3.1 and 3.3). The engine core never imports Paseo: a backend is an
+// object with these methods. Paseo is the only backend v2 implements (W2); the in-memory fake (backends/memory.mjs)
+// stands in for it in tests. Any other backend (a detached CLI process, a subagent inside another host) implements
+// this interface and nothing else: the engine does not change for it.
+//
+//   kind                     "paseo" | "memory" | the name of another backend
+//   create(spec)             -> { kind, agentId, workspaceId?, cwd? } the handle (cwd: the agent's worktree, where the
+//                               engine reads the outbox, delivery.mjs). spec: { run, title, cwd, worktree?,
+//                               worktreeKey?, provider, model, thinking, mode, prompt, outputSchema?, labels, metadata,
+//                               idempotencyKey } (idempotencyKey = run id: a retried create returns the same agent)
+//   list({ labels, runs })   -> [{ handle, labels, status, pendingPermissions, archived }], every agent carrying the
+//                               labels (Paseo: agents.list by label over the engine's own daemon connection).
+//                               status: "initializing" | "running" | "idle" | "error" | "closed"
+//   status(handle)           -> one agent in list()'s shape, or null when the backend has no such agent
+//   lastTurn(handle)         -> { id?, text, at } | null, the final assistant turn (the first report source)
+//   send(handle, text)       -> continues the agent with a message (re-ask for a report, overseer briefs)
+//   respondToPermission(handle, requestId, response)
+//                            -> answers a pending permission request ({ behavior: "allow" | "deny", message? })
+//   archive(handle)          -> archives the agent (after published; never autoArchive, spike S5)
+//
+// The engine always collects the report itself (lastTurn); no backend relies on a worker posting its own report.
+// Spike S1: hook events (agent.turn.after, agent.close.after) are hints only; they are lost while the plugin reloads.
+// The engine reconciles by listing agents by label on every tick, so a missed event costs one tick, not a run.
+export const BACKEND_METHODS = ["create", "list", "status", "lastTurn", "send", "respondToPermission", "archive"];
+
+export function assertBackend(b) {
+  const missing = BACKEND_METHODS.filter((m) => typeof b?.[m] !== "function");
+  if (!b?.kind) missing.unshift("kind");
+  if (missing.length) throw new Error(`backend ${b?.kind ?? "(unnamed)"} lacks ${missing.join(", ")}`);
+  return b;
+}
+
+// The labels every run's agent carries, so the engine finds it again by listing (and the board draws it).
+export function runLabels(run) {
+  const l = { "apm.repo": run.repo || "", "apm.role": run.role, "apm.run": run.run };
+  if (run.ref?.issue) l["apm.issue"] = String(run.ref.issue);
+  if (run.ref?.pr) l["apm.pr"] = String(run.ref.pr);
+  return l;
+}
+
+// The fixed title format: `[apm:verifier PR #144] <title>`.
+export const runTitle = (run, title = "") => `[apm:${run.role} ${run.ref?.pr && run.role !== "implementer" ? `PR #${run.ref.pr}` : run.ref?.issue ? `#${run.ref.issue}` : run.role}]${title ? ` ${title}` : ""}`;
+
+// The run state an agent's status implies for a run that is starting, running or waiting; null: no change.
+export function stateFromAgent(agent) {
+  if (!agent) return "lost";
+  if (agent.status === "error") return "ended";
+  if (agent.pendingPermissions > 0) return "waiting";
+  if (agent.status === "running" || agent.status === "initializing") return "running";
+  if (agent.status === "idle" || agent.status === "closed" || agent.archived) return "ended";
+  return null;
+}

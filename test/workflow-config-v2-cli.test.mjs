@@ -1,0 +1,209 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
+import { CLI_COMMANDS } from "../workflow/lib/lint.mjs";
+
+const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
+// Every apm-flow here runs with its own config and state homes, never the real ones.
+const HOMES = { APM_CONFIG_HOME: tmp("apm-cli-home-"), XDG_STATE_HOME: tmp("apm-cli-state-"), APM_ACTOR: "alice" };
+process.env.APM_CONFIG_HOME = HOMES.APM_CONFIG_HOME;
+process.env.XDG_STATE_HOME = HOMES.XDG_STATE_HOME;
+const { loadConfig, identitySettings } = await import("../workflow/lib/config.mjs");
+const { runtimeGates } = await import("../workflow/lib/engine/admit.mjs");
+const { storeFor } = await import("../workflow/lib/config/runtime.mjs");
+
+const example = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
+const cli = (cwd, ...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd, encoding: "utf8", env: { ...process.env, ...HOMES } });
+function repo(name) {
+  const root = tmp(`apm-cli-${name}-`);
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  execFileSync("git", ["remote", "add", "origin", `https://github.com/acme/${name}.git`], { cwd: root });
+  fs.mkdirSync(path.join(root, ".github", "apm", "profiles"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".github", "apm.example.yml"), example);
+  for (const f of fs.readdirSync(path.join(PACKAGE_ROOT, ".github", "apm", "profiles"))) fs.copyFileSync(path.join(PACKAGE_ROOT, ".github", "apm", "profiles", f), path.join(root, ".github", "apm", "profiles", f));
+  return root;
+}
+const ok = (r) => {
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  return r.stdout;
+};
+
+test("cli v2: migrate (dry run, then apply), then loadConfig reads the profile; .github/apm.yml is never read again", () => {
+  const root = repo("migrate");
+  fs.writeFileSync(path.join(root, ".github", "apm.yml"), "dispatch:\n  maxImplementers: 2\nidentity: app\nappSlug: acme-bot\n");
+  assert.throws(() => loadConfig(root), /no active local profile[\s\S]*apm-flow migrate/);
+  const refused = cli(root, "status");
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /run apm-flow migrate/);
+  assert.match(ok(cli(root, "migrate")), /would write local profile default/);
+  assert.equal(fs.existsSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "migrate", "active")), false);
+  assert.match(ok(cli(root, "migrate", "--apply")), /wrote local profile default/);
+  assert.match(ok(cli(root, "migrate", "--apply")), /profile default: already there \(same content\)/);
+  fs.writeFileSync(path.join(root, ".github", "apm.yml"), "dispatch:\n  maxImplementers: 9\n");
+  const c = loadConfig(root);
+  assert.equal(c.dispatch.maxImplementers, 2);
+  assert.match(c.files.profile, /profiles\/default\.yml$/);
+  assert.equal(c.v2.profile.name, "default");
+  assert.match(c.v2.revision, /^[0-9a-f]{12}$/);
+  assert.deepEqual(identitySettings(root), { identity: "app" });
+  assert.ok(!Object.keys(c).includes("v2"), "v2 details stay off the enumerable config");
+  const out = cli(root, "config");
+  assert.match(out.stdout, /# profile: {2}default \(/);
+  assert.doesNotMatch(out.stderr, /apm\.yml/);
+  const json = JSON.parse(ok(cli(root, "config", "--json")));
+  assert.equal(json.profile.name, "default");
+  assert.equal(json.config.dispatch.maxImplementers, 2);
+});
+
+test("cli v2: profile new --from a template copies it once; use, set, diff against the template, override, explain and sources", () => {
+  const root = repo("profiles");
+  assert.match(ok(cli(root, "profile", "ls")), /no local profiles[\s\S]*templates[\s\S]*repo:balanced[\s\S]*repo:codebuddy-only/);
+  const noLocal = cli(root, "profile", "use", "claude-only");
+  assert.equal(noLocal.status, 1);
+  assert.match(noLocal.stderr, /copy the template first: apm-flow profile new claude-only --from repo:claude-only/);
+  assert.match(ok(cli(root, "profile", "new", "claude-only", "--from", "repo:claude-only")), /wrote .*claude-only\.yml/);
+  assert.match(ok(cli(root, "profile", "use", "claude-only")), /active profile: claude-only/);
+  ok(cli(root, "profile", "set", "claude-only", "dispatch.maxImplementers", "3"));
+  const text = fs.readFileSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "profiles", "profiles", "claude-only.yml"), "utf8");
+  assert.match(text, /copied from the template repo:claude-only[\s\S]*maxImplementers: 3/);
+  assert.doesNotMatch(text, /extends/);
+  const refused = cli(root, "profile", "set", "claude-only", "labels", "[]");
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /labels is a repository fact/);
+  // A later change to the template does not flow into the copy; diff shows it.
+  fs.appendFileSync(path.join(root, ".github", "apm", "profiles", "claude-only.yml"), "notify: [say, hi]\n");
+  assert.deepEqual(loadConfig(root).notify, []);
+  const diff = ok(cli(root, "profile", "diff", "claude-only", "repo:claude-only"));
+  assert.match(diff, /dispatch\.maxImplementers: 3 -> 2/);
+  assert.match(diff, /notify: \[\] -> \["say","hi"\]/);
+  assert.match(ok(cli(root, "override", "add", "dispatch.maxImplementers", "1", "--for", "2h", "--reason", "land one at a time")), /override override-\w+: dispatch\.maxImplementers = 1 until/);
+  assert.equal(loadConfig(root).dispatch.maxImplementers, 1);
+  const explained = ok(cli(root, "config", "explain", "dispatch.maxImplementers"));
+  assert.match(explained, /kit\s+5[\s\S]*profile:claude-only\s+3[\s\S]*\* runtime\s+1 .* by alice until .*: land one at a time/);
+  assert.match(explained, /layers: kit -> repo -> profile -> runtime/);
+  assert.match(ok(cli(root, "config", "--sources")), /dispatch\.maxImplementers\s+1\s+override until/);
+  assert.equal(ok(cli(root, "config", "get", "dispatch.providers", "--json")).trim().replace(/\s/g, ""), '["claude"]');
+  const id = JSON.parse(ok(cli(root, "override", "ls", "--json")))[0].id;
+  ok(cli(root, "override", "rm", id));
+  assert.equal(loadConfig(root).dispatch.maxImplementers, 3);
+  assert.match(ok(cli(root, "profile", "export", "claude-only")), /^# Profile template claude-only[\s\S]*maxImplementers: 3/);
+  ok(cli(root, "profile", "save", "snapshot"));
+  assert.match(ok(cli(root, "profile", "show", "snapshot")), /maxImplementers: 3/);
+  assert.match(ok(cli(root, "config", "check")), /config ok \(profile claude-only/);
+  const schema = JSON.parse(ok(cli(root, "config", "schema")));
+  assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
+  assert.equal(schema.properties.postMerge, undefined);
+  assert.deepEqual(Object.keys(schema.properties.permissions.properties), ["policies"]);
+});
+
+test("cli v2: every template makes a valid profile, and codebuddy-only routes no role to another provider (A8)", () => {
+  const root = repo("recommended");
+  for (const name of ["balanced", "claude-only", "codebuddy-only", "frugal"]) {
+    ok(cli(root, "profile", "new", name, "--from", `repo:${name}`));
+    ok(cli(root, "profile", "use", name));
+    const c = loadConfig(root);
+    assert.equal(c.v2.profile.name, name);
+    assert.ok(c.dispatch.providers.length, name);
+  }
+  ok(cli(root, "profile", "use", "codebuddy-only"));
+  const c = loadConfig(root);
+  const roles = Object.values(c.dispatch.roles).flat();
+  assert.deepEqual([...new Set([c.dispatch.provider, ...c.dispatch.providers, ...roles, ...c.review.providers])], ["codebuddy"]);
+  // A role on another provider is refused by the schema's coherence rule before it is written.
+  const r = cli(root, "profile", "set", "codebuddy-only", "dispatch.roles.verifier", "[claude]");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /not in dispatch\.providers/);
+  // The kit's templates ship the same profile templates.
+  for (const f of fs.readdirSync(path.join(PACKAGE_ROOT, ".github", "apm", "profiles")))
+    assert.equal(fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "github", "apm", "profiles", f), "utf8"), fs.readFileSync(path.join(PACKAGE_ROOT, ".github", "apm", "profiles", f), "utf8"), f);
+});
+
+test("cli v2: pause stops admission, resume lifts it; hold, defer, rules, runtime ls and permission grants", async () => {
+  const root = repo("runtime");
+  ok(cli(root, "profile", "new", "default"));
+  ok(cli(root, "profile", "use", "default"));
+  assert.match(ok(cli(root, "pause", "--reason", "away", "--for", "1h")), /dispatch paused \(pause-\w+\) until/);
+  ok(cli(root, "pause", "--provider", "agy", "--reason", "quota"));
+  // The engine's admission reads the pause (engine/admit.mjs).
+  const gates = runtimeGates(storeFor(root));
+  assert.match(gates.paused.all, /^away until .*, by alice$/);
+  assert.match(gates.paused.providers.agy, /^quota, by alice$/);
+  assert.match(ok(cli(root, "resume")), /resumed: dispatch/);
+  assert.match(ok(cli(root, "runtime", "ls")), /dispatch on agy paused/);
+  assert.match(ok(cli(root, "resume", "--provider", "agy")), /resumed: agy/);
+  // A hold is a runtime entry the engine's admission refuses work on.
+  assert.equal(cli(root, "hold", "40").status, 2);
+  assert.match(ok(cli(root, "hold", "#40", "--reason", "waiting on a provider decision", "--for", "2h")), /hold/);
+  assert.deepEqual(runtimeGates(storeFor(root)).held.map((h) => h.issue), [40]);
+  assert.equal(JSON.parse(ok(cli(root, "hold", "ls", "--json"))).length, 1);
+  assert.match(ok(cli(root, "hold", "release", "40")), /#40 no longer held/);
+  assert.match(ok(cli(root, "hold", "release", "40")), /#40 was not held/);
+  const noReason = cli(root, "defer", "12");
+  assert.equal(noReason.status, 2);
+  assert.match(ok(cli(root, "defer", "#12", "--reason", "needs a size", "--until-label", "Size:*")), /#12 deferred until labelled Size:\*/);
+  assert.match(ok(cli(root, "rules", "add", "Size:S", "first,", "then", "M")), /rule: Size:S first, then M/);
+  const entries = JSON.parse(ok(cli(root, "runtime", "ls", "--json")));
+  assert.deepEqual(entries.map((e) => e.kind).sort(), ["defer", "rule"]);
+  assert.ok(entries.every((e) => e.by === "alice" && e.at));
+  ok(cli(root, "rules", "done", entries.find((e) => e.kind === "rule").id));
+  assert.match(ok(cli(root, "undefer", "12")), /no longer deferred/);
+  assert.match(ok(cli(root, "runtime", "ls")), /no runtime entries/);
+  assert.match(ok(cli(root, "permissions", "grant", "--role", "implementer", "--pattern", "npm view *", "--reason", "#98")), /implementer may run npm view \*/);
+  const grants = JSON.parse(ok(cli(root, "permissions", "ls", "--json")));
+  assert.equal(grants.length, 1);
+  // A grant is outside every profile: switching profile keeps it.
+  ok(cli(root, "profile", "new", "frugal", "--from", "repo:frugal"));
+  ok(cli(root, "profile", "use", "frugal"));
+  assert.equal(JSON.parse(ok(cli(root, "permissions", "ls", "--json"))).length, 1);
+  assert.match(ok(cli(root, "permissions", "revoke", grants[0].id)), /revoked/);
+  const events = fs.readFileSync(path.join(HOMES.XDG_STATE_HOME, "apm", "acme-runtime", "events.jsonl"), "utf8");
+  assert.match(events, /"type":"runtime.add"/);
+  assert.match(events, /"type":"grant.revoke"/);
+  assert.match(events, /"type":"profile.use"/);
+});
+
+test("cli v2: the new commands are known to the linter and documented in help", () => {
+  const help = ok(cli(os.tmpdir(), "help"));
+  for (const c of ["profile", "override", "pause", "resume", "defer", "undefer", "rules", "runtime", "migrate"]) {
+    assert.ok(CLI_COMMANDS.includes(c), c);
+    assert.match(help, new RegExp(`\\n  ${c} `), c);
+  }
+  assert.ok(!CLI_COMMANDS.includes("post-merge"));
+  assert.doesNotMatch(help, /post-merge plan/);
+  const bad = cli(os.tmpdir(), "profile", "use", "x", "--nope");
+  assert.equal(bad.status, 2);
+});
+
+test("cli v2: quota set writes the active local profile, not .github/apm.yml", () => {
+  const root = repo("quotaset");
+  ok(cli(root, "profile", "new", "mine"));
+  ok(cli(root, "profile", "use", "mine"));
+  ok(cli(root, "quota", "set", "--enabled", "true", "--pause", "80"));
+  assert.equal(fs.existsSync(path.join(root, ".github", "apm.yml")), false);
+  const c = loadConfig(root);
+  assert.equal(c.quota.pausePercent, 80);
+  assert.equal(c.quota.enabled, true);
+  assert.match(fs.readFileSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "quotaset", "profiles", "mine.yml"), "utf8"), /pausePercent: 80/);
+});
+
+test("cli v2: a broken runtime.json leaves the config readable without its overrides, and every write refuses", () => {
+  const root = repo("brokenruntime");
+  ok(cli(root, "profile", "new", "default"));
+  ok(cli(root, "profile", "use", "default"));
+  ok(cli(root, "override", "add", "dispatch.maxImplementers", "1", "--for", "2h", "--reason", "land one"));
+  assert.equal(ok(cli(root, "config", "get", "dispatch.maxImplementers")).trim(), "1");
+  assert.equal(loadConfig(root).dispatch.maxImplementers, 1);
+  fs.writeFileSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "brokenruntime", "runtime.json"), "{broken");
+  const c = loadConfig(root);
+  assert.equal(c.dispatch.maxImplementers, 5);
+  assert.ok(c.v2.warnings.some((w) => /runtime overrides not applied/.test(w)));
+  const r = cli(root, "defer", "5", "--reason", "later");
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /Nothing was changed/);
+  assert.equal(fs.readFileSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "brokenruntime", "runtime.json"), "utf8"), "{broken");
+
+});

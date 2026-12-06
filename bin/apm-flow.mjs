@@ -1,21 +1,19 @@
 #!/usr/bin/env node
 // apm-flow: the APM workflow kit's CLI. `apm-flow help` lists the commands.
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import * as agy from "../workflow/lib/agysettings.mjs";
 import * as ci from "../workflow/lib/ci.mjs";
-import { CONFIG_PATH, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
+import { activeProfile, CONFIG_PATH, configStore, NO_PROFILE, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
+import * as v2 from "../workflow/lib/config/commands.mjs";
+import { actor } from "../workflow/lib/config/store.mjs";
 import YAML from "yaml";
-import { dispatch } from "../workflow/lib/dispatch.mjs";
-import { failures, formatDoctor, runDoctor } from "../workflow/lib/doctor.mjs";
-import * as acks from "../workflow/lib/acks.mjs";
-import * as holds from "../workflow/lib/holds.mjs";
+import { defaultProbe, failures, formatDoctor, identityChecks, runDoctor } from "../workflow/lib/doctor.mjs";
+import * as policy from "../workflow/lib/policy.mjs";
 import * as feedback from "../workflow/lib/feedback.mjs";
 import * as overseer from "../workflow/lib/overseer.mjs";
-import * as watchlock from "../workflow/lib/watchlock.mjs";
 import { makeGh } from "../workflow/lib/github.mjs";
 import { hooks } from "../workflow/lib/hooks.mjs";
 import * as ident from "../workflow/lib/identity.mjs";
@@ -23,23 +21,37 @@ import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
 import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, readPermissions, supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
 import { audit, issueState, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
-import { allParticipatingProviders, discoverableProviders, isUnsandboxed, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
-import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, MODEL_ROLES, modelChoice, modelForRole, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
+import { discoverableProviders, parseTarget, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
+import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, MODEL_ROLES, modelChoice, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
 import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
 import * as repos from "../workflow/lib/repos.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
-import { spawnWorker } from "../workflow/lib/spawn.mjs";
 import * as mergelock from "../workflow/lib/mergelock.mjs";
-import * as agentsLedger from "../workflow/lib/ledger.mjs";
-import * as deployLedger from "../workflow/lib/deploy.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
-import { readJson, repoSlug, stateDir, statePath, writeJson } from "../workflow/lib/state.mjs";
+import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
-import { backlogBudget, evaluateQuotaGate, providerQuotaStatus, quotaSettingsFor, readProviderCooldowns, readQuotaState, recordWorkerExit, report, resumeQuota, signalKeys, watch } from "../workflow/lib/watch.mjs";
+import { report } from "../workflow/lib/notify.mjs";
+import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
+import { attentionRuns, cliEngine, formatDecisions, formatEngineStatus, formatRun } from "../workflow/lib/engine/cli.mjs";
+import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
+import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
+import * as engineSignals from "../workflow/lib/engine/signals.mjs";
+import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
+import { tick as engineTick } from "../workflow/lib/engine/tick.mjs";
+import { cancelRun, retryRun } from "../workflow/lib/engine/control.mjs";
+import { panelState } from "../workflow/lib/engine/panel.mjs";
+import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
+import { appendEvent, readEvents } from "../workflow/lib/engine/store.mjs";
+import { readRun } from "../workflow/lib/engine/runs.mjs";
+import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
+import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
+import { backlogBudget, formatQuota, readUsage, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
+import { checkpoint, overseerStart } from "../workflow/lib/engine/session.mjs";
+import { preflight as runPreflight } from "../workflow/lib/preflight.mjs";
 
 const HELP = `apm-flow ${skills.VERSION}: the APM agent workflow kit
 
@@ -49,19 +61,70 @@ Setup
                                             GitHub sign-in, then init, labels sync (--prune with --prune-labels),
                                             skills install (for the given or installed agent CLIs) and doctor; stops
                                             with the exact command at anything that needs you, and ends with what is left
-  init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), your git-ignored ${CONFIG_PATH},
-                                            issue forms and PR template
-  config [--json]                           the effective config: your ${CONFIG_PATH} over ${EXAMPLE_PATH}
+  init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), issue forms and PR template, and
+                                            create and activate your local profile "default" when none is active
+  config [--json] [--sources]              the effective config: ${EXAMPLE_PATH}, then the active local profile,
+                                            then runtime overrides; --sources names the layer behind every value
+  config get <key> [--json]                 one effective value
+  config explain <key> [--json]             the chain of values for a key, layer by layer, and which one wins
+  config check [--json]                     schema and coherence check of every layer; exit 1 on an error
+  config schema                             the config's JSON Schema
+  profile ls|list [--json]                  local profiles (* active) and the repository's templates
+  profile show [<name>|repo:<name>] [--json]
+                                            a profile's or template's file (default: the active profile)
+  profile use <name> [--by <login>]         switch the active profile in one step (recorded)
+  profile new <name> [--from repo:<template>|<local>] [--force]
+                                            create a local profile: empty, or a copy of a template or another profile
+  profile set <name> <key> <value> | unset <name> <key>
+                                            edit a local profile, validated before writing, comments kept
+  profile edit <name> --changes <json>      several keys in one validated write ({"key": value, "other": null};
+                                            null removes a key)
+  profile diff <a> [<b>] [--json]           compare two profiles (repo:<template> too), or one with the effective
+                                            config now
+  profile save <name> [--force]             save what is in effect now (profile and overrides) as a local profile
+  profile export <name>                     print a profile as a template file, for a PR
+  override add <key> <value> [--for <dur>|--until <time>] --reason <text>
+                                            change a run-policy value for a while (runtime layer)
+  override ls [--json] | rm <id>            list or remove overrides
+  pause [--provider <p>] [--for <dur>|--until <time>] [--reason <text>]
+                                            pause dispatch, or one provider (the engine's admit refuses it and
+                                            falls back); a provider cooldown is a provider pause with an end
+  resume [--provider <p>] [--all]           remove the pause
+  defer <issue> --reason <text> [--for <dur>|--until <time>|--until-label <glob>]
+                                            keep an issue out of the pool, with a reason; --until-label clears
+                                            itself once the issue has a matching label
+  undefer <issue>                           remove the issue's deferral
+  rules add <text> [--for <dur>|--until <time>] [--scope <text>] | ls [--json] | rm|done <id>
+                                            standing maintainer instructions
+  runtime ls [--json] [--all] | prune       every runtime entry with its expiry; prune drops expired ones
+  runtime rm <id> | extend <id> --for <dur>|--until <time>
+                                            release any runtime entry, or move its expiry
+  migrate [--apply] [--force] [--name <profile>] [--json]
+                                            one-time import from v1: ${CONFIG_PATH} into a local profile (default
+                                            "default", made active), PAUSED*, deferred.txt, holds/ and override*.json
+                                            into runtime entries, open agents.md lines into runs in state lost; dry
+                                            run unless --apply; keeps a backup and never deletes the old files
   repos [list] [--json] [--scan <dir>]...   list APM repositories on this machine from the registry and optional scan roots
   model [<issue>|<role>] [--provider <name>] [--effort <level>] [--json]
                                             the model to start an agent with: for an issue (its implementer) or
-                                            a role (verifier, reviewer, planner, deployer, setup); "(default)" when none.
+                                            a role (verifier, reviewer, planner, setup); "(default)" when none.
                                             Without an argument, the tiers, efforts, permissionMode and roles.
                                             --json includes the resolved effort and permissionMode
-  doctor [--json] [--offline]               check every requirement; exits 1 with a fix per failure
-  permissions init <agy|claude|codex> [--example]
-                                            create an empty local permission profile or copy the example explicitly
+  doctor [--json] [--offline]               check every requirement, including the engine's preflight (Paseo version,
+                                            hook paths, compiled policies, engine health); exits 1 with a fix per
+                                            failure
+  permissions init <agy|claude|codex|codebuddy> [--example]
+                                            create an empty local permission profile, or one compiled from the
+                                            implement policy (--example)
   permissions path <agy|claude|codex>        locate this repository's local permission profile
+  permissions policy [<role>] [--provider <name>] [--cwd <dir>] [--json]
+                                            a role's permission policy (read, review, implement, land, overseer)
+                                            compiled for a provider: its capabilities, mode and the settings or
+                                            sandbox arguments; without <role>, one line per role. Exit 1 on a problem
+  permissions ls [--json]                   permission grants ("always allow"), applied under every profile
+  permissions grant --role <role|*> --pattern <glob> [--reason <text>]
+                                            record a grant
+  permissions revoke <id>                   remove a grant
   permissions run <claude|codex> -- <native arguments...>
                                             launch that provider with this repository's local profile
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
@@ -78,7 +141,7 @@ Setup
                                             the same steps as a prompt for an agent that can use your browser
   identity keys --slug <app> [--client-id <id>] [--pem <file>]
                                             check the App's key with GitHub, save it for this repository (mode
-                                            600) and set identity: app in your .github/apm.yml; pass --client-id for
+                                            600) and set identity: app in your active local profile; pass --client-id for
                                             private Apps (GitHub only serves public Apps at GET /apps/<slug>), and
                                             the newest <app>.*.private-key.pem in Downloads is found by default
   identity session [--shell [--profile <file>]] [--provider <name>]
@@ -88,50 +151,74 @@ Setup
                                             .claude/settings.local.json
   identity run -- <command...>              run any agent CLI with the gh/git wrapper first on PATH and APM_IDENTITY=app
   identity path|token [--optional]          the GitHub App wrapper dir, or a token (identity: app)
+  identity check [--json] [--offline]       who agents write to GitHub as: the identity checks of doctor alone;
+                                            exit 1 on a failure
   memory path|check                         the verifier memory file, and its size and sections
   memory add --section <${Object.keys(SECTIONS).join("|")}> [--] "<entry>"
   memory collect --pr <n>|--issue <n>       add the lessons a verifier proposed in its latest apm:report comment
 
 Work
-  status [--json] [--fast]                  what needs whom; exit 1 when the maintainer is needed
-  pool                                      PendingPick issues not yet dispatched or deferred, then ranked
-                                            Backlog candidates when capacity and quota allow
+  status [--json] [--fast]                  what needs whom; exit 1 when the maintainer is needed. Reads the engine's
+                                            GitHub snapshot while it is under 2 minutes old, the run registry (live
+                                            runs, and runs lost, failed or ended without a report), runtime pauses
+                                            and holds, and open decision requests
+  pool                                      PendingPick issues not deferred, then ranked Backlog candidates when
+                                            capacity and quota (Paseo usage) allow
   promote <issue> [--provider <name>]       move a Backlog candidate to PendingPick with an apm:promoted
                                             comment (--provider picks the comment prefix)
-  watch [--id <overseer id>] [<number:signal>...]
-                                            block until something needs the overseer, then print why. One watch
-                                            per repository: exit 4 "already watching" while another runs. --id
-                                            keeps that overseer's claim fresh and must hold it (exit 5 if not,
-                                            also once it is replaced); required while an overseer is online.
-                                            Acked signals are skipped; the positional entries are the older
-                                            form of an ack, for this watch only
-  ack <number:signal|number:comment@time>... [--id <overseer id>]
-                                            record handled signals in the state directory: every watch skips
-                                            them until they leave GitHub. --id must hold the overseer claim, and
-                                            is required while an overseer is online (exit 5)
-  hold <number:signal|number:comment@time>... --reason <text> [--for <dur>] [--id <overseer id>]
-                                            temporarily hold unhandled signals so watch keeps monitoring other
-                                            events while status still surfaces them with their reason (and optional
-                                            expiry, e.g. 30m, 2h, 1d). --id must hold the overseer claim (exit 5)
-  hold release <number:signal|number:comment@time>... [--id <overseer id>]
-                                            release held signals so watch reports them again
-  hold list [--json]                        list active held signals
+  hold <issue|pr> --reason <text> [--for <dur>|--until <time>]
+                                            keep the engine from starting work on an issue or PR (a runtime hold entry)
+  hold release <issue|pr>                   remove its hold
+  hold ls|list [--json]                     active holds
+  overseer start [--force]                  one command to start an overseer session: claim (only overseer.json changes;
+                                            refused while another overseer is online unless --force; the same Paseo
+                                            session resumes its claim), then print the
+                                            effective profile, active rules, open decisions, live runs, preflight and a
+                                            one-screen summary from the engine's snapshot
+  overseer checkpoint                       before ending a turn: exit 1 while a decision request is unanswered
   overseer claim [--id <yours>] [--force] | release <id> | status
-                                            one overseer per repository: claim before the loop (refused while
-                                            another is online; --force takes over), release at the end
-  merge-lock acquire --pr <n> [--issue <n>] [--fleet] [--timeout <minutes>] | release --pr <n> | status
-                                            one landing at a time: a lander acquires before its rebase (waiting
-                                            for another lander's turn) and releases after its post-merge steps or
-                                            whenever it stops; --fleet (from the preMerge steps) also stops spawn
-                                            and dispatch and waits until no other agent runs. Exit 3 on timeout
-                                            (default 30); a lock not refreshed for 2 hours is ignored
-  spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>] [--continue]
-        [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run] [--force]
-                                            the overseer's way to start a worker from the shell: the run dispatch
-                                            would make (worktree, prompt, model, permissions), detached so it
-                                            outlives the shell call, logged in the state directory and recorded
-                                            in agents.md with its pid; watch wakes you when it ends. A --provider that is over
-                                            quota or cooling down is an error, never swapped; --force ignores both
+                                            refresh (--id), take or release the claim; status names the holder and the
+                                            overseer agent the engine briefs
+  merge-lock acquire --pr <n> [--base <branch>] [--timeout <minutes>] | release --pr <n> [--base <branch>] | status
+                                            orders landers on the same base branch (default main): a lander acquires
+                                            before its rebase (waiting for another lander's turn) and releases after
+                                            the merge and its cleanup, or whenever it stops. It never waits for other
+                                            runs. Exit 3 on timeout (default 30); a lock not refreshed for 2 hours is
+                                            ignored
+  start <role> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>]
+        [--force] [--json]
+                                            ask the engine to start a run: queues the job, which the engine admits
+                                            and starts on its next tick (it starts no process itself). <n> is the
+                                            issue for implementer and planner, the PR for verifier and lander;
+                                            an implementer with --pr is a revise
+  admit --role <role> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>]
+        [--force] [--continue] [--json] [--dry-run]
+                                            every gate a run would pass before it starts (runtime pauses, holds and
+                                            deferrals, one run per target, capacity per role, dependencies, provider
+                                            policy), in one place, and the provider, model, thinking and permission
+                                            it would get; starts nothing. Exit 0 admitted, 3 refused
+  decide <id> <option> [--note <text>] [--by <login>]
+                                            answer an engine decision request (the overseer or the maintainer)
+  decide list [--all] [--json]              open decision requests (--all: answered ones too)
+  engine tick [--no-refresh] [--paseo] [--json]
+                                            one engine pass: refresh the GitHub snapshot (one GraphQL query), reconcile
+                                            runs, collect and publish reports (bot identity), route, start admitted work
+                                            (including a verifier for a PendingReview PR without one), queue signals and
+                                            write engine.json. Only with --paseo (the board's engine host) does it start
+                                            Paseo agents; without it admitted work becomes a ready signal
+  engine status [--json]                    engine health, snapshot age, runs by state, queue, signals, decisions
+  engine runs [--all] [--json]              the run registry: live runs and those needing attention (--all: every run)
+  engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
+  engine panel                              the board's status panel as JSON: health, overseer, preflight, profile,
+                                            runtime, what waits on the maintainer, runs, capacity, providers
+  engine run <id> [--json]                  one run and its events
+  engine cancel <run> | retry <run> [--by <login>]
+                                            cancel a live run (its agent is archived) or queue the next attempt of
+                                            a failed, lost, no_report or cancelled run
+  engine permission <run> <request> deny|once|always [--by <login>]
+                                            answer a permission request the broker left to the maintainer; always
+                                            writes a grant applied under every profile
+  engine ack <key>... [--by <who>]          ack queued signals
   pr-label <pr> <Working|PendingDesign|PendingReview|Blocked|none>
                                             set the PR's state label, then its verdict label (Verdict:Pass or
                                             Verdict:Fail only for a verifier report on its current head)
@@ -146,41 +233,22 @@ Work
                                             review and merge. Run in the PR branch's checkout, it first waits
                                             until the PR's head is your HEAD (or --head)
   audit [--dry-run]                         tick tracker checklists, report label problems, sync Status
-  dispatch [--dry-run] [--force]            run agents headless through the configured provider (--force bypasses
-                                            quota pause and cooldowns for one run)
-  report [--force] [--dry-run]              notify when what needs the maintainer changed
-  report parse [--pr <n>|--issue <n>] [--record --role <role> [--number <n>] [--agent <id>] [--provider <p>]]
-               [--since <iso>] [--run <id>] [--json]
-                                            validate an agent's apm-report block (stdin, or the latest
-                                            apm:report comment) and print one routing line
-                                            (a missing v or next is filled in; a wrong next is an error)
-  report post --pr <n>|--issue <n> [--run <id>]
-                                            post the message on stdin as an apm:report comment (strict); a
-                                            verifier's report then sets the PR's verdict label
-  report start --issue <n>|--pr <n> --role <role> --agent <id> [--provider <p>] [--run <id>]
-                                            record in agents.md that an agent just started (running
-                                            until its report is recorded on the same line)
-  report template --role <r> --status <s> [--issue <n>] [--pr <n>] [--head <sha>] [--deploy <id>]
+  report [--force] [--dry-run]              notify when what needs the maintainer changed, or the engine stalled
+  report parse [--pr <n>|--issue <n>] [--role <role>] [--since <iso>] [--run <id>] [--json]
+                                            validate an apm-report block (stdin, or the latest trusted apm:report
+                                            comment) and print its routing line (a missing v or next is filled in;
+                                            a wrong next is an error). Reads only: the engine records and publishes
+  report template --role <r> --status <s> [--issue <n>] [--pr <n>] [--head <sha>]
                                             print a valid apm-report block to fill in (--head: the PR head
-                                            a verifier checked; required in its pass and fail; --deploy: deployment id for deployer)
-  deploy record --start --sha <sha> [--ref <ref>] [--actor <name>] [--agent <id>] [--run <id>] [--repo <owner/name>]
-                                            record the start of a deployment in deployments.jsonl and print its id
-  deploy record --end --id <id> --status <succeeded|failed|needs-user> [--summary <text>] [--link <url>]...
-                [--failure <text>] [--agent <id>] [--run <id>] [--actor <name>] [--repo <owner/name>]
-                                            finish a running deployment in deployments.jsonl
-  deploy list [--repo <owner/name>] [--limit <n>] [--json]
-                                            list recorded deployments from deployments.jsonl, newest first
-  quota [check] [--role <role>] [--provider <name>] [--start-work] [--json]
-                                            check quota and cooldowns across participating providers and print the active (or fallback) provider
+                                            a verifier checked; required in its pass and fail)
+  quota [--json]                            each provider of the active profile: its usage windows from Paseo (cached by
+                                            the engine every tick), the pause threshold and any provider pause
   quota set [--enabled true|false] [--pause <1-100>] [--backlog <1-100>] [--provider <name>]
-                                            update quota settings in your personal .github/apm.yml directly
-  quota resume [--hours <n>] [--provider <name>] [--dispatch] [--json]
-                                            clear PAUSED, runtime cooldowns and cached probe errors, ignore usage temporarily,
-                                            and optionally run dispatch immediately (--dispatch)
+                                            update quota settings in your active local profile
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
   agy-settings --role <role> [--cwd <dir>]  write the agy permission rules for a role's headless run in <dir>
-                                            (default: here) from .github/apm/agy-settings.json (else the kit's
-                                            defaults) and print the file to pass as agy --settings <file>
+                                            (default: here): the kit's rules plus .github/apm/agy-settings.json's
+                                            additions; print the file to pass as agy --settings <file>
   state                                     print this repository's state directory
   stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--json]
                                             runs, active time, tokens and an API-equivalent cost per agent role
@@ -221,6 +289,7 @@ const option = (name, fallback) => {
   argv.splice(i, 2);
   return v;
 };
+// Every value of a repeatable option (`--scan a --scan b`), removed from argv.
 const options = (name) => {
   const out = [];
   for (let i = flagIndex(name); i >= 0; i = flagIndex(name)) {
@@ -241,7 +310,27 @@ const FLAGS = {
   init: { "--maintainer": true, "--force": false },
   doctor: { "--json": false, "--offline": false },
   "permissions init": { "--example": false },
-  config: { "--json": false },
+  config: { "--json": false, "--sources": false },
+  "config get": { "--json": false },
+  "config explain": { "--json": false },
+  "config check": { "--json": false },
+  "config schema": {},
+  profile: { "--json": false, "--by": true },
+  "profile new": { "--from": true, "--force": false, "--by": true },
+  "profile save": { "--force": false, "--by": true },
+  "profile edit": { "--changes": true, "--by": true },
+  override: { "--for": true, "--until": true, "--reason": true, "--by": true, "--json": false },
+  pause: { "--provider": true, "--for": true, "--until": true, "--reason": true, "--by": true },
+  resume: { "--provider": true, "--all": false, "--by": true },
+  defer: { "--reason": true, "--for": true, "--until": true, "--until-label": true, "--by": true },
+  undefer: { "--by": true },
+  rules: { "--for": true, "--until": true, "--scope": true, "--reason": true, "--by": true, "--json": false },
+  runtime: { "--json": false, "--all": false, "--by": true },
+  "runtime extend": { "--for": true, "--until": true, "--by": true },
+  "permissions ls": { "--json": false },
+  "permissions grant": { "--role": true, "--pattern": true, "--reason": true, "--provider": true, "--by": true },
+  "permissions revoke": { "--by": true },
+  migrate: { "--apply": false, "--force": false, "--name": true, "--json": false, "--by": true },
   repos: { "--json": false, "--scan": true },
   "repos list": { "--json": false, "--scan": true },
   model: { "--provider": true, "--effort": true, "--json": false },
@@ -250,15 +339,30 @@ const FLAGS = {
   "labels check": { "--json": false },
   status: { "--json": false, "--fast": false },
   promote: { "--provider": true },
-  watch: { "--interval": true, "--id": true },
-  ack: { "--id": true },
-  hold: { "--reason": true, "--for": true, "--id": true },
-  "hold release": { "--id": true },
+  hold: { "--reason": true, "--for": true, "--until": true, "--by": true },
+  "hold release": { "--by": true },
+  "hold ls": { "--json": false },
   "hold list": { "--json": false },
   overseer: { "--force": false, "--id": true },
-  "merge-lock": { "--pr": true, "--issue": true, "--fleet": false, "--timeout": true },
-  spawn: { "--id": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--brief-file": true, "--dry-run": false, "--force": false, "--continue": false },
+  "merge-lock": { "--pr": true, "--base": true, "--timeout": true },
+  admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
+  decide: { "--note": true, "--by": true },
+  "decide list": { "--all": false, "--json": false },
+  engine: { "--json": false },
+  "engine tick": { "--no-refresh": false, "--paseo": false, "--json": false },
+  "engine status": { "--json": false },
+  "engine runs": { "--all": false, "--json": false },
+  "engine signals": { "--all": false, "--json": false },
+  "engine ack": { "--by": true },
+  "engine panel": { "--json": false },
+  "engine run": { "--json": false },
+  "engine retry": { "--by": true },
+  "engine cancel": { "--by": true },
+  "engine permission": { "--by": true },
+  start: { "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--json": false },
   "identity facts": { "--slug": true },
+  "identity check": { "--json": false, "--offline": false },
+  "permissions policy": { "--provider": true, "--cwd": true, "--json": false },
   "identity guide": { "--name": true, "--org": true },
   "identity prompt": { "--name": true, "--org": true },
   "identity keys": { "--client-id": true, "--pem": true, "--slug": true },
@@ -268,18 +372,11 @@ const FLAGS = {
   "identity run": {},
   audit: { "--dry-run": false },
   ci: { "--timeout": true, "--head": true, "--json": false },
-  dispatch: { "--dry-run": false, "--force": false },
   report: { "--force": false, "--dry-run": false },
-  "report parse": { "--pr": true, "--issue": true, "--number": true, "--record": false, "--json": false, "--role": true, "--agent": true, "--provider": true, "--since": true, "--run": true },
-  "report post": { "--pr": true, "--issue": true, "--run": true },
-  "report start": { "--issue": true, "--pr": true, "--role": true, "--agent": true, "--provider": true, "--run": true },
-  "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true, "--head": true, "--deploy": true },
-  "deploy record": { "--start": false, "--end": false, "--sha": true, "--ref": true, "--id": true, "--status": true, "--summary": true, "--link": true, "--failure": true, "--agent": true, "--run": true, "--actor": true, "--repo": true },
-  "deploy list": { "--repo": true, "--limit": true, "--json": false },
-  quota: { "--role": true, "--provider": true, "--start-work": false, "--json": false },
-  "quota check": { "--role": true, "--provider": true, "--start-work": false, "--json": false },
+  "report parse": { "--pr": true, "--issue": true, "--json": false, "--role": true, "--since": true, "--run": true },
+  "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true, "--head": true },
+  quota: { "--json": false },
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
-  "quota resume": { "--hours": true, "--provider": true, "--dispatch": false, "--json": false },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
   stats: { "--since": true, "--by": true, "--json": false },
@@ -333,7 +430,37 @@ const ctx = () => {
   const config = loadRepoConfig();
   return { config, gh: makeGh(config.root) };
 };
-const doctorGate = () => failures(runDoctor({ cwd: process.cwd(), offline: true })).map((r) => `${r.id}: ${r.detail}`);
+// Config v2 commands (workflow/lib/config/commands.mjs): the store of this checkout, the login to record, output.
+const v2ctx = () => {
+  const root = repoRoot();
+  let primary = null;
+  try {
+    primary = primaryRoot(root);
+  } catch {}
+  return { root, primary, store: configStore(root) };
+};
+const byLogin = (root) => {
+  const given = option("--by");
+  let maintainers = [];
+  try {
+    maintainers = loadConfig(root).maintainers;
+  } catch {}
+  return actor({ by: given, maintainers });
+};
+function emit(cmd, run) {
+  let r;
+  try {
+    r = run();
+  } catch (e) {
+    if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${usage(cmd)}`);
+    console.error(e.message);
+    process.exit(1);
+  }
+  if (r.json !== undefined) console.log(JSON.stringify(r.json, null, 2));
+  else if (r.out) console.log(r.out);
+  if (r.exit) process.exit(r.exit);
+}
+const timing = () => ({ for: option("--for"), until: option("--until"), untilLabel: option("--until-label") });
 
 // One command for a new machine and repository: everything a script can do, in order, idempotent. It stops at the
 // first thing that needs a person, with the exact command, and ends with what is left (judgment for the apm-setup
@@ -464,8 +591,8 @@ async function setupCommand() {
   console.log(`\nWhat is left:\n${left.map((l, i) => `${i + 1}. ${l}`).join("\n")}`);
 }
 
-// Guided bot-identity setup (apm-setup step 9). Writes only this repository's key directory, the maintainer's own
-// .github/apm.yml and the provider's local session settings; everything on GitHub stays with the maintainer.
+// Guided bot-identity setup (apm-setup step 9). Writes only this repository's key directory, the maintainer's
+// active local profile and the provider's local session settings; everything on GitHub stays with the maintainer.
 async function identityCommand(sub) {
   const root = repoRoot();
   const slug = repoSlug(root);
@@ -503,7 +630,7 @@ async function identityCommand(sub) {
         `      apm-flow identity keys --slug <the App's slug> --client-id <Client ID>`,
         `${done(facts?.installed)} 3. Install the App on ${slug} only (before or after step 2)${facts?.installUrl ? `: ${facts.installUrl}` : " (\"Install App\" on the App's page)"}.`,
         `${done(perms && !perms.length)} 4. The installation has accepted those permissions${perms?.length ? ` (missing: ${ident.permissionLines(Object.fromEntries(perms.map((m) => [m.name, m.want]))).join(", ")}; when you change an App's permissions later, its owner accepts them on the installation's page)` : ""}.`,
-        `${done(config.identity === "app")} 5. identity: app and appSlug in your .github/apm.yml (automatic: step 2 sets them).`,
+        `${done(config.identity === "app")} 5. identity: app and appSlug in your active local profile (automatic: step 2 sets them).`,
         `${done(ghFirst)} 6. Agent sessions run the gh wrapper first: apm-flow identity session --shell (all providers) or --provider claude.`,
         `${done(gitViaGh)} 7. git pushes with gh's credentials: gh auth setup-git.`,
         "",
@@ -528,7 +655,7 @@ async function identityCommand(sub) {
       if (facts.error === "keys") fail(`${facts.detail}. Generate a new private key on github.com/settings/apps/${appSlug}, then run this again.`);
       if (facts.app && facts.app.slug !== appSlug) fail(`the saved key belongs to App ${facts.app.slug}, not ${appSlug}; generate a key for ${appSlug}, then run this again`);
       setPersonal(root, { identity: "app", appSlug });
-      return console.log(`using the key already saved in ${saved}; your .github/apm.yml now has identity: app, appSlug: ${appSlug}`);
+      return console.log(`using the key already saved in ${saved}; your active local profile now has identity: app, appSlug: ${appSlug}`);
     }
     if (!clientId) {
       try {
@@ -562,7 +689,7 @@ async function identityCommand(sub) {
     fs.renameSync(scratch, dir);
     fs.chmodSync(dir, 0o700);
     setPersonal(root, { identity: "app", appSlug });
-    console.log(`saved the App's key in ${dir} (mode 600); your .github/apm.yml now has identity: app, appSlug: ${appSlug}`);
+    console.log(`saved the App's key in ${dir} (mode 600); your active local profile now has identity: app, appSlug: ${appSlug}`);
     console.log(`delete the downloaded key: rm ${JSON.stringify(pem)}`);
     if (facts.error) console.log(`could not check the key with GitHub (${facts.detail}); run apm-flow doctor later`);
     else if (facts.installed === false) console.log(`next: install the App on ${slug}: ${facts.installUrl}`);
@@ -624,214 +751,49 @@ async function identityCommand(sub) {
   fail("identity guide|prompt|keys|session|run|path|token");
 }
 
-// Sets keys ("a.b" for nested ones) in the maintainer's own .github/apm.yml, keeping its comments and the rest.
+// Sets keys ("a.b" for nested ones) in the maintainer's active local profile (shared by every worktree of the
+// repository), keeping comments and the rest.
 function setPersonal(root, values) {
-  const file = path.join(root, CONFIG_PATH);
-  const doc = YAML.parseDocument(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
-  for (const [k, v] of Object.entries(values)) doc.setIn(k.split("."), v);
-  fs.writeFileSync(file, String(doc));
-  ensureIgnored(root, CONFIG_PATH);
-}
-
-// Enforces overseer ownership for watch-steering commands (ack, hold, hold release).
-function requireOverseerClaim(dir, id, action, pastParticiple) {
-  const c = overseer.currentClaim(dir);
-  if (id && c?.id !== id) {
-    console.error(`overseer ${id} does not hold the claim (${c ? `overseer ${c.id} does` : "no overseer is online"}); nothing ${pastParticiple}.`);
-    process.exit(watchlock.EXIT_NOT_CLAIM);
-  }
-  const online = !id && overseer.activeOverseer(dir);
-  if (online) {
-    console.error(`${overseer.describe(online)} is online; ${action} with its --id. Nothing ${pastParticiple}.`);
-    process.exit(watchlock.EXIT_NOT_CLAIM);
-  }
+  const profile = activeProfile(root);
+  if (!profile) fail(NO_PROFILE);
+  const store = configStore(root);
+  for (const [k, v] of Object.entries(values)) store.editProfile(profile, k, v, { by: actor({ env: process.env }) });
 }
 
 const readStdin = () => fs.readFileSync(0, "utf8");
 
-// agents.md is read, changed and written under its own mutex, so two records at once never drop each other's line.
-// edit(old) returns { text, kept? }; the result's `kept` is returned.
-function editLedger(edit) {
-  const dir = stateDir(repoRoot());
-  const file = path.join(dir, "agents.md");
-  const r = retryBusy(() => overseer.withMutex(dir, Date.now(), () => {
-    const old = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-    const out = edit(old);
-    // Temp file and rename, so the board never reads a half-written ledger.
-    if (out.text !== old) {
-      const tmp = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, out.text);
-      fs.renameSync(tmp, file);
-    }
-    return { ok: true, kept: out.kept };
-  }, overseer.LEDGER_MUTEX));
-  if (r.busy) fail("agents.md is being written by another apm-flow; try again");
-  return r.kept;
-}
-
-// A state-file mutex is held only for a moment (a running watch takes it on every pass): retry for up to 2 seconds
-// before reporting busy.
-function retryBusy(fn) {
-  let r = fn();
-  for (let i = 0; r?.busy && i < 20; i++) {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-    r = fn();
-  }
-  return r;
-}
-
-// Exit codes for parse: 0 valid, 1 invalid (ask the agent once to resend), 3 invalid again (stuck).
+// report parse and report template. Parsing only reads: the engine collects every worker's report, records it on the
+// run and publishes it (workflow/spec/engine.md, "Delivery"). Exit 0 valid, 1 invalid.
 function reportCommand(sub) {
   const pr = option("--pr");
   const issue = option("--issue");
-  // --number names the issue (or PR) a report on stdin belongs to, for --record; --issue/--pr read GitHub instead.
-  const number = option("--number");
   const target = pr || issue;
-  for (const n of [target, number]) if (n && !/^\d+$/.test(n)) fail("--pr, --issue and --number take a number");
+  if (target && !/^\d+$/.test(target)) fail("--pr and --issue take a number");
   if (sub === "template") {
     try {
-      return console.log(envelope.reportTemplate(option("--role"), option("--status"), { issue: issue ? Number(issue) : null, pr: pr ? Number(pr) : null, head: option("--head") ?? null, deploy: option("--deploy") ?? null }));
+      return console.log(envelope.reportTemplate(option("--role"), option("--status"), { issue: issue ? Number(issue) : null, pr: pr ? Number(pr) : null, head: option("--head") ?? null }));
     } catch (e) {
-      fail(`report template --role <role> --status <status> [--issue <n>] [--pr <n>] [--head <sha>] [--deploy <id>]: ${e.message}`);
+      fail(`report template --role <role> --status <status> [--issue <n>] [--pr <n>] [--head <sha>]: ${e.message}`);
     }
   }
-  // At dispatch: the agent's line says running until its report replaces it (the APM board draws a running ring).
-  if (sub === "start") {
-    const role = option("--role");
-    const agent = option("--agent");
-    const provider = option("--provider");
-    if (!target || (issue && pr) || !role || !agent) fail("report start --issue <n>|--pr <n> --role <role> --agent <id> [--provider <p>]");
-    if (!envelope.ROLES.includes(role)) fail(`--role is one of ${envelope.ROLES.join(", ")}`);
-    // The id of this run, given to the agent (`report post --run <id>`); made here when the overseer gives none.
-    const run = option("--run") ?? crypto.randomBytes(6).toString("hex");
-    if (!envelope.RUN_ID.test(run)) fail("--run takes a run id: 1-64 letters, digits, . : _ -");
-    if (!/^[\w.:-]+$/.test(agent) || (provider != null && !/^[\w.:-]+$/.test(provider))) fail("--agent and --provider take a single word");
-    // An agent PR belongs to its issue: the verifier works on the PR, but its report is recorded on the issue (ledger.mjs).
-    let ref = `#${issue}`;
-    if (!issue) {
-      try {
-        const { config: cfg, gh: ghc } = ctx();
-        ref = agentsLedger.refFor(cfg, ghc, { pr });
-      } catch {
-        ref = `PR #${pr}`; // GitHub unreachable: the healing (ledger.mjs) moves the line to its issue later
-      }
-    }
-    const kept = editLedger((old) => {
-      // A missed report stays counted for the same agent: a resend keeps invalid/stuck, so the second miss still becomes
-      // stuck. A different agent (a replacement) starts a fresh line.
-      const prev = envelope.statusOf(old, ref, role);
-      const line = old.split("\n").find((l) => l.startsWith(`${ref} ${role} `)) || "";
-      const sameAgent = / · id:(\S+)/.exec(line)?.[1] === agent;
-      if ((prev === "invalid" || prev === "stuck") && sameAgent) return { text: old, kept: prev };
-      return { text: envelope.recordLine(old, { ref, role, status: "running", next: "report", id: agent, provider, run }) };
-    });
-    if (kept) return console.log(`${ref} ${role} stays ${kept}: its missed report still counts`);
-    return console.log(`${ref} ${role} running · id:${agent}${provider ? ` · provider:${provider}` : ""} · run:${run}`);
-  }
-  if (sub === "post") {
-    if (!target) fail("report post --pr <n>|--issue <n> < message");
-    let text = readStdin();
-    // The run id goes into the block, so `report parse` finds this run's report. Only an explicit --run: an environment
-    // variable would pass from a worker to the subagents it starts, which have runs of their own.
-    const run = option("--run") ?? null;
-    if (run !== null && !envelope.RUN_ID.test(run)) fail("--run takes a run id: 1-64 letters, digits, . : _ -");
-    if (run) {
-      try {
-        text = envelope.withRun(text, run);
-      } catch (e) {
-        fail(`not posted: ${e.message}`);
-      }
-    }
-    const { report: posted, errors } = envelope.extractReport(text);
-    if (errors.length) fail(`not posted: ${errors.join("; ")}`);
-    const { gh, config } = ctx();
-    gh.comment(Number(target), envelope.reportComment(text));
-    console.log(`posted on ${pr ? "PR" : "issue"} #${target}`);
-    // The verifier is read-only: the workflow sets the verdict label from the report it just posted (trusted when
-    // posted by a maintainer or the App), and only for the PR head the report names. The sync reads the PR's own
-    // comments, so a verifier report posted on the issue sets nothing.
-    if (posted.role === "verifier" && !pr) console.error("a verifier report sets the verdict label only when posted on its PR (report post --pr <n>)");
-    const onPr = pr ? Number(pr) : null;
-    if (posted.role === "verifier" && onPr) {
-      try {
-        const r = syncVerdict(gh, config, onPr);
-        if (r) console.log(describeVerdict(onPr, r));
-        // A report for an older head labels nothing: say so, so nobody takes the PR's current head as verified.
-        if (r && posted.head && r.head && posted.head !== r.head) console.error(`the report checked ${posted.head.slice(0, 7)}, but PR #${onPr} is now at ${r.head.slice(0, 7)}: it sets no verdict label; verify the current head`);
-      } catch (e) {
-        // Posted all the same: say so, so the report is not posted twice.
-        console.error(`posted, but the verdict label was not synced (run apm-flow verdict ${onPr}): ${String(e.stderr || e.message || "gh failed").trim().split("\n")[0]}`);
-      }
-    }
-    return;
-  }
-  const record = flag("--record");
   const json = flag("--json");
-  const role = option("--role");
-  const agent = option("--agent");
-  const provider = option("--provider");
-  if (provider !== undefined && provider !== null && !/^[\w.:-]+$/.test(provider)) fail("--provider takes a provider name such as claude, codebuddy, codex or agy:gemini");
-  const sinceOpt = option("--since");
-  if (sinceOpt != null && Number.isNaN(Date.parse(sinceOpt))) fail("--since takes an ISO time such as 2026-01-31T12:00:00Z");
-  const runOpt = option("--run");
-  if (runOpt != null && !envelope.RUN_ID.test(runOpt)) fail("--run takes a run id: 1-64 letters, digits, . : _ -");
+  const role = option("--role") ?? null;
+  const since = option("--since") ?? null;
+  if (since != null && Number.isNaN(Date.parse(since))) fail("--since takes an ISO time such as 2026-01-31T12:00:00Z");
+  const run = option("--run") ?? null;
+  if (run != null && !envelope.RUN_ID.test(run)) fail("--run takes a run id: 1-64 letters, digits, . : _ -");
   let text;
   if (target) {
     const { config, gh } = ctx();
-    // Only this run's report counts, never an older one on the same issue (report.md): from --since / --run, else from the
-    // agent's own line in agents.md (its start time and run id, while it is running or its report was missed).
-    let since = sinceOpt ?? null;
-    let run = runOpt ?? null;
-    if (role && (since === null || run === null)) {
-      const file = path.join(stateDir(repoRoot()), "agents.md");
-      // An agent PR's line is keyed by its issue (the verifier's), a stand-alone PR's by itself (ledger.mjs).
-      const ledgerRef = issue ? `#${issue}` : number ? `#${number}` : agentsLedger.refFor(config, gh, { pr });
-      const line = (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "").split("\n").find((l) => l.startsWith(`${ledgerRef} ${role} `));
-      const entry = agentsLedger.parseLedgerLine(line);
-      if (entry && ["running", "invalid", "stuck"].includes(entry.status) && (!agent || !entry.id || entry.id === agent)) {
-        since ??= entry.since;
-        run ??= entry.run;
-      }
-    }
     let items = gh.issueItems(Number(target));
-    // Implementers post on their PR once it exists: --issue also reads the issue's agent PR.
+    // An issue's report may be on its agent PR.
     if (issue) {
       const prs = gh.json("pr", "list", "--head", `${config.branchPrefix}${issue}`, "--state", "all", "--json", "number") || [];
       for (const p of prs) items = items.concat(gh.issueItems(p.number));
     }
-    text = envelope.selectReport(items, config, { role: role ?? null, since, run });
+    text = envelope.selectReport(items, config, { role, since, run });
   } else text = readStdin();
   const { report: r, errors } = envelope.extractReport(text, { lenient: true });
-  if (record) {
-    let key = issue || number;
-    // A PR report without an issue (the verifier's) lands on the issue's line, so it replaces the running line
-    // `report start --issue` wrote: the issue is --issue/--number, else the one the PR's agent branch names.
-    if (r && !r.issue && r.pr && !key) {
-      const { config, gh } = ctx();
-      const n = agentsLedger.issueOfPr(config, gh, r.pr);
-      if (n) key = String(n);
-    }
-    const ref = r ? (r.issue ? `#${r.issue}` : r.pr && key ? `#${key}` : r.pr ? `PR #${r.pr}` : r.role === "deployer" ? (r.deploy ? `deploy:${r.deploy}` : "deployer") : "setup") : key ? `#${key}` : pr ? `PR #${pr}` : null;
-    const who = r?.role ?? role;
-    // Without a number an invalid report would land on a shared key and mark other agents stuck.
-    if (!r && (!who || !ref)) fail("--record of an invalid report needs --role and --issue, --pr or --number");
-    let entry;
-    editLedger((old) => {
-      entry = r ? { ref, role: who, status: r.status, next: r.next, id: agent, provider } : envelope.missEntry(envelope.statusOf(old, ref, who), ref, who, agent, provider, runOpt ?? / · run:(\S+)/.exec(old.split("\n").find((l) => l.startsWith(`${ref} ${who} `)) || "")?.[1]);
-      return { text: envelope.recordLine(old, entry) };
-    });
-    // A spawned worker that ended on a rate limit without a report, or with a stuck or failed one: its provider
-    // cools down, as for a dispatched run.
-    if (agent && provider && (!r || ["needs-user", "failed"].includes(r.status))) {
-      const { config: cfg } = ctx();
-      const cd = recordWorkerExit(cfg, stateDir(repoRoot()), { agent, provider });
-      if (cd) console.log(`${provider} hit its limit (${cd.reason}); cooling down until ${new Date(cd.until).toISOString()}`);
-    }
-    if (!r) {
-      console.log(`${ref} ${who} ${entry.status} -> ${entry.next} · ${errors.join("; ")}`);
-      return process.exit(entry.status === "stuck" ? 3 : 1);
-    }
-  }
   if (!r) {
     console.log(`invalid report · ${errors.join("; ")}`);
     return process.exit(1);
@@ -878,13 +840,16 @@ async function main() {
         fs.writeFileSync(example, tpl.replace("maintainers: [octocat]", `maintainers: [${maintainer}]`));
         console.log(`wrote ${EXAMPLE_PATH} (shared: commit it)`);
       }
-      if (!legacy) {
-        // Your own choices; never replaced, not even with --force.
-        if (!fs.existsSync(personal)) {
-          fs.copyFileSync(path.join(KIT_ROOT, "templates", "apm.personal.yml"), personal);
-          console.log(`wrote ${CONFIG_PATH} (yours: git-ignored, layered over the example)`);
+      if (!legacy && !activeProfile(root)) {
+        // Your own run policy: a local profile outside the checkout, never replaced, not even with --force. A v1
+        // .github/apm.yml is imported by apm-flow migrate instead.
+        if (fs.existsSync(personal)) console.log(`${CONFIG_PATH} found: import it into your local profile with apm-flow migrate (dry run first, then --apply)`);
+        else {
+          const store = configStore(root);
+          if (!store.hasProfile("default")) store.writeProfileText("default", fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.personal.yml"), "utf8"), { by: actor({ env: process.env }), event: "profile.new" });
+          store.use("default", actor({ env: process.env }));
+          console.log(`wrote local profile default (${store.profileFile("default")}) and made it active (yours: outside the checkout)`);
         }
-        if (ensureIgnored(root, CONFIG_PATH)) console.log(`added ${CONFIG_PATH} to .gitignore`);
       }
       const gh = path.join(KIT_ROOT, "templates", "github");
       for (const rel of walk(gh)) {
@@ -894,7 +859,13 @@ async function main() {
         fs.copyFileSync(path.join(gh, rel), to);
         console.log(`wrote .github/${rel}`);
       }
-      const memoryRel = loadRepoConfig(root).verifierMemory;
+      let memoryRel;
+      try {
+        memoryRel = loadConfig(root).verifierMemory;
+      } catch (e) {
+        if (e.code !== "NO_PROFILE") throw e;
+        return console.log("Next: apm-flow migrate, then apm-flow init again for anything still missing.");
+      }
       const memory = path.join(root, memoryRel);
       if (!fs.existsSync(memory)) {
         fs.mkdirSync(path.dirname(memory), { recursive: true });
@@ -903,15 +874,39 @@ async function main() {
       }
       // Local to this checkout: lessons are collected without a PR. A repository that already tracks it keeps that.
       if (!isTracked(root, memoryRel) && ensureIgnored(root, memoryRel)) console.log(`added ${memoryRel} to .gitignore (local verifier memory)`);
+      // The engine reads worker reports from <worktree>/.apm/outbox/<run>/; never committed.
+      if (ensureIgnored(root, ".apm/")) console.log("added /.apm/ to .gitignore (worker outbox)");
+      repos.tryRegisterRepo(root);
       return console.log("Next: review the files, then `apm-flow labels sync` and `apm-flow skills install --provider <name>`.");
     }
 
     case "config": {
+      if (["get", "explain", "check", "schema"].includes(sub)) {
+        const { store, primary, root } = v2ctx();
+        const json = flag("--json");
+        if (sub === "schema") return emit(cmd, () => v2.configSchema());
+        if (sub === "check") {
+          const loadErrors = [];
+          try {
+            loadConfig(root);
+          } catch (e) {
+            loadErrors.push(e.message);
+          }
+          return emit(cmd, () => v2.configCheck(store, { json, primary, loadErrors }));
+        }
+        return emit(cmd, () => (sub === "get" ? v2.configGet : v2.configExplain)(store, argv[2], { json, primary }));
+      }
+      if (sub && !sub.startsWith("-")) fail(usage(cmd));
+      if (flag("--sources")) {
+        const { store, primary } = v2ctx();
+        return emit(cmd, () => v2.configSources(store, { json: flag("--json"), primary }));
+      }
       const config = loadRepoConfig();
       const { root, files, ...effective } = config;
       const rel = (f) => (f ? path.relative(root, f) || f : "none");
-      if (flag("--json")) return console.log(JSON.stringify({ files: { example: files.example, personal: files.personal }, config: effective }, null, 2));
-      return console.log(`# example:  ${rel(files.example)}\n# personal: ${files.personal?.startsWith(root + path.sep) ? rel(files.personal) : files.personal ?? "none"}\n${YAML.stringify(effective)}`);
+      if (flag("--json")) return console.log(JSON.stringify({ files, profile: config.v2.profile, revision: config.v2.revision, config: effective }, null, 2));
+      for (const w of config.v2.warnings) console.error(`warning: ${w}`);
+      return console.log(`# example:  ${rel(files.example)}\n# profile:  ${config.v2.profile.name} (${files.profile}), revision ${config.v2.revision}\n${YAML.stringify(effective)}`);
     }
 
     case "repos": {
@@ -925,6 +920,31 @@ async function main() {
     }
 
     case "permissions": {
+      if (sub === "policy") {
+        // The compiled policy of one role, or every role, for a provider (default: the dispatch provider).
+        const root = repoRoot();
+        const config = loadConfig(root);
+        const provider = parseTarget(option("--provider", config.dispatch.provider)).provider;
+        const json = flag("--json");
+        const cwd = path.resolve(option("--cwd", root));
+        const vars = { ...agy.placeholderValues(config, cwd) };
+        const role = positional(2)[0];
+        if (role && !policy.POLICY_ROLES.includes(role)) fail(`role is one of ${policy.POLICY_ROLES.join(", ")}`);
+        const out = (role ? [role] : policy.POLICY_ROLES).map((r) => policy.compile(config, r, provider, vars));
+        if (json) return console.log(JSON.stringify(role ? out[0] : out, null, 2));
+        for (const c of out) {
+          console.log(`${c.role}: policy ${c.policy} (${c.caps.join(", ")}) on ${provider}, mode ${c.mode}${c.problems.length ? `\n  problems: ${c.problems.join("; ")}` : ""}`);
+          if (role) console.log(c.args ? `  args: ${c.args.join(" ")}` : JSON.stringify(c.settings, null, 2));
+        }
+        return process.exit(out.some((c) => c.problems.length) ? 1 : 0);
+      }
+      if (["ls", "list", "grant", "revoke"].includes(sub)) {
+        const { store, root } = v2ctx();
+        if (sub === "ls" || sub === "list") return emit(cmd, () => v2.grantsList(store, { json: flag("--json") }));
+        const by = byLogin(root);
+        if (sub === "revoke") return emit(cmd, () => v2.grantRevoke(store, argv[2], { by }));
+        return emit(cmd, () => v2.grantAdd(store, { role: option("--role"), pattern: option("--pattern"), reason: option("--reason"), provider: option("--provider"), by }));
+      }
       const example = sub === "init" && flag("--example");
       const args = sub === "init" ? argv.slice(2) : rest;
       const [provider, separator, ...nativeArgs] = args;
@@ -941,6 +961,102 @@ async function main() {
       if (result.error) throw result.error;
       process.exitCode = result.status ?? (128 + (os.constants.signals[result.signal] ?? 0));
       return;
+    }
+
+    case "profile": {
+      const { store, primary, root } = v2ctx();
+      const json = flag("--json");
+      const force = flag("--force");
+      const from = option("--from");
+      const by = byLogin(root);
+      const [a, b, c] = argv.slice(2);
+      return emit(cmd, () => {
+        switch (sub) {
+          case "ls":
+          case "list":
+            return v2.profileList(store, { json });
+          case "show":
+            return v2.profileShow(store, a, { json, primary });
+          case "use":
+            return v2.profileUse(store, a, { by });
+          case "new":
+            return v2.profileNew(store, a, { from, force, by });
+          case "set":
+            return v2.profileSet(store, a, b, c, { by });
+          case "unset":
+            return v2.profileUnset(store, a, b, { by });
+          case "edit":
+            return v2.profileEdit(store, a, option("--changes"), { by });
+          case "diff":
+            return v2.profileDiff(store, a, b, { json, primary });
+          case "save":
+            return v2.profileSave(store, a, { force, by, primary });
+          case "export":
+            return v2.profileExport(store, a, { primary });
+          default:
+            throw Object.assign(new Error("ls|show|use|new|set|unset|edit|diff|save|export"), { usage: true });
+        }
+      });
+    }
+
+    case "override": {
+      const { store, root } = v2ctx();
+      const json = flag("--json");
+      const opts = { ...timing(), reason: option("--reason"), by: byLogin(root) };
+      if (sub === "ls" || sub === "list") return emit(cmd, () => v2.runtimeList(store, { json, kind: "override" }));
+      if (sub === "rm") return emit(cmd, () => v2.runtimeRemove(store, argv[2], { kind: "override", by: opts.by }));
+      const [key, value] = sub === "add" ? argv.slice(2) : argv.slice(1);
+      return emit(cmd, () => v2.overrideAdd(store, key, value, opts));
+    }
+
+    case "pause":
+    case "resume": {
+      const { store, root } = v2ctx();
+      if (sub && !sub.startsWith("-")) fail(usage(cmd));
+      const provider = option("--provider");
+      if (cmd === "resume") {
+        const all = flag("--all");
+        return emit(cmd, () => v2.resume(store, { provider, all, by: byLogin(root) }));
+      }
+      return emit(cmd, () => v2.pause(store, { provider, ...timing(), reason: option("--reason"), by: byLogin(root) }));
+    }
+
+    case "defer":
+    case "undefer": {
+      const { store, root } = v2ctx();
+      const opts = { ...timing(), reason: option("--reason"), by: byLogin(root) };
+      return emit(cmd, () => (cmd === "defer" ? v2.defer(store, argv[1], opts) : v2.undefer(store, argv[1], opts)));
+    }
+
+    case "rules": {
+      const { store, root } = v2ctx();
+      const json = flag("--json");
+      const opts = { ...timing(), scope: option("--scope"), reason: option("--reason"), by: byLogin(root) };
+      if (sub === "ls" || sub === "list") return emit(cmd, () => v2.runtimeList(store, { json, kind: "rule" }));
+      if (sub === "rm" || sub === "done") return emit(cmd, () => v2.runtimeRemove(store, argv[2], { kind: "rule", by: opts.by }));
+      if (sub === "add") return emit(cmd, () => v2.ruleAdd(store, positional(2).join(" "), opts));
+      fail(usage(cmd));
+    }
+
+    case "runtime": {
+      const { store, root } = v2ctx();
+      if (sub === "prune") return emit(cmd, () => ({ out: `${store.pruneRuntime().length} expired entr(ies) dropped` }));
+      if (sub === "rm") return emit(cmd, () => v2.runtimeRemove(store, argv[2], { by: byLogin(root) }));
+      if (sub === "extend") return emit(cmd, () => v2.runtimeExtend(store, argv[2], { ...timing(), by: byLogin(root) }));
+      if (sub && sub !== "ls" && sub !== "list" && !sub.startsWith("-")) fail(usage(cmd));
+      const json = flag("--json");
+      const all = flag("--all");
+      return emit(cmd, () => v2.runtimeList(store, { json, all }));
+    }
+
+    case "migrate": {
+      const { store, root, primary } = v2ctx();
+      const apply = flag("--apply");
+      const force = flag("--force");
+      const json = flag("--json");
+      const name = option("--name", "default");
+      const by = byLogin(root);
+      return emit(cmd, () => v2.migrate(store, { apply, force, json, name, by, primary, stateDir: stateDir(primary || root) }));
     }
 
     case "model": {
@@ -1067,28 +1183,35 @@ async function main() {
     }
 
     case "overseer": {
-      const dir = stateDir(repoRoot());
+      const root = repoRoot();
+      const dir = stateDir(primaryRoot(root));
+      // Inside Paseo, the session's own agent id: the engine briefs it, and the board opens its conversation.
+      const paseoAgentId = process.env.PASEO_AGENT_ID || null;
+      const refused = (r) => {
+        if (r.busy) fail("another overseer is claiming right now; run apm-flow overseer status");
+        console.error(`another overseer is online: ${overseer.describe(r.other)}. Stop, or take over with --force if the maintainer says so.`);
+        process.exit(1);
+      };
+      if (sub === "start") {
+        const { config, gh } = ctx();
+        const r = overseer.claimOverseer(dir, { force: flag("--force"), paseoAgentId });
+        if (!r.ok) refused(r);
+        let pre = null;
+        try {
+          pre = runPreflight({ config, root, dir, probe: defaultProbe(root) });
+        } catch {}
+        return console.log(overseerStart({ config, dir, store: configStore(root), claim: r, gh, preflight: pre }));
+      }
+      if (sub === "checkpoint") {
+        const c = checkpoint(dir);
+        console.log(c.out);
+        return process.exit(c.ok ? 0 : 1);
+      }
       if (sub === "claim") {
-        const force = flag("--force");
-        const mine = option("--id", null);
-        // Inside Paseo, the overseer's own agent id: the board opens its conversation from a subagent's avatar.
-        const paseoAgentId = process.env.PASEO_AGENT_ID || null;
-        const r = retryBusy(() => overseer.claimOverseer(dir, { force, mine, paseoAgentId }));
-        if (r.busy) {
-          console.error("another overseer is claiming right now; run apm-flow overseer status");
-          return process.exit(1);
-        }
-        if (!r.ok) {
-          if (r.dispatcher) {
-            console.error(`dispatcher is running (pid ${r.dispatcher}). Retry the overseer claim when it finishes.`);
-            return process.exit(1);
-          }
-          console.error(`another overseer is online: ${overseer.describe(r.other)}. Stop, or take over with --force if the maintainer says so.`);
-          return process.exit(1);
-        }
-        if (r.resumed) return console.log(`overseer ${r.lock.id} online (claim refreshed); your records are kept`);
+        const r = overseer.claimOverseer(dir, { force: flag("--force"), mine: option("--id", null), paseoAgentId });
+        if (!r.ok) refused(r);
+        if (r.resumed) return console.log(`overseer ${r.lock.id} online (claim refreshed)`);
         if (r.other) console.log(`took over from ${overseer.describe(r.other)}`);
-        for (const f of r.archived) console.log(`moved the previous overseer's ${path.basename(f)} to ${path.dirname(f)}`);
         return console.log(`overseer ${r.lock.id} online; release it with: apm-flow overseer release ${r.lock.id}`);
       }
       if (sub === "release") {
@@ -1099,128 +1222,96 @@ async function main() {
       }
       if (sub === "status" || !sub) {
         const lock = overseer.activeOverseer(dir);
-        const dispatcher = overseer.activeDispatcher(dir);
-        return console.log(lock ? overseer.describe(lock) : dispatcher ? `dispatcher running (pid ${dispatcher})` : "no overseer or dispatcher online");
+        const agent = overseer.readOverseer(dir)?.agent;
+        return console.log(`${lock ? overseer.describe(lock) : "no overseer session online"}${agent ? `; the engine's overseer agent is ${agent.agentId}` : ""}`);
       }
-      return fail("overseer claim [--id <yours>] [--force] | release <id> | status");
+      return fail("overseer start [--force] | checkpoint | claim [--id <yours>] [--force] | release <id> | status");
     }
     case "merge-lock": {
       const dir = stateDir(repoRoot());
-      const usageLine = "merge-lock acquire --pr <n> [--issue <n>] [--fleet] [--timeout <minutes>] | release --pr <n> | status";
+      const usageLine = "merge-lock acquire --pr <n> [--base <branch>] [--timeout <minutes>] | release --pr <n> [--base <branch>] | status";
       const num = (name) => {
         const v = option(name, null);
         if (v != null && !/^\d+$/.test(v)) fail(`${name} takes a number\n${usageLine}`);
         return v == null ? null : Number(v);
       };
+      const base = option("--base", null) ?? mergelock.defaultBase(repoRoot());
       if (sub === "status" || !sub) {
-        const l = mergelock.activeLock(dir);
-        return console.log(l ? mergelock.describeLock(l) : "no landing holds the merge lock");
+        const locks = mergelock.activeLocks(dir);
+        return console.log(locks.length ? locks.map(mergelock.describeLock).join("\n") : "no landing holds the merge lock");
       }
       const pr = num("--pr");
       if (!pr) fail(usageLine);
       if (sub === "release") {
-        const err = mergelock.releaseLock(dir, pr);
+        const err = mergelock.releaseLock(dir, pr, base);
         if (err) fail(err);
-        return console.log(`merge lock released by PR #${pr}`);
+        return console.log(`merge lock on ${base} released by PR #${pr}`);
       }
       if (sub === "acquire") {
         const timeout = Number(option("--timeout", "30"));
         if (!(timeout > 0)) fail(usageLine);
-        const { config, gh } = ctx();
-        const file = path.join(dir, "agents.md");
-        // The fleet wait judges a healed ledger without the agents whose report is due: they are finished, not busy.
-        const current = async () => {
-          agentsLedger.syncLedger(dir, config, gh);
-          const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-          const due = new Set(envelope.endedAgents(text, undefined, (a) => Boolean(agentsLedger.reportedSince(config, gh, a))).map((a) => a.line));
-          return text.split("\n").filter((l) => !due.has(l)).join("\n");
-        };
-        const r = await mergelock.acquire(dir, { pr, issue: num("--issue"), fleet: flag("--fleet"), timeoutMs: timeout * 60_000, log: (l) => console.error(l), ledger: current });
-        if (r.ok) return console.log(`merge lock held by PR #${pr}${r.lock.fleet ? "; the fleet is held: spawn and dispatch start nothing until release" : ""}`);
-        if (r.other) console.error(`still waiting after ${timeout} min: ${mergelock.describeLock(r.other)}. Do not merge; hand back and land later.`);
-        else console.error(`agents still running after ${timeout} min: ${r.busy.join(", ")}. Do not merge; the fleet hold is dropped. Release the lock and hand back.`);
+        const r = await mergelock.acquire(dir, { pr, base, timeoutMs: timeout * 60_000, log: (l) => console.error(l) });
+        if (r.ok) return console.log(`merge lock on ${base} held by PR #${pr}`);
+        console.error(`still waiting after ${timeout} min: ${mergelock.describeLock(r.other)}. Do not merge; hand back and land later.`);
         return process.exit(3);
       }
       return fail(usageLine);
     }
-    case "spawn": {
-      const { config, gh } = ctx();
+    case "start": {
+      const { config } = ctx();
+      const dir = stateDir(primaryRoot(config.root));
       const num = (name) => {
         const v = option(name, null);
-        if (v != null && !/^\d+$/.test(v)) fail(`${name} takes a number`);
-        return v == null ? null : Number(v);
+        if (v != null && !/^#?\d+$/.test(v)) fail(`${name} takes a number`);
+        return v == null ? null : Number(v.replace("#", ""));
       };
       const effort = option("--effort", null);
       if (effort != null && !EFFORT_LEVELS.includes(effort)) fail(`--effort is one of ${EFFORT_LEVELS.join(", ")}`);
-      const briefFile = option("--brief-file", null);
-      const brief = briefFile == null ? "" : briefFile === "-" ? readStdin() : fs.readFileSync(briefFile, "utf8");
-      const usageLine = "spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>] [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run] [--force] [--continue]";
+      const usageLine = `start <${START_ROLES.join("|")}> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>] [--force] [--json]`;
       try {
-        const r = await spawnWorker(config, gh, {
-          id: option("--id", null), issue: num("--issue"), pr: num("--pr"), phase: option("--phase", "implement"),
-          provider: option("--provider", null), model: option("--model", null), effort, brief,
-          dryRun: flag("--dry-run"), force: flag("--force"), continuation: flag("--continue"), editLedger,
+        const job = startJob({
+          role: sub, target: rest[0] ?? null, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", null),
+          provider: option("--provider", null), model: option("--model", null), effort, force: flag("--force"),
+          by: os.userInfo().username, snapshot: readSnapshot(dir),
         });
-        const fallbackNote = r.fallback ? ` (fallback: ${r.fallbackReason})` : "";
-        if (r.pid == null) return console.log(`[dry-run] ${r.ref} ${r.role} on ${r.provider}${fallbackNote} (model ${r.model}, effort ${r.effort}; ${r.size}) in ${r.cwd}\n${JSON.stringify(r.args)}`);
-        return console.log(`${r.ref} ${r.role} running · id:${r.id} · provider:${r.provider}${fallbackNote} · model:${r.model} · effort:${r.effort} · ${r.size} · pid:${r.pid}\nlog: ${r.logFile}\nwhen it ends (watch says so): ${r.parse}`);
+        const queued = queueStart(dir, job);
+        if (flag("--json")) return console.log(JSON.stringify(queued, null, 2));
+        return console.log(queued.added
+          ? `queued ${describeJob(job)}; the engine admits and starts it on its next tick (apm-flow engine status)`
+          : `already queued: ${describeJob(job)}`);
       } catch (e) {
-        if (e.code === "HELD") {
-          console.error(e.message);
-          return process.exit(3);
-        }
-        if (e.code === "NOT_CLAIM") {
-          console.error(e.message);
-          return process.exit(watchlock.EXIT_NOT_CLAIM);
-        }
-        if (e.code === "QUOTA_EXHAUSTED") {
-          console.error(e.message);
-          return process.exit(3);
-        }
-        if (/^--/.test(e.message)) fail(`${e.message}\n${usageLine}`);
+        if (e.code === "USAGE") fail(`${e.message}\n${usageLine}`);
         throw e;
       }
     }
     case "status": {
-      const { config, gh } = ctx();
+      const { config, gh: liveGh } = ctx();
       const fast = flag("--fast");
-      const scannedAt = Date.now();
-      const sum = summarize(scan(config, gh, { withUnanswered: !fast }));
       const dir = stateDir(config.root);
-      // Ghosts are closed first (ledger.mjs), then the agents whose report is due are listed.
-      const healed = agentsLedger.syncLedger(dir, config, gh);
-      if (!fast) holds.pruneHolds(dir, new Set(signalKeys(sum).map((k) => k.key)), scannedAt);
-      const file = path.join(dir, "agents.md");
-      const ended = envelope.endedAgents(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "", undefined, (a) => Boolean(agentsLedger.reportedSince(config, gh, a)));
-      const quota = readQuotaState(config, dir);
-      const quotaLine = quota.paused
-        ? `\nQuota        PAUSED — ${quota.explanation} (run apm-flow quota resume or apm-flow dispatch --force)`
-        : quota.recovered
-          ? `\nQuota        recovered (${quota.explanation})`
-          : quota.fallback
-            ? `\nQuota        fallback active: ${quota.explanation}`
-            : quota.legacyCooldownUntil
-              ? `\nQuota        cooling down until ${quota.legacyCooldownUntil} (run apm-flow quota resume or apm-flow dispatch --force)`
-              : "";
-      const healedText = healed.length ? `\n\nLedger healed:\n${healed.map((n) => `  ${n}`).join("\n")}` : "";
-      // An overseer that is online without a live watch is not woken by anything: say so.
-      const claim = overseer.activeOverseer(dir);
-      const wl = readJson(path.join(dir, watchlock.WATCH_LOCK), null);
-      const noWatch = claim && (!wl || watchlock.lockGone(dir, wl)) ? `\n\nNo watch is running for overseer ${claim.id}: nothing wakes it for a maintainer comment, an approval or an ended agent. Start \`apm-flow watch --id ${claim.id}\` in the background. Ack handled signals (\`apm-flow ack\`) or hold unhandled ones (\`apm-flow hold <key> --reason ...\`), then keep the watch running.` : "";
-      const activeHolds = holds.readHolds(dir);
-      const heldText = activeHolds.length ? `\n\nHeld signals:\n${activeHolds.map((h) => `  ${holds.formatHold(h)}`).join("\n")}` : "";
-      const endedText = ended.length ? `\n\nEnded without a recorded report (record each):\n${ended.map((a) => `  ${a.ref} ${a.role} (${a.why}): ${envelope.parseCommandFor(a)}`).join("\n")}` : "";
-      console.log(flag("--json") ? JSON.stringify({ ...sum, held: activeHolds, ended: ended.map(({ line, ...a }) => a), quota, needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}${quotaLine}${healedText}${heldText}${endedText}${noWatch}`);
+      // The engine's snapshot while it is fresh (engine/snapshot.mjs): one GraphQL read instead of a scan per item.
+      const snap = freshSnapshot(dir, { repo: repoSlug(config.root) });
+      const gh = snap ? snapshotGh(liveGh, snap) : liveGh;
+      const sum = summarize(scan(config, gh, { withUnanswered: !fast }));
+      // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
+      // report. Pauses and holds come from the runtime layer; decisions from the engine.
+      const runs = listEngineRuns(dir);
+      const live = runs.filter((r) => ACTIVE_STATES.includes(r.state));
+      const attention = attentionRuns(runs);
+      const gates = runtimeGates(configStore(config.root));
+      const pauses = [...(gates.paused.all ? [`dispatch: ${gates.paused.all}`] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
+      const openDecisions = engineDecisions.openDecisions(dir);
+      const liveText = live.length ? `\n\nRuns:\n${live.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
+      const runsText = attention.length ? `\n\nRuns needing attention:\n${attention.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
+      const pausedText = pauses.length ? `\n\nPaused:\n${pauses.map((p) => `  ${p}`).join("\n")}` : "";
+      const heldText = gates.held.length ? `\n\nHeld:\n${gates.held.map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`}: ${h.reason}`).join("\n")}` : "";
+      const decisionsText = openDecisions.length ? `\n\nOpen decisions:\n${openDecisions.map((d) => `  ${engineDecisions.describeDecision(d)}`).join("\n")}` : "";
+      const snapText = snap ? `\nSnapshot     ${Math.round(snapshotAge(snap) / 1000)}s old (apm-flow engine tick refreshes it)` : "";
+      console.log(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, paused: gates.paused, held: gates.held, decisions: openDecisions, snapshot: snap ? { at: snap.at } : null, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${liveText}${runsText}${pausedText}${heldText}${decisionsText}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
       const { config, gh } = ctx();
-      const dir = stateDir(config.root);
-      if (config.quota.startWorkPercent != null) {
-        const gate = evaluateQuotaGate(config, dir, "implementer", { startWork: true, writePaused: false });
-        if (gate.status === "reserved") return console.log(gate.message);
-      }
-      const { items, notes } = pool(config, gh, backlogBudget(config, dir));
+      const { items, notes } = pool(config, gh, backlogBudget(config, readUsage(stateDir(primaryRoot(config.root)))));
       return [...items, ...notes].forEach((l) => console.log(l));
     }
     case "promote": {
@@ -1230,96 +1321,13 @@ async function main() {
       const c = promote(config, gh, Number(sub), prefix);
       return console.log(`#${sub} Backlog -> PendingPick (${c.why})`);
     }
-    case "watch": {
-      const { config, gh } = ctx();
-      const interval = Number(option("--interval", "120")) * 1000;
-      const id = option("--id", null);
-      const dir = stateDir(config.root);
-      const stop = (code, line) => {
-        console.error(line);
-        process.exit(code);
-      };
-      const notClaim = () => {
-        const c = overseer.currentClaim(dir);
-        return `overseer ${id} does not hold the claim (${c ? `overseer ${c.id} does` : "no overseer is online"}); this watch ends. See apm-flow overseer status.`;
-      };
-      // A long watch is the overseer waiting, not gone: --id keeps its claim fresh meanwhile, and only its holder's.
-      if (id && !overseer.touchOverseer(dir, id)) stop(watchlock.EXIT_NOT_CLAIM, notClaim());
-      // The watch belongs to the overseer: without its id, a watch would hold the lock its own watch needs.
-      const online = !id && overseer.activeOverseer(dir);
-      if (online) stop(watchlock.EXIT_NOT_CLAIM, `${overseer.describe(online)} owns the watch; run apm-flow watch --id <its id>.`);
-      const t = retryBusy(() => watchlock.takeWatch(dir, { id, intervalMs: interval }));
-      if (t.busy) stop(watchlock.EXIT_WATCHING, "already watching: another watch is starting right now. Wait for it to return; do not start another.");
-      if (!t.ok) stop(watchlock.EXIT_WATCHING, `already watching: ${watchlock.describeWatch(t.other)}. Wait for it to return; do not start another.`);
-      if (t.replaced) console.error(`took over the watch lock from ${watchlock.describeWatch(t.replaced.lock)}: ${t.replaced.why}`);
-      process.on("exit", () => watchlock.releaseWatch(dir, t.lock.token));
-      for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => process.exit(128 + (os.constants.signals[sig] || 0)));
-      if (id) setInterval(() => overseer.touchOverseer(dir, id), 5 * 60_000).unref();
-      const guard = () => {
-        if (id && !overseer.touchOverseer(dir, id)) throw new watchlock.WatchStop(watchlock.EXIT_NOT_CLAIM, notClaim());
-        const r = watchlock.refreshWatch(dir, t.lock.token);
-        if (typeof r === "object") throw new watchlock.WatchStop(watchlock.EXIT_WATCHING, r.other ? `another watch took over: ${watchlock.describeWatch(r.other)}; this watch ends.` : "the watch lock was removed; this watch ends.");
-      };
-      try {
-        return console.log(`${envelope.OVERSEER_REMINDER}\n\n${await watch(config, gh, positional(1), { intervalMs: interval, guard })}`);
-      } catch (e) {
-        if (e instanceof watchlock.WatchStop) stop(e.code, e.message);
-        throw e;
-      }
-    }
-    case "ack": {
-      const id = option("--id", null);
-      const entries = positional(1).flatMap((e) => e.split(/\s+/)).filter(Boolean);
-      const usageLine = "ack <number:signal|number:comment@time>... [--id <overseer id>]";
-      if (!entries.length) fail(usageLine);
-      const bad = entries.filter((e) => !acks.parseAck(e));
-      if (bad.length) fail(`not number:signal or number:comment@time: ${bad.join(", ")}\n${usageLine}`);
-      const dir = stateDir(repoRoot());
-      requireOverseerClaim(dir, id, "ack", "acked");
-      const keys = acks.addAcks(dir, [...new Set(entries.map(acks.parseAck))], { id });
-      holds.releaseHolds(dir, keys);
-      return console.log(`acked ${keys.join(", ")}: every watch skips them until they leave GitHub`);
-    }
     case "hold": {
-      const dir = stateDir(repoRoot());
-      if (sub === "list") {
-        const json = flag("--json");
-        if (positional(2).length) fail("hold list [--json]");
-        const active = holds.readHolds(dir);
-        if (json) return console.log(JSON.stringify(active, null, 2));
-        if (!active.length) return console.log("no held signals");
-        return active.forEach((h) => console.log(holds.formatHold(h)));
-      }
-      if (sub === "release") {
-        const id = option("--id", null);
-        const entries = positional(2).flatMap((e) => e.split(/\s+/)).filter(Boolean);
-        const usageLine = "hold release <number:signal|number:comment@time>... [--id <overseer id>]";
-        if (!entries.length) fail(usageLine);
-        const bad = entries.filter((e) => !acks.parseAck(e));
-        if (bad.length) fail(`not number:signal or number:comment@time: ${bad.join(", ")}\n${usageLine}`);
-        requireOverseerClaim(dir, id, "release holds", "released");
-        const { released, missing } = holds.releaseHolds(dir, [...new Set(entries.map(acks.parseAck))]);
-        if (!released.length) return console.log(`not held: ${missing.join(", ")}`);
-        return console.log(`released ${released.join(", ")}${missing.length ? ` (not held: ${missing.join(", ")})` : ""}: watch will report them again if still live`);
-      }
-      const id = option("--id", null);
-      const reason = option("--reason", "");
-      const forRaw = option("--for", null);
-      const entries = positional(1).flatMap((e) => e.split(/\s+/)).filter(Boolean);
-      const usageLine = "hold <number:signal|number:comment@time>... --reason <text> [--for <dur>] [--id <overseer id>]";
-      if (!entries.length) fail(usageLine);
-      const bad = entries.filter((e) => !acks.parseAck(e));
-      if (bad.length) fail(`not number:signal or number:comment@time: ${bad.join(", ")}\n${usageLine}`);
-      if (!reason.trim()) fail(`hold requires --reason <text>\n${usageLine}`);
-      let forMs = null;
-      if (forRaw != null) {
-        forMs = holds.parseDuration(forRaw);
-        if (!forMs) fail(`invalid --for duration "${forRaw}" (use e.g. 30m, 2h, 1d)\n${usageLine}`);
-      }
-      requireOverseerClaim(dir, id, "hold", "held");
-      const written = holds.addHolds(dir, [...new Set(entries.map(acks.parseAck))], { reason, forMs, id });
-      const until = written[0]?.until ? ` until ${written[0].until.replace(/\.\d+Z$/, "Z")}` : "";
-      return console.log(`held ${written.map((w) => w.key).join(", ")}${until}: every watch skips them while status surfaces the reason`);
+      // A runtime hold entry (workflow/spec/config.md): the engine's admission refuses work on that issue or PR.
+      const { store, root } = v2ctx();
+      if (sub === "ls" || sub === "list") return emit(cmd, () => v2.runtimeList(store, { json: flag("--json"), kind: "hold" }));
+      const by = byLogin(root);
+      if (sub === "release") return emit(cmd, () => v2.unhold(store, argv[2], { by }));
+      return emit(cmd, () => v2.hold(store, sub, { ...timing(), reason: option("--reason"), by }));
     }
     case "verdict": {
       const { gh, config } = ctx();
@@ -1333,6 +1341,165 @@ async function main() {
       if (!/^\d+$/.test(sub)) fail("verdict [<pr>]");
       const r = syncVerdict(gh, config, Number(sub));
       return console.log(r ? describeVerdict(Number(sub), r) : `PR #${sub}: skipped (not open, or no verdict labels listed in labels)`);
+    }
+    case "admit": {
+      const { config, gh } = ctx();
+      const num = (name) => {
+        const v = option(name, null);
+        if (v != null && !/^\d+$/.test(v)) fail(`${name} takes a number`);
+        return v == null ? null : Number(v);
+      };
+      const role = option("--role", null);
+      if (!RUN_ROLES.includes(role)) fail(`admit --role <${RUN_ROLES.join("|")}> [--issue <n>] [--pr <n>] ...`);
+      const effort = option("--effort", null);
+      if (effort != null && !EFFORT_LEVELS.includes(effort)) fail(`--effort is one of ${EFFORT_LEVELS.join(", ")}`);
+      flag("--dry-run"); // admit never starts anything; accepted so a dry run can be asked for explicitly
+      const job = {
+        role, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", undefined), provider: option("--provider", null), model: option("--model", null),
+        effort, force: flag("--force"), continuation: flag("--continue"),
+      };
+      const dir = stateDir(primaryRoot(config.root));
+      // Quota from the engine's cached Paseo usage report, as the engine's own admission reads it.
+      const d = admit(job, gatherAdmitContext(config, dir, { store: configStore(config.root), gh, job, providerStatus: usageProviderStatus(config, readUsage(dir)) }));
+      console.log(flag("--json") ? JSON.stringify(d, null, 2) : formatAdmit(d));
+      return process.exit(d.ok ? 0 : 3);
+    }
+    case "decide": {
+      const dir = stateDir(primaryRoot(repoRoot()));
+      if (sub === "list") {
+        const all = flag("--all");
+        if (flag("--json")) return console.log(JSON.stringify(all ? engineDecisions.allDecisions(dir) : engineDecisions.openDecisions(dir), null, 2));
+        return console.log(formatDecisions(dir, { all }));
+      }
+      const note = option("--note", null);
+      const [id, choice] = positional(1);
+      if (!id || !choice) fail("decide <id> <option> [--note <text>] | decide list [--all] [--json]");
+      // Who answered: the overseer agent inside Paseo, else the person at the shell.
+      const by = option("--by", process.env.PASEO_AGENT_ID ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
+      try {
+        const d = engineDecisions.decide(dir, id, choice, { note, by });
+        return console.log(`${d.id}: ${d.answer.option}${d.answer.note ? ` (${d.answer.note})` : ""}; the engine applies it on its next tick`);
+      } catch (e) {
+        if (["NO_DECISION", "ANSWERED", "BAD_OPTION"].includes(e.code)) fail(e.message);
+        throw e;
+      }
+    }
+    case "engine": {
+      const usageLine = "engine tick [--no-refresh] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--json] | run <id> [--json] | signals [--all] [--json] | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | permission <run> <request> deny|once|always [--by <who>]";
+      if (sub === "tick") {
+        const { config, gh } = ctx();
+        const dir = stateDir(primaryRoot(config.root));
+        // --paseo: start admitted work as Paseo agents over the engine's own daemon connection (the board's engine
+        // host runs every tick this way); without it the tick starts nothing.
+        let paseo = null;
+        if (flag("--paseo")) {
+          try {
+            paseo = await connectEngine();
+          } catch (e) {
+            console.error(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
+            return process.exit(1);
+          }
+        }
+        let r;
+        try {
+          r = await engineTick(cliEngine(config, gh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), backend: paseo ? paseoBackend(paseo.api, { log: (m) => console.error(m) }) : null }));
+        } finally {
+          await paseo?.close();
+        }
+        if (flag("--json")) console.log(JSON.stringify(r, null, 2));
+        else if (r.skipped) console.log(`tick skipped: another engine holds the lease (${r.holder.host} pid ${r.holder.pid} since ${r.holder.at})`);
+        else {
+          console.log(`tick ${r.durationMs} ms · snapshot ${r.snapshot ? `${r.snapshot.issues} issues, ${r.snapshot.prs} PRs` : "none"} · reconciled ${r.reconciled.length} · collected ${r.collected.length} · routed ${r.routed.length} · admitted ${r.admitted.length} · new signals ${r.signals.length}`);
+          for (const e of r.errors) console.error(`error in ${e.step}: ${e.error}`);
+        }
+        return process.exit(r.errors.length ? 1 : 0);
+      }
+      const dir = stateDir(primaryRoot(repoRoot()));
+      if (sub === "status" || !sub) {
+        const runs = listEngineRuns(dir);
+        if (flag("--json")) return console.log(JSON.stringify({ health: readJson(path.join(dir, "engine.json"), null), runs: runs.length, attention: attentionRuns(runs), signals: engineSignals.pendingSignals(dir).length, decisions: engineDecisions.openDecisions(dir) }, null, 2));
+        return console.log(formatEngineStatus(dir, runs));
+      }
+      if (sub === "runs") {
+        const all = flag("--all");
+        const runs = listEngineRuns(dir).filter((r) => all || !["recorded", "cancelled", "failed"].includes(r.state) || attentionRuns([r]).length);
+        if (flag("--json")) return console.log(JSON.stringify(runs, null, 2));
+        return console.log(runs.length ? runs.map((r) => formatRun(r)).join("\n") : "no runs");
+      }
+      if (sub === "panel") {
+        // The board's APM status panel (docs/architecture-v2/06): files only, no GitHub call, no probe.
+        const root = repoRoot();
+        const config = loadConfig(root);
+        return console.log(JSON.stringify(panelState({ config, dir: stateDir(primaryRoot(root)), store: configStore(root) }), null, 2));
+      }
+      if (sub === "run") {
+        const id = positional(2)[0];
+        const r = id ? readRun(dir, id) : null;
+        if (!r) fail(id ? `no run ${id}` : usageLine);
+        if (flag("--json")) return console.log(JSON.stringify({ run: r, events: readEvents(dir, { run: id }) }, null, 2));
+        return console.log(`${formatRun(r)}\n${readEvents(dir, { run: id }).map((e) => `  ${e.at} ${e.kind}${e.to ? ` ${e.from ?? "-"} -> ${e.to}` : ""}${e.note ? ` (${e.note})` : ""}${e.by ? ` by ${e.by}` : ""}`).join("\n")}`);
+      }
+      if (sub === "retry") {
+        const by = byLogin(repoRoot());
+        const id = positional(2)[0];
+        if (!id) fail(usageLine);
+        try {
+          const job = retryRun(dir, id, { by });
+          return console.log(`queued attempt ${job.attempt} of run ${id}; the engine starts it when admit() allows`);
+        } catch (e) {
+          if (["NO_RUN", "NOT_RETRYABLE"].includes(e.code)) fail(e.message);
+          throw e;
+        }
+      }
+      if (sub === "cancel" || sub === "permission") {
+        // Both act on the run's agent, over the engine's own Paseo connection.
+        const root = repoRoot();
+        const by = byLogin(root);
+        const [id, request, answer] = positional(2);
+        if (!id || (sub === "permission" && (!request || !answer))) fail(usageLine);
+        const r = readRun(dir, id);
+        if (!r) fail(`no run ${id}`);
+        let paseo = null;
+        if (r.backend?.kind === "paseo" && r.backend.agentId) {
+          try {
+            paseo = await connectEngine();
+          } catch (e) {
+            if (sub === "permission") fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
+          }
+        }
+        const backend = paseo ? paseoBackend(paseo.api, { log: (m) => console.error(m) }) : null;
+        const config = loadConfig(root);
+        const engine = { dir, config, store: configStore(root), now: () => Date.now() };
+        try {
+          if (sub === "cancel") {
+            const next = await cancelRun(engine, id, { by, backend });
+            return console.log(`run ${id} cancelled${next.note && next.note.includes("failed") ? ` (${next.note})` : ""}`);
+          }
+          if (!backend) fail(`run ${id} has no Paseo agent to answer`);
+          const res = await answerPermission(engine, id, request, answer, { by, backend });
+          return console.log(`${res.answer === "deny" ? "denied" : "allowed"} request ${request} of run ${id}${res.grant ? `; grant ${res.grant.id} (${res.grant.role}: ${res.grant.pattern}) applies under every profile` : ""}`);
+        } catch (e) {
+          if (["NO_RUN", "ENDED", "NOT_PENDING"].includes(e.code)) fail(e.message);
+          throw e;
+        } finally {
+          await paseo?.close();
+        }
+      }
+      if (sub === "signals") {
+        const sigs = flag("--all") ? engineSignals.allSignals(dir) : engineSignals.pendingSignals(dir);
+        if (flag("--json")) return console.log(JSON.stringify(sigs, null, 2));
+        return console.log(sigs.length ? sigs.map((x) => `${x.key}  ${x.text}${x.ack ? ` (acked by ${x.ack.by ?? "-"})` : ""}`).join("\n") : "no pending signals");
+      }
+      if (sub === "ack") {
+        const by = option("--by", process.env.PASEO_AGENT_ID ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
+        const keys = positional(2);
+        if (!keys.length) fail(usageLine);
+        const r = engineSignals.ackSignals(dir, keys, { by });
+        if (r.missing.length) console.error(`not queued: ${r.missing.join(", ")}`);
+        if (r.acked.length) console.log(`acked ${r.acked.join(", ")}`);
+        return process.exit(r.missing.length ? 1 : 0);
+      }
+      return fail(usageLine);
     }
     case "pr-label": {
       const { gh, config } = ctx();
@@ -1367,22 +1534,18 @@ async function main() {
       const { config, gh } = ctx();
       return audit(config, gh, { dryRun: flag("--dry-run") }).forEach((l) => console.log(l));
     }
-    case "dispatch": {
-      const { config } = ctx();
-      return dispatch(config, { dryRun: flag("--dry-run"), force: flag("--force"), doctor: doctorGate });
-    }
     case "report": {
-      if (["parse", "post", "template", "start"].includes(sub)) return reportCommand(sub);
+      if (["parse", "template"].includes(sub)) return reportCommand(sub);
+      if (sub && !sub.startsWith("-")) fail(usage(cmd));
       const { config, gh } = ctx();
       const msg = report(config, gh, { force: flag("--force"), dryRun: flag("--dry-run") });
       return msg && console.log(msg);
     }
     case "quota": {
       const { config } = ctx();
-      const dir = stateDir(config.root);
-      const prov = option("--provider", null);
       const json = flag("--json");
       if (sub === "set") {
+        const prov = option("--provider", null);
         const enabledRaw = option("--enabled", null);
         const pauseRaw = option("--pause", null);
         const backlogRaw = option("--backlog", null);
@@ -1413,88 +1576,20 @@ async function main() {
           updates["dispatch.backlog.quotaPercent"] = bp;
         }
         setPersonal(config.root, updates);
-        fs.rmSync(path.join(dir, "PAUSED"), { force: true });
         const next = loadConfig(config.root);
         const out = { quota: next.quota, backlogQuotaPercent: next.dispatch.backlog.quotaPercent };
-        return console.log(json ? JSON.stringify(out, null, 2) : `updated ${CONFIG_PATH}: quota.enabled=${next.quota.enabled}, pausePercent=${next.quota.pausePercent}%, backlog=${next.dispatch.backlog.quotaPercent}%${prov ? `, provider ${prov}=${JSON.stringify(quotaSettingsFor(next, prov))}` : ""}`);
+        return console.log(json ? JSON.stringify(out, null, 2) : `updated your local profile ${next.v2.profile.name}: quota.enabled=${next.quota.enabled}, pausePercent=${next.quota.pausePercent}%, backlog=${next.dispatch.backlog.quotaPercent}%${prov ? `, provider ${prov}=${JSON.stringify(next.quota.providers?.[prov] ?? {})}` : ""}`);
       }
-      if (sub === "resume") {
-        const hours = Number(option("--hours", "5"));
-        if (!Number.isFinite(hours) || hours <= 0) fail("--hours must be a positive number");
-        const runDispatch = flag("--dispatch");
-        if (json && runDispatch) fail("quota resume: omit --json when using --dispatch");
-        if (prov) {
-          try {
-            resolveProvider(config, prov);
-          } catch (e) {
-            fail(e.message);
-          }
-        }
-        const res = resumeQuota(config, dir, { provider: prov, hours });
-        if (json) return console.log(JSON.stringify(res, null, 2));
-        const cleared = [
-          ...(res.clearedPause ? ["PAUSED"] : []),
-          ...(res.clearedCooldowns.length ? [`cooldowns (${res.clearedCooldowns.join(", ")})`] : []),
-          ...(res.clearedErrors.length ? [`cached probe errors (${res.clearedErrors.join(", ")})`] : []),
-        ];
-        console.log(`resumed${prov ? ` ${prov}` : ""}${cleared.length ? `; cleared ${cleared.join(", ")}` : ""}; the guard ignores usage for ${hours} h unless the provider refuses work`);
-        if (runDispatch) return dispatch(config, { doctor: doctorGate });
-        return;
-      }
-      const role = option("--role", "implementer");
-      const startWork = flag("--start-work");
-      const action = positional(1)[0] || "check";
-      if (action !== "check") fail("quota [check|set|resume]");
-      if (!DISPATCH_ROLES.includes(role)) fail(`--role must be one of: ${DISPATCH_ROLES.join(", ")}`);
-      if (startWork && role !== "implementer") fail("--start-work applies only to new implementers");
-      if (prov) {
-        try {
-          resolveProvider(config, prov);
-        } catch (e) {
-          fail(e.message);
-        }
-      }
-      const candidates = prov ? [prov] : roleProviders(config, role);
-      const cooldownState = readProviderCooldowns(dir);
-      const anyEnabled = config.quota.enabled || candidates.some((p) => quotaSettingsFor(config, p).enabled);
-      const anyCooldown = cooldownState.legacyUntil > 0 || candidates.some((p) => Boolean(cooldownState.cooldowns[p]));
-      const hasPaused = fs.existsSync(path.join(dir, "PAUSED"));
-      if (!anyEnabled && !anyCooldown && !hasPaused) {
-        const msg = "quota guard is off (quota.enabled in .github/apm.yml)";
-        return console.log(json ? JSON.stringify({ enabled: false, role, provider: candidates[0], fallback: false, checked: [] }) : msg);
-      }
-      const formatCheckedJson = (c) => ({ ...c, resetsAt: c.resetsAt ? new Date(c.resetsAt).toISOString().replace(/\.\d+Z$/, "Z") : null });
-      if (prov) {
-        const st = providerQuotaStatus(config, dir, prov, { startWork });
-        const gate = st.available ? "ok" : `paused: ${prov} (${st.detail})`;
-        if (json) {
-          console.log(JSON.stringify({
-            role, gate, provider: st.available ? prov : null, fallback: false,
-            earliestResetAt: st.resetsAt ? new Date(st.resetsAt).toISOString().replace(/\.\d+Z$/, "Z") : null,
-            checked: [formatCheckedJson(st)],
-          }, null, 2));
-        } else {
-          console.log(JSON.stringify(st.quota));
-          console.log(`${st.available ? "ok  " : "FULL"} ${st.provider.padEnd(14)} ${st.detail} (limit ${st.pausePercent}%${st.enabled ? "" : ", guard off"})`);
-          console.log(gate);
-        }
-        return process.exit(st.available ? 0 : 3);
-      }
-      const gate = evaluateQuotaGate(config, dir, role, { startWork });
-      const earliestIso = gate.earliestResetAt ? new Date(gate.earliestResetAt).toISOString().replace(/\.\d+Z$/, "Z") : null;
-      if (json) {
-        console.log(JSON.stringify({
-          role, gate: gate.message, resumedFromPause: gate.resumedFromPause,
-          provider: gate.provider, fallback: gate.fallback, reason: gate.reason,
-          earliestResetAt: earliestIso, checked: gate.checked.map(formatCheckedJson),
-        }, null, 2));
-      } else {
-        for (const c of gate.checked) console.log(`${c.available ? "ok  " : "FULL"} ${c.provider.padEnd(14)} ${c.detail} (limit ${c.pausePercent}%${c.enabled ? "" : ", guard off"})`);
-        if (gate.resumedFromPause) console.log("quota recovered: PAUSED cleared");
-        if (gate.provider) console.log(`selected (${role}): ${gate.provider}${gate.fallback ? ` (fallback: ${gate.reason})` : ""}`);
-        console.log(gate.message);
-      }
-      return process.exit(gate.status === "ok" ? 0 : 3);
+      if (sub && !sub.startsWith("-")) fail(usage(cmd));
+      // Read only: the engine caches Paseo's usage report and writes or clears quota pauses every tick.
+      const dir = stateDir(primaryRoot(config.root));
+      const usageReport = readUsage(dir);
+      const status = usageProviderStatus(config, usageReport);
+      const pauses = {};
+      for (const e of configStore(config.root).runtime({ kind: "pause" })) if (e.provider) pauses[e.provider] ??= `${e.reason || "no reason"}${typeof e.until === "string" ? ` until ${e.until}` : ""}, by ${e.by}`;
+      if (json) return console.log(JSON.stringify({ usage: usageReport, pauses, providers: Object.fromEntries(Object.keys(config.quota.providers || {}).concat(roleProviders(config, "implementer")).map((t) => [t, status(t)])) }, null, 2));
+      console.log(usageReport ? `Paseo usage read ${usageReport.at}` : "no Paseo usage report yet: the engine writes it on every tick (open the APM board in Paseo)");
+      return console.log(formatQuota(config, usageReport, pauses).join("\n"));
     }
     case "review": {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
@@ -1530,69 +1625,6 @@ async function main() {
         fail(e.message);
       }
     }
-    case "deploy": {
-      if (sub === "record") {
-        const start = flag("--start");
-        const end = flag("--end");
-        if (start === end) fail(`deploy record requires exactly one of --start or --end\n${usage(cmd)}`);
-        const repoOpt = option("--repo", null);
-        if (repoOpt !== null && (!/^[\w.-]+\/[\w.-]+$/.test(repoOpt) || repoOpt.includes(".."))) fail("deploy record: --repo must be owner/name");
-        const actor = option("--actor", null);
-        const agentId = option("--agent", null);
-        const run = option("--run", null);
-        if (run !== null && !envelope.RUN_ID.test(run)) fail("--run takes a run id: 1-64 letters, digits, . : _ -");
-        const sha = option("--sha", null);
-        const ref = option("--ref", null);
-        const id = option("--id", null);
-        const status = option("--status", null);
-        const summary = option("--summary", null);
-        const links = options("--link");
-        const failure = option("--failure", null);
-        const extra = positional(2);
-        if (extra.length) fail(`deploy record: unexpected argument ${extra[0]}\n${usage(cmd)}`);
-        if (start) {
-          if (id !== null || status !== null || summary !== null || links.length > 0 || failure !== null) {
-            fail(`deploy record --start does not accept --id, --status, --summary, --link or --failure\n${usage(cmd)}`);
-          }
-          if (!sha) fail(`deploy record --start requires --sha <sha>\n${usage(cmd)}`);
-          const root = repoOpt ? null : repoRoot();
-          const dir = repoOpt ? deployLedger.statePathForRepo(repoOpt) : stateDir(root);
-          const repo = repoOpt || repoSlug(root);
-          try {
-            const rec = deployLedger.recordStart(dir, { repo, sha, ref, actor, agentId, run });
-            return console.log(rec.id);
-          } catch (e) {
-            fail(e.message);
-          }
-        }
-        if (sha !== null || ref !== null) fail(`deploy record --end does not accept --sha or --ref\n${usage(cmd)}`);
-        if (!id || !status) fail(`deploy record --end requires --id <id> --status <${deployLedger.END_STATUSES.join("|")}>\n${usage(cmd)}`);
-        const dir = repoOpt ? deployLedger.statePathForRepo(repoOpt) : statePath(repoRoot());
-        try {
-          const rec = deployLedger.recordEnd(dir, { id, status, summary, links, failure, actor, agentId, run });
-          return console.log(`${rec.id} ${rec.status}`);
-        } catch (e) {
-          fail(e.message);
-        }
-      }
-      if (sub === "list") {
-        const repoOpt = option("--repo", null);
-        if (repoOpt !== null && (!/^[\w.-]+\/[\w.-]+$/.test(repoOpt) || repoOpt.includes(".."))) fail("deploy list: --repo must be owner/name");
-        const limitOpt = option("--limit", null);
-        if (limitOpt !== null && !/^[1-9]\d*$/.test(limitOpt)) fail("deploy list: --limit must be a positive integer");
-        const json = flag("--json");
-        const extra = positional(2);
-        if (extra.length) fail(`deploy list: unexpected argument ${extra[0]}\n${usage(cmd)}`);
-        const root = repoOpt ? null : repoRoot();
-        const dir = repoOpt ? deployLedger.statePathForRepo(repoOpt) : statePath(root);
-        const repo = repoOpt || repoSlug(root);
-        const { deployments, warnings } = deployLedger.listDeployments(dir, { repo, limit: limitOpt ? Number(limitOpt) : null });
-        for (const w of warnings) console.error(`warning: ${w}`);
-        return console.log(json ? JSON.stringify(deployments, null, 2) : deployLedger.formatDeployments(deployments));
-      }
-      fail(usage(cmd));
-    }
-
     case "state": {
       return console.log(stateDir(repoRoot()));
     }
@@ -1638,10 +1670,6 @@ async function main() {
         }
         return console.log(schedule.renderCron(s));
       }
-      if (sub === "install" && jobs.includes("dispatch")) {
-        const unsandboxed = isUnsandboxed(resolveProvider(config, config.dispatch.provider).command);
-        console.warn(`warning: the dispatcher runs ${config.dispatch.provider} unattended on issue and PR text, which anyone who can comment can influence.${unsandboxed ? " Its command turns off permission checks or the sandbox, so it runs UNSANDBOXED." : ""}`);
-      }
       if (kind === "cron") fail(`No launchd or systemd here. Add this to your crontab:\n${jobs.map((j) => schedule.renderCron(spec(j))).join("\n")}`);
       if (sub === "install") return jobs.forEach((j) => console.log(`installed ${schedule.install(kind, spec(j)).join(", ")}`));
       if (sub === "uninstall") return jobs.forEach((j) => console.log(`removed ${schedule.uninstall(kind, schedule.unitName(slug, j)).join(", ")}`));
@@ -1686,6 +1714,14 @@ async function main() {
         }
       }
       if (sub === "facts") return console.log(JSON.stringify(await ident.appFacts(option("--slug", null) || repoSlug(repoRoot()))));
+      if (sub === "check") {
+        // One answer to "who do agents write as" (#119): doctor's identity checks only. Exit 1 on a failed check.
+        const root = repoRoot();
+        const results = identityChecks(loadConfig(root), defaultProbe(root), { offline: flag("--offline"), root });
+        const bad = failures(results).length;
+        console.log(flag("--json") ? JSON.stringify({ ok: !bad, checks: results }, null, 2) : formatDoctor(results));
+        return process.exit(bad ? 1 : 0);
+      }
       return identityCommand(sub);
     }
 

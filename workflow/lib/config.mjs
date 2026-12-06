@@ -3,16 +3,19 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
-import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, REQUIRED_STATES, STATES, VERDICT_LABELS } from "./protocol.mjs";
+import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, VERDICT_LABELS } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
+import { resolveConfig } from "./config/resolve.mjs";
+import { ConfigStore } from "./config/store.mjs";
 
 export const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-// Two files make a repository's config (workflow/spec/config.md): the committed example, shared by everyone and read
-// by CI and the board, and each developer's own git-ignored file, layered over it.
+// The repository config (workflow/spec/config.md): committed, shared by everyone and read by CI and the board. Each
+// maintainer's run policy lives in a local profile outside the checkout (config/store.mjs).
 export const EXAMPLE_PATH = ".github/apm.example.yml";
+// The v1 personal file: only apm-flow migrate reads it.
 export const CONFIG_PATH = ".github/apm.yml";
-export const SCHEDULE_JOBS = ["dispatch", "report", "audit"];
+export const SCHEDULE_JOBS = ["report", "audit"];
 const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy"];
 const BUILTIN_POOLS = { agy: ["gemini", "claude-gpt"] };
 // Groups the kit interprets (rules in workflow/spec/labels.md); `area` and `custom` belong to the repository.
@@ -41,8 +44,6 @@ const DEFAULTS = {
   intake: { state: "Triage", language: "", guidance: "" },
   nativeStatus: false,
   commands: { test: "npm test", setup: "", deploy: "" },
-  preMerge: "",
-  postMerge: "",
   designSkills: { primary: "", secondary: [] },
   schedule: { jobs: [], intervalMinutes: 10 },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS },
@@ -50,7 +51,7 @@ const DEFAULTS = {
   report: { language: "en" },
   verifierMemory: ".github/apm/verifier-memory.md",
   board: { unblockTo: "PendingPick", verdictPattern: "verdict|review", blockedTemplate: "" },
-  dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxImplementers: 5, timeoutMinutes: 240, cooldownMinutes: 30, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
+  dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxImplementers: 5, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
   quota: { enabled: false, pausePercent: 90, startWorkPercent: null, providers: {} },
   // apm-flow stats: model id -> USD per million tokens, over the built-in Claude list (workflow/lib/stats.mjs).
   stats: { prices: {} },
@@ -139,7 +140,6 @@ export function validateConfig(raw) {
   }
   const n = c.dispatch.maxImplementers;
   if (!Number.isInteger(n) || n < 1) errors.push("dispatch.maxImplementers: a whole number of at least 1");
-  for (const k of ["timeoutMinutes", "cooldownMinutes"]) if (typeof c.dispatch[k] !== "number" || !(c.dispatch[k] > 0)) errors.push(`dispatch.${k}: a positive number of minutes`);
   const b = c.dispatch.backlog;
   if (typeof b.enabled !== "boolean") errors.push("dispatch.backlog.enabled: true or false");
   if (typeof b.quotaPercent !== "number" || b.quotaPercent <= 0 || b.quotaPercent > 100) errors.push("dispatch.backlog.quotaPercent: 1 to 100");
@@ -203,8 +203,6 @@ export function validateConfig(raw) {
   if (typeof c.report.language !== "string" || !/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(c.report.language)) errors.push("report.language: a language tag such as en or zh-CN");
   if (typeof c.approveCommand !== "string" || !/^\S+$/.test(c.approveCommand)) errors.push("approveCommand: one word, e.g. /approve");
   if (typeof c.verifierMemory !== "string" || !insideRepo(c.verifierMemory)) errors.push("verifierMemory: a path inside the repository");
-  if (typeof c.preMerge !== "string" || (c.preMerge && !(insideRepo(c.preMerge) && /\.md$/i.test(c.preMerge)))) errors.push("preMerge: a Markdown file inside the repository, or \"\" for none");
-  if (typeof c.postMerge !== "string" || (c.postMerge && !(insideRepo(c.postMerge) && /\.md$/i.test(c.postMerge)))) errors.push("postMerge: a Markdown file inside the repository, or \"\" for none");
   const ds = c.designSkills;
   const skillName = (s) => typeof s === "string" && /^[\w.-]+(:[\w.-]+)?$/.test(s);
   if (!(ds.primary === "" || skillName(ds.primary))) errors.push("designSkills.primary: a skill name such as oil-ui, or \"\" for none");
@@ -243,7 +241,7 @@ export function validateConfig(raw) {
     });
     errors.push(...keyConflicts(c.labels).map((e) => `labels: ${e}`));
     const states = c.labels.filter((l) => l?.group === "state").map((l) => l.name);
-    const missing = REQUIRED_STATES.filter((s) => !states.includes(s));
+    const missing = STATES.filter((s) => !states.includes(s));
     if (missing.length) errors.push(`labels: the protocol needs these state labels: ${missing.join(", ")}`);
   }
   return { config: c, errors };
@@ -281,10 +279,10 @@ export function localFile(root, rel) {
 // The verifier memory file; where it would be created when there is none yet.
 export const memoryFile = (root, rel) => localFile(root, rel) ?? path.join(root, rel);
 
-// The files behind the config: the committed example in this checkout, and the personal file (see localFile).
+// The repository config file of this checkout, or null.
 export function configFiles(root) {
   const example = path.join(root, EXAMPLE_PATH);
-  return { example: fs.existsSync(example) ? example : null, personal: localFile(root, CONFIG_PATH) };
+  return { example: fs.existsSync(example) ? example : null };
 }
 
 export function isTracked(root, rel) {
@@ -306,28 +304,48 @@ export function ensureIgnored(root, rel) {
   return true;
 }
 
-// Only the identity setting, read straight from the YAML: no schema validation, so a newer or older config (an
-// unknown key or label group) never keeps a token from being minted. null when no config file exists; throws when a
-// file is not valid YAML.
+// The config store of a checkout (workflow/lib/config/store.mjs): local profiles, runtime layer, grants.
+export const configStore = (root) => new ConfigStore({ root, slug: repoSlug(root) });
+
+// The active local profile's name, or null. Never throws.
+export function activeProfile(root) {
+  try {
+    return configStore(root).active();
+  } catch {
+    return null;
+  }
+}
+
+// What to do on a machine without an active local profile.
+export const NO_PROFILE = `no active local profile for this repository: run apm-flow migrate (imports ${CONFIG_PATH} once; dry run first, then --apply), or apm-flow profile new <name> [--from repo:<template>] and apm-flow profile use <name>`;
+
+// Only the identity setting, read straight from the layers: no schema validation, so a newer or older config (an
+// unknown key or label group) never keeps a token from being minted. null when there is neither a repository config
+// nor an active profile; throws when a file is not valid YAML.
 export function identitySettings(root = repoRoot()) {
-  const files = configFiles(root);
-  if (!files.example && !files.personal) return null;
-  const read = (f, name) => (f ? readYaml(fs.readFileSync(f, "utf8"), name) : {});
-  const raw = overlay(read(files.example, EXAMPLE_PATH), read(files.personal, CONFIG_PATH));
+  if (!activeProfile(root) && !configFiles(root).example) return null;
+  const raw = resolveConfig(configStore(root), { includeKit: false, runtime: false }).config;
   if (raw.identity !== undefined && !["human", "app"].includes(raw.identity)) throw new Error(`identity must be human or app, not ${JSON.stringify(raw.identity)}`);
   return { identity: raw.identity ?? "human" };
 }
 
-// The effective config: the personal file layered over the example. Either may be missing, not both. A repository
-// from before the split (a committed .github/apm.yml, no example) works as before.
+// The effective config: the repository config, the active local profile, then runtime overrides
+// (workflow/spec/config.md). Without an active profile it refuses and says to run apm-flow migrate. The v2 details
+// (profile, revision, warnings) are on the non-enumerable `v2` property.
 export function loadConfig(root = repoRoot()) {
   const files = configFiles(root);
-  if (!files.example && !files.personal) throw new Error(`Neither ${EXAMPLE_PATH} nor ${CONFIG_PATH} found in ${root}. Run \`apm-flow init\` first.`);
-  const read = (f, name) => (f ? readYaml(fs.readFileSync(f, "utf8"), name) : {});
-  const { config, errors } = validateConfig(overlay(read(files.example, EXAMPLE_PATH), read(files.personal, CONFIG_PATH)));
-  const names = [files.example && EXAMPLE_PATH, files.personal && CONFIG_PATH].filter(Boolean).join(" + ");
+  const profile = activeProfile(root);
+  if (!profile) throw Object.assign(new Error(NO_PROFILE), { code: "NO_PROFILE" });
+  const store = configStore(root);
+  const r = resolveConfig(store, { includeKit: false });
+  const names = [files.example && EXAMPLE_PATH, `profile ${profile}`].filter(Boolean).join(" + ");
+  if (r.errors.length) throw new Error(`${names} is invalid:\n- ${r.errors.join("\n- ")}`);
+  files.profile = store.profileFile(profile);
+  const { config, errors } = validateConfig(r.config);
   if (errors.length) throw new Error(`${names} is invalid:\n- ${errors.join("\n- ")}`);
-  return { ...config, maintainers: resolveMaintainers(config.maintainers, repoSlug(root)), root, files };
+  const out = { ...config, maintainers: resolveMaintainers(config.maintainers, repoSlug(root)), root, files };
+  Object.defineProperty(out, "v2", { value: { profile: r.profile, revision: r.revision, warnings: r.warnings }, enumerable: false });
+  return out;
 }
 
 // "@owner" stands for the repository owner (from the origin remote), handy for personal repositories.

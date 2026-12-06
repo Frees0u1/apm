@@ -1,8 +1,8 @@
-// One scan of the repository's workflow state, shared by `status`, `watch` and the dispatcher. Zero LLM tokens.
-import path from "node:path";
+// One scan of the repository's workflow state, shared by `status`, `pool`, the scheduled report and the engine's GitHub
+// signals. Zero LLM tokens.
 import { backlogCandidates, blockedReply, isMaintainer, isSignalItem, issueFromBranch, phaseOf, pickIssue, resumeSignal, userSignal } from "./protocol.mjs";
 import { providerNames } from "./providers.mjs";
-import { numbersIn, stateDir } from "./state.mjs";
+import { deferredIssues } from "./config/runtime.mjs";
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 const byTime = (items) => [...items].sort((a, b) => a.at.localeCompare(b.at));
@@ -32,15 +32,13 @@ export const isUnanswered = (items, opts) => {
 
 // Backlog candidates (backlogCandidates) for these open issues; linked: issue numbers an open PR works on.
 export function backlogOf(config, gh, issues, linked) {
-  const dir = stateDir(config.root);
-  const skip = new Set([...numbersIn(path.join(dir, "handled.txt")), ...numbersIn(path.join(dir, "deferred.txt"))]);
+  const skip = new Set(deferredIssues(config.root, { issues }));
   const open = new Set(issues.map((i) => i.number));
   return backlogCandidates(issues, { open, skip, linked, dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: config.dispatch.backlog.exclude, trust: config, labeler: (n) => gh.labeler(n, "Backlog") });
 }
 
 // gh: makeGh(root). withUnanswered reads comments of every open issue (slower).
-// withBacklog adds Backlog candidates and the Working count (the dispatcher's fallback); it may read issue events.
-export function scan(config, gh, { withUnanswered = false, withBacklog = false } = {}) {
+export function scan(config, gh, { withUnanswered = false } = {}) {
   const opts = signalOpts(config);
   const issues = gh.openIssues();
   const open = new Set(issues.map((i) => i.number));
@@ -76,9 +74,7 @@ export function scan(config, gh, { withUnanswered = false, withBacklog = false }
         .filter(({ items }) => isUnanswered(items, opts))
         .map(({ i, items }) => ({ number: i.number, title: i.title, at: byTime(items).at(-1).at }))
     : [];
-  const backlog = withBacklog ? backlogOf(config, gh, issues, new Set(prByIssue.keys())) : [];
-  const working = issues.filter((i) => names(i).includes("Working")).length;
-  return { prs, blocked, ready, waiting, backlog, working, open, unanswered };
+  return { prs, blocked, ready, waiting, open, unanswered };
 }
 
 // The overseer's summary: what needs whom.
@@ -112,3 +108,11 @@ export function formatSummary(sum) {
   if (sum.dependencyWait.length) lines.push(`Waiting on dependencies  ${sum.dependencyWait.map((n) => `#${n}`).join(", ")}`);
   return lines.join("\n");
 }
+
+// Every signal GitHub shows now, keyed as `number:signal` or `number:comment@time` (the engine's GitHub signal keys,
+// workflow/spec/engine.md); the text names the key to ack.
+export const signalKeys = (sum) =>
+  [
+    ...sum.toAct.map((x) => ({ key: `${x.number}:${x.signal}`, text: `${x.kind === "pr" ? "PR" : "issue"} #${x.number} ${x.signal}` })),
+    ...sum.unanswered.map((u) => ({ key: `${u.number}:comment@${u.at}`, text: `issue #${u.number} unanswered maintainer comment` })),
+  ].map((s) => ({ ...s, text: `${s.text} (ack ${s.key})` }));

@@ -1,0 +1,85 @@
+// An in-memory backend with the launcher interface (../backend.mjs), for tests and the acceptance scenarios. A test
+// drives the agents: finish(), fail(), ask(), answer(), remove().
+export function memoryBackend({ kind = "memory" } = {}) {
+  const agents = new Map();
+  const sent = [];
+  let seq = 0;
+  let turnSeq = 0;
+  let usageReport = { fetchedAt: new Date(0).toISOString(), providers: [] };
+  const byRun = (run) => [...agents.values()].find((a) => a.labels["apm.run"] === run);
+  const get = (h) => agents.get(typeof h === "string" ? h : h?.agentId);
+  const view = (a) => ({ handle: a.handle, labels: a.labels, status: a.status, pendingPermissions: a.pendingPermissions + a.requests.length, requests: [...a.requests], archived: a.archived });
+  return {
+    kind,
+    agents,
+    sent,
+    create(spec) {
+      const existing = spec.idempotencyKey ? [...agents.values()].find((a) => a.idempotencyKey === spec.idempotencyKey) : null;
+      if (existing) return existing.handle;
+      const agentId = `mem-${++seq}`;
+      const handle = { kind, agentId };
+      agents.set(agentId, { handle, spec, labels: { ...spec.labels }, idempotencyKey: spec.idempotencyKey ?? null, status: "running", pendingPermissions: 0, requests: [], archived: false, turns: [] });
+      return handle;
+    },
+    list({ labels = {} } = {}) {
+      return [...agents.values()]
+        .filter((a) => Object.entries(labels).every(([k, v]) => a.labels[k] === v))
+        .map(view);
+    },
+    status(h) {
+      const a = get(h);
+      return a ? view(a) : null;
+    },
+    respondToPermission(h, requestId, response) {
+      const a = get(h);
+      if (!a) throw new Error(`no agent ${h?.agentId ?? h}`);
+      sent.push({ agentId: a.handle.agentId, permission: requestId, response });
+      a.requests = a.requests.filter((q) => q.id !== requestId);
+    },
+    lastTurn(h) {
+      const a = get(h);
+      return a?.turns.at(-1) ?? null;
+    },
+    send(h, text) {
+      const a = get(h);
+      if (!a) throw new Error(`no agent ${h?.agentId ?? h}`);
+      sent.push({ agentId: a.handle.agentId, text });
+      a.status = "running";
+    },
+    archive(h) {
+      const a = get(h);
+      if (a) a.archived = true;
+    },
+    // The provider usage report (Paseo's listUsage payload); a test sets it with setUsage().
+    usage() {
+      return usageReport;
+    },
+    // Test controls.
+    setUsage(report) {
+      usageReport = report;
+    },
+    byRun,
+    finish(run, text, at = new Date().toISOString()) {
+      const a = byRun(run);
+      a.turns.push({ id: `turn-${++turnSeq}`, text, at });
+      a.status = "idle";
+    },
+    fail(run) {
+      byRun(run).status = "error";
+    },
+    // ask(run): a request the backend cannot describe (counted only); ask(run, request): a Paseo permission request
+    // the broker decides. answer(run[, id]): the maintainer answers one in Paseo.
+    ask(run, request = null) {
+      if (request) byRun(run).requests.push(request);
+      else byRun(run).pendingPermissions += 1;
+    },
+    answer(run, id = null) {
+      const a = byRun(run);
+      if (id) a.requests = a.requests.filter((q) => q.id !== id);
+      else a.pendingPermissions = Math.max(0, a.pendingPermissions - 1);
+    },
+    remove(run) {
+      agents.delete(byRun(run).handle.agentId);
+    },
+  };
+}

@@ -1,7 +1,7 @@
 // Runtime state per repository, outside any checkout: ${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<repo>/.
-// Files: dispatch.json, quota.json, report.json, handled.txt, deferred.txt, agents.md, deployments.jsonl, overseer.json, watch.json,
-// runs.jsonl (usage of dispatched runs whose CLI keeps no readable transcript), acks/, holds/, PAUSED, PAUSED_DISPATCH, merge-lock.json, logs/,
-// previous/ (a former overseer's records).
+// Files: the engine's (engine/store.mjs: runs/, events.jsonl, signals/, decisions/, queue.json, snapshot.json,
+// engine.json, usage.json), overseer.json, preflight.json, report.json, merge-lock.json, logs/. Config and runtime
+// entries live in the config directory instead (workflow/spec/config.md).
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -42,19 +42,4 @@ export const writeJson = (file, value) => {
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(value, null, 2));
   fs.renameSync(tmp, file);
-};
-
-// handled.txt / deferred.txt: one issue number per line, `# reason` comments allowed.
-export const numbersIn = (file) => {
-  try {
-    return new Set(fs.readFileSync(file, "utf8").split("\n").map((l) => Number(l.replace(/#.*/, "").trim())).filter(Boolean));
-  } catch {
-    return new Set();
-  }
-};
-
-export const appendLog = (dir, name, line) => {
-  const text = `[${new Date().toISOString()}] ${line}\n`;
-  fs.appendFileSync(path.join(dir, "logs", `${name}.log`), text);
-  return text;
 };

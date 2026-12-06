@@ -43,3 +43,21 @@ test("plugin: no module derives a path from import.meta, which the in-memory bun
   );
   assert.deepEqual(uses, []);
 });
+
+// Paseo bundles shared/ for the client too, and refuses a Node module in that bundle ("Node module cannot be imported
+// into the plugin shared bundle"): v2's live acceptance run found shared/paseo-connect.mjs importing node:fs only when
+// the plugin was updated. Code that needs Node lives in server/; the CLI may import it from there.
+test("plugin: nothing in shared/ imports a Node built-in module", async () => {
+  const { builtinModules } = await import("node:module");
+  const builtins = new Set(builtinModules);
+  const SPEC = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']([^"']+)["']/g;
+  const uses = walk(path.join(ROOT, "shared"))
+    .filter((f) => SOURCE.test(f) && !/\.d\.m?ts$/.test(f))
+    .flatMap((f) =>
+      [...fs.readFileSync(f, "utf8").matchAll(SPEC)]
+        .map((m) => m[1])
+        .filter((spec) => spec.startsWith("node:") || builtins.has(spec.split("/")[0]))
+        .map((spec) => `${path.relative(ROOT, f)} -> ${spec}`),
+    );
+  assert.deepEqual(uses, []);
+});

@@ -20,9 +20,9 @@ APM（Agent Program Manager）承担技术项目经理（TPM）的协调工作�
 
 ![交付流程：需求入队后由监工派工，经过实现、评审和验证，需要时返回修订，由维护者审批后合入并清理。](docs/assets/readme-delivery-flow-zh-CN.png)
 
-1. **排队和派工。** 监工从 GitHub 队列里取可执行的任务，按优先级、依赖、并发上限和可用额度派发。需要拆解的大任务可以先交给规划智能体，独立任务则可以同时开工。
+1. **排队和派工。** 运行在 Paseo 里的 APM 引擎从 GitHub 队列里取可执行的任务，按优先级、依赖、并发上限和 Paseo 报告的各家用量派发，每个工作智能体都是一个 Paseo 智能体。需要拆解的大任务可以先交给规划智能体，独立任务则可以同时开工。
 2. **实现和审查。** 实现智能体在单独的 Git worktree 里改代码、跑测试、开 PR。评审经过自审、独立评审和最终自审，CI 对推送的提交做检查。独立验证员再核对需求、评审记录和当前提交，发现问题就交回修订。
-3. **审批和合入。** 维护者批准具体提交后，合入智能体负责变基和检查、合并、执行仓库配置的合入后步骤，再做验证和清理。需要人决定的事情会标出阻塞原因，让其他任务继续推进。
+3. **审批和合入。** 维护者批准具体提交后，合入智能体按 PR 的目标分支取合入锁，变基、等待检查、合并并清理；它不等待其他智能体，引擎把每次合入记为一条 `merged` 事件。需要人决定的事情会标出阻塞原因，让其他任务继续推进。
 
 ## 把 AI 订阅的潜力用足
 
@@ -33,13 +33,14 @@ APM（Agent Program Manager）承担技术项目经理（TPM）的协调工作�
 
 ## 亮点
 
-- **用 GitHub 跟踪每项工作的状态。** Issue 和 PR 通过标签流转，待派、进行中、设计评审、待审批和阻塞都能在 GitHub 上看见。维护者批准的是具体提交。标了 `/verify` 的需求在合入后进入可选的 `Verifying` 状态，等实际环境验证确认后再关闭。
-- **不同智能体可以分工。** 你可以搭配 Claude Code、CodeBuddy Code（`codebuddy`）、Codex、Antigravity CLI（`agy`）或自定义 CLI，按角色（含 `deployer`）配置模型、推理档位和额度池。额度用完后可按配置切换。`apm-flow spawn` 与 `apm-flow dispatch` 共用同一套额度检查和冷却记录；用 `--provider` 指定的智能体若不可用会直接报错而不是悄悄换一个，可用 `--force` 强制放行。无头 `agy` 按角色使用 `.github/apm/agy-settings.json` 中的权限规则，包括在不关闭沙箱的前提下于链接 worktree 中使用 git（[详情](docs/headless-permissions.md)）。
+- **用 GitHub 跟踪每项工作的状态。** Issue 和 PR 通过标签流转，待派、进行中、设计评审、待审批和阻塞都能在 GitHub 上看见。维护者批准的是具体提交。
+- **不同智能体可以分工。** 你可以搭配 Claude Code、CodeBuddy Code（`codebuddy`）、Codex、Antigravity CLI（`agy`）或自定义 CLI，按角色配置模型、推理档位和额度池。额度用完后可按配置切换。工作智能体是由引擎启动、打标签并跟踪的 Paseo 智能体（用 `apm-flow start <role> <n>` 请引擎启动一个）；用 `--provider` 指定的智能体若已暂停会直接被拒绝，而不是悄悄换一个。无头 `agy` 按角色使用由角色策略生成的权限规则（仓库的 `.github/apm/agy-settings.json` 只能在其上追加），包括在不关闭沙箱的前提下于链接 worktree 中使用 git（[详情](docs/headless-permissions.md)）。
 - **三轮评审，CI 通过才交给维护者。** 实现者先自审，再交给独立评审者并行检查，最后自己复查。`apm-flow ci` 等待推送的提交通过检查。每次智能体运行都带有唯一的运行 ID，先前运行留下的报告不会被当成当前运行的结果。
 - **Issue 规范问题会提示，但不挡交付。** CI 会报告现有 issue 的标签和类型问题，但不会因此阻塞代码检查和 PR 合入。
-- **支持后台运行、机器人身份和用量统计。** 可以交互式运行监工，也能用 `apm-flow dispatch` 定时运行。用 `apm-flow permissions` 限定本地权限，用 GitHub App 区分智能体身份（令牌无法生成时直接报错，绝不悄悄退回你自己的登录），再通过 `apm-flow stats` 查看各角色的工时、用量和估算成本。
-- **一条命令初始化并发现仓库。** `apm-flow setup` 检查环境、写入配置、同步标签、安装技能并运行 doctor。`apm-flow repos` 从本机注册表（`${XDG_CONFIG_HOME:-~/.config}/apm/repositories.json`）及可选的 `--scan` 目录列出本机所有已配置 APM 的仓库。
-- **可选的 Paseo 看板。** 按仓库查看任务、阻塞项和活跃智能体，打开 PR 摘要、批准具体提交或接受设计稿，也可以预览带截图的新需求和查看用量统计。
+- **引擎、负责判断的监工、机器人身份和用量统计。** 引擎自行运转整个流程；监工只回答引擎按规则无法决定的问题（`apm-flow overseer start`、`apm-flow decide`），并把你的长期指示记为规则（`apm-flow rules add`）。某家服务商的用量超过 `quota.pausePercent` 时，引擎会暂停它，直到额度窗口重置。每个角色有一份按能力列出的权限策略，按智能体分别编译（`apm-flow permissions policy`），权限代理批准策略内的请求（包括 `git log | head`、`ls x 2>/dev/null` 这类常见的只读命令行）、拒绝角色明显不该做的事，其余交给你决定（“始终允许”会记一条授权），用 GitHub App 区分智能体身份（令牌无法生成时直接报错，绝不悄悄退回你自己的登录），再通过 `apm-flow stats` 查看各角色的工时、用量和估算成本。
+- **一条命令初始化并发现仓库。** `apm-flow setup` 检查环境、写入配置、同步标签、安装技能并运行 doctor。`apm-flow repos` 从本机注册表（`${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repositories.json`）及可选的 `--scan` 目录列出本机所有已配置 APM 的仓库。
+- **配置档（profile）与运行时覆盖。** 运行策略放在检出目录之外的本地配置档里，用 `apm-flow profile use <name>` 一步切换；仓库可以提供模板供复制（`apm-flow profile new <name> --from repo:<template>`，工具包自带 `balanced`、`claude-only`、`codebuddy-only`、`frugal`）。用 `apm-flow override` 临时改一个值，用 `apm-flow pause` 暂停派发，用 `apm-flow defer` 带原因推迟 Issue，用 `apm-flow config explain` 查看每个值来自哪一层。`.github/apm.yml` 不再被读取：`apm-flow migrate` 一次性导入它和 v1 状态文件（暂停、冷却、推迟、保留、仍在运行的智能体；其 Issue 或 PR 已关闭的工作不会重新启动），并删除已废弃的键（例如 `dispatch` 定时任务）且附上说明；仓库事实仍只写在该文件里时会拒绝迁移（[详情](docs/configuration.md#profiles-overrides-and-the-runtime-layer)）。
+- **可选的 Paseo 看板。** 按仓库查看任务、阻塞项和活跃智能体，在 **APM** 面板里查看引擎状态（运行中、已暂停，或因额度暂停及恢复时间）、处理等你回应的事项（决策、权限请求）并修改运行设置，打开 PR 摘要、批准具体提交或接受设计稿，也可以预览带截图的新需求和查看用量统计。
 
 ## 快速开始
 
@@ -53,7 +54,7 @@ apm-flow setup
 
 `setup` 会初始化配置、同步 GitHub 标签、安装检测到的智能体技能，并运行 `apm-flow doctor`。看到 `STOP` 时，按提示处理后再跑一次。安装完重启智能体会话，在新会话里让它运行 `apm-setup` 技能。依赖版本、固定版本安装和常见问题见 [安装指南](docs/setup.md)。
 
-想交互式运行，可以在仓库中启动 `APM_ROLE=overseer claude`，然后让它运行监工。想在后台定时跑，可以配置 `apm-flow dispatch`。如果要让 GitHub 清楚区分你和智能体做的操作，可以配置 GitHub App 机器人身份；若无法生成令牌，智能体会报错而不会退回你自己的登录。见 [运行监工与后台调度](docs/overseer.md)和 [GitHub App 身份](docs/bot-identity.md)。
+引擎在装有 APM 插件的 Paseo 里运行，自动为每个仓库推进。想和它沟通，就在仓库里启动监工会话（`APM_ROLE=overseer claude`，再让它运行监工）：`apm-flow overseer start` 认领仓库，并在一屏里列出所有需要判断的事项。如果要让 GitHub 清楚区分你和智能体做的操作，可以配置 GitHub App 机器人身份；若无法生成令牌，智能体会报错而不会退回你自己的登录。见 [运行引擎与监工](docs/overseer.md)和 [GitHub App 身份](docs/bot-identity.md)。
 
 ## 可选的可视化界面
 
@@ -80,8 +81,9 @@ paseo plugin update apm --ref v<version>
 | 安装、升级和排查 | [安装指南](docs/setup.md) |
 | 任务状态、评审、验证与合入 | [工作流](docs/workflow.md) |
 | 模型路由、额度、并发和仓库配置 | [配置](docs/configuration.md) · [单个 Claude 订阅的配置与停派线](docs/configuration.md#single-claude-subscription) |
-| 监工、watch、后台调度、统计与部署台账 | [运行智能体](docs/overseer.md) · [部署台账](docs/deploy.md) |
-| 后台运行权限与机器人身份 | [权限](docs/headless-permissions.md)、[GitHub App](docs/bot-identity.md) |
+| 引擎、监工、额度和统计 | [运行智能体](docs/overseer.md) |
+| 引擎：由看板引擎宿主启动的 Paseo 工作智能体、`apm-flow start`、运行登记、统一准入（`apm-flow admit`）、报告收取（先最后一条消息，再 `.apm/outbox/`）并以 bot 身份发布、验证者超时、信号队列、决策请求（`apm-flow decide`）、`apm-flow engine` | [运行智能体](docs/overseer.md#engine-core) · [规范](workflow/spec/engine.md) |
+| 权限（角色策略、权限代理、预检：`apm-flow doctor`、`apm-flow identity check`）与机器人身份 | [权限](docs/headless-permissions.md) · [规范](workflow/spec/permissions.md)、[GitHub App](docs/bot-identity.md) |
 | 设计评审与 Figma | [设计评审](docs/figma-design-review.md) |
 | 反馈、开发和版本发布 | [开发指南](docs/development.md) |
 

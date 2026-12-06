@@ -17,14 +17,14 @@ If `npm install -g` fails with a permissions error (EACCES), your Node.js was in
 `apm-flow setup` does the rest in order:
 1. It checks the tools, your `gh` sign-in and your push access.
 2. It writes the config (`apm-flow init`), syncs the labels (`apm-flow labels sync`, or `--prune` with `--prune-labels`), and installs the skills for the agent CLIs it finds (`--provider` to choose).
-3. It runs `apm-flow doctor`.
+3. It runs `apm-flow doctor`, which includes the engine's preflight: identity, a Paseo version that meets the plugin's requirement, hook commands that point at files that exist, role policies that compile, and a fresh engine ([permissions.md](../workflow/spec/permissions.md)).
 
 When something needs you, it stops with `STOP` and says exactly what to do. Do it, then run `apm-flow setup` again; what it already did is kept.
 
 When it passes, it ends with **What is left**, only the items that apply, in order:
 1. Restart your agent sessions, so they load the new skills.
 2. In a new session, say "Run the apm-setup skill". It confirms the repository's settings with you and fills in the verifier memory from your `AGENTS.md`.
-3. Commit the new `.github` files on a branch and open a PR; the apm-setup skill does this. Your own `.github/apm.yml` stays uncommitted.
+3. Commit the new `.github` files on a branch and open a PR; the apm-setup skill does this. Your own settings live in your local profile, outside the checkout.
 4. Optional: remove unused unlisted GitHub labels if any were kept (`apm-flow labels sync --prune`, or rerun `apm-flow setup --prune-labels`).
 5. Give your agents a [bot identity](bot-identity.md).
 

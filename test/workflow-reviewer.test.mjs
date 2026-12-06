@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { settlePr } from "../workflow/lib/dispatch.mjs";
 import { ensureReviewer, hasRequestedReviewer, intendedReviewer } from "../workflow/lib/ops.mjs";
 
 // A fake gh: `view` answers `gh pr view`, `post` answers the requested_reviewers POST (or throws), and every call is recorded.
@@ -68,34 +67,4 @@ test("ensureReviewer never requests the PR author, skips closed PRs and returns 
   assert.equal(ensureReviewer(config, fakeGh(), 5, open({ state: "MERGED" })).status, "skipped");
   const refused = fakeGh({ post: Object.assign(new Error("x"), { stderr: "Reviews may only be requested from collaborators\nmore" }) });
   assert.deepEqual(ensureReviewer(config, refused, 5, open()), { status: "failed", reviewer: "Frees0u1", reason: "Reviews may only be requested from collaborators" });
-});
-
-test("settlePr moves an open PR to its waiting state and restores the review request", () => {
-  const log = [];
-  const gh = fakeGh({ view: open(), post: { requested_reviewers: [{ login: "Frees0u1" }] } });
-  settlePr(config, gh, 7, (m) => log.push(m));
-  assert.deepEqual(gh.states, [[7, "PendingReview"]]);
-  assert.equal(posts(gh).length, 1);
-  assert.deepEqual(log, ["restored review request for Frees0u1 on PR #7"]);
-
-  const draft = fakeGh({ view: open({ isDraft: true, reviewRequests: [{ login: "Frees0u1" }] }) });
-  settlePr(config, draft, 8);
-  assert.deepEqual(draft.states, [[8, "PendingDesign"]]);
-  assert.equal(posts(draft).length, 0);
-});
-
-test("settlePr with request: false (a revise still owed) moves the label but asks nobody to look", () => {
-  const gh = fakeGh({ view: open(), post: { requested_reviewers: [{ login: "Frees0u1" }] } });
-  settlePr(config, gh, 7, () => {}, { request: false });
-  assert.deepEqual(gh.states, [[7, "PendingReview"]]);
-  assert.equal(posts(gh).length, 0);
-});
-
-test("settlePr leaves a closed PR alone and logs a failed read", () => {
-  const closed = fakeGh({ view: { state: "CLOSED", author: { login: "bot" } } });
-  settlePr(config, closed, 7);
-  assert.deepEqual(closed.states, []);
-  const log = [];
-  settlePr(config, fakeGh({ view: Object.assign(new Error("x"), { stderr: "HTTP 502" }) }), 7, (m) => log.push(m));
-  assert.deepEqual(log, ["could not read PR #7: HTTP 502"]);
 });

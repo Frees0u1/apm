@@ -11,20 +11,18 @@ import {
   allParticipatingProviders,
   applyPermissionMode,
   discoverableProviders,
-  filterAgyQuota,
   isUnsandboxed,
-  parseAgyQuota,
   PROVIDERS,
   resolveProvider,
   roleProviders,
 } from "../workflow/lib/providers.mjs";
 import { reviewProviders, reviewTool } from "../workflow/lib/review.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
-import { backlogBudget, quotaGate, selectProvider } from "../workflow/lib/watch.mjs";
+import { useLocalProfile } from "./profile-helper.mjs";
 
 const baseYaml = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
 
-test("agy provider: built-in safe defaults, permission mode mapping and quota parsing", () => {
+test("agy provider: built-in safe defaults and permission mode mapping", () => {
   assert.ok(PROVIDERS.agy, "agy must be a built-in provider");
   assert.equal(isUnsandboxed(PROVIDERS.agy.command), false);
   assert.equal(commandPassesEffort(PROVIDERS.agy.command), false, "built-in agy command must not pass --effort");
@@ -36,44 +34,6 @@ test("agy provider: built-in safe defaults, permission mode mapping and quota pa
   const safeClaude = applyPermissionMode(PROVIDERS.claude.command, PROVIDERS.claude, "accept-edits");
   assert.equal(safeClaude[safeClaude.indexOf("--permission-mode") + 1], "acceptEdits");
 
-  const sample = [
-    "Quota:",
-    "Gemini Models          Weekly Limit Remaining     98%   2026-12-11 23:02 +08",
-    "Gemini Models          Five Hour Limit Remaining  15%   2026-12-05 04:02 +08",
-    "Claude and GPT models  Weekly Limit Remaining     100%  1970-01-01 07:30 +0730",
-    "Claude and GPT models  Five Hour Limit Remaining  100%  1970-01-01 07:30 +0730",
-  ].join("\n");
-  const parsed = parseAgyQuota(sample);
-  assert.equal(parsed.error, null);
-  assert.deepEqual(
-    parsed.windows.map((w) => [w.name, w.usedPercent, w.resetsAt !== null]),
-    [
-      ["gemini:7d", 2, true],
-      ["gemini:5h", 85, true],
-      ["claude-gpt:7d", 0, false],
-      ["claude-gpt:5h", 0, false],
-    ],
-  );
-  const geminiOnly = filterAgyQuota(parsed, PROVIDERS.agy);
-  assert.deepEqual(geminiOnly.windows.map((w) => w.name), ["gemini:7d", "gemini:5h"]);
-  const claudeOnly = filterAgyQuota(parsed, { tiers: { deep: "claude-opus-5-5-high" }, models: {}, roles: {} });
-  assert.deepEqual(claudeOnly.windows.map((w) => w.name), ["claude-gpt:7d", "claude-gpt:5h"]);
-
-  // Piped non-TTY format (TSV + ISO-8601 UTC timestamps).
-  const tsv = [
-    "Gemini Models\tWeekly Limit Remaining\t92%\t2026-12-11T15:02:57Z",
-    "Gemini Models\tFive Hour Limit Remaining\t70%\t2026-12-04T20:02:57Z",
-    "Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z",
-  ].join("\n");
-  const parsedTsv = parseAgyQuota(tsv);
-  assert.deepEqual(
-    parsedTsv.windows.map((w) => [w.name, w.usedPercent, w.resetsAt !== null]),
-    [
-      ["gemini:7d", 8, true],
-      ["gemini:5h", 30, true],
-      ["claude-gpt:7d", 0, false],
-    ],
-  );
 });
 
 test("efforts: resolves override, role, label, tier and default for --effort providers, and model-implied depth for agy", () => {
@@ -171,65 +131,14 @@ test("config validation: dispatch.providers, dispatch.roles, permissionMode, eff
   }
 });
 
-test("multi-provider quota: automatic quota-wall fallback across role providers before pausing", () => {
-  const { config } = validateConfig(
-    overlay(parseConfig(baseYaml).config, {
-      dispatch: {
-        provider: "agy",
-        providers: ["agy", "claude"],
-        roles: { planner: ["claude", "agy"], implementer: ["agy", "claude"] },
-      },
-      quota: {
-        enabled: true,
-        pausePercent: 90,
-        providers: { claude: { pausePercent: 85 }, agy: { pausePercent: 90 } },
-      },
-    }),
-  );
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-mp-quota-"));
-  const writeQ = (name, usedPercent) => fs.writeFileSync(path.join(dir, `quota-${name}.json`), JSON.stringify({ windows: [{ name: "5h", usedPercent }], error: null, readAt: Date.now() }));
-
-  // Both healthy: each role gets its primary provider.
-  writeQ("agy", 40);
-  writeQ("claude", 30);
-  assert.equal(selectProvider(config, dir, "implementer").provider, "agy");
-  assert.equal(selectProvider(config, dir, "implementer").fallback, false);
-  assert.equal(selectProvider(config, dir, "planner").provider, "claude");
-  assert.equal(quotaGate(config, dir, "implementer"), "ok");
-  assert.equal(backlogBudget(config, dir).ok, true);
-
-  // agy hits its 90% wall: implementer automatically falls back to claude; planner still uses claude.
-  writeQ("agy", 95);
-  const implFallback = selectProvider(config, dir, "implementer");
-  assert.equal(implFallback.provider, "claude");
-  assert.equal(implFallback.fallback, true);
-  assert.match(implFallback.reason, /agy exceeded.*falling back to claude/);
-  assert.equal(quotaGate(config, dir, "implementer"), "ok");
-  assert.equal(backlogBudget(config, dir).ok, true);
-
-  // claude also hits its 85% wall (custom per-provider limit!): now both are full -> paused.
-  writeQ("claude", 86);
-  const allFull = selectProvider(config, dir, "implementer");
-  assert.equal(allFull.provider, null);
-  assert.match(quotaGate(config, dir, "implementer"), /^paused:/);
-  assert.ok(fs.existsSync(path.join(dir, "PAUSED")));
-  assert.equal(backlogBudget(config, dir).ok, false);
-
-  // Per-provider override resumes claude without changing agy.
-  fs.rmSync(path.join(dir, "PAUSED"));
-  fs.writeFileSync(path.join(dir, "override-claude.json"), JSON.stringify({ until: Date.now() + 3600_000 }));
-  assert.equal(selectProvider(config, dir, "planner").provider, "claude");
-  assert.equal(selectProvider(config, dir, "implementer").provider, "claude");
-  assert.equal(quotaGate(config, dir, "implementer"), "ok");
-});
-
-test("cli: quota set edits .github/apm.yml directly and clears PAUSED; model --json reports effort and permissionMode", () => {
+test("cli: quota set edits the active local profile; model --json reports effort and permissionMode", () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-cli-mp-"));
   const stateHome = path.join(repo, ".state");
   spawnSync("git", ["init", "-q"], { cwd: repo });
   spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/widgets.git"], { cwd: repo });
   fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
   fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), baseYaml);
+  const profile = useLocalProfile(repo).profileFile("default");
   const run = (...args) =>
     spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], {
       cwd: repo,
@@ -243,7 +152,7 @@ test("cli: quota set edits .github/apm.yml directly and clears PAUSED; model --j
 
   r = run("quota", "set", "--provider", "agy", "--pause", "92");
   assert.equal(r.status, 0, r.stderr);
-  const personal = fs.readFileSync(path.join(repo, ".github", "apm.yml"), "utf8");
+  const personal = fs.readFileSync(profile, "utf8");
   assert.match(personal, /pausePercent:\s*92/);
 
   const bad = run("quota", "set", "--pause", "105");
@@ -271,59 +180,8 @@ test("cli: quota set edits .github/apm.yml directly and clears PAUSED; model --j
 
   const rPool = run("quota", "set", "--provider", "agy:gemini", "--pause", "88");
   assert.equal(rPool.status, 0, rPool.stderr);
-  assert.match(fs.readFileSync(path.join(repo, ".github", "apm.yml"), "utf8"), /agy:gemini[\s\S]*pausePercent:\s*88/);
-});
-
-test("provider pools: agy:gemini and agy:claude-gpt track separate quota buckets from one cached agy usage file", () => {
-  const { config, errors } = validateConfig(
-    overlay(parseConfig(baseYaml).config, {
-      dispatch: {
-        provider: "agy:gemini",
-        providers: ["agy:gemini", "agy:claude-gpt", "claude"],
-        roles: {
-          planner: ["claude", "agy:claude-gpt", "agy:gemini"],
-          implementer: ["agy:gemini", "agy:claude-gpt", "claude"],
-          reviewer: ["claude"],
-        },
-      },
-      quota: {
-        enabled: true,
-        pausePercent: 90,
-        providers: { "agy:gemini": { pausePercent: 85 }, "agy:claude-gpt": { pausePercent: 90 }, claude: { pausePercent: 90 } },
-      },
-    }),
-  );
-  assert.deepEqual(errors, []);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-pool-quota-"));
-  // One cached agy probe holds both buckets: gemini is at 88% (over agy:gemini's 85% limit), claude-gpt is at 10%.
-  fs.writeFileSync(
-    path.join(dir, "quota-agy.json"),
-    JSON.stringify({
-      windows: [
-        { name: "gemini:5h", group: "gemini", usedPercent: 88, resetsAt: null },
-        { name: "claude-gpt:5h", group: "claude-gpt", usedPercent: 10, resetsAt: null },
-      ],
-      error: null,
-      readAt: Date.now(),
-    }),
-  );
-  fs.writeFileSync(path.join(dir, "quota-claude.json"), JSON.stringify({ windows: [{ name: "5h", usedPercent: 95, resetsAt: null }], error: null, readAt: Date.now() }));
-
-  // implementer: agy:gemini (88% >= 85%) falls back to agy:claude-gpt (10% < 90%)!
-  const impl = selectProvider(config, dir, "implementer");
-  assert.equal(impl.provider, "agy:claude-gpt");
-  assert.equal(impl.fallback, true);
-  // planner: claude (95% >= 90%) falls back to agy:claude-gpt (10% < 90%)!
-  const plan = selectProvider(config, dir, "planner");
-  assert.equal(plan.provider, "agy:claude-gpt");
-  assert.equal(plan.fallback, true);
-  assert.equal(quotaGate(config, dir, "implementer"), "ok");
-
-  // Model lists on pools resolve cleanly.
-  const gem = resolveProvider(config, "agy:gemini");
-  assert.deepEqual(gem.models.S, ["gemini-4-neon-medium", "gemini-4-carbon-high"]);
-  assert.deepEqual(gem.models.M, ["gemini-4-neon-medium", "gemini-4-neon-high"]);
-  assert.deepEqual(gem.models.L, ["gemini-4-neon-xhigh", "gemini-4-neon-high"]);
+  assert.match(fs.readFileSync(profile, "utf8"), /agy:gemini[\s\S]*pausePercent:\s*88/);
+  assert.equal(fs.existsSync(path.join(repo, ".github", "apm.yml")), false);
 });
 
 test("doctor: warns when a configured agy command passes --effort with a depth-suffixed model", () => {
@@ -341,15 +199,14 @@ test("doctor: warns when a configured agy command passes --effort with a depth-s
   };
 
   // Built-in agy defaults: no agy.effort warning.
-  fs.writeFileSync(path.join(repo, ".github", "apm.yml"), "dispatch:\n  provider: agy:gemini\n");
+  useLocalProfile(repo, { text: "dispatch:\n  provider: agy:gemini\n" });
   const clean = runDoctor({ cwd: repo, offline: true, probe });
   assert.equal(clean.some((c) => c.id.startsWith("agy.effort.")), false);
 
   // Overriding agy command with --effort alongside depth-suffixed models triggers a warning.
-  fs.writeFileSync(
-    path.join(repo, ".github", "apm.yml"),
-    'dispatch:\n  provider: agy:gemini\nproviders:\n  agy:\n    command: [agy, -p, "{prompt}", "--model={model}", "--effort={effort}", --mode, accept-edits]\n',
-  );
+  useLocalProfile(repo, {
+    text: 'dispatch:\n  provider: agy:gemini\nproviders:\n  agy:\n    command: [agy, -p, "{prompt}", "--model={model}", "--effort={effort}", --mode, accept-edits]\n',
+  });
   const warned = runDoctor({ cwd: repo, offline: true, probe });
   const w = warned.find((c) => c.id === "agy.effort.agy:gemini");
   assert.ok(w, "expected agy.effort.agy:gemini warning");

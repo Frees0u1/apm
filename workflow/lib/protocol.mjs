@@ -2,10 +2,7 @@
 
 import { hasMarker, PHASES, phaseOf } from "../../shared/markers.mjs";
 
-// Every state label the workflow knows. Verifying is optional: a repository whose label list lacks it still validates,
-// and nothing uses it there (workflow/spec/states.md section 1.2). The rest are required.
-export const STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked", "Verifying"];
-export const REQUIRED_STATES = STATES.filter((s) => s !== "Verifying");
+export const STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"];
 export const PR_STATES = ["Working", "PendingDesign", "PendingReview", "Blocked"];
 // The verifier's verdict on a PR's current head (group verdict, workflow/spec/labels.md); fixed names, like the states.
 export const VERDICT_LABELS = { pass: "Verdict:Pass", fail: "Verdict:Fail" };
@@ -130,8 +127,8 @@ export function backlogCandidates(issues, { open, skip = new Set(), linked = new
 
 // Agents other than implementers get their model by role. The lander is the implementer called back, so it keeps the
 // implementer's model (a fresh land or revise run uses the issue's model, as the implementer did).
-export const MODEL_ROLES = ["verifier", "reviewer", "planner", "deployer", "setup"];
-export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "lander", "deployer", "setup"];
+export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
+export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "lander", "setup"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
 
@@ -334,49 +331,6 @@ export function issueFromBranch(prefix, ref = "") {
   if (!ref.startsWith(prefix)) return null;
   const n = ref.slice(prefix.length);
   return /^\d+$/.test(n) ? Number(n) : null;
-}
-
-// Only the run's last lines count: a log that merely discusses quotas or 429s must not trigger a cooldown.
-const RATE_LIMIT_RE = /usage limit reached|hit your (?:[a-z0-9-]+ ){0,2}limit\b|rate[_ ]limit(?:ed|_error| exceeded| reached)|429 too many requests|quota exceeded|resource_exhausted/i;
-const tailLines = (text) => String(text || "").trimEnd().split("\n").slice(-15);
-export const isRateLimited = (text) => tailLines(text).some((l) => RATE_LIMIT_RE.test(l));
-export function rateLimitReason(...texts) {
-  for (const text of texts) {
-    const line = tailLines(text).findLast((l) => RATE_LIMIT_RE.test(l));
-    if (line) return line.trim().replace(/\s+/g, " ").slice(0, 120);
-  }
-  return "usage limit reached";
-}
-
-// Provider messages such as "try again at 11:18 PM", "try again at Dec 4th, 2026 11:09 PM" (local time),
-// "usage limit reached|<epoch>" or ISO-8601 "resets at 2026-12-05T15:00:00Z".
-const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-const hour24 = (h, ap) => (ap.toLowerCase() === "p" ? (h % 12) + 12 : h % 12);
-export function parseRetryAt(text, now = new Date()) {
-  const s = String(text || "");
-  const epoch = s.match(/usage limit reached\|(\d{13}|\d{10})\b/i);
-  if (epoch) {
-    const n = Number(epoch[1]);
-    if (Number.isFinite(n) && n > 0) return epoch[1].length === 13 ? n : n * 1000;
-  }
-  const iso = s.match(/(?:try again at|resets? at|retry after)\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))/i);
-  if (iso) {
-    const ms = Date.parse(iso[1]);
-    if (Number.isFinite(ms)) return ms;
-  }
-  const dated = s.match(/(?:try again|resets?) at ([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\s+(\d{1,2}):(\d{2})\s*([ap])m\b/i);
-  if (dated) {
-    const month = MONTHS.indexOf(dated[1].slice(0, 3).toLowerCase());
-    const [day, year, h, min] = [2, 3, 4, 5].map((i) => Number(dated[i]));
-    if (month < 0 || day < 1 || day > 31 || h < 1 || h > 12 || min > 59) return null;
-    return new Date(year, month, day, hour24(h, dated[6]), min).getTime();
-  }
-  const m = s.match(/(?:try again|resets?) at (\d{1,2}):(\d{2})\s*([ap])m\b/i);
-  if (!m || Number(m[1]) < 1 || Number(m[1]) > 12 || Number(m[2]) > 59) return null;
-  const at = new Date(now);
-  at.setHours(hour24(Number(m[1]), m[3]), Number(m[2]), 0, 0);
-  if (at <= now) at.setDate(at.getDate() + 1);
-  return at.getTime();
 }
 
 // Tracking issues list children as `- [ ] #12`; tick the ones that are closed. Returns { body, children }.

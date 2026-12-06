@@ -1,0 +1,279 @@
+# Engine: run registry, admission, signals, decisions, snapshot
+
+Status: architecture v2 (engine core, Paseo backend, launcher, engine host, delivery and publisher, permission broker). Design: [docs/architecture-v2/03](../../docs/architecture-v2/03-lifecycle-architecture.md) sections 3.2, 3.3 and 3.5. Code: [`workflow/lib/engine/`](../lib/engine/).
+
+The engine is deterministic code with no LLM context. It owns the loop that today lives in the overseer's head: read state once per tick, decide by rule, start runs, collect their results and ask for a judgment only when a rule says so. The core has no Paseo import; backends are adapters behind one interface.
+
+The run registry is the only record of runs. `status` and `engine runs` read it. Only the engine creates runs, and only the engine starts workers: as Paseo agents, through the launcher. The board's engine host runs one tick per repository every interval (below); `apm-flow engine tick` runs one pass from the shell; without `--paseo` it starts nothing, and admitted work becomes a `ready` signal.
+
+`apm-flow migrate --apply` imports the v1 ledger once: each `running` line in `agents.md` (and archived `previous/*/agents.md`), newest per issue or PR and role, becomes a run in state `lost` with backend `{ kind: "v1", agentId }`, so it is routed like any lost run ([config.md](config.md)); a retry of one whose issue or PR is closed is dropped (Fill, below).
+
+## Files
+
+All in the repository's state directory (`apm-flow state`). They belong to the repository, not to an overseer: `overseer claim` never moves them.
+
+| File | Content |
+|---|---|
+| `runs/<run>.json` | one record per run, written atomically under a per-run mutex |
+| `events.jsonl` | append-only log: run transitions (`kind: run`), field updates (`run.update`), signals, acks, decisions and answers. Past 8 MiB it becomes `events.1.jsonl` (one previous generation kept) and a new log starts |
+| `signals/<key>.json` | the durable signal queue |
+| `decisions/<id>.json` | decision requests and their answers |
+| `queue.json` | jobs routing made that could not start yet (capacity, quota, a hold), or that were admitted without a launcher and wait for a run; retried every tick |
+| `engine.lease` | the single-engine lease: `host`, `pid`, `at` of the tick in progress |
+| `snapshot.json` | the last GitHub snapshot |
+| `usage.json` | the last usage report Paseo gave per provider: `{ v, at, providers: { <paseo id>: { status, fetchedAt, windows: [{ id, label, usedPct, resetsAt }], error } } }` (Quota, below) |
+| `overseer.json` | the overseer session's claim (`id`, `host`, `since`, `seen`, `paseoAgentId` inside Paseo) and the overseer agent the engine started (`agent: { kind, agentId, at }`) |
+| `engine.json` | health: `host`, `pid`, `lastTick`, `durationMs`, `error`, `runs` (count per state), `snapshotAt`, `intervalSeconds` |
+
+## Run record
+
+```json
+{
+  "v": 2, "run": "a0a289520cd1", "repo": "acme/widgets",
+  "ref": { "issue": 100, "pr": 137 }, "role": "verifier", "phase": "verify", "attempt": 2,
+  "state": "running",
+  "startedBy": { "kind": "engine", "cause": "<run or decision id>" },
+  "backend": { "kind": "paseo", "agentId": "…" },
+  "provider": "codebuddy", "model": "deepseek-v4-pro", "thinking": "high",
+  "permission": { "policy": "review", "caps": ["read", "gh-read", "test"], "mode": "auto" },
+  "times": { "admitted": "…", "starting": "…", "started": "…", "ended": null, "reported": null, "published": null, "recorded": null, "updated": "…" },
+  "note": null, "result": null, "delivery": null, "routed": null
+}
+```
+
+`role` is one of `implementer`, `lander`, `verifier`, `planner`, `reviewer`, `setup`. `phase` defaults from the role (`implement`, `land`, `verify`, `plan`, `review`, `setup`); an implementer's revise run has phase `revise`. `cwd` is the agent's worktree (the backend's; the launcher's only for a run without a worktree of its own), where the outbox is read. `result` is the run's report (the `apm-report` envelope, [report.md](report.md)); `delivery` says where it came from (`source`: `last-message` or `outbox`, `path`, `text`: the details and the block), the sources `checked`, how often the agent was re-asked (`asks`), when (`askedAt`) and which turn failed (`failedTurn`), and the publisher's result (`published`) or its last error (`publishError`). `permissions` maps each permission request the broker saw to its decision (`approve`, `deny`, `pending`); `asks` holds the requests still pending for the maintainer (`subject`, the `rule` that left it pending, the proposed grant `pattern`, `at`), which the board's panel lists.
+
+## States
+
+| State | Meaning | Next |
+|---|---|---|
+| `queued` | admitted (`admit()` passed), waiting for the launcher; the design's `admitted` | `starting`, `failed`, `cancelled` |
+| `starting` | the launcher called the backend | `running`, `waiting`, `ended`, `failed`, `lost`, `cancelled` |
+| `running` | the backend confirmed the run | `waiting`, `ended`, `lost`, `cancelled` |
+| `waiting` | running, but a permission request or a question is pending | `running`, `ended`, `lost`, `cancelled` |
+| `ended` | the turn completed or the process exited; the report is being collected | `reported`, `no_report`, `running` (re-asked), `cancelled` |
+| `reported` | a valid report was found | `published`, `recorded`, `cancelled` |
+| `published` | the report is on GitHub with its labels (the publisher, below) | `recorded` |
+| `recorded` | routing was applied | terminal |
+| `failed` | the start failed | terminal |
+| `lost` | the backend has no agent for the run and no end was seen | terminal |
+| `no_report` | ended, and no report after every source and re-ask | terminal |
+| `cancelled` | stopped on purpose | terminal |
+
+Rules:
+
+- A run with no backend handle (a backend `kind` and an `agentId`) cannot be `running` or `waiting`.
+- Several runs of one role on one issue coexist. Routing looks at the newest by `attempt`.
+- `lost`, `no_report` and `failed` are never silent: a tick retries them within the retry budget (default 1 retry) or opens a decision request, and queues a `run` signal. Until a tick has routed them, `status` lists them under "Runs needing attention".
+- Every state change appends one event to `events.jsonl`.
+
+## Admission
+
+`admit(job)` (`engine/admit.mjs`) is the one gate for every start path: the engine's fill step and `apm-flow admit`. A job is `{ role, issue?, pr?, phase?, provider?, model?, effort?, force?, continuation? }`. It returns `{ ok, provider, model, thinking, permission, reasons[], notes[], paseo, job }`; `reasons` lists every gate that refused, not only the first.
+
+Its inputs are the run registry, the config v2 runtime layer (`runtime.json`: pauses, holds, deferrals; [config.md](config.md)) and the effective config (capacity, providers, models). An unreadable `runtime.json` refuses everything until it is fixed.
+
+Gates, in order:
+
+1. **Pause**: a `pause` entry without a provider stops everything.
+2. **Duplicate**: a live registry run (`queued`, `starting`, `running`, `waiting`) of the same role on the same target.
+3. **Capacity per role**: live registry runs of the role, nothing else (a `Working` label on GitHub takes no slot; a `Working` issue without a run is an orphan, below). Caps: `dispatch.capacity.<role>`, else implementer `dispatch.maxImplementers` and planner 2, verifier 3, reviewer 4, lander 1, setup 1.
+4. **Dependencies and deferrals** (implementer, planner): issues named by `dependsPattern` in the body that are still open; a `defer` entry for the issue (a label condition counts until the issue has a matching label). **Holds**: a `hold` entry whose number is the job's issue or PR.
+5. **Providers**: a named `provider` must be in the role's providers (`dispatch.roles`, else `dispatch.providers`, else `dispatch.provider`), unless `force`, and is never swapped. A provider `pause` (a rate-limit cooldown is one) refuses a named provider, `force` or not; without a named provider the first one that is not paused (and, when the caller passes a provider status, has quota) wins, with a `fallback to …` note saying why the earlier ones were skipped. `force` ignores quota, never a pause. Admission reads cached quota only, it never starts a probe. `engine panel` reports the same status per provider.
+
+Model and thinking come from the issue's labels for implementers and landers, and from `providers.<name>.roles` for the other roles; `--model` and `--effort` override. `paseo` holds the same in Paseo terms (provider `agy` is `antigravity`, `codebuddy` is `codebuddy-code`; Claude aliases resolve to full ids; agy's effort suffix becomes the thinking level; CodeBuddy thinking is `enabled` or `high`). `permission` is `{ policy, caps, mode }`: the role's policy (`read`, `review`, `implement`, `land`, `overseer`), its capabilities with the active profile's override, and the mode the policy compiler chooses for the provider ([permissions.md](permissions.md)).
+
+## Signal queue
+
+`signals/` holds one file per key: `{ key, kind, text, ref, at, queued, ack }`. Kinds: `github`, `run`, `decision`, `ready`, `quota`, `engine`, `permission` (a request the broker left for the maintainer, [permissions.md](permissions.md)), `merged`.
+
+- Keys: GitHub signals use the `ack` form (`<n>:<signal>`, `<n>:comment@<time>`); engine signals use `run:<id>:<status|state>`, `decision:<id>`, `permission:<run>:<request id>`, `merged:pr-<n>` and `ready:<role>:pr-<n>` (a job on a PR) or `ready:<role>:issue-<n>`. Key files percent-encode capitals and dots, so keys that differ only in case never share a file on a case-insensitive file system.
+- **Dedupe.** Enqueueing a key that is already queued, acked or not, changes nothing, unless the new signal names an `at` newer than the queued one: the same situation came back, and the signal reopens.
+- **Ack.** `apm-flow engine ack <key>...` acks a signal. Acking twice keeps the first ack.
+- **Prune.** A tick drops acked `github` and `ready` signals whose situation is gone, so the same situation later wakes again.
+- **Ready signals.** A `ready` signal is queued only when `admit()` passed, so a free slot exists. Work refused for capacity never wakes anyone (#138).
+
+## Decision requests
+
+`decisions/<id>.json`: `{ id: "d-<n>", key, question, options: [{ id, label }], ref, run, status: open|answered|applied, answer }`.
+
+- **One per situation.** While a request with the same `key` is open, no second one is made.
+- **Answer.** `apm-flow decide <id> <option> [--note <text>] [--by <who>]` answers it; option ids match case-insensitively. The answer records `by`: `--by` (the board passes the maintainer's gh login), else the overseer's Paseo agent id, else the local user.
+- **Apply.** The next tick applies the answer once and marks the request `applied`. For a run's request: `A` retries it as the next attempt, `B` queues a `decision` signal for the maintainer, `C` drops it.
+- **Brief.** `describeDecision()` is the text sent to the overseer: `Decision d-17: <question> Options: A …, B …. Answer with apm-flow decide d-17 <A|B> [--note ...].`
+
+## Tick
+
+`tick(engine)` runs these steps under the single-engine lease (`engine.lease`): a second tick while one runs returns `skipped: "lease"` and does nothing (`engine tick` prints who holds it). A lease is taken over when its holder's process is gone (same host) or it is older than 10 minutes. Each step catches its own error; `engine.json` names the step that failed, and the other steps still run.
+
+1. **Snapshot.** Refresh `snapshot.json` (below), or use the cached one.
+2. **Reconcile.** For each backend, list its agents by the `apm.repo` label and compare them with the live runs (`starting`, `running`, `waiting`):
+   - no agent: the run is `lost` (a run still `starting` gets a 2-minute grace);
+   - a pending permission: first the **permission broker** ([permissions.md](permissions.md)) decides each request it has not seen, with the run's worktree and the repository as its context: an approve or a deny is answered on the backend (`respondToPermission`) and no longer holds the run; a pending one queues a `permission` signal and leaves the request for the maintainer. While any request is left, the run is `waiting`; once the maintainer answers it in Paseo, the next tick moves the run back to `running`. Each request is answered once (`permissions` on the run); a pending one is decided again each tick and answered as soon as a grant or the policy covers it;
+   - running: `running`;
+   - idle, closed, archived or error: `ended`.
+
+   Hook events are hints only (spike S1): they are lost while the plugin reloads, so the listing on every tick decides.
+   Then the **verifier timeout**: a live verifier run older than `verifier.timeoutMinutes` (default 20) since it started (its `started` time; a `starting` run without one counts from `starting`, else `admitted`) is archived on its backend and becomes `lost` with the note `timed out after <n> min`, so routing retries it or asks.
+   Then the **orphans**: a `Working` issue in the snapshot that no implementer or planner run of the registry covers (a v1 orphan, a label set by hand) is adopted once as a `lost` implementer run (`startedBy.kind` `orphan`, `revise` when the issue has an open agent PR, else `implement`). Routing never retries an orphan by itself: it opens a decision request, because the work may no longer be wanted.
+   Then **closed work**: a live run (`queued` to `waiting`) other than a lander whose PR is no longer open (merged or closed) or whose issue is closed, as the snapshot shows for 2 minutes in a row (`goneAt` on the run), is stopped: its agent is archived and the run becomes `cancelled` (`run.cancel` by `engine`, with the reason). A lander closes its own work and ends by itself.
+3. **Collect.** For an `ended` run, the two delivery sources in order (below, "Delivery"); a valid report makes the run `reported`. A block whose `run`, `issue` or `pr` names another run, issue or PR does not count; a last message that is only the JSON envelope counts too (Codex under `outputSchema`).
+   - Without one, the agent is re-asked (up to 2 times; the run goes back to `running`). After that the run is `no_report`, with the sources checked.
+   - A re-asked agent whose last turn is still the one that failed is left alone until a newer turn arrives (at most the 2-minute start grace), so a backend that still lists it idle does not burn both re-asks in one go.
+4. **Publish.** The publisher (below) puts each `reported` run's report on GitHub; the run becomes `published`. A run that fails to publish stays `reported` with `delivery.publishError` and `delivery.publishFailures`, the tick's health names it, and every tick tries again; the other runs still publish. From the third failure in a row the tick queues one `run` signal `run:<id>:publish-failing` naming the error, so the maintainer hears of it; the run still waits for publishing to work (no decision: there is nothing to choose but to fix GitHub access).
+5. **Route.** The routing table ([report.md](report.md)) applies to each report once (`routed`), and each result is queued as a `run` signal. With a publisher, a report is routed once it is `published` (a revise reads it on GitHub); without one (tests), once `reported`.
+   - `verify` queues a verifier job for the PR.
+   - `implementer` queues a revise job.
+   - `retry` queues the next attempt within the budget, else opens a decision.
+   - `lost`, `no_report` and `failed` runs are retried within the budget, else they open a decision.
+   - A published run becomes `recorded`.
+   - A lander's `done` becomes one `merged` event `{ repo, pr, issue, base, sha, files }` in `events.jsonl` and a `merged` signal, from the PR's facts on GitHub, and the issue's ended agents are archived ([landing.md](landing.md) section 3). Without the facts (GitHub unreachable) it waits for a later tick.
+   Before routing, the **quota** step reads usage from the backend (below, "Quota").
+   Then the **maintainer signals**: from the snapshot, a maintainer's `land` on a PR queues a lander, `revise` or `design-ok` an implementer phase, and a maintainer's reply on a `Blocked` issue resumes it (`implement` without a PR, else the phase its marker names, else `revise`). `/reject` is left to the maintainer and the overseer. A signal whose role already has a run on the same target admitted at or after the signal's time is done; nothing else is recorded. An issue or PR with a runtime `hold` gets nothing (admission refuses it).
+   Then the **PendingReview rule** (below) queues a verifier for every PendingReview PR that has neither a verdict for its head nor a verifier.
+6. **Fill.** First the queued jobs, then ready work from the snapshot (`PendingPick`, no agent PR, in pick order, not taken by an implementer run admitted since the issue last changed), each through `admit()`.
+   - With a launcher, an admitted job becomes a run: `queued`, then `starting`, then `create()` on the backend with what the launcher built (below), then `running`, or `failed` with the error.
+   - Without a launcher (`engine tick` without `--paseo`), an admitted job becomes a `ready` signal. A queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses no work.
+   - A job refused because the same run is live leaves the queue; any other refusal keeps it queued with its reasons.
+   - A retry (a continuation of a `lost`, `failed` or `no_report` run, or a decision's retry) is first checked against the snapshot: a lander or verifier retry that names only its issue (a migrated v1 lander) takes the issue's open PR from its branch. A retry whose issue or PR is not open waits; once a snapshot taken 2 minutes or more after it was queued still does not show it, it leaves the queue (`dropped` in the tick's result). Closed work is never started again.
+7. **Signals.** Queue run outcomes, ready work and the GitHub signals the snapshot shows; prune what is gone.
+8. **Overseer.** Brief the overseer agent on every open decision it has not been sent (below, "Overseer").
+9. **Health.** Write `engine.json`. The engine is stale when its last tick is older than three intervals (default interval 30 s).
+
+## Delivery
+
+Spec of [03 section 3.4](../../docs/architecture-v2/03-lifecycle-architecture.md#34-result-delivery); code: [`engine/delivery.mjs`](../lib/engine/delivery.mjs) and [`engine/publisher.mjs`](../lib/engine/publisher.mjs). The engine collects and publishes every report; a worker only has to produce it and never posts to GitHub itself.
+
+**The report contract.** The launcher appends it to every worker prompt: the report JSON Schema ([report.schema.json](report.schema.json)), the run id to put in the block (`"run": "<id>"`), the outbox path, and the rule that the engine publishes.
+
+**Sources, in order.** For an `ended` run:
+
+1. **The last message.** The last `apm-report` block in the agent's final assistant message (backend `lastTurn`). Provider output after the block is dropped.
+2. **The outbox file** `<worktree>/.apm/outbox/<run>/report.md`, for a report too long for a message or with artifacts (screenshots, logs) next to it: the details, then the block, as in a message. It is inside the worktree so every sandbox can write it; `apm-flow init` adds `/.apm/` to `.gitignore`, and the launch adds `/.apm/` to the repository's `info/exclude` (shared by its worktrees) so a repository set up earlier never commits it either. Only a regular file whose real path is inside the worktree is read (no symlinks out of it); files over 1 MiB are not read.
+
+A block counts only when it is valid and belongs to the run: the run's role, and its `run`, `issue` and `pr` where the block names them. The last message wins when both hold one. When neither does, the agent is re-asked with `send` (the message names the outbox) at most twice; then the run is `no_report`, its note gives the reason per source and `delivery.checked` lists them (`last message` and the outbox path, or `outbox (no worktree recorded for the run)`).
+
+**The publisher** runs inside the engine with the bot identity: with `identity: app`, `gh` runs with the App's installation token in `GH_TOKEN` (`identity.mjs`); otherwise as the person's own `gh` login. For each `reported` run it:
+
+1. validates the report against the envelope;
+2. replaces the agent's block with the validated report plus the run id, so a lenient block (without `v` or `next`, which collection completes) is posted complete and every strict reader (verdict labels, the PendingReview rule, a revise) parses it; the comment must parse strictly or nothing is posted. It posts `<!-- apm:report -->`, the details and the block on the PR, or on the issue when there is no PR (a run with neither, `setup`, posts nothing). Details are trimmed to fit one GitHub comment; the block always stays. **Idempotent:** when a trusted report comment (the same rule verdict reads use) naming this run is already there, nothing is posted again;
+3. for a verifier report on a PR, syncs the verdict label for the PR's current head ([report.md](report.md#verdict-labels)); for an implementer, planner or lander report of `needs-user` or `failed`, moves its issue to `Blocked` when it is open and not there yet ([states.md](states.md) section 5), so a worker that stopped before claiming the issue does not leave it `PendingPick` to be started again;
+4. archives the agent on its backend when the role's policy says so: always for `verifier`, `reviewer` and `lander`; for the other roles unless the status is `needs-user` or `failed`, so the maintainer can still open the agent. Once the agent is archived, the run's outbox folder is removed; otherwise it stays with the agent.
+
+Every GitHub write goes through one injected `gh` layer (`github.mjs` shape); tests use a fake. `apm-flow engine tick` publishes with the bot identity.
+
+**Verifier rules.**
+
+- **Timeout.** `verifier.timeoutMinutes` (default 20), counted from the run's `started` time (for a `starting` run without one, from `starting`, else `admitted`): past it, the agent is archived and the run is `lost` (`timed out after <n> min`), then retried within the budget or put to the overseer.
+- **Every PendingReview PR has a verdict for its head or a verifier.** For each open, non-draft PR in `PendingReview` (its own label, or its agent issue's), the engine queues a verifier job, which `admit()` then gates like any job, unless:
+  - a verifier run for the PR is live or still being delivered (`queued` to `published`);
+  - a lander run for the PR is live or still being delivered: the PR is being merged, and the lander's rebase pushes a new head;
+  - a verifier run's result, or a trusted `apm:report` on the PR, completed a verification of the current head (`pass`, `fail`, or `needs-user`, which waits on the maintainer);
+  - a verifier job for the PR is already queued or routed this tick;
+  - the newest verifier run for the PR, admitted after the head commit, was routed to a decision: the overseer decides, and a new head starts over.
+
+## Backend interface
+
+A backend (`engine/backend.mjs`) has `kind` and:
+
+| Method | Returns |
+|---|---|
+| `create(spec)` | the handle `{ kind, agentId, workspaceId?, cwd? }` (`cwd`: the agent's worktree, where the outbox is read; a backend that makes the worktree returns it). `spec`: `run`, `title` (`[apm:<role> PR #n] …` or `[apm:<role> #n] …`), `cwd`, `worktree`, `worktreeKey`, `prompt`, `outputSchema`, `provider`, `model`, `thinking` (Paseo terms), `mode`, `labels`, `metadata` (`apm.run`), `idempotencyKey` (= run id, so a retried create returns the same agent) |
+| `list({ labels, runs })` | `[{ handle, labels, status, pendingPermissions, requests, archived }]` for every agent carrying the labels; `status` is `initializing`, `running`, `idle`, `error` or `closed`; `requests` are the pending permission requests |
+| `status(handle)` | one agent in `list`'s shape, or null |
+| `lastTurn(handle)` | `{ id?, text, at }` or null: the final assistant message, the first delivery source |
+| `send(handle, text)` | continues the agent (a re-ask, an overseer brief) |
+| `respondToPermission(handle, requestId, response)` | answers a pending permission request (`{ behavior: "allow" \| "deny", message? }`) |
+| `archive(handle)` | archives the agent; the engine archives after `published`, never with `autoArchive` (spike S5) |
+| `usage()` (optional) | the provider accounts' usage windows (Paseo `providers.listUsage`, what `paseo usage ls` prints) |
+
+Every agent carries the labels `apm.repo`, `apm.role`, `apm.run`, and `apm.issue` / `apm.pr` when set.
+
+Paseo is the only backend v2 implements. `memory` is an in-memory fake for tests and the acceptance scenarios. Any other way to run an agent (a detached CLI process, a subagent inside another host) would implement this interface; none does, and nothing in the engine refers to one.
+
+## Paseo backend
+
+`engine/backends/paseo.mjs`, over the `@getpaseo/client` API.
+
+- **Connection.** The engine's own daemon connection (`server/paseo-connect.mjs`): `ws://$PASEO_LISTEN/ws` (default `127.0.0.1:6767`), authenticated with `$PASEO_HOME/local-credential` (default `~/.paseo`), read again on every connect because the daemon rewrites it when it starts. A hook never has to hand the engine an API (spike S1).
+- **create.** Labels `apm.repo`, `apm.role`, `apm.run`, `apm.issue`, `apm.pr`, plus `apm.worktree` (the launcher's worktree key); metadata `{ "apm.run": <run> }`; `idempotencyKey` = run id; never `autoArchive` (the engine archives after publishing, spike S5). The config is `provider/model` (an empty model is the first `isDefault` model of the provider's catalog), `thinkingOptionId`, and `modeId` when the provider lists a mode matching the APM permission mode (`accept-edits` or `acceptEdits`; otherwise the provider's default). `outputSchema` only for `codex` (spike S3): the launcher always builds the role's envelope and the backend drops it for every other provider.
+- **One worktree per issue.** When an earlier agent of the repository with the same `apm.worktree` key sits in a workspace that is still live, the new agent is created in that workspace (`workspaceId`, spike S5). Otherwise Paseo makes the worktree from the launcher's `worktree` and a workspace for it.
+- **list** reads agents by label, archived and background ones included. For reconcile it lists each live run's agents by its `apm.run` label, so the list stays small however many agents the repository has had; a list longer than 50 pages of 100 fails the step instead of being cut short (a run missing from a cut list would be marked `lost`); **lastTurn** reads `timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true })` and joins the final turn's assistant messages; **send**, **respondToPermission** and **archive** act on the agent.
+
+## Launcher
+
+`engine/launcher.mjs`: `build(job, decision, run)` returns what `create()` gets.
+
+- **Prompt.** The role's work, the rule to run each command as its own shell call, and the report contract: end the last message with one `apm-report` block naming `run`, `role`, `issue` and `pr` and the role's statuses, the report schema ([report.schema.json](report.schema.json)) inline, the outbox path for a long report, not to post the report on GitHub or set verdict labels, and to skip any `apm-flow report post` step a skill gives. A role without a report envelope (`reviewer`, for now) gets no prompt: its start fails.
+  - Implementer: the apm-work-issue skill's `implement` or `revise` phase. Planner: section 4 of the apm-overseer skill. Verifier: the rules of `agents/apm-verifier.md`; the shared worktree may be behind the PR, so it pins the PR head first.
+  - Lander: the steps are in the prompt, not in a skill. Landing only merges and cleans up (deploy is a separate flow): fetch and reset the worktree to the PR head, check the approval, take the merge lock, rebase when the base moved, `apm-flow ci`, `gh pr merge --squash --match-head-commit`, delete the branch, close the issue, release the lock, report `done`. A change beyond the rebase, or a pushed rebase that cannot merge, hands back `awaiting-approval`. The prompt names who authorized the merge (`<maintainer> approved PR #n at <sha>; that approval authorizes you to merge it`), from the snapshot's latest maintainer approval of the PR's head, so a provider's permission check sees it; without one it says "A maintainer".
+- **Worktree.** Key `issue-<n>` (or `pr-<n>` for a PR without an issue). A PR is `{ mode: "checkout-pr", prNumber }`; an issue whose branch `<branchPrefix><n>` exists here or on origin is `{ mode: "checkout-branch", branch }`, otherwise `{ mode: "branch-off", newBranch }`.
+- **Title.** `[apm:<role> <target>] <the issue's or PR's title from the snapshot>`.
+- **Codex.** The role's envelope as a flat strict schema (every key required, nullable ones typed `[type, "null"]`, `run` fixed): Codex is the only provider that enforces Paseo's `outputSchema`.
+
+## Engine host
+
+The board's server (`server/engine-host.ts`, started by `index.server.ts`) hosts one engine per repository in the board's settings.
+
+- Each repository has its own timer. A tick is the bundled `apm-flow engine tick --paseo --json`, run in the repository's checkout (the `statsCheckouts` setting, else a Paseo workspace of it, found over the board's own daemon connection). The engine code is the CLI's library, which the plugin bundle cannot import, and a child process keeps a slow or failing tick out of the board's process.
+- The next tick comes after `engine.intervalSeconds` from the tick's result (default 30 s). A repository whose tick fails (no checkout, no active profile, a failed step) logs the error and waits its interval; no other repository waits for it. The list of repositories is read again every minute.
+- The hooks `agent.turn.after`, `agent.close.after` and `agent.permission.before` of an agent with `apm.run` metadata only bring the next tick forward (2 s); a tick already running ticks again right after. Hook events are lost while the plugin reloads, so the tick's label listing stays the record.
+- Health is the tick's `engine.json`. The daemon does not restart a crashed plugin (spike S1): a stale `engine.json` shows it.
+
+## Quota
+
+Paseo reports each provider account's usage windows; APM starts no provider CLI to probe. Every tick with a backend that has `usage()` and a report (a Paseo daemon without the usage RPC has none: the cached file stays), the engine writes `usage.json` and, for each provider the active profile uses with the quota guard on (`quota.enabled`, or `quota.providers.<p>.enabled`), compares each window with `quota.pausePercent` (or `quota.providers.<p>.pausePercent`):
+
+- over it, the engine writes a provider `pause` runtime entry (`by: engine`, reason `quota: …`, until the latest reset of the windows over it), unless another pause of that provider stands: a maintainer's pause is never replaced or removed;
+- once every window is under it, the engine removes its own quota pause. Unknown usage never clears one.
+
+Admission's provider status reads the same file: a provider over the threshold (for new implementation work, over the lower of it and `quota.startWorkPercent`) is skipped for the next one in the role's list. A report older than an hour, a provider Paseo has no usage source for (CodeBuddy), or a failed fetch (`status: error`, or no window with a usage figure) is unknown and counts as available. `apm-flow quota` prints usage, thresholds and pauses per provider; `apm-flow doctor` warns about a guarded provider without fresh usage.
+
+## Overseer
+
+The engine runs the loop; the overseer only answers decision requests and talks with the maintainer.
+
+- **The agent.** While a decision is open, the engine briefs one overseer Paseo agent per repository: the claiming session's own agent (`overseer.json` `paseoAgentId`, while the claim is fresh), else the agent it created earlier (`overseer.json` `agent`, while it is not archived), else any live agent labelled `apm.repo=<repo>`, `apm.role=overseer`, else a new one with those labels, on the active profile's `overseer.provider`, `overseer.model` and `overseer.effort` (default: the planner's first provider and its default model), whose first prompt is the brief.
+- **The brief.** The rules in force (`rule` runtime entries) and each open decision with its options and the `apm-flow decide` line. It is sent while the agent is idle (a busy one gets it on a later tick); each open decision is sent once to each agent (`briefed` on the decision names the agent), so one briefed to an agent that is gone goes to its replacement.
+- **Permissions.** An overseer agent the engine runs (labelled `apm.role=overseer`) has no run record, so the engine brokers its permission requests when it looks for the agent: under the `overseer` policy, so `apm-flow decide` and `apm-flow rules add` need no approval; what the broker leaves pending queues a `permission` signal and keeps the agent busy. A maintainer's claiming session is their chat and is not brokered.
+- **Rules.** `apm-flow rules add <text> [--for <dur>] [--scope <text>]` records a maintainer's standing instruction as a `rule` runtime entry; `rules ls` lists them, `rules done <id>` ends one. The engine shows rules to the overseer and never interprets their text: the overseer applies one through entries and jobs the engine does read (an ordering rule such as "Size:S first" by `apm-flow start` for the issues to go first, since queued jobs fill before ready work).
+- **A session.** `apm-flow overseer start [--force]` claims the repository (only `overseer.json` changes) and prints, in seconds and from the engine's files, the profile, the engine's health, where briefs go, preflight problems, quota, rules, other runtime entries, open decisions, live runs, runs needing attention and a summary from the snapshot. A second session is refused while a claim is fresh (exit 1), unless `--force`; the same Paseo session starting again (its `PASEO_AGENT_ID` matches the claim, after a context reset) resumes the claim. `apm-flow overseer checkpoint` exits 1 while any decision is unanswered.
+
+## Starting work by hand
+
+`apm-flow start <role> <n>` writes a job to `queue.json`, deduplicated by role, target, phase and attempt, with `cause: start:<user>`. It starts no process. The engine's next tick passes it through `admit()` and the launcher like any other job; a refused job stays queued with its reasons. `<n>` is the issue for `implementer` and `planner`, the PR for `verifier` and `lander`; a PR's issue comes from its `<branchPrefix><n>` head branch in the snapshot. An implementer with `--pr` runs the `revise` phase. Only roles with a report envelope ([report.md](report.md)) can be started: a `reviewer` cannot until its envelope is defined.
+
+## Snapshot
+
+One GraphQL query per page reads every open issue and PR: labels, issue type, the last 50 comments, and for PRs the head, the last 50 reviews (20 inline comments each) and the head commit time. The result goes to `snapshot.json` (`{ v: 1, repo, at, tookMs, pages, defaultBranch, issues, prs }`), in the shapes the REST helpers return, with bot logins carrying `[bot]` as in REST. If GitHub does not know `issueType`, the query runs again without it.
+
+- `apm-flow status` uses the snapshot while it is at most 2 minutes old and for this repository; otherwise it scans GitHub as before.
+- `snapshotGh()` answers `scan()`'s reads from the snapshot. An item whose comments or reviews did not fit falls through to a live read, so a long thread is never judged on a partial page.
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `apm-flow admit --role <r> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <e>] [--force] [--continue] [--json] [--dry-run]` | prints the admission; starts nothing; exit 0 admitted, 3 refused |
+| `apm-flow decide <id> <option> [--note <text>] [--by <who>]`, `decide list [--all] [--json]` | answer and list decision requests |
+| `apm-flow start <role> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <e>] [--force] [--json]` | queues a job for the engine; exit 2 on a usage error |
+| `apm-flow engine tick [--no-refresh] [--paseo] [--json]` | one tick; with `--paseo` (the engine host) it starts admitted work as Paseo agents, without it no backend and no launcher; exit 1 when a step failed or the daemon is unreachable |
+| `apm-flow engine status [--json]`, `engine runs [--all] [--json]`, `engine signals [--all] [--json]`, `engine ack <key>... [--by <who>]` | health, the registry and the queue |
+| `apm-flow overseer start [--force]`, `overseer checkpoint`, `overseer claim --id <id>`, `overseer release <id>` | an overseer session (above) |
+| `apm-flow rules add <text> [--for <dur>] [--scope <text>]`, `rules ls`, `rules done <id>` | the maintainer's standing instructions |
+| `apm-flow quota [--json]` | usage and pauses per provider |
+| `apm-flow engine panel [--json]` | everything the board's APM panel shows, in one read: health and staleness, overseer, cached preflight failures, profile and overrides, runtime entries (expired ones for 10 minutes), open decisions, pending permission requests, PRs with no verdict, PRs with a verdict waiting for approval, recent runs (active, needing attention, or updated within 24 h), capacity per role, providers (allowed, running, pause, the usage Paseo reported in `usage.json`, and `status`: the quota gate admission applies on it, `{ available, kind, detail, pausePercent, resetsAt }`), queue and signals |
+| `apm-flow engine run <id> [--json]` | one run and its events |
+| `apm-flow engine cancel <run> [--by <who>]` | for a `queued`, `starting`, `running` or `waiting` run: archives its agent and marks it `cancelled` (routed, so nothing retries it); an ended run is left to deliver its report; event `run.cancel` |
+| `apm-flow engine retry <run> [--by <who>]` | queues the run's job again, attempt + 1, for a `failed`, `lost`, `no_report` or `cancelled` run; event `run.retry` |
+| `apm-flow engine permission <run> <request> deny\|once\|always [--by <who>]` | the maintainer's answer to a pending permission request (below) |
+| `apm-flow status [--json]` | the summary, plus the registry's live runs, runs needing attention, pauses and holds from the runtime layer, and open decisions |
+
+## Left for later
+
+- `/reject` on a PR (close it, delete the branch, the issue to `Triage`, an `apm:rejected` comment) is done by the maintainer or the overseer; the engine does not act on it yet.
+- A reply to a manual block without a PR starts an implementer directly instead of passing through `PendingPick`.
+- `apm-flow memory collect` after a verifier report is the overseer's step; the engine does not run it.
+- A `reviewer` report envelope, so `apm-flow start reviewer` can work.
+- Removing an agent's worktree after its report is published and the agent archived (the publisher removes only the run's outbox folder), and reading the cached preflight before starting work.
+- The board's Control page (runs, decisions, permission requests).

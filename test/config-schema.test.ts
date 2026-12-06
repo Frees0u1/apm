@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { coherence, kitDefaults, misplacedKeys, nodeAt, scopeOf, SCHEMA, suggest, toJsonSchema, validateRuntimeEntry, validateValue } from "../shared/config-schema.mjs";
+
+// The kit's CLI module has no type declarations; only parseConfig is needed here.
+const legacyModule: string = "../workflow/lib/config.mjs";
+const { parseConfig } = (await import(legacyModule)) as { parseConfig: (text: string) => { config: Record<string, unknown> } };
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+
+test("config schema: kit defaults equal the defaults the old validator fills in", () => {
+  const legacy = parseConfig("maintainers: [alice]\nlabels: []\n").config;
+  const kit = kitDefaults();
+  for (const key of Object.keys(legacy).filter((k) => !["maintainers", "labels"].includes(k))) assert.deepEqual(kit[key], legacy[key], key);
+  assert.deepEqual((kit.engine as { intervalSeconds: number }).intervalSeconds, 30);
+  assert.equal((kit.verifier as { timeoutMinutes: number }).timeoutMinutes, 20);
+});
+
+test("config schema: unknown keys are warnings with a suggestion, wrong types are errors", () => {
+  const r = validateValue({ dispatch: { maxImplementer: 2, maxImplementers: "2" }, quota: { pausePercent: 120 }, reprot: {} });
+  assert.ok(r.warnings.includes("dispatch.maxImplementer: unknown key (did you mean dispatch.maxImplementers?)"), r.warnings.join());
+  assert.ok(r.warnings.some((w) => w.startsWith("reprot: unknown key (did you mean report?)")));
+  assert.ok(r.errors.some((e) => e.startsWith("dispatch.maxImplementers: a whole number")));
+  assert.ok(r.errors.includes("quota.pausePercent: at most 100"));
+  assert.deepEqual(validateValue({ dispatch: { roles: { implementor: "claude" } } }).errors, ['dispatch.roles.implementor: "implementor" is not one of implementer, planner, verifier, reviewer, lander, setup (did you mean implementer?)']);
+  assert.equal(suggest("zzz", ["report"]), null);
+  // Open provider blocks accept adapter keys the kit does not list.
+  assert.deepEqual(validateValue({ providers: { claude: { someNewKey: 1, tiers: { light: "haiku" } } } }), { errors: [], warnings: [] });
+  // skillsDir and agentsDir are {user, project} as the adapters and the spec have them (a v1 apm.yml migrates).
+  assert.deepEqual(validateValue({ providers: { agy: { skillsDir: { user: "~/.gemini/config/skills", project: ".agents/skills" } }, acme: { agentsDir: { user: "~/.acme/agents", project: ".acme/agents", format: "md" } } } }), { errors: [], warnings: [] });
+  assert.ok(validateValue({ providers: { agy: { skillsDir: "~/.gemini/config/skills" } } }).errors.length);
+});
+
+test("config schema: landing has no hooks (preMerge, postMerge) and the profile can replace a permission policy", () => {
+  for (const key of ["preMerge", "postMerge"]) {
+    assert.equal(nodeAt(key), null);
+    assert.deepEqual(validateValue({ [key]: ".github/apm/x.md" }).errors, []);
+    assert.match(validateValue({ [key]: ".github/apm/x.md" }).warnings.join(), new RegExp(`${key}: unknown key`));
+  }
+  assert.deepEqual(validateValue({ permissions: { policies: { review: ["read", "gh-read"] } } }), { errors: [], warnings: [] });
+  assert.ok(validateValue({ permissions: { policies: { review: ["fly"] } } }).errors.length);
+  assert.ok(validateValue({ permissions: { policies: { deploy: ["read"] } } }).errors.length);
+  assert.equal(scopeOf("permissions.policies"), "policy");
+});
+
+test("config schema: scopes put repository facts and run policy in their layers", () => {
+  assert.equal(scopeOf("maintainers"), "repo");
+  assert.equal(scopeOf("dispatch.providers"), "policy");
+  assert.equal(scopeOf("review.domains"), "repo");
+  assert.equal(scopeOf("review.providers"), "policy");
+  assert.equal(scopeOf("verifierMemory"), "repo");
+  assert.equal(scopeOf("providers.claude.tiers.light"), "policy");
+  assert.equal(nodeAt("no.such.key"), null);
+  assert.deepEqual(misplacedKeys({ maintainers: [], dispatch: { provider: "claude" }, review: { domains: [], providers: [] }, verifierMemory: "docs/x.md", designSkills: { primary: "" } }, ["policy"]), ["maintainers", "review.domains", "verifierMemory"]);
+});
+
+test("config schema: coherence keeps roles and reviewers inside the allowed providers and parseOnly out of work", () => {
+  assert.deepEqual(coherence({ dispatch: { providers: ["codebuddy"], roles: { verifier: ["claude"] } }, review: { providers: ["codebuddy"] } }), ['dispatch.roles.verifier: "claude" is not in dispatch.providers (codebuddy)']);
+  assert.deepEqual(coherence({ dispatch: { providers: ["agy:gemini", "claude"], roles: { implementer: ["agy:gemini", "agy"] } } }), []);
+  assert.deepEqual(coherence({ dispatch: { providers: ["claude"] }, review: { providers: ["codex"] } }), ['review.providers: "codex" is not in dispatch.providers (claude)']);
+  assert.ok(coherence({ dispatch: { provider: "old", providers: ["old"] }, providers: { old: { parseOnly: true } } })[0].includes("parseOnly"));
+  // No dispatch.providers: roles may name any provider (today's behavior).
+  assert.deepEqual(coherence({ dispatch: { provider: "claude", roles: { reviewer: ["codex"] } } }), []);
+});
+
+test("config schema: runtime entries are typed by kind", () => {
+  const base = { id: "x", at: "2026-12-06T10:00:00Z", by: "alice" };
+  assert.deepEqual(validateRuntimeEntry({ ...base, kind: "override", key: "dispatch.maxImplementers", value: 1, until: "2026-12-06T18:00:00Z" }), []);
+  assert.ok(validateRuntimeEntry({ ...base, kind: "override", key: "dispatch.maxImplementers", value: "one" })[0].includes("whole number"));
+  assert.ok(validateRuntimeEntry({ ...base, kind: "override", key: "maintainers", value: [] })[0].includes("repository fact"));
+  assert.ok(validateRuntimeEntry({ ...base, kind: "defer" }).some((e) => e.includes("issue is required")));
+  assert.deepEqual(validateRuntimeEntry({ ...base, kind: "defer", issue: 3, until: { labelled: "Size:*" } }), []);
+  assert.ok(validateRuntimeEntry({ ...base, kind: "pause", until: "soon" }).some((e) => e.includes("not a time")));
+  assert.ok(validateRuntimeEntry({ ...base, kind: "nope" }).length);
+  // A cooldown is a provider pause with an end; the fleet hold is gone.
+  assert.deepEqual(validateRuntimeEntry({ ...base, kind: "pause", provider: "agy", until: "2026-12-06T18:00:00Z" }), []);
+  for (const kind of ["providerCooldown", "fleetHold"]) assert.ok(validateRuntimeEntry({ ...base, kind }).length, kind);
+});
+
+test("config schema: workflow/spec/config.schema.json is generated from the schema", () => {
+  const file = JSON.parse(fs.readFileSync(path.join(ROOT, "workflow", "spec", "config.schema.json"), "utf8")) as { properties: Record<string, Record<string, unknown>> };
+  assert.deepEqual(file, toJsonSchema(), "regenerate workflow/spec/config.schema.json from toJsonSchema()");
+  assert.equal(file.properties.maintainers["x-apm-scope"], "repo");
+  assert.equal(SCHEMA.t, "object");
+});

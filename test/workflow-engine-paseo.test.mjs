@@ -1,0 +1,204 @@
+// The Paseo backend over a fake PaseoApi: no daemon, no real agents (docs/architecture-v2/02 spikes S1, S3, S4, S5).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { assertBackend } from "../workflow/lib/engine/backend.mjs";
+import { agentView, connectEngine, finalTurn, paseoBackend, pickMode } from "../workflow/lib/engine/backends/paseo.mjs";
+import { connectPaseo, paseoUrl, readCredential } from "../server/paseo-connect.mjs";
+
+// A fake PaseoApi with the calls the backend makes, recording them.
+function fakeApi({ agents = [], workspaces = {}, models = { claude: [{ id: "claude-haiku-5-5" }, { id: "claude-sonnet-5-5", isDefault: true }] }, modes = { claude: [{ id: "default" }, { id: "acceptEdits" }] } } = {}) {
+  const calls = [];
+  const byKey = new Map();
+  let seq = 0;
+  const newAgent = (opts, workspaceId) => {
+    if (opts.idempotencyKey && byKey.has(opts.idempotencyKey)) return byKey.get(opts.idempotencyKey);
+    const a = { id: `agent-${++seq}`, workspaceId: workspaceId ?? `wks-${seq}`, labels: opts.labels, metadata: opts.metadata, status: "running", pendingPermissions: [], archivedAt: null, updatedAt: `2026-12-06T10:00:0${seq}Z` };
+    agents.push(a);
+    if (opts.idempotencyKey) byKey.set(opts.idempotencyKey, a);
+    return a;
+  };
+  const ref = (id) => ({
+    refresh: async () => (calls.push(["refresh", id]), { agent: agents.find((a) => a.id === id) ?? null }),
+    send: async (text) => calls.push(["send", id, text]),
+    respondToPermission: async (o) => calls.push(["permit", id, o]),
+    archive: async () => calls.push(["archive", id]),
+    timeline: {
+      refetch: async (o) => (calls.push(["timeline", id, o]), {
+        entries: [
+          { turnId: "t1", item: { type: "assistant_message", text: "old" }, timestamp: "T1" },
+          { turnId: "t2", item: { type: "user_message", text: "go" }, timestamp: "T2" },
+          { turnId: "t2", item: { type: "tool_call", name: "Bash" }, timestamp: "T3" },
+          { turnId: "t2", item: { type: "assistant_message", text: "part one" }, timestamp: "T4" },
+          { turnId: "t2", item: { type: "assistant_message", text: "part two" }, timestamp: "T5" },
+        ],
+      }),
+    },
+  });
+  const api = {
+    calls,
+    agents: {
+      list: async (o) => {
+        calls.push(["list", o]);
+        const want = Object.entries(o.filter?.labels ?? {});
+        return { entries: agents.filter((a) => want.every(([k, v]) => a.labels?.[k] === v)).map((agent) => ({ agent })), pageInfo: { hasMore: false } };
+      },
+      create: async (o) => (calls.push(["create", o]), { id: newAgent(o).id, workspaceId: agents.at(-1).workspaceId, cwd: "/wt/issue-12" }),
+      ref,
+    },
+    workspaces: {
+      ref: (id) => ({
+        refresh: async () => workspaces[id] ?? null,
+        agents: { create: async (o) => (calls.push(["create-in", id, o]), { id: newAgent(o, id).id, workspaceId: id, cwd: null, refresh: async () => ({ agent: { cwd: workspaces[id]?.workspaceDirectory ?? null } }) }) },
+      }),
+    },
+    providers: {
+      listModels: async (p) => (calls.push(["models", p]), { models: models[p] ?? [] }),
+      listModes: async (p) => ({ modes: modes[p] ?? [] }),
+    },
+  };
+  return api;
+}
+
+const spec = (extra = {}) => ({
+  run: "r1", title: "[apm:implementer #12] Fix", cwd: "/repo", worktree: { mode: "branch-off", newBranch: "agent/issue-12" }, worktreeKey: "issue-12",
+  provider: "claude", model: "", thinking: "medium", mode: "accept-edits", prompt: "do it", outputSchema: { type: "object" },
+  labels: { "apm.repo": "acme/widgets", "apm.role": "implementer", "apm.run": "r1", "apm.issue": "12" }, metadata: { "apm.run": "r1" }, idempotencyKey: "r1",
+  ...extra,
+});
+
+test("paseo: create labels the agent, keys it by run, makes the worktree, never auto-archives; the schema only for Codex", async () => {
+  const api = fakeApi();
+  const b = assertBackend(paseoBackend(api));
+  const h = await b.create(spec());
+  assert.deepEqual(h, { kind: "paseo", agentId: "agent-1", workspaceId: "wks-1", cwd: "/wt/issue-12" }, "the cwd is the worktree Paseo made, where the outbox is read");
+  const [, o] = api.calls.find((c) => c[0] === "create");
+  assert.equal(o.idempotencyKey, "r1");
+  assert.deepEqual(o.labels, { "apm.repo": "acme/widgets", "apm.role": "implementer", "apm.run": "r1", "apm.issue": "12", "apm.worktree": "issue-12" });
+  assert.deepEqual(o.metadata, { "apm.run": "r1" });
+  assert.deepEqual(o.worktree, { mode: "branch-off", newBranch: "agent/issue-12" });
+  assert.equal(o.cwd, "/repo");
+  // The catalog's default model, the provider's own mode id, the thinking option.
+  assert.deepEqual(o.config, { provider: "claude/claude-sonnet-5-5", modeId: "acceptEdits", thinkingOptionId: "medium" });
+  assert.equal("autoArchive" in o, false);
+  assert.equal("outputSchema" in o, false);
+  // A retried create (same run id) returns the same agent.
+  assert.equal((await b.create(spec())).agentId, "agent-1");
+
+  const codex = fakeApi({ models: { codex: [{ id: "gpt-6-luna" }] } });
+  await paseoBackend(codex).create(spec({ provider: "codex", model: "gpt-6-luna", mode: "plan", worktreeKey: null }));
+  const [, co] = codex.calls.find((c) => c[0] === "create");
+  assert.deepEqual(co.outputSchema, { type: "object" });
+  assert.deepEqual(co.config, { provider: "codex/gpt-6-luna", thinkingOptionId: "medium" }); // no matching mode: the default
+});
+
+test("paseo: a later run of the same issue reuses the live workspace (one worktree per issue, S5)", async () => {
+  const api = fakeApi({ workspaces: { "wks-1": { id: "wks-1", workspaceDirectory: "/wt/issue-12", archivingAt: null } } });
+  const b = paseoBackend(api);
+  await b.create(spec());
+  const h = await b.create(spec({ run: "r2", idempotencyKey: "r2", worktree: { mode: "checkout-pr", prNumber: 30 }, labels: { ...spec().labels, "apm.run": "r2", "apm.role": "verifier" } }));
+  assert.equal(h.workspaceId, "wks-1");
+  assert.equal(h.cwd, "/wt/issue-12", "a handle without a cwd is refreshed once for it");
+  const inWs = api.calls.find((c) => c[0] === "create-in");
+  assert.equal(inWs[1], "wks-1");
+  assert.equal("worktree" in inWs[2], false);
+  assert.equal("cwd" in inWs[2], false);
+  // An archived workspace is not reused: Paseo makes a new worktree.
+  const gone = fakeApi({ workspaces: { "wks-1": { id: "wks-1", workspaceDirectory: "/wt/issue-12", archivingAt: "2026-12-06T11:00:00Z" } } });
+  const g = paseoBackend(gone);
+  await g.create(spec());
+  await g.create(spec({ run: "r2", idempotencyKey: "r2" }));
+  assert.equal(gone.calls.filter((c) => c[0] === "create").length, 2);
+});
+
+test("paseo: list by label (archived included), status, last turn, send, permission answer, archive", async () => {
+  const agents = [
+    { id: "a1", workspaceId: "w1", labels: { "apm.repo": "acme/widgets", "apm.run": "r1" }, status: "running", pendingPermissions: [{ id: "p1" }], archivedAt: null },
+    { id: "a2", workspaceId: "w2", labels: { "apm.repo": "acme/widgets", "apm.run": "r2" }, status: "closed", pendingPermissions: [], archivedAt: "2026-12-06T10:00:00Z" },
+    { id: "a3", labels: { "apm.repo": "other/repo", "apm.run": "r3" }, status: "idle", pendingPermissions: [] },
+  ];
+  const api = fakeApi({ agents });
+  const b = paseoBackend(api);
+  const listed = await b.list({ labels: { "apm.repo": "acme/widgets" } });
+  assert.deepEqual(listed.map((a) => [a.handle.agentId, a.status, a.pendingPermissions, a.archived]), [["a1", "running", 1, false], ["a2", "closed", 0, true]]);
+  assert.deepEqual(api.calls.find((c) => c[0] === "list")[1].filter, { labels: { "apm.repo": "acme/widgets" }, includeArchived: true, includeBackground: true });
+  assert.equal((await b.status({ agentId: "a1" })).pendingPermissions, 1);
+  assert.equal(await b.status({ agentId: "nope" }), null);
+  assert.deepEqual(await b.lastTurn({ agentId: "a1" }), { id: "t2", text: "part one\n\npart two", at: "T5" });
+  assert.deepEqual(api.calls.find((c) => c[0] === "timeline")[2], { direction: "tail", limit: 1, wholeTurns: true });
+  await b.send({ agentId: "a1" }, "again");
+  await b.respondToPermission({ agentId: "a1" }, "p1", { behavior: "allow" });
+  await b.archive({ agentId: "a1" });
+  assert.deepEqual(api.calls.filter((c) => ["send", "permit", "archive"].includes(c[0])), [
+    ["send", "a1", "again"], ["permit", "a1", { requestId: "p1", response: { behavior: "allow" } }], ["archive", "a1"],
+  ]);
+});
+
+test("paseo: reconcile lists only the live runs' agents, and a list past the page cap fails instead of truncating", async () => {
+  const agents = [
+    { id: "a1", labels: { "apm.repo": "acme/widgets", "apm.run": "r1" }, status: "running", pendingPermissions: [] },
+    { id: "a2", labels: { "apm.repo": "acme/widgets", "apm.run": "r2" }, status: "idle", pendingPermissions: [] },
+  ];
+  const api = fakeApi({ agents });
+  const b = paseoBackend(api);
+  const listed = await b.list({ labels: { "apm.repo": "acme/widgets" }, runs: [{ run: "r2" }] });
+  assert.deepEqual(listed.map((a) => a.handle.agentId), ["a2"]);
+  assert.deepEqual(api.calls.filter((c) => c[0] === "list").map((c) => c[1].filter.labels), [{ "apm.repo": "acme/widgets", "apm.run": "r2" }]);
+  // A daemon that always has another page.
+  const endless = { ...api, agents: { ...api.agents, list: async () => ({ entries: [{ agent: agents[0] }], pageInfo: { hasMore: true, nextCursor: "c" } }) } };
+  await assert.rejects(paseoBackend(endless).list({ labels: { "apm.repo": "acme/widgets" } }), /more than 5000 agents/);
+});
+
+test("paseo: usage is Paseo's report; a daemon without the usage RPC reports nothing, other failures throw", async () => {
+  const api = fakeApi();
+  api.providers.listUsage = async () => ({ providers: [{ providerId: "claude", status: "available", windows: [] }] });
+  assert.deepEqual((await paseoBackend(api).usage()).providers.map((p) => p.providerId), ["claude"]);
+  api.providers.listUsage = async () => Promise.reject(new Error("Update the host to list provider usage."));
+  assert.equal(await paseoBackend(api).usage(), null);
+  api.providers.listUsage = async () => Promise.reject(new Error("socket closed"));
+  await assert.rejects(paseoBackend(api).usage(), /socket closed/);
+});
+
+test("paseo: a missing SDK says so instead of blaming the daemon", async () => {
+  const missing = async (name) => { throw Object.assign(new Error(`Cannot find package '${name}'`), { code: "ERR_MODULE_NOT_FOUND" }); };
+  await assert.rejects(connectEngine({}, missing), (e) => e.code === "NO_SDK" && /@getpaseo\/client is not installed/.test(e.message));
+});
+
+test("paseo: helpers for turns, modes and agent views", () => {
+  assert.equal(finalTurn([]), null);
+  assert.equal(finalTurn([{ item: { type: "user_message", text: "x" } }]), null);
+  assert.equal(pickMode([{ id: "accept-edits" }], "accept-edits"), "accept-edits");
+  assert.equal(pickMode([{ id: "plan" }], "auto"), null);
+  assert.equal(pickMode([{ id: "plan" }], null), null);
+  assert.equal(agentView({ id: "a", status: "idle" }).pendingPermissions, 0);
+});
+
+test("paseo connection: the local credential is read on every connect and never required to exist", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-paseo-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  assert.equal(readCredential(home), undefined);
+  const token = "A".repeat(43);
+  fs.writeFileSync(path.join(home, "local-credential"), `${token}\n`);
+  assert.equal(readCredential(home), token);
+  assert.equal(paseoUrl({}), "ws://127.0.0.1:6767/ws");
+  assert.equal(paseoUrl({ PASEO_LISTEN: "127.0.0.1:7000" }), "ws://127.0.0.1:7000/ws");
+  let config;
+  const sdk = {
+    DaemonClient: class {
+      constructor(c) { config = c; }
+      async connect() {}
+      async close() {}
+    },
+    createPaseoApi: () => ({ dispose: async () => {} }),
+  };
+  const c = await connectPaseo(sdk, { env: { PASEO_HOME: home } });
+  assert.equal(config.url, "ws://127.0.0.1:6767/ws");
+  assert.equal(config.localCredential(), token);
+  // The daemon rewrites the credential when it restarts: the next connect reads the new one.
+  const next = "B".repeat(43);
+  fs.writeFileSync(path.join(home, "local-credential"), next);
+  assert.equal(config.localCredential(), next);
+  await c.close();
+});

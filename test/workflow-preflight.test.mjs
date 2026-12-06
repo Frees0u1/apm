@@ -1,0 +1,82 @@
+// The engine's preflight, also part of `apm-flow doctor` (03 section 3.6, acceptance A13).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { identityChecks } from "../workflow/lib/doctor.mjs";
+import { commandPaths, engineCheck, hooksCheck, paseoRequirement, paseoVersionCheck, policiesCheck, preflight, PREFLIGHT, staleHooks } from "../workflow/lib/preflight.mjs";
+import { writeJson } from "../workflow/lib/state.mjs";
+
+const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
+const config = { ...parseConfig(template.replace("[octocat]", "[alice]")).config, root: "/r" };
+const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+
+test("preflight: the Paseo version meets paseo-plugin.json's requirement", () => {
+  const want = paseoRequirement();
+  assert.deepEqual(want, [0, 19, 1]);
+  assert.deepEqual(paseoRequirement('{"requirements":{"paseo":">=1.2.3"}}'), [1, 2, 3]);
+  assert.equal(paseoRequirement("{}"), null);
+  assert.equal(paseoVersionCheck(() => ({ ok: true, out: "0.19.1" })).ok, true);
+  const old = paseoVersionCheck(() => ({ ok: true, out: "paseo 0.18.2" }));
+  assert.deepEqual([old.ok, old.level], [false, "error"]);
+  assert.match(old.fix, /update Paseo to 0\.19\.1/);
+  assert.deepEqual([paseoVersionCheck(() => ({ ok: false, out: "" })).ok, paseoVersionCheck(() => ({ ok: false, out: "" })).level], [false, "warn"]);
+});
+
+test("preflight: a hook command naming a file that is gone is found, with the fix (A13)", () => {
+  const home = "/home/m";
+  assert.deepEqual(commandPaths('node "/opt/paseo-apm/workflow/hooks/overseer-guard.mjs"', home), ["/opt/paseo-apm/workflow/hooks/overseer-guard.mjs"]);
+  assert.deepEqual(commandPaths("~/bin/guard.sh --x $HOME/y", home), ["/home/m/bin/guard.sh"]);
+  assert.deepEqual(commandPaths("scripts/check.mjs", home), ["scripts/check.mjs"]);
+  const files = { "/home/m/.claude/settings.json": JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: 'node "/opt/paseo-apm/workflow/hooks/overseer-guard.mjs"' }, { type: "command", command: "node /kit/ok.mjs" }] }] } }) };
+  const stale = staleHooks(Object.keys(files).concat("/r/.claude/settings.json"), (f) => files[f] ?? null, (p) => p === "/kit/ok.mjs", "/r");
+  assert.deepEqual(stale, [{ file: "/home/m/.claude/settings.json", event: "PreToolUse", path: "/opt/paseo-apm/workflow/hooks/overseer-guard.mjs" }]);
+  const c = hooksCheck(stale);
+  assert.deepEqual([c.ok, c.level], [false, "error"]);
+  assert.match(c.detail, /PreToolUse hook in \/home\/m\/\.claude\/settings\.json runs \/opt\/paseo-apm/);
+  assert.match(c.fix, /apm-flow hooks install --provider claude/);
+  assert.equal(hooksCheck([]).ok, true);
+});
+
+test("preflight: compiled policies and the engine's health", () => {
+  assert.equal(policiesCheck(config, "/r").ok, true);
+  const bad = policiesCheck({ ...config, permissions: { policies: { implement: ["write", "teleport"] } } }, "/r");
+  assert.equal(bad.ok, false);
+  assert.match(bad.detail, /implementer on claude: policy implement names unknown capabilities: teleport/);
+  const dir = tmp("apm-preflight-");
+  assert.deepEqual([engineCheck(dir).ok, engineCheck(dir).level], [false, "warn"]);
+  const now = Date.parse("2026-12-06T10:00:00Z");
+  writeJson(path.join(dir, "engine.json"), { lastTick: "2026-12-06T09:59:30Z", host: "h", intervalSeconds: 30 });
+  assert.equal(engineCheck(dir, now).ok, true);
+  const stale = engineCheck(dir, now + 10 * 60_000);
+  assert.deepEqual([stale.ok, stale.level, stale.fix], [false, "error", "paseo plugin reload apm"]);
+});
+
+test("preflight: cached in the state directory; force runs it again", () => {
+  const dir = tmp("apm-preflight-");
+  const root = tmp("apm-preflight-repo-");
+  let runs = 0;
+  const probe = { run: (c) => (c === "paseo" && runs++, { ok: true, out: "0.19.2" }), exists: () => true, read: () => null, which: () => "/usr/bin/gh" };
+  const now = Date.parse("2026-12-06T10:00:00Z");
+  const first = preflight({ config: { ...config, root }, dir, probe, now, home: root });
+  assert.equal(first.cached, false);
+  assert.ok(fs.existsSync(path.join(dir, PREFLIGHT)));
+  assert.deepEqual(first.results.map((r) => r.id), ["preflight.identity", "paseo.version", "hooks.paths", "policies", "engine"]);
+  const second = preflight({ config: { ...config, root }, dir, probe, now: now + 60_000, home: root });
+  assert.deepEqual([second.cached, runs], [true, 1]);
+  assert.equal(preflight({ config: { ...config, root }, dir, probe, now: now + 60_000, force: true, home: root }).cached, false);
+  assert.equal(preflight({ config: { ...config, root }, dir, probe, now: now + 11 * 60_000, home: root }).cached, false);
+  assert.equal(runs, 3);
+});
+
+test("identity check: the identity checks alone (#119), as doctor makes them", () => {
+  const probe = { run: (c, a) => (a[0] === "api" ? { ok: true, out: "mallory" } : { ok: true, out: "" }), exists: () => false, which: () => "/usr/bin/gh" };
+  const human = identityChecks({ ...config, identity: "human" }, probe, { root: "/r", slug: "acme/widgets" });
+  assert.deepEqual(human.map((r) => r.id), ["identity.bot", "gh.auth", "gh.maintainer"]);
+  assert.match(human[2].detail, /mallory is not in maintainers/);
+  const app = identityChecks({ ...config, identity: "app", appSlug: "bot" }, { ...probe, isAgentSession: () => true, wrapperLocations: () => [] }, { root: "/r", slug: "acme/widgets", offline: true });
+  assert.ok(app.some((r) => r.id === "identity.keys" && !r.ok));
+  assert.ok(app.some((r) => r.id === "identity.wrappers" && !r.ok));
+});

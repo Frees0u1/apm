@@ -1,0 +1,841 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Frees0u1/apm/workflow/spec/config.schema.json",
+  "title": "APM configuration (one layer)",
+  "type": "object",
+  "properties": {
+    "maintainers": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "x-apm-scope": "repo",
+      "description": "GitHub logins whose signals count; @owner is the origin owner",
+      "default": []
+    },
+    "identity": {
+      "enum": [
+        "human",
+        "app"
+      ],
+      "x-apm-scope": "policy",
+      "default": "human"
+    },
+    "appSlug": {
+      "type": "string",
+      "x-apm-scope": "policy",
+      "default": ""
+    },
+    "agentPrefix": {
+      "type": "boolean",
+      "x-apm-scope": "repo",
+      "default": true
+    },
+    "branchPrefix": {
+      "type": "string",
+      "minLength": 1,
+      "x-apm-scope": "repo",
+      "default": "agent/issue-"
+    },
+    "worktreeDir": {
+      "type": "string",
+      "x-apm-scope": "repo",
+      "default": ".worktrees"
+    },
+    "dependsPattern": {
+      "type": "string",
+      "x-apm-scope": "repo",
+      "default": "Depends on #(\\d+)"
+    },
+    "issueTypes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "x-apm-scope": "repo",
+      "default": []
+    },
+    "intake": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "default": "Triage"
+        },
+        "language": {
+          "type": "string",
+          "default": ""
+        },
+        "guidance": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "x-apm-scope": "repo"
+    },
+    "nativeStatus": {
+      "type": "boolean",
+      "x-apm-scope": "repo",
+      "default": false
+    },
+    "commands": {
+      "type": "object",
+      "properties": {
+        "test": {
+          "type": "string",
+          "default": "npm test"
+        },
+        "setup": {
+          "type": "string",
+          "default": ""
+        },
+        "deploy": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "x-apm-scope": "repo"
+    },
+    "designSkills": {
+      "type": "object",
+      "properties": {
+        "primary": {
+          "type": "string",
+          "default": ""
+        },
+        "secondary": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2,
+          "default": []
+        }
+      },
+      "x-apm-scope": "any"
+    },
+    "schedule": {
+      "type": "object",
+      "properties": {
+        "jobs": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "report",
+              "audit"
+            ]
+          },
+          "default": []
+        },
+        "intervalMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 10
+        }
+      },
+      "x-apm-scope": "policy"
+    },
+    "review": {
+      "type": "object",
+      "properties": {
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "x-apm-scope": "policy",
+          "default": []
+        },
+        "maxReviewers": {
+          "type": "integer",
+          "minimum": 1,
+          "x-apm-scope": "policy",
+          "default": 2
+        },
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1
+              },
+              "focus": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "paths"
+            ]
+          },
+          "x-apm-scope": "repo",
+          "default": [
+            {
+              "name": "frontend",
+              "paths": [
+                "client/**",
+                "frontend/**",
+                "web/**",
+                "ui/**",
+                "public/**",
+                "**/*.{tsx,jsx,vue,svelte,css,scss,html}"
+              ],
+              "focus": "UI states (loading, empty, error), accessibility, rendering cost, client/server contract"
+            },
+            {
+              "name": "backend",
+              "paths": [
+                "server/**",
+                "src/**",
+                "lib/**",
+                "api/**",
+                "bin/**",
+                "scripts/**",
+                "workflow/lib/**",
+                "**/*.{js,mjs,cjs,ts,py,go,rs,java,rb,sh}"
+              ],
+              "focus": "correctness, error handling, security at trust boundaries, data loss, concurrency, performance"
+            },
+            {
+              "name": "docs",
+              "paths": [
+                "docs/**",
+                "**/*.md",
+                "**/*.{yml,yaml,json,toml}"
+              ],
+              "focus": "accuracy against the code, commands and links that work, config that parses"
+            }
+          ]
+        }
+      },
+      "x-apm-scope": "any"
+    },
+    "approveCommand": {
+      "type": "string",
+      "pattern": "^\\S+$",
+      "x-apm-scope": "repo",
+      "default": "/approve"
+    },
+    "report": {
+      "type": "object",
+      "properties": {
+        "language": {
+          "type": "string",
+          "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]+)*$",
+          "default": "en"
+        }
+      },
+      "x-apm-scope": "policy"
+    },
+    "verifierMemory": {
+      "type": "string",
+      "x-apm-scope": "repo",
+      "default": ".github/apm/verifier-memory.md"
+    },
+    "board": {
+      "type": "object",
+      "properties": {
+        "unblockTo": {
+          "type": "string",
+          "default": "PendingPick"
+        },
+        "verdictPattern": {
+          "type": "string",
+          "default": "verdict|review"
+        },
+        "blockedTemplate": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "x-apm-scope": "repo"
+    },
+    "dispatch": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "default": "claude"
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": []
+        },
+        "roles": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              }
+            ]
+          },
+          "propertyNames": {
+            "enum": [
+              "implementer",
+              "planner",
+              "verifier",
+              "reviewer",
+              "lander",
+              "setup"
+            ]
+          },
+          "default": {}
+        },
+        "permissionMode": {
+          "enum": [
+            "accept-edits",
+            "auto",
+            "plan"
+          ],
+          "default": "accept-edits"
+        },
+        "maxImplementers": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 5
+        },
+        "capacity": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "propertyNames": {
+            "enum": [
+              "implementer",
+              "planner",
+              "verifier",
+              "reviewer",
+              "lander",
+              "setup"
+            ]
+          },
+          "description": "running agents allowed per role"
+        },
+        "backlog": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": true
+            },
+            "quotaPercent": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 100,
+              "default": 70
+            },
+            "maxPerRun": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "exclude": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": []
+            }
+          }
+        }
+      },
+      "x-apm-scope": "policy"
+    },
+    "quota": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "pausePercent": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100,
+          "default": 90
+        },
+        "startWorkPercent": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "providers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "pausePercent": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 100
+              }
+            }
+          },
+          "default": {}
+        }
+      },
+      "x-apm-scope": "policy"
+    },
+    "stats": {
+      "type": "object",
+      "properties": {
+        "prices": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "number",
+                "minimum": 0
+              },
+              "output": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cacheRead": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cacheWrite": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cacheWrite1h": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          },
+          "default": {}
+        }
+      },
+      "x-apm-scope": "policy"
+    },
+    "providers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the CLI and its arguments; placeholders {prompt} {model} {cwd}"
+          },
+          "tiers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "tier name to model id"
+          },
+          "models": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1
+                }
+              ]
+            }
+          },
+          "roles": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1
+                }
+              ]
+            },
+            "propertyNames": {
+              "enum": [
+                "verifier",
+                "reviewer",
+                "planner",
+                "setup"
+              ]
+            }
+          },
+          "efforts": {
+            "type": "object",
+            "additionalProperties": {
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
+          },
+          "quotaGroup": {
+            "type": "string"
+          },
+          "review": {},
+          "skillsDir": {
+            "type": "object",
+            "properties": {
+              "user": {
+                "type": "string",
+                "minLength": 1
+              },
+              "project": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "description": "where the kit's skills are installed: user (~ allowed) and project (relative to the checkout)"
+          },
+          "agentsDir": {
+            "type": "object",
+            "properties": {
+              "user": {
+                "type": "string",
+                "minLength": 1
+              },
+              "project": {
+                "type": "string",
+                "minLength": 1
+              },
+              "format": {
+                "enum": [
+                  "md",
+                  "toml"
+                ]
+              }
+            },
+            "description": "where the verifier agent is installed, and its file format"
+          },
+          "parseOnly": {
+            "type": "boolean",
+            "description": "kept only to parse old reports; never receives work"
+          },
+          "pools": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "command": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "the CLI and its arguments; placeholders {prompt} {model} {cwd}"
+                },
+                "tiers": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "description": "tier name to model id"
+                },
+                "models": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 1
+                      }
+                    ]
+                  }
+                },
+                "roles": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 1
+                      }
+                    ]
+                  },
+                  "propertyNames": {
+                    "enum": [
+                      "verifier",
+                      "reviewer",
+                      "planner",
+                      "setup"
+                    ]
+                  }
+                },
+                "efforts": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ]
+                  }
+                },
+                "quotaGroup": {
+                  "type": "string"
+                },
+                "review": {},
+                "skillsDir": {
+                  "type": "object",
+                  "properties": {
+                    "user": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "project": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "description": "where the kit's skills are installed: user (~ allowed) and project (relative to the checkout)"
+                },
+                "agentsDir": {
+                  "type": "object",
+                  "properties": {
+                    "user": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "project": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "format": {
+                      "enum": [
+                        "md",
+                        "toml"
+                      ]
+                    }
+                  },
+                  "description": "where the verifier agent is installed, and its file format"
+                },
+                "parseOnly": {
+                  "type": "boolean",
+                  "description": "kept only to parse old reports; never receives work"
+                }
+              }
+            }
+          }
+        }
+      },
+      "x-apm-scope": "policy",
+      "default": {}
+    },
+    "notify": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "x-apm-scope": "policy",
+      "default": []
+    },
+    "engine": {
+      "type": "object",
+      "properties": {
+        "intervalSeconds": {
+          "type": "integer",
+          "minimum": 5,
+          "default": 30
+        }
+      },
+      "x-apm-scope": "policy"
+    },
+    "verifier": {
+      "type": "object",
+      "properties": {
+        "timeoutMinutes": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 20
+        }
+      },
+      "x-apm-scope": "policy"
+    },
+    "overseer": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "effort": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        }
+      },
+      "x-apm-scope": "policy"
+    },
+    "permissions": {
+      "type": "object",
+      "properties": {
+        "policies": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "read",
+                "test",
+                "write",
+                "git",
+                "push",
+                "gh-read",
+                "gh-write",
+                "merge",
+                "state",
+                "primary",
+                "install",
+                "paseo-plugin",
+                "admin"
+              ]
+            }
+          },
+          "propertyNames": {
+            "enum": [
+              "read",
+              "review",
+              "implement",
+              "land",
+              "overseer"
+            ]
+          },
+          "description": "replace a role policy's capability list (workflow/spec/permissions.md)",
+          "default": {}
+        }
+      },
+      "x-apm-scope": "policy"
+    },
+    "labels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "group": {
+            "enum": [
+              "state",
+              "priority",
+              "size",
+              "mode",
+              "source",
+              "verdict",
+              "area",
+              "custom"
+            ]
+          },
+          "color": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{6}$"
+          },
+          "description": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "x-apm-scope": "repo",
+      "default": []
+    }
+  }
+}

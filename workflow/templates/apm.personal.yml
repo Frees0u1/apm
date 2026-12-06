@@ -1,6 +1,7 @@
-# Your own APM settings for this repository, layered over .github/apm.example.yml (shared, committed).
-# This file is git-ignored: put here only what you choose differently. Mappings merge key by key; a list or a
-# value here replaces the example's. `apm-flow config` prints the result, `apm-flow doctor` checks it.
+# Your local profile: your run policy for this repository on this machine, layered over .github/apm.example.yml
+# (shared, committed). It lives outside the checkout (apm-flow profile ls). Put here only what you choose differently;
+# mappings merge key by key, a list or a value here replaces the example's. `apm-flow config` prints the result,
+# `apm-flow config check` checks it. Repository facts (maintainers, labels, ...) are refused here.
 #
 # report:
 #   language: zh-CN                 # the overseer's reports to you

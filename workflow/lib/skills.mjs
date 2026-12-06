@@ -63,6 +63,21 @@ function dirs(config, providerName, scope, root) {
   return { skills, agents: pick(p.agentsDir), agentFormat: p.agentsDir?.format || null, provider: p };
 }
 
+// What an agent of this provider may read of the kit: its user skills and agents directories (instructions, no
+// secrets; agents look for their skills there) and the apm-flow package itself (skills, specs, templates). Paths only;
+// nothing is read. A provider without a known skills directory contributes only the package.
+export function kitReadPaths(config, providerName) {
+  const out = [PACKAGE_ROOT];
+  try {
+    const d = dirs(config, providerName, "user", PACKAGE_ROOT);
+    out.push(d.skills);
+    if (d.agents) out.push(d.agents);
+  } catch {
+    // unknown provider: the package only
+  }
+  return out;
+}
+
 // Install units: { entry (file carrying the stamp), remove (path to delete on uninstall), files: [{path, text|copyFrom}] }.
 export function plan(config, providerName, scope, root) {
   const d = dirs(config, providerName, scope, root);

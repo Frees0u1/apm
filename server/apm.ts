@@ -1,0 +1,215 @@
+// The APM status panel's server (docs/architecture-v2/06 section 6.6, docs/design.md section 9). The plugin bundle
+// cannot import the engine or ConfigStore (test/plugin-boundary.test.ts), so every read and write goes through the
+// board's bundled apm-flow in the repository's checkout, the same way the engine host ticks: `engine panel --json`
+// for the Status tab, `config --sources --json` for Settings, and the CLI's own commands for every write. The server
+// keeps no state paths or constants of its own.
+//
+// Every write checks the repository is selected in board settings, validates config values with the shared schema,
+// and passes the maintainer's gh login as --by, so the CLI records it in events.jsonl. Dependencies are injected so
+// test/apm-panel.test.ts drives it with fakes.
+import { changeErrors, configViewSchema, panelSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
+
+export type ApmDeps = {
+  // The repository's checkout on this host, or null.
+  checkoutOf(repo: string): Promise<string | null>;
+  // What the engine host knows of the repository, or null when it hosts no engine for it.
+  host(repo: string): HostState | null;
+  // stdout of the bundled apm-flow run in the checkout; rejects with the last line of stderr, stdout attached.
+  cli(checkout: string, args: string[]): Promise<string>;
+  // Throws unless the repository is selected in board settings.
+  checkRepo(repo: string): Promise<unknown>;
+  // The maintainer's gh login.
+  login(): Promise<string>;
+  // Ticks the engines soon.
+  nudge(): void;
+  now(): number;
+  setTimer(fn: () => void, ms: number): unknown;
+  clearTimer(handle: unknown): void;
+};
+
+type Read = { checkout: string | null; panel: Panel | null; error: string | null };
+export type Part = "status" | "inbox" | "runs" | "runtime";
+
+// A panel read is shared by the four subscriptions for this long; they push again every PUSH_MS while open.
+export const READ_TTL_MS = 3_000;
+export const PUSH_MS = 10_000;
+
+const firstLine = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0];
+
+// JSON from the CLI, also when it exits 1 after printing it (config --sources with an invalid layer).
+async function cliJson(deps: ApmDeps, checkout: string, args: string[]): Promise<unknown> {
+  try {
+    return JSON.parse(await deps.cli(checkout, args));
+  } catch (e) {
+    const out = (e as { stdout?: string }).stdout;
+    if (out) {
+      try {
+        return JSON.parse(out);
+      } catch {}
+    }
+    throw e;
+  }
+}
+
+export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "noVerdict" | "toApprove">) {
+  return p.decisions.length + p.permissions.length + p.noVerdict.length + p.toApprove.length;
+}
+
+// The part of a read each subscription pushes.
+export function partOf(repo: string, part: Part, r: Read, host: HostState | null, now: number) {
+  const p = r.panel;
+  if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], toApprove: p?.toApprove ?? [], error: r.error } satisfies Inbox;
+  if (part === "runs") return { repo, runs: p?.runs ?? [], error: r.error };
+  if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
+  const status: EngineStatus = {
+    repo, at: new Date(now).toISOString(), host: host ?? (r.checkout ? { checkout: r.checkout, running: false, lastTick: null, error: null } : null), error: r.error,
+    panel: p ? { health: p.health, stale: p.stale, overseer: p.overseer, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue } : null,
+    pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
+    overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
+    openDecisions: p?.decisions.length ?? 0,
+    counts: { runs: (p?.runs ?? []).filter((x) => ["queued", "starting", "running", "waiting"].includes(x.state)).length, waits: p ? inboxCount(p) : 0 },
+  };
+  return status;
+}
+
+export function createApm(deps: ApmDeps) {
+  const reads = new Map<string, { at: number; value: Promise<Read>; done: boolean }>();
+  const listeners = new Map<string, Set<() => void>>();
+
+  function read(repo: string, fresh = false): Promise<Read> {
+    const hit = reads.get(repo);
+    if (hit && (!hit.done || (!fresh && deps.now() - hit.at < READ_TTL_MS))) return hit.value;
+    const entry = { at: deps.now(), done: false, value: load(repo) };
+    reads.set(repo, entry);
+    void entry.value.finally(() => { entry.done = true; entry.at = deps.now(); });
+    return entry.value;
+  }
+  async function load(repo: string): Promise<Read> {
+    let checkout: string | null = null;
+    try {
+      checkout = await deps.checkoutOf(repo);
+      if (!checkout) return { checkout: null, panel: null, error: null };
+      return { checkout, panel: panelSchema.parse(await cliJson(deps, checkout, ["engine", "panel", "--json"])), error: null };
+    } catch (e) {
+      return { checkout, panel: null, error: firstLine(e) };
+    }
+  }
+  const changed = (repo: string) => {
+    reads.delete(repo);
+    for (const fn of listeners.get(repo) ?? []) fn();
+  };
+
+  // A subscription: pushes the part now, every PUSH_MS, and right after a write to the repository, until aborted.
+  async function watch(repo: string, part: Part, push: (event: unknown) => Promise<void> | void, signal: AbortSignal) {
+    await deps.checkRepo(repo);
+    let timer: unknown = null;
+    let last = "";
+    const send = async (fresh = false) => {
+      if (signal.aborted) return;
+      const r = await read(repo, fresh);
+      const event = partOf(repo, part, r, deps.host(repo), deps.now());
+      const key = JSON.stringify({ ...event, at: undefined });
+      if (key === last || signal.aborted) return;
+      last = key;
+      await Promise.resolve(push(event)).catch(() => {});
+    };
+    const loop = () => {
+      timer = deps.setTimer(() => void send().finally(() => { if (!signal.aborted) loop(); }), PUSH_MS);
+    };
+    const onChange = () => void send(true);
+    const set = listeners.get(repo) ?? new Set();
+    listeners.set(repo, set);
+    set.add(onChange);
+    signal.addEventListener("abort", () => {
+      set.delete(onChange);
+      if (timer) deps.clearTimer(timer);
+    });
+    await send();
+    loop();
+  }
+
+  // A write: the repository is selected, the checkout exists, and the CLI runs with the maintainer's login.
+  async function write(repo: string, args: string[]): Promise<{ ok: true; message: string }> {
+    await deps.checkRepo(repo);
+    const checkout = await deps.checkoutOf(repo);
+    if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
+    const by = await deps.login();
+    try {
+      const out = await deps.cli(checkout, [...args, "--by", by]);
+      return { ok: true, message: out.trim().split("\n").at(-1) ?? "" };
+    } finally {
+      changed(repo);
+      deps.nudge();
+    }
+  }
+  const checkValue = (key: string, value: unknown) => {
+    const errors = changeErrors(key, value);
+    if (errors.length) throw new Error(errors.join("; "));
+  };
+  async function readOnly(repo: string, args: string[]) {
+    await deps.checkRepo(repo);
+    const checkout = await deps.checkoutOf(repo);
+    if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
+    return { checkout, json: await cliJson(deps, checkout, args) };
+  }
+
+  return {
+    watch,
+    read,
+    async config(repo: string): Promise<ConfigView> {
+      const { checkout, json: sources } = await readOnly(repo, ["config", "--sources", "--json"]);
+      const [profiles, grants] = await Promise.all([cliJson(deps, checkout, ["profile", "ls", "--json"]), cliJson(deps, checkout, ["permissions", "ls", "--json"])]);
+      const s = sources as { profile: { name: string } | null; revision: string; config: Record<string, unknown>; sources: Record<string, unknown>; warnings: string[]; errors: string[] };
+      const list = (profiles as { profiles: { name: string; kind: string; active: boolean; file: string }[] }).profiles;
+      return configViewSchema.parse({
+        repo, profile: s.profile?.name ?? null, revision: s.revision, config: s.config, sources: s.sources, warnings: s.warnings, errors: s.errors,
+        profiles: list, grants, file: list.find((p) => p.active)?.file ?? null,
+      });
+    },
+    explain: async (repo: string, key: string) => (await readOnly(repo, ["config", "explain", key, "--json"])).json as { key: string; value: unknown },
+    run: async (repo: string, run: string) => (await readOnly(repo, ["engine", "run", run, "--json"])).json as { run: Record<string, unknown>; events: Record<string, unknown>[] },
+    diff: async (repo: string, a: string, b?: string) => (await readOnly(repo, ["profile", "diff", a, ...(b ? [b] : []), "--json"])).json as { a: string; b: string; diff: { key: string; a: unknown; b: unknown }[] },
+    async exportProfile(repo: string, name: string) {
+      await deps.checkRepo(repo);
+      const checkout = await deps.checkoutOf(repo);
+      if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
+      return { text: await deps.cli(checkout, ["profile", "export", name]) };
+    },
+
+    decide: (repo: string, id: string, option: string, note?: string) => write(repo, ["decide", id, option, ...(note ? ["--note", note] : [])]),
+    permission: (repo: string, run: string, request: string, answer: "deny" | "once" | "always") => write(repo, ["engine", "permission", run, request, answer]),
+    retry: (repo: string, run: string) => write(repo, ["engine", "retry", run]),
+    cancel: (repo: string, run: string) => write(repo, ["engine", "cancel", run]),
+    pause: (repo: string, { provider, pause, reason }: { provider?: string; pause: boolean; reason?: string }) =>
+      write(repo, [pause ? "pause" : "resume", ...(provider ? ["--provider", provider] : []), ...(pause ? ["--reason", reason || "paused from the board"] : [])]),
+    release: (repo: string, id: string) => write(repo, ["runtime", "rm", id]),
+    extend: (repo: string, id: string, forWhat: string) => write(repo, ["runtime", "extend", id, "--for", forWhat]),
+    use: (repo: string, name: string) => write(repo, ["profile", "use", name]),
+    newProfile: (repo: string, name: string, from?: string) => write(repo, ["profile", "new", name, ...(from ? ["--from", from] : [])]),
+    async save(repo: string, name: string, changes: Record<string, unknown>) {
+      if (!Object.keys(changes).length) throw new Error("Nothing to save.");
+      for (const [k, v] of Object.entries(changes)) checkValue(k, v);
+      return write(repo, ["profile", "edit", name, "--changes", JSON.stringify(changes)]);
+    },
+    async override(repo: string, key: string, value: unknown, forWhat: string, reason: string) {
+      checkValue(key, value);
+      if (value === null) throw new Error("An override needs a value.");
+      return write(repo, ["override", "add", key, JSON.stringify(value), "--for", forWhat, "--reason", reason]);
+    },
+    revoke: (repo: string, id: string) => write(repo, ["permissions", "revoke", id]),
+    async tickNow(repo: string) {
+      await deps.checkRepo(repo);
+      deps.nudge();
+      changed(repo);
+      return { ok: true as const, message: "The engine ticks within a few seconds." };
+    },
+    // "Start overseer" (06 decision 3): the engine creates the overseer agent at its next tick while a decision is
+    // open (workflow/lib/engine/overseer.mjs), on the profile's overseer provider and model; the board ticks it now.
+    async startOverseer(repo: string) {
+      await deps.checkRepo(repo);
+      deps.nudge();
+      changed(repo);
+      return { ok: true as const, message: "The engine starts the overseer at its next tick." };
+    },
+  };
+}

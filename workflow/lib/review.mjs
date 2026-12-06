@@ -6,13 +6,10 @@ import path from "node:path";
 import { effortForRole, modelForRole } from "./protocol.mjs";
 import { withSettings } from "./agysettings.mjs";
 import { expandCommand, resolveProvider } from "./providers.mjs";
+import { DEFAULT_DOMAINS } from "../../shared/config-schema.mjs";
 
 // Order matters: a file belongs to the first domain whose globs match. Tests follow their code (see testsFollow).
-export const DEFAULT_DOMAINS = [
-  { name: "frontend", paths: ["client/**", "frontend/**", "web/**", "ui/**", "public/**", "**/*.{tsx,jsx,vue,svelte,css,scss,html}"], focus: "UI states (loading, empty, error), accessibility, rendering cost, client/server contract" },
-  { name: "backend", paths: ["server/**", "src/**", "lib/**", "api/**", "bin/**", "scripts/**", "workflow/lib/**", "**/*.{js,mjs,cjs,ts,py,go,rs,java,rb,sh}"], focus: "correctness, error handling, security at trust boundaries, data loss, concurrency, performance" },
-  { name: "docs", paths: ["docs/**", "**/*.md", "**/*.{yml,yaml,json,toml}"], focus: "accuracy against the code, commands and links that work, config that parses" },
-];
+export { DEFAULT_DOMAINS };
 const TEST_RE = /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[^/]+$/;
 
 const matches = (file, globs) => globs.some((g) => path.matchesGlob(file, g));

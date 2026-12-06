@@ -1,0 +1,430 @@
+// Result delivery and the publisher (docs/architecture-v2/03 section 3.4): last message, outbox, re-ask, no_report;
+// publishing with an injected gh layer (idempotent, verdict label, archive); the verifier timeout and the PendingReview
+// rule. Acceptance scenarios A3 and A5 (docs/architecture-v2/05).
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
+import { cliEngine } from "../workflow/lib/engine/cli.mjs";
+import { excludeOutbox, outboxDir, outboxReport, pendingReviewJobs, readOutbox, reask, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
+import { reportContract } from "../workflow/lib/engine/launcher.mjs";
+import { archiveAfterPublish, botGh, COMMENT_MAX, commentBody, makePublisher, targetOf } from "../workflow/lib/engine/publisher.mjs";
+import * as runs from "../workflow/lib/engine/runs.mjs";
+import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
+import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
+import { PUBLISH_SIGNAL_AFTER, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
+import { extractReport, reportSchema } from "../workflow/lib/report.mjs";
+
+const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
+const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
+const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 1 } };
+const HEAD = "a".repeat(40);
+const NEW_HEAD = "b".repeat(40);
+const block = (r) => "```apm-report\n" + JSON.stringify({ v: 1, needs: null, summary: "ok", ...r }) + "\n```";
+const report = (r, details = "Details.") => `${details}\n\n${block(r)}\n`;
+const names = (labels) => labels.map((name) => ({ name }));
+
+// A fake gh layer: comments per issue/PR, PR views, label writes. Comments are posted as `login`.
+function fakeGh({ login = "alice", bot = false, prs = {} } = {}) {
+  const items = new Map();
+  const calls = [];
+  let clock = Date.parse("2026-12-06T10:00:00Z");
+  return {
+    items, calls, prs,
+    issueItems: (n) => [...(items.get(n) || [])],
+    comment(n, body) {
+      calls.push(["comment", n]);
+      items.set(n, [...(items.get(n) || []), { body, at: new Date((clock += 1000)).toISOString(), login, bot }]);
+    },
+    json(...args) {
+      if (args[0] === "pr" && args[1] === "view") return prs[Number(args[2])] ?? null;
+      return null;
+    },
+    gh(...args) {
+      calls.push(["gh", ...args]);
+      const m = /issues\/(\d+)\/labels(?:\/(.+))?$/.exec(args[3] || "");
+      const pr = m && prs[Number(m[1])];
+      if (pr && args[2] === "POST") pr.labels.push({ name: args[5].slice("labels[]=".length) });
+      if (pr && args[2] === "DELETE") pr.labels = pr.labels.filter((l) => l.name !== decodeURIComponent(m[2]));
+      return "";
+    },
+    list: () => [],
+  };
+}
+
+function setup(t, { prs = [], issues = [], publisher = false, gh = null } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-delivery-"));
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
+  t.after(() => [dir, wt].forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+  let clock = Date.parse("2026-12-06T10:00:00Z");
+  const mem = memoryBackend();
+  const snapshot = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues, prs };
+  writeSnapshot(dir, snapshot);
+  const engine = {
+    dir, config, repo: "acme/widgets", now: () => clock, backends: { memory: mem }, gh: null,
+    launcher: { backend: "memory", build: () => ({ prompt: "verify it", cwd: wt, title: "Check" }) },
+    github: { refresh: () => ({ ...snapshot, at: new Date(clock).toISOString() }) },
+  };
+  if (publisher) engine.publisher = makePublisher({ config, gh, backends: engine.backends });
+  return { dir, wt, mem, engine, snapshot, advance: (ms) => (clock += ms) };
+}
+
+// A running verifier run for PR 30 / issue 12, as the launcher leaves it.
+async function verifierRun({ dir, wt, mem, engine }, run = "v1") {
+  const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "verifier", run }, engine.now()), engine.now());
+  runs.transition(dir, r.run, "starting", {}, engine.now());
+  const handle = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "verifier", "apm.run": run }, idempotencyKey: run });
+  return runs.transition(dir, r.run, "running", { backend: handle, cwd: wt }, engine.now());
+}
+
+const openPr = (labels = ["PendingReview"], extra = {}) => ({ number: 30, title: "PR", isDraft: false, headRefName: "agent/issue-12", headRefOid: HEAD, labels: names(labels), comments: [], complete: true, headAt: "2026-12-06T09:00:00Z", ...extra });
+const ghPr = (labels = []) => ({ state: "OPEN", isDraft: false, headRefOid: HEAD, labels: names(labels) });
+
+test("contract: the prompt carries the schema, the run id and the outbox; the re-ask names the outbox", () => {
+  const c = reportContract({ role: "verifier", issue: 12, pr: 30 }, "r-42");
+  assert.match(c, /"run": "r-42"/);
+  assert.ok(c.includes(JSON.stringify(reportSchema())), "the full schema");
+  assert.match(c, /\.apm\/outbox\/r-42\/report\.md/);
+  assert.match(c, /Do not post your report on GitHub/);
+  assert.match(reask("r-42"), /\.apm\/outbox\/r-42\/report\.md/);
+});
+
+test("collect: a report in the last message is taken first", async (t) => {
+  const s = setup(t, { issues: [{ number: 12, title: "x", body: "", labels: names(["PendingPick"]), items: [], complete: true }] });
+  const started = (await tick(s.engine)).started[0].run;
+  assert.equal(s.mem.byRun(started).spec.prompt, "verify it", "the prompt is the launcher's (it carries the contract)");
+  assert.equal(runs.readRun(s.dir, started).cwd, s.wt, "the worktree is recorded for the outbox");
+  // An outbox report is there too, but the last message wins.
+  fs.mkdirSync(path.dirname(outboxReport(s.wt, started)), { recursive: true });
+  fs.writeFileSync(outboxReport(s.wt, started), report({ role: "implementer", issue: 12, pr: 30, status: "failed", next: "retry" }));
+  s.mem.finish(started, report({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" }, "Long details") + "\nusage: 12 tokens");
+  s.advance(30_000);
+  await tick(s.engine);
+  const r = runs.readRun(s.dir, started);
+  assert.equal(r.result.status, "awaiting-approval");
+  assert.equal(r.delivery.source, "last-message");
+  assert.ok(r.delivery.text.startsWith("Long details") && r.delivery.text.endsWith("```"), "details kept, provider output after the block dropped");
+});
+
+test("collect: without a report in the last message the outbox file counts, before any re-ask", async (t) => {
+  const s = setup(t);
+  const r = await verifierRun(s);
+  fs.mkdirSync(path.dirname(outboxReport(s.wt, r.run)), { recursive: true });
+  fs.writeFileSync(outboxReport(s.wt, r.run), report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD }, "Very long findings"));
+  s.mem.finish(r.run, "Report written to the outbox.");
+  s.advance(30_000);
+  await tick(s.engine);
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "reported");
+  assert.equal(got.delivery.source, "outbox");
+  assert.equal(got.delivery.path, outboxReport(s.wt, r.run));
+  assert.match(got.delivery.text, /^Very long findings/);
+  assert.deepEqual(s.mem.sent, [], "no re-ask");
+});
+
+test("collect: an outbox report of another run or role does not count; re-asked twice, then no_report with both sources (A5)", async (t) => {
+  const s = setup(t);
+  s.engine.retryBudget = 0;
+  const r = await verifierRun(s);
+  fs.mkdirSync(path.dirname(outboxReport(s.wt, r.run)), { recursive: true });
+  fs.writeFileSync(outboxReport(s.wt, r.run), report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: "someone-else" }));
+  for (let i = 1; i <= 3; i++) {
+    s.mem.finish(r.run, "no block");
+    s.advance(30_000);
+    await tick(s.engine);
+  }
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "no_report");
+  assert.deepEqual(got.delivery.checked, ["last message", outboxReport(s.wt, r.run)]);
+  assert.match(got.note, /last message: no ```apm-report block; outbox: the report names another run \(someone-else\)/);
+  assert.deepEqual(s.mem.sent.map((x) => x.text), [reask(r.run), reask(r.run)]);
+});
+
+test("collect: a run without a recorded worktree says so in the sources checked", async (t) => {
+  const s = setup(t);
+  s.engine.reasks = 0;
+  const r = await verifierRun(s);
+  runs.updateRun(s.dir, r.run, { cwd: null });
+  s.mem.finish(r.run, "nothing");
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.deepEqual(runs.readRun(s.dir, r.run).delivery.checked, ["last message", "outbox (no worktree recorded for the run)"]);
+});
+
+test("publisher: posts the report with the run id, syncs the verdict label, archives the verifier; recorded (A3)", async (t) => {
+  const gh = fakeGh({ prs: { 30: ghPr(["PendingReview"]) } });
+  const s = setup(t, { publisher: true, gh, prs: [openPr()] });
+  const r = await verifierRun(s);
+  // A verifier that could run no command still returns its report in the last message.
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD }, "All checks pass."));
+  s.advance(30_000);
+  const t1 = await tick(s.engine);
+  assert.deepEqual(t1.errors, []);
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "recorded");
+  assert.equal(got.times.published !== null, true);
+  assert.equal(got.delivery.published.comment, "posted");
+  assert.equal(got.delivery.published.verdict, "Verdict:Pass");
+  assert.equal(got.delivery.published.archived, true);
+  assert.ok(got.archived, "the run records the archive, so landing cleanup skips it");
+  assert.equal(s.mem.byRun(r.run).archived, true);
+  const posted = gh.issueItems(30);
+  assert.equal(posted.length, 1);
+  assert.match(posted[0].body, /^<!-- apm:report -->\nAll checks pass\./);
+  assert.equal(extractReport(posted[0].body).report.run, r.run, "the run id is in the block");
+  assert.ok(gh.prs[30].labels.some((l) => l.name === "Verdict:Pass"));
+  // The verdict is now on GitHub for the head: the PendingReview rule queues no new verifier.
+  assert.deepEqual(t1.reviewJobs, []);
+});
+
+test("publisher: a re-run never posts twice; a failure is recorded and retried next tick", async (t) => {
+  const gh = fakeGh({ prs: { 30: ghPr() } });
+  const pub = makePublisher({ config, gh, backends: {} });
+  const run = { run: "v9", role: "verifier", ref: { issue: 12, pr: 30 }, result: extractReport(block({ role: "verifier", pr: 30, issue: null, status: "fail", next: "implementer", head: HEAD })).report, delivery: { text: block({ role: "verifier", pr: 30, issue: null, status: "fail", next: "implementer", head: HEAD }) } };
+  assert.equal((await pub(run)).comment, "posted");
+  assert.equal((await pub(run)).comment, "already posted");
+  assert.equal(gh.calls.filter((c) => c[0] === "comment").length, 1);
+  await assert.rejects(pub({ ...run, result: { ...run.result, status: "nope" } }), /invalid report/);
+
+  // In a tick: the first publish fails, the run stays reported with the error, the next tick publishes it.
+  const s = setup(t, { publisher: true, gh: fakeGh({ prs: { 30: ghPr() } }) });
+  let fail = true;
+  const real = s.engine.publisher;
+  s.engine.publisher = async (r) => {
+    if (fail) throw new Error("gh: HTTP 502");
+    return real(r);
+  };
+  const r = await verifierRun(s);
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "fail", next: "implementer", head: HEAD }));
+  s.advance(30_000);
+  const t1 = await tick(s.engine);
+  assert.match(t1.health.error, /publish: run v1: gh: HTTP 502/);
+  assert.equal(runs.readRun(s.dir, r.run).state, "reported");
+  assert.equal(runs.readRun(s.dir, r.run).delivery.publishError, "gh: HTTP 502");
+  assert.equal(runs.readRun(s.dir, r.run).routed, undefined, "not routed before it is on GitHub");
+  fail = false;
+  s.advance(30_000);
+  await tick(s.engine);
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "recorded");
+  assert.equal(got.routed.next, "implementer");
+  assert.equal(got.delivery.publishError, null);
+});
+
+test("publisher: a lenient block (no v, no next) is posted complete, parses strictly and gets Verdict:Pass", async (t) => {
+  const gh = fakeGh({ prs: { 30: ghPr(["PendingReview"]) } });
+  const s = setup(t, { publisher: true, gh, prs: [openPr()] });
+  const r = await verifierRun(s);
+  const lenient = "```apm-report\n" + JSON.stringify({ role: "verifier", issue: null, pr: 30, status: "pass", needs: null, summary: "ok", head: HEAD }) + "\n```";
+  s.mem.finish(r.run, `Checked.\n\n${lenient}\n`);
+  s.advance(30_000);
+  const t1 = await tick(s.engine);
+  assert.deepEqual(t1.errors, []);
+  assert.equal(runs.readRun(s.dir, r.run).state, "recorded");
+  const [posted] = gh.issueItems(30);
+  const strict = extractReport(posted.body);
+  assert.deepEqual(strict.errors, [], "the posted block parses strictly");
+  assert.equal(strict.report.v, 1);
+  assert.equal(strict.report.next, "maintainer");
+  assert.equal(strict.report.run, r.run);
+  assert.match(posted.body, /^<!-- apm:report -->\nChecked\./);
+  assert.ok(gh.prs[30].labels.some((l) => l.name === "Verdict:Pass"));
+});
+
+test("publisher: only a trusted comment naming the run counts as already posted", async () => {
+  const gh = fakeGh({ prs: { 30: ghPr() } });
+  const r = { role: "verifier", pr: 30, issue: null, status: "fail", next: "implementer", head: HEAD };
+  const run = { run: "v9", role: "verifier", ref: { issue: 12, pr: 30 }, result: extractReport(block(r)).report, delivery: { text: block(r) } };
+  gh.items.set(30, [{ body: `<!-- apm:report -->\n${block({ ...r, run: "v9" })}`, at: "2026-12-06T09:00:00Z", login: "mallory", bot: false }]);
+  assert.equal((await makePublisher({ config, gh, backends: {} })(run)).comment, "posted", "an untrusted author does not suppress the post");
+  assert.equal((await makePublisher({ config, gh, backends: {} })(run)).comment, "already posted");
+});
+
+test("publisher: the outbox folder is removed once the agent is archived, kept when it is not", async (t) => {
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
+  t.after(() => fs.rmSync(wt, { recursive: true, force: true }));
+  const mem = memoryBackend();
+  const pub = makePublisher({ config, gh: fakeGh(), backends: { memory: mem } });
+  const make = (run, r) => {
+    fs.mkdirSync(outboxDir(wt, run), { recursive: true });
+    fs.writeFileSync(path.join(outboxDir(wt, run), "shot.png"), "x");
+    const handle = mem.create({ labels: { "apm.run": run }, idempotencyKey: run });
+    return { run, role: "implementer", ref: { issue: 12, pr: 30 }, cwd: wt, backend: handle, result: extractReport(block(r)).report, delivery: { text: block(r) } };
+  };
+  assert.equal((await pub(make("i1", { role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" }))).archived, true);
+  assert.equal(fs.existsSync(outboxDir(wt, "i1")), false);
+  assert.equal((await pub(make("i2", { role: "implementer", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which API?" }))).archived, false);
+  assert.equal(fs.existsSync(outboxDir(wt, "i2")), true, "the maintainer may still look at it");
+});
+
+test("publish: a run that keeps failing to publish raises one run signal and keeps being retried", async (t) => {
+  const s = setup(t, { publisher: true, gh: fakeGh({ prs: { 30: ghPr() } }) });
+  s.engine.publisher = async () => {
+    throw new Error("gh: HTTP 502");
+  };
+  const r = await verifierRun(s);
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "fail", next: "implementer", head: HEAD }));
+  for (let i = 1; i <= PUBLISH_SIGNAL_AFTER + 1; i++) {
+    s.advance(30_000);
+    const res = await tick(s.engine);
+    assert.equal(res.signals.includes(`run:${r.run}:publish-failing`), i === PUBLISH_SIGNAL_AFTER, `tick ${i}`);
+  }
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "reported");
+  assert.equal(got.delivery.publishFailures, PUBLISH_SIGNAL_AFTER + 1);
+  assert.match(pendingSignals(s.dir).find((x) => x.key === `run:${r.run}:publish-failing`).text, /verifier report of run v1 could not be published \(3 tries\): gh: HTTP 502/);
+});
+
+test("outbox: a symlinked report or folder is not read; a regular file is", (t) => {
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "apm-out-"));
+  t.after(() => [wt, outside].forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+  fs.writeFileSync(path.join(outside, "report.md"), "secret");
+  fs.mkdirSync(outboxDir(wt, "r1"), { recursive: true });
+  fs.symlinkSync(path.join(outside, "report.md"), outboxReport(wt, "r1"));
+  assert.deepEqual(readOutbox({ cwd: wt, run: "r1" }), { path: outboxReport(wt, "r1"), text: null, why: "a symlink, not a file" });
+  fs.symlinkSync(outside, outboxDir(wt, "r2"));
+  assert.deepEqual(readOutbox({ cwd: wt, run: "r2" }), { path: outboxReport(wt, "r2"), text: null, why: "outside the worktree" });
+  fs.mkdirSync(outboxDir(wt, "r3"), { recursive: true });
+  fs.writeFileSync(outboxReport(wt, "r3"), "fine");
+  assert.equal(readOutbox({ cwd: wt, run: "r3" }).text, "fine");
+});
+
+test("outbox: excludeOutbox (called at launch) keeps /.apm/ out of git through info/exclude, once", (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-git-"));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd: repo }).status, 0);
+  assert.equal(excludeOutbox(repo), true);
+  assert.equal(excludeOutbox(repo), false, "already there");
+  fs.mkdirSync(outboxDir(repo, "r1"), { recursive: true });
+  fs.writeFileSync(outboxReport(repo, "r1"), "x");
+  assert.equal(spawnSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: repo, encoding: "utf8" }).stdout.trim(), "");
+  const plain = fs.mkdtempSync(path.join(os.tmpdir(), "apm-nogit-"));
+  t.after(() => fs.rmSync(plain, { recursive: true, force: true }));
+  assert.equal(excludeOutbox(plain), false, "not a repository: nothing to do");
+  assert.equal(excludeOutbox(null), false);
+});
+
+test("publisher: target, archive policy, trimming and the bot identity", async () => {
+  assert.equal(targetOf({ ref: { issue: 12, pr: 30 } }), 30);
+  assert.equal(targetOf({ ref: { issue: 12, pr: null }, result: { pr: null } }), 12);
+  assert.equal(targetOf({ ref: { issue: null, pr: null }, result: { issue: null, pr: null } }), null);
+  assert.equal(archiveAfterPublish("verifier", "needs-user"), true);
+  assert.equal(archiveAfterPublish("implementer", "awaiting-approval"), true);
+  assert.equal(archiveAfterPublish("implementer", "needs-user"), false);
+  assert.equal(archiveAfterPublish("implementer", "failed"), false);
+
+  const long = `${"x".repeat(COMMENT_MAX * 2)}\n\n${block({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" })}`;
+  const body = commentBody(long, { ...extractReport(long).report, run: "r1" });
+  assert.ok(body.length <= COMMENT_MAX);
+  assert.match(body, /details trimmed/);
+  assert.equal(extractReport(body).report.run, "r1");
+
+  const made = [];
+  const make = (root, opts) => (made.push({ root, opts }), { kind: "gh" });
+  await botGh({ identity: "human", root: "/repo" }, "/repo", { make });
+  assert.equal(made[0].opts, undefined, "human: the person's own gh");
+  await botGh({ identity: "app", root: "/repo" }, "/repo", { make, token: async (slug) => `tok-for-${slug}`, env: { PATH: "/bin" } });
+  assert.equal(made[1].opts.env.PATH, "/bin", "the rest of the environment is kept");
+  assert.match(made[1].opts.env.GH_TOKEN, /^tok-for-/, "app: the installation token in GH_TOKEN");
+
+  // `apm-flow engine tick` publishes with the gh it is given.
+  const e = cliEngine({ ...config, root: "/repo" }, null, "/tmp/x", { refresh: false, publishGh: fakeGh() });
+  assert.equal(typeof e.publisher, "function");
+});
+
+test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and lost, then retried", async (t) => {
+  const s = setup(t);
+  s.engine.config = { ...config, verifier: { timeoutMinutes: 5 } };
+  const r = await verifierRun(s);
+  s.advance(4 * 60_000);
+  assert.deepEqual(await verifierTimeouts(s.engine, runs.listRuns(s.dir)), []);
+  s.advance(60_000);
+  const t1 = await tick(s.engine);
+  assert.deepEqual(t1.timedOut.map((x) => x.run), [r.run]);
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "lost");
+  assert.equal(got.note, "timed out after 5 min");
+  assert.equal(s.mem.byRun(r.run).archived, true);
+  assert.equal(got.routed.next, "retry");
+  // Other roles have no such timeout; the default is 20 minutes.
+  s.engine.config = config;
+  const v2 = await verifierRun(s, "v2");
+  s.advance(19 * 60_000);
+  assert.deepEqual(await verifierTimeouts(s.engine, [runs.readRun(s.dir, v2.run)]), []);
+  s.advance(60_000);
+  assert.equal((await verifierTimeouts(s.engine, [runs.readRun(s.dir, v2.run)])).length, 1);
+});
+
+test("PendingReview rule: a PR without a verdict for its head or a live verifier gets one queued, subject to admit", async (t) => {
+  const s = setup(t, { prs: [openPr()], issues: [] });
+  s.engine.launcher = null;
+  const t1 = await tick(s.engine);
+  assert.deepEqual(t1.reviewJobs, [30]);
+  assert.deepEqual(readQueue(s.dir).map((q) => [q.job.role, q.job.pr, q.job.issue]), [["verifier", 30, 12]]);
+  assert.equal(t1.admitted[0].job.role, "verifier");
+  // Already queued: not queued again.
+  s.advance(30_000);
+  assert.deepEqual((await tick(s.engine)).reviewJobs, []);
+  assert.equal(readQueue(s.dir).length, 1);
+});
+
+test("PendingReview rule: what counts as covered", (t) => {
+  const s = setup(t);
+  const e = s.engine;
+  const snap = (prs, issues = []) => ({ prs, issues });
+  const trusted = (r, at = "2026-12-06T09:30:00Z") => ({ body: `<!-- apm:report -->\n${block(r)}`, at, login: "alice", bot: false });
+  const pass = { role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD };
+  // Not in PendingReview, or a draft: nothing.
+  assert.deepEqual(pendingReviewJobs(e, snap([openPr(["Working"])]), []), []);
+  assert.deepEqual(pendingReviewJobs(e, snap([openPr(["PendingReview"], { isDraft: true })]), []), []);
+  // The issue in PendingReview counts as well as the PR's label.
+  assert.equal(pendingReviewJobs(e, snap([openPr([])], [{ number: 12, labels: names(["PendingReview"]) }]), []).length, 1);
+  // A trusted verdict (or needs-user) for the head covers it; one for an older head or from a stranger does not.
+  assert.deepEqual(pendingReviewJobs(e, snap([openPr(undefined, { comments: [trusted(pass)] })]), []), []);
+  assert.deepEqual(pendingReviewJobs(e, snap([openPr(undefined, { comments: [trusted({ ...pass, status: "needs-user", next: "maintainer", needs: "which way?", head: undefined })] })]), []), []);
+  assert.equal(pendingReviewJobs(e, snap([openPr(undefined, { headRefOid: NEW_HEAD, comments: [trusted(pass)] })]), []).length, 1);
+  assert.equal(pendingReviewJobs(e, snap([openPr(undefined, { comments: [{ ...trusted(pass), login: "mallory" }] })]), []).length, 1);
+  // A live or undelivered verifier run, or a run whose result checked this head, covers it.
+  const run = (state, extra = {}) => ({ run: "v", role: "verifier", ref: { issue: 12, pr: 30 }, state, times: { admitted: "2026-12-06T09:40:00Z" }, ...extra });
+  for (const st of ["queued", "running", "waiting", "ended", "reported", "published"]) assert.deepEqual(pendingReviewJobs(e, snap([openPr()]), [run(st)]), [], st);
+  assert.deepEqual(pendingReviewJobs(e, snap([openPr()]), [run("recorded", { result: pass })]), []);
+  assert.equal(pendingReviewJobs(e, snap([openPr()]), [run("recorded", { result: { ...pass, head: NEW_HEAD } })]).length, 1);
+  // A job already pending covers it.
+  assert.deepEqual(pendingReviewJobs(e, snap([openPr()]), [], [{ role: "verifier", pr: 30 }]), []);
+  // The newest verifier run went to a decision after the head commit: the overseer decides, no new verifier.
+  assert.deepEqual(pendingReviewJobs(e, snap([openPr()]), [run("lost", { routed: { next: "decision" } })]), []);
+  // ... unless the head moved after that run.
+  assert.equal(pendingReviewJobs(e, snap([openPr(undefined, { headAt: "2026-12-06T09:50:00Z" })]), [run("lost", { routed: { next: "decision" } })]).length, 1);
+  // A PR whose comments did not fit the snapshot is read live.
+  e.gh = { issueItems: () => [trusted(pass)] };
+  assert.deepEqual(pendingReviewJobs(e, snap([openPr(undefined, { complete: false })]), []), []);
+});
+
+test("publisher: an implementer's needs-user or failed moves its open issue to Blocked; Blocked, closed and other roles are left alone (live acceptance)", async () => {
+  const issues = { 171: { state: "open", labels: names(["PendingPick", "Size:S"]) }, 172: { state: "open", labels: names(["Blocked"]) }, 173: { state: "closed", labels: [] } };
+  const gh = fakeGh();
+  const moved = [];
+  gh.json = (...a) => (a[0] === "api" ? issues[Number(/issues\/(\d+)/.exec(a[1])[1])] ?? null : null);
+  gh.setState = (n, states, to) => moved.push([n, to, states.includes("PendingPick")]);
+  const pub = makePublisher({ config, gh });
+  const run = (issue, status, role = "implementer") => ({ run: `r${issue}${status}`, role, ref: { issue, pr: null }, result: { v: 1, role, issue, pr: null, status, next: status === "failed" ? "retry" : "maintainer", summary: "s", needs: status === "needs-user" ? "apm-flow doctor failed; run the apm-setup skill" : null }, delivery: { text: "" } });
+  assert.equal((await pub(run(171, "needs-user"))).state, "Blocked");
+  assert.deepEqual(moved, [[171, "Blocked", true]]);
+  await pub(run(172, "needs-user"));
+  await pub(run(173, "failed"));
+  await pub({ ...run(171, "needs-user", "verifier"), run: "v171" });
+  assert.equal(moved.length, 1, "already Blocked, closed, or a verifier: no move");
+});
+
+test("pending review: no verifier starts on a PR a lander is merging (live acceptance)", async () => {
+  const { pendingReviewJobs } = await import("../workflow/lib/engine/delivery.mjs");
+  const snap = { issues: [{ number: 5, labels: [{ name: "PendingReview" }] }], prs: [{ number: 9, headRefName: "agent/issue-5", headRefOid: "abc", labels: [{ name: "PendingReview" }], comments: [] }] };
+  const engine = { config: { branchPrefix: "agent/issue-" } };
+  assert.equal(pendingReviewJobs(engine, snap, []).length, 1);
+  assert.equal(pendingReviewJobs(engine, snap, [{ role: "lander", ref: { pr: 9 }, state: "running" }]).length, 0);
+});

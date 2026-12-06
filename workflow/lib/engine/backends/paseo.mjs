@@ -1,0 +1,181 @@
+// The Paseo backend (03 section 3.3, spikes S1, S4 and S5): the launcher interface (../backend.mjs) over the
+// @getpaseo/client PaseoApi. The only backend v2 implements.
+//
+// - Connection: the engine's own daemon connection (connectEngine), authenticated with ~/.paseo/local-credential, read
+//   again on every connect because the daemon rewrites it at start (S1). It does not wait for a hook to hand it an API.
+// - create: labels apm.repo / apm.issue / apm.pr / apm.role / apm.run (and apm.worktree), metadata { "apm.run" },
+//   idempotencyKey = run id, never autoArchive (S5: the engine archives after publishing). Returns the agent's cwd (its
+//   worktree), where the engine reads the outbox. One worktree per issue: an
+//   earlier run's live workspace with the same apm.worktree key is reused (workspaceId, S5); otherwise Paseo makes
+//   the worktree (checkout-branch, branch-off or checkout-pr) and its workspace. outputSchema only for Codex (S3).
+// - list: agents by label (per run for reconcile), archived ones included, so the engine reconciles every tick without
+//   hook events (S1).
+// - lastTurn: the final turn's assistant text from the timeline (S3/S5).
+import { connectPaseo } from "../../../../server/paseo-connect.mjs";
+
+export const PASEO_KIND = "paseo";
+const PAGE = 100;
+const MAX_PAGES = 50;
+
+// Opens the engine's own connection ({ api, close }, server/paseo-connect.mjs). The SDK is loaded on demand, so the
+// CLI's other commands do not need it installed. It ships with the board (a dev dependency of this package).
+export async function connectEngine(opts = {}, load = (name) => import(name)) {
+  let sdk;
+  try {
+    const [{ DaemonClient }, { createPaseoApi }] = await Promise.all([load("@getpaseo/client/internal/daemon-client"), load("@getpaseo/client")]);
+    sdk = { DaemonClient, createPaseoApi };
+  } catch (e) {
+    if (e?.code !== "ERR_MODULE_NOT_FOUND") throw e;
+    throw Object.assign(new Error("@getpaseo/client is not installed: reinstall apm-flow (npm install -g github:Frees0u1/apm)"), { code: "NO_SDK" });
+  }
+  return connectPaseo(sdk, opts);
+}
+
+// An agent snapshot in the shape backend.list() returns.
+export function agentView(agent) {
+  return {
+    handle: { kind: PASEO_KIND, agentId: agent.id, workspaceId: agent.workspaceId ?? null, cwd: agent.cwd ?? null },
+    labels: agent.labels ?? {},
+    status: agent.status,
+    pendingPermissions: Array.isArray(agent.pendingPermissions) ? agent.pendingPermissions.length : 0,
+    requests: Array.isArray(agent.pendingPermissions) ? agent.pendingPermissions : [],
+    archived: Boolean(agent.archivedAt),
+    updatedAt: agent.updatedAt ?? null,
+  };
+}
+
+// The final turn of a timeline page ({ entries: [{ item, timestamp, turnId? }] }): its assistant text, or null.
+export function finalTurn(entries = []) {
+  const id = [...entries].reverse().find((e) => e.turnId)?.turnId ?? null;
+  const turn = id ? entries.filter((e) => e.turnId === id) : entries;
+  const said = turn.filter((e) => e.item?.type === "assistant_message");
+  if (!said.length) return null;
+  return { id, text: said.map((e) => e.item.text).join("\n\n"), at: said.at(-1).timestamp ?? null };
+}
+
+// An APM permission mode word (accept-edits, auto, plan) to one of the provider's Paseo mode ids, or null for the
+// provider's default (S2: mode ids are provider-specific).
+export function pickMode(modes = [], wanted) {
+  if (!wanted) return null;
+  const camel = String(wanted).replace(/-(\w)/g, (_, c) => c.toUpperCase());
+  const ids = modes.map((m) => m.id);
+  return [wanted, camel].find((c) => ids.includes(c)) ?? null;
+}
+
+export function paseoBackend(api, { log = () => {} } = {}) {
+  const models = new Map();
+  const modes = new Map();
+  const cached = async (map, key, load) => {
+    if (!map.has(key)) map.set(key, load().catch((e) => (map.delete(key), Promise.reject(e))));
+    return map.get(key);
+  };
+  // Paseo needs "provider/model": an empty model is the catalog's default.
+  const modelOf = async (provider, model) => {
+    if (model) return model;
+    const list = (await cached(models, provider, () => api.providers.listModels(provider))).models ?? [];
+    const m = list.find((x) => x.isDefault) ?? list[0];
+    if (!m) throw new Error(`Paseo lists no model for ${provider}`);
+    return m.id;
+  };
+  const modeOf = async (provider, mode) => {
+    if (!mode) return null;
+    try {
+      return pickMode((await cached(modes, provider, () => api.providers.listModes(provider))).modes ?? [], mode);
+    } catch (e) {
+      log(`modes of ${provider}: ${e.message}`);
+      return null;
+    }
+  };
+
+  // Every agent with the labels, archived ones included. Fails rather than return a truncated list: a run missing from
+  // a short list would be marked lost.
+  async function listAgents(labels) {
+    const out = [];
+    let cursor;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const res = await api.agents.list({ filter: { labels, includeArchived: true, includeBackground: true }, page: { limit: PAGE, ...(cursor ? { cursor } : {}) } });
+      out.push(...res.entries.map((e) => e.agent));
+      if (!res.pageInfo?.hasMore || !res.pageInfo.nextCursor) return out;
+      cursor = res.pageInfo.nextCursor;
+    }
+    throw new Error(`Paseo lists more than ${MAX_PAGES * PAGE} agents labelled ${JSON.stringify(labels)}`);
+  }
+
+  // The live workspace an earlier run of this repository used for the same worktree key, or null.
+  async function reusableWorkspace(repo, key) {
+    if (!key) return null;
+    const earlier = (await listAgents({ "apm.repo": repo, "apm.worktree": key }))
+      .filter((a) => a.workspaceId)
+      .sort((a, b) => String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")));
+    for (const id of new Set(earlier.map((a) => a.workspaceId))) {
+      try {
+        const w = await api.workspaces.ref(id).refresh();
+        if (w && !w.archivedAt && !w.archivingAt && w.workspaceDirectory) return id;
+      } catch (e) {
+        log(`workspace ${id}: ${e.message}`);
+      }
+    }
+    return null;
+  }
+
+  return {
+    kind: PASEO_KIND,
+    async create(spec) {
+      const model = await modelOf(spec.provider, spec.model);
+      const modeId = await modeOf(spec.provider, spec.mode);
+      const labels = { ...spec.labels, ...(spec.worktreeKey ? { "apm.worktree": spec.worktreeKey } : {}) };
+      const options = {
+        idempotencyKey: spec.idempotencyKey,
+        config: { provider: `${spec.provider}/${model}`, ...(modeId ? { modeId } : {}), ...(spec.thinking ? { thinkingOptionId: spec.thinking } : {}) },
+        prompt: spec.prompt,
+        title: spec.title,
+        labels,
+        metadata: spec.metadata,
+        // Spike S3: only Codex enforces a schema; Antigravity fails on one, the others ignore it.
+        ...(spec.outputSchema && spec.provider === "codex" ? { outputSchema: spec.outputSchema } : {}),
+      };
+      const workspaceId = await reusableWorkspace(spec.labels?.["apm.repo"], spec.worktreeKey);
+      const handle = workspaceId
+        ? await api.workspaces.ref(workspaceId).agents.create(options)
+        : await api.agents.create({ ...options, cwd: spec.cwd, ...(spec.worktree ? { worktree: spec.worktree } : {}) });
+      // cwd: the agent's worktree, where the engine reads the outbox (delivery.mjs). The create reply usually carries
+      // the snapshot; a handle without one is refreshed once.
+      const cwd = handle.cwd ?? (await handle.refresh?.().catch(() => null))?.agent?.cwd ?? null;
+      return { kind: PASEO_KIND, agentId: handle.id, workspaceId: handle.workspaceId ?? workspaceId ?? null, cwd };
+    },
+    // With runs (the engine's reconcile), only those runs' agents, by their apm.run label: a few small lists however
+    // many agents the repository has had.
+    async list({ labels = {}, runs = null } = {}) {
+      if (!runs) return (await listAgents(labels)).map(agentView);
+      const lists = await Promise.all(runs.map((r) => listAgents({ ...labels, "apm.run": r.run })));
+      return lists.flat().map(agentView);
+    },
+    async status(handle) {
+      const r = await api.agents.ref(handle.agentId).refresh();
+      return r?.agent ? agentView(r.agent) : null;
+    },
+    async lastTurn(handle) {
+      const page = await api.agents.ref(handle.agentId).timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
+      return finalTurn(page.entries ?? []);
+    },
+    async send(handle, text) {
+      await api.agents.ref(handle.agentId).send(text);
+    },
+    async respondToPermission(handle, requestId, response) {
+      await api.agents.ref(handle.agentId).respondToPermission({ requestId, response });
+    },
+    async archive(handle) {
+      await api.agents.ref(handle.agentId).archive();
+    },
+    // The provider usage report Paseo caches (`paseo usage ls`): the engine's quota source (quota.mjs). A daemon
+    // without the usage RPC (older than v0.1.98, "Update the host to list provider usage.") reports nothing: null.
+    async usage() {
+      try {
+        return await api.providers.listUsage();
+      } catch (e) {
+        if (/^Update the host/.test(String(e?.message))) return null;
+        throw e;
+      }
+    },
+  };
+}

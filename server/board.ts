@@ -3,7 +3,7 @@ import { BLOCKED_STATE, queuedReason, acceptRefusal, blockerOf, bodyExcerpt, cha
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
 import { issueChips } from "../shared/chips";
-import { agentsOf, mergeLockOf, repoAgents } from "./agents";
+import { agentsOf, mergeLocksOf, repoAgents } from "./agents";
 
 type Label = { name: string };
 const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels.some((l) => l.name === s)) ?? null;
@@ -124,7 +124,7 @@ export async function moveIssue(repo: string, number: number, to: string, note?:
 
 
 type RawPr = {
-  number: number; title: string; url: string; isDraft: boolean; updatedAt: string; headRefName?: string; headRefOid: string; body?: string;
+  number: number; title: string; url: string; isDraft: boolean; updatedAt: string; headRefName?: string; headRefOid: string; baseRefName?: string; body?: string;
   author: { login: string }; labels: Label[]; statusCheckRollup: Check[];
   reviews: { author: { login: string } | null; state: string; commit?: { oid: string } | null }[];
 };
@@ -157,7 +157,7 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
   const people = [me, ...maintainers.map((m) => (m === "@owner" ? owner : m))].map((m) => m.toLowerCase());
   const trusted = (login: string) => people.includes(login.toLowerCase());
   const raw = await ghJson<RawPr[]>(["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json",
-    "number,title,url,isDraft,updatedAt,headRefName,headRefOid,body,author,labels,statusCheckRollup,reviews"]);
+    "number,title,url,isDraft,updatedAt,headRefName,headRefOid,baseRefName,body,author,labels,statusCheckRollup,reviews"]);
   // An approved PR whose issue is Blocked (a lander stopped, the PR label was never moved) is blocked too: the issue's
   // state decides, so one read of the repository's blocked issues places every PR. A failed read changes nothing.
   const blockedIssues = new Set<number>(blockedState
@@ -165,7 +165,7 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
       .then((l) => l.map((i) => i.number)).catch(() => [])
     : []);
   const marker = markerRegex(config.blocked.markerPattern);
-  const lock = mergeLockOf(repo);
+  const locks = mergeLocksOf(repo);
   return Promise.all(raw.map(async (p): Promise<Pr> => {
     const mine = p.author.login.toLowerCase() === me.toLowerCase();
     const issues = prLinkedIssues(repo, p.headRefName ?? "", mine || trusted(p.author.login) ? p.body ?? "" : "", branchPrefix);
@@ -186,7 +186,7 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
     return {
       repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
       draft: p.isDraft, changes: changesRequested(p.reviews, me), verdict: shown, blocker,
-      queued: column === "merge" ? queuedReason(lock, p.number) : null,
+      queued: column === "merge" ? queuedReason(locks, p.number, p.baseRefName ?? "main") : null,
       checks: checksOf(p.statusCheckRollup), state, blocked: isBlocked, headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
       selfApprove: mine && selfApprove ? selfApprove : null,
       // Closing keywords count only from a trusted author: anyone can write `Fixes #28` in a PR body.
@@ -294,38 +294,4 @@ export async function summarize(repo: string, number: number) {
 export async function listRepos(): Promise<Repo[]> {
   return parseRepos(await gh(["api", "--paginate", "user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member",
     "--jq", ".[] | {name: .full_name, private: .private, pushedAt: .pushed_at}"]));
-}
-
-// The overseer sheet's open items: the dispatched numbers (server/overseer.ts) that are open issues or PRs now.
-// Asked by number (GraphQL aliases, 50 per request), so a busy repository never cuts the list short.
-export async function openDispatched(repo: string, dispatched: number[]) {
-  const [owner, name] = (await checkRepo(repo)).split("/");
-  const numbers = [...new Set(dispatched)].filter((n) => Number.isSafeInteger(n) && n > 0);
-  if (!numbers.length) return [];
-  type Raw = { __typename: string; number: number; title: string; url: string; updatedAt: string; state: string; labels: { nodes: Label[] } } | null;
-  const fields = "number title url updatedAt state labels(first: 50) { nodes { name } }";
-  const chunks: number[][] = [];
-  for (let i = 0; i < numbers.length; i += 50) chunks.push(numbers.slice(i, i + 50));
-  const [pages, { stateLabels }] = await Promise.all([
-    Promise.all(chunks.map(async (first) => {
-      // A number that no longer resolves (deleted, transferred) fails the whole request; ask again without it.
-      for (let ns = first; ns.length;) {
-        const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${
-          ns.map((n) => `n${n}: issueOrPullRequest(number: ${n}) { __typename ... on Issue { ${fields} } ... on PullRequest { ${fields} } }`).join(" ")} } }`;
-        try {
-          return await ghJson<{ data: { repository: Record<string, Raw> } }>(["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `name=${name}`]);
-        } catch (e) {
-          const gone = new Set([...String((e as Error).message).matchAll(/with the number of (\d+)/g)].map((m) => Number(m[1])));
-          if (!gone.size || !ns.some((n) => gone.has(n))) throw e;
-          ns = ns.filter((n) => !gone.has(n));
-        }
-      }
-      return { data: { repository: {} as Record<string, Raw> } };
-    })),
-    repoWorkflow(repo).then((w) => w.workflow),
-  ]);
-  return pages.flatMap((p) => Object.values(p.data.repository))
-    .filter((x): x is NonNullable<Raw> => !!x && x.state === "OPEN")
-    .map((x) => ({ number: x.number, title: x.title, url: x.url, updatedAt: x.updatedAt, pr: x.__typename === "PullRequest", state: stateOf(stateLabels, x.labels.nodes) }))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }

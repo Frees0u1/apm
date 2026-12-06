@@ -274,7 +274,7 @@ function Note({ unpriced }: { unpriced: boolean }) {
   return (
     <View style={{ gap: 4 }}>
       {line("Est. cost is what these tokens would cost at API list prices. It is not a bill: a subscription is not charged per token.")}
-      {line("Time is active time, without pauses over 30 minutes. Read from the Claude Code and Codex transcripts on this Paseo host and the Antigravity (agy) runs the dispatcher recorded; other agy runs are not counted.")}
+      {line("Time is active time, without pauses over 30 minutes. Read from the Claude Code and Codex transcripts on this Paseo host; Antigravity (agy) runs are not counted.")}
       {unpriced ? line(<>* Some tokens are for a model without a price. Add it under <Text style={{ fontFamily: MONO }}>stats.prices</Text> in <Text style={{ fontFamily: MONO }}>.github/apm.yml</Text>.</>) : null}
     </View>
   );

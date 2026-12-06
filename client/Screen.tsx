@@ -16,7 +16,7 @@ import {
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
 import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type PressState, type Ui } from "./kit";
-import { OverseerChip, OverseerSheet, useCollapsed, useOverseers } from "./Overseer";
+import { ApmView, EngineChip, useCollapsed, type ApmTab } from "./Apm";
 import { AgentRow, AgentsProvider } from "./Agents";
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
@@ -24,7 +24,7 @@ import { age, enterChoice, firstLine, matchesRepo, neededPreview, stageOf } from
 import { ApmBrandMark, ApmLockup } from "./brand";
 import { boardFamilies, cachedTone, columnFamily, stateFamily, type Family, type Tone } from "./tint";
 
-type BoardView = "tasks" | "reviews" | "stats";
+type BoardView = "tasks" | "reviews" | "stats" | "apm";
 // Plugin settings as loaded, the gh login, and a save that throws so mutations can show why it failed.
 type ConfigData = { settings: Settings; user: string | null; error: string | null; save(next: Settings): Promise<void> };
 
@@ -60,7 +60,7 @@ function useLegacyImport(state: ReturnType<typeof useSettings<typeof settingsSch
     void (async () => {
       const r = await read({});
       // An unreadable file is reported once and not tried again; the user sets the repositories by hand.
-      if (r.error) toast.error(`${r.error}. Choose your repositories in Settings.`);
+      if (r.error) toast.error(`${r.error}. Choose your repositories in Board settings.`);
       if (await state.save(importLegacy(state.values, r.found), state.revision) && r.found?.repos.length) toast.show(`Imported settings from ${r.path}`);
     })().catch((e) => toast.error(`Couldn't import the old settings: ${msg(e)}`));
   }, [state.status]); // eslint-disable-line react-hooks/exhaustive-deps -- once the settings are ready
@@ -70,6 +70,8 @@ function useLegacyImport(state: ReturnType<typeof useSettings<typeof settingsSch
 const HighlightContext = createContext<string | null>(null);
 // The repositories in Settings order: one lane each on the boards (docs/design.md section 7).
 const ReposContext = createContext<string[]>([]);
+// Opens the APM panel on a repository: the lane's engine chip (docs/design.md 9.2).
+const OpenApmContext = createContext<(repo: string) => void>(() => {});
 
 export function ApmScreen({ theme, layout, params, navigation }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
@@ -92,10 +94,14 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [view, setView] = useState<BoardView>("reviews");
   const [settingsOpen, setSettingsOpen] = useState(false);
   // The compact column picked per board, kept across board switches.
-  const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined, stats: undefined });
+  const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined, stats: undefined, apm: undefined });
   // The Stats view's window and repository, kept across view switches (docs/design.md 8.2).
   const [statsWindow, setStatsWindow] = useState<StatsWindow>(DEFAULT_WINDOW);
   const [statsRepo, setStatsRepo] = useState("");
+  // The APM panel's repository and tab (docs/design.md 9), kept across view switches.
+  const [apmRepo, setApmRepo] = useState("");
+  const [apmTab, setApmTab] = useState<ApmTab>("status");
+  const openApm = (repo: string) => { setApmRepo(repo); setApmTab("status"); setView("apm"); setSettingsOpen(false); };
   const prs = usePrs(configured);
   // To review cards you can act on: any design review, and code reviews except your own PRs in a repository that
   // does not approve them with a comment.
@@ -103,7 +109,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const data: ConfigData | null = settings && who.data ? {
     settings, user: who.data.user, error: who.data.error,
     save: async (next) => {
-      if (store.status !== "ready" || !(await store.save(next, store.revision))) throw new Error("Couldn't save the settings. They may have changed elsewhere; reopen Settings and try again.");
+      if (store.status !== "ready" || !(await store.save(next, store.revision))) throw new Error("Couldn't save the settings. They may have changed elsewhere; reopen Board settings and try again.");
     },
   } : null;
   const retry = () => { void store.reload(); void who.refetch(); };
@@ -152,10 +158,13 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
           onView={(v) => { setView(v); setSettingsOpen(false); }} onSettings={() => setSettingsOpen(!settingsOpen)} />
         <HighlightContext.Provider value={highlight}>
           <ReposContext.Provider value={repos}>
+          <OpenApmContext.Provider value={openApm}>
           {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
             : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} />
             : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => setSettingsOpen(true)} />
+            : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} tab={apmTab} onTab={setApmTab} openAgent={openAgent} onOpenReviews={() => setView("reviews")} />
             : <ReviewBoard picked={picked.reviews} onPick={pick} openAgent={openAgent} />}
+          </OpenApmContext.Provider>
           </ReposContext.Provider>
         </HighlightContext.Provider>
         {ui.compact && !settingsOpen ? <RequestFab /> : null}
@@ -183,7 +192,7 @@ function OpenRequests({ signal }: { signal: { open: number; list: number; previe
 function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number; settings: boolean; onView(v: BoardView): void; onSettings(): void }) {
   const { c, compact } = useUi();
   const qc = useQueryClient();
-  const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : "prs"];
+  const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : "prs"];
   const fetching = useIsFetching({ queryKey: key }) > 0;
   const segment = (v: BoardView, label: string, count?: number) => {
     const active = p.view === v;
@@ -206,6 +215,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
         {segment("reviews", "Reviews", p.toReview)}
         {segment("tasks", "Tasks")}
         {segment("stats", "Stats")}
+        {segment("apm", "APM")}
       </View>
       <View style={{ flex: 1 }} />
       <RequestsIndicator />
@@ -219,10 +229,9 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
           // Stats asks the server for a fresh read too, past its 2-minute cache.
           if (p.view === "stats" && !p.settings) return void refreshStats(qc);
           void qc.invalidateQueries({ queryKey: key });
-          if (!p.settings) void qc.invalidateQueries({ queryKey: ["apm", "overseers"] });
         }} />
       )}
-      <IconButton icon="Settings" label="Settings" pressed={p.settings} onPress={p.onSettings} />
+      <IconButton icon="Settings" label="Board settings" pressed={p.settings} onPress={p.onSettings} />
     </View>
   );
 }
@@ -1145,9 +1154,8 @@ function Board<T extends { repo: string; number: number }>(p: {
   const toneFor = useTone();
   const q = p.query;
   const loading = q.isLoading;
-  const ov = useOverseers();
   const lanes = useCollapsed();
-  const [sheet, setSheet] = useState<string | null>(null);
+  const openApm = useContext(OpenApmContext);
   const scrollX = useRef(new Animated.Value(0)).current;
   const single = repos.length === 1;
   const repoErrors = q.data?.errors ?? [];
@@ -1164,10 +1172,7 @@ function Board<T extends { repo: string; number: number }>(p: {
   const inLane = (col: Col<T>, repo: string) => col.items.filter((t) => t.repo === repo);
   const has = (col: Col<T>, repo: string) => col.has?.(repo) ?? true;
   const laneTotal = (repo: string) => p.cols.reduce((n, col) => n + inLane(col, repo).length, 0);
-  const overseerOf = (repo: string) => ov.data?.overseers.find((o) => o.repo === repo);
-  const chip = (repo: string) => (
-    <OverseerChip repo={repo} data={overseerOf(repo)} loading={ov.isLoading} failed={!!ov.error} onOpen={() => setSheet(repo)} />
-  );
+  const chip = (repo: string) => <EngineChip repo={repo} onOpen={() => openApm(repo)} />;
   const errorsOf = (repo: string) => repoErrors.filter((e) => e.repo === repo).map((e, i) => (
     <Banner key={i} text={`Couldn't load ${p.noun} from ${repo}: ${e.message}`} onRetry={() => void q.refetch()} />
   ));
@@ -1179,7 +1184,6 @@ function Board<T extends { repo: string; number: number }>(p: {
       <Icon name={shut ? "ChevronRight" : "ChevronDown"} size={14} color={c.foregroundMuted} />
     </Pressable>
   );
-  const sheetNode = <OverseerSheet data={sheet ? overseerOf(sheet) ?? null : null} onClose={() => setSheet(null)} />;
 
   if (compact) {
     const sel = p.cols.find((col) => col.key === p.picked) ?? p.cols[0];
@@ -1233,10 +1237,9 @@ function Board<T extends { repo: string; number: number }>(p: {
             return <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}>{body}</View>;
           }}
           contentContainerStyle={{ paddingBottom: 16 }}
-          refreshControl={<RefreshControl refreshing={q.isRefetching && !loading} onRefresh={() => { void q.refetch(); void ov.refetch(); }} tintColor={c.foregroundMuted} />}
+          refreshControl={<RefreshControl refreshing={q.isRefetching && !loading} onRefresh={() => void q.refetch()} tintColor={c.foregroundMuted} />}
         />
         </ToneScope>
-        {sheetNode}
       </View>
     );
   }
@@ -1323,7 +1326,6 @@ function Board<T extends { repo: string; number: number }>(p: {
           })}
         </ScrollView>
       </Animated.ScrollView>
-      {sheetNode}
     </View>
   );
 }

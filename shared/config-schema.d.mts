@@ -1,0 +1,76 @@
+// Types for config-schema.mjs, so the board's TypeScript (server/, client/) can import the one config schema.
+export type Scope = "repo" | "policy" | "any";
+export interface SchemaNode {
+  t: "string" | "boolean" | "integer" | "number" | "enum" | "list" | "object" | "map" | "any" | "union" | "null";
+  scope?: Scope;
+  default?: unknown;
+  doc?: string;
+  min?: number;
+  max?: number;
+  exclusiveMin?: boolean;
+  pattern?: string;
+  values?: unknown[];
+  items?: SchemaNode;
+  fields?: Record<string, SchemaNode>;
+  open?: boolean;
+  required?: string[];
+  keys?: string[];
+  additive?: boolean;
+  variants?: SchemaNode[];
+}
+export interface Checked {
+  errors: string[];
+  warnings: string[];
+}
+export interface RuntimeEntry {
+  id: string;
+  kind: "override" | "pause" | "hold" | "defer" | "rule";
+  at: string;
+  by: string;
+  reason?: string;
+  until?: string | { labelled: string } | null;
+  scope?: unknown;
+  key?: string;
+  value?: unknown;
+  provider?: string;
+  issue?: number;
+  pr?: number;
+  text?: string;
+}
+export interface Grant {
+  id: string;
+  role: string;
+  pattern: string;
+  by: string;
+  at: string;
+  reason?: string;
+  provider?: string;
+}
+
+export const LAYERS: string[];
+export const KNOWN_PROVIDERS: string[];
+export const DISPATCH_ROLES: string[];
+export const MODEL_ROLES: string[];
+export const EFFORT_LEVELS: string[];
+export const PERMISSION_MODES: string[];
+export const SCHEDULE_JOBS: string[];
+export const LABEL_GROUPS: string[];
+export const RUNTIME_KINDS: RuntimeEntry["kind"][];
+export const POLICY_NAMES: string[];
+export const CAPABILITY_NAMES: string[];
+export const DEFAULT_DOMAINS: { name: string; paths: string[]; focus: string }[];
+export const SCHEMA: SchemaNode;
+export const RUNTIME_ENTRY: SchemaNode;
+export const RUNTIME_REQUIRED: Record<string, string[]>;
+export const GRANT: SchemaNode;
+export function splitKey(key: string | string[]): string[];
+export function joinKey(parts: string[]): string;
+export function nodeAt(key: string | string[], root?: SchemaNode): (SchemaNode & { scope?: Scope }) | null;
+export function scopeOf(key: string | string[]): Scope;
+export function kitDefaults(n?: SchemaNode): Record<string, unknown>;
+export function suggest(word: string, candidates: string[]): string | null;
+export function validateValue(value: unknown, n?: SchemaNode, at?: string[]): Checked;
+export function misplacedKeys(value: unknown, allowed: Scope[], n?: SchemaNode, at?: string[], inherited?: Scope): string[];
+export function coherence(config: unknown): string[];
+export function toJsonSchema(n?: SchemaNode, top?: boolean): Record<string, unknown>;
+export function validateRuntimeEntry(e: unknown): string[];

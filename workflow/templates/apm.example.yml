@@ -32,7 +32,7 @@ board:
 
 branchPrefix: agent/issue-
 worktreeDir: .worktrees
-# How issue bodies declare dependencies; the dispatcher skips issues whose dependencies are still open.
+# How issue bodies declare dependencies; the engine skips issues whose dependencies are still open.
 dependsPattern: 'Depends on #(\d+)'
 # Native GitHub issue types; [] when the repository has none.
 issueTypes: [Bug, Feature, Task]
@@ -49,17 +49,8 @@ commands:
   test: npm test
   # Run once in a new agent worktree, e.g. npm ci; empty means nothing.
   setup: ""
-  # Run in the primary checkout after a merge; empty means no deploy step.
+  # For a separate deploy flow; landing never runs it (workflow/spec/landing.md). Empty means none.
   deploy: ""
-
-# The repository's own pre-merge steps: a Markdown file the merging agent follows after the CI gate and right
-# before the merge, e.g. holding the agent fleet when the merge changes what running agents use (workflow/spec/landing.md).
-# "" means none.
-preMerge: ""
-
-# The repository's own post-merge steps (deploy, smoke tests, release notes ...): a Markdown file the merging agent
-# follows after the common post-merge flow and commands.deploy (workflow/spec/landing.md). "" means none.
-postMerge: ""
 
 # Design skills recommended for Design work: one primary that leads, and up to two secondary ones for a second
 # opinion or one aspect (motion, a platform). Recommendations, not requirements: the design agent uses those that are
@@ -76,12 +67,10 @@ dispatch:
   # Optional per-role provider routing (single name or ordered quota-wall fallback list):
   # roles: { planner: [claude, agy], implementer: [agy, claude], reviewer: [claude] }
   roles: {}
-  # Permission mode for headless runs: accept-edits (default), auto (overseer must also run in auto or higher), plan.
+  # Permission mode for headless runs: accept-edits (default), auto, plan.
   permissionMode: accept-edits
   maxImplementers: 5
-  timeoutMinutes: 240
-  cooldownMinutes: 30
-  # Backlog issues the overseer and the dispatcher may pick on their own when PendingPick is empty
+  # Backlog issues `apm-flow pool` may offer when PendingPick is empty
   # (workflow/spec/states.md, section 1.1).
   backlog:
     enabled: true
@@ -89,8 +78,8 @@ dispatch:
     maxPerRun: null    # null: up to dispatch.maxImplementers
     exclude: []        # label names kept out of the pick, e.g. [Area:Design]
 
-# Jobs `apm-flow schedule install` sets up (launchd on macOS, systemd user timers on Linux): dispatch, report, audit.
-# Scheduled dispatch on the overseer's host skips a fresh claim and can take over after it expires.
+# Jobs `apm-flow schedule install` sets up (launchd on macOS, systemd user timers on Linux): report, audit.
+# Workers need no schedule: the engine in the APM board ticks every repository.
 schedule:
   jobs: []
   intervalMinutes: 10
@@ -151,7 +140,7 @@ providers: {}
 #    models: {S: standard, M: deep, default: M}
 #    command: [codex, exec, --dangerously-bypass-approvals-and-sandbox, -C, "{cwd}", "--model={model}", "{prompt}"]
 
-# Desktop notifications from the dispatcher and the report job. Placeholders: {title} {message}.
+# Desktop notifications from the report job. Placeholders: {title} {message}.
 notify: []
 #  Pass title and message as arguments, never inside a script string: quotes in the text would break the command or run code.
 #  macOS: [osascript, -e, "on run argv", -e, "display notification (item -1 of argv) with title (item 1 of argv)", -e, "end run", "{title}", "{message}"]
@@ -163,9 +152,8 @@ labels:
   - {name: PendingPick, group: state, color: "0E8A16", description: "Ready for an agent to pick up"}
   - {name: Working, group: state, color: "FBCA04", description: "An agent is working on it"}
   - {name: PendingDesign, group: state, color: "C5DEF5", description: "Design draft on a draft PR; convert to Ready for review to accept"}
-  - {name: PendingReview, group: state, color: "1D76DB", description: "PR waits for approval"}
+  - {name: PendingReview, group: state, color: "1D76DB", description: "PR waits for approval, or a merged change is being verified"}
   - {name: Blocked, group: state, color: "B60205", description: "Waiting on a maintainer; see the blocker comment"}
-  - {name: Verifying, group: state, color: "0EA5A4", description: "Merged; waits on a live check a maintainer asked for (/verify)"}
   - {name: "Priority:P0", group: priority, color: "B60205", description: "Broken or losing data"}
   - {name: "Priority:P1", group: priority, color: "D93F0B", description: "Clear pain"}
   - {name: "Priority:P2", group: priority, color: "C5DEF5", description: "Nice to have"}

@@ -1,0 +1,228 @@
+// Role policies and the per-provider compiler (docs/architecture-v2/03 section 3.6, spec: workflow/spec/permissions.md).
+//
+// A policy is a list of capabilities. Each run role has one kit policy; a local profile may replace a policy's list
+// (`permissions.policies.<policy>`). The compiler turns a policy into what one provider understands:
+//   claude, codebuddy  a settings object { permissions: { allow, deny } } of tool rules, plus a permission mode
+//   codex              sandbox arguments (read-only or workspace-write, network, git metadata), plus a mode
+//   agy                a settings object { permissions: { allow, deny } } of action(target) rules, plus a mode
+// The apm-flow commands a role may run come from the command manifest (manifest.mjs), so no allowlist names an
+// apm-flow command by hand. Rule paths are placeholders filled in per run ({worktree}, {repo}, ...): an allow rule
+// whose placeholder is empty on this machine is left out, a deny rule never is (compiling fails instead).
+import { CAPABILITY_NAMES, POLICY_NAMES } from "../../shared/config-schema.mjs";
+import { apmRules } from "./manifest.mjs";
+
+export { CAPABILITY_NAMES, POLICY_NAMES };
+
+// What a run may do. The kit's policies use the first nine; primary, install, paseo-plugin and admin are never in a
+// kit policy, so only a profile override or a grant gives them.
+export const CAPABILITIES = {
+  read: "read files in the repository, its worktrees and the APM state; read-only git",
+  test: "run the repository's test and setup commands (commands.test, commands.setup)",
+  write: "edit files in the run's own worktree",
+  git: "git commands that change the worktree's branch: add, commit, rebase, merge, reset ...",
+  push: "push the run's branch",
+  "gh-read": "read issues, pull requests, checks and runs on GitHub",
+  "gh-write": "write to GitHub: comments, labels, pull requests, issues",
+  merge: "merge a pull request",
+  state: "change the APM state: locks, decisions, runtime entries",
+  primary: "edit files in the primary checkout",
+  install: "install packages globally",
+  "paseo-plugin": "manage Paseo plugins",
+  admin: "change this machine's APM setup: profiles, grants, skills, schedules, identity",
+};
+
+export const POLICIES = {
+  read: ["read", "gh-read"],
+  review: ["read", "gh-read", "test"],
+  implement: ["read", "test", "write", "git", "push", "gh-read", "gh-write"],
+  land: ["read", "test", "write", "git", "push", "gh-read", "gh-write", "merge", "state"],
+  overseer: ["read", "gh-read", "gh-write", "state"],
+};
+
+// Every role an agent can have, and its policy.
+export const ROLE_POLICY = { planner: "read", reviewer: "review", verifier: "review", implementer: "implement", setup: "implement", lander: "land", overseer: "overseer" };
+export const POLICY_ROLES = Object.keys(ROLE_POLICY);
+
+// Capabilities a broker denies outright when the role's policy lacks them ("clearly forbidden": a verifier editing
+// files, an implementer merging). Anything else outside the policy is left for the maintainer.
+export const FORBIDDEN_UNLESS_GRANTED = ["write", "git", "push", "gh-write", "merge", "primary"];
+
+export const COMPILED_PROVIDERS = ["claude", "codebuddy", "codex", "agy"];
+export const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "gitcommon", "test", "setup"];
+
+const bash = (...cmds) => cmds.map((c) => `Bash(${c}:*)`);
+// Tool rules (Claude Code, CodeBuddy Code: the same settings format).
+const TOOL_RULES = {
+  read: ["Read", "Grep", "Glob", "LS", ...bash("git status", "git diff", "git log", "git show", "git rev-parse", "git merge-base", "git ls-files", "git ls-remote", "git diff-tree")],
+  test: bash("{test}", "{setup}"),
+  write: ["Edit(/{worktree}/**)", "Write(/{worktree}/**)", "MultiEdit(/{worktree}/**)", "NotebookEdit(/{worktree}/**)"],
+  git: bash("git add", "git commit", "git fetch", "git pull", "git merge", "git rebase", "git cherry-pick", "git stash", "git checkout", "git switch", "git reset", "git restore", "git rm", "git mv", "git branch", "git worktree"),
+  push: bash("git push"),
+  "gh-read": bash("gh pr view", "gh pr diff", "gh pr checks", "gh pr list", "gh issue view", "gh issue list", "gh run view", "gh run list", "gh repo view"),
+  "gh-write": bash("gh api", "gh pr create", "gh pr edit", "gh pr comment", "gh pr ready", "gh issue create", "gh issue edit", "gh issue comment", "gh issue close", "gh run rerun"),
+  merge: bash("gh pr merge"),
+  state: [],
+  primary: ["Edit(/{repo}/**)", "Write(/{repo}/**)", "MultiEdit(/{repo}/**)"],
+  install: bash("npm install -g", "npm i -g"),
+  "paseo-plugin": bash("paseo plugin"),
+  admin: [],
+};
+// What a tool-rule policy denies when it lacks the capability (a deny rule wins over every allow).
+const TOOL_DENY = { write: ["Edit", "Write", "MultiEdit", "NotebookEdit"], push: bash("git push"), merge: bash("gh pr merge") };
+
+// agy (Antigravity CLI) rules: action(target); a command rule matches word by word from the start, a regex rule the
+// whole raw command line. The read rules refuse write flags and anything the shell could expand (see the git and gh
+// regexes): agy matches before the shell runs.
+const WORD = "[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*";
+const AGY_RULES = {
+  read: [
+    "read_file({repo})", "read_file({worktree})", "read_file({state})", "read_file({skills})",
+    `command(regex:git (diff|show|log|diff-tree)( (--|${WORD}|-${WORD}|--[A-Za-np-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*|--o[A-Za-tv-z0-9_./:@~%+-][A-Za-z0-9_./:@~%=+-]*|--ou[A-Za-su-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*))*)`,
+    "command(git status)", "command(git rev-parse)", "command(git merge-base)", "command(git ls-files)", "command(git ls-remote)",
+  ],
+  test: ["command({test})", "command({setup})"],
+  write: ["write_file({worktree})"],
+  git: [
+    ...["add", "commit", "fetch", "pull", "merge", "rebase", "cherry-pick", "stash", "checkout", "switch", "reset", "restore", "rm", "mv", "branch", "worktree"].map((c) => `command(git ${c})`),
+    // A linked worktree's own git directory and the shared objects, refs and logs; never the shared config or hooks.
+    "write_file({gitdir})", "write_file({gitcommon}/objects)", "write_file({gitcommon}/refs)", "write_file({gitcommon}/logs)", "write_file({gitcommon}/packed-refs)",
+  ],
+  push: ["command(git push)"],
+  "gh-read": [
+    "command(regex:gh api repos/(\\{owner\\}|\\{repo\\}|[A-Za-z0-9_/:@~%=+-]|\\.[A-Za-z0-9_:@~%=+-])+( --paginate| --slurp)*)",
+    "command(regex:gh pr view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+    "command(regex:gh issue view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+    "command(regex:gh pr diff( [0-9]+)?( --name-only| --patch)*)",
+    "command(regex:gh pr checks( [0-9]+)?( --required)?)",
+    "command(regex:gh run view [0-9]+( --log-failed| --log| --job [0-9]+)*)",
+    "command(regex:gh run list( --branch [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --limit [0-9]+| --workflow [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --status [a-z_]+)*)",
+  ],
+  "gh-write": ["command(gh api)", "command(gh pr create)", "command(gh pr edit)", "command(gh pr comment)", "command(gh pr ready)", "command(gh issue create)", "command(gh issue edit)", "command(gh issue comment)", "command(gh issue close)", "command(gh run rerun)"],
+  merge: ["command(gh pr merge)"],
+  state: [],
+  primary: ["write_file({repo})"],
+  install: ["command(npm install -g)", "command(npm i -g)"],
+  "paseo-plugin": ["command(paseo plugin)"],
+  admin: [],
+};
+
+// Permission modes (APM's words; providers.mjs maps them to each CLI's own). Read-only policies run where the
+// provider asks or stays read-only, writers accept edits in their worktree.
+const writes = (caps) => caps.includes("write");
+export function modeFor(provider, caps) {
+  if (writes(caps)) return "accept-edits";
+  return provider === "agy" ? "plan" : "auto";
+}
+
+// The capabilities of a policy, with the active profile's override (permissions.policies.<policy>) when it has one.
+export function policyCaps(config, policy) {
+  const own = config?.permissions?.policies?.[policy];
+  if (Array.isArray(own)) return [...new Set(own)];
+  const kit = POLICIES[policy];
+  if (!kit) throw new Error(`unknown permission policy "${policy}" (one of ${POLICY_NAMES.join(", ")})`);
+  return [...kit];
+}
+
+// { role, policy, caps } for a run role.
+export function rolePolicy(config, role) {
+  const policy = ROLE_POLICY[role];
+  if (!policy) throw new Error(`no permission policy for role "${role}" (roles: ${POLICY_ROLES.join(", ")})`);
+  return { role, policy, caps: policyCaps(config, policy) };
+}
+
+// Fills {placeholders}; null when an allow rule's value is empty (the rule is left out).
+export function fill(rule, vars) {
+  let empty = false;
+  const out = rule.replace(/\{(\w+)\}/g, (m, k) => {
+    if (!PLACEHOLDERS.includes(k)) return m; // {owner} and {repo} inside a gh regex are literal for gh
+    const v = vars[k] ?? "";
+    if (v === "") empty = true;
+    return v;
+  });
+  return empty ? null : out;
+}
+
+// A rule that matches everything in its namespace: never allowed.
+export const isWildcard = (rule) => /^[A-Za-z_]+\(\s*[*/]*\s*(:\*)?\s*\)$/.test(rule) || rule === "Bash";
+
+// Compiles a role's policy for one provider. vars: placeholder values for the run (worktree, repo, state, skills,
+// gitdir, gitcommon, test, setup). Returns { provider, role, policy, caps, mode, settings | args, problems }.
+// problems lists what makes the result unusable; it never throws for a policy problem.
+export function compile(config, role, provider, vars = {}) {
+  const problems = [];
+  let rp;
+  try {
+    rp = rolePolicy(config, role);
+  } catch (e) {
+    return { provider, role, policy: null, caps: [], mode: null, problems: [e.message] };
+  }
+  const { policy, caps } = rp;
+  const unknown = caps.filter((c) => !CAPABILITY_NAMES.includes(c));
+  if (unknown.length) problems.push(`policy ${policy} names unknown capabilities: ${unknown.join(", ")}`);
+  const known = caps.filter((c) => CAPABILITY_NAMES.includes(c));
+  const out = { provider, role, policy, caps: known, mode: modeFor(provider, known), problems };
+  const apm = apmRules(role);
+  if (provider === "codex") {
+    const network = known.some((c) => ["push", "gh-read", "gh-write", "merge"].includes(c));
+    const args = ["--sandbox", writes(known) ? "workspace-write" : "read-only"];
+    if (writes(known)) {
+      args.push("-c", `sandbox_workspace_write.network_access=${network}`);
+      if (known.includes("git") && vars.gitcommon) args.push("-c", `sandbox_workspace_write.writable_roots=${JSON.stringify([vars.gitcommon])}`);
+    }
+    out.args = args;
+    return out;
+  }
+  const table = provider === "agy" ? AGY_RULES : TOOL_RULES;
+  if (!COMPILED_PROVIDERS.includes(provider)) {
+    problems.push(`no compiler for provider "${provider}" (compiled: ${COMPILED_PROVIDERS.join(", ")})`);
+    return out;
+  }
+  const apmRule = (c) => (provider === "agy" ? `command(apm-flow ${c})` : `Bash(apm-flow ${c}:*)`);
+  const allowRaw = [...known.flatMap((c) => table[c] || []), ...apm.allow.map(apmRule)];
+  const denyRaw = [...(provider === "agy" ? [] : Object.entries(TOOL_DENY).filter(([c]) => !known.includes(c)).flatMap(([, r]) => r)), ...apm.deny.map(apmRule)];
+  const allow = [...new Set(allowRaw.map((r) => fill(r, vars)).filter(Boolean))];
+  const deny = [];
+  for (const r of new Set(denyRaw)) {
+    const f = fill(r, vars);
+    if (f === null) problems.push(`deny rule ${r} has an empty placeholder`);
+    else deny.push(f);
+  }
+  const wide = allow.filter(isWildcard);
+  if (wide.length) problems.push(`allows everything with ${wide.join(", ")}`);
+  out.settings = { permissions: { allow, ...(deny.length ? { deny } : {}) } };
+  return out;
+}
+
+// Problems compiling every role for each provider ([] when all compile). Used by doctor and the engine's preflight.
+export function policyProblems(config, providers, vars = {}) {
+  const out = [];
+  for (const provider of providers)
+    for (const role of POLICY_ROLES) for (const p of compile(config, role, provider, vars).problems) out.push(`${role} on ${provider}: ${p}`);
+  return [...new Set(out)];
+}
+
+// The kit's agy rule file, generated from the policies (replaces the hand-written template): one group per
+// capability and per role's apm-flow commands, each agy role naming the groups of its policy.
+export function agyKitSpec(config = {}) {
+  const groups = {};
+  for (const c of CAPABILITY_NAMES) if (AGY_RULES[c].length) groups[c] = { description: CAPABILITIES[c], allow: [...AGY_RULES[c]] };
+  const roles = {};
+  for (const role of ["implementer", "lander", "verifier", "reviewer", "planner"]) {
+    const { caps } = rolePolicy(config, role);
+    const own = `apm-${role}`;
+    const apm = apmRules(role);
+    groups[own] = { description: `apm-flow commands the ${role} may run (command manifest)`, allow: apm.allow.map((c) => `command(apm-flow ${c})`), ...(apm.deny.length ? { deny: apm.deny.map((c) => `command(apm-flow ${c})`) } : {}) };
+    roles[role] = [...caps.filter((c) => groups[c]), own];
+  }
+  return { $comment: ["Generated from the kit's role policies (workflow/lib/policy.mjs); do not edit. A local profile changes a policy with permissions.policies.<policy>."], groups, roles };
+}
+
+// The example local permission profile of a provider (`apm-flow permissions init <p> --example`), compiled from the
+// implement policy instead of a hand-written file.
+export function exampleProfile(provider, config = {}) {
+  if (provider === "codex") return { networkAccess: true, allowGitMetadata: true };
+  if (provider === "agy") return { roles: { implementer: { allow: [] }, lander: { allow: [], deny: [] } } };
+  const { settings } = compile(config, "implementer", provider, { test: config.commands?.test || "npm test", setup: config.commands?.setup || "" });
+  // Path rules need a run's worktree, so the example keeps only the command rules.
+  return { permissions: { allow: settings.permissions.allow.filter((r) => r.startsWith("Bash(")) } };
+}

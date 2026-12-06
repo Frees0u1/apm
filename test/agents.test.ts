@@ -4,10 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  ADJECTIVES, AGENT_COLORS, AGENT_ROLES, agentLabel, agentName, cardAgents, fnv1a, isAgentRole, issueAgents, issueCardAgents, itemAgents, namesFor, parseLedger, profileAction, providerOf, ROLE_ICON, ROLE_LABEL, rowLabel, SURNAMES, visibleAgents,
+  ADJECTIVES, AGENT_COLORS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, issueCardAgents, itemAgents, namesFor, profileAction, runsLedger, providerOf, rowLabel, SURNAMES, visibleAgents,
   type PaseoAgentInfo,
 } from "../shared/agents.ts";
-import { agentsOf, freshOverseer, MAX_ARCHIVES, mergeLockOf, repoAgents, stateDirOf } from "../server/agents.ts";
+import { agentsOf, mergeLocksOf, overseerAgent, repoAgents, stateDirOf } from "../server/agents.ts";
 
 test("names: 64 x 64 Docker-style words, stable for an id, _2 on a clash", () => {
   assert.equal(ADJECTIVES.length, 64);
@@ -42,47 +42,40 @@ test("palette: every shade reads on both card surfaces, and white reads on every
     for (const surface of ["#fafafa", "#1E2120"]) assert.ok(ratio(hex, surface) >= 3.1, `${provider} ${role} on ${surface}`);
     assert.ok(ratio(hex, "#ffffff") >= 3.5, `white on ${provider} ${role}`);
   }
-  assert.ok(AGENT_ROLES.includes("deployer") && isAgentRole("deployer"));
-  assert.equal(ROLE_LABEL.deployer, "Deployer");
-  assert.equal(ROLE_ICON.deployer, "Rocket");
 });
 
-const LEDGER = [
-  "28 implementer implement running 2026-12-04T10:00:00Z a1 provider:agy:gemini",
-  "#28 implementer awaiting-approval -> verify · since 2026-12-04T11:00:00.000Z", // a report line: no id, inherits a1
-  "#28 verifier pass -> land · since 2026-12-04T12:00:00.000Z · id:v1 · provider:claude",
-  "#28 reviewer pass -> land · since 2026-12-04T12:00:00.000Z · id:r1", // not a board role
-  "PR #30 verifier pass -> land · since 2026-12-04T12:00:00.000Z · id:v9", // keyed by a PR: parsed too
-  "setup setup done -> none · since 2026-12-04T12:00:00.000Z · id:s1",
-  "29 planner plan running 2026-12-04T09:00:00Z p1",
-  "",
-].join("\n");
+const run = (issue: number | null, role: string, agentId: string | null, state: string, started: string, provider: string | null = null, pr: number | null = null) =>
+  ({ v: 2, run: `${role}-${agentId}`, ref: { issue, pr }, role, state, backend: agentId ? { kind: "paseo", agentId } : null, provider, times: { admitted: started, started } });
+const RUNS = [
+  run(28, "implementer", "a1", "recorded", "2026-12-04T10:00:00Z", "agy:gemini"),
+  run(28, "verifier", "v1", "running", "2026-12-04T12:00:00Z", "claude", 30),
+  run(28, "reviewer", "r1", "recorded", "2026-12-04T12:00:00Z"), // not a board role
+  run(null, "verifier", "v9", "published", "2026-12-04T12:00:00Z", null, 30), // a PR without an issue
+  run(null, "setup", "s1", "recorded", "2026-12-04T12:00:00Z"),
+  run(29, "planner", "p1", "waiting", "2026-12-04T09:00:00Z"),
+  run(31, "implementer", null, "queued", "2026-12-04T09:00:00Z"), // no agent yet
+  "not a run",
+];
 
-test("ledger: both line shapes, PR lines, provider, id inheritance, running only while the claim is fresh", () => {
-  const fresh = parseLedger(LEDGER, true);
-  assert.deepEqual(fresh.map((a) => [a.issue, a.role, a.id, a.status, a.provider]), [
-    [28, "implementer", "a1", "running", "agy:gemini"],
-    [28, "implementer", "a1", "idle", null],
-    [28, "verifier", "v1", "idle", "claude"],
+test("ledger: one entry per run, live runs running, PR-only runs by their PR", () => {
+  const ledger = runsLedger(RUNS);
+  assert.deepEqual(ledger.map((a) => [a.issue, a.role, a.id, a.status, a.provider]), [
+    [28, "implementer", "a1", "idle", "agy:gemini"],
+    [28, "verifier", "v1", "running", "claude"],
     [30, "verifier", "v9", "idle", null],
     [29, "planner", "p1", "running", null],
+    [31, "implementer", null, "running", null],
   ]);
-  assert.equal(parseLedger(LEDGER, false)[0].status, "idle"); // a crashed run does not keep its ring
-  // The report replaced the dispatch line for a1 (newer), keeping the provider the dispatch line had.
-  assert.deepEqual(issueAgents(fresh, 28).map((a) => [a.role, a.id, a.status, a.provider]), [
-    ["implementer", "a1", "idle", "agy:gemini"],
-    ["verifier", "v1", "idle", "claude"],
-  ]);
-  // itemAgents combines the PR number and its linked issue(s).
-  assert.deepEqual(itemAgents(fresh, [30, 28]).map((a) => [a.role, a.id]), [
+  // itemAgents combines the PR number and its linked issue(s); a run without an agent cannot be shown.
+  assert.deepEqual(itemAgents(ledger, [30, 28]).map((a) => [a.role, a.id]), [
     ["implementer", "a1"],
     ["verifier", "v1"],
     ["verifier", "v9"],
   ]);
-  // Past agents of the same role are kept alongside newer ones, newest first.
-  const two = parseLedger("#5 implementer x -> y · since 2026-01-01T00:00:00Z · id:old\n#5 implementer x -> y · since 2026-02-01T00:00:00Z · id:new\n", false);
+  assert.deepEqual(issueAgents(ledger, 31), []);
+  // Past runs of the same role stay alongside newer ones, newest first.
+  const two = runsLedger([run(5, "implementer", "old", "recorded", "2026-01-01T00:00:00Z"), run(5, "implementer", "new", "recorded", "2026-02-01T00:00:00Z")]);
   assert.deepEqual(issueAgents(two, 5).map((a) => a.id), ["new", "old"]);
-  assert.deepEqual(issueAgents(parseLedger("#6 lander x -> y · since 2026-01-01T00:00:00Z\n", false), 6), []); // no id: cannot be shown
 });
 
 const snap = (id: string, over: Partial<PaseoAgentInfo> = {}): PaseoAgentInfo => ({
@@ -96,8 +89,10 @@ test("card: Paseo snapshots win, labelled agents join, rings first, overseer as 
   ];
   const snapshots = new Map([
     ["a1", snap("a1", { provider: "claude", status: "running" })],
-    ["pl", snap("pl", { requiresAttention: true, attentionReason: "permission", labels: { "apm.issue": "acme/widgets#28", "apm.role": "planner" } })],
-    ["other", snap("other", { labels: { "apm.issue": "acme/widgets#29", "apm.role": "lander" } })],
+    ["pl", snap("pl", { requiresAttention: true, attentionReason: "permission", labels: { "apm.repo": "acme/widgets", "apm.issue": "28", "apm.role": "planner" } })],
+    ["other", snap("other", { labels: { "apm.repo": "acme/widgets", "apm.issue": "29", "apm.role": "lander" } })],
+    // The same number in another repository is not this card's.
+    ["elsewhere", snap("elsewhere", { labels: { "apm.repo": "acme/api", "apm.issue": "28", "apm.role": "lander" } })],
     ["ov", snap("ov")],
   ]);
   const list = cardAgents({ repo: "Acme/Widgets", number: 28, ledger, snapshots, overseer: "ov" });
@@ -116,17 +111,12 @@ test("card: Paseo snapshots win, labelled agents join, rings first, overseer as 
   assert.equal(rowLabel(list.slice(0, 1), "#28"), `Agents on #28: ${list[0].name} planner needs input. Open`);
 });
 
-test("ledger: report start lines run while fresh; time order ignores precision; the provider survives either line order", () => {
-  const started = parseLedger("#7 verifier running -> report · since 2026-12-04T10:00:00.000Z · id:v7 · provider:codex\n", true);
-  assert.equal(started[0].status, "running");
-  assert.equal(parseLedger("#7 verifier running -> report · since 2026-12-04T10:00:00.000Z · id:v7\n", false)[0].status, "idle");
-  // A hand-written line may start with # too; the arrow tells the shapes apart. Offsets are times as well.
-  assert.deepEqual(parseLedger("#8 lander land running 2026-12-05T10:00:00+08:00 l8\n", true).map((a) => [a.id, a.status, a.since]), [["l8", "running", "2026-12-05T10:00:00+08:00"]]);
-  // The same second, written with and without milliseconds: the report (later) wins, not the string order.
-  const tie = parseLedger("28 implementer implement running 2026-12-04T10:00:05Z a1\n#28 implementer awaiting-approval -> verify · since 2026-12-04T10:00:05.300Z · id:a1\n", true);
+test("ledger: time order ignores precision; the provider survives either order", () => {
+  // The same second, written with and without milliseconds: the later run wins, not the string order.
+  const tie = runsLedger([run(28, "implementer", "a1", "running", "2026-12-04T10:00:05Z"), run(28, "implementer", "a1", "recorded", "2026-12-04T10:00:05.300Z")]);
   assert.equal(issueAgents(tie, 28)[0].status, "idle");
-  // The newer line comes first and has no provider: it takes the older line's.
-  const order = parseLedger("28 implementer revise running 2026-12-04T11:00:00Z a1\n#28 implementer x -> y · since 2026-12-04T10:00:00.000Z · id:a1 · provider:agy:gemini\n", true);
+  // The newer entry has no provider: it takes the older one's.
+  const order = runsLedger([run(28, "implementer", "a1", "running", "2026-12-04T11:00:00Z"), run(28, "implementer", "a1", "recorded", "2026-12-04T10:00:00Z", "agy:gemini")]);
   assert.deepEqual(issueAgents(order, 28).map((a) => [a.status, a.provider]), [["running", "agy:gemini"]]);
 });
 
@@ -162,8 +152,8 @@ test("card: past agents stay next to active ones; PR matches its own number and 
     { id: "cur-impl", role: "implementer", status: "running" as const, since: "2026-12-04T11:00:00Z", provider: "agy:gemini" },
   ];
   const snapshots = new Map([
-    ["pr-ver", snap("pr-ver", { provider: "codex", status: "idle", labels: { "apm.pr": "acme/widgets#80", "apm.role": "verifier" } })],
-    ["iss-plan", snap("iss-plan", { provider: "claude", status: "idle", labels: { "apm.issue": "acme/widgets#72", "apm.role": "planner" } })],
+    ["pr-ver", snap("pr-ver", { provider: "codex", status: "idle", labels: { "apm.repo": "acme/widgets", "apm.pr": "80", "apm.role": "verifier" } })],
+    ["iss-plan", snap("iss-plan", { provider: "claude", status: "idle", labels: { "apm.repo": "acme/widgets", "apm.issue": "72", "apm.role": "planner" } })],
   ]);
   const list = cardAgents({ repo: "acme/widgets", number: 80, numbers: [80, 72], ledger, snapshots, overseer: null });
   assert.deepEqual(list.map((a) => [a.id, a.role, a.status]), [
@@ -174,76 +164,52 @@ test("card: past agents stay next to active ones; PR matches its own number and 
   ]);
 });
 
-test("server: archived previous/*/agents.md supplies past agents as idle; agentsOf combines PR and linked issues", () => {
+const writeRuns = (dir: string, runs: unknown[]) => {
+  fs.mkdirSync(path.join(dir, "runs"), { recursive: true });
+  runs.forEach((r, i) => fs.writeFileSync(path.join(dir, "runs", `r${i}.json`), typeof r === "string" ? r : JSON.stringify(r)));
+};
+
+test("server: the run registry supplies the agents; agentsOf combines PR and linked issues; the overseer agent", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-agents-"));
   try {
     const dir = path.join(base, "Acme-Widgets");
-    const prev = path.join(dir, "previous", "2026-12-03T10-00-00Z");
-    fs.mkdirSync(prev, { recursive: true });
-    // Even if an archived overseer left a running line, archived entries are always idle.
-    fs.writeFileSync(path.join(prev, "agents.md"), "#28 implementer running -> report · since 2026-12-03T09:00:00Z · id:old1 · provider:claude\n");
-    fs.writeFileSync(path.join(dir, "agents.md"), LEDGER);
-    const now = Date.parse("2026-12-04T12:30:00Z");
-    fs.writeFileSync(path.join(dir, "overseer.json"), JSON.stringify({ id: "o", seen: "2026-12-04T12:00:00Z", paseoAgentId: "ov" }));
+    writeRuns(dir, RUNS);
+    fs.writeFileSync(path.join(dir, "overseer.json"), JSON.stringify({ id: "o", seen: "2026-12-04T12:00:00Z", paseoAgentId: "ov", agent: { kind: "paseo", agentId: "eng-ov" } }));
     assert.equal(stateDirOf("acme/widgets", base), dir);
     assert.equal(stateDirOf("acme/other", base), null);
-    const r = repoAgents("acme/widgets", base, now);
-    assert.equal(r.overseer, "ov");
+    const r = repoAgents("acme/widgets", base);
+    // The engine's overseer agent, not the claiming session.
+    assert.equal(r.overseer, "eng-ov");
     assert.deepEqual(agentsOf(r, 29), [{ id: "p1", role: "planner", status: "running", since: "2026-12-04T09:00:00Z", provider: null }]);
-    // PR #30 linked to issue #28: includes past archived agent old1 (idle), current a1, v1, and PR #30's v9.
     assert.deepEqual(agentsOf(r, [30, 28]).map((a) => [a.id, a.role, a.status, a.provider]), [
       ["a1", "implementer", "idle", "agy:gemini"],
-      ["old1", "implementer", "idle", "claude"],
-      ["v1", "verifier", "idle", "claude"],
+      ["v1", "verifier", "running", "claude"],
       ["v9", "verifier", "idle", null],
     ]);
-    const stale = repoAgents("acme/widgets", base, now + 2 * 60 * 60_000);
-    assert.equal(stale.overseer, null);
-    assert.equal(agentsOf(stale, 29)[0].status, "idle");
-    assert.deepEqual(repoAgents("acme/none", base, now), { ledger: [], overseer: null });
-    assert.deepEqual(freshOverseer({ seen: "2026-12-04T12:00:00Z" }, now), { fresh: true, paseoAgentId: null });
-    assert.deepEqual(freshOverseer(null, now), { fresh: false, paseoAgentId: null });
+    assert.deepEqual(repoAgents("acme/none", base), { ledger: [], overseer: null });
+    assert.equal(overseerAgent({ seen: "2026-12-04T12:00:00Z", paseoAgentId: "ov" }), null);
+    assert.equal(overseerAgent(null), null);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
 
-test("server: only the newest MAX_ARCHIVES archived ledgers are read", () => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-agents-"));
-  try {
-    const dir = path.join(base, "Acme-Widgets");
-    for (let i = 0; i < MAX_ARCHIVES + 2; i++) {
-      const prev = path.join(dir, "previous", `2026-01-${String(i + 1).padStart(2, "0")}`);
-      fs.mkdirSync(prev, { recursive: true });
-      fs.writeFileSync(path.join(prev, "agents.md"), `#5 implementer x -> y · since 2026-01-01T00:00:00Z · id:a${i}\n`);
-    }
-    const ids = repoAgents("acme/widgets", base).ledger.map((a) => a.id);
-    assert.equal(ids.length, MAX_ARCHIVES);
-    assert.ok(!ids.includes("a0") && !ids.includes("a1") && ids.includes(`a${MAX_ARCHIVES + 1}`));
-  } finally {
-    fs.rmSync(base, { recursive: true, force: true });
-  }
-});
 
 test("issue cards: lookup by #<issue>, Working shows active and past, other columns only when active", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-agents-"));
   try {
     const dir = path.join(base, "Acme-Widgets");
-    const prev = path.join(dir, "previous", "2026-12-03T10-00-00Z");
-    fs.mkdirSync(prev, { recursive: true });
-    fs.writeFileSync(path.join(prev, "agents.md"), "#101 implementer awaiting-approval -> verify · since 2026-12-03T09:00:00Z · id:old1 · provider:claude\n");
-    fs.writeFileSync(path.join(dir, "agents.md"), [
-      "#101 implementer running -> report · since 2026-12-04T11:00:00Z · id:cur1 · provider:agy:gemini",
-      "#102 implementer awaiting-approval -> verify · since 2026-12-04T10:00:00Z · id:done1 · provider:codex",
-      "",
-    ].join("\n"));
-    const now = Date.parse("2026-12-04T11:30:00Z");
-    fs.writeFileSync(path.join(dir, "overseer.json"), JSON.stringify({ id: "o", seen: "2026-12-04T11:20:00Z", paseoAgentId: "ov" }));
+    writeRuns(dir, [
+      run(101, "implementer", "old1", "recorded", "2026-12-03T09:00:00Z", "claude"),
+      run(101, "implementer", "cur1", "running", "2026-12-04T11:00:00Z", "agy:gemini"),
+      run(102, "implementer", "done1", "recorded", "2026-12-04T10:00:00Z", "codex"),
+    ]);
+    fs.writeFileSync(path.join(dir, "overseer.json"), JSON.stringify({ id: "o", seen: "2026-12-04T11:20:00Z", agent: { kind: "paseo", agentId: "ov" } }));
 
-    const r = repoAgents("acme/widgets", base, now);
+    const r = repoAgents("acme/widgets", base);
     const snapshots = new Map([["ov", snap("ov")]]);
 
-    // Issue #101 has a running agent and an archived past agent.
+    // Issue #101 has a running agent and a past one.
     const activeIssue = cardAgents({ repo: "acme/widgets", number: 101, ledger: agentsOf(r, 101), snapshots, overseer: r.overseer });
     assert.deepEqual(activeIssue.map((a) => [a.id, a.status, a.provider, a.open]), [
       ["cur1", "running", "agy", "overseer"],
@@ -265,7 +231,7 @@ test("issue cards: lookup by #<issue>, Working shows active and past, other colu
     assert.deepEqual(issueCardAgents(emptyIssue, false), []);
 
     // An attention (needs input) Paseo agent outside Working still shows the card's agents.
-    const attnSnap = new Map([["att1", snap("att1", { requiresAttention: true, attentionReason: "permission", labels: { "apm.issue": "acme/widgets#102", "apm.role": "verifier" } })]]);
+    const attnSnap = new Map([["att1", snap("att1", { requiresAttention: true, attentionReason: "permission", labels: { "apm.repo": "acme/widgets", "apm.issue": "102", "apm.role": "verifier" } })]]);
     const attnIssue = cardAgents({ repo: "acme/widgets", number: 102, ledger: agentsOf(r, 102), snapshots: attnSnap, overseer: null });
     assert.deepEqual(issueCardAgents(attnIssue, false).map((a) => [a.id, a.status]), [["att1", "attention"], ["done1", "idle"]]);
   } finally {
@@ -282,16 +248,17 @@ test("profileAction: own conversation, the overseer's, or nothing", () => {
   assert.equal(profileAction({ open: "self" }, false).kind, "none");
 });
 
-test("mergeLockOf reads the repository's merge-lock.json from its state directory", () => {
+test("mergeLocksOf reads the repository's merge-lock.json (one lock per base) from its state directory", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-lock-"));
   try {
-    assert.equal(mergeLockOf("acme/widgets", base), null);
+    assert.deepEqual(mergeLocksOf("acme/widgets", base), []);
     fs.mkdirSync(path.join(base, "acme-widgets"));
-    assert.equal(mergeLockOf("acme/widgets", base), null);
-    fs.writeFileSync(path.join(base, "acme-widgets", "merge-lock.json"), JSON.stringify({ pr: 5, fleet: true }));
-    assert.deepEqual(mergeLockOf("Acme/Widgets", base), { pr: 5, fleet: true });
+    assert.deepEqual(mergeLocksOf("acme/widgets", base), []);
+    const lock = { pr: 5, base: "main", host: "h", since: "T", seen: "T" };
+    fs.writeFileSync(path.join(base, "acme-widgets", "merge-lock.json"), JSON.stringify({ v: 2, locks: { main: lock } }));
+    assert.deepEqual(mergeLocksOf("Acme/Widgets", base), [lock]);
     fs.writeFileSync(path.join(base, "acme-widgets", "merge-lock.json"), "{");
-    assert.equal(mergeLockOf("acme/widgets", base), null);
+    assert.deepEqual(mergeLocksOf("acme/widgets", base), []);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

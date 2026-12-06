@@ -1,0 +1,207 @@
+// admit(job): every gate a run passes before it starts, in one place (03 section 3.3). The engine and `apm-flow admit`
+// both call it, so the cap, pauses, holds and provider choice cannot disagree between start paths (root cause R1).
+//
+// admit() itself is pure: everything it looks at comes in `ctx`, which gatherAdmitContext() reads from the run
+// registry, the config v2 runtime layer (pauses, holds, deferrals) and the effective config (capacity, providers and
+// models per role). It returns
+//   { ok, provider, model, thinking, permission, reasons[], notes[], paseo, job }
+// where reasons[] lists every gate that refused (all of them, not just the first) and notes[] what the caller should
+// know without refusing (a fallback provider, a thinking level mapped down).
+import { modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
+import { modeFor, rolePolicy } from "../policy.mjs";
+import { resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
+import { conditionMet } from "../config/runtime.mjs";
+import { toPaseo } from "./models.mjs";
+import { activeByRole, isActive, listRuns, refOf, ROLE_PHASE, RUN_ROLES } from "./runs.mjs";
+
+// Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the implementer cap is
+// dispatch.maxImplementers and the other roles take these kit defaults.
+export const DEFAULT_CAPACITY = { planner: 2, verifier: 3, reviewer: 4, lander: 1, setup: 1 };
+// The roles that start work on an issue (dependencies and deferrals apply to them).
+const STARTS_WORK = ["implementer", "planner"];
+
+export const capacityFor = (config, role) => config.dispatch?.capacity?.[role] ?? (role === "implementer" ? config.dispatch?.maxImplementers ?? 5 : DEFAULT_CAPACITY[role] ?? 1);
+
+// Checks the job's shape. Returns the problems (usage errors), empty when fine.
+export function jobProblems(job) {
+  const p = [];
+  if (!RUN_ROLES.includes(job.role)) p.push(`role is one of ${RUN_ROLES.join(", ")}`);
+  if (job.issue != null && !(job.issue > 0)) p.push("issue: a number");
+  if (job.pr != null && !(job.pr > 0)) p.push("pr: a number");
+  if (!job.issue && !job.pr && job.role !== "setup") p.push("an issue or a PR is required");
+  if (["lander", "verifier", "reviewer"].includes(job.role) && !job.pr) p.push(`the ${job.role} works on a PR: pr is required`);
+  return p;
+}
+
+// The issue numbers an issue body depends on (dependsPattern), without itself.
+export function dependenciesOf(body, pattern, self = null) {
+  if (!body || !pattern) return [];
+  let re;
+  try {
+    re = new RegExp(pattern, "g");
+  } catch {
+    return [];
+  }
+  return [...new Set([...String(body).matchAll(re)].map((m) => Number(m[1])).filter((n) => n > 0 && n !== self))];
+}
+
+export function admit(job, ctx) {
+  const { config } = ctx;
+  const reasons = [];
+  const notes = [];
+  const problems = jobProblems(job);
+  if (problems.length) return { ok: false, provider: null, model: null, thinking: null, permission: null, reasons: problems, notes, paseo: null, job };
+  const role = job.role;
+  const force = Boolean(job.force);
+
+  // 1. A dispatch-wide pause.
+  if (ctx.paused?.all) reasons.push(`paused: ${ctx.paused.all}`);
+
+  // 2. One live run per role and target.
+  const ref = refOf({ ref: { issue: job.issue ?? null, pr: job.pr ?? null } });
+  const dup = (ctx.activeRuns || []).find((r) => r.role === role && r.ref === ref);
+  if (dup) reasons.push(`already running: ${ref} ${role}${dup.run ? ` (run ${dup.run})` : ""}`);
+
+  // 3. Capacity per role.
+  const cap = ctx.capacity?.[role] ?? capacityFor(config, role);
+  const busy = ctx.active?.[role] ?? 0;
+  if (busy >= cap) reasons.push(`capacity: ${busy} of ${cap} ${role} slots busy`);
+
+  // 4. Dependencies, deferrals, holds.
+  if (STARTS_WORK.includes(role) && job.issue) {
+    const deps = job.dependsOn ?? dependenciesOf(ctx.issue?.body, config.dependsPattern, job.issue);
+    const open = ctx.openIssues ? deps.filter((n) => ctx.openIssues.has(n)) : [];
+    if (open.length) reasons.push(`depends on open ${open.map((n) => `#${n}`).join(", ")}`);
+    const d = ctx.deferred?.get(job.issue);
+    if (d !== undefined) reasons.push(`deferred: #${job.issue}${d ? ` (${d})` : ""}`);
+  }
+  for (const h of ctx.held || []) {
+    // Issues and PRs share one number sequence on GitHub, so a hold's number names one of them either way.
+    if ([h.issue, h.pr].some((n) => n && (n === job.issue || n === job.pr))) reasons.push(`held: ${h.pr ? `PR #${h.pr}` : `#${h.issue}`} (${h.reason || "no reason"})`);
+  }
+
+  // 5. Provider policy and availability: a provider pause (a rate-limit cooldown is one), and quota when the caller
+  // passes providerStatus. A named provider must be one the role allows (unless forced) and is never swapped; without
+  // one, the first available in the role's list wins. --force ignores quota, never a pause.
+  const allowed = roleProviders(config, role);
+  const pauseOf = (t) => ctx.paused?.providers?.[t] ?? ctx.paused?.providers?.[parseTarget(t).provider] ?? null;
+  const statusOf = (t) => (force ? { available: true } : ctx.providerStatus?.(t, { role, land: role === "lander", startWork: role === "implementer" && job.phase !== "revise" && !job.pr }) ?? { available: true });
+  let provider = null;
+  if (job.provider) {
+    if (!allowed.includes(job.provider) && !force) reasons.push(`provider policy: ${job.provider} is not among ${role}'s providers (${allowed.join(", ")})`);
+    if (pauseOf(job.provider)) reasons.push(`paused: ${job.provider} (${pauseOf(job.provider)})`);
+    const st = statusOf(job.provider);
+    if (!st.available) reasons.push(`quota: ${job.provider} unavailable (${st.detail})`);
+    provider = job.provider;
+  } else {
+    const checked = allowed.map((t) => ({ t, st: pauseOf(t) ? { available: false, detail: `paused (${pauseOf(t)})` } : statusOf(t) }));
+    const hit = checked.find((c) => c.st.available);
+    if (hit) {
+      provider = hit.t;
+      if (hit !== checked[0]) notes.push(`fallback to ${hit.t}: ${checked.slice(0, checked.indexOf(hit)).map((c) => `${c.t} ${c.st.detail}`).join("; ")}`);
+    } else reasons.push(`no ${role} provider available (${checked.map((c) => `${c.t} ${c.st.detail}`).join("; ")})`);
+  }
+
+  // 6. Model, thinking and permission for the chosen provider.
+  let model = null;
+  let thinking = null;
+  let paseo = null;
+  if (provider) {
+    let p;
+    try {
+      p = resolveProvider(config, provider);
+    } catch (e) {
+      reasons.push(`provider: ${e.message}`);
+    }
+    if (p) {
+      if (role === "implementer" || role === "lander") {
+        const choice = modelChoice(ctx.issue || {}, p, config.labels || [], job.effort ?? "");
+        model = job.model ?? choice.model ?? "";
+        thinking = choice.effort || "";
+      } else {
+        model = job.model ?? modelForRole(p, role);
+        thinking = effortForRole(p, role, job.effort ?? "");
+      }
+      if (job.effort) thinking = job.effort;
+      paseo = toPaseo(provider, model, thinking);
+      notes.push(...paseo.notes);
+    }
+  }
+  // The role's policy (with the profile's override); the mode comes from the policy compiler (03 section 3.6).
+  const rp = rolePolicy(config, role);
+  const permission = { policy: rp.policy, caps: rp.caps, mode: modeFor(provider ? parseTarget(provider).provider : null, rp.caps) };
+  return { ok: reasons.length === 0, provider, model: model || null, thinking: thinking || null, permission, reasons, notes, paseo, job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
+}
+
+// The runtime layer as admit() reads it: { paused: {all, providers}, held: [{issue, pr, reason}], deferred: Map issue ->
+// reason }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts
+// (#139). An unreadable runtime.json refuses everything: a pause written there must never be skipped.
+export function runtimeGates(store, { issue = null } = {}) {
+  const out = { paused: { all: null, providers: {} }, held: [], deferred: new Map() };
+  if (!store) return out;
+  let entries;
+  try {
+    entries = store.runtime();
+  } catch (e) {
+    out.paused.all = `runtime entries unreadable: ${e.message}`;
+    return out;
+  }
+  const why = (e) => `${e.reason || "no reason"}${typeof e.until === "string" ? ` until ${e.until}` : ""}, by ${e.by}`;
+  for (const e of entries) {
+    if (e.kind === "pause" && !e.provider) out.paused.all ??= why(e);
+    else if (e.kind === "pause") out.paused.providers[e.provider] ??= why(e);
+    else if (e.kind === "hold") out.held.push({ issue: e.issue ?? null, pr: e.pr ?? null, reason: why(e) });
+    else if (e.kind === "defer") {
+      const labels = issue?.number === e.issue ? (issue.labels || []).map((l) => (typeof l === "string" ? l : l?.name)) : [];
+      if (!conditionMet(e.until, labels)) out.deferred.set(e.issue, why(e));
+    }
+  }
+  return out;
+}
+
+// Everything admit() needs. config is the effective config, dir the state directory (run registry), store the
+// ConfigStore (runtime layer). opts: { gh, job, now, issue,
+// openIssues, providerStatus }.
+export function gatherAdmitContext(config, dir, { store = null, gh = null, job = {}, now = Date.now(), issue = undefined, openIssues = undefined, providerStatus = null } = {}) {
+  const runs = listRuns(dir);
+  const activeRuns = runs.filter(isActive).map((r) => ({ role: r.role, ref: refOf(r), run: r.run }));
+  const active = activeByRole(runs);
+  let iss = issue;
+  if (iss === undefined && gh && job.issue) {
+    try {
+      iss = gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`);
+    } catch {
+      iss = null;
+    }
+  }
+  let open = openIssues;
+  if (open === undefined && gh && job.issue && STARTS_WORK.includes(job.role)) {
+    const deps = dependenciesOf(iss?.body, config.dependsPattern, job.issue);
+    open = new Set();
+    for (const n of deps) {
+      try {
+        if (gh.json("api", `repos/{owner}/{repo}/issues/${n}`)?.state === "open") open.add(n);
+      } catch {
+        open.add(n); // unknown counts as open: never start work on a dependency we could not check
+      }
+    }
+  }
+  return {
+    config, now, runs, activeRuns, active,
+    ...runtimeGates(store, { issue: iss && job.issue ? { ...iss, number: iss.number ?? job.issue } : null }),
+    issue: iss ?? null, openIssues: open ?? null,
+    providerStatus,
+  };
+}
+
+// One line for people: `admit #12 implementer: ok on claude (model sonnet, thinking medium; policy implement, mode
+// accept-edits)` or `admit ...: refused: reason; reason`.
+export function formatAdmit(d) {
+  const j = d.job;
+  const target = [j.issue ? `#${j.issue}` : null, j.pr ? `PR #${j.pr}` : null].filter(Boolean).join(" ");
+  const what = `${target} ${j.role}${j.phase && j.phase !== ROLE_PHASE[j.role] ? ` (${j.phase})` : ""}`;
+  const on = d.provider ? ` on ${d.provider} (model ${d.model || "(default)"}, thinking ${d.thinking || "(default)"}; policy ${d.permission?.policy}, mode ${d.permission?.mode})` : "";
+  const paseo = d.paseo ? `\n  paseo: ${d.paseo.provider}/${d.paseo.model || "(default)"}${d.paseo.thinking ? ` thinking ${d.paseo.thinking}` : ""}` : "";
+  const notes = d.notes.length ? `\n  note: ${d.notes.join("\n  note: ")}` : "";
+  return d.ok ? `admit ${what}: ok${on}${paseo}${notes}` : `admit ${what}: refused${on}\n  - ${d.reasons.join("\n  - ")}${notes}`;
+}

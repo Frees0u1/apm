@@ -2,12 +2,13 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { gitCommonDir, KIT_ROOT } from "./config.mjs";
+import { gitCommonDir } from "./config.mjs";
+import { exampleProfile } from "./policy.mjs";
 import { isUnsandboxed } from "./providers.mjs";
 
 export const PERMISSION_PROVIDERS = ["agy", "claude", "codex", "codebuddy"];
 const native = { claude: "claude", codex: "codex", codebuddy: "codebuddy" };
-export const AGY_LOCAL_ROLES = ["implementer", "lander", "deployer"];
+export const AGY_LOCAL_ROLES = ["implementer", "lander"];
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 export function permissionLocation(root, provider) {
@@ -19,12 +20,11 @@ export function permissionLocation(root, provider) {
   return { gitDir, file: path.resolve(base, "apm", "repositories", key, "permissions", `${provider}.json`) };
 }
 
-export function initPermissions(root, provider, { example = false } = {}) {
+// example: the profile compiled from the implement policy (policy.mjs exampleProfile), not a hand-written file.
+export function initPermissions(root, provider, { example = false, config = {} } = {}) {
   const { file } = permissionLocation(root, provider);
   const initial = provider === "agy" ? { roles: {} } : provider === "claude" || provider === "codebuddy" ? { permissions: { allow: [] } } : {};
-  const contents = example
-    ? fs.readFileSync(path.join(KIT_ROOT, "templates", "permissions", `${provider}.example.json`))
-    : JSON.stringify(initial, null, 2) + "\n";
+  const contents = JSON.stringify(example ? exampleProfile(provider, config) : initial, null, 2) + "\n";
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   try {
     fs.writeFileSync(file, contents, { flag: "wx", mode: 0o600 });
@@ -65,7 +65,7 @@ export function readPermissions(root, provider, read = readFile) {
       : lists(settings.permissions, ["allow", "deny", "ask"])));
   if (!valid) {
     const expected = provider === "codex" ? "networkAccess and allowGitMetadata booleans"
-      : provider === "agy" ? "roles.implementer, roles.lander or roles.deployer with allow or deny lists of strings"
+      : provider === "agy" ? "roles.implementer or roles.lander with allow or deny lists of strings"
         : "permissions with allow, deny or ask lists of strings";
     throw new Error(`${location.file}: expected ${expected}`);
   }

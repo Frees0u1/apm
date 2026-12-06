@@ -1,0 +1,155 @@
+// The board's engine host with fake timers and a fake tick: one engine per repository, each on its own interval,
+// errors kept per repository, hook nudges (docs/architecture-v2/03 sections 3.1 and 3.5).
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createEngineHost, parseTick, type HostTick } from "../server/engine-host.ts";
+
+function fakeClock() {
+  let now = 0;
+  let seq = 0;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  return {
+    now: () => now,
+    setTimer: (fn: () => void, ms: number) => (timers.set(++seq, { at: now + ms, fn }), seq),
+    clearTimer: (h: unknown) => void timers.delete(h as number),
+    // Runs every timer due by now + ms, in time order, letting each tick's promises settle.
+    async advance(ms: number) {
+      const end = now + ms;
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      for (;;) {
+        const next = [...timers.entries()].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next) break;
+        timers.delete(next[0]);
+        now = next[1].at;
+        next[1].fn();
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+      }
+      now = end;
+    },
+  };
+}
+
+function setup(results: Record<string, () => HostTick | Promise<HostTick>>, repos = Object.keys(results)) {
+  const clock = fakeClock();
+  const ticks: string[] = [];
+  const logs: string[] = [];
+  let list = repos;
+  const host = createEngineHost({
+    repos: async () => list,
+    checkoutOf: async (repo) => (repo === "acme/none" ? null : `/src/${repo}`),
+    tick: async (checkout) => {
+      const repo = checkout.replace("/src/", "");
+      ticks.push(repo);
+      return results[repo]();
+    },
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now, log: (m) => logs.push(m),
+    nudgeMs: 2_000, syncMs: 60_000,
+  });
+  return { host, clock, ticks, logs, setRepos: (r: string[]) => (list = r) };
+}
+
+const ok = (intervalSeconds = 30): HostTick => ({ errors: [], health: { intervalSeconds } });
+
+test("engine host: each repository ticks on its own interval; a failing one never stalls another", async () => {
+  const { host, clock, ticks, logs } = setup({
+    "acme/a": () => ok(30),
+    "acme/b": () => { throw new Error("no active local profile"); },
+    "acme/c": () => ok(10),
+    "acme/none": () => ok(),
+  });
+  await host.start();
+  await clock.advance(0);
+  assert.deepEqual(ticks.sort(), ["acme/a", "acme/b", "acme/c"]);
+  const st = Object.fromEntries(host.status().map((s) => [s.repo, s]));
+  assert.equal(st["acme/a"].error, null);
+  assert.equal(st["acme/b"].error, "no active local profile");
+  assert.equal(st["acme/none"].error, "no local checkout of acme/none on this host");
+  assert.ok(logs.some((l) => l.includes("acme/b: no active local profile")));
+  ticks.length = 0;
+  await clock.advance(30_000);
+  // c every 10 s, a and b (after an error: the default) every 30 s.
+  assert.equal(ticks.filter((r) => r === "acme/c").length, 3);
+  assert.equal(ticks.filter((r) => r === "acme/a").length, 1);
+  assert.equal(ticks.filter((r) => r === "acme/b").length, 1);
+  host.stop();
+});
+
+test("engine host: a step error is the repository's error; a nudge ticks early; a removed repository stops", async () => {
+  const { host, clock, ticks, setRepos } = setup({
+    "acme/a": () => ({ errors: [{ step: "snapshot", error: "gh: 502" }], health: { intervalSeconds: 30 } }),
+    "acme/b": () => ok(30),
+  });
+  await host.start();
+  await clock.advance(0);
+  assert.equal(host.status().find((s) => s.repo === "acme/a")?.error, "snapshot: gh: 502");
+  ticks.length = 0;
+  await clock.advance(5_000);
+  assert.equal(ticks.length, 0);
+  host.nudge();
+  await clock.advance(2_000);
+  assert.deepEqual(ticks.sort(), ["acme/a", "acme/b"]);
+  setRepos(["acme/b"]);
+  await clock.advance(60_000); // the next read of the settings
+  ticks.length = 0;
+  await clock.advance(120_000);
+  assert.ok(!ticks.includes("acme/a"));
+  assert.ok(ticks.includes("acme/b"));
+  assert.deepEqual(host.status().map((s) => s.repo), ["acme/b"]);
+  host.stop();
+  ticks.length = 0;
+  await clock.advance(120_000);
+  assert.deepEqual(ticks, []);
+});
+
+test("engine host: a nudge during a tick ticks again right after it", async () => {
+  let release: () => void = () => {};
+  let first = true;
+  const { host, clock, ticks } = setup({
+    "acme/a": () => (first ? ((first = false), new Promise<HostTick>((r) => (release = () => r(ok(30))))) : ok(30)),
+  });
+  await host.start();
+  await clock.advance(0);
+  assert.equal(host.status()[0].running, true);
+  host.nudge();
+  release();
+  await clock.advance(0);
+  await clock.advance(2_000);
+  assert.equal(ticks.length, 2);
+  host.stop();
+});
+
+test("engine host: a stop while the settings are read adds no repository", async () => {
+  const clock = fakeClock();
+  let answer: (r: string[]) => void = () => {};
+  const host = createEngineHost({
+    repos: () => new Promise<string[]>((r) => (answer = r)),
+    checkoutOf: async () => "/src/x",
+    tick: async () => ok(),
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now, log: () => {},
+  });
+  const started = host.start();
+  host.stop();
+  answer(["acme/a"]);
+  await started;
+  assert.deepEqual(host.status(), []);
+});
+
+test("engine host: the tick's JSON is read even when it exited 1; otherwise stderr's last line is the error", () => {
+  assert.deepEqual(parseTick(JSON.stringify({ errors: [{ step: "fill", error: "x" }] })).errors, [{ step: "fill", error: "x" }]);
+  assert.throws(() => parseTick("", "warning\napm-flow: could not connect to the Paseo daemon: ECONNREFUSED\n"), /could not connect to the Paseo daemon/);
+  assert.throws(() => parseTick("not json"), /printed no result/);
+});
+
+test("engine host: runEngineTick runs the CLI's tick with --paseo --json in the checkout", async (t) => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { runEngineTick } = await import("../server/engine-host.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-host-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const cli = path.join(dir, "fake-cli.mjs");
+  fs.writeFileSync(cli, "console.log(JSON.stringify({ errors: [{ step: 'fill', error: process.argv.slice(2).join(' ') + ' in ' + process.cwd() }], health: { intervalSeconds: 45 } })); process.exit(1);\n");
+  const r = await runEngineTick(dir, cli);
+  assert.equal(r.health?.intervalSeconds, 45);
+  assert.equal(r.errors[0].error, `engine tick --paseo --json in ${fs.realpathSync(dir)}`);
+});
