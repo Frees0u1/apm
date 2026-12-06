@@ -8,7 +8,7 @@ Thanks for helping. This repository holds two things that share one spec: the AP
 npm ci
 npm run typecheck
 npm test                       # board and kit tests
-node bin/apm-flow.mjs lint     # skills and agents
+node bin/apm-flow.mjs lint     # skills and agents; `npm run lint:skills` runs the same check
 ```
 
 Board: `paseo plugin install ./`, then `paseo plugin reload apm` after edits. Kit: run `node bin/apm-flow.mjs <command>` in any checkout, or `npm install -g .` to get `apm-flow` on your PATH.
