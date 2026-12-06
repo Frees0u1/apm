@@ -11,13 +11,13 @@
 // - list: agents by label (per run for reconcile), archived ones included, so the engine reconciles every tick without
 //   hook events (S1).
 // - lastTurn: the final turn's assistant text from the timeline (S3/S5).
-import { connectPaseo } from "../../../../shared/paseo-connect.mjs";
+import { connectPaseo } from "../../../../server/paseo-connect.mjs";
 
 export const PASEO_KIND = "paseo";
 const PAGE = 100;
 const MAX_PAGES = 50;
 
-// Opens the engine's own connection ({ api, close }, shared/paseo-connect.mjs). The SDK is loaded on demand, so the
+// Opens the engine's own connection ({ api, close }, server/paseo-connect.mjs). The SDK is loaded on demand, so the
 // CLI's other commands do not need it installed. It ships with the board (a dev dependency of this package).
 export async function connectEngine(opts = {}, load = (name) => import(name)) {
   let sdk;

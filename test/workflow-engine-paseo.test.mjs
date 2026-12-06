@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { assertBackend } from "../workflow/lib/engine/backend.mjs";
 import { agentView, connectEngine, finalTurn, paseoBackend, pickMode } from "../workflow/lib/engine/backends/paseo.mjs";
-import { connectPaseo, paseoUrl, readCredential } from "../shared/paseo-connect.mjs";
+import { connectPaseo, paseoUrl, readCredential } from "../server/paseo-connect.mjs";
 
 // A fake PaseoApi with the calls the backend makes, recording them.
 function fakeApi({ agents = [], workspaces = {}, models = { claude: [{ id: "claude-haiku-5-5" }, { id: "claude-sonnet-5-5", isDefault: true }] }, modes = { claude: [{ id: "default" }, { id: "acceptEdits" }] } } = {}) {
