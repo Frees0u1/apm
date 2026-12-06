@@ -46,7 +46,7 @@ fi
 # The board starts after the install returns; give it a moment to report running.
 state=""
 for _ in $(seq 1 30); do
-  state=$("$paseo" plugin ls --json --home "$home")
+  state=$("$paseo" plugin ls --json --home "$home" || true)
   case "$state" in *'"running"'*) break ;; esac
   sleep 1
 done
