@@ -65,10 +65,11 @@ Paseo 看板让你集中看到任务进度、正在工作的智能体、卡住�
 </picture>
 
 ```sh
-paseo plugin install git:Frees0u1/apm
+paseo plugin install git:Frees0u1/apm --ref v<version>
+paseo plugin update apm --ref v<version>
 ```
 
-安装后在看板中选中仓库即可。界面、截图和操作见 [Paseo 看板文档](docs/board.md)。
+建议从发布标签安装和升级（本地目录安装仅用于开发看板）。安装后在看板中选中仓库即可。界面、截图和操作见 [Paseo 看板文档](docs/board.md)。
 
 ## 文档与贡献
 
@@ -84,6 +85,6 @@ paseo plugin install git:Frees0u1/apm
 | 设计评审与 Figma | [设计评审](docs/figma-design-review.md) |
 | 反馈、开发和版本发布 | [开发指南](docs/development.md) |
 
-正式版默认在 `0.6.x` 系列逐个递增补丁版本，版本号不带后缀。只有仓库所有者可以授权升到下一个次版本。发布标签之后的日常构建会带提交哈希。
+正式版默认在 `0.6.x` 系列逐个递增补丁版本，版本号不带后缀。只有仓库所有者可以授权升到下一个次版本。CI 和发布工作流会在打标签前验证看板可从 Git 源安装并达到 `running` 状态。发布标签之后的日常构建会带提交哈希。
 
 开发 APM 时，用户可见的改动要同步更新两份 README、相关文档、规范和 CHANGELOG。见 [贡献指南](CONTRIBUTING.md)、[仓库规则](AGENTS.md)和 [安全说明](SECURITY.md)。
