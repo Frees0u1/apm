@@ -7,9 +7,6 @@ import path from "node:path";
 import type { MergeLock } from "./logic";
 import { itemAgents, runsLedger, type LedgerAgent } from "../shared/agents.ts";
 
-// workflow/lib/overseer.mjs STALE_MS: a claim not refreshed for an hour belongs to an overseer that is gone.
-export const CLAIM_STALE_MS = 60 * 60_000;
-
 export const stateBase = (env: NodeJS.ProcessEnv = process.env) =>
   path.join(env.XDG_STATE_HOME || path.join(env.HOME || os.homedir(), ".local", "state"), "apm");
 
@@ -32,13 +29,11 @@ const read = (file: string) => {
   }
 };
 
-// The overseer's Paseo agent: the fresh claim's session agent, else the agent the engine created to answer its
-// decisions (overseer.json agent); null when neither.
-export function overseerAgent(claim: unknown, now = Date.now()): string | null {
-  const c = claim as { seen?: unknown; paseoAgentId?: unknown; agent?: { agentId?: unknown } } | null;
-  const fresh = !!c && typeof c.seen === "string" && now - Date.parse(c.seen) < CLAIM_STALE_MS;
-  if (fresh && typeof c!.paseoAgentId === "string" && c!.paseoAgentId) return c!.paseoAgentId;
-  return typeof c?.agent?.agentId === "string" && c.agent.agentId ? c.agent.agentId : null;
+// The engine's overseer agent (overseer.json agent, written by workflow/lib/engine/overseer.mjs when it creates one to
+// answer its decisions); null when it has none.
+export function overseerAgent(lock: unknown): string | null {
+  const id = (lock as { agent?: { agentId?: unknown } } | null)?.agent?.agentId;
+  return typeof id === "string" && id ? id : null;
 }
 
 export type RepoAgents = { ledger: LedgerAgent[]; overseer: string | null };
@@ -51,14 +46,14 @@ const json = (file: string): unknown => {
   }
 };
 
-export function repoAgents(repo: string, base = stateBase(), now = Date.now()): RepoAgents {
+export function repoAgents(repo: string, base = stateBase()): RepoAgents {
   const dir = stateDirOf(repo, base);
   if (!dir) return { ledger: [], overseer: null };
   let names: string[] = [];
   try {
     names = fs.readdirSync(path.join(dir, "runs")).filter((n) => n.endsWith(".json"));
   } catch {}
-  return { ledger: runsLedger(names.map((n) => json(path.join(dir, "runs", n)))), overseer: overseerAgent(json(path.join(dir, "overseer.json")), now) };
+  return { ledger: runsLedger(names.map((n) => json(path.join(dir, "runs", n)))), overseer: overseerAgent(json(path.join(dir, "overseer.json"))) };
 }
 
 // The merge locks `apm-flow merge-lock` holds for this repository on this host, one per base branch; [] when none

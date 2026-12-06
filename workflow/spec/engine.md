@@ -41,7 +41,7 @@ All in the repository's state directory (`apm-flow state`). They belong to the r
 }
 ```
 
-`role` is one of `implementer`, `lander`, `verifier`, `planner`, `reviewer`, `setup`. `phase` defaults from the role (`implement`, `land`, `verify`, `plan`, `review`, `setup`); an implementer's revise run has phase `revise`. `cwd` is the agent's worktree (the backend's; the launcher's only for a run without a worktree of its own), where the outbox is read. `result` is the run's report (the `apm-report` envelope, [report.md](report.md)); `delivery` says where it came from (`source`: `last-message` or `outbox`, `path`, `text`: the details and the block), the sources `checked`, how often the agent was re-asked (`asks`), when (`askedAt`) and which turn failed (`failedTurn`), and the publisher's result (`published`) or its last error (`publishError`). `permissions` maps each permission request the broker saw to its decision (`approve`, `deny`, `pending`).
+`role` is one of `implementer`, `lander`, `verifier`, `planner`, `reviewer`, `setup`. `phase` defaults from the role (`implement`, `land`, `verify`, `plan`, `review`, `setup`); an implementer's revise run has phase `revise`. `cwd` is the agent's worktree (the backend's; the launcher's only for a run without a worktree of its own), where the outbox is read. `result` is the run's report (the `apm-report` envelope, [report.md](report.md)); `delivery` says where it came from (`source`: `last-message` or `outbox`, `path`, `text`: the details and the block), the sources `checked`, how often the agent was re-asked (`asks`), when (`askedAt`) and which turn failed (`failedTurn`), and the publisher's result (`published`) or its last error (`publishError`). `permissions` maps each permission request the broker saw to its decision (`approve`, `deny`, `pending`); `asks` holds the requests still pending for the maintainer (`subject`, the `rule` that left it pending, the proposed grant `pattern`, `at`), which the board's panel lists.
 
 ## States
 
@@ -79,7 +79,7 @@ Gates, in order:
 2. **Duplicate**: a live registry run (`queued`, `starting`, `running`, `waiting`) of the same role on the same target.
 3. **Capacity per role**: live registry runs of the role; for implementers also the `Working` count from the snapshot. Caps: `dispatch.capacity.<role>`, else implementer `dispatch.maxImplementers` and planner 2, verifier 3, reviewer 4, lander 1, setup 1.
 4. **Dependencies and deferrals** (implementer, planner): issues named by `dependsPattern` in the body that are still open; a `defer` entry for the issue (a label condition counts until the issue has a matching label). **Holds**: a `hold` entry whose number is the job's issue or PR.
-5. **Providers**: a named `provider` must be in the role's providers (`dispatch.roles`, else `dispatch.providers`, else `dispatch.provider`), unless `force`, and is never swapped. A provider `pause` (a rate-limit cooldown is one) refuses a named provider, `force` or not; without a named provider the first one that is not paused (and, when the caller passes a provider status, has quota) wins, with a `fallback to …` note saying why the earlier ones were skipped. `force` ignores quota, never a pause. Admission reads cached quota only, it never starts a probe.
+5. **Providers**: a named `provider` must be in the role's providers (`dispatch.roles`, else `dispatch.providers`, else `dispatch.provider`), unless `force`, and is never swapped. A provider `pause` (a rate-limit cooldown is one) refuses a named provider, `force` or not; without a named provider the first one that is not paused (and, when the caller passes a provider status, has quota) wins, with a `fallback to …` note saying why the earlier ones were skipped. `force` ignores quota, never a pause. Admission reads cached quota only, it never starts a probe. `engine panel` reports the same status per provider.
 
 Model and thinking come from the issue's labels for implementers and landers, and from `providers.<name>.roles` for the other roles; `--model` and `--effort` override. `paseo` holds the same in Paseo terms (provider `agy` is `antigravity`, `codebuddy` is `codebuddy-code`; Claude aliases resolve to full ids; agy's effort suffix becomes the thinking level; CodeBuddy thinking is `enabled` or `high`). `permission` is `{ policy, caps, mode }`: the role's policy (`read`, `review`, `implement`, `land`, `overseer`), its capabilities with the active profile's override, and the mode the policy compiler chooses for the provider ([permissions.md](permissions.md)).
 
@@ -98,7 +98,7 @@ Model and thinking come from the issue's labels for implementers and landers, an
 `decisions/<id>.json`: `{ id: "d-<n>", key, question, options: [{ id, label }], ref, run, status: open|answered|applied, answer }`.
 
 - **One per situation.** While a request with the same `key` is open, no second one is made.
-- **Answer.** `apm-flow decide <id> <option> [--note <text>]` answers it; option ids match case-insensitively. The answer records `by`: the overseer's Paseo agent id, else the local user.
+- **Answer.** `apm-flow decide <id> <option> [--note <text>] [--by <who>]` answers it; option ids match case-insensitively. The answer records `by`: `--by` (the board passes the maintainer's gh login), else the overseer's Paseo agent id, else the local user.
 - **Apply.** The next tick applies the answer once and marks the request `applied`. For a run's request: `A` retries it as the next attempt, `B` queues a `decision` signal for the maintainer, `C` drops it.
 - **Brief.** `describeDecision()` is the text sent to the overseer: `Decision d-17: <question> Options: A …, B …. Answer with apm-flow decide d-17 <A|B> [--note ...].`
 
@@ -251,13 +251,18 @@ One GraphQL query per page reads every open issue and PR: labels, issue type, th
 | Command | Does |
 |---|---|
 | `apm-flow admit --role <r> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <e>] [--force] [--continue] [--json] [--dry-run]` | prints the admission; starts nothing; exit 0 admitted, 3 refused |
-| `apm-flow decide <id> <option> [--note <text>]`, `decide list [--all] [--json]` | answer and list decision requests |
+| `apm-flow decide <id> <option> [--note <text>] [--by <who>]`, `decide list [--all] [--json]` | answer and list decision requests |
 | `apm-flow start <role> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <e>] [--force] [--json]` | queues a job for the engine; exit 2 on a usage error |
 | `apm-flow engine tick [--no-refresh] [--paseo] [--json]` | one tick; with `--paseo` (the engine host) it starts admitted work as Paseo agents, without it no backend and no launcher; exit 1 when a step failed or the daemon is unreachable |
 | `apm-flow engine status [--json]`, `engine runs [--all] [--json]`, `engine signals [--all] [--json]`, `engine ack <key>... [--by <who>]` | health, the registry and the queue |
 | `apm-flow overseer start [--force]`, `overseer checkpoint`, `overseer claim --id <id>`, `overseer release <id>` | an overseer session (above) |
 | `apm-flow rules add <text> [--for <dur>] [--scope <text>]`, `rules ls`, `rules done <id>` | the maintainer's standing instructions |
 | `apm-flow quota [--json]` | usage and pauses per provider |
+| `apm-flow engine panel [--json]` | everything the board's APM panel shows, in one read: health and staleness, overseer, cached preflight failures, profile and overrides, runtime entries (expired ones for 10 minutes), open decisions, pending permission requests, PRs with no verdict, PRs with a verdict waiting for approval, recent runs (active, needing attention, or updated within 24 h), capacity per role, providers (allowed, running, pause, the usage Paseo reported in `usage.json`, and `status`: the quota gate admission applies on it, `{ available, kind, detail, pausePercent, resetsAt }`), queue and signals |
+| `apm-flow engine run <id> [--json]` | one run and its events |
+| `apm-flow engine cancel <run> [--by <who>]` | for a `queued`, `starting`, `running` or `waiting` run: archives its agent and marks it `cancelled` (routed, so nothing retries it); an ended run is left to deliver its report; event `run.cancel` |
+| `apm-flow engine retry <run> [--by <who>]` | queues the run's job again, attempt + 1, for a `failed`, `lost`, `no_report` or `cancelled` run; event `run.retry` |
+| `apm-flow engine permission <run> <request> deny\|once\|always [--by <who>]` | the maintainer's answer to a pending permission request (below) |
 | `apm-flow status [--json]` | the summary, plus the registry's live runs, runs needing attention, pauses and holds from the runtime layer, and open decisions |
 
 ## Left for later

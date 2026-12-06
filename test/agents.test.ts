@@ -89,8 +89,10 @@ test("card: Paseo snapshots win, labelled agents join, rings first, overseer as 
   ];
   const snapshots = new Map([
     ["a1", snap("a1", { provider: "claude", status: "running" })],
-    ["pl", snap("pl", { requiresAttention: true, attentionReason: "permission", labels: { "apm.issue": "acme/widgets#28", "apm.role": "planner" } })],
-    ["other", snap("other", { labels: { "apm.issue": "acme/widgets#29", "apm.role": "lander" } })],
+    ["pl", snap("pl", { requiresAttention: true, attentionReason: "permission", labels: { "apm.repo": "acme/widgets", "apm.issue": "28", "apm.role": "planner" } })],
+    ["other", snap("other", { labels: { "apm.repo": "acme/widgets", "apm.issue": "29", "apm.role": "lander" } })],
+    // The same number in another repository is not this card's.
+    ["elsewhere", snap("elsewhere", { labels: { "apm.repo": "acme/api", "apm.issue": "28", "apm.role": "lander" } })],
     ["ov", snap("ov")],
   ]);
   const list = cardAgents({ repo: "Acme/Widgets", number: 28, ledger, snapshots, overseer: "ov" });
@@ -150,8 +152,8 @@ test("card: past agents stay next to active ones; PR matches its own number and 
     { id: "cur-impl", role: "implementer", status: "running" as const, since: "2026-12-04T11:00:00Z", provider: "agy:gemini" },
   ];
   const snapshots = new Map([
-    ["pr-ver", snap("pr-ver", { provider: "codex", status: "idle", labels: { "apm.pr": "acme/widgets#80", "apm.role": "verifier" } })],
-    ["iss-plan", snap("iss-plan", { provider: "claude", status: "idle", labels: { "apm.issue": "acme/widgets#72", "apm.role": "planner" } })],
+    ["pr-ver", snap("pr-ver", { provider: "codex", status: "idle", labels: { "apm.repo": "acme/widgets", "apm.pr": "80", "apm.role": "verifier" } })],
+    ["iss-plan", snap("iss-plan", { provider: "claude", status: "idle", labels: { "apm.repo": "acme/widgets", "apm.issue": "72", "apm.role": "planner" } })],
   ]);
   const list = cardAgents({ repo: "acme/widgets", number: 80, numbers: [80, 72], ledger, snapshots, overseer: null });
   assert.deepEqual(list.map((a) => [a.id, a.role, a.status]), [
@@ -172,23 +174,21 @@ test("server: the run registry supplies the agents; agentsOf combines PR and lin
   try {
     const dir = path.join(base, "Acme-Widgets");
     writeRuns(dir, RUNS);
-    const now = Date.parse("2026-12-04T12:30:00Z");
     fs.writeFileSync(path.join(dir, "overseer.json"), JSON.stringify({ id: "o", seen: "2026-12-04T12:00:00Z", paseoAgentId: "ov", agent: { kind: "paseo", agentId: "eng-ov" } }));
     assert.equal(stateDirOf("acme/widgets", base), dir);
     assert.equal(stateDirOf("acme/other", base), null);
-    const r = repoAgents("acme/widgets", base, now);
-    assert.equal(r.overseer, "ov");
+    const r = repoAgents("acme/widgets", base);
+    // The engine's overseer agent, not the claiming session.
+    assert.equal(r.overseer, "eng-ov");
     assert.deepEqual(agentsOf(r, 29), [{ id: "p1", role: "planner", status: "running", since: "2026-12-04T09:00:00Z", provider: null }]);
     assert.deepEqual(agentsOf(r, [30, 28]).map((a) => [a.id, a.role, a.status, a.provider]), [
       ["a1", "implementer", "idle", "agy:gemini"],
       ["v1", "verifier", "running", "claude"],
       ["v9", "verifier", "idle", null],
     ]);
-    // A stale session claim falls back to the engine's own overseer agent.
-    assert.equal(repoAgents("acme/widgets", base, now + 2 * 60 * 60_000).overseer, "eng-ov");
-    assert.deepEqual(repoAgents("acme/none", base, now), { ledger: [], overseer: null });
-    assert.equal(overseerAgent({ seen: "2026-12-04T12:00:00Z" }, now), null);
-    assert.equal(overseerAgent(null, now), null);
+    assert.deepEqual(repoAgents("acme/none", base), { ledger: [], overseer: null });
+    assert.equal(overseerAgent({ seen: "2026-12-04T12:00:00Z", paseoAgentId: "ov" }), null);
+    assert.equal(overseerAgent(null), null);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
@@ -204,10 +204,9 @@ test("issue cards: lookup by #<issue>, Working shows active and past, other colu
       run(101, "implementer", "cur1", "running", "2026-12-04T11:00:00Z", "agy:gemini"),
       run(102, "implementer", "done1", "recorded", "2026-12-04T10:00:00Z", "codex"),
     ]);
-    const now = Date.parse("2026-12-04T11:30:00Z");
-    fs.writeFileSync(path.join(dir, "overseer.json"), JSON.stringify({ id: "o", seen: "2026-12-04T11:20:00Z", paseoAgentId: "ov" }));
+    fs.writeFileSync(path.join(dir, "overseer.json"), JSON.stringify({ id: "o", seen: "2026-12-04T11:20:00Z", agent: { kind: "paseo", agentId: "ov" } }));
 
-    const r = repoAgents("acme/widgets", base, now);
+    const r = repoAgents("acme/widgets", base);
     const snapshots = new Map([["ov", snap("ov")]]);
 
     // Issue #101 has a running agent and a past one.
@@ -232,7 +231,7 @@ test("issue cards: lookup by #<issue>, Working shows active and past, other colu
     assert.deepEqual(issueCardAgents(emptyIssue, false), []);
 
     // An attention (needs input) Paseo agent outside Working still shows the card's agents.
-    const attnSnap = new Map([["att1", snap("att1", { requiresAttention: true, attentionReason: "permission", labels: { "apm.issue": "acme/widgets#102", "apm.role": "verifier" } })]]);
+    const attnSnap = new Map([["att1", snap("att1", { requiresAttention: true, attentionReason: "permission", labels: { "apm.repo": "acme/widgets", "apm.issue": "102", "apm.role": "verifier" } })]]);
     const attnIssue = cardAgents({ repo: "acme/widgets", number: 102, ledger: agentsOf(r, 102), snapshots: attnSnap, overseer: null });
     assert.deepEqual(issueCardAgents(attnIssue, false).map((a) => [a.id, a.status]), [["att1", "attention"], ["done1", "idle"]]);
   } finally {

@@ -1,0 +1,218 @@
+// The board's APM status panel on the engine side (docs/architecture-v2/06): the read model `engine panel` prints, the
+// maintainer's answer to a permission request, run cancel and retry, multi-key profile edits and runtime extend.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { kitDefaults } from "../shared/config-schema.mjs";
+import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
+import { cancelRun, retryRun } from "../workflow/lib/engine/control.mjs";
+import { requestDecision } from "../workflow/lib/engine/decisions.mjs";
+import { panelState } from "../workflow/lib/engine/panel.mjs";
+import { USAGE, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
+import { answerPermission, brokerRequests } from "../workflow/lib/engine/permissions.mjs";
+import { createRun, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
+import { readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
+import { readQueue } from "../workflow/lib/engine/tick.mjs";
+
+const T0 = Date.parse("2026-12-06T10:00:00Z");
+const bash = (command, id) => ({ id, provider: "codebuddy", name: "Bash", kind: "tool", input: { command } });
+
+function setup(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-panel-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-panel-home-"));
+  t.after(() => [dir, home].forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+  let clock = T0;
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: home, HOME: "/nonexistent" }, now: () => clock });
+  const config = { ...kitDefaults(), root: dir, dispatch: { ...kitDefaults().dispatch, provider: "codebuddy", capacity: { implementer: 3 } } };
+  const backend = memoryBackend();
+  const engine = { dir, config, store, now: () => clock, repo: "acme/widgets" };
+  const start = (fields) => {
+    const r = createRun(dir, newRun({ repo: "acme/widgets", provider: "codebuddy", backend: { kind: "memory" }, ...fields }, clock), clock);
+    transition(dir, r.run, "starting", {}, clock);
+    const handle = backend.create({ labels: { "apm.run": r.run }, idempotencyKey: r.run });
+    return transition(dir, r.run, "running", { backend: handle }, clock);
+  };
+  return { dir, store, config, backend, engine, start, tick: (ms) => (clock += ms) };
+}
+
+test("panel: a pending request is a Waits-on-you item; Always allow writes a grant for every profile and answers it", async (t) => {
+  const { dir, store, config, backend, engine, start } = setup(t);
+  const r = start({ issue: 98, role: "implementer" });
+  backend.ask(r.run, bash("npm view puppeteer version", "req-1"));
+  const left = await brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
+  assert.equal(left, 1);
+  const p = panelState({ config, dir, store, now: T0 });
+  assert.equal(p.permissions.length, 1);
+  assert.deepEqual([p.permissions[0].run, p.permissions[0].request, p.permissions[0].subject, p.permissions[0].pattern], [r.run, "req-1", "npm view puppeteer version", "npm view *"]);
+  assert.equal(p.runs.find((x) => x.run === r.run).state, "waiting");
+
+  await assert.rejects(answerPermission(engine, r.run, "nope", "once", { by: "alice", backend }), /no pending request nope/);
+  const res = await answerPermission(engine, r.run, "req-1", "always", { by: "alice", backend });
+  assert.deepEqual([res.grant.role, res.grant.pattern, res.grant.by], ["implementer", "npm view *", "alice"]);
+  assert.equal(store.grants().length, 1);
+  assert.deepEqual(backend.sent.at(-1), { agentId: readRun(dir, r.run).backend.agentId, permission: "req-1", response: { behavior: "allow" } });
+  assert.equal(readRun(dir, r.run).permissions["req-1"], "approve");
+  assert.equal(panelState({ config, dir, store, now: T0 }).permissions.length, 0);
+  assert.equal(readEvents(dir, { kind: "permission.answer" }).at(-1).by, "alice");
+  // A second request denied: the agent gets a deny naming the maintainer.
+  backend.ask(r.run, bash("curl example.com", "req-2"));
+  await brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
+  await answerPermission(engine, r.run, "req-2", "deny", { by: "alice", backend });
+  assert.equal(backend.sent.at(-1).response.behavior, "deny");
+  assert.match(backend.sent.at(-1).response.message, /alice/);
+});
+
+test("permissions: a pending request the agent no longer lists leaves Waits on you, also when the list is empty", async (t) => {
+  const { dir, config, store, backend, engine, start } = setup(t);
+  const r = start({ issue: 98, role: "implementer" });
+  backend.ask(r.run, bash("npm view a version", "req-1"));
+  backend.ask(r.run, bash("npm view b version", "req-2"));
+  const broker = () => brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
+  assert.equal(await broker(), 2);
+  // The maintainer answers req-1 in Paseo itself: the agent lists only req-2.
+  backend.answer(r.run, "req-1");
+  assert.equal(await broker(), 1);
+  assert.deepEqual(Object.keys(readRun(dir, r.run).permissions), ["req-2"]);
+  assert.deepEqual(Object.keys(readRun(dir, r.run).asks), ["req-2"]);
+  // The turn is cancelled: the agent lists nothing.
+  backend.answer(r.run, "req-2");
+  assert.equal(await broker(), 0);
+  assert.deepEqual(readRun(dir, r.run).permissions, {});
+  assert.deepEqual(readRun(dir, r.run).asks, {});
+  assert.equal(panelState({ config, dir, store, now: T0 }).permissions.length, 0);
+});
+
+test("permissions: an answer that lands between the broker's read and its write is kept", async (t) => {
+  const { dir, backend, engine, start } = setup(t);
+  const r = start({ issue: 98, role: "implementer" });
+  backend.ask(r.run, bash("npm view a version", "req-1"));
+  await brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
+  // The tick reads the run and the agent's list, then the board answers req-1, then the tick decides req-2 and writes.
+  const stale = readRun(dir, r.run);
+  backend.ask(r.run, bash("npm view b version", "req-2"));
+  const agent = backend.status(stale.backend);
+  await answerPermission(engine, r.run, "req-1", "once", { by: "alice", backend });
+  await brokerRequests(engine, stale, agent, backend);
+  const after = readRun(dir, r.run);
+  assert.equal(after.permissions["req-1"], "approve");
+  assert.equal(after.permissions["req-2"], "pending");
+  assert.deepEqual(Object.keys(after.asks), ["req-2"]);
+});
+
+test("panel: header facts, decisions, runtime with recently expired entries, capacity and runs", (t) => {
+  const { dir, store, config, start, tick } = setup(t);
+  writeJson(path.join(dir, "engine.json"), { v: 1, host: "mira", lastTick: new Date(T0).toISOString(), durationMs: 900, error: null, intervalSeconds: 30 });
+  writeJson(path.join(dir, "overseer.json"), { id: "abc", host: "mira", since: new Date(T0).toISOString(), seen: new Date(T0).toISOString(), paseoAgentId: "agent-o" });
+  writeJson(path.join(dir, "preflight.json"), { at: new Date(T0).toISOString(), results: [{ id: "hooks.paths", ok: false, level: "error", detail: "missing hook", fix: "apm-flow hooks install" }, { id: "engine", ok: true }] });
+  fs.mkdirSync(store.profilesDir, { recursive: true });
+  fs.writeFileSync(store.profileFile("fast"), "dispatch:\n  maxImplementers: 2\n");
+  store.use("fast", "alice");
+  store.addRuntime({ kind: "override", key: "dispatch.capacity.implementer", value: 1, until: new Date(T0 + 3600_000).toISOString(), reason: "one at a time", by: "alice" });
+  store.addRuntime({ kind: "rule", text: "S first", until: new Date(T0 - 5 * 60_000).toISOString(), by: "alice" });
+  store.addRuntime({ kind: "rule", text: "old", until: new Date(T0 - 60 * 60_000).toISOString(), by: "alice" });
+  start({ issue: 1, role: "implementer" });
+  const lost = start({ issue: 2, role: "implementer" });
+  transition(dir, lost.run, "lost", { note: "backend gone" }, T0);
+  requestDecision(dir, { key: "k1", question: "Retry the lander?", options: [{ id: "A", label: "retry" }, { id: "B", label: "drop" }], ref: { pr: 137 } }, T0);
+  tick(0);
+  const p = panelState({ config, dir, store, now: T0 + 1000 });
+  assert.equal(p.stale, false);
+  assert.deepEqual([p.overseer.agentId, p.overseer.online], ["agent-o", true]);
+  assert.deepEqual(p.preflight.failed.map((c) => c.id), ["hooks.paths"]);
+  assert.deepEqual(p.profile, { name: "fast", overrides: 1 });
+  // The rule expired 5 minutes ago is still shown (struck through on the board); the hour-old one is gone.
+  assert.deepEqual(p.runtime.map((e) => [e.kind, e.expired]), [["override", false], ["rule", true]]);
+  assert.equal(p.decisions[0].id, "d-1");
+  assert.equal(p.attention, 1);
+  assert.deepEqual(p.capacity.find((c) => c.role === "implementer"), { role: "implementer", active: 1, max: 3 });
+  assert.deepEqual(p.runs.map((r) => r.state).sort(), ["lost", "running"]);
+  assert.ok(p.providers.some((x) => x.name === "codebuddy" && x.running.length === 1));
+});
+
+test("panel: a provider over its quota gate reports what admission sees, from Paseo's usage (usage.json)", (t) => {
+  const { dir, store, config } = setup(t);
+  const cfg = { ...config, quota: { ...config.quota, enabled: true, pausePercent: 90 } };
+  const resetsAt = new Date(T0 + 3600_000).toISOString();
+  const usage = (usedPct) => ({ v: 1, at: new Date(T0).toISOString(), providers: { "codebuddy-code": { status: "ok", fetchedAt: new Date(T0).toISOString(), windows: [{ id: "5h", label: "5h", usedPct, resetsAt }], error: null } } });
+  writeJson(path.join(dir, USAGE), usage(92));
+  const p = panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy");
+  assert.deepEqual([p.status.available, p.status.kind, p.status.pausePercent, p.status.resetsAt], [false, "threshold", 90, resetsAt]);
+  assert.deepEqual(p.quota, { error: null, windows: [{ name: "5h", usedPercent: 92, resetsAt }] });
+  // The engine gates admission on the same report.
+  assert.equal(usageProviderStatus(cfg, usage(92), T0)("codebuddy").available, false);
+  // Under the threshold (or with the guard off, the kit default) it is available.
+  writeJson(path.join(dir, USAGE), usage(41));
+  assert.equal(panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").status.available, true);
+  assert.equal(panelState({ config, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").status.detail, "guard off");
+});
+
+test("panel: without a fresh claim, the overseer is the agent the engine created (overseer.json agent)", (t) => {
+  const { dir, store, config } = setup(t);
+  writeJson(path.join(dir, "overseer.json"), { id: "abc", host: "mira", since: new Date(T0 - 3 * 3600_000).toISOString(), seen: new Date(T0 - 2 * 3600_000).toISOString(), paseoAgentId: "old-session", agent: { kind: "paseo", agentId: "engine-o", at: new Date(T0).toISOString() } });
+  assert.deepEqual(((o) => [o.agentId, o.online])(panelState({ config, dir, store, now: T0 }).overseer), ["engine-o", true]);
+  writeJson(path.join(dir, "overseer.json"), { id: "abc", host: "mira", since: new Date(T0).toISOString(), seen: new Date(T0 - 2 * 3600_000).toISOString() });
+  assert.deepEqual(((o) => [o.agentId, o.online])(panelState({ config, dir, store, now: T0 }).overseer), [null, false]);
+});
+
+test("runs: a run id from the board cannot name a file outside runs/", (t) => {
+  const { dir } = setup(t);
+  fs.writeFileSync(path.join(dir, "x.json"), "{}");
+  assert.equal(readRun(dir, "../x"), null);
+  assert.equal(readRun(dir, "../../etc/passwd"), null);
+});
+
+test("panel: a PR with a pass verdict waits for approval; a PendingReview PR without a verdict or verifier is listed", (t) => {
+  const { dir, store, config } = setup(t);
+  writeJson(path.join(dir, "snapshot.json"), {
+    v: 1, at: new Date(T0).toISOString(), issues: [],
+    prs: [
+      { number: 166, title: "Split deploy", isDraft: false, headRefName: "agent/issue-1", headRefOid: "a3f9c1e00", labels: [{ name: "Verdict:Pass" }], reviewDecision: "", comments: [] },
+      { number: 144, title: "Lanes", isDraft: false, headRefName: "x", headRefOid: "b".repeat(40), labels: [{ name: "PendingReview" }], reviewDecision: "", comments: [], updated_at: new Date(T0).toISOString() },
+    ],
+  });
+  const p = panelState({ config, dir, store, now: T0 });
+  assert.deepEqual(p.toApprove, [{ pr: 166, title: "Split deploy", head: "a3f9c1e" }]);
+  assert.deepEqual(p.noVerdict.map((x) => x.pr), [144]);
+});
+
+test("control: cancel archives the agent and ends the run; retry queues the next attempt once", async (t) => {
+  const { dir, backend, engine, start } = setup(t);
+  const r = start({ issue: 5, role: "implementer" });
+  const done = await cancelRun(engine, r.run, { by: "alice", backend });
+  assert.equal(done.state, "cancelled");
+  assert.equal(backend.agents.get(r.backend.agentId).archived, true);
+  await assert.rejects(cancelRun(engine, r.run, { by: "alice", backend }), /is cancelled; only a queued, starting, running, waiting run/);
+  const job = retryRun(dir, r.run, { by: "alice", now: T0 });
+  assert.deepEqual([job.role, job.issue, job.attempt], ["implementer", 5, 2]);
+  assert.equal(readQueue(dir).length, 1);
+  retryRun(dir, r.run, { by: "alice", now: T0 });
+  assert.equal(readQueue(dir).length, 1, "the same attempt is queued once");
+  assert.deepEqual(readEvents(dir).filter((e) => e.kind === "run.cancel" || e.kind === "run.retry").map((e) => [e.kind, e.by]), [["run.cancel", "alice"], ["run.retry", "alice"], ["run.retry", "alice"]]);
+  const live = start({ issue: 6, role: "implementer" });
+  assert.throws(() => retryRun(dir, live.run, { by: "alice" }), /only a failed, lost, no_report, cancelled run/);
+  updateRun(dir, live.run, { note: "x" }, T0);
+});
+
+test("config store: several profile keys in one validated write; runtime extend moves the expiry", (t) => {
+  const { store } = setup(t);
+  fs.mkdirSync(store.profilesDir, { recursive: true });
+  fs.writeFileSync(store.profileFile("p"), "# mine\ndispatch:\n  maxImplementers: 2\nquota:\n  enabled: true\n");
+  store.editProfileMany("p", { "dispatch.maxImplementers": 4, "quota.enabled": null, "engine.intervalSeconds": 60 }, { by: "alice" });
+  const text = fs.readFileSync(store.profileFile("p"), "utf8");
+  assert.match(text, /# mine/);
+  assert.match(text, /maxImplementers: 4/);
+  assert.doesNotMatch(text, /enabled/);
+  assert.match(text, /intervalSeconds: 60/);
+  // An invalid value anywhere: nothing is written.
+  assert.throws(() => store.editProfileMany("p", { "dispatch.maxImplementers": 1, "engine.intervalSeconds": 1 }, { by: "alice" }), /not written/);
+  assert.match(fs.readFileSync(store.profileFile("p"), "utf8"), /maxImplementers: 4/);
+  assert.throws(() => store.editProfileMany("p", { "no.such": 1 }), /not a config key/);
+  const e = store.addRuntime({ kind: "pause", until: new Date(T0 + 60_000).toISOString(), by: "alice" });
+  const later = new Date(T0 + 3600_000).toISOString();
+  assert.equal(store.extendRuntime(e.id, later, { by: "alice" }).until, later);
+  assert.equal(store.runtime({ kind: "pause" })[0].until, later);
+  assert.throws(() => store.extendRuntime("nope", later), /no runtime entry nope/);
+});

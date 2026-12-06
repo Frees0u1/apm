@@ -133,7 +133,7 @@ The engine reads the signals above from its snapshot every tick (`maintainerJobs
 
 ### 3.3 Read by the board
 
-The Paseo board shows each repository's engine and overseer from the state directory on its host, read only (`server/overseer.ts`, [design](../../docs/design.md) section 7). It relies on these files keeping their shapes: `engine.json` (`lastTick`, `intervalSeconds`), `overseer.json` (`id`, `host`, `since`, `seen`, optional `paseoAgentId` and `agent`), `usage.json` (`providers.<id>.windows[]` with `label`, `usedPct`) and `runs/*.json` (`ref.issue`, `ref.pr`, `role`, `state`, `agentId`). They are specified in [engine.md](engine.md). A change to any of them updates the board's reader and its tests in the same pull request.
+The Paseo board reads each repository's engine on its host, read only. The APM panel reads through `apm-flow engine panel --json` in the checkout ([engine.md](engine.md), [design](../../docs/design.md) section 9). The agent avatars on cards read the state directory directly (`server/agents.ts`, [design](../../docs/design.md) 2.6): `runs/*.json` (`ref.issue`, `ref.pr`, `role`, `state`, `backend.agentId`, `provider`, `times`) and `overseer.json` (`agent.agentId`, the engine's overseer agent). These files are specified in [engine.md](engine.md); a change to any of them updates the board's reader and its tests in the same pull request.
 
 ## 4. Blocker comment
 

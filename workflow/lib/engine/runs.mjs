@@ -140,10 +140,14 @@ export function transition(dir, run, to, patch = {}, now = Date.now()) {
 }
 
 // Changes fields without a state change (e.g. the backend handle once known). Logged as kind "run.update".
-export function updateRun(dir, run, patch, now = Date.now()) {
+// patch may be a function of the run as read inside the run's mutex (for a merge that must not lose a concurrent
+// writer's change); it returns the patch, or null to write nothing.
+export function updateRun(dir, run, patchOrFn, now = Date.now()) {
   return locked(dir, RUN_MUTEX(run), () => {
     const cur = readRun(dir, run);
     if (!cur) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
+    const patch = typeof patchOrFn === "function" ? patchOrFn(cur) : patchOrFn;
+    if (!patch) return cur;
     const next = { ...cur, ...patch, times: { ...cur.times, ...(patch.times || {}), updated: new Date(now).toISOString() } };
     writeJson(runFile(dir, run), next);
     appendEvent(dir, { kind: "run.update", run, fields: Object.keys(patch) }, now);

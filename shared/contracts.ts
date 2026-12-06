@@ -1,10 +1,12 @@
 import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 import { AGENT_ROLES } from "./agents.ts";
+import { configViewSchema, engineStatusSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema } from "./request.ts";
 
 export * from "./request.ts";
 export * from "./stats.ts";
+export * from "./panel.ts";
 
 // A blocker comment's first line must start with the marker, so a comment merely quoting it does not count.
 export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i");
@@ -132,38 +134,38 @@ export const apmSettings = defineSettings({ id: "apm", scope: "host", version: 1
 export const viewSchema = z.object({ collapsed: z.array(z.string()).default([]) });
 export const apmView = defineSettings({ id: "apm-view", scope: "host", version: 1, schema: viewSchema });
 
-/* ---------- Overseer status per repository (docs/design.md section 7) ---------- */
+/* ---------- The APM status panel (docs/architecture-v2/06 section 6.6, docs/design.md section 9) ---------- */
 
-// running: the engine ticks (an overseer session may be online); off: it stopped; unknown: no state on this host.
-export const OVERSEER_STATES = ["running", "off", "unknown"] as const;
-export type OverseerState = (typeof OVERSEER_STATES)[number];
-export const overseerSchema = z.object({
-  repo: z.string(),
-  state: z.enum(OVERSEER_STATES),
-  // What qualifies the state: "overseer online" while running, the last tick for off.
-  detail: z.string().nullable(),
-  // The overseer session's claim (overseer.json): host and since while it is online, seen always; null when none.
-  host: z.string().nullable(),
-  since: z.string().nullable(),
-  seen: z.string().nullable(),
-  // The engine's last tick (engine.json lastTick), ISO.
-  engineAt: z.string().nullable(),
-  // The usage Paseo last reported per provider (usage.json); null when none is cached.
-  quota: z.string().nullable(),
-  // Every issue or PR number the engine started a run for on this host (runs/).
-  dispatched: z.array(z.number()),
-  // Where the records were read: the state directory, or null when this host has none for the repository.
-  dir: z.string().nullable(),
-});
-export type Overseer = z.infer<typeof overseerSchema>;
-export const overseers = defineRpc({ name: "apm.overseers", input: z.object({}), output: z.object({ overseers: z.array(overseerSchema) }) });
-// The dispatched items that are still open, for the overseer sheet; closed ones are only counted.
-export const dispatchedItemSchema = z.object({ number: z.number(), title: z.string(), url: z.string(), updatedAt: z.string(), pr: z.boolean(), state: z.string().nullable() });
-export const overseerItems = defineRpc({
-  name: "apm.overseer.items",
-  input: z.object({ repo: z.string() }),
-  output: z.object({ open: z.array(dispatchedItemSchema) }),
-});
+const repoIn = z.object({ repo: z.string() });
+const ok = z.object({ ok: z.literal(true), message: z.string() });
+// Reads: one subscription per part, each pushed again after a write and every few seconds while the panel is open.
+export const engineStatus = defineSubscription({ name: "apm.engine.status", input: repoIn, event: engineStatusSchema });
+export const inbox = defineSubscription({ name: "apm.inbox", input: repoIn, event: inboxSchema });
+export const runsFeed = defineSubscription({ name: "apm.runs", input: repoIn, event: runsFeedSchema });
+export const runtimeFeed = defineSubscription({ name: "apm.runtime", input: repoIn, event: runtimeFeedSchema });
+export const configGet = defineRpc({ name: "apm.config.get", input: repoIn, output: configViewSchema });
+export const configExplain = defineRpc({ name: "apm.config.explain", input: repoIn.extend({ key: z.string().min(1) }), output: z.object({ key: z.string(), value: z.unknown(), chain: z.array(sourceSchema).optional(), leaves: z.record(z.string(), z.array(sourceSchema)).optional() }) });
+export const runGet = defineRpc({ name: "apm.run.get", input: repoIn.extend({ run: z.string() }), output: z.object({ run: z.record(z.string(), z.unknown()), events: z.array(z.record(z.string(), z.unknown())) }) });
+export const profileDiff = defineRpc({ name: "apm.profile.diff", input: repoIn.extend({ a: z.string().min(1), b: z.string().optional() }), output: z.object({ a: z.string(), b: z.string(), diff: z.array(z.object({ key: z.string(), a: z.unknown(), b: z.unknown() })) }) });
+export const profileExport = defineRpc({ name: "apm.profile.export", input: repoIn.extend({ name: z.string().min(1) }), output: z.object({ text: z.string() }) });
+// Writes: each checks the repository is selected in board settings, validates with the shared schema, and is recorded
+// in events.jsonl with the maintainer's gh login.
+export const decideRpc = defineRpc({ name: "apm.decide", input: repoIn.extend({ id: z.string(), option: z.string(), note: z.string().optional() }), output: ok });
+export const permissionRespond = defineRpc({ name: "apm.permission.respond", input: repoIn.extend({ run: z.string(), request: z.string(), answer: z.enum(["deny", "once", "always"]) }), output: ok });
+export const runRetry = defineRpc({ name: "apm.run.retry", input: repoIn.extend({ run: z.string() }), output: ok });
+export const runCancel = defineRpc({ name: "apm.run.cancel", input: repoIn.extend({ run: z.string() }), output: ok });
+export const providerPause = defineRpc({ name: "apm.provider.pause", input: repoIn.extend({ provider: z.string().optional(), pause: z.boolean(), reason: z.string().optional() }), output: ok });
+export const engineTickNow = defineRpc({ name: "apm.engine.tick", input: repoIn, output: ok });
+// "Start overseer": ticks the engine, which creates the overseer agent while a decision is open.
+export const overseerStart = defineRpc({ name: "apm.overseer.start", input: repoIn, output: ok });
+export const runtimeRelease = defineRpc({ name: "apm.runtime.release", input: repoIn.extend({ id: z.string() }), output: ok });
+export const runtimeExtend = defineRpc({ name: "apm.runtime.extend", input: repoIn.extend({ id: z.string(), for: z.string().min(1) }), output: ok });
+export const profileUse = defineRpc({ name: "apm.profile.use", input: repoIn.extend({ name: z.string().min(1) }), output: ok });
+export const profileNew = defineRpc({ name: "apm.profile.new", input: repoIn.extend({ name: z.string().min(1), from: z.string().optional() }), output: ok });
+// changes: key -> new value, null removes the key from the profile ("Reset to base").
+export const profileSave = defineRpc({ name: "apm.profile.save", input: repoIn.extend({ name: z.string().min(1), changes: z.record(z.string(), z.unknown()) }), output: ok });
+export const overrideAdd = defineRpc({ name: "apm.override.add", input: repoIn.extend({ key: z.string().min(1), value: z.unknown(), for: z.string().min(1), reason: z.string().min(1) }), output: ok });
+export const grantRevoke = defineRpc({ name: "apm.grant.revoke", input: repoIn.extend({ id: z.string() }), output: ok });
 
 // One repository's workflow, resolved from its .github/apm.yml (server/workflow.ts). Defaults are the kit's.
 export const workflowSchema = z.object({
@@ -211,7 +213,7 @@ const ref = { repo: z.string(), number: z.number() };
 // One repository failing to load does not hide the others; it is reported here instead.
 const repoErrors = z.array(z.object({ repo: z.string(), message: z.string() }));
 
-// One agent from the overseer's ledger: status is "running" only for a dispatch line while the claim is fresh.
+// One agent from the engine's run registry (runs/): status is "running" while its run is live.
 export const ledgerAgentSchema = z.object({
   id: z.string(),
   role: z.enum(AGENT_ROLES),
@@ -236,7 +238,7 @@ export const issueSchema = z.object({
   context: z.string().nullable(),
   // Blocked issues only: where "Reply & unblock" moves it in its repository; null when nowhere.
   unblockTo: z.string().nullable(),
-  // Agents recorded in the overseer's ledger (current and archived) for this issue (docs/design.md 2.6).
+  // Agents the engine ran for this issue, from its run registry (docs/design.md 2.6).
   agents: z.array(ledgerAgentSchema).default([]),
   // The card's chips (shared/chips.ts): priority, size, issue type and mode, most important first.
   chips: chipsSchema.default({ shown: [], more: [] }),
@@ -278,7 +280,7 @@ export const prSchema = z.object({
   blocker: z.string().nullable().default(null),
   // Pending merge only: why an approved PR is not landing yet (another PR holds the merge lock on this host), else null.
   queued: z.string().nullable().default(null),
-  // Agents recorded in the overseer's ledger (current and archived) for this PR and its linked issues (docs/design.md 2.6).
+  // Agents the engine ran for this PR and its linked issues, from its run registry (docs/design.md 2.6).
   agents: z.array(ledgerAgentSchema).default([]),
 });
 export type Pr = z.infer<typeof prSchema>;
@@ -324,7 +326,7 @@ export const boardIssues = defineRpc({
     repoStates: z.record(z.string(), z.array(z.string())), blocked: z.string().nullable(),
     // Every repository's blocked label, for the column colors when repositories name it differently.
     blockedLabels: z.array(z.string()),
-    // Per repository, the Paseo agent id of an overseer whose claim is fresh (2.6.1), where a subagent's avatar leads.
+    // Per repository, the engine's overseer agent (overseer.json agent, 2.6.1), where a gone agent's avatar leads.
     overseers: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
   }),
 });
@@ -340,7 +342,7 @@ export const commentIssue = defineRpc({
   input: z.object({ ...ref, body: z.string().trim().min(1), unblock: z.boolean().optional() }),
   output: z.object({ movedTo: z.string().nullable() }),
 });
-// overseers: per repository, the Paseo agent id of an overseer whose claim is fresh (2.6.1), where a subagent's avatar leads.
+// overseers: per repository, the engine's overseer agent (overseer.json agent, 2.6.1), where a gone agent's avatar leads.
 export const boardPrs = defineRpc({
   name: "apm.prs",
   input: z.object({}),

@@ -1,4 +1,4 @@
-// Agent avatars on PR and issue cards (docs/design.md 2.6): who works or worked on a card, as the overseer's ledger and Paseo see it.
+// Agent avatars on PR and issue cards (docs/design.md 2.6): who works or worked on a card, as the engine's run registry and Paseo see it.
 // Pure, so the server (ledger), the client (Paseo snapshots) and the tests share one definition.
 
 export const AGENT_ROLES = ["planner", "implementer", "verifier", "lander", "setup"] as const;
@@ -137,8 +137,6 @@ export type CardAgent = {
   open: "self" | "overseer" | null;
 };
 
-export const issueLabel = (repo: string, number: number) => `${repo}#${number}`;
-
 // Needs input: Paseo asks for a permission or reports an error (also an errored agent whose attention was cleared).
 const statusOfSnapshot = (s: PaseoAgentInfo): AgentStatus =>
   (s.requiresAttention && (s.attentionReason === "permission" || s.attentionReason === "error")) || s.status === "error" ? "attention"
@@ -148,10 +146,11 @@ export const statusRank = (a: { status: AgentStatus }) => (a.status === "attenti
 const rank = (a: { status: AgentStatus; role: AgentRole }) => statusRank(a) * 10 + AGENT_ROLES.indexOf(a.role);
 
 // Merges the server's ledger agents with Paseo: a snapshot with the same id supplies status, provider and model;
-// agents labelled apm.issue=<repo>#<n> (or apm.pr=<repo>#<n>) and apm.role=<role> join for the PR and any linked
-// issues. Dedupe by id only (keeping past agents of the same role), and order: needs input, then running, then idle,
+// agents the engine labelled apm.repo=<owner/name>, apm.issue=<n> (or apm.pr=<n>) and apm.role=<role>
+// (workflow/lib/engine/backend.mjs runLabels) join for the PR and any linked issues. Dedupe by id only (keeping past agents of the same role), and order: needs input, then running, then idle,
 // by lifecycle and newest first, so when a row truncates the active agents stay visible.
-// overseer: the overseer's Paseo agent id when its claim is fresh and the snapshot resolves, else null.
+// overseer: the engine's overseer agent (overseer.json agent); a ledger agent without a snapshot opens it while its
+// snapshot resolves.
 export function cardAgents(p: {
   repo: string; number: number; numbers?: number[];
   ledger: { id: string; role: string; status: "running" | "idle"; since: string | null; provider: string | null }[];
@@ -168,12 +167,11 @@ export function cardAgents(p: {
     if (!old || newer(entry, old)) byId.set(a.id, entry);
   }
   const refs = p.numbers?.length ? p.numbers : [p.number];
-  const keys = new Set(refs.map((n) => issueLabel(p.repo, n).toLowerCase()));
+  const keys = new Set(refs.map(String));
   for (const s of p.snapshots.values()) {
     const role = s.labels["apm.role"];
-    const tag = s.labels["apm.issue"]?.toLowerCase() ?? "";
-    const prTag = s.labels["apm.pr"]?.toLowerCase() ?? "";
-    if ((!keys.has(tag) && !keys.has(prTag)) || !role || !isAgentRole(role) || byId.has(s.id)) continue;
+    const mine = (s.labels["apm.repo"] ?? "").toLowerCase() === p.repo.toLowerCase();
+    if (!mine || (!keys.has(s.labels["apm.issue"] ?? "") && !keys.has(s.labels["apm.pr"] ?? "")) || !role || !isAgentRole(role) || byId.has(s.id)) continue;
     byId.set(s.id, { id: s.id, role, provider: providerOf(s.provider), model: s.model, status: statusOfSnapshot(s), since: s.createdAt, open: "self" });
   }
   // Clash suffixes go by id, not by display order, so a name does not move when statuses change.
@@ -199,7 +197,7 @@ export const agentWho = (a: Pick<CardAgent, "name" | "provider" | "role">, ref: 
   `${a.name}, ${a.provider === "other" ? "" : `${a.provider} `}${a.role} for ${ref}`;
 export function agentLabel(a: CardAgent, ref: string, pressable: boolean): string {
   const state = a.status === "idle" ? "" : `, ${STATE_WORD[a.status]}`;
-  // A subagent opens the overseer's conversation, and the label says so.
+  // An agent without a conversation opens the overseer's, and the label says so.
   if (pressable) return a.open === "overseer" ? `Open the overseer's conversation for ${agentWho(a, ref)}${state}` : `Open ${agentWho(a, ref)}${state}`;
   return `${agentWho(a, ref)}${state}${a.open ? "" : ", no Paseo conversation"}`;
 }
@@ -207,12 +205,12 @@ export const rowLabel = (list: CardAgent[], ref: string) =>
   `Agents on ${ref}: ${list.map((a) => `${a.name} ${a.role} ${STATE_WORD[a.status]}`).join(", ")}. Open`;
 
 // The profile sheet's wording for the conversation button (issue #94): what it opens, or why there is nothing to open.
-// An agent that has no Paseo snapshot (archived, deleted, or only in the ledger) leads to the overseer's conversation, or to nothing.
+// An agent that has no Paseo snapshot (archived, deleted, or only in the run registry) leads to the engine's overseer agent, or to nothing.
 export type ProfileAction = { kind: "open"; label: string; note: string | null } | { kind: "none"; note: string };
 export function profileAction(a: Pick<CardAgent, "open">, pressable: boolean): ProfileAction {
   if (a.open && pressable) {
     return a.open === "overseer"
-      ? { kind: "open", label: "Open overseer conversation", note: "This agent runs inside the overseer's conversation, so the button opens that." }
+      ? { kind: "open", label: "Open overseer conversation", note: "This agent's own conversation is gone, so the button opens the overseer's, which answers the engine's decisions." }
       : { kind: "open", label: "Open conversation", note: null };
   }
   return { kind: "none", note: a.open ? "Paseo navigation is not available here." : "No Paseo conversation: the agent is archived or gone, or was never a Paseo agent." };

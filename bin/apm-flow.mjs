@@ -41,6 +41,11 @@ import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflo
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
 import { tick as engineTick } from "../workflow/lib/engine/tick.mjs";
+import { cancelRun, retryRun } from "../workflow/lib/engine/control.mjs";
+import { panelState } from "../workflow/lib/engine/panel.mjs";
+import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
+import { appendEvent, readEvents } from "../workflow/lib/engine/store.mjs";
+import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
 import { backlogBudget, formatQuota, readUsage, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
@@ -71,6 +76,8 @@ Setup
                                             create a local profile: empty, or a copy of a template or another profile
   profile set <name> <key> <value> | unset <name> <key>
                                             edit a local profile, validated before writing, comments kept
+  profile edit <name> --changes <json>      several keys in one validated write ({"key": value, "other": null};
+                                            null removes a key)
   profile diff <a> [<b>] [--json]           compare two profiles (repo:<template> too), or one with the effective
                                             config now
   profile save <name> [--force]             save what is in effect now (profile and overrides) as a local profile
@@ -89,6 +96,8 @@ Setup
   rules add <text> [--for <dur>|--until <time>] [--scope <text>] | ls [--json] | rm|done <id>
                                             standing maintainer instructions
   runtime ls [--json] [--all] | prune       every runtime entry with its expiry; prune drops expired ones
+  runtime rm <id> | extend <id> --for <dur>|--until <time>
+                                            release any runtime entry, or move its expiry
   migrate [--apply] [--force] [--name <profile>] [--json]
                                             one-time import from v1: ${CONFIG_PATH} into a local profile (default
                                             "default", made active), PAUSED*, deferred.txt, holds/ and override*.json
@@ -186,7 +195,8 @@ Work
                                             deferrals, one run per target, capacity per role, dependencies, provider
                                             policy), in one place, and the provider, model, thinking and permission
                                             it would get; starts nothing. Exit 0 admitted, 3 refused
-  decide <id> <option> [--note <text>]      answer an engine decision request (the overseer or the maintainer)
+  decide <id> <option> [--note <text>] [--by <login>]
+                                            answer an engine decision request (the overseer or the maintainer)
   decide list [--all] [--json]              open decision requests (--all: answered ones too)
   engine tick [--no-refresh] [--paseo] [--json]
                                             one engine pass: refresh the GitHub snapshot (one GraphQL query), reconcile
@@ -197,6 +207,15 @@ Work
   engine status [--json]                    engine health, snapshot age, runs by state, queue, signals, decisions
   engine runs [--all] [--json]              the run registry: live runs and those needing attention (--all: every run)
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
+  engine panel                              the board's status panel as JSON: health, overseer, preflight, profile,
+                                            runtime, what waits on the maintainer, runs, capacity, providers
+  engine run <id> [--json]                  one run and its events
+  engine cancel <run> | retry <run> [--by <login>]
+                                            cancel a live run (its agent is archived) or queue the next attempt of
+                                            a failed, lost, no_report or cancelled run
+  engine permission <run> <request> deny|once|always [--by <login>]
+                                            answer a permission request the broker left to the maintainer; always
+                                            writes a grant applied under every profile
   engine ack <key>... [--by <who>]          ack queued signals
   pr-label <pr> <Working|PendingDesign|PendingReview|Blocked|none>
                                             set the PR's state label, then its verdict label (Verdict:Pass or
@@ -288,6 +307,7 @@ const FLAGS = {
   profile: { "--json": false, "--by": true },
   "profile new": { "--from": true, "--force": false, "--by": true },
   "profile save": { "--force": false, "--by": true },
+  "profile edit": { "--changes": true, "--by": true },
   override: { "--for": true, "--until": true, "--reason": true, "--by": true, "--json": false },
   pause: { "--provider": true, "--for": true, "--until": true, "--reason": true, "--by": true },
   resume: { "--provider": true, "--all": false, "--by": true },
@@ -295,6 +315,7 @@ const FLAGS = {
   undefer: { "--by": true },
   rules: { "--for": true, "--until": true, "--scope": true, "--reason": true, "--by": true, "--json": false },
   runtime: { "--json": false, "--all": false, "--by": true },
+  "runtime extend": { "--for": true, "--until": true, "--by": true },
   "permissions ls": { "--json": false },
   "permissions grant": { "--role": true, "--pattern": true, "--reason": true, "--provider": true, "--by": true },
   "permissions revoke": { "--by": true },
@@ -312,7 +333,7 @@ const FLAGS = {
   overseer: { "--force": false, "--id": true },
   "merge-lock": { "--pr": true, "--base": true, "--timeout": true },
   admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
-  decide: { "--note": true },
+  decide: { "--note": true, "--by": true },
   "decide list": { "--all": false, "--json": false },
   engine: { "--json": false },
   "engine tick": { "--no-refresh": false, "--paseo": false, "--json": false },
@@ -320,6 +341,11 @@ const FLAGS = {
   "engine runs": { "--all": false, "--json": false },
   "engine signals": { "--all": false, "--json": false },
   "engine ack": { "--by": true },
+  "engine panel": { "--json": false },
+  "engine run": { "--json": false },
+  "engine retry": { "--by": true },
+  "engine cancel": { "--by": true },
+  "engine permission": { "--by": true },
   start: { "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--json": false },
   "identity facts": { "--slug": true },
   "identity check": { "--json": false, "--offline": false },
@@ -929,6 +955,8 @@ async function main() {
             return v2.profileSet(store, a, b, c, { by });
           case "unset":
             return v2.profileUnset(store, a, b, { by });
+          case "edit":
+            return v2.profileEdit(store, a, option("--changes"), { by });
           case "diff":
             return v2.profileDiff(store, a, b, { json, primary });
           case "save":
@@ -936,7 +964,7 @@ async function main() {
           case "export":
             return v2.profileExport(store, a, { primary });
           default:
-            throw Object.assign(new Error("ls|show|use|new|set|unset|diff|save|export"), { usage: true });
+            throw Object.assign(new Error("ls|show|use|new|set|unset|edit|diff|save|export"), { usage: true });
         }
       });
     }
@@ -981,8 +1009,10 @@ async function main() {
     }
 
     case "runtime": {
-      const { store } = v2ctx();
+      const { store, root } = v2ctx();
       if (sub === "prune") return emit(cmd, () => ({ out: `${store.pruneRuntime().length} expired entr(ies) dropped` }));
+      if (sub === "rm") return emit(cmd, () => v2.runtimeRemove(store, argv[2], { by: byLogin(root) }));
+      if (sub === "extend") return emit(cmd, () => v2.runtimeExtend(store, argv[2], { ...timing(), by: byLogin(root) }));
       if (sub && sub !== "ls" && sub !== "list" && !sub.startsWith("-")) fail(usage(cmd));
       const json = flag("--json");
       const all = flag("--all");
@@ -1312,7 +1342,7 @@ async function main() {
       const [id, choice] = positional(1);
       if (!id || !choice) fail("decide <id> <option> [--note <text>] | decide list [--all] [--json]");
       // Who answered: the overseer agent inside Paseo, else the person at the shell.
-      const by = process.env.PASEO_AGENT_ID ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username;
+      const by = option("--by", process.env.PASEO_AGENT_ID ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
       try {
         const d = engineDecisions.decide(dir, id, choice, { note, by });
         return console.log(`${d.id}: ${d.answer.option}${d.answer.note ? ` (${d.answer.note})` : ""}; the engine applies it on its next tick`);
@@ -1322,7 +1352,7 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine tick [--no-refresh] [--paseo] [--json] | status [--json] | runs [--all] [--json] | signals [--all] [--json] | ack <key>... [--by <who>]";
+      const usageLine = "engine tick [--no-refresh] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--json] | run <id> [--json] | signals [--all] [--json] | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | permission <run> <request> deny|once|always [--by <who>]";
       if (sub === "tick") {
         const { config, gh } = ctx();
         const dir = stateDir(primaryRoot(config.root));
@@ -1362,6 +1392,65 @@ async function main() {
         const runs = listEngineRuns(dir).filter((r) => all || !["recorded", "cancelled", "failed"].includes(r.state) || attentionRuns([r]).length);
         if (flag("--json")) return console.log(JSON.stringify(runs, null, 2));
         return console.log(runs.length ? runs.map((r) => formatRun(r)).join("\n") : "no runs");
+      }
+      if (sub === "panel") {
+        // The board's APM status panel (docs/architecture-v2/06): files only, no GitHub call, no probe.
+        const root = repoRoot();
+        const config = loadConfig(root);
+        return console.log(JSON.stringify(panelState({ config, dir: stateDir(primaryRoot(root)), store: configStore(root) }), null, 2));
+      }
+      if (sub === "run") {
+        const id = positional(2)[0];
+        const r = id ? readRun(dir, id) : null;
+        if (!r) fail(id ? `no run ${id}` : usageLine);
+        if (flag("--json")) return console.log(JSON.stringify({ run: r, events: readEvents(dir, { run: id }) }, null, 2));
+        return console.log(`${formatRun(r)}\n${readEvents(dir, { run: id }).map((e) => `  ${e.at} ${e.kind}${e.to ? ` ${e.from ?? "-"} -> ${e.to}` : ""}${e.note ? ` (${e.note})` : ""}${e.by ? ` by ${e.by}` : ""}`).join("\n")}`);
+      }
+      if (sub === "retry") {
+        const by = byLogin(repoRoot());
+        const id = positional(2)[0];
+        if (!id) fail(usageLine);
+        try {
+          const job = retryRun(dir, id, { by });
+          return console.log(`queued attempt ${job.attempt} of run ${id}; the engine starts it when admit() allows`);
+        } catch (e) {
+          if (["NO_RUN", "NOT_RETRYABLE"].includes(e.code)) fail(e.message);
+          throw e;
+        }
+      }
+      if (sub === "cancel" || sub === "permission") {
+        // Both act on the run's agent, over the engine's own Paseo connection.
+        const root = repoRoot();
+        const by = byLogin(root);
+        const [id, request, answer] = positional(2);
+        if (!id || (sub === "permission" && (!request || !answer))) fail(usageLine);
+        const r = readRun(dir, id);
+        if (!r) fail(`no run ${id}`);
+        let paseo = null;
+        if (r.backend?.kind === "paseo" && r.backend.agentId) {
+          try {
+            paseo = await connectEngine();
+          } catch (e) {
+            if (sub === "permission") fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
+          }
+        }
+        const backend = paseo ? paseoBackend(paseo.api, { log: (m) => console.error(m) }) : null;
+        const config = loadConfig(root);
+        const engine = { dir, config, store: configStore(root), now: () => Date.now() };
+        try {
+          if (sub === "cancel") {
+            const next = await cancelRun(engine, id, { by, backend });
+            return console.log(`run ${id} cancelled${next.note && next.note.includes("failed") ? ` (${next.note})` : ""}`);
+          }
+          if (!backend) fail(`run ${id} has no Paseo agent to answer`);
+          const res = await answerPermission(engine, id, request, answer, { by, backend });
+          return console.log(`${res.answer === "deny" ? "denied" : "allowed"} request ${request} of run ${id}${res.grant ? `; grant ${res.grant.id} (${res.grant.role}: ${res.grant.pattern}) applies under every profile` : ""}`);
+        } catch (e) {
+          if (["NO_RUN", "ENDED", "NOT_PENDING"].includes(e.code)) fail(e.message);
+          throw e;
+        } finally {
+          await paseo?.close();
+        }
       }
       if (sub === "signals") {
         const sigs = flag("--all") ? engineSignals.allSignals(dir) : engineSignals.pendingSignals(dir);

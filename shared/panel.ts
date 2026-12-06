@@ -1,0 +1,348 @@
+// The APM status panel (docs/architecture-v2/06, docs/design.md section 9): the shapes the server reads from
+// `apm-flow engine panel --json` and `apm-flow config --sources --json`, and the pure steps the panel draws from them.
+// No Node imports: the client loads it. The RPC contracts are in contracts.ts.
+import { z } from "zod";
+import { nodeAt, validateValue } from "./config-schema.mjs";
+
+/* ---------- Shapes ---------- */
+
+const ref = z.object({ issue: z.number().nullable().optional(), pr: z.number().nullable().optional() }).nullable();
+const untilSchema = z.union([z.string(), z.object({ labelled: z.string() })]).nullable().optional();
+
+export const runtimeEntrySchema = z.object({
+  id: z.string(), kind: z.enum(["override", "pause", "hold", "defer", "rule"]), at: z.string(), by: z.string(),
+  reason: z.string().optional(), until: untilSchema, scope: z.unknown().optional(), key: z.string().optional(), value: z.unknown().optional(),
+  provider: z.string().optional(), issue: z.number().optional(), pr: z.number().optional(), text: z.string().optional(), expired: z.boolean().optional(),
+});
+export type RuntimeEntry = z.infer<typeof runtimeEntrySchema>;
+
+export const runRowSchema = z.object({
+  run: z.string(), role: z.string(), phase: z.string().nullable().optional(), ref, state: z.string(), attempt: z.number(),
+  provider: z.string().nullable(), model: z.string().nullable(),
+  startedBy: z.object({ kind: z.string(), cause: z.string().nullable().optional(), by: z.string().optional() }).passthrough().nullable(),
+  times: z.record(z.string(), z.string().nullable()), note: z.string().nullable(), agentId: z.string().nullable(),
+  result: z.object({ status: z.string().nullable(), summary: z.string().nullable() }).nullable(),
+  delivery: z.object({ source: z.string().nullable(), checked: z.unknown().nullable().optional(), lastError: z.string().nullable(), publishError: z.string().nullable() }).nullable(),
+  routed: z.object({ at: z.string().optional(), next: z.string().optional(), by: z.string().optional() }).passthrough().nullable(),
+});
+export type RunRow = z.infer<typeof runRowSchema>;
+
+export const decisionSchema = z.object({ id: z.string(), question: z.string(), options: z.array(z.object({ id: z.string(), label: z.string() })), ref, run: z.string().nullable(), at: z.string() });
+export const askSchema = z.object({
+  run: z.string(), request: z.string(), role: z.string(), provider: z.string().nullable(), model: z.string().nullable(), ref, agentId: z.string().nullable(),
+  subject: z.string().nullable(), rule: z.string().nullable(), pattern: z.string().nullable(), at: z.string().nullable(),
+});
+export type Ask = z.infer<typeof askSchema>;
+export type Decision = z.infer<typeof decisionSchema>;
+
+const windowSchema = z.object({ name: z.string(), usedPercent: z.number().nullable(), resetsAt: z.string().nullable() });
+export const providerSchema = z.object({
+  name: z.string(), allowed: z.boolean(), running: z.array(z.object({ run: z.string(), role: z.string(), ref })),
+  pause: runtimeEntrySchema.nullable(), quota: z.object({ error: z.string().nullable(), windows: z.array(windowSchema) }).nullable(),
+  // The quota gate admission applies on Paseo's usage (kind: threshold when not available); null: no target names it.
+  status: z.object({ available: z.boolean(), kind: z.string().nullable(), detail: z.string().nullable(), pausePercent: z.number().nullable(), resetsAt: z.string().nullable() }).nullable().optional(),
+});
+export type ProviderBlock = z.infer<typeof providerSchema>;
+
+// `engine panel --json` (workflow/lib/engine/panel.mjs).
+export const panelSchema = z.object({
+  at: z.string(),
+  health: z.object({ host: z.string().optional(), lastTick: z.string().optional(), durationMs: z.number().optional(), error: z.string().nullable().optional(), intervalSeconds: z.number().optional() }).passthrough().nullable(),
+  stale: z.boolean().nullable(),
+  overseer: z.object({ id: z.string().nullable(), host: z.string().nullable(), since: z.string().nullable(), seen: z.string().nullable(), agentId: z.string().nullable(), online: z.boolean() }).nullable(),
+  preflight: z.object({ at: z.string().nullable(), failed: z.array(z.object({ id: z.string(), level: z.string(), detail: z.string(), fix: z.string().nullable() })) }).nullable(),
+  profile: z.object({ name: z.string().nullable(), overrides: z.number() }),
+  runtime: z.array(runtimeEntrySchema),
+  runtimeError: z.string().nullable(),
+  decisions: z.array(decisionSchema),
+  permissions: z.array(askSchema),
+  noVerdict: z.array(z.object({ pr: z.number(), issue: z.number().nullable(), title: z.string().nullable(), since: z.string().nullable() })),
+  toApprove: z.array(z.object({ pr: z.number(), title: z.string().nullable(), head: z.string().nullable() })),
+  runs: z.array(runRowSchema),
+  attention: z.number(),
+  capacity: z.array(z.object({ role: z.string(), active: z.number(), max: z.number() })),
+  providers: z.array(providerSchema),
+  queue: z.number(),
+  signals: z.number(),
+});
+export type Panel = z.infer<typeof panelSchema>;
+
+// What the engine host knows of a repository (server/engine-host.ts status()).
+export const hostSchema = z.object({ checkout: z.string().nullable(), running: z.boolean(), lastTick: z.number().nullable(), error: z.string().nullable() });
+export type HostState = z.infer<typeof hostSchema>;
+
+// apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
+export const engineStatusSchema = z.object({
+  repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true }).nullable(),
+  pauses: z.array(runtimeEntrySchema),
+  overrides: z.array(runtimeEntrySchema),
+  openDecisions: z.number(),
+  counts: z.object({ runs: z.number(), waits: z.number() }),
+});
+export type EngineStatus = z.infer<typeof engineStatusSchema>;
+export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema), permissions: z.array(askSchema), noVerdict: panelSchema.shape.noVerdict, toApprove: panelSchema.shape.toApprove, error: z.string().nullable() });
+export type Inbox = z.infer<typeof inboxSchema>;
+export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema), error: z.string().nullable() });
+export const runtimeFeedSchema = z.object({ repo: z.string(), entries: z.array(runtimeEntrySchema), error: z.string().nullable() });
+
+// One link of a value's chain (`config --sources`, `config explain`): the layer and what qualifies it.
+export const sourceSchema = z.object({
+  layer: z.enum(["kit", "repo", "profile", "runtime"]), file: z.string().optional(), profile: z.string().optional(), id: z.string().optional(),
+  until: untilSchema, by: z.string().optional(), reason: z.string().optional(), value: z.unknown().optional(), replaced: z.string().optional(),
+});
+export type Source = z.infer<typeof sourceSchema>;
+export const grantSchema = z.object({ id: z.string(), role: z.string(), pattern: z.string(), by: z.string(), at: z.string(), reason: z.string().optional(), provider: z.string().optional() });
+export type Grant = z.infer<typeof grantSchema>;
+export const profileEntrySchema = z.object({ name: z.string(), kind: z.enum(["local", "template"]), active: z.boolean(), file: z.string() });
+export type ProfileEntry = z.infer<typeof profileEntrySchema>;
+export const configViewSchema = z.object({
+  repo: z.string(), profile: z.string().nullable(), revision: z.string(), config: z.record(z.string(), z.unknown()),
+  sources: z.record(z.string(), sourceSchema), warnings: z.array(z.string()), errors: z.array(z.string()),
+  profiles: z.array(profileEntrySchema), grants: z.array(grantSchema), file: z.string().nullable(),
+});
+export type ConfigView = z.infer<typeof configViewSchema>;
+
+/* ---------- The engine header (06 section 6.3) ---------- */
+
+export const ENGINE_STATES = ["running", "paused", "quota", "stopped", "error", "overseer-missing", "unset"] as const;
+export type EngineState = (typeof ENGINE_STATES)[number];
+export const ENGINE: Record<EngineState, { icon: string; word: string; color: "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted" }> = {
+  running: { icon: "Activity", word: "Running", color: "statusSuccess" },
+  paused: { icon: "CirclePause", word: "Paused", color: "statusWarning" },
+  quota: { icon: "CirclePause", word: "Paused (quota)", color: "statusWarning" },
+  stopped: { icon: "CircleStop", word: "Stopped", color: "foregroundMuted" },
+  error: { icon: "AlertCircle", word: "Engine error", color: "statusDanger" },
+  "overseer-missing": { icon: "UserX", word: "Overseer missing", color: "statusWarning" },
+  unset: { icon: "CircleHelp", word: "Not set up", color: "foregroundMuted" },
+};
+
+// "12 s ago", "3 min ago", "2 h ago", "4 d ago".
+export function ago(iso: string | number | null | undefined, now: number): string {
+  const t = typeof iso === "number" ? iso : iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(t)) return "never";
+  const s = Math.max(0, Math.round((now - t) / 1000));
+  if (s < 60) return `${s} s ago`;
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 172800) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+// "17:20" today, else "Mon 17:20".
+export function clock(iso: string, now: number): string {
+  const d = new Date(iso);
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return new Date(now).toDateString() === d.toDateString() ? hm : `${d.toLocaleDateString("en", { weekday: "short" })} ${hm}`;
+}
+export const untilText = (u: RuntimeEntry["until"], now: number) => (u == null ? "no expiry" : typeof u === "string" ? `until ${clock(u, now)}` : `until labelled ${u.labelled}`);
+
+// The header's state and its detail line; the first rule that matches wins (06 section 6.3 table).
+export function engineHeader(s: EngineStatus, now: number): { state: EngineState; line: string } {
+  const p = s.panel;
+  const tick = p?.health?.lastTick ? `tick ${ago(p.health.lastTick, now)}` : null;
+  const overseer = p?.overseer ? (p.overseer.online ? "overseer idle" : `overseer seen ${ago(p.overseer.seen, now)}`) : "no overseer";
+  if (!s.host?.checkout && !p?.health) return { state: "unset", line: s.error ?? "no APM engine for this repository on this host" };
+  const failed = s.host?.error || p?.health?.error || s.error;
+  if (!p?.health && !failed) return { state: "unset", line: "the engine has not ticked in this repository yet" };
+  if (failed || p?.stale) {
+    const when = p?.health?.lastTick ? ` · stale since ${clock(p.health.lastTick, now)}` : "";
+    return { state: "error", line: `${failed ? `last tick failed: ${failed}` : "no tick for three intervals"}${when}` };
+  }
+  const all = s.pauses.find((e) => !e.provider && !e.expired);
+  if (all && typeof all.until !== "string") return { state: "stopped", line: `dispatch stopped by ${all.by}${all.reason ? ` · ${all.reason}` : ""} · nothing new starts` };
+  if (all) return { state: "paused", line: `paused by ${all.by} ${untilText(all.until, now)}${all.reason ? ` · ${all.reason}` : ""}` };
+  const allowed = p?.providers.filter((x) => x.allowed) ?? [];
+  if (allowed.length && allowed.every((x) => x.pause && !isQuotaPause(x.pause))) {
+    const first = allowed[0].pause!;
+    return { state: "paused", line: `every provider paused: ${allowed.map((x) => `${x.name} ${untilText(x.pause!.until, now)}`).join(", ")}${first.reason ? ` · ${first.reason}` : ""}` };
+  }
+  // Every allowed provider paused or out for quota, at least one for quota: admission starts nothing.
+  if (allowed.length && allowed.every((x) => x.pause || quotaOut(x))) {
+    const out = allowed.filter(quotaOut);
+    const resumes = out.map((x) => (x.pause && typeof x.pause.until === "string" ? x.pause.until : x.status?.resetsAt)).filter((t): t is string => !!t).sort()[0];
+    return { state: "quota", line: `quota: ${out.map(quotaText).join(", ")}${resumes ? ` · resumes ${clock(resumes, now)}` : ""}` };
+  }
+  if (!p?.overseer?.online && s.openDecisions > 0) return { state: "overseer-missing", line: `no overseer agent · ${s.openDecisions} decision${s.openDecisions === 1 ? "" : "s"} wait` };
+  return { state: "running", line: [tick, overseer, `${p?.attention ?? 0} need attention`].filter(Boolean).join(" · ") };
+}
+
+// The provider pause the engine writes and clears from Paseo's usage (workflow/lib/engine/quota.mjs): by engine,
+// reason "quota: …".
+export const isQuotaPause = (e: RuntimeEntry | null | undefined) => !!e && e.by === "engine" && (e.reason ?? "").startsWith("quota:");
+// Out for quota: the engine's quota pause, or (between ticks) over the gate admission applies.
+const quotaOut = (x: ProviderBlock) => isQuotaPause(x.pause) || (!x.pause && x.status?.available === false);
+
+// A provider out for quota, as the header and its block say it: `claude 5h 92%` (the windows at or over the
+// threshold), else the gate's or the pause's detail.
+export function quotaText(x: ProviderBlock): string {
+  const at = x.status?.pausePercent;
+  const over = at == null ? [] : (x.quota?.windows ?? []).filter((w) => (w.usedPercent ?? 0) >= at);
+  if (over.length) return `${x.name} ${over.map((w) => `${w.name} ${Math.round(w.usedPercent ?? 0)}%`).join(", ")}`;
+  if (isQuotaPause(x.pause)) return `${x.name} ${x.pause!.reason!.replace(/^quota:\s*/, "")}`;
+  return `${x.name} ${x.status?.detail ?? "unavailable"}`;
+}
+// The provider block's state word (06 section 6.3): paused for quota, paused by someone, not in profile, or allowed.
+export function providerWord(x: ProviderBlock): { text: string; tone: "warning" | "muted" | "success" } {
+  if (quotaOut(x)) return { text: "paused · quota", tone: "warning" };
+  if (x.pause) return { text: `paused${x.pause.reason ? ` · ${x.pause.reason}` : ""}`, tone: "warning" };
+  if (!x.allowed) return { text: "not in profile", tone: x.running.length ? "warning" : "muted" };
+  return { text: "allowed", tone: "success" };
+}
+
+// The Capacity row's override marker (`override → 1 until 18:00`): a live override of dispatch.capacity.<role>.
+export function capacityOverride(role: string, overrides: RuntimeEntry[], now: number): string | null {
+  const e = overrides.find((x) => !x.expired && x.key === `dispatch.capacity.${role}`);
+  return e ? `override → ${showValue(e.value)}${e.until ? ` ${untilText(e.until, now)}` : ""}` : null;
+}
+
+/* ---------- Waits on you ---------- */
+
+export type InboxItem =
+  | { kind: "permission"; key: string; ask: Ask }
+  | { kind: "decision"; key: string; decision: Decision }
+  | { kind: "noVerdict"; key: string; pr: number; title: string | null; since: string | null }
+  | { kind: "review"; key: string; pr: number; title: string | null; head: string | null };
+
+// Newest-urgent first: permissions block a running agent, then decisions, PRs without a verdict, PRs to approve.
+export function inboxItems(i: Pick<Inbox, "decisions" | "permissions" | "noVerdict" | "toApprove">): InboxItem[] {
+  const newest = <T extends { at?: string | null }>(xs: T[]) => [...xs].sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
+  return [
+    ...newest(i.permissions).map((ask) => ({ kind: "permission" as const, key: `p:${ask.run}:${ask.request}`, ask })),
+    ...newest(i.decisions).map((decision) => ({ kind: "decision" as const, key: `d:${decision.id}`, decision })),
+    ...i.noVerdict.map((x) => ({ kind: "noVerdict" as const, key: `n:${x.pr}`, ...x })),
+    ...i.toApprove.map((x) => ({ kind: "review" as const, key: `r:${x.pr}`, ...x })),
+  ];
+}
+export const refText = (r: z.infer<typeof ref> | undefined, role?: string) =>
+  r?.pr && role !== "implementer" ? `PR #${r.pr}` : r?.issue ? `#${r.issue}` : r?.pr ? `PR #${r.pr}` : role ?? "";
+
+/* ---------- Runs ---------- */
+
+export const RUN_FILTERS = ["active", "attention", "all"] as const;
+export type RunFilter = (typeof RUN_FILTERS)[number];
+const ACTIVE = ["queued", "starting", "running", "waiting", "ended", "reported", "published"];
+export const needsAttention = (r: RunRow) => r.state === "waiting" || (["lost", "no_report", "failed"].includes(r.state) && !r.routed);
+export function filterRuns(runs: RunRow[], f: RunFilter): RunRow[] {
+  if (f === "all") return runs;
+  if (f === "attention") return runs.filter(needsAttention);
+  return runs.filter((r) => ACTIVE.includes(r.state) || needsAttention(r));
+}
+// The state pill (06 section 6.3): word plus icon. family: a client/tint.ts state family name; outline: a status token
+// drawn as a 1px outline and text; neither: muted.
+export type Pill = { word: string; icon: string; family?: "working" | "blocked" | "pendingpick"; outline?: "statusDanger" };
+export function runPill(state: string): Pill {
+  switch (state) {
+    case "queued": case "starting": return { word: state, icon: "Clock", family: "pendingpick" };
+    case "running": return { word: "running", icon: "Activity", family: "working" };
+    case "waiting": return { word: "waiting on you", icon: "Hand", family: "blocked" };
+    case "lost": return { word: "lost", icon: "CircleDashed", outline: "statusDanger" };
+    case "no_report": return { word: "no report", icon: "FileX", outline: "statusDanger" };
+    case "failed": return { word: "failed", icon: "CircleX", outline: "statusDanger" };
+    case "ended": case "reported": return { word: state, icon: "Hourglass" };
+    case "published": case "recorded": return { word: state === "recorded" ? "done" : "published", icon: "Check" };
+    case "cancelled": return { word: "cancelled", icon: "Ban" };
+    default: return { word: state, icon: "Circle" };
+  }
+}
+export const startedByText = (r: RunRow, me: string | null) =>
+  !r.startedBy || r.startedBy.kind === "engine" ? "engine" : r.startedBy.by && r.startedBy.by === me ? "you" : r.startedBy.kind === "overseer" ? `overseer${r.startedBy.by ? ` ${r.startedBy.by}` : ""}` : r.startedBy.by ?? r.startedBy.kind;
+export const canRetry = (r: RunRow) => ["failed", "lost", "no_report", "cancelled"].includes(r.state);
+// Only a run that still works can be cancelled: cancelling an ended or published one would drop its report.
+export const canCancel = (r: RunRow) => ["queued", "starting", "running", "waiting"].includes(r.state);
+
+/* ---------- Settings: effective config with sources (06 section 6.4) ---------- */
+
+export const CONFIG_GROUPS = ["Providers and policy", "Roles and models", "Capacity", "Quota", "Review", "Permissions", "Engine and notify", "From the repository"] as const;
+export type ConfigGroup = (typeof CONFIG_GROUPS)[number];
+export type ConfigRow = { key: string; value: unknown; source: Source; editable: boolean; doc: string | null };
+
+const GROUP_OF: [RegExp, ConfigGroup][] = [
+  [/^dispatch\.(provider|providers)$|^providers\./, "Providers and policy"],
+  [/^dispatch\.roles\.|^overseer\./, "Roles and models"],
+  [/^dispatch\.(capacity|maxImplementers|backlog)/, "Capacity"],
+  [/^quota\./, "Quota"],
+  [/^review\./, "Review"],
+  [/^permissions\.|^dispatch\.permissionMode$/, "Permissions"],
+];
+export function groupOf(key: string): ConfigGroup {
+  if (nodeAt(key)?.scope === "repo") return "From the repository";
+  return GROUP_OF.find(([re]) => re.test(key))?.[1] ?? "Engine and notify";
+}
+// Every value with its winning source, grouped; repository facts are read-only.
+export function configRows(view: Pick<ConfigView, "config" | "sources">): Map<ConfigGroup, ConfigRow[]> {
+  const out = new Map<ConfigGroup, ConfigRow[]>(CONFIG_GROUPS.map((g) => [g, []]));
+  for (const key of Object.keys(view.sources).sort()) {
+    const n = nodeAt(key);
+    const row = { key, value: valueAt(view.config, key), source: view.sources[key], editable: !!n && n.scope !== "repo", doc: n?.doc ?? null };
+    out.get(groupOf(key))!.push(row);
+  }
+  return out;
+}
+export function valueAt(obj: unknown, key: string): unknown {
+  let o: unknown = obj;
+  for (const p of key.split(".")) {
+    if (!o || typeof o !== "object") return undefined;
+    o = (o as Record<string, unknown>)[p];
+  }
+  return o;
+}
+// The source badge (06 section 6.4): kit, repo, profile: <name>, grant · all profiles, override · until 18:00.
+export type Badge = { text: string; kind: "kit" | "repo" | "profile" | "grant" | "override" };
+export function sourceBadge(s: Source | "grant", now: number): Badge {
+  if (s === "grant") return { text: "grant · all profiles", kind: "grant" };
+  if (s.layer === "runtime") return { text: `override · ${s.until ? untilText(s.until, now).replace(/^until /, "until ") : "no expiry"}`, kind: "override" };
+  if (s.layer === "profile") return { text: `profile: ${s.profile ?? "?"}`, kind: "profile" };
+  return { text: s.layer, kind: s.layer };
+}
+
+// A value as the row's text field shows it, and the text read back for the key's schema node.
+export const showValue = (v: unknown) => (v === undefined ? "" : typeof v === "string" ? v : JSON.stringify(v));
+export function parseValue(text: string, key: string): unknown {
+  const t = nodeAt(key)?.t;
+  const s = text.trim();
+  if (t === "string" || t === "enum") return text;
+  if (s === "") return t === "list" ? [] : null;
+  try {
+    return JSON.parse(s);
+  } catch {
+    // A bare list of words: "codebuddy, claude".
+    if (t === "list") return s.split(",").map((x) => x.trim()).filter(Boolean);
+    return text;
+  }
+}
+// The schema's errors for setting key to value (the confirm dialog shows them inline; the server checks again).
+export function changeErrors(key: string, value: unknown): string[] {
+  const n = nodeAt(key);
+  if (!n) return [`${key}: not a config key`];
+  if (n.scope === "repo") return [`${key} is a repository fact; change it by PR`];
+  if (value === null) return [];
+  return validateValue(value, n, key.split(".")).errors;
+}
+
+/* ---------- Override for a while ---------- */
+
+export const OVERRIDE_FOR = ["1h", "2h", "tomorrow", "custom"] as const;
+export type OverrideFor = (typeof OVERRIDE_FOR)[number];
+// The CLI's --for/--until value: a duration, tomorrow 09:00 local time, or what the maintainer typed.
+export function overrideUntil(choice: OverrideFor, custom: string, now: number): string {
+  if (choice === "1h" || choice === "2h") return choice;
+  if (choice === "custom") return custom.trim();
+  const d = new Date(now);
+  d.setDate(d.getDate() + 1);
+  d.setHours(9, 0, 0, 0);
+  return d.toISOString();
+}
+
+/* ---------- Runtime entries ---------- */
+
+// What an entry does, as its row's title: `capacity.implementer = 1`, `claude paused`, `#135`, `PR #110`, the rule.
+export function runtimeWhat(e: RuntimeEntry): string {
+  switch (e.kind) {
+    case "override": return `${(e.key ?? "").replace(/^dispatch\./, "")} = ${showValue(e.value)}`;
+    case "pause": return e.provider ? `${e.provider} paused` : "dispatch paused";
+    case "defer": return `#${e.issue}`;
+    case "hold": return e.pr ? `PR #${e.pr}` : `#${e.issue}`;
+    case "rule": return e.text ?? "";
+  }
+}
+// The row's action word: rules are marked done, deferrals undone, the rest released.
+export const runtimeAction = (e: RuntimeEntry) => (e.kind === "rule" ? "Done" : e.kind === "defer" ? "Undefer" : "Release");

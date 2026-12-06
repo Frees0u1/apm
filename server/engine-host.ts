@@ -141,19 +141,32 @@ export function parseTick(stdout: string, stderr = ""): HostTick {
   throw new Error(line.replace(/^apm-flow:\s*/, ""));
 }
 
-// Runs the bundled CLI's tick in the checkout with this process's runtime (as runBundled does for stats).
-export async function runEngineTick(checkout: string, given?: string | null): Promise<HostTick> {
+// Runs the bundled apm-flow in a checkout with this process's runtime (as runBundled does for stats): the board's one
+// way into the engine and ConfigStore, which the plugin bundle cannot import. Resolves with stdout and stderr; a
+// non-zero exit rejects with its last line of stderr, with stdout attached (an engine tick prints its result either way).
+export async function runCli(checkout: string, args: string[], { cli: given = null, timeout = 60_000 }: { cli?: string | null; timeout?: number } = {}): Promise<{ stdout: string; stderr: string }> {
   const cli = given ?? (await locateCli());
-  if (!cli) throw new Error("Couldn't find the board's bundled apm-flow (bin/apm-flow.mjs) to run the engine.");
-  const args = [cli, "engine", "tick", "--paseo", "--json"];
-  const opts = { cwd: checkout, timeout: TICK_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } };
-  const attempt = (bin: string) => execFileP(bin, args, opts);
+  if (!cli) throw new Error("Couldn't find the board's bundled apm-flow (bin/apm-flow.mjs).");
+  const opts = { cwd: checkout, timeout, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } };
+  const attempt = (bin: string) => execFileP(bin, [cli, ...args], opts);
   try {
-    const r = await attempt(process.execPath).catch((e: { code?: string }) => (e.code === "ENOENT" || e.code === "EACCES" ? attempt("node") : Promise.reject(e)));
-    return parseTick(r.stdout, r.stderr);
+    return await attempt(process.execPath).catch((e: { code?: string }) => (e.code === "ENOENT" || e.code === "EACCES" ? attempt("node") : Promise.reject(e)));
   } catch (e) {
     const err = e as { killed?: boolean; stdout?: string; stderr?: string; message: string };
-    if (err.killed) throw new Error(`apm-flow engine tick timed out after ${TICK_TIMEOUT_MS / 60_000} min`);
-    return parseTick(err.stdout ?? "", err.stderr ?? err.message);
+    if (err.killed) throw Object.assign(new Error(`apm-flow ${args[0]} timed out after ${Math.round(timeout / 1000)} s`), { stdout: err.stdout ?? "" });
+    const line = (err.stderr || err.message).trim().split("\n").filter(Boolean).at(-1) ?? err.message;
+    throw Object.assign(new Error(line.replace(/^apm-flow:\s*/, "")), { stdout: err.stdout ?? "", stderr: err.stderr ?? "" });
+  }
+}
+
+// Runs the bundled CLI's tick in the checkout.
+export async function runEngineTick(checkout: string, given?: string | null): Promise<HostTick> {
+  try {
+    const r = await runCli(checkout, ["engine", "tick", "--paseo", "--json"], { cli: given, timeout: TICK_TIMEOUT_MS });
+    return parseTick(r.stdout, r.stderr);
+  } catch (e) {
+    const err = e as Error & { stdout?: string };
+    if (/timed out/.test(err.message)) throw new Error(`apm-flow engine tick timed out after ${TICK_TIMEOUT_MS / 60_000} min`);
+    return parseTick(err.stdout ?? "", err.message);
   }
 }

@@ -26,7 +26,7 @@ function useSnapshots(wanted: Set<string>): Map<string, PaseoAgentInfo> {
     groupBy: (a: PluginAgentSnapshot) => JSON.stringify({
       id: a.id, provider: a.provider, model: a.model, status: a.status, requiresAttention: a.requiresAttention,
       attentionReason: a.attentionReason, createdAt: a.createdAt,
-      labels: { "apm.issue": a.labels["apm.issue"] ?? "", "apm.pr": a.labels["apm.pr"] ?? "", "apm.role": a.labels["apm.role"] ?? "" },
+      labels: { "apm.repo": a.labels["apm.repo"] ?? "", "apm.issue": a.labels["apm.issue"] ?? "", "apm.pr": a.labels["apm.pr"] ?? "", "apm.role": a.labels["apm.role"] ?? "" },
     } satisfies PaseoAgentInfo),
   }), [wanted]);
   const groups = useAgents(query) as readonly Group<AgentRef>[];
