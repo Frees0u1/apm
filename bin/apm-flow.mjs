@@ -1313,7 +1313,8 @@ async function main() {
     }
     case "pool": {
       const { config, gh } = ctx();
-      const { items, notes } = pool(config, gh, backlogBudget(config, readUsage(stateDir(primaryRoot(config.root)))));
+      const gates = runtimeGates(configStore(config.root));
+      const { items, notes } = pool(config, gh, backlogBudget(config, readUsage(stateDir(primaryRoot(config.root))), Date.now(), { pausedProviders: gates.paused.providers }));
       return [...items, ...notes].forEach((l) => console.log(l));
     }
     case "promote": {

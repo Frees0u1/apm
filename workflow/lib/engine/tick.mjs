@@ -396,9 +396,10 @@ export async function promoteBacklog(engine, snap, filled = null) {
     }
   }
   const snapAt = Date.parse(snap.at) || 0;
+  const backlogNums = new Set(snap.issues.filter((i) => names(i).includes("Backlog")).map((i) => i.number));
   const justPromoted = new Set(
     readEvents(engine.dir, { kind: "backlog.promote" })
-      .filter((e) => e.issue && Date.parse(e.at) >= snapAt)
+      .filter((e) => e.issue && backlogNums.has(e.issue) && Date.parse(e.at) >= snapAt)
       .map((e) => e.issue),
   );
   const skip = new Set([...held, ...deferred, ...justPromoted]);
