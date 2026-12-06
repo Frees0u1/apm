@@ -611,7 +611,7 @@ async function handle(job, { config, root, dir, gh, initialTarget, readyIssue = 
         gh.comment(subject, `${marker("needs-user")}\n${prefix}The ${job.phase} run ended without a valid report (exit code ${code}: ${errors.join("; ")}).\n\n**Reason**\n\n\`\`\`\n${snippet}\n\`\`\`\nFull log on the dispatcher machine: \`${logFile}\`.\n\n**Needed**\n\n${needed}`);
         notify(`run${subject}`, "APM run failed", `${target} ${job.phase} needs a look`);
       }
-      if (limited && !closed) {
+      if (limited && !closed && !verifying) {
         const fallbackPick = pickDispatchProvider(config, dir, jobRole, { now: now(), exclude: tried, force, allowSoftExceeded: job.phase === "land" });
         if (fallbackPick.provider) {
           log(`provider fallback (${jobRole}, runtime limit): ${activeTarget} hit its limit; retrying ${target} on ${fallbackPick.provider}`);
