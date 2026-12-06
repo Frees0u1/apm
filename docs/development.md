@@ -18,7 +18,7 @@ It opens a **public** issue on this kit's repository (never on the repository yo
 npm ci
 npm run typecheck
 npm test
-node bin/apm-flow.mjs lint  # skills and agents
+node bin/apm-flow.mjs lint  # skills and agents; `npm run lint:skills` runs the same check
 paseo plugin install ./     # the board, from this directory
 paseo plugin reload apm     # after edits
 ```
