@@ -282,8 +282,8 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   const allPause = p.data.pauses.find((e) => !e.provider && !e.expired) ?? null;
   const stoppedRuns = allPause?.stopped ?? [];
   const liveRuns = (p.runs ?? []).filter(canCancel);
-  const isOffOrDraining = h.state === "draining" || h.state === "paused" || h.state === "stopped";
-  const canControl = h.state === "running" || h.state === "quota" || isOffOrDraining;
+  const isOffOrDraining = Boolean(allPause);
+  const canControl = h.state === "running" || h.state === "quota" || h.state === "paused" || isOffOrDraining;
   const openControl = () => {
     setReason("");
     setDropped({});
@@ -357,7 +357,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
               <PickRow label="Drain (graceful off)" current={false} onPress={() => setMenu("drain")}
                 detail={<Text style={{ fontSize: 12, color: c.foregroundMuted }}>live runs finish</Text>} />
             ) : null}
-            {h.state !== "stopped" && h.state !== "paused" ? (
+            {!allPause?.hard && !(isOffOrDraining && liveRuns.length === 0) ? (
               <PickRow label="Stop now (hard off)" current={false} onPress={() => setMenu("stop")}
                 detail={<Text style={{ fontSize: 12, color: c.statusDanger }}>{liveRuns.length ? `stops ${plural(liveRuns.length, "run")}` : "stops engine"}</Text>} />
             ) : null}

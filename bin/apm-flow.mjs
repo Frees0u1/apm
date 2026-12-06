@@ -1022,15 +1022,17 @@ async function main() {
         const all = flag("--all");
         const restartStopped = flag("--restart-stopped");
         const dropStopped = flag("--drop-stopped");
-        if (restartStopped && dropStopped) fail("--restart-stopped and --drop-stopped cannot both be set");
         const dropRaw = option("--drop", "");
+        if (restartStopped && dropStopped) fail("--restart-stopped and --drop-stopped cannot both be set");
+        if (provider && (restartStopped || dropStopped || dropRaw)) fail("--restart-stopped, --drop-stopped and --drop cannot be combined with --provider");
         const drop = dropRaw ? dropRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];
         let res;
         try {
           res = v2.resume(store, { provider, all, by });
         } catch (e) {
-          if (e.usage) fail(e.message);
-          fail(e.message);
+          if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${usage(cmd)}`);
+          console.error(e.message);
+          process.exit(1);
         }
         const stopped = (res.removed || []).filter((e) => !e.provider).flatMap((e) => (Array.isArray(e.stopped) ? e.stopped : []));
         if (stopped.length) {
@@ -1050,8 +1052,9 @@ async function main() {
       try {
         res = v2.pause(store, { provider, ...timing(), reason: option("--reason"), by, now });
       } catch (e) {
-        if (e.usage) fail(e.message);
-        fail(e.message);
+        if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${usage(cmd)}`);
+        console.error(e.message);
+        process.exit(1);
       }
       if (!now) {
         console.log(res.out);
