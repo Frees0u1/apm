@@ -358,3 +358,24 @@ test("doctor: warns when a configured agy command passes --effort with a depth-s
   assert.match(w.detail, /gemini-4-neon-/);
   assert.match(w.fix, /providers\.agy\.command/, "fix points to the base providers.agy.command where --effort was set");
 });
+
+test("codebuddy provider: built-in safe defaults, permission mode mapping and model resolution", () => {
+  assert.ok(PROVIDERS.codebuddy, "codebuddy must be a built-in provider");
+  assert.equal(isUnsandboxed(PROVIDERS.codebuddy.command), false);
+  assert.equal(commandPassesEffort(PROVIDERS.codebuddy.command), true, "built-in codebuddy command must pass --effort");
+  assert.equal(commandPassesEffort(PROVIDERS.codebuddy.review.command), true, "built-in codebuddy review command must pass --effort");
+
+  const auto = applyPermissionMode(PROVIDERS.codebuddy.command, PROVIDERS.codebuddy, "auto");
+  assert.equal(auto[auto.indexOf("--permission-mode") + 1], "auto");
+  const safe = applyPermissionMode(PROVIDERS.codebuddy.command, PROVIDERS.codebuddy, "accept-edits");
+  assert.equal(safe[safe.indexOf("--permission-mode") + 1], "acceptEdits");
+
+  const p = resolveProvider({ providers: {} }, "codebuddy");
+  assert.equal(p.name, "codebuddy");
+  assert.equal(p.tiers.standard, "hy4std");
+  assert.deepEqual(p.models.M, ["deep", "standard"]);
+  assert.equal(p.roles.verifier, "standard");
+  assert.equal(p.skillsDir.project, ".codebuddy/skills");
+  assert.match(p.command[0], /^codebuddy$/);
+});
+

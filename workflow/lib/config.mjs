@@ -13,7 +13,7 @@ export const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 export const EXAMPLE_PATH = ".github/apm.example.yml";
 export const CONFIG_PATH = ".github/apm.yml";
 export const SCHEDULE_JOBS = ["dispatch", "report", "audit"];
-const KNOWN_PROVIDERS = ["claude", "codex", "agy"];
+const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy"];
 const BUILTIN_POOLS = { agy: ["gemini", "claude-gpt"] };
 // Groups the kit interprets (rules in workflow/spec/labels.md); `area` and `custom` belong to the repository.
 export const KIT_GROUPS = ["state", "priority", "size", "mode", "source", "verdict"];

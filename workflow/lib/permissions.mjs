@@ -5,8 +5,8 @@ import path from "node:path";
 import { gitCommonDir, KIT_ROOT } from "./config.mjs";
 import { isUnsandboxed } from "./providers.mjs";
 
-export const PERMISSION_PROVIDERS = ["agy", "claude", "codex"];
-const native = { claude: "claude", codex: "codex" };
+export const PERMISSION_PROVIDERS = ["agy", "claude", "codex", "codebuddy"];
+const native = { claude: "claude", codex: "codex", codebuddy: "codebuddy" };
 export const AGY_LOCAL_ROLES = ["implementer", "lander"];
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -21,7 +21,7 @@ export function permissionLocation(root, provider) {
 
 export function initPermissions(root, provider, { example = false } = {}) {
   const { file } = permissionLocation(root, provider);
-  const initial = provider === "agy" ? { roles: {} } : provider === "claude" ? { permissions: { allow: [] } } : {};
+  const initial = provider === "agy" ? { roles: {} } : provider === "claude" || provider === "codebuddy" ? { permissions: { allow: [] } } : {};
   const contents = example
     ? fs.readFileSync(path.join(KIT_ROOT, "templates", "permissions", `${provider}.example.json`))
     : JSON.stringify(initial, null, 2) + "\n";
