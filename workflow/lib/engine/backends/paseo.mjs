@@ -62,7 +62,7 @@ export function pickMode(modes = [], wanted) {
   return [wanted, camel].find((c) => ids.includes(c)) ?? null;
 }
 
-export function paseoBackend(api, { log = () => {} } = {}) {
+export function paseoBackend(api, { client = null, log = () => {} } = {}) {
   const models = new Map();
   const modes = new Map();
   const cached = async (map, key, load) => {
@@ -128,6 +128,7 @@ export function paseoBackend(api, { log = () => {} } = {}) {
         idempotencyKey: spec.idempotencyKey,
         config: { provider: `${spec.provider}/${model}`, ...(modeId ? { modeId } : {}), ...(spec.thinking ? { thinkingOptionId: spec.thinking } : {}) },
         prompt: spec.prompt,
+        ...(spec.attachments?.length ? { attachments: spec.attachments } : {}),
         title: spec.title,
         labels,
         metadata: spec.metadata,
@@ -174,6 +175,18 @@ export function paseoBackend(api, { log = () => {} } = {}) {
     },
     async archive(handle) {
       await api.agents.ref(handle.agentId).archive();
+    },
+    // Builds a text/plain handoff attachment from an earlier agent's conversation via Paseo's fork context RPC, or
+    // returns null when unavailable (older daemon, no client, or missing agent). Never blocks launching a replacement.
+    async forkContext(handle) {
+      if (!client || typeof client.buildAgentForkContext !== "function" || !handle?.agentId) return null;
+      try {
+        const res = await client.buildAgentForkContext(handle.agentId);
+        return res?.attachment ?? null;
+      } catch (e) {
+        log(`forkContext ${handle.agentId}: ${e.message}`);
+        return null;
+      }
     },
     // The provider usage report Paseo caches (`paseo usage ls`): the engine's quota source (quota.mjs). A daemon
     // without the usage RPC (older than v0.1.98, "Update the host to list provider usage.") reports nothing: null.

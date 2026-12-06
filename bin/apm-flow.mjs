@@ -1402,7 +1402,7 @@ async function main() {
         }
         let r;
         try {
-          r = await engineTick(cliEngine(config, gh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), backend: paseo ? paseoBackend(paseo.api, { log: (m) => console.error(m) }) : null }));
+          r = await engineTick(cliEngine(config, gh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null }));
         } finally {
           await paseo?.close();
         }
@@ -1467,7 +1467,7 @@ async function main() {
             if (sub === "permission") fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
           }
         }
-        const backend = paseo ? paseoBackend(paseo.api, { log: (m) => console.error(m) }) : null;
+        const backend = paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null;
         const config = loadConfig(root);
         const engine = { dir, config, store: configStore(root), now: () => Date.now() };
         try {

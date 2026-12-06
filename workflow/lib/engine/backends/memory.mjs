@@ -53,6 +53,12 @@ export function memoryBackend({ kind = "memory" } = {}) {
       const a = get(h);
       if (a) a.archived = true;
     },
+    forkContext(h) {
+      const a = get(h);
+      if (!a) return null;
+      const summary = a.turns.map((t) => t.text).join("\n\n") || a.spec?.prompt || "";
+      return { type: "text", mimeType: "text/plain", contextKind: "fork", title: `Handoff from ${a.handle.agentId}`, text: summary };
+    },
     archiveWorkspace(id) {
       archivedWorkspaces.push(id);
     },

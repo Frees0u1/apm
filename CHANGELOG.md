@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- Engine Paseo handoff (`forkContext`): when a worker run is retried (automatically, via decision `A`, or via `apm-flow engine retry`) or an engine-owned overseer switches away from a paused or over-quota provider to the next available provider in the active profile, the engine calls Paseo's `buildAgentForkContext` and attaches the prior agent's conversation context to the replacement agent (recording `run.handoff` / `overseer.handoff` events).
+
 ### Fixed
 
 - Board: switching or diffing profiles in APM Settings no longer fails with a Zod `nonoptional` validation error when a key is only set in one profile (`apm.profile.diff` and `apm.config.explain` now accept omitted `undefined` values).

@@ -12,6 +12,7 @@ import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as signals from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
+import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { attentionRuns } from "../workflow/lib/engine/cli.mjs";
 import { lostRunsFromLedger } from "../workflow/lib/config/migrate.mjs";
 import { acquireLease, engineStale, enqueueJobs, GONE_GRACE_MS, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick } from "../workflow/lib/engine/tick.mjs";
@@ -454,4 +455,39 @@ test("fill: a job queued before the snapshot whose PR has merged waits, then is 
   assert.equal(built.length, 0);
   assert.deepEqual(t2.dropped.map((d) => d.job.pr), [198]);
   assert.equal(readQueue(dir).length, 0);
+});
+
+test("tick: a retried worker hands off its prior conversation via forkContext when switching provider on quota", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-handoff-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  engine.store = store;
+  engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: { implementer: ["claude", "codex"] } };
+  engine.config.quota = { ...engine.config.quota, enabled: true, pausePercent: 90 };
+
+  // First attempt starts on claude, produces work, then ends without a report when claude hits quota.
+  const t1 = await tick(engine);
+  const r1 = t1.started[0].run;
+  const a1 = mem.byRun(r1);
+  assert.equal(a1.spec.provider, "claude");
+  mem.finish(r1, "Halfway through editing parser.mjs");
+  mem.setUsage({ fetchedAt: new Date(engine.now()).toISOString(), providers: [{ providerId: "claude", status: "available", windows: [{ id: "5h", label: "5h", usedPct: 95, resetsAt: new Date(engine.now() + 3600_000).toISOString() }] }] });
+
+  // Two re-asks still get no report -> no_report -> retry on codex with forkContext attached.
+  for (let i = 0; i < 4; i++) {
+    advance(30_000);
+    await tick(engine);
+    if (mem.byRun(r1).status === "running") mem.finish(r1, "rate limit exceeded");
+  }
+  const all = runs.listRuns(dir).sort((a, b) => a.attempt - b.attempt);
+  assert.equal(all.length, 2);
+  const r2 = all[1];
+  assert.equal(r2.provider, "codex");
+  const a2 = mem.byRun(r2.run);
+  assert.equal(a2.spec.provider, "codex");
+  assert.equal(a2.spec.attachments.length, 1);
+  assert.match(a2.spec.attachments[0].text, /Halfway through editing parser\.mjs/);
+  const events = readEvents(dir, { run: r2.run });
+  assert.ok(events.some((e) => e.kind === "run.handoff" && e.from === r1 && e.toProvider === "codex"));
 });
