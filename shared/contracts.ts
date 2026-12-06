@@ -64,21 +64,23 @@ export const canMoveTo = (from: string | null, column: string, states: string[])
   states.includes(column) && columnOf(column, states) === column && canMove(from, column, states);
 export const dropTarget = (from: string | null, column: string, states: string[]) =>
   (from === null || columnOf(from, states) !== column) && canMoveTo(from, column, states);
-// The single forward step the Tasks card's primary button takes: the most common next state, in one click.
-// null where there is no single obvious step (PendingReview branches to revise or reject; Blocked and
-// PendingDesign have their own reply/design flows). A workflow of its own (not all of the kit's states)
-// has no defined next step, so its cards and custom states get no primary button.
-const PRIMARY_STEP: Record<string, string> = {
-  "": "Triage", // an open issue with no state enters like a new one
-  Backlog: "PendingPick",
-  Triage: "PendingPick",
-  PendingPick: "Working",
-  Working: "PendingReview",
+// The single forward step the Tasks card's primary button takes, for every kit state: the most common next
+// state and its short label, in one click. A workflow of its own (not all of the kit's states) has no defined
+// next step, so its cards and custom states get no primary button.
+const PRIMARY_STEP: Record<string, { to: string; label: string }> = {
+  "": { to: "Triage", label: "Triage" }, // an open issue with no state enters like a new one
+  Backlog: { to: "PendingPick", label: "Ready" },
+  Triage: { to: "PendingPick", label: "Ready" },
+  PendingPick: { to: "Working", label: "Start" },
+  Working: { to: "PendingReview", label: "Submit" },
+  PendingDesign: { to: "Working", label: "Accept" }, // draft converted to Ready for review, or feedback
+  PendingReview: { to: "Working", label: "Revise" }, // feedback; /reject stays in the Move sheet
+  Blocked: { to: "PendingPick", label: "Unblock" }, // the kit's default unblock target
 };
-export const primaryMove = (from: string | null, states: string[]): string | null => {
+export const primaryMove = (from: string | null, states: string[]): { to: string; label: string } | null => {
   if (!DEFAULT_STATES.every((s) => states.includes(s))) return null;
-  const to: string | undefined = PRIMARY_STEP[from ?? ""];
-  return to !== undefined && canMoveTo(from, to, states) ? to : null;
+  const step: { to: string; label: string } | undefined = PRIMARY_STEP[from ?? ""];
+  return step && canMoveTo(from, step.to, states) ? step : null;
 };
 // The server's check on the issue's fresh labels: null when the move may go ahead, else why not. An issue with two
 // state labels is not checked: which one it is in is unclear, and the move repairs it to one.

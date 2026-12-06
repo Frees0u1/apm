@@ -432,17 +432,16 @@ test("Tasks moves follow the state machine in workflow/spec/states.md", () => {
   assert.equal(canMoveTo("Triage", "PendingDesign", ["Triage", "PendingDesign"]), true); // no Working: its own column
 });
 
-test("Tasks primary button is the single forward step", () => {
+test("Tasks primary button is the single forward step in every status", () => {
   const K = DEFAULT_STATES;
-  assert.equal(primaryMove("Backlog", K), "PendingPick");
-  assert.equal(primaryMove("Triage", K), "PendingPick");
-  assert.equal(primaryMove("PendingPick", K), "Working");
-  assert.equal(primaryMove("Working", K), "PendingReview");
-  assert.equal(primaryMove(null, K), "Triage"); // an issue with no state enters like a new one
-  // No single obvious next step: these cards show no primary button.
-  assert.equal(primaryMove("PendingReview", K), null);
-  assert.equal(primaryMove("PendingDesign", K), null);
-  assert.equal(primaryMove("Blocked", K), null);
+  assert.deepEqual(primaryMove(null, K), { to: "Triage", label: "Triage" }); // an issue with no state enters like a new one
+  assert.deepEqual(primaryMove("Backlog", K), { to: "PendingPick", label: "Ready" });
+  assert.deepEqual(primaryMove("Triage", K), { to: "PendingPick", label: "Ready" });
+  assert.deepEqual(primaryMove("PendingPick", K), { to: "Working", label: "Start" });
+  assert.deepEqual(primaryMove("Working", K), { to: "PendingReview", label: "Submit" });
+  assert.deepEqual(primaryMove("PendingDesign", K), { to: "Working", label: "Accept" });
+  assert.deepEqual(primaryMove("PendingReview", K), { to: "Working", label: "Revise" });
+  assert.deepEqual(primaryMove("Blocked", K), { to: "PendingPick", label: "Unblock" });
   // A custom state, and a workflow that lacks the kit's states, have no defined next step.
   assert.equal(primaryMove("Done", [...K, "Done"]), null);
   assert.equal(primaryMove("Triage", ["Triage", "Working", "PendingReview"]), null);

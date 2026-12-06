@@ -321,10 +321,10 @@ function TaskBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: s
           },
         }))}
         render={(i: Issue) => {
-          const to = primaryMove(i.state, statesOf(i));
+          const step = primaryMove(i.state, statesOf(i));
           return (
             <IssueCard issue={i} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!!blocked && i.state === blocked} moving={moving.includes(keyOf(i))} onMove={() => setPicking(keyOf(i))} onOpenBlocked={() => setDetail(keyOf(i))}
-              primary={to ? { to, label: PRIMARY_LABEL[to] ?? to } : null} onPrimary={to ? () => moveTo(keyOf(i), to) : undefined}
+              primary={step} onPrimary={step ? () => moveTo(keyOf(i), step.to) : undefined}
               onDragStart={() => setDrag({ key: keyOf(i), repo: i.repo, from: i.state, states: statesOf(i) })} onDragEnd={() => { setDrag(null); setHover(null); }} />
           );
         }}
@@ -408,9 +408,6 @@ function Multiline({ label, initial, onChange, hideLabel, mono, minHeight = 88, 
     </View>
   );
 }
-
-// The primary button's short label per target state (shared/contracts.ts primaryMove); the full meaning is in the a11y label.
-const PRIMARY_LABEL: Record<string, string> = { Triage: "Triage", PendingPick: "Ready", Working: "Start", PendingReview: "Submit" };
 
 function IssueCard(p: { issue: Issue; stage: string | null; working: boolean; blocked: boolean; moving: boolean; onMove(): void; onOpenBlocked(): void; onDragStart(): void; onDragEnd(): void; primary: { to: string; label: string } | null; onPrimary?(): void }) {
   const { c, compact, reduceMotion, multi } = useUi();
