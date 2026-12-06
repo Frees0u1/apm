@@ -329,7 +329,7 @@ export function StatsSettings({ repos, value, errors, onChange }: { repos: strin
     const found = q.data?.checkouts.find((x) => x.repo === repo);
     if (!found) return q.isLoading ? "Looking for a checkout…" : undefined;
     if (!found.path) return "No checkout found on this host";
-    return found.source === "settings" ? `Using ${found.path}` : `From the Paseo workspace ${found.path}`;
+    return found.source === "settings" ? `Using ${found.path}` : found.source === "registry" ? `From this machine's repository list: ${found.path}` : `From the Paseo workspace ${found.path}`;
   };
   return (
     <SettingsSection title="Agent statistics">

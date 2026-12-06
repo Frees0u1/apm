@@ -50,8 +50,9 @@ export const agentStats = defineRpc({
   ]),
 });
 
-// Where each board repository's statistics come from on this host: a path set in Settings, a Paseo workspace, or none.
-export const checkoutSchema = z.object({ repo: z.string(), path: z.string().nullable(), source: z.enum(["settings", "workspace"]).nullable() });
+// Where each board repository's statistics come from on this host: a path set in Settings, the machine's repository
+// registry, a Paseo workspace, or none.
+export const checkoutSchema = z.object({ repo: z.string(), path: z.string().nullable(), source: z.enum(["settings", "registry", "workspace"]).nullable() });
 export const statsCheckouts = defineRpc({ name: "apm.stats.checkouts", input: z.object({}), output: z.object({ checkouts: z.array(checkoutSchema) }) });
 // Checked on Save, like checkRepos: each path must be a git checkout whose origin is that repository.
 export const checkCheckouts = defineRpc({

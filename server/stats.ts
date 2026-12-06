@@ -1,10 +1,12 @@
 // Agent statistics for the board (docs/design.md 8.5). The transcripts exist only on the machine that ran the agents, so
-// the server finds a checkout of each board repository on this host (a path set in Settings, else a Paseo workspace,
-// resolved to its primary checkout), runs the plugin's own bundled `apm-flow stats --json` there, and caches the result.
+// the server finds a checkout of each board repository on this host (a path set in Settings, else the machine's
+// repository registry that `apm-flow repos` keeps, else a Paseo workspace, resolved to its primary checkout), runs the plugin's own bundled `apm-flow stats --json` there, and caches the result.
 // Every outside call is a dependency, so tests run it with fakes.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { PaseoApi } from "@getpaseo/client";
@@ -18,13 +20,15 @@ export type StatsDeps = {
   remoteOf(dir: string): Promise<string | null>;
   // The primary checkout of a directory inside a git checkout or one of its linked worktrees; null when not in one.
   primaryOf(dir: string): Promise<string | null>;
+  // The machine's repository registry (lower-cased owner/name -> checkout path); empty when there is none.
+  registry(): Promise<Record<string, string>>;
   // stdout of `apm-flow stats --json --since <window>` run in cwd; rejects with the message to show.
   run(cwd: string, window: StatsWindow): Promise<string>;
   titles(repo: string, numbers: number[]): Promise<Record<number, string>>;
   closingIssues(repo: string, pr: number): Promise<number[]>;
   now(): number;
 };
-type Found = { path: string; source: "settings" | "workspace" } | null;
+type Found = { path: string; source: "settings" | "registry" | "workspace" } | null;
 type Read = { checkout: string; computedAt: string; since: string | null; runs: StatsRun[] };
 type Result = { status: "ok" } & AgentStats | { status: "no-checkout" } | { status: "error"; message: string };
 
@@ -80,6 +84,13 @@ export function createStats(deps: StatsDeps) {
     const { statsCheckouts } = await deps.settings();
     const set = Object.entries(statsCheckouts).find(([r, p]) => same(r, repo) && p.trim())?.[1].trim();
     if (set) return { path: (await deps.primaryOf(set).catch(() => null)) ?? set, source: "settings" };
+    // The registry names the primary checkout; it counts only while that directory is still a checkout of the repository.
+    const listed = (await deps.registry().catch((): Record<string, string> => ({})))[repo.toLowerCase()];
+    if (listed) {
+      const primary = await deps.primaryOf(listed).catch(() => null);
+      const remote = primary ? await deps.remoteOf(primary).catch(() => null) : null;
+      if (primary && remote && same(remote, repo)) return { path: primary, source: "registry" };
+    }
     const path = (await discover(api, refresh)).get(repo.toLowerCase());
     return path ? { path, source: "workspace" } : null;
   }
@@ -251,5 +262,18 @@ export async function primaryOf(dir: string): Promise<string | null> {
     return basename(common) === ".git" ? dirname(common) : (await execFileP("git", ["-C", dir, "rev-parse", "--show-toplevel"])).stdout.trim() || null;
   } catch {
     return null;
+  }
+}
+
+// The registry file `apm-flow repos` keeps: ${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repositories.json
+// ({ repos: [{ slug, path }] }). Anything unreadable is an empty registry; the file holds no secrets.
+export async function readRepoRegistry(env: Record<string, string | undefined> = process.env): Promise<Record<string, string>> {
+  const xdg = env.XDG_CONFIG_HOME && isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : join(env.HOME || homedir(), ".config");
+  const file = join(env.APM_CONFIG_HOME ? resolve(env.APM_CONFIG_HOME) : join(xdg, "apm"), "repositories.json");
+  try {
+    const data = JSON.parse(await readFile(file, "utf8")) as { repos?: { slug?: unknown; path?: unknown }[] };
+    return Object.fromEntries((data.repos ?? []).filter((r) => typeof r.slug === "string" && typeof r.path === "string").map((r) => [(r.slug as string).toLowerCase(), r.path as string]));
+  } catch {
+    return {};
   }
 }
