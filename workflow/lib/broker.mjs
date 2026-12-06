@@ -77,6 +77,14 @@ export function normalize(request = {}) {
   const tool = String(request.name || "");
   const input = request.input || {};
   if (request.kind && request.kind !== "tool") return { kind: "other", subject: `${request.kind}: ${request.title || tool}` };
+  // ACP providers (CodeBuddy) send no input: the tool call is in Paseo's `detail` (name `execute`, detail shell, read,
+  // edit or write).
+  const detail = request.detail || {};
+  if (detail.type === "shell" && typeof detail.command === "string" && input.command == null) return { kind: "command", command: detail.command.trim(), subject: detail.command.trim() };
+  if (["read", "edit", "write"].includes(detail.type) && detail.filePath && !(input.file_path ?? input.path ?? input.notebook_path)) {
+    const kind = detail.type === "read" ? "read" : "edit";
+    return { kind, path: detail.filePath, subject: `${kind === "read" ? "Read" : "Edit"} ${detail.filePath}` };
+  }
   const command = typeof input.command === "string" ? input.command : Array.isArray(input.command) ? input.command.join(" ") : null;
   if (command != null && (SHELL_TOOLS.includes(tool) || !EDIT_TOOLS.includes(tool))) return { kind: "command", command: command.trim(), subject: command.trim() };
   const file = input.file_path ?? input.path ?? input.notebook_path ?? null;
@@ -127,11 +135,17 @@ export const covers = (grant, { role, provider }, req) => {
 // The decision. run: { role, provider }; policy: { policy, caps }; grants: permissions.yml entries; request: a Paseo
 // AgentPermissionRequest. Returns { decision, rule, cap, grant, subject, response } where response is the Paseo answer
 // for approve and deny (null for pending).
+// The request's own action for a behavior, when it lists actions (ACP): once, never "always" (grants are APM's).
+const actionFor = (request, behavior) => {
+  const a = (request?.actions || []).find((x) => x.behavior === behavior && !/always/i.test(x.id));
+  return a ? { selectedActionId: a.id } : {};
+};
+
 export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const req = normalize(request);
   const out = (decision, rule, extra = {}) => ({
     decision, rule, subject: req.subject, cap: null, grant: null, ...extra,
-    response: decision === "approve" ? { behavior: "allow" } : decision === "deny" ? { behavior: "deny", message: `APM denied this for the ${run.role} (rule ${rule}). Say so in your report instead of working around it.` } : null,
+    response: decision === "approve" ? { behavior: "allow", ...actionFor(request, "allow") } : decision === "deny" ? { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). Say so in your report instead of working around it.` } : null,
   });
   const grant = req.kind === "other" ? null : grants.find((g) => covers(g, run, req));
   if (grant) return out("approve", `grant:${grant.id}`, { grant: grant.id });
