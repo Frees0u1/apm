@@ -142,8 +142,7 @@ export function blockerFor(result, prefix = "") {
 export const needsBlocker = (result, itemsSinceStart) =>
   stateAfter(result.status) === "Blocked" && !itemsSinceStart.some((i) => phaseOf(i.body) === "needs-user" || isBlockerNote(i.body));
 
-// spawned: started by the overseer with `apm-flow spawn`, which neither posts its report nor removes its worktree.
-export function prompt(job, config, cwd, { spawned = false, run = null } = {}) {
+export function prompt(job, config, cwd) {
   if (job.phase === "land" && !job.issue) {
     return [
       `Land PR #${job.pr} using workflow/spec/landing.md. This PR has no linked issue. Record progress and blockers on the PR itself.`,
@@ -158,14 +157,11 @@ export function prompt(job, config, cwd, { spawned = false, run = null } = {}) {
   return [
     `Use the apm-work-issue skill and run its "${job.phase}" phase for ${target}.`,
     `You are in the worktree ${cwd} on branch ${branchFor(config.branchPrefix, job.issue)}.`,
-    spawned
-      ? "Do not switch the branch of the primary checkout. After a merge, remove the worktree and branch yourself as the skill's land phase says for an interactive run."
-      : "Do not switch the branch of the primary checkout. The dispatcher removes the worktree after a done result.",
+    "Do not switch the branch of the primary checkout. The dispatcher removes the worktree after a done result.",
     // Said plainly, so a provider's permission check sees who authorized the merge (landing.md).
     ...(job.phase === "land" ? [`${job.approvedBy || "A maintainer"} approved PR #${job.pr}${job.headSha ? ` at ${job.headSha}` : ""}; that approval authorizes you to merge it.`] : []),
     "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.",
     `Your last message ends with the one \`\`\`apm-report block the skill describes (role ${roleFor(job)}).`,
-    ...(spawned ? [`Post that message with \`apm-flow report post --issue ${job.issue}${run ? ` --run ${run}` : ""}\` (stdin) before you end: the overseer reads your report only from GitHub.`] : []),
   ].join("\n");
 }
 
@@ -438,7 +434,7 @@ export function saveState(statePath, state) {
 }
 
 // The provider's command line for a run: its permission mode, the prompt, model and effort, then agy's rules for the
-// role (issue #58) or this clone's local permission profile. Shared by dispatch and `apm-flow spawn`.
+// role (issue #58) or this clone's local permission profile. Used by dispatch.
 export function agentArgs(config, root, provider, job, cwd, text) {
   const cmdTemplate = applyPermissionMode(provider.command, provider, config.dispatch.permissionMode);
   const command = expandCommand(cmdTemplate, { prompt: text, model: job.model || "", effort: job.effort || "", cwd });

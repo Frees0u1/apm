@@ -72,6 +72,9 @@ export function reportMatches(report, r) {
   return true;
 }
 
+// A turn's identity: its id when the backend has one, else its time.
+const turnKey = (turn) => String(turn.id ?? turn.at ?? "");
+
 // Collect: an ended run's report from its last turn; re-ask up to `reasks` times; then no_report with the sources
 // checked.
 export async function collect(engine, runs) {
@@ -81,6 +84,10 @@ export async function collect(engine, runs) {
     const backend = engine.backends?.[r.backend?.kind];
     if (!backend) continue;
     const turn = await backend.lastTurn(r.backend);
+    // A re-asked agent may still be listed idle with the turn that failed: wait for a newer turn (up to the start
+    // grace), so one slow answer does not burn every re-ask at once.
+    const asked = r.delivery?.askedAt;
+    if (asked && turn && turnKey(turn) === r.delivery?.failedTurn && now - Date.parse(asked) < (engine.startGraceMs ?? 120_000)) continue;
     const { report, errors } = turn ? extractReport(turn.text, { lenient: true }) : { report: null, errors: ["no last turn"] };
     const valid = reportMatches(report, r) ? report : null;
     if (valid) {
@@ -92,7 +99,7 @@ export async function collect(engine, runs) {
     const why = report && report.role !== r.role ? `report role ${report.role} is not ${r.role}` : report ? `the report names another run (${report.run ?? `#${report.issue ?? report.pr}`})` : errors.join("; ");
     if (asks < (engine.reasks ?? 2)) {
       await backend.send(r.backend, REASK);
-      transition(engine.dir, r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError: why } }, now);
+      transition(engine.dir, r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError: why, askedAt: new Date(now).toISOString(), failedTurn: turn ? turnKey(turn) : null } }, now);
       out.push({ run: r.run, to: "running", reask: asks + 1 });
     } else {
       transition(engine.dir, r.run, "no_report", { note: why, delivery: { ...(r.delivery || {}), checked: ["last turn"], lastError: why } }, now);
@@ -197,7 +204,8 @@ export async function launch(engine, job, decision) {
   try {
     const built = await engine.launcher.build(job, decision, record);
     const handle = await backend.create({
-      run: record.run, title: runTitle(record, built.title), cwd: built.cwd, worktree: built.worktree ?? null, prompt: built.prompt,
+      run: record.run, title: runTitle(record, built.title), cwd: built.cwd, worktree: built.worktree ?? null, worktreeKey: built.worktreeKey ?? null,
+      prompt: built.prompt, outputSchema: built.outputSchema ?? null,
       provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
       mode: decision.permission?.mode, labels: runLabels(record), metadata: { "apm.run": record.run }, idempotencyKey: record.run,
     });

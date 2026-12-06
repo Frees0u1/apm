@@ -62,13 +62,3 @@ test("merge lock: acquire waits for another lander's turn, then with --fleet for
   assert.equal(quiet.ok, true);
   assert.equal(fleetHold(dir).pr, 2);
 });
-
-test("spawn starts nothing while the fleet is held", async () => {
-  const { spawnWorker } = await import("../workflow/lib/spawn.mjs");
-  const err = await spawnWorker({ root: process.cwd() }, {}, { id: "ov", issue: 5, phase: "implement" }, {
-    currentClaim: () => ({ id: "ov" }),
-    fleetHold: () => ({ pr: 77, host: "h", since: "T", fleet: true }),
-  }).catch((e) => e);
-  assert.equal(err.code, "HELD");
-  assert.match(err.message, /PR #77 is landing an upgrade \(the fleet is held\)/);
-});

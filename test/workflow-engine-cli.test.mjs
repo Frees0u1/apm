@@ -149,3 +149,22 @@ test("cli: without an active local profile, commands say to run apm-flow migrate
   assert.match(r.stderr, /no active local profile for this repository: run apm-flow migrate/);
   assert.match(run("admit", "--role", "implementer", "--issue", "1").stderr, /apm-flow migrate/);
 });
+
+test("cli: start queues a job for the engine and starts nothing; usage errors exit 2", (t) => {
+  const { dir, run } = scratch(t);
+  writeSnapshot(dir, { v: 1, repo: "acme/widgets", at: new Date().toISOString(), defaultBranch: "main", issues: [], prs: [{ number: 30, headRefName: "agent/issue-12", labels: [] }] });
+  const r = run("start", "verifier", "30");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^queued verifier for PR #30 \(issue #12\); the engine admits and starts it on its next tick/);
+  assert.equal(r.calls, "");
+  assert.match(run("start", "verifier", "30").stdout, /^already queued/);
+  const queue = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs;
+  assert.equal(queue.length, 1);
+  assert.deepEqual([queue[0].job.role, queue[0].job.issue, queue[0].job.pr], ["verifier", 12, 30]);
+  const rev = JSON.parse(run("start", "implementer", "12", "--pr", "30", "--provider", "codex", "--json").stdout);
+  assert.deepEqual([rev.added, rev.job.phase, rev.job.provider], [true, "revise", "codex"]);
+  assert.equal(fs.existsSync(path.join(dir, "runs")), false);
+  assert.equal(run("start", "wizard", "1").status, 2);
+  assert.equal(run("start", "lander").status, 2);
+  assert.equal(run("start", "implementer", "12", "--phase", "land").status, 2);
+});

@@ -2,7 +2,7 @@
 // releases it after its post-merge steps (or whenever it stops), so two landings never rebase onto, merge into or
 // upgrade the same default branch at once; a second lander waits its turn. With --fleet (a merge that changes what
 // running agents use: the CLI, its config schema, skills, the report envelope; the repository's preMerge steps say
-// when) the lock also holds the fleet: `apm-flow spawn` and `apm-flow dispatch` start nothing, and the lander waits
+// when) the lock also holds the fleet: `apm-flow dispatch` starts nothing, and the lander waits
 // until no other agent runs before it merges. A lock not refreshed for STALE_MS is ignored, so a lander that died
 // never blocks the queue for long.
 import fs from "node:fs";
@@ -48,7 +48,7 @@ export function releaseLock(dir, pr) {
 }
 
 // The agents.md lines that keep the fleet busy: running, except the lander's own (its issue or PR) and agents
-// `apm-flow spawn` started whose process has ended. Agents without a pid (subagents) count while their line runs.
+// a v1 detached worker started whose process has ended. Agents without a pid (subagents) count while their line runs.
 export function busyAgents(text, { pr, issue = null }, alive = pidAlive) {
   const own = [`PR #${pr} lander `, ...(issue ? [`#${issue} lander `] : [])];
   return String(text || "")

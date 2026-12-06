@@ -10,7 +10,6 @@ import { dispatch, nextJob } from "../workflow/lib/dispatch.mjs";
 import { isRateLimited, parseRetryAt, rateLimitReason } from "../workflow/lib/protocol.mjs";
 import { TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import { PACKAGE_ROOT, install as installSkills } from "../workflow/lib/skills.mjs";
-import { spawnWorker } from "../workflow/lib/spawn.mjs";
 import { stateDir, writeJson } from "../workflow/lib/state.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 import {
@@ -570,18 +569,6 @@ test("start-work quota reserve keeps pending work queued without globally pausin
     await dispatch(cfg, { dryRun: true, deps: { gh, now: () => now, log: (line) => log.push(line) } });
     assert.ok(log.some((line) => line.includes("new work deferred")));
 
-    const spawn = (extra) => spawnWorker(cfg, gh, {
-      id: "ov1", issue: 73, phase: "implement", dryRun: true, ...extra,
-    }, { currentClaim: () => ({ id: "ov1" }) });
-    await assert.rejects(spawn({}), { code: "QUOTA_EXHAUSTED" });
-    await assert.rejects(spawn({ provider: "claude" }), { code: "QUOTA_EXHAUSTED" });
-    assert.equal((await spawn({ continuation: true })).provider, "claude");
-    assert.equal((await spawn({ phase: "revise", pr: 74 })).provider, "claude");
-    assert.equal((await spawn({ force: true })).provider, "claude");
-    cacheUsage(90);
-    await assert.rejects(spawn({ continuation: true }), { code: "QUOTA_EXHAUSTED" });
-    cacheUsage(75);
-
     let passes = 0;
     const wake = await watch(cfg, gh, [], {
       intervalMs: 1, now: () => now,
@@ -671,46 +658,6 @@ test("cached probe error expires and re-probes once its stated retry time passes
     assert.equal(after.status, "ok");
     assert.equal(after.resumedFromPause, true);
     assert.ok(!fs.existsSync(path.join(dir, "PAUSED")));
-  });
-});
-
-test("spawnWorker: picks fallback pool/provider and refuses when all providers are exhausted", async () => {
-  await withTempRepo(async (root, dir) => {
-    const cfg = makeConfig(root);
-    const now = Date.now();
-    writeJson(path.join(dir, "quota-agy.json"), {
-      provider: "agy",
-      windows: [
-        { name: "gemini:5h", group: "gemini", usedPercent: 96, resetsAt: Math.floor((now + 3600_000) / 1000) },
-        { name: "claude-gpt:5h", group: "claude-gpt", usedPercent: 15, resetsAt: null },
-      ],
-      error: null,
-      readAt: now,
-    });
-    writeJson(path.join(dir, "quota-claude.json"), { provider: "claude", windows: [{ name: "5h", usedPercent: 20 }], error: null, readAt: now });
-    const gh = { json: () => ({ number: 73, labels: [{ name: "Size:S" }] }), setState: () => {} };
-
-    // Falls back from agy:gemini to agy:claude-gpt, keeping pool target & pool model!
-    const picked = await spawnWorker(cfg, gh, { id: "ov1", issue: 73, phase: "implement", dryRun: true }, { currentClaim: () => ({ id: "ov1" }) });
-    assert.equal(picked.provider, "agy:claude-gpt");
-    assert.equal(picked.fallback, true);
-    assert.equal(picked.model, "claude-sonnet-5-5-high");
-    assert.match(picked.parse, /--provider agy:claude-gpt --run [0-9a-f]{12}$/);
-
-    // Exhaust all providers -> refuses with QUOTA_EXHAUSTED instead of silently launching config.dispatch.provider!
-    writeJson(path.join(dir, "quota-agy.json"), {
-      provider: "agy",
-      windows: [
-        { name: "gemini:5h", group: "gemini", usedPercent: 96, resetsAt: Math.floor((now + 3600_000) / 1000) },
-        { name: "claude-gpt:5h", group: "claude-gpt", usedPercent: 95, resetsAt: Math.floor((now + 1800_000) / 1000) },
-      ],
-      error: null,
-      readAt: now,
-    });
-    writeJson(path.join(dir, "quota-claude.json"), { provider: "claude", windows: [{ name: "5h", usedPercent: 99 }], error: null, readAt: now });
-    const err = await spawnWorker(cfg, gh, { id: "ov1", issue: 73, phase: "implement", dryRun: true }, { currentClaim: () => ({ id: "ov1" }) }).catch((e) => e);
-    assert.equal(err.code, "QUOTA_EXHAUSTED");
-    assert.match(err.message, /all providers unavailable:.*agy:gemini.*agy:claude-gpt.*claude/);
   });
 });
 

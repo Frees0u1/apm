@@ -1,0 +1,140 @@
+// The launcher (prompt, worktree, report contract), `apm-flow start` jobs and the engine starting them, against the
+// in-memory backend (docs/architecture-v2/03 section 3.3).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
+import { cliEngine } from "../workflow/lib/engine/cli.mjs";
+import { codexOutputSchema, createLauncher, issueOfPr, queueStart, rolePrompt, startJob, verifierRules, worktreeFor } from "../workflow/lib/engine/launcher.mjs";
+import * as runs from "../workflow/lib/engine/runs.mjs";
+import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
+import { readQueue, REASK, tick } from "../workflow/lib/engine/tick.mjs";
+import { extractReport, reportSchema } from "../workflow/lib/report.mjs";
+
+const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
+const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
+const config = { ...base, root: "/repo", dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 2 } };
+const snap = (extra = {}) => ({
+  v: 1, repo: "acme/widgets", at: "2026-12-06T10:00:00Z", defaultBranch: "main",
+  issues: [{ number: 12, title: "Export button", body: "", labels: [{ name: "Working" }], items: [], complete: true }],
+  prs: [{ number: 30, title: "Add export", headRefName: "agent/issue-12", labels: [], comments: [], complete: true }],
+  ...extra,
+});
+
+test("start: <n> is the issue or the PR by role; a PR's issue comes from its branch; usage errors", () => {
+  const s = snap();
+  assert.deepEqual(startJob({ role: "implementer", target: "12", by: "alice" }), { role: "implementer", issue: 12, pr: null, phase: "implement", provider: null, model: null, effort: null, force: false, cause: "start:alice" });
+  assert.equal(startJob({ role: "implementer", target: "#12", pr: 30 }).phase, "revise");
+  const v = startJob({ role: "verifier", target: "30", snapshot: s });
+  assert.deepEqual([v.issue, v.pr, v.phase], [12, 30, undefined]);
+  assert.equal(startJob({ role: "lander", target: "31", snapshot: s }).issue, null);
+  assert.equal(issueOfPr(s, 30), 12);
+  assert.throws(() => startJob({ role: "wizard", target: "1" }), { code: "USAGE" });
+  assert.throws(() => startJob({ role: "verifier" }), /verifier works on a PR/);
+  assert.throws(() => startJob({ role: "implementer", target: "12", phase: "revise" }), /a revise needs --pr/);
+  assert.throws(() => startJob({ role: "planner", target: "x" }), /is a number/);
+});
+
+test("launcher: one worktree per issue; checkout-pr for PR roles, checkout-branch or branch-off for an issue", () => {
+  assert.deepEqual(worktreeFor({ role: "implementer", issue: 12 }, config), { key: "issue-12", spec: { mode: "branch-off", newBranch: "agent/issue-12" } });
+  assert.deepEqual(worktreeFor({ role: "implementer", issue: 12 }, config, { branchExists: () => true }), { key: "issue-12", spec: { mode: "checkout-branch", branch: "agent/issue-12" } });
+  assert.deepEqual(worktreeFor({ role: "verifier", issue: 12, pr: 30 }, config), { key: "issue-12", spec: { mode: "checkout-pr", prNumber: 30 } });
+  assert.deepEqual(worktreeFor({ role: "lander", issue: null, pr: 31 }, config), { key: "pr-31", spec: { mode: "checkout-pr", prNumber: 31 } });
+});
+
+test("launcher: the prompt names the role's work and carries the report contract with the run id (S3)", () => {
+  const p = rolePrompt({ role: "implementer", issue: 12, pr: null, phase: "implement" }, "run-1", config);
+  assert.match(p, /apm-work-issue skill and run its "implement" phase for issue #12/);
+  assert.match(p, /branch agent\/issue-12/);
+  assert.match(p, /"run": "run-1", "role": "implementer", "issue": 12, "pr": null/);
+  assert.match(p, /Do not post your report on GitHub/);
+  assert.ok(p.includes(JSON.stringify(reportSchema())));
+  const v = rolePrompt({ role: "verifier", issue: 12, pr: 30 }, "run-2", config);
+  assert.ok(v.startsWith(verifierRules().split("\n")[0]));
+  assert.match(v, /Verify PR #30 \(issue #12\)/);
+  assert.match(v, /status is one of pass, fail, needs-user, failed/);
+  assert.match(rolePrompt({ role: "lander", issue: 12, pr: 30 }, "r", config), /"land" phase for PR #30/);
+  assert.match(rolePrompt({ role: "planner", issue: 12 }, "r", config), /Plan issue #12/);
+});
+
+test("launcher: Codex's schema is the role's flat envelope; a bare JSON answer is read as the report", () => {
+  const s = codexOutputSchema({ role: "verifier", issue: 12, pr: 30 }, "run-2");
+  assert.equal(s.additionalProperties, false);
+  assert.deepEqual(s.required, Object.keys(s.properties));
+  assert.deepEqual(s.properties.run, { type: "string", enum: ["run-2"] });
+  assert.ok(s.properties.head);
+  assert.equal(codexOutputSchema({ role: "implementer", issue: 1 }, "r").properties.head, undefined);
+  const bare = JSON.stringify({ v: 1, role: "verifier", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which?", summary: "s", run: "run-2", head: null });
+  assert.equal(extractReport(bare, { lenient: true }).report.status, "needs-user");
+  assert.equal(extractReport(bare).report, null); // strict readers still want the block
+});
+
+test("launcher: build gives the backend the prompt, worktree, title and, for Codex only, the schema", () => {
+  const l = createLauncher(config, "/state", { backend: "paseo", branchExists: () => false, snapshot: () => snap() });
+  const run = { run: "run-1" };
+  const b = l.build({ role: "verifier", issue: 12, pr: 30 }, { provider: "claude", paseo: { provider: "claude" }, job: { phase: "verify" } }, run);
+  assert.equal(l.backend, "paseo");
+  assert.equal(b.cwd, "/repo");
+  assert.equal(b.title, "Add export");
+  assert.deepEqual(b.worktree, { mode: "checkout-pr", prNumber: 30 });
+  assert.equal(b.worktreeKey, "issue-12");
+  assert.equal(b.outputSchema, null);
+  const c = l.build({ role: "implementer", issue: 12 }, { provider: "codex", paseo: { provider: "codex" }, job: { phase: "implement" } }, run);
+  assert.equal(c.title, "Export button");
+  assert.equal(c.outputSchema.properties.role.enum[0], "implementer");
+});
+
+function engineFor(t, { backend = memoryBackend() } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-launch-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  writeSnapshot(dir, snap());
+  let clock = Date.parse("2026-12-06T10:00:00Z");
+  const engine = { ...cliEngine(config, null, dir, { refresh: false, backend, launcherDeps: { branchExists: () => false } }), repo: "acme/widgets", now: () => clock };
+  return { dir, engine, backend, advance: (ms) => (clock += ms) };
+}
+
+test("engine: a queued start is admitted and launched on the next tick, with labels, title and the run's prompt", async (t) => {
+  const { dir, engine, backend } = engineFor(t);
+  const q = queueStart(dir, startJob({ role: "verifier", target: "30", snapshot: snap(), by: "alice" }));
+  assert.equal(q.added, true);
+  assert.equal(queueStart(dir, startJob({ role: "verifier", target: "30", snapshot: snap() })).added, false);
+  assert.equal(runs.listRuns(dir).length, 0); // start itself starts nothing
+  const r = await tick(engine);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.started.length, 1);
+  assert.equal(readQueue(dir).length, 0);
+  const run = runs.readRun(dir, r.started[0].run);
+  assert.equal(run.state, "running");
+  assert.equal(run.startedBy.cause, "start:alice");
+  const agent = backend.byRun(run.run);
+  assert.equal(agent.spec.title, "[apm:verifier PR #30] Add export");
+  assert.equal(agent.spec.worktreeKey, "issue-12");
+  assert.deepEqual(agent.spec.worktree, { mode: "checkout-pr", prNumber: 30 });
+  assert.match(agent.spec.prompt, new RegExp(`"run": "${run.run}"`));
+  assert.deepEqual(agent.spec.metadata, { "apm.run": run.run });
+  assert.equal(agent.spec.idempotencyKey, run.run);
+});
+
+test("engine: a re-asked agent still showing the failed turn is not re-asked again until a newer turn arrives", async (t) => {
+  const { dir, engine, backend, advance } = engineFor(t);
+  queueStart(dir, startJob({ role: "implementer", target: "12" }));
+  const run = (await tick(engine)).started[0].run;
+  backend.finish(run, "Done, no block.");
+  advance(30_000);
+  await tick(engine);
+  assert.equal(backend.sent.filter((s) => s.text === REASK).length, 1);
+  // A real backend may still list the agent idle with the same turn on the next tick.
+  backend.byRun(run).status = "idle";
+  advance(30_000);
+  await tick(engine);
+  assert.equal(backend.sent.filter((s) => s.text === REASK).length, 1);
+  assert.equal(runs.readRun(dir, run).state, "ended");
+  // The answer: a newer turn with a valid report.
+  backend.finish(run, "```apm-report\n" + JSON.stringify({ v: 1, role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify", needs: null, summary: "ok", run }) + "\n```");
+  advance(30_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "reported");
+});

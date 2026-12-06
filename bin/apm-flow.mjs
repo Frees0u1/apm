@@ -32,7 +32,6 @@ import * as envelope from "../workflow/lib/report.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
-import { spawnWorker } from "../workflow/lib/spawn.mjs";
 import * as mergelock from "../workflow/lib/mergelock.mjs";
 import * as agentsLedger from "../workflow/lib/ledger.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
@@ -44,8 +43,10 @@ import { attentionRuns, cliEngine, formatDecisions, formatEngineStatus, formatRu
 import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
 import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
-import { freshSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
+import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
 import { tick as engineTick } from "../workflow/lib/engine/tick.mjs";
+import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
+import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
 import { backlogBudget, evaluateQuotaGate, providerQuotaStatus, quotaSettingsFor, readProviderCooldowns, readQuotaState, recordWorkerExit, report, resumeQuota, signalKeys, watch } from "../workflow/lib/watch.mjs";
 
 const HELP = `apm-flow ${skills.VERSION}: the APM agent workflow kit
@@ -171,17 +172,15 @@ Work
   merge-lock acquire --pr <n> [--issue <n>] [--fleet] [--timeout <minutes>] | release --pr <n> | status
                                             one landing at a time: a lander acquires before its rebase (waiting
                                             for another lander's turn) and releases after its post-merge steps or
-                                            whenever it stops; --fleet (from the preMerge steps) also stops spawn
-                                            and dispatch and waits until no other agent runs. Exit 3 on timeout
+                                            whenever it stops; --fleet (from the preMerge steps) also stops
+                                            dispatch and waits until no other agent runs. Exit 3 on timeout
                                             (default 30); a lock not refreshed for 2 hours is ignored
-  spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>] [--continue]
-        [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run] [--force]
-                                            the overseer's way to start a worker from the shell: the run dispatch
-                                            would make (worktree, prompt, model, permissions), detached so it
-                                            outlives the shell call, logged in the state directory and recorded
-                                            in agents.md with its pid; watch wakes you when it ends. A --provider that is over
-                                            quota or cooling down is an error, never swapped; --force ignores both.
-                                            (v1: not recorded in the run registry)
+  start <role> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>]
+        [--force] [--json]
+                                            ask the engine to start a run: queues the job, which the engine admits
+                                            and starts on its next tick (it starts no process itself). <n> is the
+                                            issue for implementer and planner, the PR for verifier, reviewer and
+                                            lander; an implementer with --pr is a revise
   admit --role <role> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>]
         [--force] [--continue] [--json] [--dry-run]
                                             every gate a run would pass before it starts (runtime pauses, holds and
@@ -190,9 +189,11 @@ Work
                                             it would get; starts nothing. Exit 0 admitted, 3 refused
   decide <id> <option> [--note <text>]      answer an engine decision request (the overseer or the maintainer)
   decide list [--all] [--json]              open decision requests (--all: answered ones too)
-  engine tick [--no-refresh] [--json]       one engine pass: refresh the GitHub snapshot (one GraphQL query), reconcile
-                                            runs, collect reports, route, queue signals and write engine.json. Starts
-                                            nothing in this release (admitted work becomes a ready signal)
+  engine tick [--no-refresh] [--paseo] [--json]
+                                            one engine pass: refresh the GitHub snapshot (one GraphQL query), reconcile
+                                            runs, collect reports, route, start admitted work, queue signals and write
+                                            engine.json. Only with --paseo (the board's engine host) does it start
+                                            Paseo agents; without it admitted work becomes a ready signal
   engine status [--json]                    engine health, snapshot age, runs by state, queue, signals, decisions
   engine runs [--all] [--json]              the run registry: live runs and those needing attention (--all: every run)
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
@@ -327,12 +328,12 @@ const FLAGS = {
   decide: { "--note": true },
   "decide list": { "--all": false, "--json": false },
   engine: { "--json": false },
-  "engine tick": { "--no-refresh": false, "--json": false },
+  "engine tick": { "--no-refresh": false, "--paseo": false, "--json": false },
   "engine status": { "--json": false },
   "engine runs": { "--all": false, "--json": false },
   "engine signals": { "--all": false, "--json": false },
   "engine ack": { "--by": true },
-  spawn: { "--id": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--brief-file": true, "--dry-run": false, "--force": false, "--continue": false },
+  start: { "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--json": false },
   "identity facts": { "--slug": true },
   "identity guide": { "--name": true, "--org": true },
   "identity prompt": { "--name": true, "--org": true },
@@ -1359,42 +1360,30 @@ async function main() {
       }
       return fail(usageLine);
     }
-    case "spawn": {
-      const { config, gh } = ctx();
+    case "start": {
+      const { config } = ctx();
+      const dir = stateDir(primaryRoot(config.root));
       const num = (name) => {
         const v = option(name, null);
-        if (v != null && !/^\d+$/.test(v)) fail(`${name} takes a number`);
-        return v == null ? null : Number(v);
+        if (v != null && !/^#?\d+$/.test(v)) fail(`${name} takes a number`);
+        return v == null ? null : Number(v.replace("#", ""));
       };
       const effort = option("--effort", null);
       if (effort != null && !EFFORT_LEVELS.includes(effort)) fail(`--effort is one of ${EFFORT_LEVELS.join(", ")}`);
-      const briefFile = option("--brief-file", null);
-      const brief = briefFile == null ? "" : briefFile === "-" ? readStdin() : fs.readFileSync(briefFile, "utf8");
-      const usageLine = "spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>] [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run] [--force] [--continue]";
-      const opts = {
-        id: option("--id", null), issue: num("--issue"), pr: num("--pr"), phase: option("--phase", "implement"),
-        provider: option("--provider", null), model: option("--model", null), effort, brief,
-        dryRun: flag("--dry-run"), force: flag("--force"), continuation: flag("--continue"), editLedger,
-      };
+      const usageLine = `start <${START_ROLES.join("|")}> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>] [--force] [--json]`;
       try {
-        const r = await spawnWorker(config, gh, opts);
-        const fallbackNote = r.fallback ? ` (fallback: ${r.fallbackReason})` : "";
-        if (r.pid == null) return console.log(`[dry-run] ${r.ref} ${r.role} on ${r.provider}${fallbackNote} (model ${r.model}, effort ${r.effort}; ${r.size}) in ${r.cwd}\n${JSON.stringify(r.args)}`);
-        return console.log(`${r.ref} ${r.role} running · id:${r.id} · provider:${r.provider}${fallbackNote} · model:${r.model} · effort:${r.effort} · ${r.size} · pid:${r.pid}\nlog: ${r.logFile}\nwhen it ends (watch says so): ${r.parse}`);
+        const job = startJob({
+          role: sub, target: rest[0] ?? null, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", null),
+          provider: option("--provider", null), model: option("--model", null), effort, force: flag("--force"),
+          by: os.userInfo().username, snapshot: readSnapshot(dir),
+        });
+        const queued = queueStart(dir, job);
+        if (flag("--json")) return console.log(JSON.stringify(queued, null, 2));
+        return console.log(queued.added
+          ? `queued ${describeJob(job)}; the engine admits and starts it on its next tick (apm-flow engine status)`
+          : `already queued: ${describeJob(job)}`);
       } catch (e) {
-        if (e.code === "HELD") {
-          console.error(e.message);
-          return process.exit(3);
-        }
-        if (e.code === "NOT_CLAIM") {
-          console.error(e.message);
-          return process.exit(watchlock.EXIT_NOT_CLAIM);
-        }
-        if (e.code === "QUOTA_EXHAUSTED") {
-          console.error(e.message);
-          return process.exit(3);
-        }
-        if (/^--/.test(e.message)) fail(`${e.message}\n${usageLine}`);
+        if (e.code === "USAGE") fail(`${e.message}\n${usageLine}`);
         throw e;
       }
     }
@@ -1565,7 +1554,7 @@ async function main() {
       if (!RUN_ROLES.includes(role)) fail(`admit --role <${RUN_ROLES.join("|")}> [--issue <n>] [--pr <n>] ...`);
       const effort = option("--effort", null);
       if (effort != null && !EFFORT_LEVELS.includes(effort)) fail(`--effort is one of ${EFFORT_LEVELS.join(", ")}`);
-      flag("--dry-run"); // admit never starts anything; accepted for symmetry with spawn --dry-run
+      flag("--dry-run"); // admit never starts anything; accepted so a dry run can be asked for explicitly
       const job = {
         role, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", undefined), provider: option("--provider", null), model: option("--model", null),
         effort, force: flag("--force"), continuation: flag("--continue"),
@@ -1595,11 +1584,27 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine tick [--no-refresh] [--json] | status [--json] | runs [--all] [--json] | signals [--all] [--json] | ack <key>... [--by <who>]";
+      const usageLine = "engine tick [--no-refresh] [--paseo] [--json] | status [--json] | runs [--all] [--json] | signals [--all] [--json] | ack <key>... [--by <who>]";
       if (sub === "tick") {
         const { config, gh } = ctx();
         const dir = stateDir(primaryRoot(config.root));
-        const r = await engineTick(cliEngine(config, gh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh") }));
+        // --paseo: start admitted work as Paseo agents over the engine's own daemon connection (the board's engine
+        // host runs every tick this way); without it the tick starts nothing.
+        let paseo = null;
+        if (flag("--paseo")) {
+          try {
+            paseo = await connectEngine();
+          } catch (e) {
+            console.error(`could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
+            return process.exit(1);
+          }
+        }
+        let r;
+        try {
+          r = await engineTick(cliEngine(config, gh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), backend: paseo ? paseoBackend(paseo.api, { log: (m) => console.error(m) }) : null }));
+        } finally {
+          await paseo?.close();
+        }
         if (flag("--json")) console.log(JSON.stringify(r, null, 2));
         else if (r.skipped) console.log(`tick skipped: another engine holds the lease (${r.holder.host} pid ${r.holder.pid} since ${r.holder.at})`);
         else {

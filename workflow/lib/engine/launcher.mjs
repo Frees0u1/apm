@@ -1,0 +1,181 @@
+// The launcher (03 section 3.3): what an admitted job runs with. It builds the role's prompt (with the report contract,
+// spike S3), chooses the worktree and the title; tick.mjs launch() hands that to the backend's create(). And
+// `apm-flow start`: a maintainer's request, written to the engine's job queue; the engine admits and starts it on its
+// next tick, so every start goes through admit() and this launcher.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { KIT_ROOT } from "../config.mjs";
+import { branchFor } from "../protocol.mjs";
+import { reportSchema, ROUTES } from "../report.mjs";
+import { jobProblems } from "./admit.mjs";
+import { readSnapshot } from "./snapshot.mjs";
+import { enqueueJobs, readQueue } from "./tick.mjs";
+
+// The roles `apm-flow start` can ask for, and what its <n> names for each.
+export const START_ROLES = ["implementer", "planner", "verifier", "reviewer", "lander"];
+const ON_PR = ["verifier", "reviewer", "lander"];
+
+const usage = (message) => Object.assign(new Error(message), { code: "USAGE" });
+const target = (job) => (job.pr ? `PR #${job.pr}${job.issue ? ` (issue #${job.issue})` : ""}` : `issue #${job.issue}`);
+export const describeJob = (job) => `${job.role}${job.phase && job.phase !== "implement" ? ` (${job.phase})` : ""} for ${target(job)}${job.provider ? ` on ${job.provider}` : ""}`;
+
+// The issue an agent PR belongs to, from its branch (`<branchPrefix><n>`) in the snapshot.
+export function issueOfPr(snap, pr, branchPrefix = "agent/issue-") {
+  const head = snap?.prs?.find((p) => p.number === pr)?.headRefName ?? "";
+  const n = head.startsWith(branchPrefix) ? Number(head.slice(branchPrefix.length)) : NaN;
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+// `apm-flow start <role> <n>` -> the job. <n> is the issue for implementer and planner, the PR for the PR roles; an
+// implementer with a PR is a revise. Throws { code: "USAGE" }.
+export function startJob({ role, target: n = null, issue = null, pr = null, phase = null, provider = null, model = null, effort = null, force = false, by = null, snapshot = null, branchPrefix = "agent/issue-" }) {
+  if (!START_ROLES.includes(role)) throw usage(`role is one of ${START_ROLES.join(", ")}`);
+  if (n != null) {
+    if (!/^#?\d+$/.test(String(n))) throw usage(`<n> is a number, not ${n}`);
+    const num = Number(String(n).replace("#", ""));
+    if (ON_PR.includes(role)) pr ??= num;
+    else issue ??= num;
+  }
+  if (pr && !issue) issue = issueOfPr(snapshot, pr, branchPrefix);
+  if (role === "implementer") phase ??= pr ? "revise" : "implement";
+  if (role === "implementer" && !["implement", "revise"].includes(phase)) throw usage("an implementer's phase is implement or revise");
+  if (phase === "revise" && !pr) throw usage("a revise needs --pr <n>");
+  const job = { role, issue: issue ?? null, pr: pr ?? null, ...(phase ? { phase } : {}), provider, model, effort, force: Boolean(force), cause: `start${by ? `:${by}` : ""}` };
+  const problems = jobProblems(job);
+  if (problems.length) throw usage(problems.join("; "));
+  return job;
+}
+
+// Queues the job for the engine. { added, job, queue }.
+export function queueStart(dir, job, now = Date.now()) {
+  const before = readQueue(dir).length;
+  const queue = enqueueJobs(dir, [job], now);
+  return { added: queue.length > before, job, queue: queue.length };
+}
+
+// The worktree a job runs in, in the backend's terms (Paseo's agents.create `worktree`). One worktree per issue (or per
+// PR without an issue), keyed by `key`: the backend reuses the live workspace of an earlier run with that key, so an
+// implementer, its verifier and its lander share one checkout instead of a new worktree each.
+//   a PR:                     { mode: "checkout-pr", prNumber }
+//   the issue branch exists:  { mode: "checkout-branch", branch }
+//   otherwise:                { mode: "branch-off", newBranch }   (a new implementation)
+export function worktreeFor(job, config, { branchExists = () => false } = {}) {
+  const key = job.issue ? `issue-${job.issue}` : `pr-${job.pr}`;
+  if (job.pr) return { key, spec: { mode: "checkout-pr", prNumber: job.pr } };
+  const branch = branchFor(config.branchPrefix, job.issue);
+  return { key, spec: branchExists(branch) ? { mode: "checkout-branch", branch } : { mode: "branch-off", newBranch: branch } };
+}
+
+// Whether the branch exists here or on origin (git in the primary checkout).
+export function gitBranchExists(root) {
+  return (branch) => {
+    const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    try {
+      if (git("branch", "--list", branch)) return true;
+      return Boolean(git("ls-remote", "--heads", "origin", branch));
+    } catch {
+      return false;
+    }
+  };
+}
+
+// The verifier's fixed rules: the body of agents/apm-verifier.md, without its front matter.
+export function verifierRules(file = path.join(KIT_ROOT, "..", "agents", "apm-verifier.md")) {
+  try {
+    return fs.readFileSync(file, "utf8").replace(/^---\n[\s\S]*?\n---\n/, "").trim();
+  } catch {
+    return "You are the verifier for one pull request. Read only: no edits, commits, pushes, GitHub comments or label changes.";
+  }
+}
+
+// What the job's role does, in the prompt's first lines.
+function task(job, config) {
+  const branch = job.issue ? branchFor(config.branchPrefix, job.issue) : null;
+  switch (job.role) {
+    case "implementer":
+      return [
+        `Use the apm-work-issue skill and run its "${job.phase ?? "implement"}" phase for ${target(job)}.`,
+        `You are in this issue's worktree${branch ? ` on branch ${branch}` : ""}. Do not switch the branch of the primary checkout.`,
+      ];
+    case "lander":
+      return [
+        `Use the apm-work-issue skill and run its "land" phase for ${target(job)}, following workflow/spec/landing.md.`,
+        `Merge only a head the maintainer approved; a changed head needs a new approval. After the merge, clean up the branch and close the issue as the land phase says.`,
+      ];
+    case "verifier":
+      return [verifierRules(), "", `Verify ${target(job)}. You are in the PR's worktree.`];
+    case "reviewer":
+      return [`Review ${target(job)} as one independent reviewer of the apm-polish-pr skill's parallel round. Read only: report findings, change nothing.`];
+    case "planner":
+      return [`Plan issue #${job.issue}: turn it into a tracker of child issues (a checklist of \`- [ ] #n\`, dependencies and acceptance criteria), as section 4 of the apm-overseer skill describes.`];
+    default:
+      return [`Run the ${job.role} role for ${target(job)}.`];
+  }
+}
+
+// The report contract (spike S3): the schema in the prompt for every provider. The engine reads the last apm-report
+// block of the final message and re-asks when it is missing or invalid.
+export function reportContract(job, run) {
+  const role = job.role === "reviewer" ? null : job.role;
+  const statuses = role && ROUTES[role] ? Object.keys(ROUTES[role]).join(", ") : null;
+  return [
+    "## Your report",
+    "",
+    "Do not post your report on GitHub; the engine collects it from your final message and publishes it.",
+    `Your final message ends with exactly one \`\`\`apm-report fenced JSON block, nothing after it (workflow/spec/report.md). Set "run": "${run}"${role ? `, "role": "${role}"` : ""}, "issue": ${job.issue ?? "null"}, "pr": ${job.pr ?? "null"}${statuses ? `; status is one of ${statuses}` : ""}.`,
+    "The block follows this JSON Schema:",
+    "",
+    "```json",
+    JSON.stringify(reportSchema()),
+    "```",
+  ].join("\n");
+}
+
+// Codex is the only provider that enforces Paseo's outputSchema (spike S3). Its strict mode needs every property
+// required and no conditional keywords, so this is the role's envelope flattened: one role, its statuses, run fixed.
+export function codexOutputSchema(job, run) {
+  const routes = ROUTES[job.role];
+  if (!routes) return null;
+  const nullable = (type) => ({ type: [type, "null"] });
+  const properties = {
+    v: { type: "integer", enum: [1] },
+    role: { type: "string", enum: [job.role] },
+    issue: nullable("integer"),
+    pr: nullable("integer"),
+    status: { type: "string", enum: Object.keys(routes) },
+    next: { type: "string", enum: [...new Set(Object.values(routes).map((r) => r.next))] },
+    needs: nullable("string"),
+    summary: { type: "string" },
+    run: { type: "string", enum: [run] },
+    ...(job.role === "verifier" ? { head: nullable("string") } : {}),
+  };
+  return { type: "object", additionalProperties: false, required: Object.keys(properties), properties };
+}
+
+// The prompt for an admitted job's run.
+export function rolePrompt(job, run, config) {
+  return [...task(job, config), "", "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.", "", reportContract(job, run)].join("\n");
+}
+
+// The launcher the engine host plugs into the engine: { backend, build(job, decision, run) }. deps: branchExists
+// (default: git in config.root), snapshot() (default: the engine's cached snapshot, for the title).
+export function createLauncher(config, dir, { backend = "paseo", branchExists = gitBranchExists(config.root), snapshot = () => readSnapshot(dir) } = {}) {
+  return {
+    backend,
+    build(job, decision, run) {
+      const snap = snapshot();
+      const item = (job.pr && snap?.prs?.find((p) => p.number === job.pr)) || (job.issue && snap?.issues?.find((i) => i.number === job.issue)) || null;
+      const wt = worktreeFor(job, config, { branchExists });
+      const provider = decision.paseo?.provider ?? decision.provider;
+      return {
+        prompt: rolePrompt({ ...job, phase: decision.job?.phase ?? job.phase }, run.run, config),
+        cwd: config.root,
+        title: item?.title ?? "",
+        worktree: wt.spec,
+        worktreeKey: wt.key,
+        outputSchema: provider === "codex" ? codexOutputSchema(job, run.run) : null,
+      };
+    },
+  };
+}

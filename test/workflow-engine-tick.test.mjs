@@ -39,7 +39,7 @@ function setup(t, { launcher = true, issues = [], prs = [] } = {}) {
 }
 
 test("backend: the interface is checked; labels, title and agent status mapping", () => {
-  assert.throws(() => assertBackend({ kind: "x", create() {} }), /lacks list, lastTurn, send, archive/);
+  assert.throws(() => assertBackend({ kind: "x", create() {} }), /lacks list, status, lastTurn, send, respondToPermission, archive/);
   assertBackend(memoryBackend());
   const r = { run: "r1", repo: "acme/widgets", role: "verifier", ref: { issue: 12, pr: 144 } };
   assert.deepEqual(runLabels(r), { "apm.repo": "acme/widgets", "apm.role": "verifier", "apm.run": "r1", "apm.issue": "12", "apm.pr": "144" });

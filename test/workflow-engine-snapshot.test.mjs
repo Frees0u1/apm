@@ -45,9 +45,9 @@ function fakeGraphql() {
   return { fn, calls };
 }
 
-test("snapshot: pages one query, drops issueType when GitHub lacks it, keeps REST shapes and bot logins", () => {
+test("snapshot: pages one query, drops issueType when GitHub lacks it, keeps REST shapes and bot logins", async () => {
   const g = fakeGraphql();
-  const s = snap.fetchSnapshot({ graphql: g.fn, repo: "acme/widgets", now: () => Date.parse("2026-12-06T10:00:00Z") });
+  const s = await snap.fetchSnapshot({ graphql: g.fn, repo: "acme/widgets", now: () => Date.parse("2026-12-06T10:00:00Z") });
   assert.equal(g.calls.length, 3); // one refused with issueType, then two pages
   assert.equal(g.calls[2].vars.prs, false);
   assert.equal(g.calls[2].vars.issuesAfter, "i1");
@@ -66,8 +66,8 @@ test("snapshot: pages one query, drops issueType when GitHub lacks it, keeps RES
   assert.equal(s.at, "2026-12-06T10:00:00.000Z");
 });
 
-test("snapshot: snapshotGh answers from the snapshot and falls through for what it lacks; freshness is checked", (t) => {
-  const s = snap.fetchSnapshot({ graphql: fakeGraphql().fn, repo: "acme/widgets", now: () => Date.now() });
+test("snapshot: snapshotGh answers from the snapshot and falls through for what it lacks; freshness is checked", async (t) => {
+  const s = await snap.fetchSnapshot({ graphql: fakeGraphql().fn, repo: "acme/widgets", now: () => Date.now() });
   const live = [];
   const gh = { issueItems: (n) => (live.push(`items ${n}`), []), prItems: (n) => (live.push(`pr ${n}`), []), headAt: (n) => (live.push(`head ${n}`), null), defaultBranch: () => "main", json: () => null };
   const sg = snap.snapshotGh(gh, s);

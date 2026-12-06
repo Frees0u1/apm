@@ -1,10 +1,10 @@
 # Engine: run registry, admission, signals, decisions, snapshot
 
-Status: architecture v2, wave W1 (engine core). Design: [docs/architecture-v2/03](../../docs/architecture-v2/03-lifecycle-architecture.md) sections 3.2, 3.3 and 3.5. Code: [`workflow/lib/engine/`](../lib/engine/).
+Status: architecture v2, waves W1 (engine core) and W2 (Paseo backend, launcher, engine host). Design: [docs/architecture-v2/03](../../docs/architecture-v2/03-lifecycle-architecture.md) sections 3.2, 3.3 and 3.5. Code: [`workflow/lib/engine/`](../lib/engine/).
 
 The engine is deterministic code with no LLM context. It owns the loop that today lives in the overseer's head: read state once per tick, decide by rule, start runs, collect their results and ask for a judgment only when a rule says so. The core has no Paseo import; backends are adapters behind one interface.
 
-The run registry is the only record of runs. `status` and `engine runs` read it; nothing reads or writes `agents.md` for the engine. Only the engine creates runs: `apm-flow spawn` (v1, kept until W6) starts its process but records nothing in the registry, and `report parse --record` does not move registry runs. `apm-flow engine tick` runs one pass from the shell. Nothing is started by the engine yet: the Paseo launcher (W2) plugs in as the `launcher`. Until then, work the engine admits becomes a `ready` signal for the overseer.
+The run registry is the only record of runs. `status` and `engine runs` read it; nothing reads or writes `agents.md` for the engine. Only the engine creates runs, and only the engine starts workers: as Paseo agents, through the launcher. `report parse --record` (v1) does not move registry runs. The board's engine host runs one tick per repository every interval (below); `apm-flow engine tick` runs one pass from the shell; without `--paseo` it starts nothing, and admitted work becomes a `ready` signal for the overseer.
 
 `apm-flow migrate --apply` imports the v1 ledger once: each `running` line in `agents.md` (and archived `previous/*/agents.md`), newest per issue or PR and role, becomes a run in state `lost` with backend `{ kind: "v1", agentId }`, so it is routed like any lost run ([config.md](config.md)).
 
@@ -39,7 +39,7 @@ All in the repository's state directory (`apm-flow state`). They belong to the r
 }
 ```
 
-`role` is one of `implementer`, `lander`, `verifier`, `planner`, `reviewer`, `setup`, `deployer`. `phase` defaults from the role (`implement`, `land`, `verify`, `plan`, `review`, `setup`, `deploy`); an implementer's revise run has phase `revise`. `result` is the run's report (the `apm-report` envelope, [report.md](report.md)); `delivery` says where it came from (`last-turn`, `comment`) and how often the agent was re-asked.
+`role` is one of `implementer`, `lander`, `verifier`, `planner`, `reviewer`, `setup`, `deployer`. `phase` defaults from the role (`implement`, `land`, `verify`, `plan`, `review`, `setup`, `deploy`); an implementer's revise run has phase `revise`. `result` is the run's report (the `apm-report` envelope, [report.md](report.md)); `delivery` says where it came from (`last-turn`, `comment`), how often the agent was re-asked (`asks`), when (`askedAt`) and which turn failed (`failedTurn`).
 
 ## States
 
@@ -113,8 +113,9 @@ Model and thinking come from the issue's labels for implementers and landers, an
 
    Hook events are hints only (spike S1): they are lost while the plugin reloads, so the listing on every tick decides.
 3. **Collect.** For an `ended` run, read its last turn and take the last `apm-report` block of the run's role. A block whose `run`, `issue` or `pr` names another run, issue or PR does not count.
-   - A valid block makes the run `reported`.
+   - A valid block makes the run `reported`. A last message that is only the JSON envelope counts too (Codex under `outputSchema`).
    - Without one, the agent is re-asked (up to 2 times; the run goes back to `running`). After that the run is `no_report`, with the sources checked.
+   - A re-asked agent whose last turn is still the one that failed is left alone until a newer turn arrives (at most the 2-minute start grace), so a backend that still lists it idle does not burn both re-asks in one go.
 4. **Publish.** With a publisher (W3), `reported` runs become `published`.
 5. **Route.** The routing table ([report.md](report.md)) applies to each reported run once (`routed`), and each result is queued as a `run` signal.
    - `verify` queues a verifier job for the PR.
@@ -123,8 +124,8 @@ Model and thinking come from the issue's labels for implementers and landers, an
    - `lost`, `no_report` and `failed` runs are retried within the budget, else they open a decision.
    - A published run becomes `recorded`.
 6. **Fill.** First the queued jobs, then ready work from the snapshot (`PendingPick`, no agent PR, in pick order, not taken by an implementer run admitted since the issue last changed), each through `admit()`.
-   - With a launcher, an admitted job becomes a run: `queued`, then `starting`, then `create()` on the backend, then `running`, or `failed` with the error.
-   - Without a launcher, an admitted job becomes a `ready` signal. A queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses no work.
+   - With a launcher, an admitted job becomes a run: `queued`, then `starting`, then `create()` on the backend with what the launcher built (below), then `running`, or `failed` with the error.
+   - Without a launcher (`engine tick` without `--paseo`), an admitted job becomes a `ready` signal. A queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses no work.
    - A job refused because the same run is live leaves the queue; any other refusal keeps it queued with its reasons.
 7. **Signals.** Queue run outcomes, ready work and the GitHub signals the snapshot shows; prune what is gone.
 8. **Health.** Write `engine.json`. The engine is stale when its last tick is older than three intervals (default interval 30 s).
@@ -135,15 +136,48 @@ A backend (`engine/backend.mjs`) has `kind` and:
 
 | Method | Returns |
 |---|---|
-| `create(spec)` | the handle `{ kind, agentId, workspaceId? }`. `spec`: `run`, `title` (`[apm:<role> PR #n] …` or `[apm:<role> #n] …`), `cwd`, `worktree`, `prompt`, `provider`, `model`, `thinking` (Paseo terms), `mode`, `labels`, `metadata` (`apm.run`), `idempotencyKey` (= run id, so a retried create returns the same agent) |
+| `create(spec)` | the handle `{ kind, agentId, workspaceId? }`. `spec`: `run`, `title` (`[apm:<role> PR #n] …` or `[apm:<role> #n] …`), `cwd`, `worktree`, `worktreeKey`, `prompt`, `outputSchema`, `provider`, `model`, `thinking` (Paseo terms), `mode`, `labels`, `metadata` (`apm.run`), `idempotencyKey` (= run id, so a retried create returns the same agent) |
 | `list({ labels, runs })` | `[{ handle, labels, status, pendingPermissions, archived }]` for every agent carrying the labels; `status` is `initializing`, `running`, `idle`, `error` or `closed` |
-| `lastTurn(handle)` | `{ text, at }` or null |
+| `status(handle)` | one agent in `list`'s shape, or null |
+| `lastTurn(handle)` | `{ id?, text, at }` or null |
 | `send(handle, text)` | continues the agent (a re-ask, an overseer brief) |
+| `respondToPermission(handle, requestId, response)` | answers a pending permission request (`{ behavior: "allow" \| "deny", message? }`) |
 | `archive(handle)` | archives the agent; the engine archives after `published`, never with `autoArchive` (spike S5) |
 
 Every agent carries the labels `apm.repo`, `apm.role`, `apm.run`, and `apm.issue` / `apm.pr` when set.
 
-Paseo (W2) is the only backend v2 implements. `memory` is an in-memory fake for tests and the acceptance scenarios. Any other way to run an agent (a detached CLI process, a subagent inside another host) would implement this interface; none does.
+Paseo is the only backend v2 implements. `memory` is an in-memory fake for tests and the acceptance scenarios. Any other way to run an agent (a detached CLI process, a subagent inside another host) would implement this interface; none does, and nothing in the engine refers to one.
+
+## Paseo backend
+
+`engine/backends/paseo.mjs`, over the `@getpaseo/client` API.
+
+- **Connection.** The engine's own daemon connection (`shared/paseo-connect.mjs`): `ws://$PASEO_LISTEN/ws` (default `127.0.0.1:6767`), authenticated with `$PASEO_HOME/local-credential` (default `~/.paseo`), read again on every connect because the daemon rewrites it when it starts. A hook never has to hand the engine an API (spike S1).
+- **create.** Labels `apm.repo`, `apm.role`, `apm.run`, `apm.issue`, `apm.pr`, plus `apm.worktree` (the launcher's worktree key); metadata `{ "apm.run": <run> }`; `idempotencyKey` = run id; never `autoArchive` (the engine archives after publishing, spike S5). The config is `provider/model` (an empty model is the first `isDefault` model of the provider's catalog), `thinkingOptionId`, and `modeId` when the provider lists a mode matching the APM permission mode (`accept-edits` or `acceptEdits`; otherwise the provider's default). `outputSchema` only for `codex` (spike S3).
+- **One worktree per issue.** When an earlier agent of the repository with the same `apm.worktree` key sits in a workspace that is still live, the new agent is created in that workspace (`workspaceId`, spike S5). Otherwise Paseo makes the worktree from the launcher's `worktree` and a workspace for it.
+- **list** reads agents by label, archived and background ones included; **lastTurn** reads `timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true })` and joins the final turn's assistant messages; **send**, **respondToPermission** and **archive** act on the agent.
+
+## Launcher
+
+`engine/launcher.mjs`: `build(job, decision, run)` returns what `create()` gets.
+
+- **Prompt.** The role's work (implementer and lander: the apm-work-issue skill's phase; verifier: the rules of `agents/apm-verifier.md`; reviewer; planner), the rule to run each command as its own shell call, and the report contract: end the last message with one `apm-report` block naming `run`, `role`, `issue` and `pr`, the report schema ([report.schema.json](report.schema.json)) inline, and not to post the report on GitHub.
+- **Worktree.** Key `issue-<n>` (or `pr-<n>` for a PR without an issue). A PR is `{ mode: "checkout-pr", prNumber }`; an issue whose branch `<branchPrefix><n>` exists here or on origin is `{ mode: "checkout-branch", branch }`, otherwise `{ mode: "branch-off", newBranch }`.
+- **Title.** `[apm:<role> <target>] <the issue's or PR's title from the snapshot>`.
+- **Codex.** The role's envelope as a flat strict schema (every key required, nullable ones typed `[type, "null"]`, `run` fixed): Codex is the only provider that enforces Paseo's `outputSchema`.
+
+## Engine host
+
+The board's server (`server/engine-host.ts`, started by `index.server.ts`) hosts one engine per repository in the board's settings.
+
+- Each repository has its own timer. A tick is the bundled `apm-flow engine tick --paseo --json`, run in the repository's checkout (the `statsCheckouts` setting, else a Paseo workspace of it, found over the board's own daemon connection). The engine code is the CLI's library, which the plugin bundle cannot import, and a child process keeps a slow or failing tick out of the board's process.
+- The next tick comes after `engine.intervalSeconds` from the tick's result (default 30 s). A repository whose tick fails (no checkout, no active profile, a failed step) logs the error and waits its interval; no other repository waits for it. The list of repositories is read again every minute.
+- The hooks `agent.turn.after`, `agent.close.after` and `agent.permission.before` of an agent with `apm.run` metadata only bring the next tick forward (2 s); a tick already running ticks again right after. Hook events are lost while the plugin reloads, so the tick's label listing stays the record.
+- Health is the tick's `engine.json`. The daemon does not restart a crashed plugin (spike S1): a stale `engine.json` shows it.
+
+## Starting work by hand
+
+`apm-flow start <role> <n>` writes a job to `queue.json`, deduplicated by role, target, phase and attempt, with `cause: start:<user>`. It starts no process. The engine's next tick passes it through `admit()` and the launcher like any other job; a refused job stays queued with its reasons. `<n>` is the issue for `implementer` and `planner`, the PR for `verifier`, `reviewer` and `lander`; a PR's issue comes from its `<branchPrefix><n>` head branch in the snapshot. An implementer with `--pr` runs the `revise` phase.
 
 ## Snapshot
 
@@ -158,13 +192,14 @@ One GraphQL query per page reads every open issue and PR: labels, issue type, th
 |---|---|
 | `apm-flow admit --role <r> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <e>] [--force] [--continue] [--json] [--dry-run]` | prints the admission; starts nothing; exit 0 admitted, 3 refused |
 | `apm-flow decide <id> <option> [--note <text>]`, `decide list [--all] [--json]` | answer and list decision requests |
-| `apm-flow engine tick [--no-refresh] [--json]` | one tick from the shell (no backend, no launcher); exit 1 when a step failed |
+| `apm-flow start <role> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <e>] [--force] [--json]` | queues a job for the engine; exit 2 on a usage error |
+| `apm-flow engine tick [--no-refresh] [--paseo] [--json]` | one tick; with `--paseo` (the engine host) it starts admitted work as Paseo agents, without it no backend and no launcher; exit 1 when a step failed or the daemon is unreachable |
 | `apm-flow engine status [--json]`, `engine runs [--all] [--json]`, `engine signals [--all] [--json]`, `engine ack <key>... [--by <who>]` | health, the registry and the queue |
 | `apm-flow status [--json]` | the summary, plus the registry's live runs, runs needing attention, pauses and holds from the runtime layer, and open decisions |
 
 ## Left for later waves
 
-- **W2:** collect a re-asked run only after a newer turn than the one that failed (a real backend may still list the agent idle on the next tick, which would burn both re-asks at once); the Paseo backend (`agents.create` with labels and `workspaceId`, label listing over the engine's own daemon connection, timeline read, archive), the engine host in the plugin, the launcher (prompt and worktree), and the engine starting work instead of `spawn`.
+- **W2 (left):** the permission broker on `agent.permission.before` (W4 compiles the policies it applies) and usage-based quota from Paseo.
 - **W3:** the publisher, outbox and `report post --file`.
 - **W4:** the per-provider permission compiler.
-- **W6:** removing the v1 paths (`spawn`, `dispatch`, `watch`, the merge lock, `agents.md`, `handled.txt`, `acks/`, `holds/`, `PAUSED*`) and `overseer claim`'s archiving of them; `watch --loop` reading `signals/`.
+- **W6:** removing the v1 paths (`dispatch`, `watch`, the merge lock, `agents.md`, `handled.txt`, `acks/`, `holds/`, `PAUSED*`) and `overseer claim`'s archiving of them; `watch --loop` reading `signals/`.

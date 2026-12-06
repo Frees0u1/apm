@@ -3,18 +3,20 @@ import { repoSlug } from "../state.mjs";
 import { allDecisions, describeDecision, openDecisions } from "./decisions.mjs";
 import { ACTIVE_STATES } from "./runs.mjs";
 import { pendingSignals } from "./signals.mjs";
-import { refreshSnapshot } from "./snapshot.mjs";
-import { engineStale, readHealth, readQueue } from "./tick.mjs";
+import { createLauncher } from "./launcher.mjs";
+import { ghGraphqlAsync, refreshSnapshot } from "./snapshot.mjs";
+import { DEFAULT_INTERVAL_SECONDS, engineStale, readHealth, readQueue } from "./tick.mjs";
 
-// The engine `apm-flow engine tick` runs: no backend and no launcher yet (the Paseo backend and launcher are W2:
-// admitted work becomes a `ready` signal), the runtime layer from store, the snapshot refreshed from GitHub unless
-// refresh is false.
-export function cliEngine(config, gh, dir, { store = null, refresh = true, now = () => Date.now() } = {}) {
+// The engine `apm-flow engine tick` runs. Without a backend it starts nothing: admitted work becomes a `ready` signal.
+// With one (`engine tick --paseo`, how the board's engine host runs every tick) the launcher starts admitted work on
+// it. The runtime layer comes from store; the snapshot is refreshed from GitHub unless refresh is false.
+export function cliEngine(config, gh, dir, { store = null, refresh = true, now = () => Date.now(), backend = null, launcherDeps = {} } = {}) {
   return {
     dir, config, store, repo: repoSlug(config.root), now, gh,
-    backends: {},
-    launcher: null,
-    github: refresh ? { refresh: () => refreshSnapshot(dir, gh, config.root) } : null,
+    backends: backend ? { [backend.kind]: backend } : {},
+    launcher: backend ? createLauncher(config, dir, { backend: backend.kind, ...launcherDeps }) : null,
+    github: refresh ? { refresh: () => refreshSnapshot(dir, gh, config.root, { graphql: ghGraphqlAsync(config.root) }) } : null,
+    intervalSeconds: config.engine?.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS,
   };
 }
 

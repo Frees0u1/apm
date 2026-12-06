@@ -34,7 +34,7 @@ APM (Agent Program Manager) takes on the coordination work of a technical progra
 ## Highlights
 
 - **GitHub-native state machine.** Issues and PRs move through explicit GitHub labels from the backlog through design, implementation, review, or a blocker. A maintainer approves a specific commit.
-- **Multi-agent orchestration across providers.** Use Claude Code, CodeBuddy Code (`codebuddy`), Codex, Antigravity CLI (`agy`), or a configured CLI. Set models, reasoning effort and quota pools by role, with configurable fallback when a provider reaches its limit. `apm-flow spawn` and `apm-flow dispatch` share the same quota gate and cooldowns; a provider you name with `--provider` that is unavailable is an error, not a silent switch, and `--force` overrides it. Headless `agy` runs get per-role permission rules from `.github/apm/agy-settings.json`, including git access in linked worktrees with the sandbox on ([details](docs/headless-permissions.md)).
+- **Multi-agent orchestration across providers.** Use Claude Code, CodeBuddy Code (`codebuddy`), Codex, Antigravity CLI (`agy`), or a configured CLI. Set models, reasoning effort and quota pools by role, with configurable fallback when a provider reaches its limit. Workers run as Paseo agents that the engine starts, labels and tracks (`apm-flow start <role> <n>` asks it for one); a provider you name with `--provider` that is paused is refused, not silently switched. Headless `agy` runs get per-role permission rules from `.github/apm/agy-settings.json`, including git access in linked worktrees with the sandbox on ([details](docs/headless-permissions.md)).
 - **Three rounds of review and a CI gate.** The implementer runs a self-review, independent review in parallel and a final self-review. `apm-flow ci` checks the pushed head before it goes to the maintainer.
 - **Issue hygiene stays visible without blocking delivery.** CI reports label and type problems in existing issues as a warning; code checks on pull requests remain blocking.
 - **Scheduled runs, bot identity and usage stats.** Run an interactive overseer or schedule `apm-flow dispatch`. Scope local permissions with `apm-flow permissions`, attribute agent work to a GitHub App (agents never silently fall back to your own login), and track time, tokens and estimated cost by role with `apm-flow stats`.
@@ -79,7 +79,7 @@ Select your repositories in the board after installing it. See the [board guide 
 | Issue states, review, verification and landing | [Workflow](docs/workflow.md) |
 | Models, quota, concurrency and repository settings | [Configuration](docs/configuration.md) · [Single Claude subscription and quota reserve](docs/configuration.md#single-claude-subscription) |
 | Overseer, watch, scheduled dispatch and stats | [Running the agents](docs/overseer.md) |
-| Engine preview: run registry, admission gate (`apm-flow admit`), signals, decisions (`apm-flow decide`), `apm-flow engine` | [Running the agents](docs/overseer.md#engine-core) · [spec](workflow/spec/engine.md) |
+| Engine: Paseo workers started by the board's engine host, `apm-flow start`, run registry, admission gate (`apm-flow admit`), signals, decisions (`apm-flow decide`), `apm-flow engine` | [Running the agents](docs/overseer.md#engine-core) · [spec](workflow/spec/engine.md) |
 | Headless permissions and bot attribution | [Permissions](docs/headless-permissions.md), [GitHub App](docs/bot-identity.md) |
 | Design review and Figma | [Design review](docs/figma-design-review.md) |
 | Feedback, development and releases | [Development](docs/development.md) |
