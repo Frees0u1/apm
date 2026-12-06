@@ -69,6 +69,7 @@ When the maintainer asks for a GitHub release without naming a version, prepare 
 | Verifier | the `apm-verifier` agent (read only), on `apm-flow model verifier` | checks process trail, requirements, maintainer comments | `verifier` |
 | Lander | the PR's implementer, called back (keeps its model; a fresh one gets `apm-flow model <issue>`) | apm-work-issue: land | `lander` |
 | Planner | a fresh agent on `apm-flow model planner` | turns a large issue into a tracker of child issues (section 4) | `planner` |
+| Deployer | a fresh agent on `apm-flow model deployer` | runs a repository deployment | `deployer` |
 | Setup | a fresh agent on `apm-flow model setup` | the apm-setup skill, when doctor fails | `setup` |
 
 - **One implementer and one separate verifier per PR.** Call the same implementer back for rework and landing (keeping its original provider and model), and the same verifier for re-checks. Record ids in `agents.md`. Before you create any agent:
@@ -121,6 +122,9 @@ Find the row for the parsed line's role and status, and do what it says. Do not 
 | planner | `planned` | dispatch | Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first. |
 | planner | `needs-user` | maintainer | Put the issue in Blocked if it is open and not there yet (`apm-flow issue-state <issue> Blocked`, and `apm-flow pr-label <pr> Blocked` for its open PR), then pass `needs` to the maintainer verbatim (scope decision). |
 | planner | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
+| deployer | `succeeded` | none | Deployment succeeded; report the result to the maintainer. |
+| deployer | `needs-user` | maintainer | Pass `needs` to the maintainer verbatim (deployment needs a decision). |
+| deployer | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
 | setup | `ready` | none | Continue the loop. |
 | setup | `needs-user` | maintainer | Stop the loop and pass `needs` to the maintainer verbatim. |
 | setup | `failed` | maintainer | Stop the loop and tell the maintainer setup failed, with the summary. |

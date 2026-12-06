@@ -68,6 +68,7 @@ export function classify(text) {
   else if (/apm-verifier|\bverify (?:PR|pull request)\b|\bverifier\b/i.test(s)) role = "verifier";
   else if (/code-review|review the changes|\breview(?:er)? slice|\breview round|\bround[ -]\d (?:code[ -])?review/i.test(s)) role = "reviewer";
   else if (/\bplanner\b/i.test(s)) role = "planner";
+  else if (/\bdeployer\b/i.test(s)) role = "deployer";
   return role ? { role, phase: phase ? phase.toLowerCase() : null, issue, pr } : null;
 }
 

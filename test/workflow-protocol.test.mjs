@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  agyEffortProblem, blockedReply, branchFor, commandPassesEffort, defaultDepthProblem, describeSize, effortForIssue, effortFromModel, modelChoice, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, parseRetryAt, isBlockerNote, pickIssue, phaseOf, resumeSignal, stateAfter, tickChecklist, userSignal,
+  agyEffortProblem, blockedReply, branchFor, commandPassesEffort, defaultDepthProblem, describeSize, DISPATCH_ROLES, effortForIssue, effortFromModel, modelChoice, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, parseRetryAt, isBlockerNote, pickIssue, phaseOf, resumeSignal, stateAfter, tickChecklist, userSignal,
 } from "../workflow/lib/protocol.mjs";
 
 const opts = { maintainers: ["alice"], agents: ["claude", "codex"] };
@@ -173,7 +173,13 @@ test("model tiers: labels and roles name a tier or a model id; a revise or land 
   assert.equal(modelForRole(mine, "planner"), "opus-next");
   assert.equal(modelForRole(mine, "setup"), "haiku");
   assert.equal(modelForRole(mine, "verifier"), "sonnet");
-  assert.deepEqual(MODEL_ROLES, ["verifier", "reviewer", "planner", "setup"]);
+  assert.deepEqual(MODEL_ROLES, ["verifier", "reviewer", "planner", "deployer", "setup"]);
+  assert.ok(DISPATCH_ROLES.includes("deployer"));
+  assert.equal(modelForRole(claude, "deployer"), "sonnet");
+  assert.equal(modelForRole(resolveProvider({ providers: {} }, "codebuddy"), "deployer"), "hy4std");
+  assert.equal(modelForRole(resolveProvider({ providers: {} }, "agy"), "deployer"), "gemini-4-neon-medium");
+  assert.equal(modelForRole(resolveProvider({ providers: {} }, "agy:gemini"), "deployer"), "gemini-4-neon-medium");
+  assert.equal(modelForRole(resolveProvider({ providers: {} }, "agy:claude-gpt"), "deployer"), "claude-sonnet-5-5-high");
   // The dispatcher: a new implementer brings its model; revise and land use the issue's, as the implementer did.
   assert.equal(jobModel({ phase: "implement", model: "haiku" }, { labels: [{ name: "Size:M" }] }, claude, catalog), "haiku");
   assert.equal(jobModel({ phase: "land" }, { labels: [{ name: "Size:S" }] }, claude, catalog), "sonnet");

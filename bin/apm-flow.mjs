@@ -55,7 +55,7 @@ Setup
   repos [list] [--json] [--scan <dir>]...   list APM repositories on this machine from the registry and optional scan roots
   model [<issue>|<role>] [--provider <name>] [--effort <level>] [--json]
                                             the model to start an agent with: for an issue (its implementer) or
-                                            a role (verifier, reviewer, planner, setup); "(default)" when none.
+                                            a role (verifier, reviewer, planner, deployer, setup); "(default)" when none.
                                             Without an argument, the tiers, efforts, permissionMode and roles.
                                             --json includes the resolved effort and permissionMode
   doctor [--json] [--offline]               check every requirement; exits 1 with a fix per failure
@@ -160,9 +160,9 @@ Work
   report start --issue <n>|--pr <n> --role <role> --agent <id> [--provider <p>] [--run <id>]
                                             record in agents.md that an agent just started (running
                                             until its report is recorded on the same line)
-  report template --role <r> --status <s> [--issue <n>] [--pr <n>] [--head <sha>]
+  report template --role <r> --status <s> [--issue <n>] [--pr <n>] [--head <sha>] [--deploy <id>]
                                             print a valid apm-report block to fill in (--head: the PR head
-                                            a verifier checked; required in its pass and fail)
+                                            a verifier checked; required in its pass and fail; --deploy: deployment id for deployer)
   deploy record --start --sha <sha> [--ref <ref>] [--actor <name>] [--agent <id>] [--run <id>] [--repo <owner/name>]
                                             record the start of a deployment in deployments.jsonl and print its id
   deploy record --end --id <id> --status <succeeded|failed|needs-user> [--summary <text>] [--link <url>]...
@@ -273,7 +273,7 @@ const FLAGS = {
   "report parse": { "--pr": true, "--issue": true, "--number": true, "--record": false, "--json": false, "--role": true, "--agent": true, "--provider": true, "--since": true, "--run": true },
   "report post": { "--pr": true, "--issue": true, "--run": true },
   "report start": { "--issue": true, "--pr": true, "--role": true, "--agent": true, "--provider": true, "--run": true },
-  "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true, "--head": true },
+  "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true, "--head": true, "--deploy": true },
   "deploy record": { "--start": false, "--end": false, "--sha": true, "--ref": true, "--id": true, "--status": true, "--summary": true, "--link": true, "--failure": true, "--agent": true, "--run": true, "--actor": true, "--repo": true },
   "deploy list": { "--repo": true, "--limit": true, "--json": false },
   quota: { "--role": true, "--provider": true, "--start-work": false, "--json": false },
@@ -690,9 +690,9 @@ function reportCommand(sub) {
   for (const n of [target, number]) if (n && !/^\d+$/.test(n)) fail("--pr, --issue and --number take a number");
   if (sub === "template") {
     try {
-      return console.log(envelope.reportTemplate(option("--role"), option("--status"), { issue: issue ? Number(issue) : null, pr: pr ? Number(pr) : null, head: option("--head") ?? null }));
+      return console.log(envelope.reportTemplate(option("--role"), option("--status"), { issue: issue ? Number(issue) : null, pr: pr ? Number(pr) : null, head: option("--head") ?? null, deploy: option("--deploy") ?? null }));
     } catch (e) {
-      fail(`report template --role <role> --status <status> [--issue <n>] [--pr <n>] [--head <sha>]: ${e.message}`);
+      fail(`report template --role <role> --status <status> [--issue <n>] [--pr <n>] [--head <sha>] [--deploy <id>]: ${e.message}`);
     }
   }
   // At dispatch: the agent's line says running until its report replaces it (the APM board draws a running ring).
@@ -811,7 +811,7 @@ function reportCommand(sub) {
       const n = agentsLedger.issueOfPr(config, gh, r.pr);
       if (n) key = String(n);
     }
-    const ref = r ? (r.issue ? `#${r.issue}` : r.pr && key ? `#${key}` : r.pr ? `PR #${r.pr}` : "setup") : key ? `#${key}` : pr ? `PR #${pr}` : null;
+    const ref = r ? (r.issue ? `#${r.issue}` : r.pr && key ? `#${key}` : r.pr ? `PR #${r.pr}` : r.role === "deployer" ? (r.deploy ? `deploy:${r.deploy}` : "deployer") : "setup") : key ? `#${key}` : pr ? `PR #${pr}` : null;
     const who = r?.role ?? role;
     // Without a number an invalid report would land on a shared key and mark other agents stuck.
     if (!r && (!who || !ref)) fail("--record of an invalid report needs --role and --issue, --pr or --number");

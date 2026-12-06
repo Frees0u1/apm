@@ -1,6 +1,6 @@
 # Agent reports and routing
 
-Every agent the overseer starts (implementer, verifier, lander, planner, setup) ends its run with the same report envelope. The overseer reads only the envelope, through `apm-flow report parse`, and acts by the routing table below. It does not judge, and it never opens an agent's transcript, log or diff to fill a gap. Why: [docs/research/orchestrator-discipline.md](../../docs/research/orchestrator-discipline.md).
+Every agent the overseer starts (implementer, verifier, lander, planner, deployer, setup) ends its run with the same report envelope. The overseer reads only the envelope, through `apm-flow report parse`, and acts by the routing table below. It does not judge, and it never opens an agent's transcript, log or diff to fill a gap. Why: [docs/research/orchestrator-discipline.md](../../docs/research/orchestrator-discipline.md).
 
 ## Envelope
 
@@ -17,16 +17,17 @@ The agent's final message ends with exactly one fenced block. Readers take the *
 | Key | Value |
 |---|---|
 | `v` | `1` |
-| `role` | `implementer`, `verifier`, `lander`, `planner`, `setup` |
-| `issue`, `pr` | positive integers or `null`; at least one is set except for `setup` |
+| `role` | `implementer`, `verifier`, `lander`, `planner`, `deployer`, `setup` |
+| `issue`, `pr` | positive integers or `null`; at least one is set except for `setup` and `deployer` |
 | `status` | closed list per role (table below) |
 | `next` | fixed by `role` and `status` (table below); a mismatch is invalid |
 | `needs` | the question for the maintainer when `status` is `needs-user`, otherwise `null` |
 | `summary` | one line, at most 120 characters |
 | `run` | optional, any role: the id of the agent run that wrote the report (1-64 characters of letters, digits, `.`, `:`, `_`, `-`). `apm-flow report post --run <id>` puts it into the block (only the flag: an environment variable would pass from a worker to the subagents it starts). Reports without it (posted before run ids existed) stay valid |
+| `deploy` | optional, the deployer only: the deployment id (1-64 characters of letters, digits, `.`, `:`, `_`, `-`), not allowed for other roles |
 | `head` | the verifier only: the full SHA (40 lowercase hex characters) of the PR head commit it checked. Required on its `pass` and `fail`, optional on its other statuses, and not allowed for other roles |
 
-No other keys. A verifier gets the head from `gh pr view <pr> --json headRefOid`; its verdict label is set for that commit only (below). `apm-flow report template --role <role> --status <status> --issue <n>` (or `--pr <n>`, and `--head <sha>` for a verifier) prints a valid block to fill in; without `--head`, a verifier's `pass` or `fail` gets a placeholder to replace. The JSON Schema is [report.schema.json](report.schema.json), generated from the table in `workflow/lib/report.mjs`. Text above the block is for the GitHub trail, not for the overseer.
+No other keys. A verifier gets the head from `gh pr view <pr> --json headRefOid`; its verdict label is set for that commit only (below). `apm-flow report template --role <role> --status <status> --issue <n>` (or `--pr <n>`, `--head <sha>` for a verifier, `--deploy <id>` for a deployer) prints a valid block to fill in; without `--head`, a verifier's `pass` or `fail` gets a placeholder to replace. The JSON Schema is [report.schema.json](report.schema.json), generated from the table in `workflow/lib/report.mjs`. Text above the block is for the GitHub trail, not for the overseer.
 
 ## The GitHub trail
 
@@ -99,6 +100,9 @@ The overseer follows this table. It is generated from `ROUTES` in `workflow/lib/
 | planner | `planned` | dispatch | Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first. |
 | planner | `needs-user` | maintainer | Put the issue in Blocked if it is open and not there yet (`apm-flow issue-state <issue> Blocked`, and `apm-flow pr-label <pr> Blocked` for its open PR), then pass `needs` to the maintainer verbatim (scope decision). |
 | planner | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
+| deployer | `succeeded` | none | Deployment succeeded; report the result to the maintainer. |
+| deployer | `needs-user` | maintainer | Pass `needs` to the maintainer verbatim (deployment needs a decision). |
+| deployer | `failed` | retry | Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer. |
 | setup | `ready` | none | Continue the loop. |
 | setup | `needs-user` | maintainer | Stop the loop and pass `needs` to the maintainer verbatim. |
 | setup | `failed` | maintainer | Stop the loop and tell the maintainer setup failed, with the summary. |

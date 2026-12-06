@@ -77,7 +77,7 @@ providers:
   claude:
     tiers: {light: haiku, standard: sonnet, deep: opus}
     models: {S: [standard], M: [deep, standard], L: [deep], default: M}   # unsized work runs as M
-    roles: {verifier: [standard], reviewer: [standard], planner: [deep], setup: [light]}
+    roles: {verifier: [standard], reviewer: [standard], planner: [deep], deployer: [standard], setup: [light]}
     efforts: {light: low, standard: medium, deep: high, M: medium, default: medium}
   agy:
     pools:
