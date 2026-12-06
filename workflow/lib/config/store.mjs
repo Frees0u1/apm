@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import YAML from "yaml";
 import { GRANT, misplacedKeys, nodeAt, RUNTIME_KINDS, splitKey, validateRuntimeEntry, validateValue } from "../../../shared/config-schema.mjs";
-import { PROFILE_NAME, TEMPLATES_DIR, repoConfigDir, stateDirOf } from "./paths.mjs";
+import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, repoConfigDir, stateDirOf } from "./paths.mjs";
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
 import { resolveConfig } from "./resolve.mjs";
 
@@ -126,14 +126,23 @@ export class ConfigStore {
     return line;
   }
 
-  // --- profile templates (committed; only a starting point for profile new --from)
+  // --- profile templates (kit built-ins, optionally extended/overridden by .github/apm/profiles/; never a layer)
   templatesDir() {
     return path.join(this.root, TEMPLATES_DIR);
   }
   templates() {
-    const dir = this.templatesDir();
-    if (!fs.existsSync(dir)) return [];
-    return fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).map((f) => ({ name: f.replace(/\.ya?ml$/, ""), file: path.join(dir, f) })).sort((a, b) => a.name.localeCompare(b.name));
+    const byName = new Map();
+    const scan = (dir, source) => {
+      if (!dir || !fs.existsSync(dir)) return;
+      for (const f of fs.readdirSync(dir)) {
+        if (!/\.ya?ml$/.test(f)) continue;
+        const name = f.replace(/\.ya?ml$/, "");
+        byName.set(name, { name, file: path.join(dir, f), source });
+      }
+    };
+    scan(KIT_TEMPLATES_DIR, "kit");
+    scan(this.templatesDir(), "repo");
+    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
   templateFile(name) {
     return this.templates().find((p) => p.name === name)?.file ?? null;

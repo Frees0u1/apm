@@ -9,6 +9,7 @@
 // replaces the whole base (tests point it at a temporary directory).
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 export function configHome(env = process.env) {
   if (env.APM_CONFIG_HOME) return path.resolve(env.APM_CONFIG_HOME);
@@ -31,5 +32,7 @@ export function stateDirOf(slug, env = process.env) {
 }
 
 export const PROFILE_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
-// The committed profile templates in a checkout: a starting point for profile new --from, never a config layer.
+// Optional repository-committed profile templates: override or extend the kit's built-in templates. Never a config layer.
 export const TEMPLATES_DIR = ".github/apm/profiles";
+// Built-in profile templates shipped with the APM kit (available in every repository without copying them).
+export const KIT_TEMPLATES_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "templates", "profiles");

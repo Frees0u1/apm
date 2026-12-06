@@ -26,7 +26,7 @@ designSkills: {primary: oil-ui, secondary: [oil-motion-effect]}
 
 ## Profiles, overrides and the runtime layer
 
-Exactly one local profile is active, and it is complete on its own (no `extends`). The repository may commit **templates** in `.github/apm/profiles/` (the kit ships `balanced`, `claude-only`, `codebuddy-only`, `frugal`): a template is never a layer, only a starting point you copy.
+Exactly one local profile is active, and it is complete on its own (no `extends`). The kit ships four built-in **templates** (`balanced`, `claude-only`, `codebuddy-only`, `frugal`) available in every repository without copying them; a repository may optionally override or add its own under `.github/apm/profiles/`. A template is never a layer, only a starting point you copy.
 
 ```sh
 apm-flow profile ls                         # local profiles (* active) and the repository's templates
