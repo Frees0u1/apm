@@ -14,6 +14,15 @@ A board for repositories where people and AI agents share the work, driven by is
 
 ## Setup
 
+Install from a release tag and upgrade the same way the CLI is installed and upgraded:
+
+```sh
+paseo plugin install git:Frees0u1/apm --ref v<version>
+paseo plugin update apm --ref v<version>
+```
+
+A directory install (`paseo plugin install <path>`) is for developing the board only: it reads the checkout in place, records no revision, and is not updated by merges, so after `git pull` run `paseo plugin reload apm`.
+
 Requires the GitHub CLI on the daemon machine (`gh auth login`). Open the board and choose one or more repositories. The gear button holds the board's own settings, which Paseo stores for this host:
 
 - **Repositories**: one lane each on both boards, in this order.

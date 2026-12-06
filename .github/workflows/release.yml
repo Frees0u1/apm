@@ -25,6 +25,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Verify a Git-source install reaches running
+        run: bash .github/scripts/plugin-git-install.sh
+        env:
+          APM_PLUGIN_REF: ${{ github.sha }}
       - name: Tag and publish v<version> if it is new
         env:
           GH_TOKEN: ${{ github.token }}

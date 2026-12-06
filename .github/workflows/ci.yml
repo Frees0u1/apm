@@ -37,6 +37,20 @@ jobs:
       - run: npm test
       - run: node bin/apm-flow.mjs lint
 
+  git-install:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install from a Git source and assert the board reaches running
+        run: bash .github/scripts/plugin-git-install.sh
+        env:
+          APM_PLUGIN_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+
   issues:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
