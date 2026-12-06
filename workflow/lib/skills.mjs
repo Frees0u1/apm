@@ -21,10 +21,12 @@ const joinFrontmatter = (data, body) => `---\n${YAML.stringify(data, { lineWidth
 const binding = (provider) => `\n> Installed by apm-flow ${VERSION} for ${provider}. Every \`[<agent>]\` in this text means \`[${provider}]\`.\n`;
 
 // The installed SKILL.md (or Markdown agent): version stamp, placeholder bound. keep: frontmatter keys to keep.
-export function renderMarkdown(text, provider, keep) {
+// omit: frontmatter keys to drop (e.g. the Claude-specific `model` when a Markdown agent is installed for another provider).
+export function renderMarkdown(text, provider, keep, omit = []) {
   const { data, body } = splitFrontmatter(text);
   if (!data) throw new Error("needs YAML frontmatter");
   const out = keep ? Object.fromEntries(Object.entries(data).filter(([k]) => keep.includes(k))) : { ...data };
+  for (const k of omit) delete out[k];
   out.metadata = { ...(data.metadata || {}), version: VERSION };
   return joinFrontmatter(out, binding(provider) + body);
 }
@@ -77,7 +79,9 @@ export function plan(config, providerName, scope, root) {
     const base = file.replace(/\.md$/, "");
     if (d.agentFormat === "md") {
       const to = path.join(d.agents, file);
-      units.push({ entry: to, remove: to, files: [{ path: to, text: renderMarkdown(text, providerName) }] });
+      // The agent source is written with Claude model aliases (e.g. `model: sonnet`); drop that key for providers
+      // whose model namespace differs, so the installed agent does not name a model the CLI does not support.
+      units.push({ entry: to, remove: to, files: [{ path: to, text: renderMarkdown(text, providerName, null, providerName === "claude" ? [] : ["model"]) }] });
     } else if (d.agentFormat === "toml") {
       const to = path.join(d.agents, `${base}.toml`);
       units.push({ entry: to, remove: to, files: [{ path: to, text: renderToml(text, providerName) }] });

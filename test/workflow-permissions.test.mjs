@@ -108,4 +108,9 @@ test("provider options preserve sandbox mode and explicit overrides", () => {
   const plan = ["claude", "--permission-mode=plan"];
   assert.equal(applyLocalPermissions(plan, "claude", claudeProfile), plan);
   assert.throws(() => readPermissions(root, "codex", () => '{"networkAccess":"true"}'), (err) => err.message.includes(file));
+
+  const codebuddy = ["codebuddy", "-p", "implement", "--permission-mode", "acceptEdits"];
+  const codebuddyProfile = readPermissions(root, "codebuddy", () => '{"permissions":{"allow":["Bash(npm test:*)"]}}');
+  assert.deepEqual(applyLocalPermissions(codebuddy, "codebuddy", codebuddyProfile), ["codebuddy", "--settings", codebuddyProfile.file, ...codebuddy.slice(1)]);
+  assert.equal(applyLocalPermissions(codebuddy, "codebuddy", { ...codebuddyProfile, settings: { permissions: { allow: [] } } }), codebuddy);
 });

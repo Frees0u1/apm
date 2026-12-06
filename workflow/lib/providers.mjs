@@ -101,9 +101,32 @@ export const PROVIDERS = {
     extraSkillsDirs: () => [path.join(home(), ".agents", "skills")],
     quota: probeAgy,
   },
+  codebuddy: {
+    // CodeBuddy Code (codebuddy|cbc): edits are allowed, other tools follow the user's settings. Skipping all
+    // permission checks is an explicit opt-in in .github/apm.yml (--dangerously-skip-permissions), never a default.
+    command: ["codebuddy", "-p", "{prompt}", "--model={model}", "--effort={effort}", "--permission-mode", "acceptEdits"],
+    permissionModes: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" },
+    // Tiers name models, so models and roles can say how much model a job needs; any value may also be a model id.
+    tiers: { light: "hy4flash", standard: "hy4std", deep: "deepseek-v4-pro" },
+    // Unsized work (no Size label) runs as M: medium effort, not the deepest setting. Size picks the model list,
+    // efforts picks the reasoning depth.
+    models: { S: "standard", M: ["deep", "standard"], L: "deep", Design: "deep", default: "M" },
+    roles: { verifier: "standard" },
+    efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
+    // Read-only review: the code-review skill inside a session, or headless through the CLI.
+    review: {
+      skill: "code-review",
+      command: ["codebuddy", "-p", "--model={model}", "--effort={effort}", "Run the code-review skill (/code-review) on the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done."],
+    },
+    skillsDir: { user: () => path.join(home(), ".codebuddy", "skills"), project: ".codebuddy/skills" },
+    agentsDir: { user: () => path.join(home(), ".codebuddy", "agents"), project: ".codebuddy/agents", format: "md" },
+  },
 };
 
 export const providerNames = (config = { providers: {} }) => [...new Set([...Object.keys(PROVIDERS), ...Object.keys(config.providers || {})])];
+
+// The CLI names `apm-flow setup` probes when `--provider` is omitted: every built-in adapter, in adapter order.
+export const discoverableProviders = () => Object.keys(PROVIDERS);
 
 // Parse "<provider>" or "<provider>:<pool>" into { provider, pool, id }.
 export function parseTarget(target = "") {
@@ -414,6 +437,15 @@ const allowFrom = (read, file) => {
 export const HEADLESS_ACCESS = {
   claude(read, root, local = {}) {
     const files = [path.join(home(), ".claude", "settings.json"), path.join(root, ".claude", "settings.json"), path.join(root, ".claude", "settings.local.json")];
+    const allow = [...files.flatMap((file) => allowFrom(read, file)), ...(local.permissions?.allow || [])];
+    const has = (re) => allow.some((rule) => re.test(rule));
+    return [
+      ...(has(/^Bash\(git push\b/) || has(/^Bash\(git\b[: ]?\*?\)$/) ? [] : ["`git push` is not allowed (permissions.allow: \"Bash(git push:*)\")"]),
+      ...(has(/^Bash\(gh\b/) ? [] : ["`gh` is not allowed (permissions.allow: \"Bash(gh:*)\")"]),
+    ];
+  },
+  codebuddy(read, root, local = {}) {
+    const files = [path.join(home(), ".codebuddy", "settings.json"), path.join(root, ".codebuddy", "settings.json"), path.join(root, ".codebuddy", "settings.local.json")];
     const allow = [...files.flatMap((file) => allowFrom(read, file)), ...(local.permissions?.allow || [])];
     const has = (re) => allow.some((rule) => re.test(rule));
     return [

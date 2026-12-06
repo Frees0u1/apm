@@ -6,13 +6,14 @@ What unattended agent runs (`apm-flow dispatch`, scheduled jobs) may do, per pro
 Use `apm-flow permissions init <provider>` to create a local profile outside Git. The command prints the file to edit, and `apm-flow permissions path <provider>` prints it again. Each clone and its linked worktrees share the same profile. Add `--example` to copy the [example for that provider](../workflow/templates/permissions) into a new profile. Existing profiles are kept.
 
 - **AGY:** add local `allow` or `deny` lists under `roles.implementer` or `roles.lander`. APM adds those rules when it renders that role's repository settings. The reviewer, verifier and planner still use the repository's read-only rules. For a shell launch, keep using `apm-flow agy-settings --role <role> --cwd <dir>`.
-- **Claude Code:** add native `permissions.allow`, `deny`, or `ask` lists. **Codex:** use `networkAccess` and `allowGitMetadata` for a workspace-write run. APM applies these profiles during dispatch or when you start the provider with `apm-flow permissions run <claude|codex> -- <native arguments>`.
+- **Claude Code:** add native `permissions.allow`, `deny`, or `ask` lists. **CodeBuddy Code:** the same `permissions.allow`, `deny`, or `ask` lists. **Codex:** use `networkAccess` and `allowGitMetadata` for a workspace-write run. APM applies these profiles during dispatch or when you start the provider with `apm-flow permissions run <claude|codebuddy|codex> -- <native arguments>`.
 
 To migrate a legacy local AGY settings file, put the rules you still need under their respective worker roles in the new profile. Remove the old explicit `--settings` argument so APM can render the repository rules and the local additions together.
 
-Headless runs (`apm-flow dispatch`, scheduled jobs) use each provider's safe default: Claude Code with `--permission-mode acceptEdits`, Codex with `--sandbox workspace-write`, Antigravity CLI (`agy`) with the repository's own rules. For Claude Code and Codex, edits work, but `git push` and `gh` (opening PRs, comments) are blocked until you allow them in the provider's own settings:
+Headless runs (`apm-flow dispatch`, scheduled jobs) use each provider's safe default: Claude Code and CodeBuddy Code with `--permission-mode acceptEdits`, Codex with `--sandbox workspace-write`, Antigravity CLI (`agy`) with the repository's own rules. For Claude Code, CodeBuddy Code and Codex, edits work, but `git push` and `gh` (opening PRs, comments) are blocked until you allow them in the provider's own settings:
 
 - **Claude Code:** add to `permissions.allow` in `~/.claude/settings.json` (or the repository's `.claude/settings.json`): `"Bash(git push:*)"`, `"Bash(gh:*)"`, and your test command, e.g. `"Bash(npm test:*)"`.
+- **CodeBuddy Code:** add the same rules to `permissions.allow` in `~/.codebuddy/settings.json` (or the repository's `.codebuddy/settings.json`): `"Bash(git push:*)"`, `"Bash(gh:*)"`, and your test command.
 - **Codex:** in `~/.codex/config.toml`, give the sandbox network access, and let it write the primary checkout's `.git` (agent worktrees keep their git data there):
 
   ```toml

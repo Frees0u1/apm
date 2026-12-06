@@ -23,7 +23,7 @@ import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
 import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, readPermissions, supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
 import { audit, issueState, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
-import { allParticipatingProviders, isUnsandboxed, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
+import { allParticipatingProviders, discoverableProviders, isUnsandboxed, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
 import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, MODEL_ROLES, modelChoice, modelForRole, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
 import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
@@ -345,8 +345,8 @@ async function setupCommand() {
   if (!gh) stop("the GitHub CLI (gh) is missing or does not run", "install it: https://cli.github.com (macOS: brew install gh)");
   if (!atLeast(gh, "2.48.0")) stop(`gh ${gh} is too old`, "update it to 2.48 or newer: https://cli.github.com (macOS: brew upgrade gh)");
   ok(`gh ${gh}`);
-  const providers = wanted ? wanted.split(",").map((x) => x.trim()).filter(Boolean) : ["claude", "codex", "agy"].filter((c) => version(c, ["--version"]));
-  if (!providers.length) stop("no agent CLI found", "install Claude Code (https://claude.com/claude-code), Antigravity CLI (agy) or Codex (https://github.com/openai/codex); or name yours with --provider <name>");
+  const providers = wanted ? wanted.split(",").map((x) => x.trim()).filter(Boolean) : discoverableProviders().filter((c) => version(c, ["--version"]));
+  if (!providers.length) stop("no agent CLI found", "install Claude Code (https://claude.com/claude-code), CodeBuddy Code (https://codebuddy.ai), Antigravity CLI (agy) or Codex (https://github.com/openai/codex); or name yours with --provider <name>");
   ok(`agent CLI: ${providers.join(", ")}`);
 
   // 2. GitHub sign-in.
@@ -742,7 +742,7 @@ function reportCommand(sub) {
   const role = option("--role");
   const agent = option("--agent");
   const provider = option("--provider");
-  if (provider !== undefined && provider !== null && !/^[\w.:-]+$/.test(provider)) fail("--provider takes a provider name such as claude, codex or agy:gemini");
+  if (provider !== undefined && provider !== null && !/^[\w.:-]+$/.test(provider)) fail("--provider takes a provider name such as claude, codebuddy, codex or agy:gemini");
   const sinceOpt = option("--since");
   if (sinceOpt != null && Number.isNaN(Date.parse(sinceOpt))) fail("--since takes an ISO time such as 2026-01-31T12:00:00Z");
   const runOpt = option("--run");

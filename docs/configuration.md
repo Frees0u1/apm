@@ -90,6 +90,7 @@ providers:
 | Provider | Headless run | Review tool | Skills | Verifier | Quota reader |
 |---|---|---|---|---|---|
 | Claude Code (`claude`) | `claude -p` | `code-review` skill | `~/.claude/skills` | `~/.claude/agents/apm-verifier.md` | `claude -p` stream |
+| CodeBuddy Code (`codebuddy`) | `codebuddy -p` | `code-review` skill | `~/.codebuddy/skills` | `~/.codebuddy/agents/apm-verifier.md` | — |
 | Antigravity CLI (`agy`) | `agy -p --settings <rules>` | `agy -p --mode plan --settings <rules>` | `~/.gemini/config/skills` | installed as a skill | `agy usage` |
 | Codex (`codex`) | `codex exec` | `codex exec review` | `~/.agents/skills` | `~/.codex/agents/apm-verifier.toml` | session logs |
 | other | `providers.<name>.command` | `providers.<name>.review` | `providers.<name>.skillsDir` | installed as a skill | — |
