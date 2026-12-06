@@ -34,7 +34,7 @@ function setup(t, facts = { merged: true, sha: "abc123def456", base: "main", fil
     const r = newRun({ repo: "acme/widgets", ...ref, role, provider: "claude", backend: { kind: "memory" } }, clock);
     createRun(dir, r, clock);
     transition(dir, r.run, "starting", {}, clock);
-    const handle = mem.create({ run: r.run, labels: { "apm.repo": "acme/widgets", "apm.run": r.run }, idempotencyKey: r.run });
+    const handle = mem.create({ run: r.run, labels: { "apm.repo": "acme/widgets", "apm.run": r.run }, idempotencyKey: r.run, worktreeKey: ref.issue ? `issue-${ref.issue}` : null });
     transition(dir, r.run, "running", { backend: handle }, clock);
     return r.run;
   };
@@ -64,6 +64,8 @@ test("landing: a lander's done records one merged event and signal, and archives
   assert.equal(mem.byRun(impl).archived, true);
   assert.equal(mem.byRun(lander).archived, true);
   assert.equal(mem.byRun(other).archived, false);
+  // The issue's workspace goes with its agents; the other issue's workspace is not touched.
+  assert.deepEqual(mem.archivedWorkspaces, ["ws-issue-98"]);
   assert.equal(readRun(dir, other).state, "running");
   assert.ok(readRun(dir, lander).merged.sha);
   // Handled once: the next tick asks GitHub nothing and records nothing.

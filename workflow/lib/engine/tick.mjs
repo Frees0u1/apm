@@ -250,7 +250,7 @@ export async function launch(engine, job, decision) {
   try {
     const built = await engine.launcher.build(job, decision, record);
     const handle = await backend.create({
-      run: record.run, title: runTitle(record, built.title), cwd: built.cwd, worktree: built.worktree ?? null, worktreeKey: built.worktreeKey ?? null,
+      run: record.run, title: runTitle(record), workspaceTitle: built.workspaceTitle ?? null, cwd: built.cwd, worktree: built.worktree ?? null, worktreeKey: built.worktreeKey ?? null,
       prompt: built.prompt, outputSchema: built.outputSchema ?? null,
       provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
       mode: decision.permission?.mode, labels: runLabels(record), metadata: { "apm.run": record.run }, idempotencyKey: record.run,

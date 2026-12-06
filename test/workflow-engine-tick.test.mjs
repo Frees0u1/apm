@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { assertBackend, runLabels, runTitle, stateFromAgent } from "../workflow/lib/engine/backend.mjs";
+import { assertBackend, runLabels, runTitle, stateFromAgent, workspaceTitle } from "../workflow/lib/engine/backend.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
@@ -44,8 +44,15 @@ test("backend: the interface is checked; labels, title and agent status mapping"
   assertBackend(memoryBackend());
   const r = { run: "r1", repo: "acme/widgets", role: "verifier", ref: { issue: 12, pr: 144 } };
   assert.deepEqual(runLabels(r), { "apm.repo": "acme/widgets", "apm.role": "verifier", "apm.run": "r1", "apm.issue": "12", "apm.pr": "144" });
-  assert.equal(runTitle(r, "Check it"), "[apm:verifier PR #144] Check it");
-  assert.equal(runTitle({ ...r, role: "implementer" }), "[apm:implementer #12]");
+  // The role first: the workspace names the issue.
+  assert.equal(runTitle(r), "Verifier");
+  assert.equal(runTitle({ ...r, role: "implementer" }), "Implementer");
+  assert.equal(runTitle({ ...r, role: "implementer", phase: "revise", attempt: 2 }), "Implementer · revise · attempt 2");
+  assert.equal(runTitle({ role: "lander", ref: { pr: 198 } }), "Lander · PR #198");
+  assert.equal(runTitle({ role: "planner", ref: { issue: 88 } }), "Planner");
+  assert.equal(workspaceTitle({ issue: 12, pr: 30, title: "Add export" }), "#12 Add export");
+  assert.equal(workspaceTitle({ pr: 198, title: "Release 0.7.0" }), "PR #198 Release 0.7.0");
+  assert.equal(workspaceTitle(), "No issue");
   assert.equal(stateFromAgent(null), "lost");
   assert.equal(stateFromAgent({ status: "running", pendingPermissions: 1 }), "waiting");
   assert.equal(stateFromAgent({ status: "idle", pendingPermissions: 0 }), "ended");
@@ -93,7 +100,7 @@ test("tick: ready work starts on a free slot, ends with a report, and routing st
   const agent = mem.byRun(run.run);
   assert.equal(agent.labels["apm.issue"], "12");
   assert.equal(agent.spec.idempotencyKey, run.run);
-  assert.equal(agent.spec.title, "[apm:implementer #12] Fix it");
+  assert.equal(agent.spec.title, "Implementer");
   // The registry is the only record: the engine writes no agents.md.
   assert.equal(fs.existsSync(path.join(dir, "agents.md")), false);
 

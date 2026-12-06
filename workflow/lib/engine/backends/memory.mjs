@@ -3,6 +3,7 @@
 export function memoryBackend({ kind = "memory" } = {}) {
   const agents = new Map();
   const sent = [];
+  const archivedWorkspaces = [];
   let seq = 0;
   let turnSeq = 0;
   let usageReport = { fetchedAt: new Date(0).toISOString(), providers: [] };
@@ -13,11 +14,13 @@ export function memoryBackend({ kind = "memory" } = {}) {
     kind,
     agents,
     sent,
+    archivedWorkspaces,
     create(spec) {
       const existing = spec.idempotencyKey ? [...agents.values()].find((a) => a.idempotencyKey === spec.idempotencyKey) : null;
       if (existing) return existing.handle;
       const agentId = `mem-${++seq}`;
-      const handle = { kind, agentId };
+      // One workspace per worktree key, as the Paseo backend reuses it.
+      const handle = { kind, agentId, ...(spec.worktreeKey ? { workspaceId: `ws-${spec.worktreeKey}` } : {}) };
       agents.set(agentId, { handle, spec, labels: { ...spec.labels }, idempotencyKey: spec.idempotencyKey ?? null, status: "running", pendingPermissions: 0, requests: [], archived: false, turns: [] });
       return handle;
     },
@@ -49,6 +52,9 @@ export function memoryBackend({ kind = "memory" } = {}) {
     archive(h) {
       const a = get(h);
       if (a) a.archived = true;
+    },
+    archiveWorkspace(id) {
+      archivedWorkspaces.push(id);
     },
     // The provider usage report (Paseo's listUsage payload); a test sets it with setUsage().
     usage() {

@@ -141,7 +141,15 @@ export function paseoBackend(api, { log = () => {} } = {}) {
       // cwd: the agent's worktree, where the engine reads the outbox (delivery.mjs). The create reply usually carries
       // the snapshot; a handle without one is refreshed once.
       const cwd = handle.cwd ?? (await handle.refresh?.().catch(() => null))?.agent?.cwd ?? null;
-      return { kind: PASEO_KIND, agentId: handle.id, workspaceId: handle.workspaceId ?? workspaceId ?? null, cwd };
+      const wsId = handle.workspaceId ?? workspaceId ?? null;
+      // One workspace per issue, named after it (`No issue` for the rest). Set on every create, so a renamed issue
+      // renames its workspace; a failure only costs the name.
+      if (wsId && spec.workspaceTitle) await api.workspaces.ref(wsId).setTitle(spec.workspaceTitle).catch((e) => log(`workspace ${wsId}: could not set its title: ${e.message}`));
+      return { kind: PASEO_KIND, agentId: handle.id, workspaceId: wsId, cwd };
+    },
+    // Archives a workspace (Paseo keeps a worktree with uncommitted changes).
+    async archiveWorkspace(workspaceId) {
+      await api.workspaces.archive(workspaceId);
     },
     // With runs (the engine's reconcile), only those runs' agents, by their apm.run label: a few small lists however
     // many agents the repository has had.

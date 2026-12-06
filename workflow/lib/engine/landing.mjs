@@ -68,20 +68,38 @@ export async function recordLandings(engine, runs = listRuns(engine.dir)) {
 }
 
 // Archives the agents of an issue and its PR whose runs are no longer live (a live run is left alone: the engine
-// reconciles it as usual). Returns the archived run ids; one failing archive does not stop the others.
+// reconciles it as usual), then the issue's workspace once none of its runs is live. Returns the archived run ids; one
+// failing archive does not stop the others.
 export async function archiveAgents(engine, { issue = null, pr = null }) {
   const out = [];
+  const spaces = new Map();
+  const live = new Set();
   for (const r of listRuns(engine.dir)) {
     const mine = (issue && r.ref?.issue === issue) || (pr && r.ref?.pr === pr);
-    if (!mine || isActive(r) || r.archived || !r.backend?.agentId) continue;
+    if (!mine) continue;
+    if (isActive(r)) {
+      if (r.backend?.workspaceId) live.add(r.backend.workspaceId);
+      continue;
+    }
+    if (r.archived || !r.backend?.agentId) continue;
     const backend = engine.backends?.[r.backend.kind];
     if (!backend) continue;
     try {
       await backend.archive(r.backend);
       updateRun(engine.dir, r.run, { archived: new Date(engine.now()).toISOString() }, engine.now());
       out.push(r.run);
+      if (r.backend.workspaceId) spaces.set(r.backend.workspaceId, backend);
     } catch {
       // left for the next landing or the maintainer; never stops the event
+    }
+  }
+  // The issue's own workspace goes with its agents; a failure only leaves it listed.
+  for (const [id, backend] of spaces) {
+    if (live.has(id) || typeof backend.archiveWorkspace !== "function") continue;
+    try {
+      await backend.archiveWorkspace(id);
+    } catch {
+      // only leaves the workspace listed
     }
   }
   return out;
