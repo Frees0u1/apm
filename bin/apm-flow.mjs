@@ -247,8 +247,8 @@ Work
                                             and optionally run dispatch immediately (--dispatch)
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
   agy-settings --role <role> [--cwd <dir>]  write the agy permission rules for a role's headless run in <dir>
-                                            (default: here) from .github/apm/agy-settings.json (else the kit's
-                                            defaults) and print the file to pass as agy --settings <file>
+                                            (default: here): the kit's rules plus .github/apm/agy-settings.json's
+                                            additions; print the file to pass as agy --settings <file>
   state                                     print this repository's state directory
   stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--json]
                                             runs, active time, tokens and an API-equivalent cost per agent role
@@ -1358,7 +1358,7 @@ async function main() {
         if (v != null && !/^\d+$/.test(v)) fail(`${name} takes a number\n${usageLine}`);
         return v == null ? null : Number(v);
       };
-      const base = option("--base", mergelock.DEFAULT_BASE);
+      const base = option("--base", null) ?? mergelock.defaultBase(repoRoot());
       if (sub === "status" || !sub) {
         const locks = mergelock.activeLocks(dir);
         return console.log(locks.length ? locks.map(mergelock.describeLock).join("\n") : "no landing holds the merge lock");

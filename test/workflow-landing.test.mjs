@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
-import { ghMergedFacts, pendingLandings, recordLandings } from "../workflow/lib/engine/landing.mjs";
+import { ghMergedFacts, MERGE_CHECKS, pendingLandings, recordLandings } from "../workflow/lib/engine/landing.mjs";
 import { createRun, newRun, readRun, transition } from "../workflow/lib/engine/runs.mjs";
 import { allSignals } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
@@ -77,10 +77,16 @@ test("landing: done without a merge on GitHub is a signal, not an event; a missi
   const { dir, mem, engine, start } = setup(t, { merged: false, sha: null, base: "main", files: [] });
   const lander = start("lander", { issue: 7, pr: 70 });
   mem.finish(lander, report({ role: "lander", issue: 7, pr: 70, status: "done", next: "none" }));
+  // GitHub may lag behind the report (merge queue, auto-merge): the first ticks look again without a signal.
+  for (let i = 1; i < MERGE_CHECKS; i++) {
+    assert.deepEqual((await tick(engine)).merged, [{ run: lander, pr: 70, merged: false, retry: true }]);
+    assert.ok(!allSignals(dir).some((s) => s.key === `run:${lander}:not-merged`));
+  }
   const r = await tick(engine);
   assert.deepEqual(r.merged, [{ run: lander, pr: 70, merged: false }]);
   assert.equal(readEvents(dir, { kind: "merged" }).length, 0);
   assert.ok(allSignals(dir).some((s) => s.key === `run:${lander}:not-merged`));
+  assert.deepEqual((await tick(engine)).merged, []);
   // Without a source of facts the landing stays pending for a later tick.
   const b = setup(t);
   const l2 = b.start("lander", { issue: 8, pr: 80 });
@@ -94,5 +100,19 @@ test("landing: the facts come from gh pr view", () => {
   const calls = [];
   const gh = { json: (...args) => (calls.push(args), { state: "MERGED", mergeCommit: { oid: "f00" }, baseRefName: "main", files: [{ path: "a" }, { path: "b" }] }) };
   assert.deepEqual(ghMergedFacts(gh)(5), { merged: true, sha: "f00", base: "main", files: ["a", "b"] });
-  assert.deepEqual(calls[0], ["pr", "view", "5", "--json", "state,mergeCommit,baseRefName,files"]);
+  assert.deepEqual(calls[0], ["pr", "view", "5", "--json", "state,mergeCommit,baseRefName,files,changedFiles"]);
+});
+
+test("landing: a PR with more files than gh pr view returns lists them from the paginated API", () => {
+  const many = Array.from({ length: 150 }, (_, i) => `f${i}`);
+  const calls = [];
+  const gh = {
+    json: (...args) => {
+      calls.push(args);
+      if (args[0] === "pr") return { state: "MERGED", mergeCommit: { oid: "f00" }, baseRefName: "main", changedFiles: 150, files: many.slice(0, 100).map((path) => ({ path })) };
+      return [many.slice(0, 100).map((filename) => ({ filename })), many.slice(100).map((filename) => ({ filename }))];
+    },
+  };
+  assert.deepEqual(ghMergedFacts(gh)(5).files, many);
+  assert.deepEqual(calls[1], ["api", "repos/{owner}/{repo}/pulls/5/files?per_page=100", "--paginate", "--slurp"]);
 });

@@ -149,7 +149,7 @@ export function prompt(job, config, cwd, { spawned = false, run = null } = {}) {
       `${job.approvedBy} approved PR #${job.pr} at ${job.headSha}; that approval authorizes you to merge it.`,
       `Work only in the detached checkout ${cwd}. The PR branch is ${job.headBranch}, targeting ${job.baseBranch}.`,
       "Verify approval and the remote head again before rebasing. Rebase onto the latest PR base. Push HEAD to the PR branch with an explicit force-with-lease against the approved full SHA. Run every git, gh and apm-flow command as its own shell call.",
-      "Use apm-flow ci with --head and the full rebased SHA, and pin the merge to that SHA. A non-mechanical change or a pushed rebase that cannot merge needs fresh approval. Run the repository post-merge steps for default-branch merges and verify. The dispatcher owns local worktree cleanup.",
+      "Use apm-flow ci with --head and the full rebased SHA, and pin the merge to that SHA. A non-mechanical change or a pushed rebase that cannot merge needs fresh approval. Landing only merges and cleans up: no deploy and no post-merge steps (workflow/spec/landing.md). The dispatcher owns local worktree cleanup.",
       "End with one apm-report block with role lander, issue null, and the PR number.",
     ].join("\n");
   }
@@ -599,7 +599,7 @@ async function handle(job, { config, root, dir, gh, initialTarget, readyIssue = 
       if (next.blocker) {
         const snippet = output.split("\n").slice(-30).join("\n");
         const needed = closed
-          ? "The PR is merged and the issue closed, so no run resumes it. Check which post-merge steps ran (deploy, the repository's post-merge steps, verification, cleanup) and finish them by hand."
+          ? "The PR is merged and the issue closed, so no run resumes it. Check which cleanup steps ran (remote branch, worktree, labels, the merge lock) and finish them by hand. Landing runs no post-merge steps; the maintainer's checklist is .github/apm/post-merge.md."
           : standalone ? "Look at the log, fix the cause, then approve the current PR head again." : "Look at the log, fix the cause, then reply here and the phase starts again.";
         gh.comment(subject, `${marker("needs-user")}\n${prefix}The ${job.phase} run ended without a valid report (exit code ${code}: ${errors.join("; ")}).\n\n**Reason**\n\n\`\`\`\n${snippet}\n\`\`\`\nFull log on the dispatcher machine: \`${logFile}\`.\n\n**Needed**\n\n${needed}`);
         notify(`run${subject}`, "APM run failed", `${target} ${job.phase} needs a look`);
@@ -646,7 +646,7 @@ async function handle(job, { config, root, dir, gh, initialTarget, readyIssue = 
       if (result.role === "lander") notify(`reapprove${pr}`, "APM needs approval again", `PR #${pr} changed after your approval: ${result.summary}`);
       else notify(`pr${pr}`, "APM opened a PR", `PR #${pr} waits for review: ${result.summary}`);
     }
-    // After a merge the worktree has no further use, even when a post-merge step failed.
+    // After a merge the worktree has no further use, even when a cleanup step failed.
     if (closed || (!standalone && result.status === "done")) cleanup();
     if (needsBlocker(result, gh.issueItems(subject).filter((i) => i.at >= started))) gh.comment(subject, blockerFor(result, prefix));
     // Safety net when the agent forgot its label: the issue never stays in Working, and a closed one keeps no state.

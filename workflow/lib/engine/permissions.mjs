@@ -19,7 +19,8 @@ export function runFor(dir, { run = null, agentId = null } = {}) {
 const label = (r) => `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : r.ref?.issue ? `#${r.ref.issue}` : r.role} ${r.role}`;
 
 // engine: { dir, config, store?, now() }; target: { run } or { agentId }; request: the Paseo AgentPermissionRequest;
-// ctx: { worktree, repo } of the run (the broker needs them to tell a worktree edit from a primary-checkout edit).
+// ctx: { worktree, repo } of the run (the broker needs them to tell a worktree edit from a primary-checkout edit, and
+// which paths a read may name; the state directory, engine.dir, is readable too).
 // Returns the broker's decision ({ decision, rule, response, ... }); an unknown run is pending ("not an APM run").
 export function onPermission(engine, target, request, ctx = {}) {
   const now = engine.now ? engine.now() : Date.now();
@@ -27,7 +28,7 @@ export function onPermission(engine, target, request, ctx = {}) {
   if (!r) return { decision: "pending", rule: "no-run", subject: normalize(request).subject, response: null };
   const policy = rolePolicy(engine.config, r.role);
   const grants = engine.store ? engine.store.grants() : [];
-  const d = decide({ run: { role: r.role, provider: r.provider }, policy, grants, request, ctx: { commands: engine.config?.commands, ...ctx } });
+  const d = decide({ run: { role: r.role, provider: r.provider }, policy, grants, request, ctx: { commands: engine.config?.commands, state: engine.dir, ...ctx } });
   appendEvent(engine.dir, { kind: "permission", run: r.run, request: request.id ?? null, decision: d.decision, rule: d.rule, subject: d.subject }, now);
   if (d.decision === "pending") {
     if (r.state === "running") transition(engine.dir, r.run, "waiting", { note: `permission: ${d.subject}` }, now);

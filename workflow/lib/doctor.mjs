@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { AGY_SETTINGS_PATH, commandValueWarnings, isAgy, renderProblems, settingsSource, validateSettings, wildcardRules } from "./agysettings.mjs";
+import { AGY_SETTINGS_PATH, commandValueWarnings, effectiveSpec, isAgy, renderProblems, settingsSource, wildcardRules } from "./agysettings.mjs";
 import { EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
 import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, isWrapperDir, LEVEL, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
@@ -37,33 +37,27 @@ export function memoryCheck(rel, text) {
   return check("memory", !problems.length, problems.length ? `${rel}: ${problems.join("; ")}` : `${rel} within limits`, `prune or fix ${rel} (rules: the kit's workflow/spec/memory.md)`, oversize ? "warn" : "error");
 }
 
-// agy's permission rules for headless runs (issue #58). text: the file's content; source: "repository" or "kit".
-// A file that does not parse stops every agy run, so it fails; a bare wildcard or the kit's defaults only warn.
+// agy's permission rules for headless runs (issue #58). text: the file's content; source: "repository" (additions to
+// the kit's rules) or "kit". A file that does not parse or is not usable stops every agy run, so it fails; a bare
+// wildcard or a command value agy cannot match only warns.
 // rendered: problems rendering every role with this machine's values (renderProblems), [] when none.
-// commands: config.commands, whose values fill {test}, {setup} and {deploy}.
-export function agySettingsCheck(text, source, rendered = [], commands = {}) {
+// commands: config.commands, whose values fill {test}, {setup} and {deploy}; config: for the kit's rules.
+export function agySettingsCheck(text, source, rendered = [], commands = {}, config = {}) {
   const where = source === "kit" ? "the kit's agy rules" : AGY_SETTINGS_PATH;
-  let spec;
+  let spec, problems;
   try {
-    spec = JSON.parse(text);
+    ({ spec, problems } = effectiveSpec(text, source, config));
   } catch (e) {
     return check("agy.settings", false, `${where} does not parse: ${e.message}`, `fix the JSON in ${AGY_SETTINGS_PATH}`);
   }
-  const problems = validateSettings(spec);
   if (problems.length) return check("agy.settings", false, `${where}: ${problems.join("; ")}`, `fix ${AGY_SETTINGS_PATH} (docs/headless-permissions.md)`);
   if (rendered.length) return check("agy.settings", false, rendered.join("; "), `fix ${AGY_SETTINGS_PATH}, or set the command its placeholder names in your config`);
   const wild = wildcardRules(spec);
   const values = commandValueWarnings(spec, commands);
   if (wild.length) return check("agy.settings", false, `${where} allows everything with ${wild.join(", ")}`, `replace each with narrow rules (a path, or a command and subcommand) in ${AGY_SETTINGS_PATH}`, "warn");
   if (values.length) return check("agy.settings", false, values.join("; "), `split the command into plain commands, each its own rule in ${AGY_SETTINGS_PATH}`, "warn");
-  // A file from before the git-worktree group: its writers cannot run git add or commit in a linked worktree.
-  const noGit = Object.keys(spec.roles).filter((role) => {
-    const rules = spec.roles[role].flatMap((g) => spec.groups[g]?.allow || []);
-    return rules.includes("write_file({worktree})") && !rules.some((r) => r.startsWith("write_file(") && /\{git(dir|common)\}/.test(r));
-  });
-  if (noGit.length) return check("agy.settings", false, `${where}: ${noGit.join(", ")} can write the worktree but have no write_file({gitdir}) rule, so git add and git commit fail in a linked worktree`, `add the "git-worktree" group from the kit's workflow/templates/agy-settings.json to ${noGit.map((r) => `roles.${r}`).join(" and ")} in ${AGY_SETTINGS_PATH}`, "warn");
   if (source === "kit") return check("agy.settings", true, `the kit's agy rules, generated from the role policies (roles: ${Object.keys(spec.roles).join(", ")})`);
-  return check("agy.settings", true, `${AGY_SETTINGS_PATH} valid, roles: ${Object.keys(spec.roles).join(", ")}`);
+  return check("agy.settings", true, `the kit's agy rules with ${AGY_SETTINGS_PATH}'s additions, roles: ${Object.keys(spec.roles).join(", ")}`);
 }
 
 // Recommended design skills (designSkills): never required, so a missing one is a warning the overseer turns into a
@@ -249,7 +243,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   });
   if (runsAgy) {
     const { file, source, text } = settingsSource(root, config);
-    add(agySettingsCheck(text ?? read(file) ?? "", source, p.read ? [] : renderProblems(config, root), config.commands));
+    add(agySettingsCheck(text ?? read(file) ?? "", source, p.read ? [] : renderProblems(config, root), config.commands, config));
   }
   for (const target of allParticipatingTargets(config)) {
     let adapter;

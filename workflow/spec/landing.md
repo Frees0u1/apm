@@ -9,7 +9,7 @@ Its steps: take the merge lock for the PR's base, rebase, wait for the checks, m
 ## 1. Before the merge
 
 1. **The approval covers the head.** `git fetch origin`. The PR's head (`origin/<branch>`) must be a commit a maintainer approved after the newest phase marker: a maintainer's Approve review whose `commit_id` is that head (`gh api repos/{owner}/{repo}/pulls/<pr>/reviews`), or a maintainer's `/approve` newer than it. If the head moved after the approval (commits arrived, or an earlier land run pushed its rebase and stopped), or a maintainer asked for a change after it, do not merge: make the requested change (if any) and continue at step 5.
-2. **Take the merge lock** for the PR's base: `apm-flow merge-lock acquire --pr <pr> --base <base>` (`--base` defaults to `main`). The lock only orders landers on the same base, so two landings never rebase onto or merge into the same branch at once; it never waits for implementers, verifiers or other running agents. From here on, release it (`apm-flow merge-lock release --pr <pr> --base <base>`) whenever the run ends: after the cleanup (section 2), and on every hand-back without a merge. If it exits 3 (another landing still holds it after the timeout), hand back `failed`: nothing changed, the approval stands, and the overseer retries.
+2. **Take the merge lock** for the PR's base: `apm-flow merge-lock acquire --pr <pr> --base <base>` (`--base` defaults to the clone's default branch, `origin/HEAD`, else `main`). The lock only orders landers on the same base, so two landings never rebase onto or merge into the same branch at once; it never waits for implementers, verifiers or other running agents. From here on, release it (`apm-flow merge-lock release --pr <pr> --base <base>`) whenever the run ends: after the cleanup (section 2), and on every hand-back without a merge. If it exits 3 (another landing still holds it after the timeout), hand back `failed`: nothing changed, the approval stands, and the overseer retries.
 3. **Rebase.** In the PR's worktree, `git status --porcelain` prints nothing. Run `git reset --hard <approved commit>`, so the branch is exactly what was approved, then `git rebase origin/<default>`. Commits that only merged the default branch in are dropped, and their conflicts come back while the PR's own commits are replayed.
    - A conflict resolved without changing behavior keeps the approval: both sides' changes are kept, nothing else is edited. A conflict already resolved in an approved catch-up merge may be resolved the same way again.
    - A conflict that needs a decision: `git rebase --abort`, then hand back `needs-user` with the question.
@@ -27,7 +27,7 @@ Branch protection that dismisses stale approvals, or that requires approval of t
 
 A ready, same-repository PR targeting the default branch without an issue branch enters the same land queue once a maintainer approves its current head. Forks, drafts, PRs still marked Working, and PRs with changes requested do not enter via this path. An overseer or dispatcher gives the lander the real head and base branch names and the full approved SHA.
 
-Work in a separate detached worktree at the approved head. Fetch `refs/pull/<pr>/head` and check that it still resolves to the approved full SHA before starting. Use the PR's actual base branch, push `HEAD` back to its actual head branch with the lease against the approved SHA, and run `apm-flow ci <pr> --head <rebased-sha>` before the pinned merge. If the rebase cannot preserve behavior or the merge stops after pushing, ask for fresh approval on the PR. Record the run with `apm-flow report start --pr <pr>` and report directly on the PR with `issue: null`. There is no issue to close or relabel.
+Work in a separate detached worktree at the approved head. Fetch `refs/pull/<pr>/head` and check that it still resolves to the approved full SHA before starting. Use the PR's actual base branch, push `HEAD` back to its actual head branch with the lease against the approved SHA, and run `apm-flow ci <pr> --head <rebased-sha>` before the pinned merge. If the rebase cannot preserve behavior or the merge stops after pushing, ask for fresh approval on the PR. Report on the PR with `issue: null`; the engine records the run. There is no issue to close or relabel.
 
 ## 2. After the merge: clean up
 
@@ -43,11 +43,11 @@ A cleanup step that fails never reverts the merge: list the leftover in the clos
 
 ## 3. What the engine does with a landing
 
-When a lander's run ends with `done`, the engine asks GitHub for the PR's merge facts (`gh pr view <pr> --json state,mergeCommit,baseRefName,files`) on its next tick and:
+When a lander's run ends with `done`, the engine asks GitHub for the PR's merge facts (`gh pr view <pr> --json state,mergeCommit,baseRefName,files,changedFiles`; a PR with more than 100 files lists them from the paginated `pulls/<pr>/files` API) on its next tick and:
 
 - appends one `merged` event `{ repo, pr, issue, base, sha, files }` to `events.jsonl` and queues a `merged` signal (key `merged:pr-<pr>`) for the overseer and any other subscriber, once per PR and merged commit;
 - archives the Paseo agents of the issue's (or the PR's) runs that have ended; live runs of other issues are untouched;
-- when GitHub says the PR is not merged, queues a `run:<run>:not-merged` signal instead of an event.
+- when GitHub does not show the PR merged yet (a merge queue, auto-merge, API lag), looks again on the next ticks; after three checks it queues a `run:<run>:not-merged` signal instead of an event.
 
 Anything that should follow a merge (upgrading the machine that runs the kit, a deploy) subscribes to `merged` events; it is not part of landing. The APM repository's [maintainer checklist](../../.github/apm/post-merge.md) lists the upgrade steps a maintainer runs by hand until such a flow exists. `commands.deploy` is kept for that flow; the lander never runs it.
 

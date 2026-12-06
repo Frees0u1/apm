@@ -2,16 +2,25 @@
 // PR really merged, appends one `merged` event { repo, pr, issue, base, sha, files } to events.jsonl and queues a
 // `merged` signal, then archives the issue's ended agents. The `merged` event is the only hook v2 leaves for a
 // deploy flow; nothing in the kit consumes it. Each lander run is handled once (run.merged), and a failed attempt
-// (GitHub unreachable) is retried on the next tick.
+// (GitHub unreachable) is retried on the next tick. A `done` while GitHub does not show the merge yet (merge queue,
+// auto-merge, API lag) is checked again on the next MERGE_CHECKS - 1 ticks before it becomes a not-merged signal.
 import { appendEvent, readEvents } from "./store.mjs";
 import { isActive, listRuns, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 
+export const MERGE_CHECKS = 3;
+
 // The facts of a merged PR from gh: { merged, sha, base, files } (merged false while it is open or closed unmerged).
+// `gh pr view --json files` stops at 100 files; a larger PR's files come from the paginated REST list.
 export function ghMergedFacts(gh) {
   return (pr) => {
-    const p = gh.json("pr", "view", String(pr), "--json", "state,mergeCommit,baseRefName,files");
-    return { merged: p.state === "MERGED", sha: p.mergeCommit?.oid ?? null, base: p.baseRefName ?? null, files: (p.files || []).map((f) => f.path) };
+    const p = gh.json("pr", "view", String(pr), "--json", "state,mergeCommit,baseRefName,files,changedFiles");
+    let files = (p.files || []).map((f) => f.path);
+    if (p.state === "MERGED" && p.changedFiles > files.length) {
+      const pages = gh.json("api", `repos/{owner}/{repo}/pulls/${pr}/files?per_page=100`, "--paginate", "--slurp") || [];
+      files = pages.flat().map((f) => f.filename);
+    }
+    return { merged: p.state === "MERGED", sha: p.mergeCommit?.oid ?? null, base: p.baseRefName ?? null, files };
   };
 }
 
@@ -32,7 +41,14 @@ export async function recordLandings(engine, runs = listRuns(engine.dir)) {
     if (!engine.mergedFacts) break; // no source for the merged commit: try again when there is one
     const facts = await engine.mergedFacts(pr);
     if (!facts?.merged) {
-      // The report says done but GitHub does not show a merge: a signal for the overseer, and no event.
+      // GitHub may not show the merge yet: look again on the next ticks.
+      const checks = (r.mergeChecks || 0) + 1;
+      if (checks < MERGE_CHECKS) {
+        updateRun(engine.dir, r.run, { mergeChecks: checks }, now);
+        out.push({ run: r.run, pr, merged: false, retry: true });
+        continue;
+      }
+      // The report says done but GitHub still does not show a merge: a signal for the overseer, and no event.
       enqueue(engine.dir, { key: `run:${r.run}:not-merged`, kind: "run", text: `lander for PR #${pr} reported done, but the PR is not merged (run ${r.run})`, ref: r.ref }, now);
       updateRun(engine.dir, r.run, { merged: { at: new Date(now).toISOString(), skipped: "PR not merged" } }, now);
       out.push({ run: r.run, pr, merged: false });

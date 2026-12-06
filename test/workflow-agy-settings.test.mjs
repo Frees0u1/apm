@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import YAML from "yaml";
 import { agyKitSpec } from "../workflow/lib/policy.mjs";
-import { AGY_SETTINGS_PATH, gitDirs, isAgy, removeDirSettings, renderProblems, renderRules, settingsFor, settingsSource, validateSettings, wildcardRules, withSettings, writeRoleSettings } from "../workflow/lib/agysettings.mjs";
+import { additionProblems, AGY_SETTINGS_PATH, gitDirs, mergeSettings, isAgy, removeDirSettings, renderProblems, renderRules, settingsFor, settingsSource, validateSettings, wildcardRules, withSettings, writeRoleSettings } from "../workflow/lib/agysettings.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { agentRole } from "../workflow/lib/dispatch.mjs";
 import { agySettingsCheck } from "../workflow/lib/doctor.mjs";
@@ -16,7 +16,9 @@ import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=octocat", "-c", "user.email=octocat@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
 const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
-const shipped = { kit: agyKitSpec(), repository: read(path.join(PACKAGE_ROOT, AGY_SETTINGS_PATH)) };
+const ownFile = read(path.join(PACKAGE_ROOT, AGY_SETTINGS_PATH));
+// This repository's file only adds to the kit's rules; "repository" is the effective result.
+const shipped = { kit: agyKitSpec(), repository: mergeSettings(agyKitSpec(), ownFile) };
 const vars = { repo: "/r", worktree: "/r/.worktrees/issue-1", state: "/s", skills: "/k", test: "npm test", setup: "npm ci", deploy: "" };
 
 test("agy settings: the kit's defaults and this repository's file are valid, narrow, and keep the verifier read-only", () => {
@@ -30,7 +32,7 @@ test("agy settings: the kit's defaults and this repository's file are valid, nar
       for (const wide of ["command(gh api)", "command(git diff)", "command(git show)", "command(git log)", "command(git grep)"]) assert.ok(!allow.includes(wide), `${name} ${role} ${wide}`);
       assert.ok(!allow.some((r) => r.startsWith("write_file(")), `${name} ${role} writes`);
       // The kit's review policy (verifier, reviewer) runs the repository's tests; nothing else runs code or writes.
-      const tests = name === "kit" && role !== "planner" ? ["command(npm test)", "command(npm ci)"] : [];
+      const tests = role !== "planner" ? ["command(npm test)", "command(npm ci)"] : [];
       assert.ok(!allow.some((r) => !tests.includes(r) && /^command\((npm|node|git (push|commit)|gh pr (create|merge))\b/.test(r)), `${name} ${role} runs code or writes`);
     }
     for (const role of ["implementer", "lander"]) {
@@ -180,17 +182,21 @@ test("agy settings: written per role and directory with real absolute paths, fro
     // The kit's only deny rules are the apm-flow sub-commands the command manifest keeps from the role.
     assert.ok((permissions.deny || []).every((r) => r.startsWith("command(apm-flow ")));
     assert.ok(permissions.deny.includes("command(apm-flow merge-lock acquire)") && permissions.deny.includes("command(apm-flow profile use)"));
-    // Another role in the same directory gets its own file; the repository's file wins over the kit's.
+    // Another role in the same directory gets its own file; the repository's file adds to the kit's rules.
     fs.mkdirSync(path.join(root, ".github", "apm"), { recursive: true });
-    fs.writeFileSync(path.join(root, AGY_SETTINGS_PATH), JSON.stringify({ groups: { r: { allow: ["read_file({worktree})"], deny: ["command(sudo)"] } }, roles: { verifier: ["r"], reviewer: ["r"], planner: ["r"], implementer: [], lander: ["r"] } }));
+    fs.writeFileSync(path.join(root, AGY_SETTINGS_PATH), JSON.stringify({ groups: { r: { allow: ["command(make check)"], deny: ["command(sudo)"] } }, roles: { verifier: ["r"] } }));
     const verifier = writeRoleSettings(config, "verifier", wt);
     assert.notEqual(verifier, file);
-    assert.deepEqual(read(verifier), { permissions: { allow: [`read_file(${path.join(real, ".worktrees", "issue-1")})`], deny: ["command(sudo)"] } });
-    assert.deepEqual(read(writeRoleSettings(config, "implementer", wt)), { permissions: { allow: [] } });
+    const v = read(verifier).permissions;
+    assert.ok(v.allow.includes("command(make check)") && v.deny.includes("command(sudo)") && v.allow.includes(`read_file(${real})`));
+    assert.ok(v.allow.includes("command(git status)") && v.allow.includes("command(apm-flow identity check)")); // the kit's rules stay
+    assert.ok(!read(writeRoleSettings(config, "implementer", wt)).permissions.allow.includes("command(make check)"));
     assert.throws(() => writeRoleSettings(config, "setup", wt), /no rules for role "setup"/);
-    // A file without a role is refused before any run uses it.
-    fs.writeFileSync(path.join(root, AGY_SETTINGS_PATH), JSON.stringify({ groups: { r: { allow: [] } }, roles: { verifier: ["r"] } }));
-    assert.throws(() => writeRoleSettings(config, "verifier", wt), /roles has no entry for implementer, lander, reviewer, planner/);
+    // A file that redefines a kit group, or gives a role an apm-flow command the manifest keeps from it, is refused.
+    fs.writeFileSync(path.join(root, AGY_SETTINGS_PATH), JSON.stringify({ groups: { read: { allow: ["read_file(/)"] } } }));
+    assert.throws(() => writeRoleSettings(config, "verifier", wt), /groups\.read redefines the kit's group/);
+    fs.writeFileSync(path.join(root, AGY_SETTINGS_PATH), JSON.stringify({ groups: { r: { allow: ["command(apm-flow report post)"] } }, roles: { implementer: ["r"] } }));
+    assert.throws(() => writeRoleSettings(config, "implementer", wt), /apm-flow command the command manifest does not give the implementer/);
     // Doctor renders every role on this machine: a deny rule with an empty placeholder fails there, not mid-dispatch.
     const roles = Object.fromEntries(["implementer", "lander", "verifier", "reviewer", "planner"].map((r) => [r, ["d"]]));
     fs.writeFileSync(path.join(root, AGY_SETTINGS_PATH), JSON.stringify({ groups: { d: { allow: [], deny: ["command({deploy})"] } }, roles }));
@@ -212,7 +218,7 @@ test("agy settings: written per role and directory with real absolute paths, fro
 });
 
 test("doctor: agy.settings fails on a file that does not parse, warns on wildcards and on the kit's defaults", () => {
-  const ok = JSON.stringify(shipped.repository);
+  const ok = JSON.stringify(ownFile);
   assert.equal(agySettingsCheck(ok, "repository").ok, true);
   const broken = agySettingsCheck("{", "repository");
   assert.equal(broken.ok, false);
@@ -225,7 +231,10 @@ test("doctor: agy.settings fails on a file that does not parse, warns on wildcar
   const chained = agySettingsCheck(ok, "repository", [], { setup: "npm ci && npm run build" });
   assert.deepEqual([chained.ok, chained.level], [false, "warn"]);
   assert.match(chained.detail, /commands\.setup "npm ci && npm run build" is not one plain command/);
-  assert.equal(agySettingsCheck(ok, "repository", [], { test: "npm test && npm run lint", setup: "npm ci" }).ok, true); // this file lists its tests, no {test}
+  // A repository file grants an apm-flow command only where the command manifest does (03 3.6).
+  const post = agySettingsCheck(JSON.stringify({ groups: { x: { allow: ["command(apm-flow report post)"] } }, roles: { lander: ["x"] } }), "repository");
+  assert.deepEqual([post.ok, post.level], [false, "error"]);
+  assert.match(post.detail, /does not give the lander/);
   // The kit's rules are generated from the role policies: valid, and no longer a warning.
   const kit = agySettingsCheck(JSON.stringify(shipped.kit), "kit");
   assert.equal(kit.ok, true, kit.detail);
@@ -238,9 +247,8 @@ test("agy settings: command rules and filesystem rules are separate groups, and 
   const dirs = { ...vars, gitdir: "/r/.git/worktrees/issue-1", gitcommon: "/r/.git" };
   for (const [name, spec] of Object.entries(shipped)) {
     const fs_ = (allow) => allow.filter((r) => /^(read_file|write_file)\(/.test(r));
-    // The git-worktree group holds only write_file rules; the write group holds no filesystem path but the worktree.
-    // (The kit's generated rules group by capability: write is the worktree alone, git its commands and directories.)
-    const gitGroup = name === "kit" ? spec.groups.git.allow.filter((r) => r.startsWith("write_file(")) : spec.groups["git-worktree"].allow;
+    // The kit's generated rules group by capability: write is the worktree alone, git its commands and directories.
+    const gitGroup = spec.groups.git.allow.filter((r) => r.startsWith("write_file("));
     assert.ok(gitGroup.length && gitGroup.every((r) => /^write_file\(\{git(dir|common)\}/.test(r)), name);
     assert.ok(spec.groups.write.allow.filter((r) => r.startsWith("write_file(")).every((r) => r === "write_file({worktree})"), name);
     for (const role of ["implementer", "lander"]) {
@@ -249,14 +257,13 @@ test("agy settings: command rules and filesystem rules are separate groups, and 
       // Not the whole .git (config and hooks run code outside the sandbox), and never an App key directory.
       assert.ok(!allow.includes("write_file(/r/.git)") && !allow.some((r) => r.startsWith("write_file(") && /config|hooks|\.config\/apm/.test(r)), `${name} ${role}`);
       // Only the lander takes the merge lock (the kit allows everyone `merge-lock status` and denies acquire).
-      if (name === "kit") assert.equal(deny.includes("command(apm-flow merge-lock acquire)"), role !== "lander", `${name} ${role} merge-lock`);
-      else assert.equal(allow.includes("command(apm-flow merge-lock)"), role === "lander", `${name} ${role} merge-lock`);
+      assert.equal(deny.includes("command(apm-flow merge-lock acquire)"), role !== "lander", `${name} ${role} merge-lock`);
     }
     for (const role of ["verifier", "reviewer", "planner"]) {
       const { allow } = renderRules(spec, role, dirs);
       assert.deepEqual(fs_(allow).filter((r) => r.startsWith("write_file(")), [], `${name} ${role} writes`);
       assert.ok(allow.includes("command(apm-flow identity check)"), `${name} ${role} identity check`);
-      for (const r of ["command(apm-flow issue-state)", "command(apm-flow pr-label)", ...(name === "kit" ? [] : ["command(apm-flow merge-lock)"])]) assert.ok(!allow.includes(r), `${name} ${role} ${r}`);
+      for (const r of ["command(apm-flow issue-state)", "command(apm-flow pr-label)"]) assert.ok(!allow.includes(r), `${name} ${role} ${r}`);
     }
     // Outside a git checkout the git rules are left out rather than rendered empty.
     const none = renderRules(spec, "implementer", { ...dirs, gitdir: "", gitcommon: "" }).allow;
@@ -264,10 +271,17 @@ test("agy settings: command rules and filesystem rules are separate groups, and 
   }
 });
 
-test("agy settings: a repository file written before git-worktree still validates and renders unchanged", () => {
-  const old = { groups: { read: { allow: ["read_file({repo})"] }, write: { allow: ["write_file({worktree})", "command(git commit)"] } }, roles: { verifier: ["read"], reviewer: ["read"], planner: ["read"], implementer: ["read", "write"], lander: ["read", "write"] } };
-  assert.deepEqual(validateSettings(old), []);
-  assert.deepEqual(renderRules(old, "implementer", { ...vars, gitdir: "/x", gitcommon: "/y" }).allow, ["read_file(/r)", "write_file(/r/.worktrees/issue-1)", "command(git commit)"]);
+test("agy settings: this repository's file adds only its checks, and every apm-flow command it grants is the manifest's", () => {
+  assert.deepEqual(additionProblems(ownFile, agyKitSpec()), []);
+  // Nothing of the kit's is named again: no kit group, no apm-flow command by hand.
+  assert.ok(Object.keys(ownFile.groups).every((g) => !Object.hasOwn(agyKitSpec().groups, g)));
+  assert.doesNotMatch(JSON.stringify(ownFile.groups), /command\(apm-flow /);
+  for (const role of ["implementer", "lander"]) {
+    const allow = renderRules(shipped.repository, role, vars).allow;
+    for (const r of ["command(npm test)", "command(npm run typecheck)", "command(node bin/apm-flow.mjs lint)"]) assert.ok(allow.includes(r), `${role} ${r}`);
+    // Workers never post their own report (the engine publishes it).
+    assert.ok(!allow.includes("command(apm-flow report post)") && !allow.includes("command(apm-flow report)"), role);
+  }
 });
 
 test("agy settings: a linked worktree's git directories are real paths (also in the primary checkout, and empty outside git)", () => {
@@ -290,11 +304,9 @@ test("agy settings: a linked worktree's git directories are real paths (also in 
   }
 });
 
-test("doctor: an agy file without git-worktree warns that git commit fails in a linked worktree", () => {
-  const old = { groups: { read: { allow: ["read_file({repo})"] }, write: { allow: ["write_file({worktree})"] } }, roles: { verifier: ["read"], reviewer: ["read"], planner: ["read"], implementer: ["read", "write"], lander: ["read", "write"] } };
-  const c = agySettingsCheck(JSON.stringify(old), "repository");
-  assert.equal(c.ok, false);
-  assert.equal(c.level, "warn");
-  assert.match(c.detail, /implementer, lander can write the worktree/);
-  assert.equal(agySettingsCheck(JSON.stringify(shipped.repository), "repository").ok, true);
+test("doctor: a repository file is checked as additions to the kit's rules", () => {
+  const c = agySettingsCheck(JSON.stringify({ groups: { git: { allow: [] } } }), "repository");
+  assert.deepEqual([c.ok, c.level], [false, "error"]);
+  assert.match(c.detail, /groups\.git redefines the kit's group/);
+  assert.match(agySettingsCheck(JSON.stringify(ownFile), "repository").detail, /kit's agy rules with \.github\/apm\/agy-settings\.json's additions/);
 });

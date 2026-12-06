@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { acquire, activeLock, activeLocks, releaseLock, STALE_MS, takeLock } from "../workflow/lib/mergelock.mjs";
+import { acquire, activeLock, activeLocks, defaultBase, releaseLock, STALE_MS, takeLock } from "../workflow/lib/mergelock.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "apm-mergelock-"));
 
@@ -51,4 +52,42 @@ test("merge lock: acquire waits only for another lander's turn, never for other 
   const r = await acquire(dir, { pr: 2, timeoutMs: 30, intervalMs: 5 });
   assert.equal(r.ok, true);
   assert.equal(r.lock.fleet, undefined);
+});
+
+// Separate processes taking the lock at the same moment (05 5.4): the read-modify-write of merge-lock.json runs under
+// a mutex, so a lander never drops another base's lock and two landers on one base never both acquire.
+const MOD = new URL("../workflow/lib/mergelock.mjs", import.meta.url).href;
+const racer = (dir, pr, base, start) =>
+  new Promise((resolve, reject) => {
+    const code = `const m = await import(${JSON.stringify(MOD)}); while (Date.now() < ${start}); const r = m.takeLock(${JSON.stringify(dir)}, { pr: ${pr}, base: ${JSON.stringify(base)} }); process.stdout.write(JSON.stringify(r.ok));`;
+    execFile(process.execPath, ["--input-type=module", "-e", code], (err, out) => (err ? reject(err) : resolve(JSON.parse(out))));
+  });
+
+test("merge lock: concurrent acquires on one base give exactly one lock", async () => {
+  const dir = tmp();
+  const start = Date.now() + 400;
+  const oks = await Promise.all([1, 2, 3, 4].map((pr) => racer(dir, pr, "main", start)));
+  assert.equal(oks.filter(Boolean).length, 1);
+  assert.equal(activeLocks(dir).length, 1);
+  assert.equal(activeLock(dir).pr, [1, 2, 3, 4][oks.indexOf(true)]);
+});
+
+test("merge lock: concurrent acquires on different bases keep every base's lock", async () => {
+  const dir = tmp();
+  const start = Date.now() + 400;
+  const bases = ["main", "release-1", "release-2", "release-3", "release-4", "release-5"];
+  const oks = await Promise.all(bases.map((b, i) => racer(dir, i + 1, b, start)));
+  assert.deepEqual(oks, bases.map(() => true));
+  assert.deepEqual(activeLocks(dir).map((l) => l.base).sort(), [...bases].sort());
+});
+
+test("merge lock: --base defaults to the clone's default branch (origin/HEAD), else main", () => {
+  const dir = tmp();
+  const git = (...a) => execFileSync("git", a, { cwd: dir, stdio: "ignore" });
+  assert.equal(defaultBase(dir), "main");
+  git("init", "-q", "-b", "trunk");
+  git("-c", "user.name=a", "-c", "user.email=a@example.invalid", "commit", "-q", "--allow-empty", "-m", "x");
+  git("update-ref", "refs/remotes/origin/trunk", "HEAD");
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+  assert.equal(defaultBase(dir), "trunk");
 });

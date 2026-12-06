@@ -44,9 +44,9 @@ Every `apm-flow` command declares the capabilities it needs and the roles that m
 
 - **claude, codebuddy:** `{ permissions: { allow, deny } }` tool rules. A policy without `write`, `push` or `merge` denies those tools outright; `apm-flow` commands the manifest withholds from the role are denied.
 - **codex:** sandbox arguments: `--sandbox read-only` without `write`, else `workspace-write` with network and the repository's git directory writable.
-- **agy:** `action(target)` rules; the kit's agy settings (`apm-<role>` groups) are generated from the same policies.
+- **agy:** `action(target)` rules; the kit's agy settings (`apm-<role>` groups) are generated from the same policies. A repository's `.github/apm/agy-settings.json` only adds to them: its own groups (its check commands) and the groups each role gets on top of the kit's. It may not redefine a kit group, and an `apm-flow` command it gives a role must be one the manifest gives that role (`apm-flow doctor` and every agy run refuse the file otherwise).
 
-Writers run in mode `accept-edits`; read-only roles in `auto` (`plan` on agy). An allow rule whose placeholder is empty is left out. Problems (an unknown capability, a provider without a compiler) are listed, never guessed around. `apm-flow permissions policy [<role>] [--provider <p>] [--json]` prints the compiled result; `apm-flow permissions init <provider>` prints an example generated from the policies.
+Writers run in mode `accept-edits`; read-only roles in `auto` (`plan` on agy). `auto` cannot widen a read-only role: its compiled settings deny `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `git push` and `gh pr merge`, and a deny rule wins in every mode. `dispatch.permissionMode` is not read here: engine runs take their mode from the role policy. An allow rule whose placeholder is empty is left out. Problems (an unknown capability, a provider without a compiler) are listed, never guessed around. `apm-flow permissions policy [<role>] [--provider <p>] [--json]` prints the compiled result; `apm-flow permissions init <provider>` prints an example generated from the policies.
 
 ## 4. The permission broker
 
@@ -56,7 +56,13 @@ For each Paseo permission request of an APM run (`agent.permission.before`), the
 - **deny (rule):** clearly forbidden for the role: a capability in `write`, `git`, `push`, `gh-write`, `merge`, `primary` that the policy lacks, or an `apm-flow` command the manifest withholds. The rule is named (`policy:review/no-write`, `manifest:merge-lock acquire`) in the deny message Paseo passes to the agent;
 - **pending:** anything else: unclassified commands, joined or hidden shell commands (`&&`, `|`, `$(...)`), questions and plan approvals.
 
-A pending request marks the run `waiting` and queues a `permission` signal (`permission:<run>:<request id>`) for the maintainer. Their "Always allow" writes a grant `{ id, role, pattern, by, at, provider? }` to `permissions.yml` (applied under every profile; `apm-flow permissions ls|revoke`). The pattern is the request's first two words and `*` (`npm view *`).
+How requests are read:
+
+- **`read`** is reading the run's worktree, the repository and the APM state directory, nothing else. A `Read`, `Grep`, `Glob` or `LS` of another path (the App key under `~/.config/apm`, `~/.paseo`) is pending. A read command (`cat`, `head`, `tail`, `wc`, `ls`, `grep`, `rg`, `stat`, `file`, `diff`, read-only `git`) is a read only when every path argument (relative ones from the worktree, an option's attached value included) lies inside those directories and none uses `~`, `$` or a backtick. `find` is never a read (`-delete`, `-exec`), nor are `git --output`, `git diff --no-index` and `rg --pre`.
+- **`gh-read`** never carries `--jq`, `-q`, `--template`, `-t` or `--web`: a jq filter or template can print `GH_TOKEN`. `gh api` is a read only as a GET without fields: `-X`/`--method` other than GET, `-f`, `-F` (also attached, `-fbody=x`), `--field`, `--raw-field` and `--input` make it `gh-write`.
+- **A grant** is a command glob, and a glob's `*` would span `&&`, `;`, `|` and `$(`; so a joined or hidden command is covered only by a grant whose pattern is exactly that command line.
+
+A pending request marks the run `waiting` and queues a `permission` signal (`permission:<run>:<request id>`) for the maintainer. Their "Always allow" writes a grant `{ id, role, pattern, by, at, provider? }` to `permissions.yml` (applied under every profile; `apm-flow permissions ls|revoke`). The proposed pattern is the request's first two words and `*` (`npm view *`) only for a command the broker has no capability for whose second word is a sub-command; anything else (`rm -rf /tmp/x`, `git push origin x`, a joined command, an edit or read) is recorded exactly. The maintainer may record another pattern. Moving the run back from `waiting` to `running` after "Allow once" or "Always allow" is the Paseo backend's (W2; [engine.md](engine.md)).
 
 ## 5. Preflight
 
