@@ -119,14 +119,14 @@ test("resolve: kit -> repo -> local profile -> runtime, with a source per value;
   assert.deepEqual(r.profile, { name: "mine" });
   assert.deepEqual(r.layers.map((l) => l.layer), ["kit", "repo", "profile", "runtime"]);
   assert.equal(r.config.dispatch.maxImplementers, 1);
-  assert.equal(r.config.dispatch.timeoutMinutes, 240);
+  assert.equal(r.config.verifier.timeoutMinutes, 20);
   assert.equal(r.config.report.language, "zh-CN");
   assert.deepEqual(r.config.review.providers, [], "the template's values do not apply");
   const e = explain(r, "dispatch.maxImplementers");
   assert.deepEqual(e.chain.map((s) => [s.layer, s.value]), [["kit", 5], ["repo", 4], ["runtime", 1]]);
   assert.equal(badge(e.chain.at(-1)), "override until 2026-12-06T18:00:00Z");
   assert.equal(badge(r.sources.get("report.language").at(-1)), "profile:mine");
-  assert.equal(badge(r.sources.get("dispatch.cooldownMinutes").at(-1)), "kit");
+  assert.equal(badge(r.sources.get("verifier.timeoutMinutes").at(-1)), "kit");
   assert.ok(explain(r, "dispatch").leaves["dispatch.provider"]);
   // A template resolves on its own (profile diff <name> repo:<template>).
   assert.deepEqual(resolveConfig(store, { profile: "repo:claude-only", runtime: false }).config.review.providers, ["claude"]);
@@ -221,7 +221,7 @@ test("store: concurrent profile edits from several processes all land", async ()
   const { env, store } = setup();
   store.writeProfileText("fast", "# mine\ndispatch:\n  maxImplementers: 3\n", { by: "alice" });
   const storeUrl = new URL("../workflow/lib/config/store.mjs", import.meta.url).href;
-  const edits = [["dispatch.timeoutMinutes", 60], ["dispatch.cooldownMinutes", 5], ["quota.enabled", true], ["quota.pausePercent", 80], ["report.language", "zh-CN"], ["schedule.intervalMinutes", 7]];
+  const edits = [["verifier.timeoutMinutes", 30], ["dispatch.backlog.quotaPercent", 60], ["quota.enabled", true], ["quota.pausePercent", 80], ["report.language", "zh-CN"], ["schedule.intervalMinutes", 7]];
   const { spawn } = await import("node:child_process");
   const run = ([key, value]) =>
     new Promise((resolve, reject) => {

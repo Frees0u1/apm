@@ -4,10 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, issueFromDir, parseSince, priceFor, readClaude, readRunLog, recordRun } from "../workflow/lib/stats.mjs";
-import { agentResult, usageRecord } from "../workflow/lib/dispatch.mjs";
-import { parseAgyResult, requestsResult, resolveProvider, withResultFormat } from "../workflow/lib/providers.mjs";
-import { isRateLimited } from "../workflow/lib/protocol.mjs";
+import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, issueFromDir, parseSince, priceFor, readClaude } from "../workflow/lib/stats.mjs";
 
 const user = (t, text, extra = {}) => ({ type: "user", timestamp: t, message: { role: "user", content: text }, ...extra });
 const toolResult = (t) => ({ type: "user", timestamp: t, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "x", content: "ok" }] } });
@@ -160,9 +157,9 @@ test("stats: reads the primary checkout, its worktrees and their subagents, and 
   assert.equal(runs.length, 5);
   const config = { root: `${root}/.worktrees/issue-9`, worktreeDir: ".worktrees", stats: { prices: {} } };
   // Run from a worktree, the caller passes the primary checkout as root.
-  assert.equal(collect(config, { projects, sessions: path.join(tmp, "none"), runLog: path.join(tmp, "none.jsonl") }).length, 1);
-  assert.equal(collect(config, { root, projects, sessions: path.join(tmp, "none"), runLog: path.join(tmp, "none.jsonl") }).length, 5);
-  assert.equal(collect(config, { root, projects, sessions: path.join(tmp, "none"), runLog: path.join(tmp, "none.jsonl"), since: Date.parse("2026-12-04T10:04:00Z") }).length, 2); // runs ending since then: the verifier and #9
+  assert.equal(collect(config, { projects, sessions: path.join(tmp, "none") }).length, 1);
+  assert.equal(collect(config, { root, projects, sessions: path.join(tmp, "none") }).length, 5);
+  assert.equal(collect(config, { root, projects, sessions: path.join(tmp, "none"), since: Date.parse("2026-12-04T10:04:00Z") }).length, 2); // runs ending since then: the verifier and #9
   assert.deepEqual(group(runs, "role").map((r) => r.key), ["overseer", "implementer", "verifier", "reviewer"]);
   assert.deepEqual(group(runs, "issue").map((r) => r.key).sort(), ["#27", "#9", "-"].sort());
   fs.rmSync(tmp, { recursive: true, force: true });
@@ -183,87 +180,4 @@ test("stats: stats.prices is checked in the config", () => {
   assert.match(parseConfig(`${base}stats:\n  prices:\n    gpt-6.1-sol: {input: cheap}\n`).errors.join("\n"), /stats\.prices\.gpt-6\.1-sol/);
   assert.match(parseConfig(`${base}stats:\n  prices:\n    m: {input: 1, output: 1, cachedInput: 1}\n`).errors.join("\n"), /stats\.prices\.m/);
   assert.match(parseConfig(`${base}stats: [1]\n`).errors.join("\n"), /stats: a mapping/);
-});
-
-const agyLine = (response, usage = { input_tokens: 20000, output_tokens: 300, thinking_tokens: 50, cache_read_tokens: 16000, total_tokens: 20350 }) =>
-  JSON.stringify({ conversation_id: "c-1", status: "SUCCESS", response, duration_seconds: 125.5, num_turns: 7, usage });
-
-test("stats: agy's JSON result gives the agent's text and its usage", () => {
-  const report = 'Done.\n```apm-report\n{"v":1}\n```';
-  const r = parseAgyResult(`warming up\n${agyLine(report)}\n`);
-  assert.equal(r.text, `warming up\n${report}`); // the response last, for the blocker snippet
-  assert.equal(r.notes, "warming up");
-  assert.deepEqual(r.run.tokens, { input: 4000, output: 350, cacheRead: 16000, cacheWrite: 0, cacheWrite1h: 0 }); // cache reads are inside input_tokens
-  assert.deepEqual([r.run.id, r.run.status, r.run.durationSeconds, r.run.turns], ["c-1", "SUCCESS", 125.5, 7]);
-  assert.equal(parseAgyResult("killed by the timeout\n{not json").run, null);
-  assert.equal(parseAgyResult('{"other": 1}').run, null);
-  assert.equal(parseAgyResult(`${agyLine(report)}\n{"usage": {"input_tokens": 1}}`).run.id, "c-1"); // a stray JSON line after the result is not it
-  // A failed run: the status and error come last, where the rate-limit check looks.
-  const limited = parseAgyResult(JSON.stringify({ status: "ERROR", response: "", error: "Quota exceeded, try again at 11:18 PM", usage: {} }));
-  assert.equal(limited.text, "agy status ERROR: Quota exceeded, try again at 11:18 PM");
-  assert.ok(isRateLimited(limited.text));
-  // A result printed over several lines.
-  const pretty = parseAgyResult(`note\n${JSON.stringify({ status: "SUCCESS", response: report, usage: { input_tokens: 5, output_tokens: 1 } }, null, 2)}`);
-  assert.equal(pretty.text, `note\n${report}`);
-  // A result after a stderr message without a newline, and a pretty result followed by more output.
-  assert.equal(parseAgyResult(`Working...\r${agyLine(report)}`).run.id, "c-1");
-  assert.equal(parseAgyResult(`warn: config {x} ignored${agyLine(report)}`).text, `warn: config {x} ignored\n${report}`);
-  const trailing = parseAgyResult(`${JSON.stringify({ status: "SUCCESS", response: report, usage: {} }, null, 2)}\nbye`);
-  assert.equal(trailing.text, `bye\n${report}`);
-  assert.equal(pretty.run.tokens.input, 5);
-  // The flag is added once, and not over a command that already sets it.
-  const agy = resolveProvider({ providers: {} }, "agy:gemini");
-  assert.deepEqual(withResultFormat(["agy", "-p", "x"], agy), ["agy", "-p", "x", "--output-format", "json"]);
-  assert.deepEqual(withResultFormat(["agy", "-p", "x", "--output-format=text"], agy), ["agy", "-p", "x", "--output-format=text"]);
-  assert.deepEqual(withResultFormat(["agy", "-o", "text", "-p", "x"], agy), ["agy", "-o", "text", "-p", "x"]);
-  assert.deepEqual(withResultFormat(["agy", "-otext", "-p", "x"], agy), ["agy", "-otext", "-p", "x"]);
-  assert.deepEqual(withResultFormat(["/opt/bin/agy", "-p", "x"], agy), ["/opt/bin/agy", "-p", "x", "--output-format", "json"]);
-  assert.deepEqual(withResultFormat(["my-agy-wrapper", "x"], agy), ["my-agy-wrapper", "x"]); // a wrapper script is left alone
-  assert.deepEqual(withResultFormat(["agy.cmd", "x"], agy), ["agy.cmd", "x", "--output-format", "json"]);
-  assert.ok(requestsResult(["agy", "--output-format", "json"], agy) && requestsResult(["agy", "-o=json"], agy));
-  assert.ok(!requestsResult(["agy", "-o", "text"], agy) && !requestsResult(["my-agy-wrapper", "x"], agy));
-  assert.deepEqual(withResultFormat(["agy", "-p", "--", "x"], agy), ["agy", "-p", "--output-format", "json", "--", "x"]);
-  assert.deepEqual(withResultFormat(["claude", "-p", "x"], resolveProvider({ providers: {} }, "claude")), ["claude", "-p", "x"]);
-  // A user's command override keeps the built-in result format.
-  assert.ok(resolveProvider({ providers: { agy: { command: ["agy", "-p", "{prompt}"] } } }, "agy").result.parse);
-});
-
-test("stats: the dispatcher records an agy run in runs.jsonl, and stats counts it once", () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-stats-"));
-  const logFile = path.join(tmp, "run.log");
-  const report = '```apm-report\n{"v":1,"role":"implementer"}\n```';
-  // The result line is longer than the 40000-character tail runAgent returns, so it is read from the whole log.
-  fs.writeFileSync(logFile, `${agyLine(`${"x".repeat(50000)}\n${report}`)}\n`);
-  const agy = resolveProvider({ providers: {} }, "agy:gemini");
-  const asked = ["agy", "-p", "x", "--output-format", "json"];
-  const { output, run } = agentResult(agy, logFile, "tail only", asked);
-  assert.ok(output.endsWith(report));
-  assert.equal(agentResult(resolveProvider({ providers: {} }, "claude"), logFile, "plain", ["claude"]).output, "plain");
-  assert.match(fs.readFileSync(logFile, "utf8"), /--- agy response ---\n/); // the log reads as text too
-  const killed = path.join(tmp, "killed.log");
-  fs.writeFileSync(killed, "working\n");
-  assert.deepEqual(agentResult(agy, killed, "working", asked), { output: "working\nagy printed no JSON result (killed by the timeout, or it crashed); its usage is not recorded.", notes: "", run: null });
-  assert.deepEqual(agentResult(agy, killed, "working", ["my-agy-wrapper", "x"]), { output: "working", notes: "", run: null }); // a text-mode command is read as text
-  const job = { phase: "implement", issue: 51, model: "gemini-4-neon-high" };
-  const rec = usageRecord(job, agy, run, { start: "2026-12-05T10:00:00.000Z", end: "2026-12-05T10:03:00.000Z", pr: 60 });
-  assert.deepEqual([rec.provider, rec.pool, rec.model, rec.role, rec.phase, rec.issue, rec.pr], ["agy", "gemini", "gemini-4-neon-high", "implementer", "implement", 51, 60]);
-  const runLog = path.join(tmp, "state", "runs.jsonl");
-  recordRun(runLog, rec);
-  recordRun(runLog, { ...rec, phase: "land", role: "lander", model: null, start: "2026-11-01T10:00:00.000Z", end: "2026-11-01T10:10:00.000Z", durationSeconds: null });
-  recordRun(runLog, { ...rec, provider: "claude" }); // read from its transcripts instead
-  fs.appendFileSync(runLog, "not json\n");
-  const prices = { "gemini-4-neon": { input: 2, output: 12, cacheRead: 0.2 } };
-  const runs = readRunLog(runLog, { prices });
-  assert.equal(runs.length, 2);
-  const [impl, land] = runs;
-  assert.deepEqual([impl.provider, impl.role, impl.issue, impl.pr, impl.label, impl.messages, impl.activeMs], ["agy", "implementer", 51, 60, "agy:gemini", 7, 125500]);
-  // input 4000 at 2, output 350 at 12, cache read 16000 at 0.2: 8000 + 4200 + 3200 per million
-  assert.equal(impl.costUsd, 0.0154);
-  assert.deepEqual([land.role, land.activeMs, land.costUsd, land.unpriced], ["lander", 600_000, null, ["agy"]]); // no model: unpriced, time from start and end
-  assert.equal(readRunLog(runLog, { since: Date.parse("2026-12-01") }).length, 1);
-  assert.equal(readRunLog(path.join(tmp, "missing.jsonl")).length, 0);
-  const config = { root: "/x/repo", worktreeDir: ".worktrees", stats: { prices } };
-  const all = collect(config, { projects: path.join(tmp, "none"), sessions: path.join(tmp, "none"), runLog });
-  assert.deepEqual(group(all, "provider").map((r) => [r.key, r.runs]), [["agy", 2]]);
-  fs.rmSync(tmp, { recursive: true, force: true });
 });

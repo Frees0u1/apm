@@ -1,8 +1,6 @@
 // Repository operations behind the CLI: label sync/check, audit, native Status, pool, PR state.
-import path from "node:path";
 import { checkIssues, describeStep, labelDrift, planSync } from "./labels.mjs";
 import { branchFor, issueFromBranch, marker, pickIssue, PR_STATES, STATES, tickChecklist } from "./protocol.mjs";
-import { numbersIn, stateDir } from "./state.mjs";
 import { backlogOf } from "./status.mjs";
 import { syncVerdict } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
@@ -125,9 +123,9 @@ export const sizeMark = (issue, catalog) => {
 // What the overseer may dispatch: PendingPick issues not yet dispatched or deferred, then, with capacity left over
 // and budget ({ ok, note } from backlogBudget), ranked Backlog candidates. Returns { items, notes }.
 export function pool(config, gh, budget) {
-  const dir = stateDir(config.root);
   const issues = gh.openIssues();
-  const skip = new Set([...numbersIn(path.join(dir, "handled.txt")), ...numbersIn(path.join(dir, "deferred.txt")), ...deferredIssues(config.root, { issues })]);
+  // Deferrals are runtime entries (apm-flow defer); a deferral whose label condition is met no longer counts.
+  const skip = new Set(deferredIssues(config.root, { issues }));
   const pending = issues.filter((i) => names(i).includes("PendingPick") && !skip.has(i.number));
   const picks = pending.map((i) => `#${i.number} ${i.title}${sizeMark(i, config.labels)}`);
   // Only dispatchable PendingPick issues hold capacity; one waiting on an open issue does not keep Backlog out.

@@ -14,7 +14,7 @@ export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer",
 export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
-export const SCHEDULE_JOBS = ["dispatch", "report", "audit"];
+export const SCHEDULE_JOBS = ["report", "audit"];
 export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "verdict", "area", "custom"];
 export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule"];
 // Permission policies and capabilities (03 section 3.6; the kit's lists and the compiler: workflow/lib/policy.mjs).
@@ -91,8 +91,6 @@ export const SCHEMA = obj({
       permissionMode: oneOf(PERMISSION_MODES, { default: "accept-edits" }),
       maxImplementers: int({ default: 5, min: 1 }),
       capacity: map(int({ min: 0 }), { keys: DISPATCH_ROLES, doc: "running agents allowed per role" }),
-      timeoutMinutes: num({ default: 240, min: 0, exclusiveMin: true }),
-      cooldownMinutes: num({ default: 30, min: 0, exclusiveMin: true }),
       backlog: obj({
         enabled: bool({ default: true }),
         quotaPercent: num({ default: 70, min: 0, exclusiveMin: true, max: 100 }),

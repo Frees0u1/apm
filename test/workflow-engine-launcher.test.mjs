@@ -53,7 +53,6 @@ test("launcher: the prompt names the role's work and carries the report contract
   assert.match(p, /branch agent\/issue-12/);
   assert.match(p, /"run": "run-1", "role": "implementer", "issue": 12, "pr": null/);
   assert.match(p, /Do not post your report on GitHub/);
-  assert.match(p, /Skip any `apm-flow report post` step a skill gives you/);
   assert.ok(p.includes(JSON.stringify(reportSchema())));
   const v = rolePrompt({ role: "verifier", issue: 12, pr: 30 }, "run-2", config);
   assert.ok(v.startsWith(verifierRules().split("\n")[0]));
@@ -75,10 +74,10 @@ test("launcher: the lander only merges and cleans up, says who authorized the me
     { login: "alice", approved: true, commit: head },
   ] };
   const p = rolePrompt({ role: "lander", issue: 12, pr: 30 }, "run-9", config, s);
-  assert.match(p, /Landing only merges and cleans up\. Do not deploy, run no `postMerge` or `preMerge` steps and hold no fleet/);
+  assert.match(p, /Landing only merges and cleans up; deploying is a separate flow\./);
   assert.match(p, new RegExp(`alice approved PR #30 at ${head}; that approval authorizes you to merge it\\.`));
   assert.match(p, /git reset --hard origin\/agent\/issue-12/);
-  assert.match(p, /apm-flow merge-lock acquire --pr 30 --issue 12` \(no `--fleet`\)/);
+  assert.match(p, /apm-flow merge-lock acquire --pr 30`\. Exit 3/);
   assert.match(p, /gh pr merge 30 --squash --match-head-commit/);
   assert.match(p, /apm-flow merge-lock release --pr 30/);
   assert.match(p, /"role": "lander".*status is one of done, awaiting-approval, needs-user, failed/);

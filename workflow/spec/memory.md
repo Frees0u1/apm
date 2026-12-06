@@ -10,7 +10,7 @@ The verifier judges every pull request from a fresh context. Without memory it r
 
 Each provider has its own memory: Claude Code reads `CLAUDE.md` and keeps auto-memory under `~/.claude/projects/` ([docs](https://code.claude.com/docs/en/memory)), Codex reads `AGENTS.md` ([agents.md](https://agents.md)), and GitHub Copilot reads `.github/copilot-instructions.md` ([docs](https://docs.github.com/en/copilot/customizing-copilot/adding-repository-custom-instructions-for-github-copilot)). None of them fits:
 
-- Provider memory under a home directory is per machine and per provider. A Codex verifier would not see what a Claude verifier learned, and the dispatcher on another machine would see neither.
+- Provider memory under a home directory is per machine and per provider. A Codex verifier would not see what a Claude verifier learned, and an engine on another machine would see neither.
 - `AGENTS.md` and `CLAUDE.md` are instructions for every agent and every task. Verdict criteria there would grow them for implementers who do not need them, and an overseer that appends lessons would be editing the repository's main rule file.
 
 So the memory is a plain Markdown file in the repository, next to `.github/apm.yml`. Every provider reads it the same way, and the verifier reads it as one file. It is local by default (above); tracked, it is versioned and reviewed like any other change. It summarizes and points to `AGENTS.md` and other documents; it does not replace them.

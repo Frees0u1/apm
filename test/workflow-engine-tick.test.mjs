@@ -319,3 +319,33 @@ test("tick: one engine at a time (the lease); a dead holder's lease is taken ove
   assert.equal(acquireLease(dir, { now, host: "h1", pid: 222, alive: () => false }).ok, true);
   assert.equal(acquireLease(dir, { now: now + LEASE_MS + 1, host: "h3", pid: 1, alive: () => true }).ok, true);
 });
+
+test("tick: an approval lands the PR, feedback revises it, a reply resumes a Blocked issue; one job per signal", async (t) => {
+  const HEAD = "a".repeat(40);
+  const marker = (at, m) => ({ at, body: `<!-- apm:${m} -->\n[claude] ready`, login: "alice", bot: false });
+  const pr = (number, issueNo, items) => ({ number, title: `PR ${number}`, isDraft: false, author: { login: "bot" }, headRefName: `agent/issue-${issueNo}`, baseRefName: "main", isCrossRepository: false, headRefOid: HEAD, labels: [{ name: "PendingReview" }], comments: items, reviewItems: [], headAt: "2026-12-06T08:00:00Z", complete: true });
+  const blocked = { ...issue(14, ["Blocked"]), items: [marker("2026-12-06T08:00:00Z", "needs-user"), { at: "2026-12-06T09:00:00Z", body: "Use option A.", login: "alice", bot: false }] };
+  const prs = [
+    { ...pr(30, 12, [marker("2026-12-06T08:00:00Z", "awaiting-approval")]), reviewItems: [{ at: "2026-12-06T09:00:00Z", body: "", login: "alice", bot: false, approved: true, commit: HEAD }] },
+    pr(31, 13, [marker("2026-12-06T08:00:00Z", "awaiting-approval"), { at: "2026-12-06T09:00:00Z", body: "Rename the button.", login: "alice", bot: false }]),
+    pr(32, 15, [marker("2026-12-06T08:00:00Z", "awaiting-approval"), { at: "2026-12-06T09:00:00Z", body: "/reject", login: "alice", bot: false }]),
+  ];
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingReview"]), issue(13, ["PendingReview"]), blocked, issue(15, ["PendingReview"])], prs });
+  engine.gh = { defaultBranch: () => "main", labeler: () => null };
+  engine.config = { ...config, dispatch: { ...config.dispatch, maxImplementers: 5 } };
+  const t1 = await tick(engine);
+  assert.deepEqual(t1.signalJobs, [
+    { role: "lander", phase: null, issue: 12, pr: 30 },
+    { role: "implementer", phase: "revise", issue: 13, pr: 31 },
+    { role: "implementer", phase: "implement", issue: 14, pr: null },
+  ]);
+  const started = t1.started.map((s) => [s.job.role, s.job.phase ?? null, s.job.pr ?? s.job.issue]);
+  assert.ok(started.some(([role, , n]) => role === "lander" && n === 30), JSON.stringify(started));
+  assert.ok(started.some(([role, phase, n]) => role === "implementer" && phase === "revise" && n === 31));
+  // The signals still show on the next tick, but their runs took them: nothing new starts for them.
+  for (const s of t1.started) mem.finish(s.run, "still working");
+  advance(30_000);
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.signalJobs, []);
+  assert.ok(runs.listRuns(dir).filter((r) => r.role === "lander").length === 1);
+});

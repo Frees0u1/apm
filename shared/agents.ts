@@ -75,46 +75,27 @@ export function namesFor(ids: string[]): string[] {
   });
 }
 
-/* ---------- The overseer's ledger (agents.md in the state directory) ---------- */
+/* ---------- The engine's run registry (runs/<run>.json in the state directory) ---------- */
 
 export type LedgerAgent = { issue: number; role: AgentRole; id: string | null; status: "running" | "idle"; since: string | null; provider: string | null };
 
-const ISO = /^\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?$/;
-// Two line shapes are found today:
-//   `#28 implementer awaiting-approval -> verify · since <iso> · id:<id>`   (apm-flow report parse --record)
-//   `#28 implementer running -> report · since <iso> · id:<id>`           (apm-flow report start, at dispatch)
-//   `PR #30 verifier pass -> land · since <iso> · id:<id>`                (a report keyed by a PR)
-//   `28 implementer implement running <iso> <id>`                         (written by hand by an overseer)
-// Each may carry `provider:<name>`. `setup` lines and unknown roles are skipped.
-// A dispatch line (`report start`'s `running`, or a hand-written one) counts as running only while the overseer's
-// claim is fresh (claimFresh), so a crashed run does not keep its ring; a report replaces it on the same line.
-export function parseLedger(text: string, claimFresh: boolean): LedgerAgent[] {
+const LIVE = ["queued", "starting", "running", "waiting"];
+
+// One entry per run record (workflow/spec/engine.md "Run record"): its issue (or PR), role, the backend's agent id,
+// running while the run is live, since it started, and the APM provider. Unreadable records and roles the board does
+// not show are skipped.
+export function runsLedger(runs: unknown[]): LedgerAgent[] {
   const out: LedgerAgent[] = [];
-  for (const raw of String(text ?? "").split("\n")) {
-    const m = /^(?:PR\s+)?(#?)(\d+)\s+([a-z]+)\s*(.*)$/i.exec(raw.trim());
-    if (!m || !isAgentRole(m[3].toLowerCase())) continue;
-    // The recorded shape is told by its arrow, not by the leading #: a hand-written line may start with # too.
-    const recorded = / -> /.test(m[4]);
-    const rest = m[4];
-    const provider = /(?:^|\s)provider:(\S+)/.exec(rest)?.[1] ?? null;
-    let id: string | null, since: string | null, running = false;
-    if (recorded) {
-      id = /(?:^|\s)id:(\S+)/.exec(rest)?.[1] ?? null;
-      since = /(?:^|\s)since (\S+)/.exec(rest)?.[1] ?? null;
-      running = claimFresh && rest.split(/\s+/)[0] === "running";
-    } else {
-      const tokens = rest.split(/\s+/).filter((t) => t && !t.startsWith("provider:"));
-      const at = tokens.findIndex((t) => ISO.test(t));
-      since = at >= 0 ? tokens[at] : null;
-      const after = at >= 0 ? tokens[at + 1] : undefined;
-      id = after && !after.includes(":") ? after : /(?:^|\s)id:(\S+)/.exec(rest)?.[1] ?? null;
-      running = claimFresh && tokens.slice(0, at >= 0 ? at : tokens.length).includes("running");
-    }
-    const issue = Number(m[2]);
-    const role = m[3].toLowerCase() as AgentRole;
-    // A report line without an id takes the id of the newest earlier line for the same issue and role.
-    if (!id) id = [...out].reverse().find((a) => a.issue === issue && a.role === role && a.id)?.id ?? null;
-    out.push({ issue, role, id, status: running ? "running" : "idle", since, provider });
+  for (const raw of runs) {
+    const r = raw as { ref?: { issue?: unknown; pr?: unknown }; role?: unknown; state?: unknown; backend?: { agentId?: unknown } | null; provider?: unknown; times?: { started?: unknown; starting?: unknown; admitted?: unknown } } | null;
+    const issue = Number(r?.ref?.issue ?? r?.ref?.pr);
+    const role = String(r?.role ?? "").toLowerCase();
+    if (!Number.isSafeInteger(issue) || issue <= 0 || !isAgentRole(role)) continue;
+    const since = [r!.times?.started, r!.times?.starting, r!.times?.admitted].find((t): t is string => typeof t === "string") ?? null;
+    out.push({
+      issue, role, id: typeof r!.backend?.agentId === "string" ? r!.backend.agentId : null,
+      status: LIVE.includes(String(r!.state)) ? "running" : "idle", since, provider: typeof r!.provider === "string" ? r!.provider : null,
+    });
   }
   return out;
 }

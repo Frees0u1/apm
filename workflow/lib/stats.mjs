@@ -1,19 +1,14 @@
 // Per-agent statistics (`apm-flow stats`): runs, time, tokens and an API-equivalent cost for each role, read from the
-// transcripts the agent CLIs already keep on this machine, and the dispatcher's runs.jsonl for agy. Only that file is
-// recorded by the kit, and nothing here runs unless asked.
+// transcripts the agent CLIs already keep on this machine. The kit records nothing, and nothing here runs unless asked.
 //   Claude Code: ~/.claude/projects/<cwd as slug>/<session>.jsonl and <session>/subagents/agent-<id>.jsonl (+ .meta.json)
 //   Codex:       ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl (session_meta.cwd, cumulative token_count events)
-//   Antigravity: its conversations are binary (docs/reports/agent-stats.md), so the dispatcher records the usage agy
-//                prints with --output-format json in <state dir>/runs.jsonl. Runs started any other way are not seen.
+// Antigravity keeps binary conversations (docs/reports/agent-stats.md), so its runs are not counted.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { statePath } from "./state.mjs";
 import { addTokens, GROUP_BY, group, human, minutes, money, ROLES, TOKEN_KEYS, zeroTokens as zero } from "../../shared/stats-view.mjs";
 
 export { GROUP_BY, group, human, minutes, money, ROLES };
-
-export const RUN_LOG = "runs.jsonl";
 
 // API list prices in USD per million tokens (Claude API, standard speed). cacheWrite is the 5-minute write, cacheWrite1h
 // the 1-hour write. A subscription is not billed per token: the cost is what the same tokens would cost on the API.
@@ -336,46 +331,6 @@ export function readCodex(root, { since = 0, prices = {}, sessions = path.join(p
   return runs;
 }
 
-// Providers whose transcripts are read above. Their lines in runs.jsonl, if any, are skipped so no run counts twice.
-export const TRANSCRIPT_PROVIDERS = ["claude", "codex"];
-
-// The dispatcher's record of one run whose CLI keeps no readable transcript (agy): one JSON line appended to
-// <state dir>/runs.jsonl. entry: {provider, pool, model, role, phase, issue, pr, id, status, start, end,
-// durationSeconds, turns, tokens: {input, output, cacheRead, cacheWrite, cacheWrite1h}, usage (the CLI's own)}.
-export function recordRun(file, entry) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.appendFileSync(file, `${JSON.stringify({ v: 1, ...entry })}\n`);
-}
-
-// One runs.jsonl record as a run. Its time is the CLI's own duration, else end less start.
-export function loggedRun(rec, prices = {}) {
-  const start = Date.parse(rec.start);
-  const end = Date.parse(rec.end);
-  const t = zero();
-  addTokens(t, rec.tokens || {});
-  const id = String(rec.id || `${rec.provider}-${rec.issue ?? "x"}-${rec.phase ?? "x"}-${rec.start}`);
-  const run = {
-    provider: rec.provider, id, role: ROLES.includes(rec.role) ? rec.role : "other", phase: rec.phase || null, issue: rec.issue ?? null, pr: rec.pr ?? null,
-    label: rec.pool ? `${rec.provider}:${rec.pool}` : "", times: [start, end].filter(Number.isFinite), byModel: { [rec.model || rec.provider]: t }, messages: Number(rec.turns) || 1,
-  };
-  const out = finishRun(run, prices);
-  out.activeMs = Number.isFinite(rec.durationSeconds) ? Math.round(rec.durationSeconds * 1000) : Number.isFinite(end - start) ? Math.max(0, end - start) : 0;
-  return out;
-}
-
-// The runs recorded in runs.jsonl, except providers read from transcripts. A run counts when it ended at or after
-// `since`, as a whole (there is one record per run).
-export function readRunLog(file, { since = 0, prices = {} } = {}) {
-  const runs = [];
-  for (const rec of jsonl(file).entries()) {
-    if (!rec?.provider || TRANSCRIPT_PROVIDERS.includes(rec.provider)) continue;
-    const end = Date.parse(rec.end ?? rec.start);
-    if (!Number.isFinite(end) || end < since) continue;
-    runs.push(loggedRun(rec, prices));
-  }
-  return runs;
-}
-
 // "7d", "12h", "2026-12-01" -> epoch ms; "" or "all" -> 0.
 export function parseSince(value, now = Date.now()) {
   if (!value || value === "all") return 0;
@@ -388,10 +343,9 @@ export function parseSince(value, now = Date.now()) {
 
 // root: the primary checkout. Run from a linked worktree, config.root is that worktree, whose transcripts are a subset.
 // Each run counts only its activity at or after `since`.
-// runLog: the dispatcher's runs.jsonl in the state directory.
-export function collect(config, { root = config.root, since = 0, projects, sessions, runLog = path.join(statePath(root), RUN_LOG) } = {}) {
+export function collect(config, { root = config.root, since = 0, projects, sessions } = {}) {
   const prices = config.stats?.prices || {};
-  const runs = [...readClaude(root, config.worktreeDir, { since, prices, projects }), ...readCodex(root, { since, prices, sessions }), ...readRunLog(runLog, { since, prices })];
+  const runs = [...readClaude(root, config.worktreeDir, { since, prices, projects }), ...readCodex(root, { since, prices, sessions })];
   return runs.sort((a, b) => String(a.start).localeCompare(String(b.start)));
 }
 
@@ -403,7 +357,7 @@ export function format(rows, by, { runs = [], since = 0 } = {}) {
   const total = rows.reduce((s, r) => s + r.costUsd, 0);
   const notes = [
     `${since ? `Since ${new Date(since).toISOString().slice(0, 16).replace("T", " ")}Z` : "All time"}; ${runs.length} run(s); est. cost ${money(total)} at API list prices (a subscription is not billed per token).`,
-    "time: active time, without pauses over 30 minutes. Antigravity (agy) runs count only when the dispatcher started them.",
+    "time: active time, without pauses over 30 minutes. Antigravity (agy) runs are not counted.",
     ...(rows.some((r) => r.unpriced) ? ["*: some tokens are for a model without a price; add it under stats.prices in .github/apm.yml."] : []),
   ];
   return rows.length ? [line(head), ...body.map(line), "", ...notes].join("\n") : `No agent runs found for this repository. ${notes[1]}`;

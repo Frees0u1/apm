@@ -5,6 +5,7 @@ export function memoryBackend({ kind = "memory" } = {}) {
   const sent = [];
   let seq = 0;
   let turnSeq = 0;
+  let usageReport = { fetchedAt: new Date(0).toISOString(), providers: [] };
   const byRun = (run) => [...agents.values()].find((a) => a.labels["apm.run"] === run);
   const get = (h) => agents.get(typeof h === "string" ? h : h?.agentId);
   const view = (a) => ({ handle: a.handle, labels: a.labels, status: a.status, pendingPermissions: a.pendingPermissions + a.requests.length, requests: [...a.requests], archived: a.archived });
@@ -49,7 +50,14 @@ export function memoryBackend({ kind = "memory" } = {}) {
       const a = get(h);
       if (a) a.archived = true;
     },
+    // The provider usage report (Paseo's listUsage payload); a test sets it with setUsage().
+    usage() {
+      return usageReport;
+    },
     // Test controls.
+    setUsage(report) {
+      usageReport = report;
+    },
     byRun,
     finish(run, text, at = new Date().toISOString()) {
       const a = byRun(run);

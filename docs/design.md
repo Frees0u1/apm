@@ -798,6 +798,8 @@ Both boards become a grid: columns across, one **lane** per repository down. Col
 
 ### 7.3 The overseer chip
 
+> **Architecture v2.** The engine now runs the loop, so the chip shows the engine. Its states are **Running** (`engine.json` `lastTick` within three `intervalSeconds`; detail `overseer online` while an overseer claim is fresh), **Off** (detail `ticked 9h ago`, or none if it never ticked) and **Not on this host** (`unknown`). The count is every issue or PR in the run registry (`runs/*.json` `ref`). The sheet's facts are **Engine** (the last tick), **Overseer** (the claim) and **Quota** (Paseo's usage from `usage.json`), and its step names `apm-flow doctor`. The contract replaces `watching` and `dispatcherAt` with `engineAt`. `PAUSED*`, `watch.json`, `dispatch.json`, `handled.txt`, `agents.md` and `logs/dispatch.log` no longer exist; the rest of this section is the original design.
+
 One pressable, outlined element (1px `border`, radius 6, 28 high, 32 on compact; hitSlop to 44 on touch; `surface0` fill), so it reads as a control and not as another card:
 
 `[icon] State` `detail` `|` `12 dispatched`

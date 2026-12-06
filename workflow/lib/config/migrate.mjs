@@ -2,7 +2,9 @@
 // backup, the local profile (made active), the runtime entries and the run records; it is safe to run twice and never
 // deletes or edits the old files, which nothing reads afterwards.
 //   .github/apm.yml                     -> local profile `default` (run policy only), made active; without the file,
-//                                          an empty profile, so the machine has an active profile either way
+//                                          an empty profile, so the machine has an active profile either way. Retired
+//                                          keys are dropped with a note: preMerge, postMerge, dispatch.timeoutMinutes,
+//                                          dispatch.cooldownMinutes and `dispatch` in schedule.jobs
 //   PAUSED_DISPATCH, PAUSED             -> pause entries (PAUSED only while its reset time is ahead)
 //   dispatch.json provider cooldowns    -> provider pause entries until the cooldown ends
 //   deferred.txt                        -> defer entries
@@ -17,6 +19,7 @@ import { atomicWrite, parseYamlFile } from "./store.mjs";
 import { CONFIG_PATH, EXAMPLE_PATH, legacyPersonalFile, resolveConfig } from "./resolve.mjs";
 import { validateConfig } from "../config.mjs";
 import { createRun, newRun, readRun, RUN_ROLES } from "../engine/runs.mjs";
+import { unitName } from "../schedule.mjs";
 
 // The errors the config would have once the profile is active: the repository config and the profile, checked as
 // loadConfig checks them. A repository from before the split keeps its facts (maintainers, labels, ...) only in
@@ -151,6 +154,9 @@ export function lostRunsFromLedger(stateDir, { repo = null, now = Date.now() } =
 // notes, blockers }. blockers are the reasons --apply refuses.
 // v1 keys with no v2 meaning.
 export const RETIRED_KEYS = ["preMerge", "postMerge"];
+// v1 dispatch loop settings with no v2 meaning: the engine starts every worker, so there is no dispatch timer, timeout
+// or cooldown (quota pauses replace the cooldown).
+export const RETIRED_DISPATCH_KEYS = ["timeoutMinutes", "cooldownMinutes"];
 
 export function planMigration(store, { name = "default", primary = null, stateDir = null } = {}) {
   const notes = [];
@@ -168,6 +174,16 @@ export function planMigration(store, { name = "default", primary = null, stateDi
     const retired = RETIRED_KEYS.filter((k) => Object.hasOwn(raw, k));
     for (const k of retired) doc.delete(k);
     if (retired.length) notes.push(`${retired.join(", ")} dropped: landing in v2 only merges and cleans up (workflow/spec/landing.md); a post-merge file stays as your own checklist`);
+    // The scheduled v1 dispatcher is retired: the engine runs the loop.
+    const dropped = RETIRED_DISPATCH_KEYS.filter((k) => raw.dispatch && typeof raw.dispatch === "object" && Object.hasOwn(raw.dispatch, k)).map((k) => `dispatch.${k}`);
+    for (const k of dropped) doc.deleteIn(k.split("."));
+    const jobs = raw.schedule?.jobs;
+    if (Array.isArray(jobs) && jobs.includes("dispatch")) {
+      doc.setIn(["schedule", "jobs"], jobs.filter((j) => j !== "dispatch"));
+      dropped.push("dispatch in schedule.jobs");
+    }
+    const unit = unitName(store.slug || "owner/repo", "dispatch");
+    if (dropped.length) notes.push(`${dropped.join(", ")} dropped: the APM engine starts every worker, so there is no scheduled dispatcher, timeout or cooldown. If you installed the v1 dispatch unit with apm-flow schedule, it keeps calling the removed command; remove it by hand (macOS: launchctl bootout gui/$(id -u)/${unit}; rm ~/Library/LaunchAgents/${unit}.plist. Linux: systemctl --user disable --now ${unit}.timer; rm ~/.config/systemd/user/${unit}.{service,timer})`);
     doc.commentBefore = ` Local profile "${name}", migrated by apm-flow migrate from ${CONFIG_PATH} on ${iso(now).slice(0, 10)}.\n Run policy only; repository facts belong in .github/apm.example.yml.${doc.commentBefore ? `\n${doc.commentBefore}` : ""}`;
     text = String(doc);
     if (facts.length) notes.push(`repository facts in ${CONFIG_PATH} (${facts.join(", ")}): move them into .github/apm.example.yml by PR if they should hold for everyone; the profile leaves them out`);

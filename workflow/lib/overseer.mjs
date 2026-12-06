@@ -1,165 +1,97 @@
-// One overseer per repository at a time. `apm-flow overseer claim` takes the lock in the state directory and prints
-// its id. Only the holder refreshes it, by id: `apm-flow overseer claim --id <id>` at every loop pass and
-// `apm-flow watch --id <id>` while it waits. A lock not refreshed for STALE_MS belongs to an overseer that is gone.
-// A new overseer starts from its own records: the previous one's agents.md and handled.txt move to previous/<time>/,
-// because GitHub (labels, markers, reports) is the shared truth.
+// The overseer claim (overseer.json in the state directory): one overseer session per repository at a time.
+// `apm-flow overseer start` (or `overseer claim`) takes it and prints its id; the holder refreshes it by id. A claim not
+// refreshed for STALE_MS belongs to an overseer that is gone. A claim changes only overseer.json: runs, decisions,
+// signals and runtime entries belong to the repository and stay where they are.
+//
+// overseer.json: { id, host, since, seen, paseoAgentId?, agent? }. paseoAgentId is the claiming session's own Paseo
+// agent (PASEO_AGENT_ID), so the board opens its conversation and the engine briefs it. agent is the overseer agent the
+// engine created when no session held the claim (engine/overseer.mjs); a claim keeps it.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { withMutex } from "./mutex.mjs";
 import { readJson, writeJson } from "./state.mjs";
 
+export { withMutex };
 export const LOCK = "overseer.json";
 export const STALE_MS = 60 * 60_000;
-export const DISPATCH_LOCK = "dispatch.lock";
-// An overseer's own records (acks/ is handled signals, holds/ is held signals); dispatch.json (the dispatcher's),
-// deferred.txt (issue deferral decisions) and PAUSED* stay.
-export const OWN_RECORDS = ["agents.md", "handled.txt", "acks", "holds"];
 // A claim in progress, so two claims at the same moment cannot both win; an older one was interrupted.
 const MUTEX = "overseer.claiming";
-// agents.md is changed under this one (bin/apm-flow.mjs editLedger).
-export const LEDGER_MUTEX = "agents.md.lock";
-const MUTEX_STALE_MS = 30_000;
 
 const lockFile = (dir) => path.join(dir, LOCK);
 
-// The lock if an overseer is online (refreshed within STALE_MS), else null.
+// overseer.json as written, or null.
+export const readOverseer = (dir) => readJson(lockFile(dir), null);
+
+// The claim if an overseer is online (refreshed within STALE_MS), else null.
 export function activeOverseer(dir, now = Date.now()) {
-  const lock = readJson(lockFile(dir), null);
-  return lock && now - Date.parse(lock.seen) < STALE_MS ? lock : null;
+  const lock = readOverseer(dir);
+  return lock?.id && now - Date.parse(lock.seen) < STALE_MS ? lock : null;
 }
 
-export function activeDispatcher(dir) {
-  let pid;
-  try {
-    pid = Number(fs.readFileSync(path.join(dir, DISPATCH_LOCK), "utf8"));
-    if (!Number.isInteger(pid) || pid <= 0) return null;
-    process.kill(pid, 0);
-    return pid;
-  } catch (e) {
-    return e.code === "EPERM" ? pid : null;
-  }
+// The current claim as written, fresh or stale, or null: the id a holder's refresh must match.
+export function currentClaim(dir) {
+  const lock = readOverseer(dir);
+  return lock?.id ? lock : null;
 }
 
-// Serialize the transition between an overseer and a scheduled dispatcher on this host.
-export function claimDispatcher(dir, { dryRun = false, now = Date.now() } = {}) {
+// Read-modify-write of overseer.json under the claim mutex. edit(current) returns the new content, or undefined to
+// leave it. Returns { ok, value } or { ok: false, busy: true }.
+export function editOverseer(dir, edit, now = Date.now()) {
+  fs.mkdirSync(dir, { recursive: true });
   return withMutex(dir, now, () => {
-    const overseer = activeOverseer(dir, now);
-    const dispatcher = activeDispatcher(dir);
-    if (overseer || dispatcher) return { ok: false, overseer, dispatcher };
-    if (!dryRun) fs.writeFileSync(path.join(dir, DISPATCH_LOCK), String(process.pid));
-    return { ok: true };
-  });
+    const cur = readOverseer(dir);
+    const next = edit(cur);
+    if (next !== undefined) writeJson(lockFile(dir), next);
+    return { ok: true, value: next ?? cur };
+  }, MUTEX);
 }
 
-// The current claim as written, fresh or stale, or null: the id a holder's refresh (and watch --id) must match.
-export const currentClaim = (dir) => readJson(lockFile(dir), null);
-
-// Runs fn while holding the mutex file `name` (created exclusively), or returns {ok: false, busy: true} while another
-// holds it. A mutex older than MUTEX_STALE_MS was left by an interrupted process and is taken over. The file holds
-// "<time> <pid> <random>", so a holder removes only its own mutex.
-export function withMutex(dir, now, fn, name = MUTEX) {
-  const m = path.join(dir, name);
-  const mine = `${now} ${process.pid} ${crypto.randomBytes(4).toString("hex")}`;
-  const read = () => {
-    try {
-      return fs.readFileSync(m, "utf8");
-    } catch {
-      return null;
-    }
-  };
-  const take = (flag) => {
-    try {
-      fs.writeFileSync(m, mine, { flag });
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  // When the holder took it: the time it wrote, else (created but not written yet) the file's mtime, so a mutex being
-  // written is never mistaken for a stale one.
-  const since = (held) => {
-    const t = Number(held.split(" ")[0]);
-    if (t) return t;
-    try {
-      return fs.statSync(m).mtimeMs;
-    } catch {
-      return now;
-    }
-  };
-  if (!take("wx")) {
-    const held = read();
-    // Released between our create and our read: try once more. Fresh: busy. Stale: take it over.
-    if (held === null ? !take("wx") : now - since(held) < MUTEX_STALE_MS || !take("w") || read() !== mine) return { ok: false, busy: true };
-  }
-  try {
-    return fn();
-  } finally {
-    if (read() === mine) fs.rmSync(m, { force: true });
-  }
-}
-
-// {ok, lock, other?, archived, resumed?, busy?}.
-// paseoAgentId: the claiming session's Paseo agent id (PASEO_AGENT_ID), recorded so the board can open the overseer's
-// conversation; a refresh with one replaces it, a refresh without one keeps it.
-// mine: the id this overseer holds. If the lock still carries it (fresh or stale: nobody took over), it is refreshed
-// and the records stay. Otherwise a new claim is refused while another overseer is online, unless force (the
-// maintainer's take-over); it gets a new id, which the overseer must use from then on.
+// {ok, lock, other?, resumed?, busy?}.
+// mine: the id this overseer holds. If the claim still carries it (fresh or stale: nobody took over), or the claim was
+// taken by the same Paseo session (paseoAgentId), it is refreshed and keeps its id.
+// Otherwise a new claim is refused while another overseer is online, unless force (the maintainer's take-over); it gets
+// a new id. paseoAgentId replaces the recorded one; a refresh without one keeps it.
 export function claimOverseer(dir, { force = false, mine = null, now = Date.now(), host = os.hostname(), id = crypto.randomBytes(4).toString("hex"), paseoAgentId = null } = {}) {
-  return withMutex(dir, now, () => {
-    const dispatcher = activeDispatcher(dir);
-    if (dispatcher) return { ok: false, dispatcher };
-    const current = readJson(lockFile(dir), null);
+  let result;
+  const r = editOverseer(dir, (current) => {
     const at = new Date(now).toISOString();
-    if (mine && current?.id === mine) {
+    // The holder by id, or the same Paseo session again (its PASEO_AGENT_ID, after a context reset): a refresh.
+    if (current?.id && ((mine && current.id === mine) || (paseoAgentId && current.paseoAgentId === paseoAgentId))) {
       const lock = { ...current, seen: at, ...(paseoAgentId ? { paseoAgentId } : {}) };
-      writeJson(lockFile(dir), lock);
-      return { ok: true, lock, archived: [], resumed: true };
+      result = { ok: true, lock, resumed: true };
+      return lock;
     }
     const other = activeOverseer(dir, now);
-    if (other && !force) return { ok: false, other };
-    const archived = [];
-    // Under the ledger's mutex too, so a record being written (apm-flow editLedger) is not recreated after the move.
-    const moved = withMutex(dir, now, () => {
-      const present = OWN_RECORDS.filter((f) => fs.existsSync(path.join(dir, f)));
-      if (present.length) {
-        const to = path.join(dir, "previous", at.replace(/[:.]/g, "-"));
-        fs.mkdirSync(to, { recursive: true });
-        for (const f of present) {
-          fs.renameSync(path.join(dir, f), path.join(to, f));
-          archived.push(path.join(to, f));
-        }
-      }
-      return { ok: true };
-    }, LEDGER_MUTEX);
-    if (moved.busy) return { ok: false, busy: true };
-    const lock = { id, host, since: at, seen: at, ...(paseoAgentId ? { paseoAgentId } : {}) };
-    writeJson(lockFile(dir), lock);
-    return { ok: true, lock, other, archived };
-  });
+    if (other && !force) {
+      result = { ok: false, other };
+      return undefined;
+    }
+    // The engine's own overseer agent stays recorded: a claim takes over the conversation, not the agent.
+    const lock = { id, host, since: at, seen: at, ...(paseoAgentId ? { paseoAgentId } : {}), ...(current?.agent ? { agent: current.agent } : {}) };
+    result = { ok: true, lock, ...(other ? { other } : {}) };
+    return lock;
+  }, now);
+  return r.busy ? { ok: false, busy: true } : result;
 }
 
-// The holder's refresh while it waits (watch --id): only for the lock that still carries its id.
-// Under the claim mutex, so it never writes back a claim another overseer just took. While a claim is in progress it
-// does not refresh and answers from the lock as it stands; the next refresh decides.
-export function touchOverseer(dir, id, now = Date.now()) {
-  const r = withMutex(dir, now, () => {
-    if (activeDispatcher(dir)) return false;
-    const lock = readJson(lockFile(dir), null);
-    if (!lock || lock.id !== id) return false;
-    writeJson(lockFile(dir), { ...lock, seen: new Date(now).toISOString() });
-    return true;
-  });
-  return typeof r === "object" ? currentClaim(dir)?.id === id : r;
-}
-
-// Releases the lock only for its holder (its id), so a stale session cannot drop a newer overseer's lock.
-export function releaseOverseer(dir, id) {
-  const lock = readJson(lockFile(dir), null);
-  if (!lock) return "no overseer is online";
-  if (lock.id !== id) return `the lock belongs to overseer ${lock.id}, not ${id}`;
-  fs.rmSync(lockFile(dir), { force: true });
-  return null;
+// Releases the claim only for its holder (its id), so a stale session cannot drop a newer overseer's claim. The
+// engine's agent record stays.
+export function releaseOverseer(dir, id, now = Date.now()) {
+  let err = null;
+  const r = editOverseer(dir, (lock) => {
+    if (!lock?.id) {
+      err = "no overseer is online";
+      return undefined;
+    }
+    if (lock.id !== id) {
+      err = `the claim belongs to overseer ${lock.id}, not ${id}`;
+      return undefined;
+    }
+    return lock.agent ? { agent: lock.agent } : {};
+  }, now);
+  return r.busy ? "another overseer is claiming right now; try again" : err;
 }
 
 export const describe = (lock, now = Date.now()) => `overseer ${lock.id} on ${lock.host}, since ${lock.since}, last seen ${Math.round((now - Date.parse(lock.seen)) / 60_000)} min ago`;

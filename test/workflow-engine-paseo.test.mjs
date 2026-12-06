@@ -151,6 +151,16 @@ test("paseo: reconcile lists only the live runs' agents, and a list past the pag
   await assert.rejects(paseoBackend(endless).list({ labels: { "apm.repo": "acme/widgets" } }), /more than 5000 agents/);
 });
 
+test("paseo: usage is Paseo's report; a daemon without the usage RPC reports nothing, other failures throw", async () => {
+  const api = fakeApi();
+  api.providers.listUsage = async () => ({ providers: [{ providerId: "claude", status: "available", windows: [] }] });
+  assert.deepEqual((await paseoBackend(api).usage()).providers.map((p) => p.providerId), ["claude"]);
+  api.providers.listUsage = async () => Promise.reject(new Error("Update the host to list provider usage."));
+  assert.equal(await paseoBackend(api).usage(), null);
+  api.providers.listUsage = async () => Promise.reject(new Error("socket closed"));
+  await assert.rejects(paseoBackend(api).usage(), /socket closed/);
+});
+
 test("paseo: a missing SDK says so instead of blaming the daemon", async () => {
   const missing = async (name) => { throw Object.assign(new Error(`Cannot find package '${name}'`), { code: "ERR_MODULE_NOT_FOUND" }); };
   await assert.rejects(connectEngine({}, missing), (e) => e.code === "NO_SDK" && /@getpaseo\/client is not installed/.test(e.message));

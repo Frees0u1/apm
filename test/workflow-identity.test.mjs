@@ -6,7 +6,6 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { appChecks, botRecommendation, runDoctor } from "../workflow/lib/doctor.mjs";
-import { runAgent } from "../workflow/lib/dispatch.mjs";
 import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, isAgentSession, isWrapperDir, nextIdentityStep, paseoLaunchPath, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
@@ -130,16 +129,6 @@ test("cli: identity session and keys write only local, ignored files", () => {
   const noClient = run("identity", "keys", "--slug", "private-bot", "--pem", notKey);
   assert.notEqual(noClient.status, 0);
   assert.match(noClient.stderr, /private Apps.*--client-id/i);
-});
-
-test("dispatch: with identity: app, agents it starts find the gh wrapper first on PATH", async () => {
-  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "apm-run-")), "log");
-  const args = [process.execPath, "-e", "console.log(process.env.PATH.split(require('path').delimiter)[0])"];
-  const bot = await runAgent({ name: "node" }, args, os.tmpdir(), log, 10_000, { bot: true });
-  assert.equal(bot.output.trim(), WRAPPER_DIR);
-  fs.rmSync(log);
-  const human = await runAgent({ name: "node" }, args, os.tmpdir(), log, 10_000);
-  assert.notEqual(human.output.trim(), WRAPPER_DIR);
 });
 
 test("identity: the newest downloaded key of the App is found, others are not", () => {

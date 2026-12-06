@@ -134,24 +134,23 @@ export const apmView = defineSettings({ id: "apm-view", scope: "host", version: 
 
 /* ---------- Overseer status per repository (docs/design.md section 7) ---------- */
 
-export const OVERSEER_STATES = ["stopped", "paused", "running", "scheduled", "off", "unknown"] as const;
+// running: the engine ticks (an overseer session may be online); off: it stopped; unknown: no state on this host.
+export const OVERSEER_STATES = ["running", "off", "unknown"] as const;
 export type OverseerState = (typeof OVERSEER_STATES)[number];
 export const overseerSchema = z.object({
   repo: z.string(),
   state: z.enum(OVERSEER_STATES),
-  // What qualifies the state: "quota", "overseer online", or the last sign of life for off.
+  // What qualifies the state: "overseer online" while running, the last tick for off.
   detail: z.string().nullable(),
-  // The overseer lock (overseer.json), fresh or stale; null when there is none.
+  // The overseer session's claim (overseer.json): host and since while it is online, seen always; null when none.
   host: z.string().nullable(),
   since: z.string().nullable(),
   seen: z.string().nullable(),
-  // The overseer's watch runs (watch.json held by the current overseer, its process alive on this host).
-  watching: z.boolean(),
-  // The scheduled dispatcher's last run (dispatch.json lastRunAt), ISO.
-  dispatcherAt: z.string().nullable(),
-  // The PAUSED reason when paused; otherwise the cached usage per provider; null when none is cached.
+  // The engine's last tick (engine.json lastTick), ISO.
+  engineAt: z.string().nullable(),
+  // The usage Paseo last reported per provider (usage.json); null when none is cached.
   quota: z.string().nullable(),
-  // Every issue or PR number the overseer and the dispatcher dispatched on this host, from their records.
+  // Every issue or PR number the engine started a run for on this host (runs/).
   dispatched: z.array(z.number()),
   // Where the records were read: the state directory, or null when this host has none for the repository.
   dir: z.string().nullable(),

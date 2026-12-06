@@ -8,7 +8,6 @@ import YAML from "yaml";
 import { agyKitSpec } from "../workflow/lib/policy.mjs";
 import { additionProblems, AGY_SETTINGS_PATH, gitDirs, mergeSettings, isAgy, removeDirSettings, renderProblems, renderRules, settingsFor, settingsSource, validateSettings, wildcardRules, withSettings, writeRoleSettings } from "../workflow/lib/agysettings.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { agentRole } from "../workflow/lib/dispatch.mjs";
 import { agySettingsCheck } from "../workflow/lib/doctor.mjs";
 import { PROVIDERS, resolveProvider } from "../workflow/lib/providers.mjs";
 import { plan } from "../workflow/lib/review.mjs";
@@ -140,7 +139,6 @@ test("agy settings: --settings is added once, never over a command's own", () =>
   assert.ok(isAgy({ name: "gemini", command: ["agy", "-p", "{prompt}"] }));
   assert.ok(isAgy({ name: "gemini", command: ["/opt/bin/agy", "-p"] }));
   assert.ok(!isAgy({ name: "claude", command: ["claude"] }));
-  assert.deepEqual(["implement", "revise", "land"].map((phase) => agentRole({ phase })), ["implementer", "implementer", "lander"]);
 });
 
 test("agy settings: review plan gives an agy reviewer the settings file, other providers none", () => {

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export const JOBS = { dispatch: ["dispatch"], report: ["report"], audit: ["audit"] };
+export const JOBS = { report: ["report"], audit: ["audit"] };
 
 const which = (cmd) => {
   try {

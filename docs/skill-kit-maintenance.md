@@ -40,7 +40,7 @@ Sources: [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) and
 | Version stamp and drift detection | Install writes `metadata.version` (a TOML comment for Codex agents) with the CLI's version. `apm-flow doctor` fails when an installed unit's version differs from the CLI's, and the fix it prints is `apm-flow skills update`. Source files never carry a version, which the linter checks. |
 | Safe install and uninstall | Install refuses to overwrite folders without a stamp, which were not installed by apm-flow, unless `--force` is given. `uninstall` removes only stamped units. An update replaces each unit whole, so files removed upstream disappear. |
 | Lint in CI | `apm-flow lint` checks names, descriptions, compatibility length, metadata types, the 500-line limit, relative links, that every `apm-flow <command>` mentioned exists, and that scripts are executable. CI runs it on every pull request. |
-| Setup as a skill, preflight as a command | `apm-setup` is idempotent and ends when `apm-flow doctor` passes. Every operational skill and the dispatcher run doctor first and stop with "run apm-setup" when it fails, instead of working around a broken setup. |
+| Setup as a skill, preflight as a command | `apm-setup` is idempotent and ends when `apm-flow doctor` passes. Every operational skill and the engine's preflight run doctor first and stop with "run apm-setup" when it fails, instead of working around a broken setup. |
 | Small skills, details in specs | Skills cite `workflow/spec/*.md` instead of restating the protocol. |
 | Changelog | Every change to a skill, agent or protocol gets a CHANGELOG entry. [CONTRIBUTING.md](../CONTRIBUTING.md) explains how to change a skill safely. |
 

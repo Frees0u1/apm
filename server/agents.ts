@@ -1,11 +1,11 @@
-// The overseer's records for a repository, read from the kit's state directory on this host
-// (${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<name>/, workflow/lib/state.mjs): agents.md and overseer.json.
+// The engine's records for a repository, read from the kit's state directory on this host
+// (${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<name>/, workflow/lib/state.mjs): runs/*.json and overseer.json.
 // Read-only. A missing or unreadable file means no agents, never an error on the board.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { MergeLock } from "./logic";
-import { itemAgents, parseLedger, type LedgerAgent } from "../shared/agents.ts";
+import { itemAgents, runsLedger, type LedgerAgent } from "../shared/agents.ts";
 
 // workflow/lib/overseer.mjs STALE_MS: a claim not refreshed for an hour belongs to an overseer that is gone.
 export const CLAIM_STALE_MS = 60 * 60_000;
@@ -32,38 +32,33 @@ const read = (file: string) => {
   }
 };
 
-// The fresh claim's Paseo agent id, or null (no claim, stale, or claimed outside Paseo).
-export function freshOverseer(claim: unknown, now = Date.now()): { fresh: boolean; paseoAgentId: string | null } {
-  const c = claim as { seen?: unknown; paseoAgentId?: unknown } | null;
+// The overseer's Paseo agent: the fresh claim's session agent, else the agent the engine created to answer its
+// decisions (overseer.json agent); null when neither.
+export function overseerAgent(claim: unknown, now = Date.now()): string | null {
+  const c = claim as { seen?: unknown; paseoAgentId?: unknown; agent?: { agentId?: unknown } } | null;
   const fresh = !!c && typeof c.seen === "string" && now - Date.parse(c.seen) < CLAIM_STALE_MS;
-  return { fresh, paseoAgentId: fresh && typeof c!.paseoAgentId === "string" && c!.paseoAgentId ? c!.paseoAgentId : null };
+  if (fresh && typeof c!.paseoAgentId === "string" && c!.paseoAgentId) return c!.paseoAgentId;
+  return typeof c?.agent?.agentId === "string" && c.agent.agentId ? c.agent.agentId : null;
 }
-
-// The board re-reads these on every poll with blocking reads; only the newest archives are kept (names sort by time).
-export const MAX_ARCHIVES = 50;
 
 export type RepoAgents = { ledger: LedgerAgent[]; overseer: string | null };
 
-const subdirs = (dir: string): string[] => {
+const json = (file: string): unknown => {
   try {
-    return fs.readdirSync(dir).sort().map((p) => path.join(dir, p));
+    return JSON.parse(read(file) ?? "null");
   } catch {
-    return [];
+    return null;
   }
 };
 
 export function repoAgents(repo: string, base = stateBase(), now = Date.now()): RepoAgents {
   const dir = stateDirOf(repo, base);
   if (!dir) return { ledger: [], overseer: null };
-  let claim: unknown = null;
+  let names: string[] = [];
   try {
-    claim = JSON.parse(read(path.join(dir, "overseer.json")) ?? "null");
+    names = fs.readdirSync(path.join(dir, "runs")).filter((n) => n.endsWith(".json"));
   } catch {}
-  const { fresh, paseoAgentId } = freshOverseer(claim, now);
-  // Archived overseers' ledgers (previous/*/agents.md) supply past agents; they never count as running from disk.
-  const archived = subdirs(path.join(dir, "previous")).slice(-MAX_ARCHIVES).flatMap((d) => parseLedger(read(path.join(d, "agents.md")) ?? "", false));
-  const current = parseLedger(read(path.join(dir, "agents.md")) ?? "", fresh);
-  return { ledger: [...archived, ...current], overseer: paseoAgentId };
+  return { ledger: runsLedger(names.map((n) => json(path.join(dir, "runs", n)))), overseer: overseerAgent(json(path.join(dir, "overseer.json")), now) };
 }
 
 // The merge locks `apm-flow merge-lock` holds for this repository on this host, one per base branch; [] when none

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import YAML from "yaml";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { applyMigration, formatMigration, planMigration } from "../workflow/lib/config/migrate.mjs";
 import { resolveConfig } from "../workflow/lib/config/resolve.mjs";
@@ -171,4 +172,23 @@ test("migrate: the retired landing hooks (preMerge, postMerge) in apm.yml are dr
   const plan = planMigration(store);
   assert.doesNotMatch(plan.profile.text, /pre-merge|post-merge/);
   assert.match(plan.notes.join("\n"), /preMerge, postMerge dropped: landing in v2 only merges and cleans up/);
+});
+
+test("migrate: a v1 scheduled dispatcher (dispatch in schedule.jobs, its timeout and cooldown) is dropped, so the profile is valid", () => {
+  const { root, store } = setup();
+  const v1 = "# my choices\ndispatch:\n  provider: claude\n  maxImplementers: 2\n  timeoutMinutes: 120\n  cooldownMinutes: 15\nschedule:\n  jobs: [dispatch, report]\n  intervalMinutes: 10\n";
+  fs.writeFileSync(path.join(root, ".github", "apm.yml"), v1);
+  const plan = planMigration(store);
+  assert.deepEqual(plan.blockers, []);
+  const profile = YAML.parse(plan.profile.text);
+  assert.deepEqual(profile.schedule, { jobs: ["report"], intervalMinutes: 10 });
+  assert.deepEqual(profile.dispatch, { provider: "claude", maxImplementers: 2 });
+  const note = plan.notes.find((n) => n.startsWith("dispatch.timeoutMinutes"));
+  assert.match(note, /^dispatch\.timeoutMinutes, dispatch\.cooldownMinutes, dispatch in schedule\.jobs dropped: the APM engine starts every worker/);
+  assert.match(note, /apm-flow\.acme-widgets\.dispatch/, "names the v1 unit to remove by hand");
+  applyMigration(store, plan, { by: "alice" });
+  const { errors, warnings = [] } = resolveConfig(store, { includeKit: false, runtime: false });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(warnings.filter((w) => /timeoutMinutes|cooldownMinutes/.test(String(w))), []);
+  assert.equal(fs.readFileSync(path.join(root, ".github", "apm.yml"), "utf8"), v1, "the old file is never edited");
 });

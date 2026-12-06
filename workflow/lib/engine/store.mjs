@@ -11,7 +11,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { withMutex } from "../overseer.mjs";
+import { withMutex } from "../mutex.mjs";
 import { readJson, writeJson } from "../state.mjs";
 
 export const RUNS = "runs";
@@ -21,7 +21,7 @@ export const DECISIONS = "decisions";
 export const SNAPSHOT = "snapshot.json";
 export const ENGINE = "engine.json";
 export const QUEUE = "queue.json";
-// Everything the engine owns; a test keeps overseer.OWN_RECORDS free of these.
+// Everything the engine owns.
 export const ENGINE_FILES = [RUNS, EVENTS, SIGNALS, DECISIONS, SNAPSHOT, ENGINE, QUEUE];
 
 export { readJson, writeJson };
