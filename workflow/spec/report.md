@@ -64,7 +64,7 @@ The engine applies this table to each collected report once. It is generated fro
 | implementer | `awaiting-approval` | verify | The engine starts a verifier on the PR. |
 | implementer | `design-review` | maintainer | A run signal: the design draft PR waits for the maintainer. |
 | implementer | `split` | dispatch | The child issues are ready work: the engine starts them as capacity allows. |
-| implementer | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (implementation question); the issue is in Blocked (the worker moves it; the publisher does when it did not). |
+| implementer | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (implementation question); the worker left the issue in Blocked. |
 | implementer | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
 | verifier | `pass` | maintainer | The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval. |
 | verifier | `fail` | implementer | The publisher posts the report on the PR and sets `Verdict:Fail`; the engine starts the implementer's revise run, which fixes every blocking item and nit in that report. |
@@ -82,6 +82,8 @@ The engine applies this table to each collected report once. It is generated fro
 | setup | `failed` | maintainer | A run signal: setup failed, with the summary, for the maintainer. |
 | any | missing or invalid block, first time | resend | The engine re-asks the agent for its block (at most twice), naming the outbox file. |
 | any | missing or invalid block, second time | no_report | The run is `no_report`, with the sources checked: retried within the budget, else a decision request. |
+
+"The worker left the issue in Blocked": when an implementer, planner or lander stopped before moving it (for example before claiming it), the publisher moves the open issue to `Blocked` ([engine.md](engine.md#delivery), the publisher).
 
 Any doubt about the quality of a result is not in the table on purpose: the verifier judges, and its report is routed like any other. A situation no rule settles becomes a decision request for the overseer ([engine.md](engine.md#decision-requests)).
 
