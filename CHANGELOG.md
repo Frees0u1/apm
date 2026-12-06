@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- Board: switching or diffing profiles in APM Settings no longer fails with a Zod `nonoptional` validation error when a key is only set in one profile (`apm.profile.diff` and `apm.config.explain` now accept omitted `undefined` values).
+
 ### Changed
 
 - Paseo agents started by the engine are named by role (`Implementer`, `Implementer · revise`, `Verifier`, `Lander`, `Overseer · <owner/name>`), and their workspace is named after the issue (`#183 <issue title>`, set again on every run, so a renamed issue renames it). Runs that belong to no issue share a workspace named `No issue`. When a PR's merge is recorded, the issue's agents are archived and then its workspace. The name `[apm:<role> #n] <title>` is gone; the `apm.*` labels carry the facts (#194).
