@@ -19,7 +19,10 @@ const COMPOSED = /&&|\|\||[;|`<>\n]|\$\(/;
 // Commands by capability, matched on the whole command line (first words). `find` is not here: -delete and -exec make
 // it a write or an execution.
 const CLASSIFIERS = [
-  [/^git (status|diff|log|show|rev-parse|merge-base|ls-files|ls-remote|diff-tree|blame)\b/, "read"],
+  [/^git (status|diff|log|show|rev-parse|merge-base|ls-files|ls-remote|diff-tree|blame|describe|cat-file|grep|rev-list|for-each-ref|name-rev|shortlog)\b/, "read"],
+  // Read forms only: `git remote add|remove|set-url` and a `git config` that sets a value stay unclassified.
+  [/^git remote( -v| --verbose| show\b| get-url\b|$)/, "read"],
+  [/^git config (--get|--get-all|--get-regexp|--list|-l)\b/, "read"],
   [/^git push\b/, "push"],
   [/^git (add|commit|fetch|pull|merge|rebase|cherry-pick|stash|checkout|switch|reset|restore|rm|mv|branch|worktree|tag)\b/, "git"],
   [/^gh pr merge\b/, "merge"],
