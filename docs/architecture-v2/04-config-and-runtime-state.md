@@ -57,8 +57,8 @@ Config mixes two kinds of value that need different homes:
 
 | Kind | Examples | Who decides | Shared? |
 |---|---|---|---|
-| **Repository facts** | labels and states, `maintainers`, `branchPrefix`, `dependsPattern`, `commands.test`, `issueTypes`, `approveCommand`, `verdictPattern`, intake language, `postMerge.pipelines` | the team | must be the same for everyone, so committed |
-| **Run policy** | providers and fallbacks, models and effort per role, capacity, quota thresholds, permission policies, review providers, overseer model, engine interval, notify, machine-specific post-merge steps (`postMerge.skip`, `overrides`) | each maintainer per machine and per repository | personal, never committed; the repository only recommends |
+| **Repository facts** | labels and states, `maintainers`, `branchPrefix`, `dependsPattern`, `commands.test`, `issueTypes`, `approveCommand`, `verdictPattern`, intake language | the team | must be the same for everyone, so committed |
+| **Run policy** | providers and fallbacks, models and effort per role, capacity, quota thresholds, permission policies, review providers, overseer model, engine interval, notify | each maintainer per machine and per repository | personal, never committed; the repository only recommends |
 
 The repository keeps facts plus **templates**. Every run-policy value a machine uses lives outside the checkout, so it does not depend on which worktree a command runs in.
 
@@ -102,7 +102,7 @@ The repository keeps facts plus **templates**. Every run-policy value a machine 
 | `override` | parts of a profile for a while | `dispatch.capacity.implementer = 1` until 18:00, "land one at a time" |
 | `pause` | `PAUSED_DISPATCH`, `PAUSED` | pause dispatch (all, or one provider) until quota resets |
 | `providerCooldown` | `dispatch.json.providerCooldowns`, `override*.json` | agy cooling down until 16:30, rate limited |
-| `hold` / `fleetHold` | `holds/`, merge-lock fleet flag | hold PR #110, waiting on provider decision |
+| `hold` | `holds/` (the merge-lock fleet flag is retired, 5.4) | hold PR #110, waiting on provider decision |
 | `defer` | `deferred.txt` | defer #135, "no Size label; size before dispatching", until labelled |
 | `rule` | spoken instructions (#134) | "Size:S first, then M", scope until no Size:S left |
 
@@ -187,7 +187,7 @@ Also on the board:
 
 - `Lost` and `No agent` avatars on cards (#162);
 - the warning before approving a PR with no verdict (#135);
-- why an approved PR waits: blocked on the maintainer, queued behind the merge lock or fleet hold, or post-merge pending (#100, #161).
+- why an approved PR waits: blocked on the maintainer, or queued behind another landing's merge lock (#100).
 
 ## 4.7 Migration of existing setups
 

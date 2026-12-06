@@ -51,11 +51,10 @@ A failed preflight adds a warning row under the header (`statusWarning` 1px outl
 **Left column:**
 
 1. **Waits on you** (the lead element). One row per item, newest-urgent first. Every row has an icon, one sentence and its action.
-   - *Decision* (`HelpCircle`): "Lander for PR #137 returned needs-user: post-merge step `plugin` refused." Actions A / B / C as small buttons, plus Open.
+   - *Decision* (`HelpCircle`): "Lander for PR #137 returned needs-user: checks failed after rebase." Actions A / B / C as small buttons, plus Open.
    - *Permission* (`ShieldQuestion`): "#98 implementer (codebuddy) asks to run `npm view puppeteer version`." Actions: Deny, Allow once, Always allow. Always allow writes a grant to the repository's `permissions.yml` (4.3), which applies under every profile; the button's confirmation says "Allowed for implementer in all profiles".
    - *Review* (`Eye`): "PR #166 Verdict:Pass at a3f9c1e · waits for your approval." Action: Open in Reviews.
    - *No verdict* (`CircleDashed`): "PR #144 has no verdict and no verifier. The engine starts one at the next free slot." Action: Start now.
-   - *Post-merge pending* (`PackageCheck`): "#118 merged, post-merge step 4 of 5 (`plugin`) failed. Deployer running." Action: Open run.
    - Empty: "Nothing waits on you." in 13 muted, and the block shrinks to one line.
 2. **Runs**: a table like Stats By role.
    - Columns: agent avatar (2.6), role and target (`verifier · PR #144`), provider and model, a **state pill**, age, started by (`engine`, `overseer d-17`, `you`).
@@ -95,12 +94,12 @@ A failed preflight adds a warning row under the header (`statusWarning` 1px outl
 
 **Effective config**, grouped `surface1` cards, one row per value:
 
-- **Groups:** Providers and policy · Roles and models · Capacity · Quota · Review · Permissions · Post-merge (machine steps) · Engine and notify.
+- **Groups:** Providers and policy · Roles and models · Capacity · Quota · Review · Permissions · Engine and notify.
   - The Permissions group lists the grants (badge `grant · all profiles`), each with Revoke, under the role policies of the active profile.
 - **Each row:** label, value (an editable control), a **source badge** and a row menu.
   - Badge forms: `kit`, `repo`, `profile: codebuddy-only`, `grant · all profiles`, `override · until 18:00`. Badges are 12/500 on `surface2`, radius 4; an override badge has a `statusWarning` 1px outline.
   - Row menu: *Change in profile*, *Override for a while…* (duration 1 h / 2 h / until tomorrow 09:00 / custom, plus a reason), *Reset to base*, *Explain* (shows the chain of values from `config explain`).
-- **Repository facts** (labels, maintainers, commands, post-merge pipelines) are shown read-only in a last group, *From the repository*, with "Change by PR" as the only action. Committed files are never written from the board.
+- **Repository facts** (labels, maintainers, commands) are shown read-only in a last group, *From the repository*, with "Change by PR" as the only action. Committed files are never written from the board.
 
 **Saving:** edits collect in a sticky footer: `3 changes to codebuddy-only · Review and save`. Review opens the confirm dialog:
 
@@ -121,7 +120,7 @@ A failed preflight adds a warning row under the header (`statusWarning` 1px outl
 | UI | Source (after architecture v2) | Contract (new in `shared/contracts.ts`) |
 |---|---|---|
 | Header, health | `engine.json`, `overseer.json`, preflight cache | `apm.engine.status` subscription |
-| Waits on you | `decisions/`, Paseo `pendingPermissions`, snapshot (PRs without verdict, approved PRs), post-merge runs | `apm.inbox` subscription; `apm.decide`, `apm.permission.respond` RPCs |
+| Waits on you | `decisions/`, Paseo `pendingPermissions`, snapshot (PRs without verdict, approved PRs) | `apm.inbox` subscription; `apm.decide`, `apm.permission.respond` RPCs |
 | Runs | `runs/*.json`, Paseo agent status | `apm.runs` subscription; `apm.run.retry`, `apm.run.cancel` |
 | Providers | Paseo usage cache, runtime cooldowns, active profile | part of `apm.engine.status`; `apm.provider.pause` |
 | Runtime | `runtime.json` | `apm.runtime` subscription; `apm.runtime.release`, `.extend`, `.done` |

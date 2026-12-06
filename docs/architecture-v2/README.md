@@ -45,7 +45,7 @@ Running the delivery loop in December 2026 produced a stream of failures: the ov
 | Scope | the whole upgrade in one release on one integration branch; cost is not a constraint |
 | Config location | outside the worktree, per repository and machine; the repository holds templates only; several profiles, one-step switch |
 | Board writes | switch profile, edit a local profile, or add a temporary override; never committed files ([4.6](04-config-and-runtime-state.md#46-board-control-page)) |
-| Post-merge | option C: per-repository pipelines selected by branch, paths and labels, run by the engine; a deployer agent on failure or for judgment steps; machine-specific steps adjustable per profile ([5.4](05-delivery-plan.md#54-post-merge-decided-option-c)) |
+| Merge and deploy | separate: landing only merges and cleans up (branch, worktree, agents, labels) and records a `merged` event; it never waits for other workers. Deploy is a separate flow, outside v2 ([5.4](05-delivery-plan.md#54-merge-and-deploy-decided-separate)) |
 | Status panel | both entries (lane engine chip and toolbar segment `APM`); the board can start the overseer; dark theme derived from tokens, no dark frames ([6.7](06-status-panel-design.md#67-decisions-maintainer-2026-12-06)) |
 | Permission "Always allow" | a grant in the repository's local `permissions.yml`, applied under every profile ([4.3](04-config-and-runtime-state.md)) |
 

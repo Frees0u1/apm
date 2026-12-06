@@ -56,7 +56,7 @@
 | 范围 | 一次性全部完成，在一条集成分支上开发，作为一个版本发布，不计成本 |
 | 配置位置 | 放在 worktree 之外，每台机器、每个仓库各一份；仓库里只放模板；支持多套方案一键切换 |
 | 看板能改什么 | 切换方案、编辑本地方案、或加一条有时限的临时覆盖；不改提交到仓库的文件（[4.6](04-config-and-runtime-state.md#46-board-control-page)） |
-| post-merge 由谁执行 | 方案 C：每个仓库可配置多条流水线，按目标分支、改动路径、标签选择，由引擎执行；某一步失败或需要判断时，交给 deployer agent；只跟本机有关的步骤可以在本地配置方案里调整（[5.4](05-delivery-plan.md#54-post-merge-decided-option-c)） |
+| 合并与部署 | 分开：落地只做分支合并和清理（分支、worktree、agent、标签），并记录一个 `merged` 事件，不等待其他 worker；部署另走独立流程，不在 v2 范围内（[5.4](05-delivery-plan.md#54-merge-and-deploy-decided-separate)） |
 | 状态面板 | 两个入口都要（泳道上的引擎芯片、工具栏 `APM` 段）；面板可以直接启动 overseer；深色主题由颜色变量自动推导，不单独画（[6.7](06-status-panel-design.md#67-decisions-maintainer-2026-12-06)） |
 | 权限"始终允许" | 写成仓库本地 `permissions.yml` 里的一条授权，对所有配置方案生效（[4.3](04-config-and-runtime-state.md)） |
 

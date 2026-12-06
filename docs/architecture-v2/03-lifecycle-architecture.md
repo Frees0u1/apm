@@ -12,7 +12,7 @@ flowchart LR
       P[Publisher]
       S[(Snapshot cache)]
     end
-    A1[Worker agents<br/>implementer, planner, reviewer,<br/>verifier, lander, deployer]
+    A1[Worker agents<br/>implementer, planner, reviewer,<br/>verifier, lander]
     O[Overseer agent<br/>small model, decisions only]
   end
   GH[(GitHub<br/>labels, PRs, comments)]
@@ -111,7 +111,7 @@ There is one entry point for every role and every start path: `apm-flow spawn` f
 
 **`admit(job)`** applies every gate in one place, used by the engine, `spawn` and the scheduled path alike:
 
-- fleet hold, merge lock, paused flags;
+- paused flags (the merge lock only orders landers and is not a gate here; the fleet hold is retired, 5.4);
 - capacity per role from the effective config;
 - open dependencies (`dependsPattern`);
 - provider policy (3.6) and quota from the Paseo usage cache, with cooldowns;
@@ -130,7 +130,7 @@ The result is `{ok, provider, model, thinking, permission, reasons[]}`. `--dry-r
 - **Process backend (extension):** today's `spawn` wrapped by `apm-flow run-worker`, which records start, exit code and log path into the run and performs the same delivery fallbacks.
 - **Host subagent (extension):** `apm-flow run register --backend host --agent <id>` creates the run record. The host must call `run end` itself, and the engine treats a missing end after the role timeout as `lost`.
 
-New phases: `plan`, `review`, `verify` and `deploy` join `implement`, `revise` and `land`. `dispatch`'s own job loop is retired; the scheduled path calls the engine's tick.
+New phases: `plan`, `review` and `verify` join `implement`, `revise` and `land`. `dispatch`'s own job loop is retired; the scheduled path calls the engine's tick.
 
 ## 3.4 Result delivery
 
@@ -168,7 +168,7 @@ One tick runs every `engine.intervalSeconds` (default 30 s, faster right after a
 **Overseer as a decision agent:**
 
 - The engine creates or reuses one overseer Paseo agent per repository, labelled `apm.role=overseer`, on the profile's overseer model (a small model is enough).
-- When a decision is needed, the engine sends a short, self-contained request. Example: "Decision d-17: lander for PR #137 returned needs-user: post-merge step 6 refused. Options: A retry on deployer, B ask maintainer, C mark done. Answer with `apm-flow decide d-17 <A|B|C> [--note …]`."
+- When a decision is needed, the engine sends a short, self-contained request. Example: "Decision d-17: lander for PR #137 returned needs-user: checks failed after rebase. Options: A retry the landing, B send back to the implementer, C ask maintainer. Answer with `apm-flow decide d-17 <A|B|C> [--note …]`."
 - The answer is applied by the engine. Pending decisions are visible on the board, and the maintainer can answer them there too.
 - Spoken maintainer instructions become `apm-flow rules add …` entries (4.4), which the engine applies (priority, pauses) and includes in every brief.
 - **Closing a turn:** `apm-flow overseer checkpoint` fails while decisions are unanswered. Everything else (ended runs, free slots, missing verdicts) is the engine's job, so no LLM can forget it.
@@ -185,7 +185,7 @@ One tick runs every `engine.intervalSeconds` (default 30 s, faster right after a
 
 ## 3.6 Permissions
 
-**Policy by role, compiled per provider.** Each role has a named policy in the kit: `read`, `review`, `implement`, `land`, `deploy`, `overseer`. A policy is a list of capabilities: read files, run tests, write the worktree, git in the worktree, push the agent branch, gh read, gh write, merge, primary checkout, global install, paseo plugin. A profile can override a policy. The tooling compiles the policy per provider:
+**Policy by role, compiled per provider.** Each role has a named policy in the kit: `read`, `review`, `implement`, `land`, `overseer`. A policy is a list of capabilities: read files, run tests, write the worktree, git in the worktree, push the agent branch, gh read, gh write, merge, primary checkout, global install, paseo plugin. A profile can override a policy. The tooling compiles the policy per provider:
 
 - into the provider's permission mode (for example plan for agy read roles, `auto` with a read profile for CodeBuddy);
 - into its allowlist or settings file (Claude and CodeBuddy settings, Codex sandbox flags, agy settings).
@@ -212,9 +212,8 @@ The overseer no longer types modes.
 - every provider in the active profile available, with quota readable;
 - compiled policies valid for each role and provider pair;
 - hook commands in provider settings that point to files that exist (the stale `paseo-apm` path);
-- post-merge steps covered by a policy.
 
-Post-merge: deterministic pipelines run by the engine, with a deployer agent for failures and judgment steps; see [5.4](05-delivery-plan.md#54-post-merge-decided-option-c).
+Landing: merge and clean up only, then a `merged` event; deploy is a separate flow outside v2; see [5.4](05-delivery-plan.md#54-merge-and-deploy-decided-separate).
 
 ## 3.7 What is removed or changes meaning
 
