@@ -186,7 +186,8 @@ Every agent run ends with the report envelope defined in [report.md](report.md):
 | `awaiting-approval`, `split` | `PendingReview` |
 | `design-review` | `PendingDesign` |
 | `done` | closed, no state — except an issue marked `/verify`, which stays open in `Verifying` (section 1.2) |
-| `needs-user`, `failed`, or no valid report | `Blocked`, except that an issue the land run's merge closed stays closed without a state ([landing.md](landing.md) §2), and an issue the land run left open in `Verifying` keeps that state (section 1.2) |
+| `needs-user`, `failed` | `Blocked`, except that an issue the land run's merge closed stays closed without a state ([landing.md](landing.md) §2) |
+| no valid report | `Blocked`, except that an issue the land run's merge closed stays closed without a state ([landing.md](landing.md) §2), and an issue the land run left open in `Verifying` keeps that state (section 1.2) |
 
 ## 6. Branches and worktrees
 
