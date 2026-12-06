@@ -56,11 +56,11 @@ Each column has its own color family, and every card in it takes that family's b
 | `Blocked` (each repository's blocked label, whatever its name) | 2 red |
 | `PendingReview`, **To review** | 270 purple |
 | `PendingDesign` (its own column only where a repository has no `Working`; also a PR's pill) | 322 magenta |
-| `Verifying` (optional state, Tasks only) | 172 teal |
+| `Verifying` (optional state, Tasks only) | 93 lime |
 | `Backlog` | gray (no hue) |
 | `Triage`; **Revise** (Reviews, where `Triage` never shows) | 46 amber |
 | **Pending merge** | 188 cyan |
-| A repository's own state labels (Tasks) | the spare families in column order: 93 lime, 238 indigo, 296 violet, then again from lime (`boardFamilies`) |
+| A repository's own state labels (Tasks) | the spare families in column order: 172 teal, 238 indigo, 296 violet, then again from teal (`boardFamilies`) |
 | **No state**; on a PR pill, a label the kit does not define | none: neutral, as before |
 
 From the family, `hsl(h, 60%, 50%)` on a light theme or `hsl(h, 50%, 60%)` on a dark one (saturation 0 for the gray; dark: `surface0` luminance below 0.4), each token is mixed towards it in sRGB:

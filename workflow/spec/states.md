@@ -68,17 +68,6 @@ stateDiagram-v2
 
 **A reply does not unblock by itself.** It only makes the issue eligible again. The agent that picks it up rereads every maintainer input and checks whether the newest "Needed" was answered. If not, it goes back to `Blocked` with a fresh blocker comment that says what it read and what is still missing.
 
-### 1.2 Verifying: merged, not yet verified
-
-Some work only counts once it is checked in the real environment after the merge (a deploy, an upgrade, a live check). `Verifying` holds such an issue after its PR merged.
-
-- **Optional.** It is a state label like the others, in the catalog (`apm-flow labels sync` creates it), but a repository whose `labels` list does not have it is still valid: `REQUIRED_STATES` in [`protocol.mjs`](../lib/protocol.mjs) leaves it out, and nothing uses it there. It is for issues only, never for a PR (a merged PR has no state).
-- **Which issues.** Only those a maintainer marked: the issue body or a maintainer's comment has a line that is exactly `/verify`. Every other issue closes at the merge as before.
-- **In.** The lander, after its post-merge steps (landing.md): it posts `<!-- apm:done -->` listing what is still to verify, runs `apm-flow issue-state <n> Verifying`, leaves the issue open and reports `done`. Its PR ends with `Refs #<n>` instead of `Closes #<n>`, so the merge does not close the issue. The dispatcher's hand-back keeps `Verifying` on an open issue after a `done` land run instead of removing the state.
-- **Out.** Whoever confirms the check closes the issue and removes `Verifying`; a failed check goes back to `PendingPick` (or `Blocked` with a blocker comment) with a comment saying what failed. No agent role or report status exists for the check: it is a person's, or the overseer's after a person confirmed it.
-- **Checks.** An open `Verifying` issue is a state like any other: `apm-flow labels check` and `audit` need exactly one state label on it, and none once it is closed. Native Status (`nativeStatus`) shows it as `In review`, like a merged `PendingReview` issue.
-- **On the board.** A `Verifying` column after `PendingReview`, in its own color family (teal). The board does not move an issue into it; from it, Move offers `Working` and `PendingPick`.
-
 ### 1.1 Picking from Backlog
 
 When `PendingPick` has nothing dispatchable and there is capacity, the overseer (through `apm-flow pool`) and the dispatcher pick from `Backlog`. The choice is mechanical, from labels, body and the state files only.
@@ -92,6 +81,17 @@ Budget: at most `dispatch.maxImplementers` running, at most `dispatch.backlog.ma
 With `quota.startWorkPercent` set, new implementations from PendingPick and automatic Backlog promotions also require a provider below its effective start threshold. Reserved work stays queued. Watch continues polling for maintainer signals and worker completions and suppresses ready and pool wake-ups while the reserve is in effect.
 
 `apm-flow promote <n>` moves the issue to `PendingPick` and posts `<!-- apm:promoted -->` with one line: why, and the rank inputs. Then it is dispatched as usual.
+
+### 1.2 Verifying: merged, not yet verified
+
+Some work only counts once it is checked in the real environment after the merge (a deploy, an upgrade, a live check). `Verifying` holds such an issue after its PR merged.
+
+- **Optional.** It is a state label like the others, in the catalog (`apm-flow labels sync` creates it), but a repository whose `labels` list does not have it is still valid: `REQUIRED_STATES` in [`protocol.mjs`](../lib/protocol.mjs) leaves it out, and nothing uses it there. It is for issues only, never for a PR (a merged PR has no state).
+- **Which issues.** Only those a maintainer marked: the issue body or a maintainer's comment has a line that is exactly `/verify`. Every other issue closes at the merge as before.
+- **In.** The lander, after its post-merge steps (landing.md): it posts `<!-- apm:done -->` listing what is still to verify, runs `apm-flow issue-state <n> Verifying`, leaves the issue open and reports `done`. Its PR ends with `Refs #<n>` instead of `Closes #<n>`, so the merge does not close the issue. The dispatcher's hand-back keeps `Verifying` on an open issue after a `done` land run instead of removing the state.
+- **Out.** Whoever confirms the check closes the issue and removes `Verifying`; a failed check goes back to `PendingPick` (or `Blocked` with a blocker comment) with a comment saying what failed. No agent role or report status exists for the check: it is a person's, or the overseer's after a person confirmed it.
+- **Checks.** An open `Verifying` issue is a state like any other: `apm-flow labels check` and `audit` need exactly one state label on it, and none once it is closed. Native Status (`nativeStatus`) shows it as `In review`, like a merged `PendingReview` issue.
+- **On the board.** A `Verifying` column after `PendingReview`, in its own color family (lime). The board does not move an issue into it; from it, Move offers `Working`, `PendingPick` and `Blocked`.
 
 ## 2. Markers
 
