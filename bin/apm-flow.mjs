@@ -25,6 +25,7 @@ import { discoverableProviders, parseTarget, providerNames, resolveProvider, rol
 import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, MODEL_ROLES, modelChoice, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
 import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
+import * as repos from "../workflow/lib/repos.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
@@ -103,6 +104,7 @@ Setup
                                             "default", made active), PAUSED*, deferred.txt, holds/ and override*.json
                                             into runtime entries, open agents.md lines into runs in state lost; dry
                                             run unless --apply; keeps a backup and never deletes the old files
+  repos [list] [--json] [--scan <dir>]...   list APM repositories on this machine from the registry and optional scan roots
   model [<issue>|<role>] [--provider <name>] [--effort <level>] [--json]
                                             the model to start an agent with: for an issue (its implementer) or
                                             a role (verifier, reviewer, planner, setup); "(default)" when none.
@@ -287,6 +289,15 @@ const option = (name, fallback) => {
   argv.splice(i, 2);
   return v;
 };
+// Every value of a repeatable option (`--scan a --scan b`), removed from argv.
+const options = (name) => {
+  const out = [];
+  for (let i = flagIndex(name); i >= 0; i = flagIndex(name)) {
+    out.push(argv[i + 1]);
+    argv.splice(i, 2);
+  }
+  return out;
+};
 const fail = (msg) => {
   console.error(msg);
   process.exit(2);
@@ -320,6 +331,8 @@ const FLAGS = {
   "permissions grant": { "--role": true, "--pattern": true, "--reason": true, "--provider": true, "--by": true },
   "permissions revoke": { "--by": true },
   migrate: { "--apply": false, "--force": false, "--name": true, "--json": false, "--by": true },
+  repos: { "--json": false, "--scan": true },
+  "repos list": { "--json": false, "--scan": true },
   model: { "--provider": true, "--effort": true, "--json": false },
   skills: { "--provider": true, "--scope": true, "--force": false },
   "labels sync": { "--prune": false, "--dry-run": false },
@@ -408,8 +421,13 @@ function checkArgs(cmd, args) {
   if (bad.length) fail(`apm-flow ${cmd}: unknown flag ${bad.join(", ")} (put \`--\` before a value that starts with -)\n${usage(cmd)}`);
 }
 
+const loadRepoConfig = (root = repoRoot()) => {
+  const config = loadConfig(root);
+  repos.tryRegisterRepo(config.root);
+  return config;
+};
 const ctx = () => {
-  const config = loadConfig(repoRoot());
+  const config = loadRepoConfig();
   return { config, gh: makeGh(config.root) };
 };
 // Config v2 commands (workflow/lib/config/commands.mjs): the store of this checkout, the login to record, output.
@@ -549,6 +567,7 @@ async function setupCommand() {
     ok(`skills for ${name} (apm-flow skills install --provider ${name})`);
   }
   if (dryRun) return console.log("\nDry run: nothing was written. The checks and \"What is left\" come with the real run: apm-flow setup.");
+  repos.tryRegisterRepo(root);
 
   // 7. Doctor.
   const results = runDoctor({ cwd: root });
@@ -582,7 +601,7 @@ async function identityCommand(sub) {
   if (sub === "prompt") return console.log(ident.browserPrompt(slug, opts()));
   if (sub === "guide") {
     const o = opts();
-    const config = loadConfig(root);
+    const config = loadRepoConfig(root);
     const dir = ident.appDir(slug);
     const keys = ["client-id", "app.pem"].every((f) => fs.existsSync(path.join(dir, f)));
     const facts = keys ? await ident.appFacts(slug) : null;
@@ -857,6 +876,7 @@ async function main() {
       if (!isTracked(root, memoryRel) && ensureIgnored(root, memoryRel)) console.log(`added ${memoryRel} to .gitignore (local verifier memory)`);
       // The engine reads worker reports from <worktree>/.apm/outbox/<run>/; never committed.
       if (ensureIgnored(root, ".apm/")) console.log("added /.apm/ to .gitignore (worker outbox)");
+      repos.tryRegisterRepo(root);
       return console.log("Next: review the files, then `apm-flow labels sync` and `apm-flow skills install --provider <name>`.");
     }
 
@@ -881,12 +901,22 @@ async function main() {
         const { store, primary } = v2ctx();
         return emit(cmd, () => v2.configSources(store, { json: flag("--json"), primary }));
       }
-      const config = loadConfig(repoRoot());
+      const config = loadRepoConfig();
       const { root, files, ...effective } = config;
       const rel = (f) => (f ? path.relative(root, f) || f : "none");
       if (flag("--json")) return console.log(JSON.stringify({ files, profile: config.v2.profile, revision: config.v2.revision, config: effective }, null, 2));
       for (const w of config.v2.warnings) console.error(`warning: ${w}`);
       return console.log(`# example:  ${rel(files.example)}\n# profile:  ${config.v2.profile.name} (${files.profile}), revision ${config.v2.revision}\n${YAML.stringify(effective)}`);
+    }
+
+    case "repos": {
+      const json = flag("--json");
+      const scanDirs = options("--scan");
+      const argsLeft = positional(1);
+      const action = argsLeft[0] || "list";
+      if (action !== "list" || argsLeft.length > 1) fail("repos [list] [--json] [--scan <dir>]...");
+      const result = repos.discoverRepos({ scanDirs });
+      return console.log(json ? JSON.stringify(result, null, 2) : repos.formatRepos(result));
     }
 
     case "permissions": {
@@ -1032,7 +1062,7 @@ async function main() {
     case "model": {
       // The model to start an agent with: by an issue's labels (an implementer, and the same model when it is called
       // back to revise or land), or by role. Printed as a model id; "" means the provider's or agent's own default.
-      const config = loadConfig(repoRoot());
+      const config = loadRepoConfig();
       const json = flag("--json");
       const effortOver = option("--effort", "");
       if (effortOver && !EFFORT_LEVELS.includes(effortOver)) fail(`--effort must be one of: ${EFFORT_LEVELS.join(", ")}`);
@@ -1105,6 +1135,9 @@ async function main() {
       return console.log(model || "(default)");
     }
     case "doctor": {
+      try {
+        repos.tryRegisterRepo(repoRoot());
+      } catch {}
       const results = runDoctor({ offline: flag("--offline") });
       console.log(argv.includes("--json") ? JSON.stringify({ ok: !failures(results).length, version: skills.VERSION, checks: results }, null, 2) : formatDoctor(results));
       return process.exit(failures(results).length ? 1 : 0);
@@ -1118,7 +1151,7 @@ async function main() {
       let config, root;
       try {
         root = repoRoot();
-        config = loadConfig(root);
+        config = loadRepoConfig(root);
       } catch {
         // Installing at user scope works outside a configured repository.
         if (scope === "project") throw new Error(`Project scope needs ${CONFIG_PATH}; run apm-flow init first.`);
@@ -1560,7 +1593,7 @@ async function main() {
     }
     case "review": {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
-      const config = loadConfig(repoRoot());
+      const config = loadRepoConfig();
       const base = option("--base", review.defaultBase(config.root));
       // A headless agy reviewer gets the repository's read-only rules for this checkout (issue #58), filled in from
       // the primary checkout's config, not the branch's.
@@ -1596,7 +1629,7 @@ async function main() {
       return console.log(stateDir(repoRoot()));
     }
     case "stats": {
-      const config = loadConfig(repoRoot());
+      const config = loadRepoConfig();
       const by = option("--by", "role");
       if (!stats.GROUP_BY.includes(by)) fail(`apm-flow stats: --by is one of ${stats.GROUP_BY.join(", ")}`);
       let since;
@@ -1698,12 +1731,12 @@ async function main() {
       const scope = option("--scope", "user");
       if (!provider || !["user", "project"].includes(scope)) fail("--provider <name> [--scope user|project]");
       const root = repoRoot();
-      return console.log(hooks(sub, loadConfig(root), provider, scope, root));
+      return console.log(hooks(sub, loadRepoConfig(root), provider, scope, root));
     }
 
     case "memory": {
       const root = repoRoot();
-      const rel = loadConfig(root).verifierMemory;
+      const rel = loadRepoConfig(root).verifierMemory;
       // In a linked worktree a git-ignored memory is the primary checkout's file.
       const file = memoryFile(root, rel);
       if (sub === "path") return console.log(file === path.join(root, rel) ? rel : file);
