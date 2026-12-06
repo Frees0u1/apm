@@ -745,16 +745,20 @@ function Promotions({ repo, items }: { repo: string; items: Promotion[] | null }
     <View style={{ gap: 8 }}>
       <Title text="Promoted from Backlog" count={items.length} />
       <Group>
-        {items.map((p, i) => (
-          <Row key={`${p.issue}-${p.at}`} first={i === 0} label={`Open #${p.issue} on GitHub`} onPress={() => open(gh(repo, p.issue, false))}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>#{p.issue}</Text>
-              {p.title ? <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, color: c.foreground }}>{p.title}</Text> : <View style={{ flex: 1 }} />}
-              <Text style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(p.at, now)}</Text>
-            </View>
-            <Meta text={[p.why, p.quota].filter(Boolean).join(" · ")} />
-          </Row>
-        ))}
+        {items.map((p, i) => {
+          const meta = [p.why, p.quota].filter(Boolean).join(" · ");
+          const a11y = `${p.title ? `#${p.issue} ${p.title}` : `#${p.issue}`}${p.why ? `, ${p.why}` : ""}. Open on GitHub`;
+          return (
+            <Row key={`${p.issue}-${p.at}`} first={i === 0} label={a11y} onPress={() => open(gh(repo, p.issue, false))}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>#{p.issue}</Text>
+                {p.title ? <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, color: c.foreground }}>{p.title}</Text> : <View style={{ flex: 1 }} />}
+                <Text style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(p.at, now)}</Text>
+              </View>
+              {meta ? <Meta text={meta} /> : null}
+            </Row>
+          );
+        })}
       </Group>
     </View>
   );

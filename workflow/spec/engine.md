@@ -265,12 +265,12 @@ One GraphQL query per page reads every open issue and PR: labels, issue type, th
 | `apm-flow overseer start [--force]`, `overseer checkpoint`, `overseer claim --id <id>`, `overseer release <id>` | an overseer session (above) |
 | `apm-flow rules add <text> [--for <dur>] [--scope <text>]`, `rules ls`, `rules done <id>` | the maintainer's standing instructions |
 | `apm-flow quota [--json]` | usage and pauses per provider |
-| `apm-flow engine panel [--json]` | everything the board's APM panel shows, in one read: health and staleness, overseer, cached preflight failures, profile and overrides, runtime entries (expired ones for 10 minutes), open decisions, pending permission requests, PRs with no verdict, PRs with a verdict waiting for approval, recent runs (active, needing attention, or updated within 24 h), capacity per role, providers (allowed, running, pause, the usage Paseo reported in `usage.json`, and `status`: the quota gate admission applies on it, `{ available, kind, detail, pausePercent, resetsAt }`), queue and signals |
+| `apm-flow engine panel [--json]` | everything the board's APM panel shows, in one read: health and staleness, overseer, cached preflight failures, profile and overrides, runtime entries (expired ones for 10 minutes), open decisions, pending permission requests, PRs with no verdict, PRs with a verdict waiting for approval, recent runs (active, needing attention, or updated within 24 h), capacity per role, providers (allowed, running, pause, the usage Paseo reported in `usage.json`, and `status`: the quota gate admission applies on it, `{ available, kind, detail, pausePercent, resetsAt }`), queue, signals and recent Backlog promotions (24 h) |
 | `apm-flow engine run <id> [--json]` | one run and its events |
 | `apm-flow engine cancel <run> [--by <who>]` | for a `queued`, `starting`, `running` or `waiting` run: archives its agent and marks it `cancelled` (routed, so nothing retries it); an ended run is left to deliver its report; event `run.cancel` |
 | `apm-flow engine retry <run> [--by <who>]` | queues the run's job again, attempt + 1, for a `failed`, `lost`, `no_report` or `cancelled` run; event `run.retry` |
 | `apm-flow engine permission <run> <request> deny\|once\|always [--by <who>]` | the maintainer's answer to a pending permission request (below) |
-| `apm-flow status [--json]` | the summary, plus the registry's live runs, runs needing attention, pauses and holds from the runtime layer, and open decisions |
+| `apm-flow status [--json]` | the summary, plus the registry's live runs, runs needing attention, pauses and holds from the runtime layer, open decisions, and recent Backlog promotions (24 h) |
 
 ## Left for later
 

@@ -70,7 +70,7 @@ An issue qualifies when it is open in `Backlog`, has no `defer` or `hold` runtim
 
 Candidates are ranked by priority (catalog order, none last), then type (`issueTypes` order), then size (smaller first), then age (lowest number first). Code: `backlogCandidates` in [`protocol.mjs`](../lib/protocol.mjs).
 
-Budget: at most `dispatch.maxImplementers` running, at most `dispatch.backlog.maxPerRun` promoted per run (default: the cap), and only while some implementer provider's Paseo usage is below `dispatch.backlog.quotaPercent` (default 70, under `quota.pausePercent`), so work in flight keeps headroom. With the quota guard off or the usage unknown, only the cap applies, and `apm-flow pool` says so. `dispatch.backlog.enabled: false` turns it off.
+Budget: at most `dispatch.capacity.implementer` (defaulting to `dispatch.maxImplementers`) running, at most `dispatch.backlog.maxPerRun` promoted per run (default: the cap), and only while some implementer provider's Paseo usage is below `dispatch.backlog.quotaPercent` (default 70, under `quota.pausePercent`), so work in flight keeps headroom. With the quota guard off or the usage unknown, only the cap applies, and `apm-flow pool` says so. `dispatch.backlog.enabled: false` turns it off.
 
 With `quota.startWorkPercent` set, new implementations from PendingPick and automatic Backlog promotions also require a provider below its effective start threshold. Reserved work stays queued; the engine keeps collecting reports and acting on maintainer signals.
 
