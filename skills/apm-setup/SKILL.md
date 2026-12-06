@@ -45,7 +45,7 @@ The plugin's engine runs the delivery loop: it ticks every repository selected i
 
 In the repository's primary checkout:
 
-1. Run `apm-flow init`. It writes what is missing: the shared `.github/apm.example.yml` (with `maintainers` from the signed-in login), the profile templates under `.github/apm/profiles/`, the verifier memory, issue forms and a PR template, and, when no profile is active, the maintainer's local profile `default` (outside the checkout, shared by its worktrees), made active.
+1. Run `apm-flow init`. It writes what is missing: the shared `.github/apm.example.yml` (with `maintainers` from the signed-in login), the verifier memory, issue forms and a PR template, and, when no profile is active, the maintainer's local profile `default` (outside the checkout, shared by its worktrees), made active. Profile templates (`balanced`, `claude-only`, `codebuddy-only`, `frugal`) are built into the kit and do not need to be copied into the repository.
    - **Shared** settings, the repository's facts (maintainers, labels, commands, branch prefix, …), go in `.github/apm.example.yml` and are committed.
    - **The maintainer's own** run policy (providers, models, cap, quota, notifications, report language, identity) lives in their local profile: `apm-flow profile ls` lists them, `apm-flow profile set <name> <key> <value>` edits one, `apm-flow profile new <name> --from repo:<template>` starts one from a committed template, `apm-flow profile use <name>` switches. A shared starting point goes into a template by PR (`apm-flow profile export <name>`).
    - **A repository set up before config v2** has a personal `.github/apm.yml`, which is no longer read. Run `apm-flow migrate` (a dry run) and show the maintainer what it would import; with their go-ahead, `apm-flow migrate --apply` writes it into the local profile `default` and makes it active. If the dry run says `blocked:`, the repository's facts live only in `.github/apm.yml`: move them into `.github/apm.example.yml` in a PR first.
@@ -113,7 +113,7 @@ Only `<appSlug>[bot]` is trusted besides the maintainers, who then approve with 
 
 ## 10. Finish
 
-Run `apm-flow doctor` until every required check passes; warnings may stay if the maintainer accepts them. Report the final doctor output and anything left for the maintainer. If you changed `.github/apm.example.yml`, `.github/apm/profiles/`, `.gitignore`, the issue forms or the PR template, commit them on a branch and open a PR. The maintainer's local profile, a leftover `.github/apm.yml` and the verifier memory stay local. Do not push to the default branch.
+Run `apm-flow doctor` until every required check passes; warnings may stay if the maintainer accepts them. Report the final doctor output and anything left for the maintainer. If you changed `.github/apm.example.yml`, `.gitignore`, the issue forms or the PR template, commit them on a branch and open a PR. The maintainer's local profile, a leftover `.github/apm.yml` and the verifier memory stay local. Do not push to the default branch.
 
 End with exactly one `apm-report` block, nothing after it (kit spec `workflow/spec/report.md`): status `ready` (next `none`) when doctor passes, `needs-user` (next `maintainer`, the step that needs their hands in `needs`), or `failed` (next `maintainer`). `apm-flow report template --role setup --status <status>` prints a valid block to fill in.
 
