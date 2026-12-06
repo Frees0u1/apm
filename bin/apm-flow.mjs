@@ -179,8 +179,8 @@ Work
         [--force] [--json]
                                             ask the engine to start a run: queues the job, which the engine admits
                                             and starts on its next tick (it starts no process itself). <n> is the
-                                            issue for implementer and planner, the PR for verifier, reviewer and
-                                            lander; an implementer with --pr is a revise
+                                            issue for implementer and planner, the PR for verifier and lander;
+                                            an implementer with --pr is a revise
   admit --role <role> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>]
         [--force] [--continue] [--json] [--dry-run]
                                             every gate a run would pass before it starts (runtime pauses, holds and
@@ -1595,7 +1595,7 @@ async function main() {
           try {
             paseo = await connectEngine();
           } catch (e) {
-            console.error(`could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
+            console.error(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
             return process.exit(1);
           }
         }

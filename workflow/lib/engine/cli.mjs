@@ -4,7 +4,7 @@ import { allDecisions, describeDecision, openDecisions } from "./decisions.mjs";
 import { ACTIVE_STATES } from "./runs.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { createLauncher } from "./launcher.mjs";
-import { ghGraphqlAsync, refreshSnapshot } from "./snapshot.mjs";
+import { refreshSnapshot } from "./snapshot.mjs";
 import { DEFAULT_INTERVAL_SECONDS, engineStale, readHealth, readQueue } from "./tick.mjs";
 
 // The engine `apm-flow engine tick` runs. Without a backend it starts nothing: admitted work becomes a `ready` signal.
@@ -15,7 +15,7 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, now =
     dir, config, store, repo: repoSlug(config.root), now, gh,
     backends: backend ? { [backend.kind]: backend } : {},
     launcher: backend ? createLauncher(config, dir, { backend: backend.kind, ...launcherDeps }) : null,
-    github: refresh ? { refresh: () => refreshSnapshot(dir, gh, config.root, { graphql: ghGraphqlAsync(config.root) }) } : null,
+    github: refresh ? { refresh: () => refreshSnapshot(dir, gh, config.root) } : null,
     intervalSeconds: config.engine?.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS,
   };
 }

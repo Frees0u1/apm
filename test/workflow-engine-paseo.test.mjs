@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { assertBackend } from "../workflow/lib/engine/backend.mjs";
-import { agentView, finalTurn, paseoBackend, pickMode } from "../workflow/lib/engine/backends/paseo.mjs";
+import { agentView, connectEngine, finalTurn, paseoBackend, pickMode } from "../workflow/lib/engine/backends/paseo.mjs";
 import { connectPaseo, paseoUrl, readCredential } from "../shared/paseo-connect.mjs";
 
 // A fake PaseoApi with the calls the backend makes, recording them.
@@ -133,6 +133,26 @@ test("paseo: list by label (archived included), status, last turn, send, permiss
   assert.deepEqual(api.calls.filter((c) => ["send", "permit", "archive"].includes(c[0])), [
     ["send", "a1", "again"], ["permit", "a1", { requestId: "p1", response: { behavior: "allow" } }], ["archive", "a1"],
   ]);
+});
+
+test("paseo: reconcile lists only the live runs' agents, and a list past the page cap fails instead of truncating", async () => {
+  const agents = [
+    { id: "a1", labels: { "apm.repo": "acme/widgets", "apm.run": "r1" }, status: "running", pendingPermissions: [] },
+    { id: "a2", labels: { "apm.repo": "acme/widgets", "apm.run": "r2" }, status: "idle", pendingPermissions: [] },
+  ];
+  const api = fakeApi({ agents });
+  const b = paseoBackend(api);
+  const listed = await b.list({ labels: { "apm.repo": "acme/widgets" }, runs: [{ run: "r2" }] });
+  assert.deepEqual(listed.map((a) => a.handle.agentId), ["a2"]);
+  assert.deepEqual(api.calls.filter((c) => c[0] === "list").map((c) => c[1].filter.labels), [{ "apm.repo": "acme/widgets", "apm.run": "r2" }]);
+  // A daemon that always has another page.
+  const endless = { ...api, agents: { ...api.agents, list: async () => ({ entries: [{ agent: agents[0] }], pageInfo: { hasMore: true, nextCursor: "c" } }) } };
+  await assert.rejects(paseoBackend(endless).list({ labels: { "apm.repo": "acme/widgets" } }), /more than 5000 agents/);
+});
+
+test("paseo: a missing SDK says so instead of blaming the daemon", async () => {
+  const missing = async (name) => { throw Object.assign(new Error(`Cannot find package '${name}'`), { code: "ERR_MODULE_NOT_FOUND" }); };
+  await assert.rejects(connectEngine({}, missing), (e) => e.code === "NO_SDK" && /@getpaseo\/client is not installed/.test(e.message));
 });
 
 test("paseo: helpers for turns, modes and agent views", () => {

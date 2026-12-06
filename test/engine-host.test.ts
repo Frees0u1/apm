@@ -118,6 +118,22 @@ test("engine host: a nudge during a tick ticks again right after it", async () =
   host.stop();
 });
 
+test("engine host: a stop while the settings are read adds no repository", async () => {
+  const clock = fakeClock();
+  let answer: (r: string[]) => void = () => {};
+  const host = createEngineHost({
+    repos: () => new Promise<string[]>((r) => (answer = r)),
+    checkoutOf: async () => "/src/x",
+    tick: async () => ok(),
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now, log: () => {},
+  });
+  const started = host.start();
+  host.stop();
+  answer(["acme/a"]);
+  await started;
+  assert.deepEqual(host.status(), []);
+});
+
 test("engine host: the tick's JSON is read even when it exited 1; otherwise stderr's last line is the error", () => {
   assert.deepEqual(parseTick(JSON.stringify({ errors: [{ step: "fill", error: "x" }] })).errors, [{ step: "fill", error: "x" }]);
   assert.throws(() => parseTick("", "warning\napm-flow: could not connect to the Paseo daemon: ECONNREFUSED\n"), /could not connect to the Paseo daemon/);

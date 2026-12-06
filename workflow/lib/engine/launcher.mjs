@@ -12,9 +12,10 @@ import { jobProblems } from "./admit.mjs";
 import { readSnapshot } from "./snapshot.mjs";
 import { enqueueJobs, readQueue } from "./tick.mjs";
 
-// The roles `apm-flow start` can ask for, and what its <n> names for each.
-export const START_ROLES = ["implementer", "planner", "verifier", "reviewer", "lander"];
-const ON_PR = ["verifier", "reviewer", "lander"];
+// The roles `apm-flow start` can ask for, and what its <n> names for each. Only roles with a report envelope (ROUTES):
+// the engine could not collect any other role's report.
+export const START_ROLES = ["implementer", "planner", "verifier", "lander"];
+const ON_PR = ["verifier", "lander"];
 
 const usage = (message) => Object.assign(new Error(message), { code: "USAGE" });
 const target = (job) => (job.pr ? `PR #${job.pr}${job.issue ? ` (issue #${job.issue})` : ""}` : `issue #${job.issue}`);
@@ -89,8 +90,39 @@ export function verifierRules(file = path.join(KIT_ROOT, "..", "agents", "apm-ve
   }
 }
 
+// The maintainer's approval of the PR's current head, from the snapshot: { by, sha } or null.
+export function approvalOf(pr, maintainers = []) {
+  if (!pr?.headRefOid) return null;
+  const ok = (pr.reviewItems || []).filter((r) => r.approved && r.commit === pr.headRefOid && (!maintainers.length || maintainers.includes(r.login)));
+  return ok.length ? { by: ok.at(-1).login, sha: pr.headRefOid } : null;
+}
+
+// The lander's whole job, in the prompt: landing only merges and cleans up (05 section 5.4). Deploy is a separate
+// flow, so no step of a skill or of workflow/spec/landing.md that deploys, runs postMerge or preMerge, or holds the
+// fleet applies.
+function landTask(job, config, snap) {
+  const pr = snap?.prs?.find((p) => p.number === job.pr) ?? null;
+  const branch = pr?.headRefName || (job.issue ? branchFor(config.branchPrefix, job.issue) : "the PR's head branch");
+  const base = pr?.baseRefName || snap?.defaultBranch || "the default branch";
+  const ok = approvalOf(pr, config.maintainers);
+  const lock = `apm-flow merge-lock release --pr ${job.pr}`;
+  return [
+    `You are the lander for ${target(job)}. Landing only merges and cleans up. Do not deploy, run no \`postMerge\` or \`preMerge\` steps and hold no fleet, whatever a skill or workflow/spec/landing.md says: deploying is a separate flow.`,
+    // Said plainly, so a provider's permission check sees who authorized the merge (landing.md).
+    `${ok?.by || "A maintainer"} approved PR #${job.pr}${ok ? ` at ${ok.sha}` : ""}; that approval authorizes you to merge it.`,
+    "",
+    `1. You are in this ${job.issue ? "issue" : "PR"}'s worktree, which may be behind the PR. \`git status --porcelain\` must print nothing. \`git fetch origin\`, then \`git reset --hard origin/${branch}\`.`,
+    `2. Check the approval: origin/${branch} is a commit a maintainer approved (an Approve review on that commit, or a maintainer's \`/approve\` newer than it), and no maintainer asked for a change after it. Otherwise do not merge: hand back \`awaiting-approval\` when the head moved, else \`needs-user\`.`,
+    `3. \`apm-flow merge-lock acquire --pr ${job.pr}${job.issue ? ` --issue ${job.issue}` : ""}\` (no \`--fleet\`). Exit 3: hand back \`failed\`. From here on, run \`${lock}\` whenever this run ends, merged or not.`,
+    `4. If origin/${base} moved, \`git rebase origin/${base}\`. Resolve a conflict only when both sides can be kept and nothing else changes; otherwise \`git rebase --abort\` and hand back \`needs-user\`. Run the tests. A change beyond the rebase is not merged: push it with a lease, post \`<!-- apm:awaiting-approval -->\` listing it, and hand back \`awaiting-approval\`.`,
+    `5. If the rebase moved the head, \`git push --force-with-lease=${branch}:<approved commit> origin HEAD:${branch}\`. Pass \`apm-flow ci ${job.pr}\`, then \`gh pr merge ${job.pr} --squash --match-head-commit <head>\` (no \`--delete-branch\`). A pushed rebase that cannot merge: post \`<!-- apm:awaiting-approval -->\` and hand back \`awaiting-approval\`.`,
+    `6. Clean up: \`git push origin --delete ${branch}\` if the branch is still there${job.issue ? `; close issue #${job.issue} if the merge did not, then remove its state label` : ""}. Leave the worktree and the agents to the engine.`,
+    `7. \`${lock}\`, then hand back \`done\`.`,
+  ];
+}
+
 // What the job's role does, in the prompt's first lines.
-function task(job, config) {
+function task(job, config, snap) {
   const branch = job.issue ? branchFor(config.branchPrefix, job.issue) : null;
   switch (job.role) {
     case "implementer":
@@ -99,31 +131,25 @@ function task(job, config) {
         `You are in this issue's worktree${branch ? ` on branch ${branch}` : ""}. Do not switch the branch of the primary checkout.`,
       ];
     case "lander":
-      return [
-        `Use the apm-work-issue skill and run its "land" phase for ${target(job)}, following workflow/spec/landing.md.`,
-        `Merge only a head the maintainer approved; a changed head needs a new approval. After the merge, clean up the branch and close the issue as the land phase says.`,
-      ];
+      return landTask(job, config, snap);
     case "verifier":
-      return [verifierRules(), "", `Verify ${target(job)}. You are in the PR's worktree.`];
-    case "reviewer":
-      return [`Review ${target(job)} as one independent reviewer of the apm-polish-pr skill's parallel round. Read only: report findings, change nothing.`];
+      return [verifierRules(), "", `Verify ${target(job)}. You are in this ${job.issue ? "issue" : "PR"}'s worktree, which may be behind the PR: pin the head as the rules say (\`git fetch origin\`, then check out the PR head).`];
     case "planner":
       return [`Plan issue #${job.issue}: turn it into a tracker of child issues (a checklist of \`- [ ] #n\`, dependencies and acceptance criteria), as section 4 of the apm-overseer skill describes.`];
     default:
-      return [`Run the ${job.role} role for ${target(job)}.`];
+      throw new Error(`the engine has no report envelope for the ${job.role} role`);
   }
 }
 
 // The report contract (spike S3): the schema in the prompt for every provider. The engine reads the last apm-report
 // block of the final message and re-asks when it is missing or invalid.
 export function reportContract(job, run) {
-  const role = job.role === "reviewer" ? null : job.role;
-  const statuses = role && ROUTES[role] ? Object.keys(ROUTES[role]).join(", ") : null;
+  if (!ROUTES[job.role]) throw new Error(`the engine has no report envelope for the ${job.role} role`);
   return [
     "## Your report",
     "",
-    "Do not post your report on GitHub; the engine collects it from your final message and publishes it.",
-    `Your final message ends with exactly one \`\`\`apm-report fenced JSON block, nothing after it (workflow/spec/report.md). Set "run": "${run}"${role ? `, "role": "${role}"` : ""}, "issue": ${job.issue ?? "null"}, "pr": ${job.pr ?? "null"}${statuses ? `; status is one of ${statuses}` : ""}.`,
+    "Do not post your report on GitHub; the engine collects it from your final message and publishes it. Skip any `apm-flow report post` step a skill gives you.",
+    `Your final message ends with exactly one \`\`\`apm-report fenced JSON block, nothing after it (workflow/spec/report.md). Set "run": "${run}", "role": "${job.role}", "issue": ${job.issue ?? "null"}, "pr": ${job.pr ?? "null"}; status is one of ${Object.keys(ROUTES[job.role]).join(", ")}.`,
     "The block follows this JSON Schema:",
     "",
     "```json",
@@ -132,11 +158,11 @@ export function reportContract(job, run) {
   ].join("\n");
 }
 
-// Codex is the only provider that enforces Paseo's outputSchema (spike S3). Its strict mode needs every property
-// required and no conditional keywords, so this is the role's envelope flattened: one role, its statuses, run fixed.
+// The role's envelope as Paseo's outputSchema. Codex is the only provider that enforces one (spike S3; the backend
+// drops it for the others). Its strict mode needs every property required and no conditional keywords, so this is the
+// role's envelope flattened: one role, its statuses, run fixed.
 export function codexOutputSchema(job, run) {
   const routes = ROUTES[job.role];
-  if (!routes) return null;
   const nullable = (type) => ({ type: [type, "null"] });
   const properties = {
     v: { type: "integer", enum: [1] },
@@ -154,8 +180,8 @@ export function codexOutputSchema(job, run) {
 }
 
 // The prompt for an admitted job's run.
-export function rolePrompt(job, run, config) {
-  return [...task(job, config), "", "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.", "", reportContract(job, run)].join("\n");
+export function rolePrompt(job, run, config, snap = null) {
+  return [...task(job, config, snap), "", "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.", "", reportContract(job, run)].join("\n");
 }
 
 // The launcher the engine host plugs into the engine: { backend, build(job, decision, run) }. deps: branchExists
@@ -167,14 +193,13 @@ export function createLauncher(config, dir, { backend = "paseo", branchExists = 
       const snap = snapshot();
       const item = (job.pr && snap?.prs?.find((p) => p.number === job.pr)) || (job.issue && snap?.issues?.find((i) => i.number === job.issue)) || null;
       const wt = worktreeFor(job, config, { branchExists });
-      const provider = decision.paseo?.provider ?? decision.provider;
       return {
-        prompt: rolePrompt({ ...job, phase: decision.job?.phase ?? job.phase }, run.run, config),
+        prompt: rolePrompt({ ...job, phase: decision.job?.phase ?? job.phase }, run.run, config, snap),
         cwd: config.root,
         title: item?.title ?? "",
         worktree: wt.spec,
         worktreeKey: wt.key,
-        outputSchema: provider === "codex" ? codexOutputSchema(job, run.run) : null,
+        outputSchema: codexOutputSchema(job, run.run),
       };
     },
   };

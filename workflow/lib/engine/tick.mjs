@@ -53,10 +53,16 @@ export async function reconcile(engine, runs) {
       const agent = byRun.get(r.run) ?? null;
       // A run that is still starting may not be listed yet.
       if (!agent && r.state === "starting" && now - Date.parse(r.times.starting || r.times.admitted) < (engine.startGraceMs ?? 120_000)) continue;
+      // A tick that died between create() and the `running` transition left the run without its agent's handle: adopt
+      // the listed agent's, or collect, send and archive would have nothing to address.
+      const adopt = agent?.handle?.agentId && !r.backend?.agentId ? { backend: { ...agent.handle, kind } } : null;
       const to = stateFromAgent(agent);
-      if (!to || to === r.state) continue;
+      if (!to || to === r.state) {
+        if (adopt) updateRun(engine.dir, r.run, adopt, now);
+        continue;
+      }
       const note = to === "lost" ? "backend gone, no end event" : to === "ended" && agent?.status === "error" ? "agent ended in error" : null;
-      transition(engine.dir, r.run, to, note ? { note } : {}, now);
+      transition(engine.dir, r.run, to, { ...(note ? { note } : {}), ...adopt }, now);
       out.push({ run: r.run, from: r.state, to });
     }
   }

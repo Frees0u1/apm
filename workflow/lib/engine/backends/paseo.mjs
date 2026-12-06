@@ -7,18 +7,27 @@
 //   idempotencyKey = run id, never autoArchive (S5: the engine archives after publishing). One worktree per issue: an
 //   earlier run's live workspace with the same apm.worktree key is reused (workspaceId, S5); otherwise Paseo makes
 //   the worktree (checkout-branch, branch-off or checkout-pr) and its workspace. outputSchema only for Codex (S3).
-// - list: agents by label, archived ones included, so the engine reconciles every tick without hook events (S1).
+// - list: agents by label (per run for reconcile), archived ones included, so the engine reconciles every tick without
+//   hook events (S1).
 // - lastTurn: the final turn's assistant text from the timeline (S3/S5).
 import { connectPaseo } from "../../../../shared/paseo-connect.mjs";
 
 export const PASEO_KIND = "paseo";
 const PAGE = 100;
+const MAX_PAGES = 50;
 
 // Opens the engine's own connection ({ api, close }, shared/paseo-connect.mjs). The SDK is loaded on demand, so the
-// CLI's other commands do not need it installed.
-export async function connectEngine(opts = {}) {
-  const [{ DaemonClient }, { createPaseoApi }] = await Promise.all([import("@getpaseo/client/internal/daemon-client"), import("@getpaseo/client")]);
-  return connectPaseo({ DaemonClient, createPaseoApi }, opts);
+// CLI's other commands do not need it installed. It ships with the board (a dev dependency of this package).
+export async function connectEngine(opts = {}, load = (name) => import(name)) {
+  let sdk;
+  try {
+    const [{ DaemonClient }, { createPaseoApi }] = await Promise.all([load("@getpaseo/client/internal/daemon-client"), load("@getpaseo/client")]);
+    sdk = { DaemonClient, createPaseoApi };
+  } catch (e) {
+    if (e?.code !== "ERR_MODULE_NOT_FOUND") throw e;
+    throw Object.assign(new Error("@getpaseo/client is not installed: run the engine from the APM board in Paseo, or install it next to apm-flow (npm install @getpaseo/client)"), { code: "NO_SDK" });
+  }
+  return connectPaseo(sdk, opts);
 }
 
 // An agent snapshot in the shape backend.list() returns.
@@ -76,16 +85,18 @@ export function paseoBackend(api, { log = () => {} } = {}) {
     }
   };
 
+  // Every agent with the labels, archived ones included. Fails rather than return a truncated list: a run missing from
+  // a short list would be marked lost.
   async function listAgents(labels) {
     const out = [];
     let cursor;
-    for (let page = 0; page < 50; page++) {
+    for (let page = 0; page < MAX_PAGES; page++) {
       const res = await api.agents.list({ filter: { labels, includeArchived: true, includeBackground: true }, page: { limit: PAGE, ...(cursor ? { cursor } : {}) } });
       out.push(...res.entries.map((e) => e.agent));
-      if (!res.pageInfo?.hasMore || !res.pageInfo.nextCursor) break;
+      if (!res.pageInfo?.hasMore || !res.pageInfo.nextCursor) return out;
       cursor = res.pageInfo.nextCursor;
     }
-    return out;
+    throw new Error(`Paseo lists more than ${MAX_PAGES * PAGE} agents labelled ${JSON.stringify(labels)}`);
   }
 
   // The live workspace an earlier run of this repository used for the same worktree key, or null.
@@ -127,8 +138,12 @@ export function paseoBackend(api, { log = () => {} } = {}) {
         : await api.agents.create({ ...options, cwd: spec.cwd, ...(spec.worktree ? { worktree: spec.worktree } : {}) });
       return { kind: PASEO_KIND, agentId: handle.id, workspaceId: handle.workspaceId ?? workspaceId ?? null };
     },
-    async list({ labels = {} } = {}) {
-      return (await listAgents(labels)).map(agentView);
+    // With runs (the engine's reconcile), only those runs' agents, by their apm.run label: a few small lists however
+    // many agents the repository has had.
+    async list({ labels = {}, runs = null } = {}) {
+      if (!runs) return (await listAgents(labels)).map(agentView);
+      const lists = await Promise.all(runs.map((r) => listAgents({ ...labels, "apm.run": r.run })));
+      return lists.flat().map(agentView);
     },
     async status(handle) {
       const r = await api.agents.ref(handle.agentId).refresh();

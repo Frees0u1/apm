@@ -83,6 +83,8 @@ export function createEngineHost(deps: EngineHostDeps) {
       deps.log(`engine host: could not read the settings: ${(e as Error).message}`);
       list = [...repos.keys()];
     }
+    // stop() may have run while the settings were read.
+    if (stopped) return;
     for (const [repo, r] of repos) {
       if (list.includes(repo)) continue;
       if (r.timer) deps.clearTimer(r.timer);

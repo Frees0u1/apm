@@ -5,13 +5,9 @@
 // snapshotGh(gh, snap) wraps the gh helper of github.mjs so status.mjs's scan() runs unchanged on the snapshot: the list
 // calls and per-item reads come from the snapshot, and anything the snapshot does not hold completely (an item with
 // more comments than one page) falls through to the live gh.
-import { execFile } from "node:child_process";
 import path from "node:path";
-import { promisify } from "node:util";
 import { repoSlug } from "../state.mjs";
 import { readJson, SNAPSHOT, writeJson } from "./store.mjs";
-
-const execFileAsync = promisify(execFile);
 
 export const SNAPSHOT_VERSION = 1;
 // A snapshot older than this is not used by `status` (the engine refreshes it every tick, 30 s by default).
@@ -81,9 +77,8 @@ export function normalizePr(n) {
   };
 }
 
-// graphql(query, variables) -> parsed response { data }, or a promise of it (ghGraphql below runs it through gh,
-// ghGraphqlAsync without blocking the plugin's event loop). Pages until both lists end.
-export async function fetchSnapshot({ graphql, repo, now = () => Date.now() }) {
+// graphql(query, variables) -> parsed response { data } (ghGraphql below runs it through gh). Pages until both lists end.
+export function fetchSnapshot({ graphql, repo, now = () => Date.now() }) {
   const [owner, name] = repo.split("/");
   const started = now();
   const issues = [];
@@ -95,7 +90,7 @@ export async function fetchSnapshot({ graphql, repo, now = () => Date.now() }) {
   while (vars.issues || vars.prs) {
     let res;
     try {
-      res = await graphql(snapshotQuery({ withType }), vars);
+      res = graphql(snapshotQuery({ withType }), vars);
     } catch (e) {
       if (withType && /issueType/.test(String(e.stderr || e.message))) {
         withType = false;
@@ -127,19 +122,13 @@ export async function fetchSnapshot({ graphql, repo, now = () => Date.now() }) {
 }
 
 // Runs a query through the gh CLI (makeGh(root).gh). Variables: strings with -f, booleans with -F; nulls are left out.
-const graphqlArgs = (query, vars) => {
+export const ghGraphql = (gh) => (query, vars) => {
   const args = ["api", "graphql", "-f", `query=${query}`];
   for (const [k, v] of Object.entries(vars)) {
     if (v == null) continue;
     args.push(typeof v === "string" ? "-f" : "-F", `${k}=${v}`);
   }
-  return args;
-};
-export const ghGraphql = (gh) => (query, vars) => JSON.parse(gh.gh(...graphqlArgs(query, vars)) || "null");
-// The same through an asynchronous gh in root (the engine host: a tick never blocks the board's requests).
-export const ghGraphqlAsync = (root) => async (query, vars) => {
-  const { stdout } = await execFileAsync("gh", graphqlArgs(query, vars), { cwd: root, encoding: "utf8", maxBuffer: 64 << 20 });
-  return JSON.parse(stdout.trim() || "null");
+  return JSON.parse(gh.gh(...args) || "null");
 };
 
 export const snapshotPath = (dir) => path.join(dir, SNAPSHOT);
@@ -158,8 +147,8 @@ export function freshSnapshot(dir, { repo = null, maxAgeMs = SNAPSHOT_MAX_AGE_MS
 }
 
 // Refreshes snapshot.json from GitHub for the repository at root. Returns the snapshot.
-export async function refreshSnapshot(dir, gh, root, opts = {}) {
-  const snap = await fetchSnapshot({ graphql: opts.graphql || ghGraphql(gh), repo: opts.repo || repoSlug(root), now: opts.now });
+export function refreshSnapshot(dir, gh, root, opts = {}) {
+  const snap = fetchSnapshot({ graphql: opts.graphql || ghGraphql(gh), repo: opts.repo || repoSlug(root), now: opts.now });
   writeSnapshot(dir, snap);
   return snap;
 }

@@ -124,12 +124,12 @@ The result is `{ok, provider, model, thinking, permission, reasons[]}`. `--dry-r
 **`launch(run)`** builds the prompt, chooses the worktree and starts the run on the backend:
 
 - **Paseo backend:**
-  - `agents.create` with `worktree` (`checkout-branch` for an existing `agent/issue-<n>`, `branch-off` to make it for a new implementation, `checkout-pr` for revise, verify and land). One worktree per issue: a later run of the issue is created in the live workspace of an earlier one (label `apm.worktree`), the provider mode chosen by the permission policy, and `workspaceId` (required in 0.19.1, spike S5). `outputSchema` is passed only to providers that enforce it (Codex, spike S3); every other provider gets the report schema in the prompt.
+  - `agents.create` with `worktree` (`checkout-branch` for an existing `agent/issue-<n>`, `branch-off` to make it for a new implementation, `checkout-pr` for revise, verify and land). One worktree per issue: a later run of the issue is created in the live workspace of an earlier one (label `apm.worktree`) (`workspaceId`), so the sidebar gets one workspace per issue rather than one per run (spike S5). The issue's first run passes no `workspaceId`: Paseo makes the worktree from `worktree` and a workspace for it. The provider mode is chosen by the permission policy. `outputSchema` is passed only to providers that enforce it (Codex, spike S3); every other provider gets the report schema in the prompt.
   - Model and thinking go through a per-provider mapping table (`agy` → `antigravity`, `codebuddy` → `codebuddy-code`; CodeBuddy thinking is only `enabled` or `high`), checked by `doctor` (spike S4).
   - Workers never use `autoArchive`: the engine archives after `published`, so the timeline stays readable for delivery (spike S5).
   - Labels: `apm.repo`, `apm.issue`, `apm.pr`, `apm.role`, `apm.run`. Metadata: the run record id. `idempotencyKey` = run id.
   - Workers are top-level and visible. The title format is fixed: `[apm:verifier PR #144] …`.
-- **Other backends: interface only.** `Backend` has `create(run)`, `list({labels})`, `status(handle)`, `lastMessage(handle)`, `send(handle, text)`, `respondToPermission(...)` and `archive(handle)`. v2 implements it for Paseo only. A detached-process or host-subagent backend can be added later behind the same interface; nothing in the engine refers to one.
+- **Other backends: interface only.** `Backend` has `create(run)`, `list({labels})`, `status(handle)`, `lastTurn(handle)`, `send(handle, text)`, `respondToPermission(...)` and `archive(handle)`. v2 implements it for Paseo only. A detached-process or host-subagent backend can be added later behind the same interface; nothing in the engine refers to one.
 
 New phases: `plan`, `review` and `verify` join `implement`, `revise` and `land`. `dispatch`, `spawn` and `watch` are retired.
 
