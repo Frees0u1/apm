@@ -26,7 +26,7 @@ export async function connectEngine(opts = {}, load = (name) => import(name)) {
     sdk = { DaemonClient, createPaseoApi };
   } catch (e) {
     if (e?.code !== "ERR_MODULE_NOT_FOUND") throw e;
-    throw Object.assign(new Error("@getpaseo/client is not installed: run the engine from the APM board in Paseo, or install it next to apm-flow (npm install @getpaseo/client)"), { code: "NO_SDK" });
+    throw Object.assign(new Error("@getpaseo/client is not installed: reinstall apm-flow (npm install -g github:Frees0u1/apm)"), { code: "NO_SDK" });
   }
   return connectPaseo(sdk, opts);
 }
