@@ -96,6 +96,14 @@ test("skills: install binds the agent, stamps the version, translates agents per
     assert.equal(skills.stampOf(toml), skills.VERSION);
     assert.ok(fs.existsSync(path.join(root, ".agents/skills/apm-overseer/SKILL.md")));
 
+    // CodeBuddy Code keeps the Markdown agent but drops the Claude model alias from its frontmatter.
+    skills.install(config, "codebuddy", "project", root);
+    const cb = fs.readFileSync(path.join(root, ".codebuddy/agents/apm-verifier.md"), "utf8");
+    assert.match(cb, /means `\[codebuddy\]`/);
+    assert.equal(skills.stampOf(cb), skills.VERSION);
+    assert.doesNotMatch(cb, /^model:/m, "a codebuddy agent must not carry the Claude model alias");
+    assert.match(fs.readFileSync(path.join(root, ".claude/agents/apm-verifier.md"), "utf8"), /^model: sonnet$/m, "claude keeps its model alias");
+
     // A provider without an agent format gets the agent as a skill with portable frontmatter only.
     const other = { ...config, providers: { other: { command: ["o"], skillsDir: { project: ".other/skills" } } } };
     skills.install(other, "other", "project", root);

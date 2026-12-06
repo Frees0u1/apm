@@ -10,6 +10,7 @@ import { runDoctor } from "../workflow/lib/doctor.mjs";
 import {
   allParticipatingProviders,
   applyPermissionMode,
+  discoverableProviders,
   filterAgyQuota,
   isUnsandboxed,
   parseAgyQuota,
@@ -377,5 +378,11 @@ test("codebuddy provider: built-in safe defaults, permission mode mapping and mo
   assert.equal(p.roles.verifier, "standard");
   assert.equal(p.skillsDir.project, ".codebuddy/skills");
   assert.match(p.command[0], /^codebuddy$/);
+});
+
+test("setup auto-discovery probes the adapter registry, so a CodeBuddy-only machine is found", () => {
+  const candidates = discoverableProviders();
+  assert.ok(candidates.includes("codebuddy"), "codebuddy must be a setup auto-discovery candidate");
+  assert.equal(PROVIDERS.codebuddy.command[0], "codebuddy", "the discovery probe runs `codebuddy --version`");
 });
 

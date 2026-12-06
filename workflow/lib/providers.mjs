@@ -125,6 +125,9 @@ export const PROVIDERS = {
 
 export const providerNames = (config = { providers: {} }) => [...new Set([...Object.keys(PROVIDERS), ...Object.keys(config.providers || {})])];
 
+// The CLI names `apm-flow setup` probes when `--provider` is omitted: every built-in adapter, in adapter order.
+export const discoverableProviders = () => Object.keys(PROVIDERS);
+
 // Parse "<provider>" or "<provider>:<pool>" into { provider, pool, id }.
 export function parseTarget(target = "") {
   const s = String(target || "");
