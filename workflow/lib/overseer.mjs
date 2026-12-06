@@ -76,10 +76,21 @@ export function withMutex(dir, now, fn, name = MUTEX) {
       return false;
     }
   };
+  // When the holder took it: the time it wrote, else (created but not written yet) the file's mtime, so a mutex being
+  // written is never mistaken for a stale one.
+  const since = (held) => {
+    const t = Number(held.split(" ")[0]);
+    if (t) return t;
+    try {
+      return fs.statSync(m).mtimeMs;
+    } catch {
+      return now;
+    }
+  };
   if (!take("wx")) {
     const held = read();
     // Released between our create and our read: try once more. Fresh: busy. Stale: take it over.
-    if (held === null ? !take("wx") : now - (Number(held.split(" ")[0]) || 0) < MUTEX_STALE_MS || !take("w") || read() !== mine) return { ok: false, busy: true };
+    if (held === null ? !take("wx") : now - since(held) < MUTEX_STALE_MS || !take("w") || read() !== mine) return { ok: false, busy: true };
   }
   try {
     return fn();
