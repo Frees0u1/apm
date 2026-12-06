@@ -43,14 +43,27 @@ fi
 
 "$paseo" plugin install "$source" --ref "$ref" --home "$home"
 
+is_running() {
+  node -e '
+    let data;
+    try { data = JSON.parse(process.argv[1]); } catch { process.exit(1); }
+    const list = Array.isArray(data) ? data : (Array.isArray(data?.plugins) ? data.plugins : [data]);
+    process.exit(list.some((p) => p && p.id === "apm" && p.status === "running") ? 0 : 1);
+  ' "$1"
+}
+
 # The board starts after the install returns; give it a moment to report running.
 state=""
+running=0
 for _ in $(seq 1 30); do
   state=$("$paseo" plugin ls --json --home "$home" || true)
-  case "$state" in *'"running"'*) break ;; esac
+  if is_running "$state"; then
+    running=1
+    break
+  fi
   sleep 1
 done
-if [[ "$state" != *'"running"'* ]]; then
+if [[ "$running" -ne 1 ]]; then
   echo "::error::The board did not reach 'running' from a Git install of $source at $ref:"
   printf '%s\n' "$state"
   "$paseo" plugin logs apm --home "$home" || true
