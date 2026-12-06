@@ -119,4 +119,14 @@ providers:
 | Codex (`codex`) | `codex exec` | `codex exec review` | `~/.agents/skills` | `~/.codex/agents/apm-verifier.toml` |
 | other | `providers.<name>.command` | `providers.<name>.review` | `providers.<name>.skillsDir` | installed as a skill |
 
+`providers.<name>.skillsDir` and `providers.<name>.agentsDir` name where a provider's skills and agents are installed. Each is a mapping with `user` (a directory path; `~` or a `~/…` path stands for the home directory) and `project` (a path relative to the repository checkout). `agentsDir` also takes `format`, `md` or `toml`. Without `agentsDir`, the verifier agent is installed as a skill and run in a separate session.
+
+```yaml
+providers:
+  acme-agent:
+    command: [acme, run, --yes, "{prompt}"]
+    skillsDir: {user: ~/.acme/skills, project: .acme/skills}
+    agentsDir: {user: ~/.acme/agents, project: .acme/agents, format: md}
+```
+
 **Quota from Paseo, fallback and recovery.** Usage comes from Paseo (`paseo usage ls`); APM starts no provider CLI to read it. Every tick the engine caches it in `usage.json`; with the guard on, a provider (or pool, by its `quotaGroup`) whose window reaches its `pausePercent` gets a provider pause until the window resets, and admission falls back down the role's ordered list (`dispatch.roles.<role>`, else `dispatch.providers`, else `[dispatch.provider]`), switching model, effort and permissions with it and never launching an unlisted provider. Once usage is under the threshold the engine lifts its own pause; a pause you wrote (`apm-flow pause --provider <p>`) stays until you lift it (`apm-flow resume --provider <p>`). Usage Paseo cannot read (CodeBuddy), or a report older than an hour, counts as unknown: the provider stays available and `apm-flow doctor` warns. No GitHub comment is posted about quota; `apm-flow quota`, `apm-flow status` and `apm-flow overseer start` show it. `apm-flow admit --force` ignores quota for one start, never a pause.
