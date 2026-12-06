@@ -10,7 +10,7 @@ It covers the four questions in the issue: broker/IPC mechanisms, token refresh 
 
 1. **The private key is readable by every process the user runs, and minting is a library call that reads it from disk.** `token()` in `workflow/lib/identity.mjs:183-196` reads `<home>/.config/apm/app/<slug>/app.pem` and `client-id` straight from the filesystem every time the cached token is stale. The `gh`/`git` wrappers (`workflow/identity/bin/gh`, `workflow/identity/bin/git`) call `apm-flow identity token` (`bin/apm-flow.mjs:1547-1583`) on every network operation, so the key path is reachable by any worker that can read that directory. Fail-closed (#114) stopped *silent fallback to the human login*; it did not stop a worker from reading the key and minting its own tokens. `doctor` only warns when `app.pem` is world-readable (`identity.keys.mode`, `workflow/lib/doctor.mjs:396`) — same-user reads are the design.
 
-2. **A per-run scoped token file, minted by the overseer/dispatcher (which already runs unsandboxed), is the smallest change that stops workers *minting* with the key, ships in one slice, and is backward compatible.** The overseer's `workerEnv(true)` (`workflow/lib/dispatch.mjs:449-457`) already sets `APM_IDENTITY=app` and controls the worker's PATH and environment. Adding one env var (`APM_TOKEN_FILE`) that points at a mode-600 file holding a fresh installation token lets the wrappers read a token instead of minting one. The key path never appears in the worker's environment, and sandboxed providers (`agy`, `codex`) cannot read `appDir()` at all. For `claude`/`codebuddy` (`acceptEdits`, no hard filesystem jail), the key is still on a readable path until Phase 2 moves it to a broker/keychain, or the repository denies the path in `permissions` — but the worker no longer needs to read it for minting, and Phase 3's `identity.broker: required` can refuse the fallback. The wrapper falls back to local minting only when the var is unset (human shells, old installs).
+2. **A per-run scoped token file, minted by the overseer/dispatcher (which already runs unsandboxed), is the smallest change that stops workers *minting* with the key, ships in one slice, and is backward compatible.** The overseer's `workerEnv(true)` (`workflow/lib/dispatch.mjs:449-457`) already sets `APM_IDENTITY=app` and controls the worker's PATH and environment. Adding one env var (`APM_TOKEN_FILE`) that points at a mode-600 file holding a fresh installation token lets the wrappers read a token instead of minting one. The key path never appears in the worker's environment, and sandboxed providers (`agy`, `codex`) cannot read `appDir()` at all. For `claude`/`codebuddy` (`acceptEdits`, no hard filesystem jail), the key is still on a readable path until Phase 2 moves it to a broker/keychain, or the repository denies the path in `permissions` — but the worker no longer needs to read it for minting, and Phase 3's `identityBroker: required` can refuse the fallback. The wrapper falls back to local minting only when the var is unset (human shells, old installs).
 
 3. **A Unix domain socket (UDS) broker daemon is the durable endpoint for refresh and centralized key management, and should follow the token file as Phase 2 — not replace it.** The broker holds the key (or reads it from an OS keychain), listens on a socket, and mints or returns a cached token per request. Because the wrapper already calls `apm-flow identity token` on every `gh`/`git` network operation, pointing that call at the broker (instead of the library) is a one-line indirection. The socket exposes only short-lived tokens, so a sandbox that allows the socket path does not expose the key. The daemon is opt-in: without it, the token file (Phase 1) or local minting (legacy) still work.
 
@@ -18,7 +18,7 @@ It covers the four questions in the issue: broker/IPC mechanisms, token refresh 
 
 5. **Each provider's sandbox interacts cleanly with a token-only endpoint, and the fix is to let workers reach that endpoint — not to widen sandbox filesystem access to the key.** `agy`'s standard sandbox already blocks reads to `<home>/.config/apm/app/…`, `<home>/.cache/apm/…`, and `<home>/.config/gh/` with `EPERM` (confirmed live in #107's report, section 5). That is the right instinct: the sandbox is protecting the key. The problem is that it also blocks minting, so `agy` workers currently need `BypassSandbox: true` for identity. A token file inside the worktree (sandbox allows `{worktree}`) or a socket at a path the sandbox allows (`agy-settings.json` `read_file` rule) fixes this without weakening the sandbox. `codex`'s `workspace-write` sandbox (`permissions/codex.example.json`: `networkAccess: true`) and `claude`/`codebuddy`'s `acceptEdits` mode (which follows the user's permission rules) both work with either a token file in the worktree or a socket endpoint.
 
-6. **The migration is additive and backward compatible at every phase.** Phase 1 (token file) adds one env var and one wrapper branch; the key layout does not change. Phase 2 (broker) adds an opt-in daemon and an OS keychain store; `appDir()` (`identity.mjs:154`) stays as the fallback. Phase 3 (deprecate direct key read) is a config flag (`identity.broker: required`) that makes the wrappers refuse local minting. No phase breaks a working install.
+6. **The migration is additive and backward compatible at every phase.** Phase 1 (token file) adds one env var and one wrapper branch; the key layout does not change. Phase 2 (broker) adds an opt-in daemon and an OS keychain store; `appDir()` (`identity.mjs:154`) stays as the fallback. Phase 3 (deprecate direct key read) is a config flag (`identityBroker: required`) that makes the wrappers refuse local minting. No phase breaks a working install.
 
 ---
 
@@ -105,7 +105,7 @@ Both `dispatch.mjs:557` (`runAgent`) and `spawn.mjs:125` (`startDetached`) call 
 |---|---|---|---|---|
 | `claude` | `acceptEdits` (default); `--dangerously-skip-permissions` (opt-in) | User permission rules (`permissions.allow`/`deny`); no hard FS jail | Allowed | Wrapper sets `GH_TOKEN`; can read `appDir` unless denied |
 | `codebuddy` | `acceptEdits` (default); `--dangerously-skip-permissions` (opt-in) | Same as `claude` | Allowed | Same as `claude` |
-| `codex` | `workspace-write` (`exec --sandbox workspace-write`); `--dangerously-bypass-approvals-and-sandbox` (opt-in) | Workspace writes + `writable_roots`; reads follow OS perms | `networkAccess: true` needed (`permissions.mjs:456-461`) | Wrapper sets `GH_TOKEN`; network needs the flag; key path not in workspace |
+| `codex` | `workspace-write` (`exec --sandbox workspace-write`); `--dangerously-bypass-approvals-and-sandbox` (opt-in) | Workspace writes + `writable_roots`; reads follow OS perms | `networkAccess: true` needed (`providers.mjs:456-461`) | Wrapper sets `GH_TOKEN`; network needs the flag; key path not in workspace |
 | `agy` | Standard sandbox (default); `BypassSandbox: true` (opt-in) | `{repo}`, `{worktree}`, `{state}`, `{skills}` + `git-worktree` dirs (`agy-settings.json`); everything else `EPERM` | Allowed in standard sandbox | Wrapper sets `GH_TOKEN`, but minting fails (`EPERM` on `appDir`/`cacheFile`); needs `BypassSandbox: true` today |
 
 The `agy-settings.json` template (`workflow/templates/agy-settings.json`) already restricts reads to `read_file({repo})`, `read_file({worktree})`, `read_file({state})`, `read_file({skills})`. A token file placed in `{worktree}` or `{state}` is readable; the key in `<home>/.config/apm/app` is not. This is exactly the separation the maintainer asked for: the sandbox already enforces it; the kit just needs to stop asking workers to read the key.
@@ -146,10 +146,10 @@ GitHub App installation tokens expire 1 hour after minting (`identity.mjs:176`).
 | Property | Assessment |
 |---|---|
 | Key isolation | Strong: the worker reads a short-lived token (1h), never the key. The key path is never in the worker's environment or filesystem reach. |
-| Refresh | Moderate: a token file is a snapshot. For workers >1h, a refresher process (the overseer's `watch`, which already monitors workers via `agents.md`) rewrites the file before the token expires. The wrapper's per-call read picks up the new token. |
+| Refresh | Moderate: a token file is a snapshot. For workers >1h, a refresher process (the overseer's `watch`, which already monitors workers via the state `agents.md` ledger, `workflow/lib/watch.mjs`) rewrites the file before the token expires. The wrapper's per-call read picks up the new token. |
 | Sandbox interaction | Excellent: the file goes where the sandbox already allows reads (`{worktree}` or `{state}`). No new sandbox rules for `agy`; `codex` needs `writable_roots` for `{state}` (already partially there via `allowGitMetadata`); `claude`/`codebuddy` need nothing. |
 | Failure mode | If the file is missing or stale, the wrapper falls back to local minting (legacy) or fails closed. A stale token file is no worse than the current cache (`cacheFile`, `identity.mjs:155`). |
-| Audit | The overseer already records the run (`agents.md`, `stats.mjs`); the token file's mtime correlates with mint time. |
+| Audit | The overseer already records the run (state `agents.md` ledger, `stats.mjs`); the token file's mtime correlates with mint time. |
 | Complexity | Low: one new env var, one wrapper branch, one overseer step before spawn. No daemon. |
 | Provider-agnostic | Yes: the env var and file are the same for every provider. |
 
@@ -193,7 +193,7 @@ GitHub App installation tokens expire 1 hour after minting (`identity.mjs:176`).
 2. `APM_TOKEN_FILE` set → read the file (refresh check).
 3. Neither set, or both fail → local minting from `appDir()` (legacy, fail-closed when `APM_IDENTITY=app`).
 
-Phase 3 adds `identity.broker: required` (a config key) that makes the wrapper refuse step 3, so the key is never read inside a worker.
+Phase 3 adds `identityBroker: required` (a config key) that makes the wrapper refuse step 3, so the key is never read inside a worker.
 
 | Property | Assessment |
 |---|---|
@@ -233,7 +233,7 @@ An opt-in `apm-flow identity broker` daemon holds the key and serves tokens over
 - `workerEnv()`: when the broker is running, export `APM_BROKER_SOCKET=<path>` instead of (or alongside) `APM_TOKEN_FILE`.
 - `identity token` (`bin/apm-flow.mjs`): check `APM_BROKER_SOCKET` first; fall back to `APM_TOKEN_FILE`; then local minting.
 - `agy-settings.json`: add `read_file(<runtime-dir>/apm/broker.sock)` to `read` (or a `{broker}` placeholder).
-- `doctor`: check the broker is reachable when `APM_BROKER_SOCKET` is set; check the keychain entry exists when `identity.broker` is configured.
+- `doctor`: check the broker is reachable when `APM_BROKER_SOCKET` is set; check the keychain entry exists when `identityBroker` is configured.
 - `README.md` / `docs/bot-identity.md`: document the broker as an opt-in hardening step.
 
 **Backward compatibility:** The broker is opt-in. Without it, Phase 1 (token file) or legacy local minting works. The keychain store is additive; `appDir()` remains the fallback for installs that do not use it.
@@ -242,12 +242,12 @@ An opt-in `apm-flow identity broker` daemon holds the key and serves tokens over
 
 ### Phase 3: Deprecate direct key read in workers (Priority P3, Size S)
 
-A config key `identity.broker: required` (or `identity.workerKeyAccess: denied`) makes the wrappers refuse local minting. The key is read only by the overseer and the broker.
+A config key `identityBroker: required` (or `workerKeyAccess: denied`) makes the wrappers refuse local minting. The key is read only by the overseer and the broker.
 
 **Changes:**
-- `config.mjs`: add `identity.broker` (`optional` | `required`, default `optional`).
-- `identity token` (`bin/apm-flow.mjs`): when `identity.broker === "required"` and neither `APM_BROKER_SOCKET` nor `APM_TOKEN_FILE` is available, fail closed with an actionable error.
-- `doctor`: warn when `identity.broker: required` but no broker or token-file path is configured for agent sessions.
+- `config.mjs`: add `identityBroker` (`optional` | `required`, default `optional`).
+- `identity token` (`bin/apm-flow.mjs`): when `identityBroker === "required"` and neither `APM_BROKER_SOCKET` nor `APM_TOKEN_FILE` is available, fail closed with an actionable error.
+- `doctor`: warn when `identityBroker: required` but no broker or token-file path is configured for agent sessions.
 - `README.md` / `docs/bot-identity.md`: document the hardened mode.
 
 **Backward compatibility:** Default stays `optional`. Only repositories that opt in lose local minting in workers.
@@ -287,7 +287,7 @@ A config key `identity.broker: required` (or `identity.workerKeyAccess: denied`)
 3. **Phase 3: deprecate direct key read in workers**
    - **Priority:** `Priority:P3`
    - **Size:** `Size:S`
-   - **Scope:** `identity.broker: required` config key; `identity token` refuses local minting when set and no broker/token-file is available; `doctor` warns on misconfiguration; docs.
+   - **Scope:** `identityBroker: required` config key; `identity token` refuses local minting when set and no broker/token-file is available; `doctor` warns on misconfiguration; docs.
    - **Depends on:** Phase 2.
 
 4. **Sandbox allowlist for the token source (cross-cutting)**
