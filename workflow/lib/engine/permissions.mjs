@@ -7,6 +7,7 @@
 // alwaysAllow(), which writes a grant into permissions.yml (applied under every profile).
 import { decide, normalize, patternFor } from "../broker.mjs";
 import { rolePolicy } from "../policy.mjs";
+import { kitReadPaths } from "../skills.mjs";
 import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 import { appendEvent } from "./store.mjs";
@@ -22,11 +23,12 @@ const label = (r) => `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}
 
 // engine: { dir, config, store?, now() }; target: { run } or { agentId }; request: the Paseo AgentPermissionRequest;
 // ctx: { worktree, repo } of the run (the broker needs them to tell a worktree edit from a primary-checkout edit, and
-// which paths a read may name; the state directory, engine.dir, is readable too).
+// which paths a read may name; the state directory, engine.dir, and the kit an agent follows (its installed APM skills
+// and agent files, the apm-flow package: kitReadPaths) are readable too).
 // Returns the broker's decision ({ decision, rule, response, ... }); an unknown run is pending ("not an APM run").
 // The broker's decision for run r, with no side effects.
 const decideFor = (engine, r, request, ctx) =>
-  decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: engine.store ? engine.store.grants() : [], request, ctx: { commands: engine.config?.commands, state: engine.dir, ...ctx } });
+  decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: engine.store ? engine.store.grants() : [], request, ctx: { commands: engine.config?.commands, state: engine.dir, kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], ...ctx } });
 
 export function onPermission(engine, target, request, ctx = {}) {
   const now = engine.now ? engine.now() : Date.now();
