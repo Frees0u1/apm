@@ -17,6 +17,43 @@ A repository from before the split commits `.github/apm.yml` and has no example.
 
 After a GitHub repository rename, update the checkout's `origin` and the repository entry in the APM board's Settings. The CLI derives the runtime state directory (`${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<repo>/`) and GitHub App key directory (`${XDG_CONFIG_HOME:-~/.config}/apm/app/<owner>-<repo>/`) from the remote. With the overseer and workers stopped, move those directories or give the new name a symlink to the existing directory. Local provider permission profiles are keyed by the checkout's Git common directory. Update any rules that explicitly name the old repository, then run `apm-flow doctor` from the checkout.
 
+## Layers, profiles and the runtime layer (config v2)
+
+The effective config is merged from these layers, in order; later layers win. Mappings merge key by key; lists and values replace. The schema is [`shared/config-schema.mjs`](../../shared/config-schema.mjs), shared by `apm-flow`, the engine and the board, and exported as [config.schema.json](config.schema.json) (`apm-flow config schema`).
+
+| # | Layer | Where | Committed | Holds |
+|---|---|---|---|---|
+| 0 | `kit` | the schema's defaults | yes (kit) | every default in the table below, plus `engine.intervalSeconds: 30`, `verifier.timeoutMinutes: 20` |
+| 1 | `repo` | `.github/apm.example.yml` | yes | repository facts; run-policy keys there are recommendations |
+| 2 | `template` | `.github/apm/profiles/<name>.yml`, reached through `extends: repo:<name>` | yes | run policy only |
+| 3 | `profile` | `${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repos/<owner>/<repo>/profiles/<name>.yml`, the selected one named in `active` next to it | no | run policy only |
+| 4 | `runtime` | `…/repos/<owner>/<repo>/runtime.json` | no | `override` entries, each with `until`, `reason`, `by` |
+
+Without an active profile, the personal `.github/apm.yml` takes layer 3's place (source `legacy`), exactly as before. With one, `.github/apm.yml` is ignored and every command warns while it exists. Because the directory is keyed by `owner/repo` from `origin`, every clone and worktree of a repository shares one profile set; a repository without a remote uses `local/<name>`.
+
+**Scopes.** Each key is a repository fact (`repo`: `maintainers`, `labels`, `branchPrefix`, `worktreeDir`, `dependsPattern`, `issueTypes`, `intake`, `nativeStatus`, `commands`, `preMerge`, `postMerge.brief`, `postMerge.pipelines`, `approveCommand`, `board`, `verifierMemory`, `agentPrefix`, `review.domains`), run policy (`policy`: `identity`, `appSlug`, `dispatch`, `quota`, `providers`, `review.providers`, `review.maxReviewers`, `schedule`, `notify`, `report`, `stats`, `engine`, `verifier`, `overseer`, `postMerge.skip`, `postMerge.env`, `postMerge.overrides`) or either (`designSkills`). A repository fact in a profile is a validation error that points to the repository config.
+
+**Validation.** Unknown keys are warnings, with a suggestion when one is close (`dispatch.maxImplementer: unknown key (did you mean dispatch.maxImplementers?)`). Wrong types are errors. Coherence rules: with `dispatch.providers` set, every `dispatch.roles` target and every `review.providers` entry must be one of them; a provider block marked `parseOnly: true` never receives work; `postMerge.skip` and `postMerge.overrides` may only name steps marked `machine: true`. Every profile write (`apm-flow profile new|set|unset|use`, `quota set`, `identity keys`) is checked first and refused with the reason; `apm-flow config check` checks every layer.
+
+**Profiles.** A local profile may `extends:` a recommended profile (`repo:<name>`) or another local profile. Exactly one is active; `apm-flow profile use <name>` switches it in one step (a name that exists only as a recommended profile first gets a local profile extending it). Every switch and write is appended to the state directory's `events.jsonl` with the login (`--by`, else `APM_ACTOR`, else the first maintainer). The effective config has a `revision`, a hash of its values. The kit ships four recommended profiles: `balanced`, `claude-only`, `codebuddy-only` and `frugal`; `apm-flow init` writes them to `.github/apm/profiles/`.
+
+**Runtime entries.** `runtime.json` holds typed entries `{id, kind, at, by, reason, until?, scope?}`. `until` is an ISO time, or for `defer` a condition `{labelled: "<glob>"}`. An expired entry no longer counts; `apm-flow runtime prune` (and later the engine) drops it and records the expiry.
+
+| Kind | Fields | Effect today |
+|---|---|---|
+| `override` | `key`, `value` | replaces one run-policy value in the effective config until it expires |
+| `pause` | optional `provider` | without a provider, `apm-flow dispatch` does not run (as with `PAUSED_DISPATCH`); a provider pause is recorded for the engine |
+| `providerCooldown` | `provider`, `until` | recorded for the engine |
+| `hold`, `fleetHold` | `issue` or `pr` | recorded for the engine (`apm-flow hold` and `merge-lock` keep their own files for now) |
+| `defer` | `issue` | the issue stays out of `pool`, `status`, `watch` and Backlog promotion, next to `deferred.txt`; a label condition clears itself once the issue has a matching label |
+| `rule` | `text` | a standing maintainer instruction (`apm-flow rules`), kept across overseer restarts |
+
+**Permission grants** live in `…/repos/<owner>/<repo>/permissions.yml` as `grants: [{id, role, pattern, by, at, reason?}]`: an "always allow" for a role (`*` for any) and a command glob. They apply under every profile, so switching profile never revokes one. `apm-flow permissions ls|grant|revoke` manages them.
+
+**Post-merge pipelines.** `postMerge` may be the brief's path (as before) or a mapping. In the repository config: `brief` (the deployer's Markdown file) and `pipelines: [{id, when: {base, head, paths, only, labels, type}, exclusive, steps: [{id, run, cwd: primary|worktree|<path>, machine, expect, timeoutMinutes}], onFailure: deployer|maintainer|ignore, deployer: {brief, when: on-failure|always|never}}]`. In a local profile: `skip: [<step>|<pipeline>.<step>]`, `env`, `overrides: {<step>: {run, cwd, expect, timeoutMinutes}}`, for `machine: true` steps only. Every condition a pipeline gives must hold (`base`/`head` are globs where `*` spans `/`; `paths` needs one matching changed file, or with `only: true` all of them; `labels` needs one matching label; `type` one of the issue types). All matching pipelines are selected in file order, unless one is `exclusive: true`, which then runs alone. A repository without pipelines keeps a non-empty brief as a deployer run. `apm-flow post-merge plan <pr>` prints the selection (dry run); running pipelines belongs to the engine. Current consumers still read `postMerge` as the brief's path; the mapping is available as `postMergeConfig`.
+
+**Migration.** `apm-flow migrate` (dry run unless `--apply`) proposes moving `.github/apm.yml` into the local profile `default` (repository facts found in it are listed, for a PR, and left out), copying `PAUSED_DISPATCH` and `deferred.txt` into runtime entries, and a post-merge pipeline from the fenced shell commands of the `postMerge` brief. With `--apply` it backs the file up under `…/repos/<owner>/<repo>/backup/`, writes the profile, makes it active and records the entries. It never deletes or edits the old files and is a no-op when run again; a different profile of the same name needs `--force`.
+
 Every key is optional except `maintainers` and `labels`.
 
 | Key | Default | Meaning |
@@ -43,7 +80,7 @@ Every key is optional except `maintainers` and `labels`.
 | `commands.setup` | `""` | Run once in a new agent worktree (e.g. `npm ci`). |
 | `commands.deploy` | `""` | Run in the primary checkout after a merge. Empty means no deploy step. |
 | `preMerge` | `""` | A Markdown file in the repository with its own pre-merge steps, which the lander follows after taking the merge lock and before the rebase, e.g. holding the fleet with `apm-flow merge-lock acquire --fleet` when the merge changes what running agents use ([landing.md](landing.md) section 4). `""` means none. `apm-flow doctor` warns when the file is missing or not on the default branch. |
-| `postMerge` | `""` | A Markdown file in the repository with its own post-merge steps (deploy, smoke tests, release notes), which the merging agent follows after the common flow's deploy step ([landing.md](landing.md)). Set it in the shared `.github/apm.example.yml`, since it is the repository's flow, not a personal choice. Empty means none. Doctor warns when the file is missing. |
+| `postMerge` | `""` | A Markdown file in the repository with its own post-merge steps (deploy, smoke tests, release notes), which the merging agent follows after the common flow's deploy step ([landing.md](landing.md)). Set it in the shared `.github/apm.example.yml`, since it is the repository's flow, not a personal choice. Empty means none. Doctor warns when the file is missing. May also be the mapping `{brief, pipelines, skip, env, overrides}` (see "Post-merge pipelines" above); `brief` then is this file. |
 | `designSkills.primary` | `""` | The design skill that leads `Design` work ([design-review.md](design-review.md)), e.g. `oil-ui` (the kit's only recommendation). A recommendation, never a requirement: the design agent uses it when installed and works without it. Doctor warns (`design.skills`) when it is not installed for the dispatch provider, and the overseer then asks the maintainer whether to install it. A repository recommends one in `.github/apm.example.yml`; each developer may override it in their own `.github/apm.yml`. |
 | `designSkills.secondary` | `[]` | Up to two more design skills for a second opinion or one aspect (motion, a platform); needs a primary. Same rules as the primary. To turn the recommendation off in your own `.github/apm.yml`, set both: `designSkills: {primary: "", secondary: []}` (mappings merge, so a shared secondary list would otherwise stay). |
 | `dispatch.provider` | `claude` | Default provider for headless runs (`apm-flow dispatch`) and fallback when `dispatch.providers` / `dispatch.roles` are empty. |

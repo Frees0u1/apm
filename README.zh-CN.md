@@ -39,6 +39,7 @@ APM（Agent Program Manager）承担技术项目经理（TPM）的协调工作�
 - **Issue 规范问题会提示，但不挡交付。** CI 会报告现有 issue 的标签和类型问题，但不会因此阻塞代码检查和 PR 合入。
 - **支持后台运行、机器人身份和用量统计。** 可以交互式运行监工，也能用 `apm-flow dispatch` 定时运行。用 `apm-flow permissions` 限定本地权限，用 GitHub App 区分智能体身份（令牌无法生成时直接报错，绝不悄悄退回你自己的登录），再通过 `apm-flow stats` 查看各角色的工时、用量和估算成本。
 - **一条命令初始化仓库。** `apm-flow setup` 检查环境、写入配置、同步标签、安装技能并运行 doctor。
+- **配置档（profile）与运行时覆盖。** 运行策略放在检出目录之外的本地配置档里，用 `apm-flow profile use <name>` 一步切换；仓库只提供推荐配置档（`balanced`、`claude-only`、`codebuddy-only`、`frugal`）。用 `apm-flow override` 临时改一个值，用 `apm-flow pause` 暂停派发，用 `apm-flow defer` 带原因推迟 Issue，用 `apm-flow config explain` 查看每个值来自哪一层。`apm-flow migrate` 把现有的 `.github/apm.yml` 迁入配置档（[详情](docs/configuration.md#profiles-overrides-and-the-runtime-layer)）。
 - **可选的 Paseo 看板。** 按仓库查看任务、阻塞项和活跃智能体，打开 PR 摘要、批准具体提交或接受设计稿，也可以预览带截图的新需求和查看用量统计。
 
 ## 快速开始
