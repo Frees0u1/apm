@@ -23,8 +23,13 @@ export function renderLedger(text, runs) {
     const line = out.split("\n").find((l) => l.startsWith(key));
     const old = parseLedgerLine(line);
     const since = sinceOf(r);
-    // A line from another path that is newer than this run wins (e.g. a report recorded by hand after the run).
+    // A line from another path that is newer than this run wins (e.g. a report recorded by hand after the run), and so
+    // does any line, of this run or not, written after the run last changed (e.g. `report parse --record`'s
+    // `invalid -> resend` before the registry followed): the view never reverts an outcome another path recorded.
     if (old && old.run !== r.run && Date.parse(old.since) > Date.parse(since)) continue;
+    if (old && Date.parse(old.since) > Date.parse(r.times?.updated)) continue;
+    // A miss recorded on this run's line stands until the run has an outcome of its own (a report, a miss, an end state).
+    if (old && old.run === r.run && ["invalid", "stuck"].includes(old.status) && !r.result && !r.delivery?.miss && ["queued", "starting", "running", "waiting", "ended"].includes(r.state)) continue;
     const next = recordLine(out, ledgerEntry(r), since);
     const nextLine = next.split("\n").find((l) => l.startsWith(key));
     if (nextLine === line) continue;

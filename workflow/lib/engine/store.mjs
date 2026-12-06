@@ -32,8 +32,10 @@ export const ensureDir = (dir, sub) => {
   return p;
 };
 
-// A file name for any key (run ids, signal keys, decision ids): safe on every file system, reversible.
-export const fileKey = (key) => encodeURIComponent(String(key)).replace(/\./g, "%2E");
+// A file name for any key (run ids, signal keys, decision ids): safe on every file system, reversible, and distinct on
+// a case-insensitive one (APFS, NTFS): capitals are percent-encoded, so `ready:A` and `ready:a` never share a file.
+const hex = (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`;
+export const fileKey = (key) => Array.from(String(key), (c) => (/[.A-Z]/.test(c) ? hex(c) : encodeURIComponent(c))).join("");
 export const unfileKey = (name) => {
   try {
     return decodeURIComponent(name);
@@ -56,12 +58,21 @@ export function readRecords(dir, sub) {
     .filter((r) => r && typeof r === "object" && !Array.isArray(r));
 }
 
-// Appends one event line. Lines under PIPE_BUF are written by one write(2) with O_APPEND, so concurrent writers never
-// interleave within a line.
-export function appendEvent(dir, event, now = Date.now()) {
+// Appends one event line with a single write(2) on an O_APPEND descriptor. On a local file system each such write lands
+// at the end in one piece; this is what local file systems do, not a POSIX promise for regular files (PIPE_BUF is a
+// pipe guarantee), and readEvents() skips a line that does not parse. The log is bounded: past EVENTS_MAX_BYTES it is
+// renamed to events.1.jsonl (the one previous generation kept) and a new log starts.
+export const EVENTS_MAX_BYTES = 8 * 1024 * 1024;
+export function appendEvent(dir, event, now = Date.now(), { maxBytes = EVENTS_MAX_BYTES } = {}) {
   const line = JSON.stringify({ at: new Date(now).toISOString(), ...event });
   fs.mkdirSync(dir, { recursive: true });
-  fs.appendFileSync(path.join(dir, EVENTS), `${line}\n`);
+  const file = path.join(dir, EVENTS);
+  try {
+    if (fs.statSync(file).size > maxBytes) fs.renameSync(file, path.join(dir, "events.1.jsonl"));
+  } catch {
+    // no log yet
+  }
+  fs.appendFileSync(file, `${line}\n`);
   return line;
 }
 

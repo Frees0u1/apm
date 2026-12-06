@@ -828,9 +828,10 @@ function reportCommand(sub) {
       entry = r ? { ref, role: who, status: r.status, next: r.next, id: agent, provider } : envelope.missEntry(envelope.statusOf(old, ref, who), ref, who, agent, provider, runOpt ?? lineRun);
       return { text: envelope.recordLine(old, entry) };
     });
-    // The run registry follows: a run it knows (spawn's) is ended, reported and recorded.
+    // The run registry follows: a run it knows (spawn's) is ended, reported and recorded; a miss ends it (invalid)
+    // or moves it to no_report (stuck), so the engine's ledger view keeps the miss.
     try {
-      const state = recordReport(stateDir(repoRoot()), runOpt ?? lineRun, r);
+      const state = recordReport(stateDir(repoRoot()), runOpt ?? lineRun, r, Date.now(), { miss: r ? null : entry.status });
       if (state) console.error(`run ${runOpt ?? lineRun}: ${state}`);
     } catch (e) {
       console.error(`recorded, but the run registry was not updated: ${e.message}`);
@@ -1409,6 +1410,7 @@ async function main() {
         const dir = stateDir(primaryRoot(config.root));
         const r = await engineTick(cliEngine(config, gh, dir, { refresh: !flag("--no-refresh") }));
         if (flag("--json")) console.log(JSON.stringify(r, null, 2));
+        else if (r.skipped) console.log(`tick skipped: another engine holds the lease (${r.holder.host} pid ${r.holder.pid} since ${r.holder.at})`);
         else {
           console.log(`tick ${r.durationMs} ms · snapshot ${r.snapshot ? `${r.snapshot.issues} issues, ${r.snapshot.prs} PRs` : "none"} · reconciled ${r.reconciled.length} · collected ${r.collected.length} · routed ${r.routed.length} · admitted ${r.admitted.length} · new signals ${r.signals.length}`);
           for (const e of r.errors) console.error(`error in ${e.step}: ${e.error}`);

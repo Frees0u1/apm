@@ -132,3 +132,18 @@ test("cli: report parse --record moves a registry run (spawn's) to recorded", (t
   // An unknown run id changes nothing in the registry.
   assert.equal(runWith(["report", "parse", "--record", "--number", "9", "--run", "zz"], msg).status, 0);
 });
+
+test("cli: report parse --record of an invalid report moves the registry run too (ended, then no_report on stuck)", (t) => {
+  const { dir, runWith } = scratch(t);
+  runs.createRun(dir, runs.newRun({ issue: 9, role: "implementer", run: "sp9" }));
+  runs.transition(dir, "sp9", "starting");
+  runs.transition(dir, "sp9", "running", { backend: { kind: "process", pid: 1 } });
+  const first = runWith(["report", "parse", "--record", "--issue", "9", "--role", "implementer", "--run", "sp9"], "no block here");
+  assert.equal(first.status, 1);
+  assert.match(first.stderr, /run sp9: ended/);
+  assert.equal(runs.readRun(dir, "sp9").delivery.miss, "invalid");
+  const second = runWith(["report", "parse", "--record", "--issue", "9", "--role", "implementer", "--run", "sp9"], "still nothing");
+  assert.equal(second.status, 3);
+  assert.match(second.stderr, /run sp9: no_report/);
+  assert.match(fs.readFileSync(path.join(dir, "agents.md"), "utf8"), /#9 implementer stuck -> maintainer/);
+});

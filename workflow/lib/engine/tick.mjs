@@ -13,22 +13,29 @@
 //   gh: the live gh helper (for scan() on the snapshot) | null
 //   retryBudget (default 1), startGraceMs (default 120 s), reasks (default 2), now()
 // }
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pickIssue } from "../protocol.mjs";
-import { extractReport, formatLine, routeOf } from "../report.mjs";
+import { extractReport, formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, summarize } from "../status.mjs";
 import { signalKeys } from "../watch.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
 import { answeredDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { syncLedgerView } from "./ledgerview.mjs";
-import { createRun, listRuns, newRun, transition, updateRun } from "./runs.mjs";
+import { awaitsRecord, createRun, listRuns, newRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { readSnapshot, snapshotGh } from "./snapshot.mjs";
 import { ENGINE, locked, QUEUE, readJson, writeJson } from "./store.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
+// How long a legacy run may stay ended without `report parse --record` before it needs someone (status, a run signal).
+export const RECORD_GRACE_MS = 10 * 60_000;
+export const unrecordedTooLong = (r, now = Date.now(), graceMs = RECORD_GRACE_MS) =>
+  awaitsRecord(r) && now - Date.parse(r.times?.ended || r.times?.updated) > graceMs;
+// The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
+export const readyKey = (job) => `ready:${job.role}:${job.pr ? `pr-${job.pr}` : `issue-${job.issue}`}`;
 // The message that re-asks an agent for its report (spike S3: the same loop the Paseo CLI uses).
 export const REASK = "Your run ended without a valid apm-report block. Respond again with only your final report: one ```apm-report fenced JSON block as workflow/spec/report.md describes, nothing else.";
 const LIVE = ["starting", "running", "waiting"];
@@ -59,8 +66,19 @@ export async function reconcile(engine, runs) {
   return out;
 }
 
+// Whether a report found for a run belongs to it: its role, and its run id, issue and PR where the report names them.
+export function reportMatches(report, r) {
+  if (!report || report.role !== r.role) return false;
+  if (report.run && report.run !== r.run) return false;
+  if (report.issue && r.ref?.issue && Number(report.issue) !== Number(r.ref.issue)) return false;
+  if (report.pr && r.ref?.pr && Number(report.pr) !== Number(r.ref.pr)) return false;
+  return true;
+}
+
 // Collect: an ended run's report from its last turn; re-ask up to `reasks` times; then no_report with the sources
-// checked. A backend with legacy delivery (the worker posts its own report) never gets no_report from here.
+// checked. A backend with legacy delivery (the worker posts its own report) is never moved from here: its run stays
+// `ended` (marked legacy, the log's report kept as a hint) until `report parse --record` confirms the comment, and
+// `status` lists it past the grace (attentionRuns), so it is never silent and never recorded from the log alone.
 export async function collect(engine, runs) {
   const now = engine.now();
   const out = [];
@@ -69,15 +87,19 @@ export async function collect(engine, runs) {
     if (!backend) continue;
     const turn = await backend.lastTurn(r.backend);
     const { report, errors } = turn ? extractReport(turn.text, { lenient: true }) : { report: null, errors: ["no last turn"] };
-    const valid = report && report.role === r.role ? report : null;
+    const valid = reportMatches(report, r) ? report : null;
+    if (backend.delivery === "legacy") {
+      const logReport = valid ? formatLine(valid) : null;
+      if (!r.delivery?.legacy || r.delivery.logReport !== logReport) updateRun(engine.dir, r.run, { delivery: { ...(r.delivery || {}), legacy: true, logReport } }, now);
+      continue;
+    }
     if (valid) {
       transition(engine.dir, r.run, "reported", { result: valid, delivery: { ...(r.delivery || {}), source: "last-turn", at: turn.at ?? new Date(now).toISOString() } }, now);
       out.push({ run: r.run, to: "reported", line: formatLine(valid) });
       continue;
     }
-    if (backend.delivery === "legacy") continue;
     const asks = r.delivery?.asks ?? 0;
-    const why = report ? `report role ${report.role} is not ${r.role}` : errors.join("; ");
+    const why = report && report.role !== r.role ? `report role ${report.role} is not ${r.role}` : report ? `the report names another run (${report.run ?? `#${report.issue ?? report.pr}`})` : errors.join("; ");
     if (asks < (engine.reasks ?? 2)) {
       await backend.send(r.backend, REASK);
       transition(engine.dir, r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError: why } }, now);
@@ -112,8 +134,9 @@ const retryDecision = (r, what) => ({
   ref: r.ref, run: r.run,
 });
 
-// 3. Route: apply the routing table to reported results; lost and no_report runs are retried within the budget or
-// raise a decision request. Each run is routed once (`routed`). Returns { routed, jobs, signals }.
+// 3. Route: apply the routing table to reported results; lost, no_report and failed runs are retried within the budget
+// or raise a decision request. Each run is routed once (`routed`). A legacy run ended for longer than the record grace
+// without `report parse --record` raises a run signal. Returns { routed, jobs, signals }.
 export function route(engine, runs) {
   const now = engine.now();
   const jobs = [];
@@ -134,17 +157,19 @@ export function route(engine, runs) {
         if ((r.attempt ?? 1) <= budget) jobs.push(jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: r.run, continuation: true }));
         else requestDecision(engine.dir, retryDecision(r, `reported failed again: ${res.summary || "no summary"}`), now);
       }
-      const final = r.state === "published" || engine.backends?.[r.backend?.kind]?.delivery === "legacy";
-      if (final) transition(engine.dir, r.run, "recorded", { routed: { at: new Date(now).toISOString(), next: rt.next } }, now);
+      if (r.state === "published") transition(engine.dir, r.run, "recorded", { routed: { at: new Date(now).toISOString(), next: rt.next } }, now);
       else updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next: rt.next } }, now);
       routed.push({ run: r.run, next: rt.next });
-    } else if (["lost", "no_report"].includes(r.state)) {
-      const what = r.state === "lost" ? "was lost (its agent is gone and no end was seen)" : `ended without a report (${r.note || "checked the last turn"})`;
+    } else if (["lost", "no_report", "failed"].includes(r.state)) {
+      const what = r.state === "lost" ? "was lost (its agent is gone and no end was seen)" : r.state === "failed" ? `failed to start (${r.note || "no detail"})` : `ended without a report (${r.note || "checked the last turn"})`;
       sigs.push({ key: `run:${r.run}:${r.state}`, kind: "run", text: `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} ${r.role} ${r.state} (run ${r.run})`, ref: r.ref });
       if ((r.attempt ?? 1) <= budget) jobs.push(jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: r.run, continuation: true }));
       else requestDecision(engine.dir, retryDecision(r, what), now);
       updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next: (r.attempt ?? 1) <= budget ? "retry" : "decision" } }, now);
       routed.push({ run: r.run, next: (r.attempt ?? 1) <= budget ? "retry" : "decision" });
+    } else if (unrecordedTooLong(r, now, engine.recordGraceMs ?? RECORD_GRACE_MS)) {
+      // The worker posts its own report: the engine never records it from the log, it only says the run is due.
+      sigs.push({ key: `run:${r.run}:unrecorded`, kind: "run", text: `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} ${r.role} ended without a recorded report (run ${r.run}${r.delivery?.logReport ? `; its log says ${r.delivery.logReport}` : ""}): record it with apm-flow report parse --record --run ${r.run}`, ref: r.ref });
     }
   }
   // Answered decisions about runs: A retry, B a signal for the maintainer, C nothing.
@@ -216,7 +241,8 @@ export function enqueueJobs(dir, jobs, now = Date.now()) {
 }
 
 // 4. Fill capacity: route's jobs first, then ready work. Each job passes admit(); admitted ones are launched, or, with no
-// launcher, announced once as a `ready` signal. Work refused for capacity is never announced (#138).
+// launcher, announced once as a `ready` signal. Work refused for capacity is never announced (#138). Without a
+// launcher a queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses nothing.
 export async function fill(engine, jobs, snap) {
   const out = { started: [], admitted: [], refused: [] };
   if (!engine.dryRun) enqueueJobs(engine.dir, jobs, engine.now());
@@ -238,8 +264,8 @@ export async function fill(engine, jobs, snap) {
       else if (key) why.set(key, d.reasons);
       continue;
     }
-    if (key) done.add(key);
     if (engine.launcher && !engine.dryRun) {
+      if (key) done.add(key);
       const run = await launch(engine, job, d);
       out.started.push({ job, run: run.run, state: run.state });
     } else {
@@ -260,8 +286,41 @@ export function githubSignals(engine, snap) {
 
 export const readHealth = (dir) => readJson(path.join(dir, ENGINE), null);
 
-// One tick. Returns the summary also written (without the detail lists) to engine.json.
+// The single-engine lease (engine.lease): one tick at a time per repository, so two `engine tick`s never both admit
+// and launch the same job. A lease whose holder is gone (same host, dead pid) or older than LEASE_MS is taken over.
+export const LEASE = "engine.lease";
+export const LEASE_MS = 10 * 60_000;
+export function acquireLease(dir, { now = Date.now(), host = os.hostname(), pid = process.pid, alive = pidAlive } = {}) {
+  return locked(dir, "engine.lease.lock", () => {
+    const file = path.join(dir, LEASE);
+    const cur = readJson(file, null);
+    const held = cur && !(cur.host === host && cur.pid === pid) && now - Date.parse(cur.at) < LEASE_MS && !(cur.host === host && !alive(cur.pid));
+    if (held) return { ok: false, holder: cur };
+    const lease = { v: 1, host, pid, at: new Date(now).toISOString(), token: `${host}:${pid}:${now}` };
+    writeJson(file, lease);
+    return { ok: true, lease };
+  });
+}
+export function releaseLease(dir, lease) {
+  return locked(dir, "engine.lease.lock", () => {
+    const file = path.join(dir, LEASE);
+    if (readJson(file, null)?.token === lease?.token) fs.rmSync(file, { force: true });
+  });
+}
+
+// One tick under the engine lease. Returns the summary also written (without the detail lists) to engine.json, or
+// { skipped: "lease", holder } when another engine is ticking.
 export async function tick(engine) {
+  const got = acquireLease(engine.dir, { now: engine.now(), host: engine.host ?? os.hostname() });
+  if (!got.ok) return { skipped: "lease", holder: got.holder, errors: [] };
+  try {
+    return await tickOnce(engine);
+  } finally {
+    releaseLease(engine.dir, got.lease);
+  }
+}
+
+async function tickOnce(engine) {
   const started = engine.now();
   const errors = [];
   const step = async (name, fn, fallback) => {
@@ -291,7 +350,7 @@ export async function tick(engine) {
   // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), GitHub signals.
   const sigs = [
     ...routed.signals,
-    ...filled.admitted.map((a) => ({ key: `ready:${a.job.role}:${a.job.issue ?? a.job.pr}`, kind: "ready", text: `${a.job.role} for ${a.job.issue ? `#${a.job.issue}` : `PR #${a.job.pr}`} can start on ${a.decision.provider} (a slot is free)`, ref: { issue: a.job.issue ?? null, pr: a.job.pr ?? null } })),
+    ...filled.admitted.map((a) => ({ key: readyKey(a.job), kind: "ready", text: `${a.job.role} for ${a.job.issue ? `#${a.job.issue}` : `PR #${a.job.pr}`} can start on ${a.decision.provider} (a slot is free)`, ref: { issue: a.job.issue ?? null, pr: a.job.pr ?? null } })),
     ...(await step("github-signals", () => githubSignals(engine, snap), [])),
   ];
   result.signals = await step("signals", () => sigs.map((s) => enqueue(engine.dir, s, engine.now())).filter((x) => x.added || x.reopened).map((x) => x.signal.key), []);

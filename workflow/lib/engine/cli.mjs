@@ -3,10 +3,10 @@
 import { repoSlug } from "../state.mjs";
 import { processBackend } from "./backends/process.mjs";
 import { allDecisions, describeDecision, openDecisions } from "./decisions.mjs";
-import { ACTIVE_STATES, createRun, newRun, readRun, transition } from "./runs.mjs";
+import { ACTIVE_STATES, createRun, isTerminal, newRun, readRun, transition } from "./runs.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { refreshSnapshot } from "./snapshot.mjs";
-import { engineStale, readHealth, readQueue } from "./tick.mjs";
+import { engineStale, readHealth, readQueue, RECORD_GRACE_MS, unrecordedTooLong } from "./tick.mjs";
 
 // The engine `apm-flow engine tick` runs: the process backend for runs `spawn` started, no launcher yet (the Paseo
 // launcher is W2: admitted work becomes a `ready` signal), the snapshot refreshed from GitHub unless refresh is false.
@@ -31,22 +31,39 @@ export function recordSpawn(dir, { run, repo, issue, pr, role, phase, provider, 
 }
 
 // `report parse --record` of a run the registry knows: the worker posted its own report (legacy delivery), so the run
-// is ended, reported and recorded in one step. An invalid report changes nothing here (the ledger counts the miss).
-// Returns the run's new state, or null when the registry does not know the run.
-export function recordReport(dir, run, report, now = Date.now()) {
+// is ended, reported and recorded in one step; the comment's report replaces one the engine read from the log.
+// An invalid or missing report moves the run too (recordMiss). Returns the run's new state, or null when the registry
+// does not know the run.
+export function recordReport(dir, run, report, now = Date.now(), { miss = null } = {}) {
   const cur = run ? readRun(dir, run) : null;
-  if (!cur || !report) return null;
+  if (!cur) return null;
+  if (!report) return miss ? recordMiss(dir, run, miss, now) : null;
   if (ACTIVE_STATES.includes(cur.state)) {
     if (cur.state === "queued") return transition(dir, run, "cancelled", { note: "recorded before it started" }, now).state;
     transition(dir, run, "ended", {}, now);
   }
   const at = readRun(dir, run);
-  if (at.state === "ended") transition(dir, run, "reported", { result: report, delivery: { ...(at.delivery || {}), source: "comment", at: new Date(now).toISOString() } }, now);
+  const delivery = { ...(at.delivery || {}), source: "comment", at: new Date(now).toISOString(), miss: null };
+  if (at.state === "ended") transition(dir, run, "reported", { result: report, delivery }, now);
   const rep = readRun(dir, run);
-  if (["reported", "published"].includes(rep.state)) return transition(dir, run, "recorded", { routed: { at: new Date(now).toISOString(), next: report.next, by: "report parse --record" } }, now).state;
+  if (["reported", "published"].includes(rep.state)) return transition(dir, run, "recorded", { result: report, delivery, routed: { at: new Date(now).toISOString(), next: report.next, by: "report parse --record" } }, now).state;
   return rep.state;
 }
 
+// `report parse --record` found no valid report for a run the registry knows. miss is the ledger's status for it:
+// "invalid" (resend: the run is ended, the miss counted) or "stuck" (the second miss: no_report, which a tick routes to
+// a retry or a decision). Returns the run's new state.
+export function recordMiss(dir, run, miss, now = Date.now()) {
+  const cur = readRun(dir, run);
+  if (!cur || isTerminal(cur) || !["invalid", "stuck"].includes(miss)) return cur?.state ?? null;
+  if (cur.state === "queued") return transition(dir, run, "cancelled", { note: "recorded before it started" }, now).state;
+  if (ACTIVE_STATES.includes(cur.state)) transition(dir, run, "ended", {}, now);
+  const at = readRun(dir, run);
+  const delivery = { ...(at.delivery || {}), misses: (at.delivery?.misses ?? 0) + 1, miss, lastError: "report parse --record: no valid report" };
+  if (at.state !== "ended") return at.state;
+  if (miss === "stuck") return transition(dir, run, "no_report", { delivery, note: "no valid report after a resend (report parse --record)" }, now).state;
+  return transition(dir, run, "ended", { delivery }, now).state;
+}
 const age = (iso, now) => {
   const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
   return s < 120 ? `${s}s` : s < 7200 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`;
@@ -59,8 +76,10 @@ export function formatRun(r, now = Date.now()) {
   return `${r.run}  ${target(r)} ${r.role} ${r.state}${res} · ${r.provider || "-"} · ${handle} · attempt ${r.attempt ?? 1} · ${age(r.times?.updated || r.times?.admitted, now)} ago${r.note ? ` · ${r.note}` : ""}`;
 }
 
-// The runs that need someone: lost and no_report runs not yet retried or answered, and waiting ones.
-export const attentionRuns = (runs) => runs.filter((r) => (["lost", "no_report"].includes(r.state) && !r.routed) || r.state === "waiting");
+// The runs that need someone: lost, no_report and failed runs not yet retried or answered, waiting ones, and legacy
+// runs ended for longer than the grace without a recorded report (never silent).
+export const attentionRuns = (runs, now = Date.now(), graceMs = RECORD_GRACE_MS) =>
+  runs.filter((r) => (["lost", "no_report", "failed"].includes(r.state) && !r.routed) || r.state === "waiting" || unrecordedTooLong(r, now, graceMs));
 
 export function formatEngineStatus(dir, runs, now = Date.now()) {
   const h = readHealth(dir);

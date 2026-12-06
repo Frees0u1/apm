@@ -7,7 +7,9 @@ import { parseLedgerLine } from "../workflow/lib/ledger.mjs";
 import * as overseer from "../workflow/lib/overseer.mjs";
 import { renderLedger, syncLedgerView } from "../workflow/lib/engine/ledgerview.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
-import { ENGINE_FILES, readEvents } from "../workflow/lib/engine/store.mjs";
+import { recordReport } from "../workflow/lib/engine/cli.mjs";
+import { ENGINE_FILES, fileKey, readEvents, unfileKey } from "../workflow/lib/engine/store.mjs";
+import { missEntry, recordLine } from "../workflow/lib/report.mjs";
 
 const tmp = (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-runs-"));
@@ -104,4 +106,43 @@ test("ledger view: agents.md shows each key's newest run, keeps a newer hand-wri
   assert.equal(ver.id, "abcdef12");
   assert.match(text, /#9 lander done -> none/);
   assert.deepEqual(renderLedger(text, runs.listRuns(dir)).changed, []);
+});
+
+test("ledger view: a same-run invalid or stuck line from report parse --record is never reverted", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-view-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const t0 = Date.parse("2026-12-01T00:00:00Z");
+  runs.createRun(dir, runs.newRun({ repo: "o/r", issue: 5, role: "implementer", run: "abc123" }, t0), t0);
+  runs.transition(dir, "abc123", "starting", {}, t0);
+  runs.transition(dir, "abc123", "running", { backend: { kind: "process", pid: 999999 } }, t0);
+  const start = recordLine("", { ref: "#5", role: "implementer", status: "running", next: "report", id: "x", provider: "claude", run: "abc123", pid: 999999 }, new Date(t0).toISOString());
+  // report parse --record wrote the miss; the registry has not followed (an older apm-flow, or it failed).
+  const invalid = recordLine(start, missEntry("running", "#5", "implementer", "x", "claude", "abc123"), new Date(t0 + 60_000).toISOString());
+  runs.transition(dir, "abc123", "ended", {}, t0 + 30_000);
+  assert.match(renderLedger(invalid, runs.listRuns(dir)).text, /#5 implementer invalid -> resend · since 2026-12-01T00:01:00/);
+  // Even when the run changed after the line (the reviewer's repro: reconcile ended it later), the miss stands.
+  runs.updateRun(dir, "abc123", { note: "later" }, t0 + 90_000);
+  assert.match(renderLedger(invalid, runs.listRuns(dir)).text, /#5 implementer invalid -> resend · since 2026-12-01T00:01:00/);
+  // The registry followed: the miss is the run's own, and the view shows it (invalid, then stuck), never running.
+  assert.equal(recordReport(dir, "abc123", null, t0 + 61_000, { miss: "invalid" }), "ended");
+  assert.equal(runs.readRun(dir, "abc123").delivery.misses, 1);
+  let view = renderLedger(invalid, runs.listRuns(dir)).text;
+  assert.match(view, /#5 implementer invalid -> resend .* run:abc123/);
+  assert.doesNotMatch(view, /running -> report/);
+  const stuck = recordLine(view, missEntry("invalid", "#5", "implementer", "x", "claude", "abc123"), new Date(t0 + 120_000).toISOString());
+  assert.equal(recordReport(dir, "abc123", null, t0 + 121_000, { miss: "stuck" }), "no_report");
+  view = renderLedger(stuck, runs.listRuns(dir)).text;
+  assert.match(view, /#5 implementer stuck -> maintainer .* run:abc123/);
+  // A later valid comment still records it from ended (a resend that worked).
+  runs.createRun(dir, runs.newRun({ repo: "o/r", issue: 6, role: "implementer", run: "r6" }, t0), t0);
+  runs.transition(dir, "r6", "starting", {}, t0);
+  runs.transition(dir, "r6", "running", { backend: { kind: "process", pid: 1 } }, t0);
+  recordReport(dir, "r6", null, t0 + 1000, { miss: "invalid" });
+  assert.equal(recordReport(dir, "r6", { role: "implementer", issue: 6, status: "awaiting-approval", next: "verify" }, t0 + 2000), "recorded");
+  assert.equal(runs.readRun(dir, "r6").delivery.miss, null);
+});
+
+test("store: file keys differ by case on a case-insensitive file system and decode back", () => {
+  assert.notEqual(fileKey("ready:A").toLowerCase(), fileKey("ready:a").toLowerCase());
+  for (const k of ["ready:A", "run:abc.1:lost", "#12 PR"]) assert.equal(unfileKey(fileKey(k)), k);
 });

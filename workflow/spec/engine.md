@@ -13,10 +13,11 @@ All in the repository's state directory (`apm-flow state`). They belong to the r
 | File | Content |
 |---|---|
 | `runs/<run>.json` | one record per run, written atomically under a per-run mutex |
-| `events.jsonl` | append-only log: run transitions (`kind: run`), field updates (`run.update`), signals, acks, decisions and answers |
+| `events.jsonl` | append-only log: run transitions (`kind: run`), field updates (`run.update`), signals, acks, decisions and answers. Past 8 MiB it becomes `events.1.jsonl` (one previous generation kept) and a new log starts |
 | `signals/<key>.json` | the durable signal queue |
 | `decisions/<id>.json` | decision requests and their answers |
-| `queue.json` | jobs routing made that could not start yet (capacity, quota, a hold), retried every tick |
+| `queue.json` | jobs routing made that could not start yet (capacity, quota, a hold), or that were admitted without a launcher and wait for a run; retried every tick |
+| `engine.lease` | the single-engine lease: `host`, `pid`, `at` of the tick in progress |
 | `snapshot.json` | the last GitHub snapshot |
 | `engine.json` | health: `host`, `pid`, `lastTick`, `durationMs`, `error`, `runs` (count per state), `snapshotAt`, `intervalSeconds` |
 | `agents.md` | still written: a rendered view of the registry (below) |
@@ -60,17 +61,20 @@ Rules:
 
 - A run with no backend handle (an agent id, a pid, or a `host`/`memory` backend) cannot be `running` or `waiting`.
 - Several runs of one role on one issue coexist. Routing looks at the newest by `attempt`.
-- `lost`, `no_report` and `failed` are never silent: a tick retries them within the retry budget (default 1 retry) or opens a decision request.
+- `lost`, `no_report` and `failed` are never silent: a tick retries them within the retry budget (default 1 retry) or opens a decision request, and queues a `run` signal. Until a tick has routed them, `status` lists them under "Runs needing attention".
+- A run whose worker posts its own report (legacy delivery: the process backend) stays `ended` until `report parse --record` records it; the engine never records it from the log alone. Past a 10-minute grace it is listed under "Runs needing attention" and a tick queues a `run:<id>:unrecorded` signal.
+- `report parse --record` of an invalid or missing report moves the run too: the first miss (`invalid -> resend`) leaves it `ended` and counts the miss (`delivery.misses`, `delivery.miss`); the second (`stuck -> maintainer`) makes it `no_report`.
 - Every state change appends one event to `events.jsonl`.
 
 ## Ledger view
 
 `agents.md` keeps its line format ([states.md](states.md), the board reads it). For each `(ref, role)` the newest registry run is rendered with `recordLine`:
 
-- `queued`, `starting`, `running`, `waiting` and `ended` show `running -> report`, with `run:<id>` and the process `pid` when there is one.
+- `queued`, `starting`, `running`, `waiting` and `ended` show `running -> report`, with `run:<id>` and the process `pid` when there is one. The pid stays while the run is `ended`, so `status` still lists a worker whose process is gone under "Ended without a recorded report".
+- A run whose report was missed shows the miss: `invalid -> resend` (`ended`) or `stuck -> maintainer` (`no_report`), with `run:<id>`.
 - `lost` shows `lost -> retry`, `no_report` shows `stuck -> maintainer`, `failed` shows `failed -> retry`, `cancelled` shows `cancelled -> none`.
 - A run with a report shows the report's `status -> next`.
-- A line written by the older paths (`report start`, `report parse --record`) that is newer than the run is left alone.
+- A line written by the older paths (`report start`, `report parse --record`) that is newer than the run is left alone. So is any line, of the same run or not, written after the run last changed: the view never reverts an outcome another path recorded.
 
 ## Admission
 
@@ -95,7 +99,7 @@ Model and thinking come from the issue's labels for implementers and landers, an
 
 `signals/` holds one file per key: `{ key, kind, text, ref, at, queued, ack }`. Kinds: `github`, `run`, `decision`, `ready`, `quota`, `engine`.
 
-- Keys: GitHub signals use the `ack` form (`<n>:<signal>`, `<n>:comment@<time>`); engine signals use `run:<id>:<status|state>`, `decision:<id>` and `ready:<role>:<n>`.
+- Keys: GitHub signals use the `ack` form (`<n>:<signal>`, `<n>:comment@<time>`); engine signals use `run:<id>:<status|state>`, `run:<id>:unrecorded`, `decision:<id>` and `ready:<role>:pr-<n>` (a job on a PR) or `ready:<role>:issue-<n>`. Key files percent-encode capitals and dots, so keys that differ only in case never share a file on a case-insensitive file system.
 - **Dedupe.** Enqueueing a key that is already queued, acked or not, changes nothing, unless the new signal names an `at` newer than the queued one: the same situation came back, and the signal reopens.
 - **Ack.** `apm-flow engine ack <key>...` acks a signal. Acking twice keeps the first ack.
 - **Prune.** A tick drops acked `github` and `ready` signals whose situation is gone, so the same situation later wakes again.
@@ -112,7 +116,7 @@ Model and thinking come from the issue's labels for implementers and landers, an
 
 ## Tick
 
-`tick(engine)` runs these steps. Each step catches its own error; `engine.json` names the step that failed, and the other steps still run.
+`tick(engine)` runs these steps under the single-engine lease (`engine.lease`): a second tick while one runs returns `skipped: "lease"` and does nothing (`engine tick` prints who holds it). A lease is taken over when its holder's process is gone (same host) or it is older than 10 minutes. Each step catches its own error; `engine.json` names the step that failed, and the other steps still run.
 
 1. **Snapshot.** Refresh `snapshot.json` (below), or use the cached one.
 2. **Reconcile.** For each backend, list its agents by the `apm.repo` label and compare them with the live runs (`starting`, `running`, `waiting`):
@@ -122,20 +126,20 @@ Model and thinking come from the issue's labels for implementers and landers, an
    - idle, closed, archived or error: `ended`.
 
    Hook events are hints only (spike S1): they are lost while the plugin reloads, so the listing on every tick decides.
-3. **Collect.** For an `ended` run, read its last turn and take the last `apm-report` block of the run's role.
+3. **Collect.** For an `ended` run, read its last turn and take the last `apm-report` block of the run's role. A block whose `run`, `issue` or `pr` names another run, issue or PR does not count.
    - A valid block makes the run `reported`.
    - Without one, the agent is re-asked (up to 2 times; the run goes back to `running`). After that the run is `no_report`, with the sources checked.
-   - A backend with legacy delivery (the process backend: the worker posts its own report) never gets `no_report` here; `report parse --record` moves the run on.
+   - A backend with legacy delivery (the process backend: the worker posts its own report) is not moved here: the run stays `ended` (marked `delivery.legacy`, the log's report kept as `delivery.logReport`, a hint only) until `report parse --record` confirms the comment.
 4. **Publish.** With a publisher (W3), `reported` runs become `published`.
 5. **Route.** The routing table ([report.md](report.md)) applies to each reported run once (`routed`), and each result is queued as a `run` signal.
    - `verify` queues a verifier job for the PR.
    - `implementer` queues a revise job.
    - `retry` queues the next attempt within the budget, else opens a decision.
-   - `lost` and `no_report` runs are retried within the budget, else they open a decision.
-   - A published run, or one whose worker posted its own report, becomes `recorded`.
+   - `lost`, `no_report` and `failed` runs are retried within the budget, else they open a decision.
+   - A published run becomes `recorded`. A legacy run becomes `recorded` through `report parse --record`; past the grace without it, a `run:<id>:unrecorded` signal is queued.
 6. **Fill.** First the queued jobs, then ready work from the snapshot (`PendingPick`, no agent PR, in pick order, not taken by an implementer run admitted since the issue last changed), each through `admit()`.
    - With a launcher, an admitted job becomes a run: `queued`, then `starting`, then `create()` on the backend, then `running`, or `failed` with the error.
-   - Without a launcher, an admitted job becomes a `ready` signal.
+   - Without a launcher, an admitted job becomes a `ready` signal. A queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses no work.
    - A job refused because the same run is live leaves the queue; any other refusal keeps it queued with its reasons.
 7. **Signals.** Queue run outcomes, ready work and the GitHub signals the snapshot shows; prune what is gone.
 8. **Ledger view and health.** Render `agents.md`; write `engine.json`. The engine is stale when its last tick is older than three intervals (default interval 30 s).
@@ -176,11 +180,11 @@ One GraphQL query per page reads every open issue and PR: labels, issue type, th
 | `apm-flow decide <id> <option> [--note <text>]`, `decide list [--all] [--json]` | answer and list decision requests |
 | `apm-flow engine tick [--no-refresh] [--json]` | one tick from the shell (process backend, no launcher); exit 1 when a step failed |
 | `apm-flow engine status [--json]`, `engine runs [--all] [--json]`, `engine signals [--all] [--json]`, `engine ack <key>... [--by <who>]` | health, the registry and the queue |
-| `apm-flow report parse --record` | also moves the registry run it names (`--run`, or the run on its ledger line) to `recorded` |
+| `apm-flow report parse --record` | also moves the registry run it names (`--run`, or the run on its ledger line): to `recorded` with a valid report; with an invalid or missing one to `ended` (first miss) or `no_report` (stuck) |
 
 ## Left for later waves
 
-- **W2:** the Paseo backend (`agents.create` with labels and `workspaceId`, label listing over the engine's own daemon connection, timeline read, archive), the engine host in the plugin, the launcher (prompt and worktree), and moving `spawn` behind `create()`.
+- **W2:** collect a re-asked run only after a newer turn than the one that failed (a real backend may still list the agent idle on the next tick, which would burn both re-asks at once); the Paseo backend (`agents.create` with labels and `workspaceId`, label listing over the engine's own daemon connection, timeline read, archive), the engine host in the plugin, the launcher (prompt and worktree), and moving `spawn` behind `create()`.
 - **W3:** the publisher, outbox and `report post --file`.
 - **W4:** the per-provider permission compiler.
 - **W5:** capacities and run policy in config v2, and the runtime layer replacing `deferred.txt`, `holds/` and `PAUSED*`.

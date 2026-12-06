@@ -164,19 +164,34 @@ export function activeByRole(runs) {
 
 const LEDGER_STATUS = { queued: ["running", "report"], starting: ["running", "report"], running: ["running", "report"], waiting: ["running", "report"], ended: ["running", "report"], lost: ["lost", "retry"], no_report: ["stuck", "maintainer"], failed: ["failed", "retry"], cancelled: ["cancelled", "none"] };
 
+const MISS_STATUS = { invalid: ["invalid", "resend"], stuck: ["stuck", "maintainer"] };
+
+// A run whose worker posts its own report (legacy delivery: the process backend) is not done until `report parse
+// --record` confirms the comment: the engine keeps it `ended` (a report found only in the log may never have been
+// posted) and its line stays a running line with its pid, so `status` and the wake-up still list it under "Ended
+// without a recorded report".
+export const awaitsRecord = (r) => Boolean(r?.delivery?.legacy) && r.state === "ended";
+
 // The agents.md entry for a run ({ref, role, status, next, id, provider, run, pid}), the shape recordLine() takes.
-// A run with a recorded report shows the report's status and next.
+// A run with a recorded report shows the report's status and next; one whose report was missed (report parse --record
+// of an invalid or missing report) shows the miss (invalid -> resend, stuck -> maintainer).
 export function ledgerEntry(r) {
-  const [status, next] = r.result?.status ? [r.result.status, r.result.next] : LEDGER_STATUS[r.state] || ["running", "report"];
+  const pending = awaitsRecord(r);
+  const [status, next] =
+    r.result?.status && !pending ? [r.result.status, r.result.next]
+    : r.delivery?.miss && ["ended", "no_report"].includes(r.state) ? MISS_STATUS[r.delivery.miss] || ["invalid", "resend"]
+    : pending ? ["running", "report"]
+    : LEDGER_STATUS[r.state] || ["running", "report"];
+  const open = ACTIVE_STATES.includes(r.state) || r.state === "ended" || pending;
   return {
     ref: refOf(r), role: r.role, status, next,
     id: r.backend?.agentId ? String(r.backend.agentId).slice(0, 8) : r.agent ?? null,
     provider: r.provider || null,
-    run: ACTIVE_STATES.includes(r.state) || r.state === "ended" ? r.run : null,
-    pid: ACTIVE_STATES.includes(r.state) ? r.backend?.pid ?? null : null,
+    run: open || (r.delivery?.miss && r.state === "no_report") ? r.run : null,
+    // The pid stays while the run is open: endedAgents() flags a running line whose pid is gone.
+    pid: open && status === "running" ? r.backend?.pid ?? null : null,
   };
 }
-
 // The newest run per (ref, role), the one a ledger line shows.
 export function ledgerRuns(runs) {
   const by = new Map();
