@@ -13,7 +13,8 @@ import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as signals from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { attentionRuns } from "../workflow/lib/engine/cli.mjs";
-import { acquireLease, engineStale, enqueueJobs, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick } from "../workflow/lib/engine/tick.mjs";
+import { lostRunsFromLedger } from "../workflow/lib/config/migrate.mjs";
+import { acquireLease, engineStale, enqueueJobs, GONE_GRACE_MS, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick } from "../workflow/lib/engine/tick.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -348,4 +349,24 @@ test("tick: an approval lands the PR, feedback revises it, a reply resumes a Blo
   const t2 = await tick(engine);
   assert.deepEqual(t2.signalJobs, []);
   assert.ok(runs.listRuns(dir).filter((r) => r.role === "lander").length === 1);
+});
+
+test("tick: retries of closed work start nothing and are dropped; a v1 lander finds its issue's open PR (A12)", async (t) => {
+  const openPr = { number: 70, title: "PR 70", isDraft: false, author: { login: "bot" }, headRefName: "agent/issue-7", baseRefName: "main", isCrossRepository: false, headRefOid: "a".repeat(40), labels: [{ name: "PendingReview" }], comments: [], reviewItems: [], complete: true };
+  const { dir, engine, built, advance } = setup(t, { issues: [issue(7, ["Working"])], prs: [openPr] });
+  engine.config = { ...config, dispatch: { ...config.dispatch, maxImplementers: 3 } };
+  // The v1 ledger as migrate reads it: an implementer of closed #64, a lander of closed #43, a lander of open #7.
+  fs.writeFileSync(path.join(dir, "agents.md"), ["#64 implementer running -> claude · since 2026-12-05T02:57:30Z", "#43 lander running -> claude · since 2026-12-05T02:57:46Z", "#7 lander running -> claude · since 2026-12-05T03:00:00Z", ""].join("\n"));
+  for (const r of lostRunsFromLedger(dir, { repo: "acme/widgets", now: engine.now() })) runs.createRun(dir, r, engine.now());
+  const t1 = await tick(engine);
+  assert.deepEqual(t1.errors, []);
+  // Only the open work starts: #7's lander on its PR (and PR 70's verifier, from the PendingReview rule).
+  assert.deepEqual(t1.started.map((s) => [s.job.role, s.job.pr]).sort(), [["lander", 70], ["verifier", 70]]);
+  assert.ok(built.every((b) => b.job.issue === 7));
+  assert.deepEqual(readQueue(dir).map((q) => q.reasons[0].split(" (")[0]).sort(), ["#43 has no open PR", "#64 is not open"]);
+  advance(GONE_GRACE_MS);
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.started, []);
+  assert.deepEqual(t2.dropped.map((d) => d.reason).sort(), ["#43 has no open PR", "#64 is not open"]);
+  assert.deepEqual(readQueue(dir), []);
 });

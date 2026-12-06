@@ -51,8 +51,8 @@ const providerBlockFields = {
   efforts: map(oneOf(EFFORT_LEVELS)),
   quotaGroup: str(),
   review: any(),
-  skillsDir: str(),
-  agentsDir: str(),
+  skillsDir: obj({ user: str({ min: 1 }), project: str({ min: 1 }) }, { doc: "where the kit's skills are installed: user (~ allowed) and project (relative to the checkout)" }),
+  agentsDir: obj({ user: str({ min: 1 }), project: str({ min: 1 }), format: oneOf(["md", "toml"]) }, { doc: "where the verifier agent is installed, and its file format" }),
   parseOnly: bool({ doc: "kept only to parse old reports; never receives work" }),
 };
 const providerBlock = obj({ ...providerBlockFields, pools: map(obj(providerBlockFields, { open: true })) }, { open: true });

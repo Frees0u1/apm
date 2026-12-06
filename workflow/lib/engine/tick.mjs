@@ -209,6 +209,11 @@ export async function launch(engine, job, decision) {
 
 // The durable job queue: jobs routing made (a verifier to start, a retry) survive a refusal (capacity, quota, a hold)
 // and are tried again every tick. A job refused because the same run is already live is dropped.
+const PR_ROLES = ["lander", "verifier", "reviewer"];
+// A retry (a continuation of a lost, failed or no_report run, or a decision's retry) whose issue or PR is still missing
+// from a snapshot taken this long after it was queued is dropped: the work was closed meanwhile, or it is a migrated v1
+// run of closed work (A12). Until then it waits, so a snapshot that lags behind GitHub drops nothing.
+export const GONE_GRACE_MS = 2 * 60_000;
 const jobKey = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}:${j.phase ?? "-"}:${j.attempt ?? 1}`;
 export const readQueue = (dir) => readJson(path.join(dir, QUEUE), { v: 1, jobs: [] }).jobs || [];
 export function editQueue(dir, edit) {
@@ -226,11 +231,24 @@ export function enqueueJobs(dir, jobs, now = Date.now()) {
   });
 }
 
+// A queued job's target against the open snapshot. A PR role queued with only its issue (a v1 lander line imported by
+// migrate) takes the issue's open PR from its branch. Returns { job, gone }: gone names why the work is no longer open.
+export function openTarget(job, snap, config) {
+  if (PR_ROLES.includes(job.role) && !job.pr && job.issue) {
+    const pr = snap.prs.find((p) => p.headRefName === `${config.branchPrefix}${job.issue}`);
+    if (!pr) return { job, gone: `#${job.issue} has no open PR` };
+    job = { ...job, pr: pr.number };
+  }
+  if (job.pr && !snap.prs.some((p) => p.number === job.pr)) return { job, gone: `PR #${job.pr} is not open` };
+  if (!job.pr && job.issue && !snap.issues.some((i) => i.number === job.issue)) return { job, gone: `#${job.issue} is not open` };
+  return { job, gone: null };
+}
+
 // 4. Fill capacity: route's jobs first, then ready work. Each job passes admit(); admitted ones are launched, or, with no
 // launcher, announced once as a `ready` signal. Work refused for capacity is never announced (#138). Without a
 // launcher a queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses nothing.
 export async function fill(engine, jobs, snap) {
-  const out = { started: [], admitted: [], refused: [] };
+  const out = { started: [], admitted: [], refused: [], dropped: [] };
   if (!engine.dryRun) enqueueJobs(engine.dir, jobs, engine.now());
   const queued = engine.dryRun ? jobs.map((j) => ({ key: jobKey(j), job: j })) : readQueue(engine.dir);
   const done = new Set();
@@ -240,7 +258,20 @@ export async function fill(engine, jobs, snap) {
   const extra = {};
   const ready = readyFromSnapshot(snap, engine.config, listRuns(engine.dir)).map((i) => ({ role: "implementer", issue: i.number, phase: "implement", ready: true }));
   const providerStatus = engine.providerStatus ?? usageProviderStatus(engine.config, readUsage(engine.dir), engine.now());
-  for (const { key, job } of [...queued, ...ready.map((j) => ({ key: null, job: j }))]) {
+  for (const entry of [...queued, ...ready.map((j) => ({ key: null, job: j }))]) {
+    const { key } = entry;
+    let { job } = entry;
+    if (snap && key && job.continuation) {
+      const t = openTarget(job, snap, engine.config);
+      if (t.gone) {
+        if (Date.parse(snap.at) - Date.parse(entry.at ?? snap.at) >= GONE_GRACE_MS) {
+          done.add(key);
+          out.dropped.push({ job, reason: t.gone });
+        } else why.set(key, [`${t.gone} (dropped unless the snapshot shows it by ${new Date(Date.parse(entry.at ?? snap.at) + GONE_GRACE_MS).toISOString()})`]);
+        continue;
+      }
+      job = t.job;
+    }
     const issue = snap && job.issue ? snap.issues.find((i) => i.number === job.issue) ?? null : undefined;
     const ctx = gatherAdmitContext(engine.config, engine.dir, { store: engine.store ?? null, job, now: engine.now(), working, issue, openIssues: open, providerStatus });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
@@ -375,6 +406,7 @@ async function tickOnce(engine) {
   result.started = filled.started;
   result.admitted = filled.admitted.map((a) => ({ job: a.job, provider: a.decision.provider }));
   result.refused = filled.refused;
+  result.dropped = filled.dropped ?? [];
   // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), GitHub signals.
   const sigs = [
     ...routed.signals,

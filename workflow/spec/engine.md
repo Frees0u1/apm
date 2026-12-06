@@ -6,7 +6,7 @@ The engine is deterministic code with no LLM context. It owns the loop that toda
 
 The run registry is the only record of runs. `status` and `engine runs` read it. Only the engine creates runs, and only the engine starts workers: as Paseo agents, through the launcher. The board's engine host runs one tick per repository every interval (below); `apm-flow engine tick` runs one pass from the shell; without `--paseo` it starts nothing, and admitted work becomes a `ready` signal.
 
-`apm-flow migrate --apply` imports the v1 ledger once: each `running` line in `agents.md` (and archived `previous/*/agents.md`), newest per issue or PR and role, becomes a run in state `lost` with backend `{ kind: "v1", agentId }`, so it is routed like any lost run ([config.md](config.md)).
+`apm-flow migrate --apply` imports the v1 ledger once: each `running` line in `agents.md` (and archived `previous/*/agents.md`), newest per issue or PR and role, becomes a run in state `lost` with backend `{ kind: "v1", agentId }`, so it is routed like any lost run ([config.md](config.md)); a retry of one whose issue or PR is closed is dropped (Fill, below).
 
 ## Files
 
@@ -133,6 +133,7 @@ Model and thinking come from the issue's labels for implementers and landers, an
    - With a launcher, an admitted job becomes a run: `queued`, then `starting`, then `create()` on the backend with what the launcher built (below), then `running`, or `failed` with the error.
    - Without a launcher (`engine tick` without `--paseo`), an admitted job becomes a `ready` signal. A queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses no work.
    - A job refused because the same run is live leaves the queue; any other refusal keeps it queued with its reasons.
+   - A retry (a continuation of a `lost`, `failed` or `no_report` run, or a decision's retry) is first checked against the snapshot: a lander or verifier retry that names only its issue (a migrated v1 lander) takes the issue's open PR from its branch. A retry whose issue or PR is not open waits; once a snapshot taken 2 minutes or more after it was queued still does not show it, it leaves the queue (`dropped` in the tick's result). Closed work is never started again.
 7. **Signals.** Queue run outcomes, ready work and the GitHub signals the snapshot shows; prune what is gone.
 8. **Overseer.** Brief the overseer agent on every open decision it has not been sent (below, "Overseer").
 9. **Health.** Write `engine.json`. The engine is stale when its last tick is older than three intervals (default interval 30 s).

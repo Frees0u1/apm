@@ -28,6 +28,9 @@ test("config schema: unknown keys are warnings with a suggestion, wrong types ar
   assert.equal(suggest("zzz", ["report"]), null);
   // Open provider blocks accept adapter keys the kit does not list.
   assert.deepEqual(validateValue({ providers: { claude: { someNewKey: 1, tiers: { light: "haiku" } } } }), { errors: [], warnings: [] });
+  // skillsDir and agentsDir are {user, project} as the adapters and the spec have them (a v1 apm.yml migrates).
+  assert.deepEqual(validateValue({ providers: { agy: { skillsDir: { user: "~/.gemini/config/skills", project: ".agents/skills" } }, acme: { agentsDir: { user: "~/.acme/agents", project: ".acme/agents", format: "md" } } } }), { errors: [], warnings: [] });
+  assert.ok(validateValue({ providers: { agy: { skillsDir: "~/.gemini/config/skills" } } }).errors.length);
 });
 
 test("config schema: landing has no hooks (preMerge, postMerge) and the profile can replace a permission policy", () => {

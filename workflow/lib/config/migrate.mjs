@@ -200,7 +200,7 @@ export function planMigration(store, { name = "default", primary = null, stateDi
   if (errors.length) {
     const hasExample = fs.existsSync(path.join(store.root, EXAMPLE_PATH));
     blockers.push(
-      `with profile ${name} active the config would be invalid:\n  - ${errors.join("\n  - ")}\n  ${hasExample ? `move the repository facts it needs (${facts.join(", ") || "see above"}) into ${EXAMPLE_PATH} by PR first` : `there is no ${EXAMPLE_PATH}: move the repository facts (${facts.join(", ") || "see above"})${legacy ? ` from ${CONFIG_PATH}` : ""} into a committed ${EXAMPLE_PATH} by PR first (apm-flow init writes one)`}, then run apm-flow migrate again`,
+      `with profile ${name} active the config would be invalid:\n  - ${errors.join("\n  - ")}\n  ${hasExample ? (facts.length ? `move the repository facts it needs (${facts.join(", ")}) into ${EXAMPLE_PATH} by PR first, or fix the values above in ${CONFIG_PATH}` : `fix the values above in ${legacy ? CONFIG_PATH : "the profile"}`) : `there is no ${EXAMPLE_PATH}: move the repository facts (${facts.join(", ") || "see above"})${legacy ? ` from ${CONFIG_PATH}` : ""} into a committed ${EXAMPLE_PATH} by PR first (apm-flow init writes one)`}, then run apm-flow migrate again`,
     );
   }
 
