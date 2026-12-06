@@ -15,9 +15,11 @@ import { decide } from "../broker.mjs";
 import { activeOverseer, editOverseer, readOverseer } from "../overseer.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
+import { runtimeGates } from "./admit.mjs";
 import { describeDecision, markBriefed, openDecisions } from "./decisions.mjs";
 import { NO_ISSUE_KEY, workspaceTitle } from "./backend.mjs";
 import { toPaseo } from "./models.mjs";
+import { profileProviders, readUsage, usageProviderStatus } from "./quota.mjs";
 import { enqueue } from "./signals.mjs";
 import { appendEvent } from "./store.mjs";
 
@@ -25,14 +27,32 @@ export const overseerLabels = (repo) => ({ "apm.repo": repo, "apm.role": "overse
 const usable = (a) => a && !a.archived && !["closed", "error"].includes(a.status);
 const busy = (a) => ["running", "initializing"].includes(a.status) || a.pendingPermissions > 0;
 
-// The provider, model and thinking the overseer agent runs with: `overseer.*` from the effective config, else the
-// planner's first provider and the provider's default model.
-export function overseerChoice(config) {
-  const provider = config.overseer?.provider || roleProviders(config, "planner")[0];
-  const model = config.overseer?.model || "";
-  const effort = config.overseer?.effort || "";
+// Ordered provider candidates for the overseer: configured overseer.provider, then planner providers, then any other
+// provider in the active profile.
+export function overseerCandidates(config) {
+  return [...new Set([config.overseer?.provider, ...roleProviders(config, "planner"), ...profileProviders(config)].filter(Boolean))];
+}
+
+// Provider availability for the overseer: skips provider-specific pauses (including engine quota pauses) and providers
+// over their quota pause threshold. A dispatch-wide pause never blocks the overseer.
+export function overseerAvailability(engine, now = engine.now()) {
+  const ctx = runtimeGates(engine.store);
+  const statusOf = usageProviderStatus(engine.config, readUsage(engine.dir), now);
+  const pauseOf = (t) => ctx.paused?.providers?.[t] ?? ctx.paused?.providers?.[parseTarget(t).provider] ?? null;
+  return (target) => !pauseOf(target) && statusOf(target).available;
+}
+
+// The provider, model and thinking the overseer agent runs with: the first available candidate (when `available` is
+// passed), else `overseer.*` / planner's first provider. When falling back to a different provider, the original
+// provider's model and effort are dropped so Paseo uses the fallback provider's default.
+export function overseerChoice(config, { available } = {}) {
+  const primary = config.overseer?.provider || roleProviders(config, "planner")[0];
+  const provider = (available ? overseerCandidates(config).find((t) => available(t)) : null) || primary;
+  const switched = provider !== primary;
+  const model = switched ? "" : (config.overseer?.model || "");
+  const effort = switched ? "" : (config.overseer?.effort || "");
   const caps = rolePolicy(config, "overseer").caps;
-  return { provider, model, effort, paseo: toPaseo(provider, model, effort), mode: modeFor(parseTarget(provider).provider, caps) };
+  return { provider, model, effort, switched, paseo: toPaseo(provider, model, effort), mode: modeFor(parseTarget(provider).provider, caps) };
 }
 
 // The maintainer's standing rules (runtime `rule` entries). An unreadable runtime layer gives none here; admission
@@ -66,20 +86,23 @@ export function overseerPrompt({ repo, root, rules, decisions }) {
   ].join("\n\n");
 }
 
-// The agent to brief: { handle, view } or null.
+// The agent to brief: { handle, view, isClaim } or null.
 async function findOverseer(engine, backend, now) {
   const lock = readOverseer(engine.dir);
   const claim = activeOverseer(engine.dir, now);
-  const handles = [claim?.paseoAgentId ? { kind: backend.kind, agentId: claim.paseoAgentId } : null, lock?.agent?.kind === backend.kind ? lock.agent : null].filter(Boolean);
-  for (const h of handles) {
+  const handles = [
+    claim?.paseoAgentId ? { handle: { kind: backend.kind, agentId: claim.paseoAgentId }, isClaim: true } : null,
+    lock?.agent?.kind === backend.kind ? { handle: lock.agent, isClaim: false } : null,
+  ].filter(Boolean);
+  for (const { handle: h, isClaim } of handles) {
     let view = null;
     try {
       view = await backend.status(h);
     } catch {}
-    if (usable(view)) return { handle: view.handle ?? h, view };
+    if (usable(view)) return { handle: view.handle ?? h, view, isClaim };
   }
   const listed = (await backend.list({ labels: overseerLabels(engine.repo) })).find(usable);
-  return listed ? { handle: listed.handle, view: listed } : null;
+  return listed ? { handle: listed.handle, view: listed, isClaim: false } : null;
 }
 
 // An overseer agent the engine runs (labelled apm.role=overseer) has no run record, so reconcile never brokers its
@@ -121,8 +144,11 @@ export async function brokerOverseer(engine, found, backend) {
 }
 
 // One pass: resolve the overseer agent, then send it every open decision it has not been sent (a decision briefed to
-// an agent that is gone goes to its replacement). Returns { agentId, briefed[], created } or { waiting: agentId } while
-// the agent is busy, or null when there is nothing to send or no backend to send it on.
+// an agent that is gone goes to its replacement). When an engine-owned overseer's provider is paused or out of quota
+// and another configured provider is available (or the previous engine overseer died), the engine hands off its
+// conversation context via backend.forkContext() to a replacement overseer on the available provider.
+// Returns { agentId, briefed[], created, handoff? } or { waiting: agentId } while the agent is busy, or null when
+// there is nothing to send or no backend to send it on.
 export async function briefOverseer(engine) {
   const open = openDecisions(engine.dir);
   if (!open.length) return null;
@@ -130,32 +156,56 @@ export async function briefOverseer(engine) {
   const backend = kind ? engine.backends?.[kind] : null;
   if (!backend) return null;
   const now = engine.now();
+  const lock = readOverseer(engine.dir);
   const found = await findOverseer(engine, backend, now);
   if (found) found.view = { ...found.view, pendingPermissions: await brokerOverseer(engine, found, backend) };
-  const pending = found ? open.filter((d) => d.briefed?.agentId !== found.handle.agentId) : open;
+  const available = overseerAvailability(engine, now);
+  const choice = overseerChoice(engine.config, { available });
+  const currentProvider = found && !found.isClaim && lock?.agent?.agentId === found.handle.agentId ? lock.agent.provider ?? null : null;
+  const needsHandoff = Boolean(found && !found.isClaim && currentProvider && !available(currentProvider) && choice.provider !== currentProvider && available(choice.provider));
+  const pending = found && !needsHandoff ? open.filter((d) => d.briefed?.agentId !== found.handle.agentId) : open;
   if (!pending.length) return null;
   if (found && busy(found.view)) return { waiting: found.handle.agentId };
   const rules = activeRules(engine.store);
   let agentId;
   let created = false;
-  if (found) {
+  let handoff = null;
+  if (found && !needsHandoff) {
     await backend.send(found.handle, overseerBrief({ repo: engine.repo, rules, decisions: pending }));
     agentId = found.handle.agentId;
   } else {
-    const c = overseerChoice(engine.config);
-    const previous = readOverseer(engine.dir)?.agent?.agentId ?? "none";
+    const previousHandle = needsHandoff ? found.handle : (lock?.agent?.kind === backend.kind && lock.agent.agentId ? lock.agent : null);
+    const previous = previousHandle?.agentId ?? "none";
+    let attachment = null;
+    if (previousHandle && typeof backend.forkContext === "function") {
+      try {
+        attachment = (await backend.forkContext(previousHandle)) ?? null;
+      } catch {}
+    }
     const handle = await backend.create({
       run: null, title: `Overseer · ${engine.repo}`, workspaceTitle: workspaceTitle(), cwd: engine.config.root, worktree: null, worktreeKey: NO_ISSUE_KEY,
-      prompt: overseerPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending }), outputSchema: null,
-      provider: c.paseo.provider, model: c.paseo.model, thinking: c.paseo.thinking, mode: c.mode,
+      prompt: overseerPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending }),
+      ...(attachment ? { attachments: [attachment] } : {}),
+      outputSchema: null,
+      provider: choice.paseo.provider, model: choice.paseo.model, thinking: choice.paseo.thinking, mode: choice.mode,
       labels: overseerLabels(engine.repo), metadata: { "apm.role": "overseer" },
-      // Retry-safe until the new agent is recorded; a replacement (after `previous` is gone) gets a new key.
+      // Retry-safe until the new agent is recorded; a replacement (after `previous` is gone or handed off) gets a new key.
       idempotencyKey: `apm-overseer:${engine.repo}:after:${previous}`,
     });
     agentId = handle.agentId;
     created = true;
-    editOverseer(engine.dir, (cur) => ({ ...(cur || {}), agent: { kind: backend.kind, agentId, at: new Date(now).toISOString() } }), now);
+    if (needsHandoff) {
+      try {
+        await backend.archive(found.handle);
+      } catch {}
+    }
+    editOverseer(engine.dir, (cur) => ({ ...(cur || {}), agent: { kind: backend.kind, agentId, provider: choice.provider, at: new Date(now).toISOString() } }), now);
+    if (needsHandoff || attachment) {
+      const fromProvider = needsHandoff ? currentProvider : (lock?.agent?.provider ?? null);
+      handoff = { from: previous, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachment) };
+      appendEvent(engine.dir, { kind: "overseer.handoff", fromAgentId: previous, toAgentId: agentId, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachment) }, now);
+    }
   }
   const briefed = markBriefed(engine.dir, pending.map((d) => d.id), agentId, now);
-  return { agentId, briefed, created };
+  return { agentId, briefed, created, ...(handoff ? { handoff } : {}) };
 }

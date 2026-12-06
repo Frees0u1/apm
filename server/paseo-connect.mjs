@@ -21,7 +21,7 @@ export function readCredential(home = paseoHome()) {
   }
 }
 
-// sdk: { DaemonClient, createPaseoApi } from @getpaseo/client. Returns { api, close }.
+// sdk: { DaemonClient, createPaseoApi } from @getpaseo/client. Returns { api, client, close }.
 export async function connectPaseo(sdk, { env = process.env, clientId = "apm-engine", reconnect = false } = {}) {
   const home = paseoHome(env);
   const client = new sdk.DaemonClient({
@@ -33,6 +33,7 @@ export async function connectPaseo(sdk, { env = process.env, clientId = "apm-eng
   const api = sdk.createPaseoApi(client);
   return {
     api,
+    client,
     close: async () => {
       await api.dispose().catch(() => {});
       await client.close().catch(() => {});

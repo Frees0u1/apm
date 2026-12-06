@@ -6,8 +6,8 @@
 //   kind                     "paseo" | "memory" | the name of another backend
 //   create(spec)             -> { kind, agentId, workspaceId?, cwd? } the handle (cwd: the agent's worktree, where the
 //                               engine reads the outbox, delivery.mjs). spec: { run, title, cwd, worktree?,
-//                               worktreeKey?, provider, model, thinking, mode, prompt, outputSchema?, labels, metadata,
-//                               idempotencyKey } (idempotencyKey = run id: a retried create returns the same agent)
+//                               worktreeKey?, provider, model, thinking, mode, prompt, attachments?, outputSchema?,
+//                               labels, metadata, idempotencyKey } (idempotencyKey = run id: a retried create returns the same agent)
 //   list({ labels, runs })   -> [{ handle, labels, status, pendingPermissions, archived }], every agent carrying the
 //                               labels (Paseo: agents.list by label over the engine's own daemon connection).
 //                               status: "initializing" | "running" | "idle" | "error" | "closed"
@@ -17,6 +17,8 @@
 //   respondToPermission(handle, requestId, response)
 //                            -> answers a pending permission request ({ behavior: "allow" | "deny", message? })
 //   archive(handle)          -> archives the agent (after published; never autoArchive, spike S5)
+//   forkContext?(handle)     -> optional: returns a handoff attachment carrying the agent's conversation context for a
+//                               replacement agent (Paseo: client.buildAgentForkContext), or null when unavailable.
 //
 // The engine always collects the report itself (lastTurn); no backend relies on a worker posting its own report.
 // Spike S1: hook events (agent.turn.after, agent.close.after) are hints only; they are lost while the plugin reloads.

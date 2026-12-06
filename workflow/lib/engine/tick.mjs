@@ -45,7 +45,8 @@ export { collect, reask, reportMatches } from "./delivery.mjs";
 const LIVE = ["starting", "running", "waiting"];
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
-const jobOf = (r, extra = {}) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, ...extra });
+const handoffOf = (r) => (r.backend?.agentId ? { kind: r.backend.kind, agentId: r.backend.agentId, run: r.run } : null);
+const jobOf = (r, extra = {}) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, ...(handoffOf(r) ? { handoffFrom: handoffOf(r) } : {}), ...extra });
 
 // 2. Reconcile: list every backend's agents by label and compare with the registry. Events are hints only (spike S1).
 export async function reconcile(engine, runs) {
@@ -249,12 +250,22 @@ export async function launch(engine, job, decision) {
   transition(engine.dir, record.run, "starting", {}, now);
   try {
     const built = await engine.launcher.build(job, decision, record);
+    // Handoff: when retrying a previous run on the same backend, carry its conversation context via forkContext
+    // (Paseo's buildAgentForkContext) so a replacement agent (including after a provider/model switch) continues seamlessly.
+    let attachments;
+    if (job.handoffFrom?.agentId && job.handoffFrom.kind === backend.kind && typeof backend.forkContext === "function") {
+      try {
+        const attachment = await backend.forkContext(job.handoffFrom);
+        if (attachment) attachments = [attachment];
+      } catch {}
+    }
     const handle = await backend.create({
       run: record.run, title: runTitle(record), workspaceTitle: built.workspaceTitle ?? null, cwd: built.cwd, worktree: built.worktree ?? null, worktreeKey: built.worktreeKey ?? null,
-      prompt: built.prompt, outputSchema: built.outputSchema ?? null,
+      prompt: built.prompt, ...(attachments ? { attachments } : {}), outputSchema: built.outputSchema ?? null,
       provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
       mode: decision.permission?.mode, labels: runLabels(record), metadata: { "apm.run": record.run }, idempotencyKey: record.run,
     });
+    if (attachments) appendEvent(engine.dir, { kind: "run.handoff", run: record.run, from: job.handoffFrom.run ?? job.handoffFrom.agentId, fromAgentId: job.handoffFrom.agentId, toProvider: decision.provider }, engine.now());
     // cwd: the agent's worktree, where the outbox is read; git never commits it. The backend's, else the launcher's
     // when the run has no worktree of its own (a backend that makes the worktree must return its cwd).
     const cwd = handle.cwd ?? (built.worktree ? null : built.cwd ?? null);

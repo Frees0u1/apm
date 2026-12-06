@@ -57,7 +57,7 @@ test("overseer: the first open decision starts one overseer agent; later ones ar
   assert.match(spec.prompt, /You are the APM overseer for acme\/widgets/);
   assert.match(spec.prompt, /Never land on Fridays/);
   assert.match(spec.prompt, /apm-flow decide d-1 <A\|B>/);
-  assert.deepEqual(readOverseer(dir).agent, { kind: "memory", agentId: agent.handle.agentId, at: new Date(T0).toISOString() });
+  assert.deepEqual(readOverseer(dir).agent, { kind: "memory", agentId: agent.handle.agentId, provider: "claude", at: new Date(T0).toISOString() });
   assert.equal(decisions.readDecision(dir, d1.id).briefed.agentId, agent.handle.agentId);
   assert.equal(await briefOverseer(engine), null, "a decision is briefed once");
 
@@ -233,4 +233,60 @@ test("quota: admission's provider status, start-work threshold, pools and unknow
   assert.equal(usageProviderStatus({ ...config, quota: { ...config.quota, enabled: false } }, u, T0)("claude", { startWork: true }).available, true);
   const lines = formatQuota({ ...config, dispatch: { ...config.dispatch, provider: "claude", providers: [], roles: {} } }, u, { claude: "quota: 5h, by engine" }, T0);
   assert.deepEqual(lines, ["PAUSED claude         5h 80%, 7d 20% (limit 90%) · paused: quota: 5h, by engine"]);
+});
+
+test("overseer: hands off with forkContext when its provider hits quota or is paused and another provider is available", async (t) => {
+  const { dir, mem, engine, store } = setup(t, { quota: { enabled: true, pausePercent: 90 } });
+  engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: { planner: ["claude", "codex"] } };
+  engine.config.overseer = { provider: "claude", model: "claude-opus-4-6", effort: "high" };
+
+  // Start the overseer on claude.
+  const d1 = ask(dir, "run:r1:lost");
+  const first = await briefOverseer(engine);
+  assert.equal(first.created, true);
+  const oldAgent = mem.agents.get(first.agentId);
+  assert.equal(oldAgent.spec.provider, "claude");
+  assert.equal(oldAgent.spec.model, "claude-opus-4-6");
+  oldAgent.turns.push({ id: "t1", text: "Checking run r1 history", at: new Date(T0).toISOString() });
+
+  // Claude is paused for quota while the overseer is still busy: waits rather than interrupting.
+  store.addRuntime({ kind: "pause", provider: "claude", reason: "quota: 5h 95% >= 90%", by: "engine" });
+  assert.deepEqual(await briefOverseer(engine), { waiting: first.agentId });
+
+  // Once idle, the engine hands off to codex with forkContext attached, drops claude's model, and archives the old agent.
+  oldAgent.status = "idle";
+  const next = await briefOverseer(engine);
+  assert.equal(next.created, true);
+  assert.notEqual(next.agentId, first.agentId);
+  assert.deepEqual(next.briefed, [d1.id]);
+  assert.deepEqual(next.handoff, { from: first.agentId, fromProvider: "claude", toProvider: "codex", hasContext: true });
+  assert.equal(oldAgent.archived, true);
+  const newAgent = mem.agents.get(next.agentId);
+  assert.equal(newAgent.spec.provider, "codex");
+  assert.equal(newAgent.spec.model, "", "fallback provider does not inherit claude's model");
+  assert.equal(newAgent.spec.attachments.length, 1);
+  assert.match(newAgent.spec.attachments[0].text, /Checking run r1 history/);
+  assert.equal(readOverseer(dir).agent.provider, "codex");
+
+  // If the new overseer dies (error), its replacement also receives forkContext.
+  newAgent.status = "error";
+  const d2 = ask(dir, "run:r2:lost");
+  const recovered = await briefOverseer(engine);
+  assert.equal(recovered.created, true);
+  assert.notEqual(recovered.agentId, next.agentId);
+  assert.deepEqual(recovered.briefed, [d1.id, d2.id]);
+  assert.equal(mem.agents.get(recovered.agentId).spec.attachments.length, 1);
+});
+
+test("overseer: a maintainer's own claiming session is never replaced on provider pause", async (t) => {
+  const { dir, mem, engine, store, now } = setup(t);
+  engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"] };
+  const session = mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "maintainer chat" });
+  mem.agents.get(session.agentId).status = "idle";
+  claimOverseer(dir, { now: now(), paseoAgentId: session.agentId });
+  store.addRuntime({ kind: "pause", provider: "claude", reason: "quota", by: "engine" });
+  ask(dir, "run:r1:lost");
+  const r = await briefOverseer(engine);
+  assert.deepEqual([r.created, r.agentId], [false, session.agentId]);
+  assert.equal(overseers(mem).length, 0);
 });

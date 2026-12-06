@@ -223,3 +223,24 @@ test("paseo: the workspace is named after the issue on every create, a name that
   const bad = paseoBackend({ ...broken, workspaces: { ...broken.workspaces, ref: (id) => ({ ...broken.workspaces.ref(id), setTitle: async () => { throw new Error("no such RPC"); } }) } }, { log: () => {} });
   assert.equal((await bad.create(spec({ workspaceTitle: "x" }))).agentId, "agent-1");
 });
+
+test("paseo: forkContext uses client.buildAgentForkContext and create passes attachments through", async () => {
+  const api = fakeApi();
+  const attachment = { type: "text", mimeType: "text/plain", contextKind: "fork", title: "Handoff", text: "prior turns" };
+  const forked = [];
+  const client = {
+    async buildAgentForkContext(agentId) {
+      forked.push(agentId);
+      if (agentId === "broken") throw new Error("agent gone");
+      return { requestId: "req-1", agentId, attachment };
+    },
+  };
+  const b = paseoBackend(api, { client, log: () => {} });
+  assert.deepEqual(await b.forkContext({ kind: "paseo", agentId: "agent-0" }), attachment);
+  assert.deepEqual(forked, ["agent-0"]);
+  assert.equal(await b.forkContext({ kind: "paseo", agentId: "broken" }), null, "errors fall back to null");
+  assert.equal(await paseoBackend(api).forkContext({ kind: "paseo", agentId: "agent-0" }), null, "without client returns null");
+  await b.create(spec({ attachments: [attachment] }));
+  const created = api.calls.find((c) => c[0] === "create");
+  assert.deepEqual(created[1].attachments, [attachment]);
+});
