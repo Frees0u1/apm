@@ -35,7 +35,7 @@ CLI equivalents exist for everything an agent itself may need (`paseo run --labe
 |---|---|
 | Detached `child.unref()` processes, liveness by pid and a 240-minute TTL | Agents with platform state; the end of a run is an event |
 | Overseer subagents with no pid | Every role is a top-level Paseo agent with labels |
-| Report posted by the worker through `gh` | Report returned as structured output and published by the engine |
+| Report posted by the worker through `gh` | Report returned in the last message (or the outbox file) and published by the engine |
 | Headless allowlists that refuse for good | Permission broker: role policy answers, the rest is a pending request the maintainer sees |
 | One-shot `apm-flow watch` re-armed by an LLM | A resident engine in the plugin; the overseer is woken with `send` |
 | Quota probes that start provider CLIs | Paseo usage reports |

@@ -86,7 +86,7 @@ A failed preflight adds a warning row under the header (`statusWarning` 1px outl
 
 **Profile bar (top):**
 
-- the active profile name, its base (`extends repo:balanced`) and a **switch** control listing local profiles and recommended templates (templates show "Create from template");
+- the active profile name, the template it was created from (`from balanced`) and a **switch** control listing local profiles and recommended templates (templates show "Create from template");
 - buttons: New profile, Diff, Suggest as template (exports the profile and opens the PR flow).
 - Switching shows a confirm card with the diff, then takes effect at the next tick. A toast says "Switched to frugal · takes effect within 30 s".
 
@@ -122,7 +122,7 @@ A failed preflight adds a warning row under the header (`statusWarning` 1px outl
 | Header, health | `engine.json`, `overseer.json`, preflight cache | `apm.engine.status` subscription |
 | Waits on you | `decisions/`, Paseo `pendingPermissions`, snapshot (PRs without verdict, approved PRs) | `apm.inbox` subscription; `apm.decide`, `apm.permission.respond` RPCs |
 | Runs | `runs/*.json`, Paseo agent status | `apm.runs` subscription; `apm.run.retry`, `apm.run.cancel` |
-| Providers | Paseo usage cache, runtime cooldowns, active profile | part of `apm.engine.status`; `apm.provider.pause` |
+| Providers | Paseo usage cache, provider pauses, active profile | part of `apm.engine.status`; `apm.provider.pause` |
 | Runtime | `runtime.json` | `apm.runtime` subscription; `apm.runtime.release`, `.extend`, `.done` |
 | Profile, effective config with sources | `ConfigStore.effective({sources: true})` | `apm.config.get`; `apm.profile.use`, `apm.profile.save`, `apm.override.add`, `apm.config.explain` |
 

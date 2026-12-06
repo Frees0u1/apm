@@ -68,7 +68,7 @@ The repository keeps facts plus **templates**. Every run-policy value a machine 
 |---|---|---|---|---|
 | 0 | Kit defaults and schema | `shared/config-schema.ts` (one schema for CLI, engine and board; JSON Schema exported for editors and docs) | yes (kit) | kit releases |
 | 1 | Repository facts | `.github/apm.example.yml` (renamed in docs to "repository config"; file name kept for compatibility) | yes | PR |
-| 2 | Recommended profiles (templates) | `.github/apm/profiles/<name>.yml`, e.g. `balanced`, `claude-only`, `frugal`, `codebuddy-only` | yes | PR |
+| — | Templates (not a layer) | `.github/apm/profiles/<name>.yml`, e.g. `balanced`, `claude-only`, `frugal`, `codebuddy-only`; only a starting point for `profile new` | yes | PR |
 | 3 | Local profiles | `~/.config/apm/repos/<owner>/<repo>/profiles/<name>.yml`, plus `active` naming the selected one | no | `apm-flow profile …`, board |
 | 4 | Runtime overrides | `~/.config/apm/repos/<owner>/<repo>/runtime.json`: entries with `until`, `reason`, `by` | no | `apm-flow mode/hold/defer/pause/rules`, board, engine |
 
@@ -80,11 +80,11 @@ The repository keeps facts plus **templates**. Every run-policy value a machine 
 
 **Profiles:**
 
-- A local profile can `extends:` a recommended profile (`extends: repo:claude-only`), another local profile, or nothing. It contains only run-policy keys; a repository-fact key in a profile is a validation error with a pointer to layer 1.
+- A local profile is complete on its own. `profile new <name> --from <template>` copies a template once; later changes to the template do not flow into it (`profile diff <name> repo:<template>` shows them). There is no `extends`. A profile contains only run-policy keys; a repository-fact key in a profile is a validation error with a pointer to layer 1.
 - Many profiles can exist. Exactly one is active per repository and machine. Switching is one command or one click, and the switch is recorded in `events.jsonl`.
 - Every run records `config.profile` and `config.revision` (a hash of the effective config).
 
-**Effective config.** Merge 0 → 1 → (2 via `extends`) → 3 → 4. Every leaf keeps its **source**: layer, file, profile name, and for runtime entries the expiry and author. Lists replace unless the schema marks a list as additive.
+**Effective config.** Merge 0 → 1 → 3 → 4, plus the permission grants. Every leaf keeps its **source**: layer, file, profile name, and for runtime entries the expiry and author. Lists replace unless the schema marks a list as additive.
 
 **Validation.**
 
@@ -100,8 +100,7 @@ The repository keeps facts plus **templates**. Every run-policy value a machine 
 | Kind | Replaces | Example |
 |---|---|---|
 | `override` | parts of a profile for a while | `dispatch.capacity.implementer = 1` until 18:00, "land one at a time" |
-| `pause` | `PAUSED_DISPATCH`, `PAUSED` | pause dispatch (all, or one provider) until quota resets |
-| `providerCooldown` | `dispatch.json.providerCooldowns`, `override*.json` | agy cooling down until 16:30, rate limited |
+| `pause` | `PAUSED_DISPATCH`, `PAUSED`, provider cooldowns | pause all dispatch, or one provider ("agy until 16:30, rate limited", written by the engine) |
 | `hold` | `holds/` (the merge-lock fleet flag is retired, 5.4) | hold PR #110, waiting on provider decision |
 | `defer` | `deferred.txt` | defer #135, "no Size label; size before dispatching", until labelled |
 | `rule` | spoken instructions (#134) | "Size:S first, then M", scope until no Size:S left |
@@ -124,8 +123,6 @@ The **state directory** keeps operational data only, not config:
   signals/           durable signal queue with acks
   decisions/         open and answered decision requests
   merge-lock.json    merge lock
-  agents.md          rendered view
-  logs/              process-backend logs
 ```
 
 A one-time `apm-flow migrate` moves the old files into the new layout. It writes a backup and is safe to run twice.
@@ -160,9 +157,9 @@ The page shows each repository lane, with what a maintainer needs to answer: *is
 | Section | Content | Actions |
 |---|---|---|
 | Health | engine (last tick, errors), overseer agent (state, model, open decisions), Paseo version, preflight warnings | open overseer conversation, restart engine |
-| Profile | active profile, its base template, a selector of local profiles, a diff against the base | **switch profile**, edit a value, create from template |
+| Profile | active profile, a selector of local profiles, a diff against another profile or a template | **switch profile**, edit a value, create from template |
 | Effective config | grouped table (providers, roles and models, capacity, quota, review, permissions) with a source badge per value: `kit`, `repo`, `profile:<name>`, `override until 18:00` | edit in profile, override for a while, clear override |
-| Providers and quota | per provider: allowed or not, windows from Paseo usage, cooldowns, running agents on it | pause or resume a provider |
+| Providers and quota | per provider: allowed or not, windows from Paseo usage, pauses, running agents on it | pause or resume a provider |
 | Runtime | pauses, holds, deferrals and rules with reason, author and expiry | release, extend, mark rule done |
 | Runs | every run with role, provider, state (including `lost`, `no_report`, `waiting`), age and who started it | open agent, retry, cancel |
 | Decisions and permissions | pending decision requests and pending permission requests | answer a decision, approve a permission once or always (always = a grant for every profile) |
@@ -193,7 +190,7 @@ Also on the board:
 
 `apm-flow migrate` (also offered by `apm-flow setup` and the board):
 
-- `.github/apm.yml` → local profile `default`, made active. Repository-fact keys found in it are listed for the maintainer to move into the repository config by PR. The old file is left in place with a header comment and ignored after migration (a warning while it exists).
+- `.github/apm.yml` → local profile `default`, made active. Repository-fact keys found in it are listed for the maintainer to move into the repository config by PR. The old file is left in place with a header comment and is never read again; there is no runtime fallback to it.
 - `override*.json`, `PAUSED*`, `deferred.txt`, `holds/` → runtime entries.
-- `agents.md` running lines and `previous/*/agents.md` open lines → run records with `backend.kind: legacy` and state `lost` unless a live pid or Paseo agent is found. This recovers today's orphans.
-- Permission profiles and App keys move to `~/.config/apm/repos/<owner>/<repo>/` (symlink left behind for one release).
+- `agents.md` running lines and `previous/*/agents.md` open lines → run records in state `lost` (one-time import; nothing reads `agents.md` afterwards). This recovers today's orphans.
+- Permission profiles and App keys move to `~/.config/apm/repos/<owner>/<repo>/`.

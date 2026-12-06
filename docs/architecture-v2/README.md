@@ -26,7 +26,7 @@ Running the delivery loop in December 2026 produced a stream of failures: the ov
 - **A deterministic engine** runs inside the APM Paseo plugin. It owns the loop: one GitHub snapshot per tick, run reconciliation, delivery, routing, filling capacity, a durable signal queue.
 - **A run registry** keyed by run and owned by the repository. Every run has an identity, a platform handle and an explicit end state, including `lost` and `no_report`. A takeover moves nothing.
 - **Workers are Paseo agents.** Every role is started through one launcher with one admission gate. Workers are labelled for the board, return their report as structured output, and ask for permissions through a broker that applies role policy and leaves the rest for the maintainer.
-- **Delivery by the platform.** The engine collects the report (structured output, last turn, outbox file) and publishes it with the bot identity.
+- **Delivery by the platform.** The engine collects the report (last message, then outbox file) and publishes it with the bot identity.
 - **The overseer becomes a decision agent.** It answers short decision requests and keeps the maintainer's rules. It no longer polls or counts, so a small model can do it.
 - **Config v2:**
   - The repository holds repository facts and recommended profiles only.
@@ -39,7 +39,7 @@ Running the delivery loop in December 2026 produced a stream of failures: the ov
 
 | Topic | Decision |
 |---|---|
-| Platform | Paseo is first-class; plain CLI processes and host subagents are extension backends |
+| Platform | Paseo is the only implemented backend; other backends (CLI process, host subagent) keep an interface only. Nothing is kept for v1 compatibility |
 | Engine | one instance per repository, hosted by the APM plugin |
 | Overseer | deterministic engine runs the loop; the overseer agent makes judgments only (small models allowed) |
 | Scope | the whole upgrade in one release on one integration branch; cost is not a constraint |

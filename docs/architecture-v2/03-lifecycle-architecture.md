@@ -37,12 +37,14 @@ The **overseer** becomes a decision agent. It no longer polls, re-arms watches o
 
 The core is a plain Node library in `workflow/lib/engine/` with no Paseo import, so it can be tested with fakes. Hosts and backends are adapters:
 
-| Seam | First-class | Extensions |
+| Seam | Implemented in v2 | Kept as an interface only |
 |---|---|---|
-| Engine host | APM Paseo plugin server | `apm-flow engine --foreground` (launchd/systemd, CI) |
-| Launcher backend | Paseo agent (`agents.create`) | detached process (today's `spawn`), host subagent (registered via `apm-flow run register`) |
-| Delivery | structured output, last-turn report | outbox file, `report post --file`, GitHub comment |
-| Wake-up | engine `send` to the overseer agent | `apm-flow watch --loop` for an overseer outside Paseo |
+| Engine host | APM Paseo plugin server | — |
+| Launcher backend | Paseo agent (`agents.create`) | the `Backend` interface (3.3): a detached-process or host-subagent backend can implement it later without touching the engine |
+| Delivery | report in the last message, then the outbox file (3.4) | — |
+| Wake-up | engine `send` to the overseer agent | — |
+
+v1 is retired when v2 ships, so nothing here is kept for compatibility with it: no `agents.md`, no `watch`, no `spawn`, no worker-side `report post`.
 
 ## 3.2 Run registry
 
@@ -50,7 +52,7 @@ This replaces `agents.md` as the source of truth. It is keyed by **run**, owned 
 
 - `runs/<run-id>.json`: one file per run, rewritten atomically under a per-run lock.
 - `events.jsonl`: append-only log of every transition, used for audit, stats and recovery.
-- `agents.md` is still written, as a rendered view for humans and old tooling.
+- `agents.md` is retired. `status`, the board and stats read the registry.
 
 Run record (sketch):
 
@@ -101,20 +103,20 @@ Rules:
 
 - Several runs of the same role on one issue can coexist. Routing looks at the latest by `attempt`.
 - `lost`, `no_report` and `failed` are terminal states. The engine reacts to them: retry within budget or ask the overseer. They are never silent.
-- Liveness comes from the backend. For Paseo it is agent status and events. For the process backend it is pid plus process start time, so a reused pid cannot look alive. A run with no backend handle cannot be in `running`; `run register` refuses it (fixes pid-less verifiers).
+- Liveness comes from the backend. For Paseo it is agent status and events. A run with no backend handle cannot be in `running` (fixes pid-less verifiers).
 - An overseer claim only changes `overseer.json`. Runs, holds, acks and deferrals stay.
 - Stats read `role` from the run record, not from prompt guessing (#133).
 
 ## 3.3 Launcher
 
-There is one entry point for every role and every start path: `apm-flow spawn` from a shell, `engine.start()` inside the plugin. Both call the same `admit()` and `launch()`.
+There is one entry point for every role: `engine.start()` inside the plugin. A maintainer who wants to start something by hand uses the board or `apm-flow start <role> <issue|pr>`, which only asks the engine; neither starts a process itself. Every start goes through `admit()` and `launch()`.
 
-**`admit(job)`** applies every gate in one place, used by the engine, `spawn` and the scheduled path alike:
+**`admit(job)`** applies every gate in one place, used for every start:
 
 - paused flags (the merge lock only orders landers and is not a gate here; the fleet hold is retired, 5.4);
 - capacity per role from the effective config;
 - open dependencies (`dependsPattern`);
-- provider policy (3.6) and quota from the Paseo usage cache, with cooldowns;
+- provider policy (3.6) and quota from the Paseo usage cache, and provider pauses;
 - deferrals and holds from the runtime layer.
 
 The result is `{ok, provider, model, thinking, permission, reasons[]}`. `--dry-run` prints it.
@@ -127,23 +129,20 @@ The result is `{ok, provider, model, thinking, permission, reasons[]}`. `--dry-r
   - Workers never use `autoArchive`: the engine archives after `published`, so the timeline stays readable for delivery (spike S5).
   - Labels: `apm.repo`, `apm.issue`, `apm.pr`, `apm.role`, `apm.run`. Metadata: the run record id. `idempotencyKey` = run id.
   - Workers are top-level and visible. The title format is fixed: `[apm:verifier PR #144] …`.
-- **Process backend (extension):** today's `spawn` wrapped by `apm-flow run-worker`, which records start, exit code and log path into the run and performs the same delivery fallbacks.
-- **Host subagent (extension):** `apm-flow run register --backend host --agent <id>` creates the run record. The host must call `run end` itself, and the engine treats a missing end after the role timeout as `lost`.
+- **Other backends: interface only.** `Backend` has `create(run)`, `list({labels})`, `status(handle)`, `lastMessage(handle)`, `send(handle, text)`, `respondToPermission(...)` and `archive(handle)`. v2 implements it for Paseo only. A detached-process or host-subagent backend can be added later behind the same interface; nothing in the engine refers to one.
 
-New phases: `plan`, `review` and `verify` join `implement`, `revise` and `land`. `dispatch`'s own job loop is retired; the scheduled path calls the engine's tick.
+New phases: `plan`, `review` and `verify` join `implement`, `revise` and `land`. `dispatch`, `spawn` and `watch` are retired.
 
 ## 3.4 Result delivery
 
-A result must not depend on what the worker is allowed to run. The engine collects and publishes; the worker only has to produce it. The engine tries these sources in order:
+A result must not depend on what the worker is allowed to run. The engine collects and publishes; the worker only has to produce it. Two sources, in order:
 
-1. **Structured output**: validated against `workflow/spec/report.schema.json`. Only Codex enforces Paseo's `outputSchema` (spike S3). For other providers the schema is in the prompt and the engine parses the last message; an invalid or missing report is re-asked with `handle.send` at most twice before the next source is tried.
-2. **Last turn**: the `apm-report` block in the final assistant turn, read from the timeline (Paseo) or the log (process backend).
-3. **Outbox file**: `<worktree>/.apm/outbox/<run>/report.md` (git-ignored, inside every sandbox). Artifacts such as screenshots and logs sit next to it. This is the channel for the "local message board" of #168. The same folder can hold `question.md` for a peer or the overseer, delivered by the engine.
-4. **A comment the worker posted itself**: `report post --file` keeps working for agents that can run it. It gets a `--file` flag; stdin stays supported.
+1. **The last message.** The report schema (`workflow/spec/report.schema.json`) is in the prompt; for Codex it is also passed as Paseo's `outputSchema`, the only provider that enforces it (spike S3). The engine parses the `apm-report` block from the final assistant message. An invalid or missing report is re-asked with `send` at most twice.
+2. **The outbox file**: `<worktree>/.apm/outbox/<run>/report.md` (git-ignored, inside every sandbox), for a report too long for a message or with artifacts (screenshots, logs) next to it. The same folder can hold `question.md` for the overseer (#168), delivered by the engine.
 
-The **publisher** runs inside the engine with the bot identity. It:
+Workers never post to GitHub themselves. The **publisher** runs inside the engine with the bot identity. It:
 
-- checks the report strictly (same format rules as `report post`), adds the run id and posts the report marker comment on the issue or PR;
+- validates the report against the schema, adds the run id and posts the report marker comment on the issue or PR;
 - syncs the verdict label, records `published`, and archives the agent and its worktree when the role's policy says so.
 
 If no source yields a report, the run becomes `no_report`, with the paths that were checked. It appears in `status` and on the board within one tick.
@@ -181,7 +180,6 @@ One tick runs every `engine.intervalSeconds` (default 30 s, faster right after a
 
 - the engine's `send` to the overseer agent (primary);
 - Paseo's own notifications to the maintainer;
-- for an overseer outside Paseo, `apm-flow watch --loop`, which reads the signal queue and never needs re-arming.
 
 ## 3.6 Permissions
 
@@ -219,11 +217,11 @@ Landing: merge and clean up only, then a `merged` event; deploy is a separate fl
 
 | Today | After |
 |---|---|
-| `agents.md` as truth | rendered view of `runs/` |
+| `agents.md` as truth | removed; `runs/` is the truth |
 | `overseer claim` archives records | claim changes only `overseer.json` |
-| `apm-flow watch` one-shot | `watch --loop` reading `signals/` (extension path only) |
-| `apm-flow dispatch` job loop | thin wrapper over one engine tick |
-| `report start` by hand | `run register` (extension backends only) |
+| `apm-flow watch` one-shot | removed; the engine reads `signals/` |
+| `apm-flow dispatch`, `spawn` | removed; `apm-flow start` asks the engine |
+| `report start` / `report post` by workers | removed; the engine records and publishes |
 | `handled.txt`, `deferred.txt`, `holds/`, `acks/`, `PAUSED*`, `override*.json` | typed entries in the runtime layer and the signal queue (4.4) |
-| `quota*.json` probes | Paseo usage cache (CLI probe kept for the non-Paseo host) |
-| `.worktrees/issue-<n>` made by hand | Paseo-managed worktrees (process backend keeps `.worktrees/`) |
+| `quota*.json` probes | Paseo usage cache |
+| `.worktrees/issue-<n>` made by hand | Paseo-managed worktrees |

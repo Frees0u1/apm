@@ -3,7 +3,8 @@
 The maintainer's direction:
 
 - Do the whole upgrade in one go. Cost is not a constraint.
-- Paseo is the first-class platform; CLI and host-subagent paths remain as extensions.
+- Paseo is the only implemented platform. Other backends keep an interface, not an implementation.
+- Simplify: v1 is retired at release, so nothing is kept for compatibility with it; no speculative features.
 - The repository holds templates only.
 - Several local profiles, switched in one step.
 
@@ -20,9 +21,9 @@ The epic issues (#100, #119, #133–#135, #138, #139, #146, #160–#162, #167, #
 | WS | Scope | Key files | Depends on |
 |---|---|---|---|
 | **W0 Spikes** (done 2026-12-06) | The Paseo spikes in [2.4](02-paseo-platform.md#24-risks-and-spikes), results in [2.5](02-paseo-platform.md#25-spike-results-2026-12-06). Folded into 3.3–3.5: own daemon connection and label reconcile (S1), schema in the prompt with re-ask (S3), model mapping table (S4), `workspaceId` and no `autoArchive` (S5) | findings in 02 | — |
-| **W1 Engine core and run registry** | `workflow/lib/engine/`: registry, events, state machine, `admit()`, routing over records, tick, signal queue, decisions; snapshot cache (one GraphQL query); `status`/`pool`/`audit` on the snapshot | new `engine/`, `ledger.mjs` → view, `status.mjs`, `ops.mjs`, `watch.mjs`, `report.mjs`, `dispatch.mjs` | W0 |
-| **W2 Paseo backend** | launcher on `agents.create`, worktree modes, labels and metadata, end-of-run events, timeline read, permission broker, usage-based quota, engine hosted in `index.server.ts`; process and host backends as extensions | `server/engine-host.ts`, `workflow/lib/engine/backends/*`, `spawn.mjs` | W0, W1 interfaces |
-| **W3 Delivery** | structured output, last-turn parse, outbox, `report post --file`, publisher with bot identity, verifier timeout and "every PendingReview PR has a verdict or a verifier" rule | `report.mjs`, `verdict.mjs`, `engine/publisher.mjs` | W1 |
+| **W1 Engine core and run registry** | `workflow/lib/engine/`: registry, events, state machine, `admit()`, routing over records, tick, signal queue, decisions; snapshot cache (one GraphQL query); `status`/`pool`/`audit` on the snapshot | new `engine/`, `ledger.mjs` (removed), `status.mjs`, `ops.mjs`, `watch.mjs`, `report.mjs`, `dispatch.mjs` | W0 |
+| **W2 Paseo backend** | launcher on `agents.create`, worktree modes, labels and metadata, end-of-run events, timeline read, permission broker, usage-based quota, engine hosted in `index.server.ts`; the `Backend` interface (other backends not implemented) | `server/engine-host.ts`, `workflow/lib/engine/backends/paseo.*`, `spawn.mjs` (removed) | W0, W1 interfaces |
+| **W3 Delivery** | last-message report with re-ask, outbox, publisher with bot identity, verifier timeout and "every PendingReview PR has a verdict or a verifier" rule | `report.mjs`, `verdict.mjs`, `engine/publisher.mjs` | W1 |
 | **W4 Permissions** | role policies, per-provider compiler, command manifest and its test, preflight in `doctor` (identity check #119, Paseo version, hook paths, policy coverage); landing without the fleet hold, branch and worktree cleanup and the `merged` event (5.4) | `permissions.mjs`, `agysettings.mjs`, `providers.mjs`, `doctor.mjs`, `identity.mjs`, templates | W1 |
 | **W5 Config v2** | schema in `shared/`, layers, sources, profiles, runtime layer, `ConfigStore`, commands in 4.5, migration, recommended profiles in `.github/apm/profiles/` | `config.mjs` → `shared/config-schema.ts` + `workflow/lib/config/`, `bin/apm-flow.mjs`, `server/workflow.ts`, `server/config.ts` | — (parallel) |
 | **W6 Overseer and skills** | overseer as decision agent; `overseer start`, `checkpoint`, `decide`, `rules`; rewrite `apm-overseer` (target < 10 KB), update `apm-work-issue`, `apm-polish-pr`, `apm-setup` for outbox, `--file`, no stdin, Paseo start | `skills/*`, `overseer.mjs` | W1, W3 |
