@@ -23,6 +23,8 @@ const CLASSIFIERS = [
   // Read forms only: `git remote add|remove|set-url` and a `git config` that sets a value stay unclassified.
   [/^git remote( -v| --verbose| show\b| get-url\b|$)/, "read"],
   [/^git config (--get|--get-all|--get-regexp|--list|-l)\b/, "read"],
+  // One ref reads it; a second argument would set it.
+  [/^git symbolic-ref( (-q|--quiet|--short))* \S+$/, "read"],
   [/^git push\b/, "push"],
   [/^git (add|commit|fetch|pull|merge|rebase|cherry-pick|stash|checkout|switch|reset|restore|rm|mv|branch|worktree|tag)\b/, "git"],
   [/^gh pr merge\b/, "merge"],
@@ -32,14 +34,27 @@ const CLASSIFIERS = [
   [/^gh (pr (create|edit|comment|ready|close|reopen)|issue (create|edit|comment|close|reopen)|run rerun|label)\b/, "gh-write"],
   [/^(npm (install|i) (-g|--global)|pnpm add -g|yarn global add|brew install|pip3? install)\b/, "install"],
   [/^paseo plugin\b/, "paseo-plugin"],
-  [/^(cat|head|tail|wc|ls|pwd|grep|rg|stat|file|diff)\b/, "read"],
+  [/^(cat|head|tail|wc|ls|pwd|grep|rg|stat|file|diff|sort|cut|tr|echo|basename|dirname|which|true)\b/, "read"],
 ];
+// A line that joins commands is classified when every part is a read (read or gh-read) and nothing in it hides a
+// command or writes a file: no command substitution, no input redirection, and output redirected only to /dev/null
+// (`2>/dev/null`, `>/dev/null`, `&>/dev/null`, `2>&1`). `git log | head`, `ls x 2>/dev/null`, `git status && git log`
+// are reads; `git log | sh`, `cat x > y` and `git status && gh pr merge 5` are not.
+const HIDDEN = /[`<\n]|\$\(/;
+const NULL_REDIRECT = /\s*(?:&|\d)?>>?\s*\/dev\/null\b|\s*\d?>&\d\b/g;
+const PART_SPLIT = /\s*(?:&&|\|\||;|\|)\s*/;
+const READ_CAPS = ["read", "gh-read"];
 
 // `gh api` is a read only without a method other than GET and without fields or input (also written attached:
 // `-fbody=x`, `-Fx=@file`).
 const ghApiCap = (cmd) => (/\s(-X|--method)\s*(?!GET\b)\S+|\s(-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(cmd) ? "gh-write" : "gh-read");
-// gh output templates can print the environment (GH_TOKEN), and --web opens a browser: such a read is not classified.
-const GH_TEMPLATE = /\s(-[qtw]\S*|--jq\b|--template\b|--web\b)/;
+// --web opens a browser, and a gh output template (-q/--jq, -t/--template) that names the environment can print GH_TOKEN:
+// such a read is not classified. A template that does not mention env (`-q '.default_branch'`) is a read.
+const GH_WEB = /\s(-w\S*|--web\b)/;
+const GH_TEMPLATE = /\s(-[qt]\S*|--jq\b|--template\b)/;
+const GH_ENV = /\benv\b|\$ENV|getenv/i;
+// sort writes with -o / --output.
+const SORT_WRITE = /^sort\b.*\s-o\S*/;
 // Read commands that write or run something: git's --output / --no-index (reads any file), rg --pre (runs a program).
 const READ_UNSAFE = /\s(--output\b|--no-index\b|--pre\b|--pre-glob\b|--ext-diff\b|--textconv\b)/;
 
@@ -109,7 +124,17 @@ export function classify(req, ctx = {}) {
   }
   if (req.kind !== "command") return null;
   const cmd = req.command;
-  if (COMPOSED.test(cmd)) return null;
+  // Brace expansion turns one word into several (`{.a,-XPOST}`, `{x,/etc/passwd}`): never classified.
+  if (/\{[^}\s]*,[^}\s]*\}/.test(cmd)) return null;
+  if (COMPOSED.test(cmd)) {
+    if (HIDDEN.test(cmd)) return null;
+    const line = cmd.replace(NULL_REDIRECT, "").trim();
+    if (/>/.test(line)) return null;
+    const parts = line.split(PART_SPLIT).filter(Boolean);
+    if (!parts.length || parts.some((p) => COMPOSED.test(p))) return null;
+    const caps = parts.map((p) => classify({ kind: "command", command: p }, ctx)?.cap);
+    return caps.every((c) => READ_CAPS.includes(c)) ? { cap: caps.includes("gh-read") ? "gh-read" : "read", caps } : null;
+  }
   const apm = apmFlowCommand(cmd);
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
   for (const key of ["test", "setup"]) {
@@ -119,8 +144,8 @@ export function classify(req, ctx = {}) {
   for (const [re, cap] of CLASSIFIERS) {
     if (!re.test(cmd)) continue;
     const c = cap === "gh-api" ? ghApiCap(cmd) : cap;
-    if (c === "gh-read" && GH_TEMPLATE.test(cmd)) return null;
-    if (c === "read" && (READ_UNSAFE.test(cmd) || !pathWords(cmd).every((w) => readable(w, ctx)))) return null;
+    if (c === "gh-read" && (GH_WEB.test(cmd) || (GH_TEMPLATE.test(cmd) && GH_ENV.test(cmd)))) return null;
+    if (c === "read" && (READ_UNSAFE.test(cmd) || SORT_WRITE.test(cmd) || !pathWords(cmd).every((w) => readable(w, ctx)))) return null;
     return { cap: c };
   }
   return null;
@@ -159,6 +184,7 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
     if (allows(c.apm, run.role)) return out("approve", `manifest:${c.apm.key}`);
     return out("deny", `manifest:${c.apm.key}`);
   }
+  if (c.caps && !c.caps.every((x) => policy.caps.includes(x))) return out("pending", `policy:${policy.policy}/no-${c.caps.find((x) => !policy.caps.includes(x))}`, { cap: c.cap });
   if (policy.caps.includes(c.cap)) return out("approve", `policy:${policy.policy}/${c.cap}`, { cap: c.cap });
   if (FORBIDDEN_UNLESS_GRANTED.includes(c.cap)) return out("deny", `policy:${policy.policy}/no-${c.cap}`, { cap: c.cap });
   return out("pending", `policy:${policy.policy}/no-${c.cap}`, { cap: c.cap });

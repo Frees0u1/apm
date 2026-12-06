@@ -135,7 +135,7 @@ test("broker: read means the worktree, the repository and the APM state, nothing
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
   // gh output templates can print GH_TOKEN; --web opens a browser.
-  for (const cmd of ["gh pr view 5 --jq env", "gh pr view 5 -q .body", "gh api repos/o/r/pulls/5 --jq env", "gh pr view 5 --template '{{.}}'", "gh pr view 5 -t x", "gh issue view 5 --web"]) {
+  for (const cmd of ["gh pr view 5 --jq env", "gh pr view 5 -q '$ENV.GH_TOKEN'", "gh api repos/o/r/pulls/5 --jq env", "gh api repos/o/r --jq {.a,-XPOST}", "gh issue view 5 --web", "gh pr view 5 -w"]) {
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
   assert.equal(askc("verifier", bash("gh pr view 5 --json body")).decision, "approve");
@@ -183,4 +183,21 @@ test("engine hook: a pending request marks the run waiting and queues a permissi
   assert.equal(readRun(dir, run).state, "running");
   // A request from an agent that is not an APM run is left alone.
   assert.equal(onPermission(engine, { agentId: "someone-else" }, bash("ls")).rule, "no-run");
+});
+
+test("broker: basic read lines an implementer runs are approved without the maintainer (live acceptance)", () => {
+  const reads = [
+    "gh api repos/Frees0u1/apm -q '.default_branch'", "gh pr view 5 --json state --jq .state", "gh pr view 5 -t '{{.title}}'",
+    "ls -la .apm/ 2>/dev/null", "git show origin/main:bin/apm-flow.mjs | grep -c migrate", "git log --oneline | head -5",
+    "git status && git log -1", "cat package.json 2>&1 | head", "git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null || echo none",
+    "gh issue view 5 --json body | head -20",
+  ];
+  for (const cmd of reads) assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  assert.equal(ask("verifier", bash("git log --oneline | head -5")).decision, "approve");
+  const not = [
+    "git log | sh", "cat x > y", "ls 2>/dev/null > out", "git status && gh pr merge 5", "git status; rm -rf x",
+    "cat $(echo /etc/passwd)", "cat < /etc/passwd", "cat {a,/etc/passwd}", "ls /etc 2>/dev/null", "sort -o x y",
+    "git status && gh pr create --fill",
+  ];
+  for (const cmd of not) assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
 });
