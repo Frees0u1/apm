@@ -630,7 +630,8 @@ function PrCardBody({ pr }: { pr: Pr }) {
   const design = pr.draft;
   const [expanded, setExpanded] = useState(false);
   const [confirmSha, setConfirmSha] = useState<string | null>(null);
-  const confirming = confirmSha !== null;
+  const canAct = pr.column === "review" && (design || !own || !!selfApprove);
+  const confirming = canAct && confirmSha !== null;
   const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), enabled: expanded });
   const agents = usePrAgents(pr.repo, pr.number, expanded);
   const sha = sum.data?.headSha ?? pr.headSha;
@@ -649,7 +650,6 @@ function PrCardBody({ pr }: { pr: Pr }) {
     const t = setTimeout(() => setConfirmSha(null), 5000);
     return () => clearTimeout(t);
   }, [confirming, mut.isPending]);
-  const canAct = pr.column === "review" && (design || !own || !!selfApprove);
   const check = CHECKS[pr.checks];
   const stale = mut.error && isStale(mut.error);
   const confirm = approvalConfirmation(pr, activeSha);

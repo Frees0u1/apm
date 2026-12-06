@@ -120,6 +120,12 @@ test("approvalConfirmation: passing verdict, verdicts disabled, and draft design
   assert.equal(verdictsOff.confirmKind, "accent");
   assert.equal(verdictsOff.confirmLabel, "Approve 3f9c1e2");
 
+  const verdictsOffOwn = approvalConfirmation({ number: 135, draft: false, mine: true, selfApprove: "/approve", verdict: null }, sha);
+  assert.equal(verdictsOffOwn.warning, false);
+  assert.equal(verdictsOffOwn.confirmKind, "accent");
+  assert.equal(verdictsOffOwn.confirmLabel, "Comment /approve");
+  assert.equal(verdictsOffOwn.actionKind, "own");
+
   const draftDesign = approvalConfirmation({ number: 135, draft: true, mine: false, selfApprove: null, verdict: "none" }, sha);
   assert.deepEqual(draftDesign, {
     warning: false,
