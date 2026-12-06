@@ -32,7 +32,7 @@ Layout:
 - `skills/` and `agents/`: the kit's skills and agents.
 - `docs/`: design specs, reports, and brand/README assets (`docs/assets/`, `docs/assets/brand/`).
 
-CI runs typecheck, tests and lint on every pull request. `apm-flow labels check` (the repository's live issues and labels) runs on main, daily and on demand, not on pull requests, so an untyped issue elsewhere never turns a PR red.
+CI runs typecheck, tests and lint on every pull request. `apm-flow labels check` audits the repository's live issues and labels on main, daily and on demand. Its findings are warnings and do not block the CI result, so an untyped or otherwise noncompliant issue elsewhere does not turn a PR red.
 
 **Versions.** A formal release and the build packed from its tag use plain `X.Y.Z`. Later `main` builds carry the latest release’s major and minor, the commit count since the tag, and the short hash (for example `0.6.13-0211f54`). `node scripts/pack-main.mjs` stamps a copy of the commit. The CLI, installed skills and doctor report which version is installed.
 
