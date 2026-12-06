@@ -9,6 +9,7 @@ import { KIT_ROOT } from "../config.mjs";
 import { branchFor } from "../protocol.mjs";
 import { reportSchema, ROUTES } from "../report.mjs";
 import { jobProblems } from "./admit.mjs";
+import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
 import { readSnapshot } from "./snapshot.mjs";
 import { enqueueJobs, readQueue } from "./tick.mjs";
@@ -200,6 +201,7 @@ export function createLauncher(config, dir, { backend = "paseo", branchExists = 
         prompt: rolePrompt({ ...job, phase: decision.job?.phase ?? job.phase }, run.run, config, snap),
         cwd: config.root,
         title: item?.title ?? "",
+        workspaceTitle: workspaceTitle({ issue: job.issue, pr: job.pr, title: item?.title ?? "" }),
         worktree: wt.spec,
         worktreeKey: wt.key,
         outputSchema: codexOutputSchema(job, run.run),

@@ -49,7 +49,9 @@ function fakeApi({ agents = [], workspaces = {}, models = { claude: [{ id: "clau
       ref,
     },
     workspaces: {
+      archive: async (id) => (calls.push(["archive-workspace", id]), { workspaceId: id }),
       ref: (id) => ({
+        setTitle: async (t) => (calls.push(["set-title", id, t]), { title: t }),
         refresh: async () => workspaces[id] ?? null,
         agents: { create: async (o) => (calls.push(["create-in", id, o]), { id: newAgent(o, id).id, workspaceId: id, cwd: null, refresh: async () => ({ agent: { cwd: workspaces[id]?.workspaceDirectory ?? null } }) }) },
       }),
@@ -201,4 +203,23 @@ test("paseo connection: the local credential is read on every connect and never 
   fs.writeFileSync(path.join(home, "local-credential"), next);
   assert.equal(config.localCredential(), next);
   await c.close();
+});
+
+test("paseo: the workspace is named after the issue on every create, a name that fails costs only the name, and a workspace can be archived (#194)", async () => {
+  const api = fakeApi({ workspaces: { "wks-1": { id: "wks-1", workspaceDirectory: "/wt/issue-12", archivingAt: null } } });
+  const b = paseoBackend(api, { log: () => {} });
+  await b.create(spec({ workspaceTitle: "#12 Fix it" }));
+  assert.deepEqual(api.calls.filter((c) => c[0] === "set-title"), [["set-title", "wks-1", "#12 Fix it"]]);
+  // A later run in the same workspace names it again, so a renamed issue renames it.
+  await b.create(spec({ run: "r2", idempotencyKey: "r2", workspaceTitle: "#12 Fix it, renamed" }));
+  assert.deepEqual(api.calls.filter((c) => c[0] === "set-title").at(-1), ["set-title", "wks-1", "#12 Fix it, renamed"]);
+  // No title asked: the workspace keeps its name.
+  const n = api.calls.filter((c) => c[0] === "set-title").length;
+  await b.create(spec({ run: "r3", idempotencyKey: "r3" }));
+  assert.equal(api.calls.filter((c) => c[0] === "set-title").length, n);
+  await b.archiveWorkspace("wks-1");
+  assert.deepEqual(api.calls.at(-1), ["archive-workspace", "wks-1"]);
+  const broken = fakeApi();
+  const bad = paseoBackend({ ...broken, workspaces: { ...broken.workspaces, ref: (id) => ({ ...broken.workspaces.ref(id), setTitle: async () => { throw new Error("no such RPC"); } }) } }, { log: () => {} });
+  assert.equal((await bad.create(spec({ workspaceTitle: "x" }))).agentId, "agent-1");
 });

@@ -141,7 +141,8 @@ test("engine: a queued start is admitted and launched on the next tick, with lab
   assert.equal(run.state, "running");
   assert.equal(run.startedBy.cause, "start:alice");
   const agent = backend.byRun(run.run);
-  assert.equal(agent.spec.title, "[apm:verifier PR #30] Add export");
+  assert.equal(agent.spec.title, "Verifier");
+  assert.equal(agent.spec.workspaceTitle, "#12 Add export");
   assert.equal(agent.spec.worktreeKey, "issue-12");
   assert.deepEqual(agent.spec.worktree, { mode: "checkout-pr", prNumber: 30 });
   assert.match(agent.spec.prompt, new RegExp(`"run": "${run.run}"`));

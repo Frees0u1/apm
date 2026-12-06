@@ -38,8 +38,26 @@ export function runLabels(run) {
   return l;
 }
 
-// The fixed title format: `[apm:verifier PR #144] <title>`.
-export const runTitle = (run, title = "") => `[apm:${run.role} ${run.ref?.pr && run.role !== "implementer" ? `PR #${run.ref.pr}` : run.ref?.issue ? `#${run.ref.issue}` : run.role}]${title ? ` ${title}` : ""}`;
+// An agent's name in Paseo: the role first, as its workspace already names the issue (workspaceTitle): `Verifier`,
+// `Implementer · revise`, `Implementer · attempt 2`. A run with a PR but no issue says which PR. The machine-readable
+// facts are the apm.* labels, never the name.
+const ROLE_NAMES = { implementer: "Implementer", verifier: "Verifier", lander: "Lander", planner: "Planner", reviewer: "Reviewer", setup: "Setup", overseer: "Overseer" };
+export function runTitle(run) {
+  const parts = [ROLE_NAMES[run.role] ?? run.role];
+  if (run.role === "implementer" && run.phase === "revise") parts.push("revise");
+  if ((run.attempt ?? 1) > 1) parts.push(`attempt ${run.attempt}`);
+  if (!run.ref?.issue && run.ref?.pr) parts.push(`PR #${run.ref.pr}`);
+  return parts.join(" · ");
+}
+
+// The workspace's name: one workspace per issue, `#183 <issue title>`; a PR without an issue `PR #198 <title>`; the rest
+// (the overseer, a run for neither) `No issue`. A title that changed upstream is set again on the next run.
+export const NO_ISSUE_KEY = "no-issue";
+export function workspaceTitle({ issue = null, pr = null, title = "" } = {}) {
+  if (issue) return `#${issue}${title ? ` ${title}` : ""}`;
+  if (pr) return `PR #${pr}${title ? ` ${title}` : ""}`;
+  return "No issue";
+}
 
 // The run state an agent's status implies for a run that is starting, running or waiting; null: no change.
 export function stateFromAgent(agent) {

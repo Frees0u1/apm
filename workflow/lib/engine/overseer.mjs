@@ -16,6 +16,7 @@ import { activeOverseer, editOverseer, readOverseer } from "../overseer.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { describeDecision, markBriefed, openDecisions } from "./decisions.mjs";
+import { NO_ISSUE_KEY, workspaceTitle } from "./backend.mjs";
 import { toPaseo } from "./models.mjs";
 import { enqueue } from "./signals.mjs";
 import { appendEvent } from "./store.mjs";
@@ -144,7 +145,7 @@ export async function briefOverseer(engine) {
     const c = overseerChoice(engine.config);
     const previous = readOverseer(engine.dir)?.agent?.agentId ?? "none";
     const handle = await backend.create({
-      run: null, title: `[apm:overseer] ${engine.repo}`, cwd: engine.config.root, worktree: null, worktreeKey: null,
+      run: null, title: `Overseer · ${engine.repo}`, workspaceTitle: workspaceTitle(), cwd: engine.config.root, worktree: null, worktreeKey: NO_ISSUE_KEY,
       prompt: overseerPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending }), outputSchema: null,
       provider: c.paseo.provider, model: c.paseo.model, thinking: c.paseo.thinking, mode: c.mode,
       labels: overseerLabels(engine.repo), metadata: { "apm.role": "overseer" },
