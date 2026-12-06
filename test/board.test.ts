@@ -391,7 +391,7 @@ test("Tasks columns: kit states in board order, PendingDesign folded into Workin
   assert.equal(issueStage(null, DEFAULT_STATES), null);
 });
 
-test("Verifying is an optional state: after To review, entered by the lander, left to Working or PendingPick", () => {
+test("Verifying is an optional state: after PendingReview, entered by the lander, left to Working, PendingPick or Blocked", () => {
   const V = [...DEFAULT_STATES, "Verifying"];
   assert.deepEqual(boardColumns(V), ["PendingPick", "Working", "Blocked", "PendingReview", "Verifying", "Backlog", "Triage"]);
   assert.deepEqual(boardColumns(DEFAULT_STATES), ["PendingPick", "Working", "Blocked", "PendingReview", "Backlog", "Triage"]);
