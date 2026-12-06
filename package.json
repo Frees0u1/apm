@@ -21,7 +21,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test test/*.test.ts test/*.test.mjs",
+    "test": "node --experimental-strip-types --import ./test/setup.mjs --test test/*.test.ts test/*.test.mjs",
     "lint:skills": "node bin/apm-flow.mjs lint"
   },
   "devDependencies": {

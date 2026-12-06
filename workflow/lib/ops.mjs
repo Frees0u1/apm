@@ -5,6 +5,7 @@ import { branchFor, issueFromBranch, marker, pickIssue, PR_STATES, STATES, tickC
 import { numbersIn, stateDir } from "./state.mjs";
 import { backlogOf } from "./status.mjs";
 import { syncVerdict } from "./verdict.mjs";
+import { deferredIssues } from "./config/runtime.mjs";
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
@@ -125,8 +126,8 @@ export const sizeMark = (issue, catalog) => {
 // and budget ({ ok, note } from backlogBudget), ranked Backlog candidates. Returns { items, notes }.
 export function pool(config, gh, budget) {
   const dir = stateDir(config.root);
-  const skip = new Set([...numbersIn(path.join(dir, "handled.txt")), ...numbersIn(path.join(dir, "deferred.txt"))]);
   const issues = gh.openIssues();
+  const skip = new Set([...numbersIn(path.join(dir, "handled.txt")), ...numbersIn(path.join(dir, "deferred.txt")), ...deferredIssues(config.root, { issues })]);
   const pending = issues.filter((i) => names(i).includes("PendingPick") && !skip.has(i.number));
   const picks = pending.map((i) => `#${i.number} ${i.title}${sizeMark(i, config.labels)}`);
   // Only dispatchable PendingPick issues hold capacity; one waiting on an open issue does not keep Backlog out.

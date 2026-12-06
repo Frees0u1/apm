@@ -7,7 +7,10 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import * as agy from "../workflow/lib/agysettings.mjs";
 import * as ci from "../workflow/lib/ci.mjs";
-import { CONFIG_PATH, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
+import { activeProfile, CONFIG_PATH, configStore, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
+import * as v2 from "../workflow/lib/config/commands.mjs";
+import { formatPlan, planPostMerge } from "../workflow/lib/config/postmerge.mjs";
+import { actor } from "../workflow/lib/config/store.mjs";
 import YAML from "yaml";
 import { dispatch } from "../workflow/lib/dispatch.mjs";
 import { failures, formatDoctor, runDoctor } from "../workflow/lib/doctor.mjs";
@@ -56,7 +59,43 @@ Setup
                                             with the exact command at anything that needs you, and ends with what is left
   init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), your git-ignored ${CONFIG_PATH},
                                             issue forms and PR template
-  config [--json]                           the effective config: your ${CONFIG_PATH} over ${EXAMPLE_PATH}
+  config [--json] [--sources]              the effective config: ${EXAMPLE_PATH}, then the active local profile
+                                            (or, before apm-flow migrate, your ${CONFIG_PATH}), then runtime
+                                            overrides; --sources names the layer behind every value
+  config get <key> [--json]                 one effective value
+  config explain <key> [--json]             the chain of values for a key, layer by layer, and which one wins
+  config check [--json]                     schema and coherence check of every layer; exit 1 on an error
+  config schema                             the config's JSON Schema
+  profile ls|list [--json]                  local profiles (* active) and the repository's recommended ones
+  profile show [<name>|repo:<name>] [--json]
+                                            a profile's file (default: the active one)
+  profile use <name> [--by <login>]         switch the active profile in one step (recorded); a recommended
+                                            name gets a local profile extending it first
+  profile new <name> [--from repo:<p>|<local>] [--force]
+                                            create a local profile, empty, extending a recommended one, or a copy
+  profile set <name> <key> <value> | unset <name> <key>
+                                            edit a local profile, validated before writing, comments kept
+  profile diff <a> [<b>] [--json]           compare two profiles, or one with the effective config now
+  profile save <name> [--force]             save what is in effect now (profile and overrides) as a local profile
+  profile export <name>                     print a profile as a recommended-profile file, for a PR
+  override add <key> <value> [--for <dur>|--until <time>] --reason <text>
+                                            change a run-policy value for a while (runtime layer)
+  override ls [--json] | rm <id>            list or remove overrides
+  pause [--provider <p>] [--for <dur>|--until <time>] [--reason <text>]
+                                            pause dispatch (or record one provider's pause); replaces PAUSED_DISPATCH;
+                                            a provider pause is recorded and listed, not yet enforced
+  resume [--provider <p>] [--all]           remove the pause
+  defer <issue> --reason <text> [--for <dur>|--until <time>|--until-label <glob>]
+                                            keep an issue out of the pool, with a reason; --until-label clears
+                                            itself once the issue has a matching label
+  undefer <issue>                           remove the issue's deferral
+  rules add <text> [--for <dur>|--until <time>] [--scope <text>] | ls [--json] | rm|done <id>
+                                            standing maintainer instructions
+  runtime ls [--json] [--all] | prune       every runtime entry with its expiry; prune drops expired ones
+  migrate [--apply] [--force] [--name <profile>] [--json]
+                                            propose moving ${CONFIG_PATH} into a local profile (default "default")
+                                            and PAUSED_DISPATCH/deferred.txt into runtime entries; dry run unless
+                                            --apply; keeps a backup and never deletes the old files
   model [<issue>|<role>] [--provider <name>] [--effort <level>] [--json]
                                             the model to start an agent with: for an issue (its implementer) or
                                             a role (verifier, reviewer, planner, setup); "(default)" when none.
@@ -66,6 +105,10 @@ Setup
   permissions init <agy|claude|codex> [--example]
                                             create an empty local permission profile or copy the example explicitly
   permissions path <agy|claude|codex>        locate this repository's local permission profile
+  permissions ls [--json]                   permission grants ("always allow"), applied under every profile
+  permissions grant --role <role|*> --pattern <glob> [--reason <text>]
+                                            record a grant
+  permissions revoke <id>                   remove a grant
   permissions run <claude|codex> -- <native arguments...>
                                             launch that provider with this repository's local profile
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
@@ -193,6 +236,11 @@ Work
                                             clear PAUSED, runtime cooldowns and cached probe errors, ignore usage temporarily,
                                             and optionally run dispatch immediately (--dispatch)
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
+  post-merge plan <pr> [--base <b>] [--head <h>] [--files <a,b>] [--labels <a,b>] [--type <t>] [--json]
+                                            the post-merge pipelines and steps a merged PR selects (dry run), after
+                                            the local profile's skip and overrides; flags replace what gh reports
+                                            (base, head, files, labels); the issue type is not fetched, so pass
+                                            --type when a pipeline's when.type should match
   agy-settings --role <role> [--cwd <dir>]  write the agy permission rules for a role's headless run in <dir>
                                             (default: here) from .github/apm/agy-settings.json (else the kit's
                                             defaults) and print the file to pass as agy --settings <file>
@@ -248,7 +296,26 @@ const FLAGS = {
   init: { "--maintainer": true, "--force": false },
   doctor: { "--json": false, "--offline": false },
   "permissions init": { "--example": false },
-  config: { "--json": false },
+  config: { "--json": false, "--sources": false },
+  "config get": { "--json": false },
+  "config explain": { "--json": false },
+  "config check": { "--json": false },
+  "config schema": {},
+  profile: { "--json": false, "--by": true },
+  "profile new": { "--from": true, "--force": false, "--by": true },
+  "profile save": { "--force": false, "--by": true },
+  override: { "--for": true, "--until": true, "--reason": true, "--by": true, "--json": false },
+  pause: { "--provider": true, "--for": true, "--until": true, "--reason": true, "--by": true },
+  resume: { "--provider": true, "--all": false, "--by": true },
+  defer: { "--reason": true, "--for": true, "--until": true, "--until-label": true, "--by": true },
+  undefer: { "--by": true },
+  rules: { "--for": true, "--until": true, "--scope": true, "--reason": true, "--by": true, "--json": false },
+  runtime: { "--json": false, "--all": false, "--by": true },
+  "permissions ls": { "--json": false },
+  "permissions grant": { "--role": true, "--pattern": true, "--reason": true, "--provider": true, "--by": true },
+  "permissions revoke": { "--by": true },
+  migrate: { "--apply": false, "--force": false, "--name": true, "--json": false, "--by": true },
+  "post-merge": { "--base": true, "--head": true, "--files": true, "--labels": true, "--type": true, "--json": false },
   model: { "--provider": true, "--effort": true, "--json": false },
   skills: { "--provider": true, "--scope": true, "--force": false },
   "labels sync": { "--prune": false, "--dry-run": false },
@@ -340,6 +407,38 @@ const ctx = () => {
   const config = loadConfig(repoRoot());
   return { config, gh: makeGh(config.root) };
 };
+// Config v2 commands (workflow/lib/config/commands.mjs): the store of this checkout, the login to record, output.
+const v2ctx = () => {
+  const root = repoRoot();
+  let primary = null;
+  try {
+    primary = primaryRoot(root);
+  } catch {}
+  return { root, primary, store: configStore(root) };
+};
+const byLogin = (root) => {
+  const given = option("--by");
+  let maintainers = [];
+  try {
+    maintainers = loadConfig(root).maintainers;
+  } catch {}
+  return actor({ by: given, maintainers });
+};
+function emit(cmd, run) {
+  let r;
+  try {
+    r = run();
+  } catch (e) {
+    if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${usage(cmd)}`);
+    console.error(e.message);
+    process.exit(1);
+  }
+  if (r.json !== undefined) console.log(JSON.stringify(r.json, null, 2));
+  else if (r.out) console.log(r.out);
+  if (r.exit) process.exit(r.exit);
+}
+const timing = () => ({ for: option("--for"), until: option("--until"), untilLabel: option("--until-label") });
+
 const doctorGate = () => failures(runDoctor({ cwd: process.cwd(), offline: true })).map((r) => `${r.id}: ${r.detail}`);
 
 // One command for a new machine and repository: everything a script can do, in order, idempotent. It stops at the
@@ -630,8 +729,15 @@ async function identityCommand(sub) {
   fail("identity guide|prompt|keys|session|run|path|token");
 }
 
-// Sets keys ("a.b" for nested ones) in the maintainer's own .github/apm.yml, keeping its comments and the rest.
+// Sets keys ("a.b" for nested ones) in the maintainer's own settings, keeping comments and the rest: the active local
+// profile when there is one (shared by every worktree of the repository), else .github/apm.yml.
 function setPersonal(root, values) {
+  const profile = activeProfile(root);
+  if (profile) {
+    const store = configStore(root);
+    for (const [k, v] of Object.entries(values)) store.editProfile(profile, k, v, { by: actor({ env: process.env }) });
+    return;
+  }
   const file = path.join(root, CONFIG_PATH);
   const doc = YAML.parseDocument(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
   for (const [k, v] of Object.entries(values)) doc.setIn(k.split("."), v);
@@ -923,14 +1029,44 @@ async function main() {
     }
 
     case "config": {
+      if (["get", "explain", "check", "schema"].includes(sub)) {
+        const { store, primary, root } = v2ctx();
+        const json = flag("--json");
+        if (sub === "schema") return emit(cmd, () => v2.configSchema());
+        if (sub === "check") {
+          const loadErrors = [];
+          try {
+            loadConfig(root);
+          } catch (e) {
+            loadErrors.push(e.message);
+          }
+          return emit(cmd, () => v2.configCheck(store, { json, primary, loadErrors }));
+        }
+        return emit(cmd, () => (sub === "get" ? v2.configGet : v2.configExplain)(store, argv[2], { json, primary }));
+      }
+      if (sub && !sub.startsWith("-")) fail(usage(cmd));
+      if (flag("--sources")) {
+        const { store, primary } = v2ctx();
+        return emit(cmd, () => v2.configSources(store, { json: flag("--json"), primary }));
+      }
       const config = loadConfig(repoRoot());
       const { root, files, ...effective } = config;
       const rel = (f) => (f ? path.relative(root, f) || f : "none");
-      if (flag("--json")) return console.log(JSON.stringify({ files: { example: files.example, personal: files.personal }, config: effective }, null, 2));
-      return console.log(`# example:  ${rel(files.example)}\n# personal: ${files.personal?.startsWith(root + path.sep) ? rel(files.personal) : files.personal ?? "none"}\n${YAML.stringify(effective)}`);
+      if (flag("--json")) return console.log(JSON.stringify({ files: { example: files.example, personal: files.personal, ...(files.profile ? { profile: files.profile } : {}) }, ...(config.v2.profile ? { profile: config.v2.profile, revision: config.v2.revision } : {}), config: effective }, null, 2));
+      const prof = config.v2.profile;
+      const personalLine = prof ? `# profile:  ${prof.name} (${prof.chain.join(" -> ")}), revision ${config.v2.revision}` : `# personal: ${files.personal?.startsWith(root + path.sep) ? rel(files.personal) : files.personal ?? "none"}`;
+      for (const w of config.v2.warnings) console.error(`warning: ${w}`);
+      return console.log(`# example:  ${rel(files.example)}\n${personalLine}\n${YAML.stringify(effective)}`);
     }
 
     case "permissions": {
+      if (["ls", "list", "grant", "revoke"].includes(sub)) {
+        const { store, root } = v2ctx();
+        if (sub === "ls" || sub === "list") return emit(cmd, () => v2.grantsList(store, { json: flag("--json") }));
+        const by = byLogin(root);
+        if (sub === "revoke") return emit(cmd, () => v2.grantRevoke(store, argv[2], { by }));
+        return emit(cmd, () => v2.grantAdd(store, { role: option("--role"), pattern: option("--pattern"), reason: option("--reason"), provider: option("--provider"), by }));
+      }
       const example = sub === "init" && flag("--example");
       const args = sub === "init" ? argv.slice(2) : rest;
       const [provider, separator, ...nativeArgs] = args;
@@ -947,6 +1083,129 @@ async function main() {
       if (result.error) throw result.error;
       process.exitCode = result.status ?? (128 + (os.constants.signals[result.signal] ?? 0));
       return;
+    }
+
+    case "profile": {
+      const { store, primary, root } = v2ctx();
+      const json = flag("--json");
+      const force = flag("--force");
+      const from = option("--from");
+      const by = byLogin(root);
+      const [a, b, c] = argv.slice(2);
+      return emit(cmd, () => {
+        switch (sub) {
+          case "ls":
+          case "list":
+            return v2.profileList(store, { json });
+          case "show":
+            return v2.profileShow(store, a, { json, primary });
+          case "use":
+            return v2.profileUse(store, a, { by });
+          case "new":
+            return v2.profileNew(store, a, { from, force, by });
+          case "set":
+            return v2.profileSet(store, a, b, c, { by });
+          case "unset":
+            return v2.profileUnset(store, a, b, { by });
+          case "diff":
+            return v2.profileDiff(store, a, b, { json, primary });
+          case "save":
+            return v2.profileSave(store, a, { force, by, primary });
+          case "export":
+            return v2.profileExport(store, a, { primary });
+          default:
+            throw Object.assign(new Error("ls|show|use|new|set|unset|diff|save|export"), { usage: true });
+        }
+      });
+    }
+
+    case "override": {
+      const { store, root } = v2ctx();
+      const json = flag("--json");
+      const opts = { ...timing(), reason: option("--reason"), by: byLogin(root) };
+      if (sub === "ls" || sub === "list") return emit(cmd, () => v2.runtimeList(store, { json, kind: "override" }));
+      if (sub === "rm") return emit(cmd, () => v2.runtimeRemove(store, argv[2], { kind: "override", by: opts.by }));
+      const [key, value] = sub === "add" ? argv.slice(2) : argv.slice(1);
+      return emit(cmd, () => v2.overrideAdd(store, key, value, opts));
+    }
+
+    case "pause":
+    case "resume": {
+      const { store, root } = v2ctx();
+      if (sub && !sub.startsWith("-")) fail(usage(cmd));
+      const provider = option("--provider");
+      if (cmd === "resume") {
+        const all = flag("--all");
+        return emit(cmd, () => v2.resume(store, { provider, all, by: byLogin(root) }));
+      }
+      return emit(cmd, () => v2.pause(store, { provider, ...timing(), reason: option("--reason"), by: byLogin(root) }));
+    }
+
+    case "defer":
+    case "undefer": {
+      const { store, root } = v2ctx();
+      const opts = { ...timing(), reason: option("--reason"), by: byLogin(root) };
+      return emit(cmd, () => (cmd === "defer" ? v2.defer(store, argv[1], opts) : v2.undefer(store, argv[1], opts)));
+    }
+
+    case "rules": {
+      const { store, root } = v2ctx();
+      const json = flag("--json");
+      const opts = { ...timing(), scope: option("--scope"), reason: option("--reason"), by: byLogin(root) };
+      if (sub === "ls" || sub === "list") return emit(cmd, () => v2.runtimeList(store, { json, kind: "rule" }));
+      if (sub === "rm" || sub === "done") return emit(cmd, () => v2.runtimeRemove(store, argv[2], { kind: "rule", by: opts.by }));
+      if (sub === "add") return emit(cmd, () => v2.ruleAdd(store, positional(2).join(" "), opts));
+      fail(usage(cmd));
+    }
+
+    case "runtime": {
+      const { store } = v2ctx();
+      if (sub === "prune") return emit(cmd, () => ({ out: `${store.pruneRuntime().length} expired entr(ies) dropped` }));
+      if (sub && sub !== "ls" && sub !== "list" && !sub.startsWith("-")) fail(usage(cmd));
+      const json = flag("--json");
+      const all = flag("--all");
+      return emit(cmd, () => v2.runtimeList(store, { json, all }));
+    }
+
+    case "migrate": {
+      const { store, root, primary } = v2ctx();
+      const apply = flag("--apply");
+      const force = flag("--force");
+      const json = flag("--json");
+      const name = option("--name", "default");
+      const by = byLogin(root);
+      let brief = null;
+      try {
+        const c = loadConfig(root);
+        if (c.postMerge && !c.postMergeConfig?.pipelines) brief = path.join(root, c.postMerge);
+      } catch {}
+      return emit(cmd, () => v2.migrate(store, { apply, force, json, name, by, primary, stateDir: stateDir(primary || root), postMergeBrief: brief }));
+    }
+
+    case "post-merge": {
+      if (sub !== "plan") fail(usage(cmd));
+      const root = repoRoot();
+      const json = flag("--json");
+      const listOpt = (n) => {
+        const v = option(n);
+        return v === undefined ? undefined : v.split(",").map((x) => x.trim()).filter(Boolean);
+      };
+      const given = { base: option("--base"), head: option("--head"), files: listOpt("--files"), labels: listOpt("--labels"), type: option("--type") };
+      const pr = argv[2];
+      if (!pr && !(given.base && given.files)) fail(`apm-flow post-merge plan: name a PR, or give --base and --files\n${usage(cmd)}`);
+      let facts = {};
+      if (pr && !(given.base && given.files && given.head && given.labels)) {
+        try {
+          const raw = JSON.parse(execFileSync("gh", ["pr", "view", String(pr), "--json", "baseRefName,headRefName,files,labels"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+          facts = { base: raw.baseRefName, head: raw.headRefName, files: (raw.files || []).map((f) => f.path), labels: (raw.labels || []).map((l) => l.name) };
+        } catch (e) {
+          fail(`could not read PR ${pr} with gh (${String(e.stderr || e.message).trim().split("\n")[0]}); pass --base, --head and --files`);
+        }
+      }
+      const ctx = { label: pr ? `PR #${pr}` : "the change", ...facts, ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)) };
+      const config = loadConfig(root);
+      const plan = planPostMerge(config.postMergeConfig ?? config.postMerge, ctx);
+      return console.log(json ? JSON.stringify({ ...ctx, ...plan }, null, 2) : formatPlan(plan, ctx));
     }
 
     case "model": {
