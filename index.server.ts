@@ -8,7 +8,7 @@ import {
   acceptDesign, agentStats, apmSettings, apmView, approvePr, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, undoRequest, whoami,
   configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, runGet, runRetry, runsFeed, runtimeDone, runtimeExtend, runtimeFeed, runtimeRelease,
+  profileUse, providerPause, runCancel, runGet, runRetry, runsFeed, quotaResume, runtimeExtend, runtimeFeed, runtimeRelease,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -155,7 +155,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(engineTickNow, ({ repo }) => apm.tickNow(repo));
   server.handle(overseerStart, ({ repo }) => apm.startOverseer(repo));
   server.handle(runtimeRelease, ({ repo, id }) => apm.release(repo, id));
-  server.handle(runtimeDone, ({ repo, id }) => apm.release(repo, id));
+  server.handle(quotaResume, ({ repo, provider }) => apm.resumeQuota(repo, provider));
   server.handle(runtimeExtend, ({ repo, id, for: f }) => apm.extend(repo, id, f));
   server.handle(profileUse, ({ repo, name }) => apm.use(repo, name));
   server.handle(profileNew, ({ repo, name, from }) => apm.newProfile(repo, name, from));

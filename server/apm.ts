@@ -67,6 +67,7 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
     repo, at: new Date(now).toISOString(), host: host ?? (r.checkout ? { checkout: r.checkout, running: false, lastTick: null, error: null } : null), error: r.error,
     panel: p ? { health: p.health, stale: p.stale, overseer: p.overseer, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue } : null,
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
+    overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
     openDecisions: p?.decisions.length ?? 0,
     counts: { runs: (p?.runs ?? []).filter((x) => ["queued", "starting", "running", "waiting"].includes(x.state)).length, waits: p ? inboxCount(p) : 0 },
   };
@@ -184,6 +185,7 @@ export function createApm(deps: ApmDeps) {
     pause: (repo: string, { provider, pause, reason }: { provider?: string; pause: boolean; reason?: string }) =>
       write(repo, [pause ? "pause" : "resume", ...(provider ? ["--provider", provider] : []), ...(pause ? ["--reason", reason || "paused from the board"] : [])]),
     release: (repo: string, id: string) => write(repo, ["runtime", "rm", id]),
+    resumeQuota: (repo: string, provider?: string) => write(repo, ["quota", "resume", ...(provider ? ["--provider", provider] : [])]),
     extend: (repo: string, id: string, forWhat: string) => write(repo, ["runtime", "extend", id, "--for", forWhat]),
     use: (repo: string, name: string) => write(repo, ["profile", "use", name]),
     newProfile: (repo: string, name: string, from?: string) => write(repo, ["profile", "new", name, ...(from ? ["--from", from] : [])]),

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createApm, partOf, type ApmDeps } from "../server/apm.ts";
 import {
-  changeErrors, configRows, engineHeader, filterRuns, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
+  canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, providerWord, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
   type EngineStatus, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
@@ -62,14 +62,16 @@ test("apm server: every write checks the repository, runs the CLI in the checkou
   await apm.pause("acme/widgets", { pause: true });
   await apm.pause("acme/widgets", { provider: "claude", pause: false });
   await apm.extend("acme/widgets", "override-1", "1h");
+  await apm.resumeQuota("acme/widgets", "claude");
   assert.deepEqual(f.calls.map((c) => [c.checkout, c.args.join(" ")]), [
     ["/src/widgets", "engine permission r1 req-1 always --by alice"],
     ["/src/widgets", "decide d-17 A --note after rebase --by alice"],
     ["/src/widgets", "pause --reason paused from the board --by alice"],
     ["/src/widgets", "resume --provider claude --by alice"],
     ["/src/widgets", "runtime extend override-1 --for 1h --by alice"],
+    ["/src/widgets", "quota resume --provider claude --by alice"],
   ]);
-  assert.equal(f.nudges(), 5);
+  assert.equal(f.nudges(), 6);
   await assert.rejects(apm.cancel("acme/empty", "r1"), /No checkout of acme\/empty/);
 });
 
@@ -143,6 +145,35 @@ test("panel view: the header's six states, first match wins", () => {
   assert.equal(engineHeader(quota, NOW).state, "paused");
   const missing = status({ overseer: null, decisions: [{ id: "d-1", question: "q", options: [], ref: null, run: null, at: iso(0) }, { id: "d-2", question: "q", options: [], ref: null, run: null, at: iso(0) }] });
   assert.deepEqual(engineHeader(missing, NOW), { state: "overseer-missing", line: "no overseer agent · 2 decisions wait" });
+});
+
+test("panel view: every allowed provider over its quota gate is Paused (quota), with the windows and when it resumes", () => {
+  const over = (name: string, used: number, resetsAt: string) => ({
+    name, allowed: true, running: [], pause: null,
+    quota: { error: null, windows: [{ name: "5h", usedPercent: used, resetsAt }, { name: "7d", usedPercent: 40, resetsAt: null }] },
+    status: { available: false, kind: "threshold", detail: `5h ${used}% >= 90%`, pausePercent: 90, resetsAt },
+  });
+  const claude = over("claude", 92, iso(-3600_000));
+  const s = status({ providers: [claude, over("codex", 95, iso(-7200_000))] });
+  assert.deepEqual(engineHeader(s, NOW), { state: "quota", line: `quota: claude 5h 92%, codex 5h 95% · resumes ${clock(iso(-3600_000), NOW)}` });
+  assert.deepEqual(providerWord(claude), { text: "paused · quota", tone: "warning" });
+  // One provider still has headroom: the engine runs on it.
+  const open = { ...claude, name: "codebuddy", status: { ...claude.status, available: true, kind: null } };
+  assert.equal(engineHeader(status({ providers: [claude, open] }), NOW).state, "running");
+  assert.deepEqual(providerWord(open), { text: "allowed", tone: "success" });
+  // A maintainer's pause on one and quota on the other: still quota.
+  const paused = { ...open, pause: { id: "p", kind: "pause" as const, at: iso(0), by: "alice", provider: "codebuddy" } };
+  assert.equal(engineHeader(status({ providers: [claude, paused] }), NOW).state, "quota");
+});
+
+test("panel view: started by you, the capacity override marker, and only a working run can be cancelled", () => {
+  assert.equal(startedByText(run({ startedBy: { kind: "board", by: "alice" } }), "alice"), "you");
+  assert.equal(startedByText(run({ startedBy: { kind: "board", by: "alice" } }), "bob"), "alice");
+  const o = { id: "o1", kind: "override" as const, at: iso(0), by: "alice", key: "dispatch.capacity.implementer", value: 1, until: iso(-3600_000) };
+  assert.equal(capacityOverride("implementer", [o], NOW), `override → 1 until ${clock(iso(-3600_000), NOW)}`);
+  assert.equal(capacityOverride("verifier", [o], NOW), null);
+  assert.equal(capacityOverride("implementer", [{ ...o, expired: true }], NOW), null);
+  assert.deepEqual(["queued", "running", "waiting", "ended", "reported", "published", "lost"].map((state) => canCancel(run({ state }))), [true, true, true, false, false, false, false]);
 });
 
 test("panel view: inbox order, run filters and pills", () => {

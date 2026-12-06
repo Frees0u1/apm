@@ -7,12 +7,14 @@ import { pendingSignals } from "./signals.mjs";
 import { ghMergedFacts } from "./landing.mjs";
 import { createLauncher } from "./launcher.mjs";
 import { refreshSnapshot } from "./snapshot.mjs";
+import { providerQuotaStatus } from "../watch.mjs";
 import { DEFAULT_INTERVAL_SECONDS, engineStale, readHealth, readQueue } from "./tick.mjs";
 
 // The engine `apm-flow engine tick` runs. Without a backend it starts nothing: admitted work becomes a `ready` signal.
 // With one (`engine tick --paseo`, how the board's engine host runs every tick) the launcher starts admitted work on
 // it. The publisher posts reports with the bot identity (botGh, or `publishGh` when given) and archives agents on the
-// backend. The runtime layer comes from store; the snapshot is refreshed from GitHub unless refresh is false.
+// backend. The runtime layer comes from store; the snapshot is refreshed from GitHub unless refresh is false. Admission
+// gates each provider on its cached quota (cachedProviderStatus), the same status `engine panel` shows.
 export function cliEngine(config, gh, dir, { store = null, refresh = true, now = () => Date.now(), backend = null, launcherDeps = {}, publishGh = null } = {}) {
   const backends = backend ? { [backend.kind]: backend } : {};
   return {
@@ -23,8 +25,15 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, now =
     github: refresh ? { refresh: () => refreshSnapshot(dir, gh, config.root) } : null,
     mergedFacts: gh ? ghMergedFacts(gh) : null,
     intervalSeconds: config.engine?.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS,
+    providerStatus: cachedProviderStatus(config, dir, now),
   };
 }
+
+// admit()'s providerStatus: the quota guard on the cached quota and the rate-limit cooldowns, never a probe (spec:
+// engine.md, Providers). `engine panel` reports the same per provider, so the board shows "Paused (quota)" exactly
+// when admission refuses for quota.
+export const cachedProviderStatus = (config, dir, now = () => Date.now()) => (target, { startWork = false } = {}) =>
+  providerQuotaStatus(config, dir, target, { probe: false, startWork, now: now() });
 
 const age = (iso, now) => {
   const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));

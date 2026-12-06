@@ -10,6 +10,7 @@ import { kitDefaults } from "../shared/config-schema.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cancelRun, retryRun } from "../workflow/lib/engine/control.mjs";
 import { requestDecision } from "../workflow/lib/engine/decisions.mjs";
+import { cachedProviderStatus } from "../workflow/lib/engine/cli.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission, brokerRequests } from "../workflow/lib/engine/permissions.mjs";
 import { createRun, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
@@ -64,6 +65,43 @@ test("panel: a pending request is a Waits-on-you item; Always allow writes a gra
   assert.match(backend.sent.at(-1).response.message, /alice/);
 });
 
+test("permissions: a pending request the agent no longer lists leaves Waits on you, also when the list is empty", async (t) => {
+  const { dir, config, store, backend, engine, start } = setup(t);
+  const r = start({ issue: 98, role: "implementer" });
+  backend.ask(r.run, bash("npm view a version", "req-1"));
+  backend.ask(r.run, bash("npm view b version", "req-2"));
+  const broker = () => brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
+  assert.equal(await broker(), 2);
+  // The maintainer answers req-1 in Paseo itself: the agent lists only req-2.
+  backend.answer(r.run, "req-1");
+  assert.equal(await broker(), 1);
+  assert.deepEqual(Object.keys(readRun(dir, r.run).permissions), ["req-2"]);
+  assert.deepEqual(Object.keys(readRun(dir, r.run).asks), ["req-2"]);
+  // The turn is cancelled: the agent lists nothing.
+  backend.answer(r.run, "req-2");
+  assert.equal(await broker(), 0);
+  assert.deepEqual(readRun(dir, r.run).permissions, {});
+  assert.deepEqual(readRun(dir, r.run).asks, {});
+  assert.equal(panelState({ config, dir, store, now: T0 }).permissions.length, 0);
+});
+
+test("permissions: an answer that lands between the broker's read and its write is kept", async (t) => {
+  const { dir, backend, engine, start } = setup(t);
+  const r = start({ issue: 98, role: "implementer" });
+  backend.ask(r.run, bash("npm view a version", "req-1"));
+  await brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
+  // The tick reads the run and the agent's list, then the board answers req-1, then the tick decides req-2 and writes.
+  const stale = readRun(dir, r.run);
+  backend.ask(r.run, bash("npm view b version", "req-2"));
+  const agent = backend.status(stale.backend);
+  await answerPermission(engine, r.run, "req-1", "once", { by: "alice", backend });
+  await brokerRequests(engine, stale, agent, backend);
+  const after = readRun(dir, r.run);
+  assert.equal(after.permissions["req-1"], "approve");
+  assert.equal(after.permissions["req-2"], "pending");
+  assert.deepEqual(Object.keys(after.asks), ["req-2"]);
+});
+
 test("panel: header facts, decisions, runtime with recently expired entries, capacity and runs", (t) => {
   const { dir, store, config, start, tick } = setup(t);
   writeJson(path.join(dir, "engine.json"), { v: 1, host: "mira", lastTick: new Date(T0).toISOString(), durationMs: 900, error: null, intervalSeconds: 30 });
@@ -94,6 +132,28 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   assert.ok(p.providers.some((x) => x.name === "codebuddy" && x.running.length === 1));
 });
 
+test("panel: a provider over its quota gate reports what admission sees, from the cached quota only", (t) => {
+  const { dir, store, config } = setup(t);
+  const cfg = { ...config, quota: { ...config.quota, enabled: true, pausePercent: 90 } };
+  const resetsAt = Math.floor(T0 / 1000) + 3600;
+  writeJson(path.join(dir, "quota-codebuddy.json"), { provider: "codebuddy", readAt: T0, windows: [{ name: "5h", usedPercent: 92, resetsAt }] });
+  const p = panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy");
+  assert.deepEqual([p.status.available, p.status.kind, p.status.pausePercent, p.status.resetsAt], [false, "threshold", 90, new Date(resetsAt * 1000).toISOString()]);
+  // The engine gates admission on the same status.
+  assert.equal(cachedProviderStatus(cfg, dir, () => T0)("codebuddy").available, false);
+  // Under the threshold (or with the guard off, the kit default) it is available.
+  writeJson(path.join(dir, "quota-codebuddy.json"), { provider: "codebuddy", readAt: T0, windows: [{ name: "5h", usedPercent: 41, resetsAt }] });
+  assert.equal(panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").status.available, true);
+  assert.equal(panelState({ config, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").status.detail, "guard off");
+});
+
+test("runs: a run id from the board cannot name a file outside runs/", (t) => {
+  const { dir } = setup(t);
+  fs.writeFileSync(path.join(dir, "x.json"), "{}");
+  assert.equal(readRun(dir, "../x"), null);
+  assert.equal(readRun(dir, "../../etc/passwd"), null);
+});
+
 test("panel: a PR with a pass verdict waits for approval; a PendingReview PR without a verdict or verifier is listed", (t) => {
   const { dir, store, config } = setup(t);
   writeJson(path.join(dir, "snapshot.json"), {
@@ -114,7 +174,7 @@ test("control: cancel archives the agent and ends the run; retry queues the next
   const done = await cancelRun(engine, r.run, { by: "alice", backend });
   assert.equal(done.state, "cancelled");
   assert.equal(backend.agents.get(r.backend.agentId).archived, true);
-  await assert.rejects(cancelRun(engine, r.run, { by: "alice", backend }), /already cancelled/);
+  await assert.rejects(cancelRun(engine, r.run, { by: "alice", backend }), /is cancelled; only a queued, starting, running, waiting run/);
   const job = retryRun(dir, r.run, { by: "alice", now: T0 });
   assert.deepEqual([job.role, job.issue, job.attempt], ["implementer", 5, 2]);
   assert.equal(readQueue(dir).length, 1);

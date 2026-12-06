@@ -49,37 +49,59 @@ export function alwaysAllow(engine, target, request, { by, reason = null, patter
 
 // The requests an agent lists for run `r` (backend list()/status() shape: `requests`, Paseo AgentPermissionRequest
 // objects), each decided once: approve and deny are answered on the backend, pending stays for the maintainer. The
-// decisions are kept on the run (`permissions`: request id -> decision) so a request is never decided twice. Returns how
-// many of the agent's requests are still pending (the run is `waiting` while any is).
+// decisions are kept on the run (`permissions`: request id -> decision) so a request is never decided twice. A pending
+// request the agent no longer lists (answered in Paseo itself, or its turn cancelled) is dropped with its ask, so the
+// board's "Waits on you" does not keep it. The run is merged inside its mutex, changing only the ids decided or dropped
+// here, so an answerPermission() landing during the tick is kept. Returns how many of the agent's requests are still
+// pending (the run is `waiting` while any is).
 export async function brokerRequests(engine, r, agent, backend) {
-  const requests = Array.isArray(agent?.requests) ? agent.requests.filter((q) => q?.id) : [];
-  if (!requests.length) return agent?.pendingPermissions ?? 0;
-  const seen = { ...(r.permissions || {}) };
-  const asks = { ...(r.asks || {}) };
+  const listed = Array.isArray(agent?.requests) ? agent.requests.filter((q) => q?.id) : null;
+  const requests = listed ?? [];
+  const ids = new Set(requests.map((q) => q.id));
+  const decided = {};
+  const asked = {};
   let left = 0;
   for (const q of requests) {
-    if (seen[q.id] === "pending") {
+    const prior = r.permissions?.[q.id];
+    if (prior === "pending") {
       left++;
       continue;
     }
-    if (seen[q.id]) continue; // answered on an earlier tick; the agent has not dropped it yet
+    if (prior) continue; // answered on an earlier tick; the agent has not dropped it yet
     const d = onPermission(engine, { run: r.run }, q, { worktree: r.cwd ?? null, repo: engine.config?.root ?? null });
     if (d.response) {
       try {
         await backend.respondToPermission(r.backend, q.id, d.response);
-        seen[q.id] = d.decision;
+        decided[q.id] = d.decision;
       } catch {
         left++; // tried again next tick
       }
     } else {
-      seen[q.id] = "pending";
+      decided[q.id] = "pending";
       // What the maintainer is asked (the board's "Waits on you"), and the grant "Always allow" would write.
-      asks[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q), at: new Date(engine.now()).toISOString() };
+      asked[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q), at: new Date(engine.now()).toISOString() };
       left++;
     }
   }
-  updateRun(engine.dir, r.run, { permissions: seen, asks }, engine.now());
-  return left;
+  // Without a request list (a backend that only counts them) nothing is known to be gone.
+  const gone = (perms) => (listed ? Object.keys(perms || {}).filter((id) => perms[id] === "pending" && !ids.has(id)) : []);
+  if (Object.keys(decided).length || gone(r.permissions).length) {
+    updateRun(engine.dir, r.run, (cur) => {
+      const permissions = { ...(cur.permissions || {}) };
+      const asks = { ...(cur.asks || {}) };
+      for (const [id, v] of Object.entries(decided)) {
+        if (permissions[id]) continue; // answered meanwhile (answerPermission)
+        permissions[id] = v;
+        if (asked[id]) asks[id] = asked[id];
+      }
+      for (const id of gone(permissions)) {
+        delete permissions[id];
+        delete asks[id];
+      }
+      return { permissions, asks };
+    }, engine.now());
+  }
+  return listed?.length ? left : agent?.pendingPermissions ?? 0;
 }
 
 export const PERMISSION_ANSWERS = ["deny", "once", "always"];
@@ -96,8 +118,11 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
   const grant = answer === "always" ? alwaysAllow(engine, { run }, { id: requestId }, { by, pattern: ask?.pattern ?? null }) : null;
   const response = answer === "deny" ? { behavior: "deny", message: `The maintainer (${by}) denied this. Say so in your report instead of working around it.` } : { behavior: "allow" };
   await backend.respondToPermission(r.backend, requestId, response);
-  const { [requestId]: _answered, ...asks } = r.asks || {};
-  updateRun(engine.dir, run, { permissions: { ...r.permissions, [requestId]: answer === "deny" ? "deny" : "approve" }, asks }, engine.now());
+  // Merged inside the run's mutex: a broker tick writing other requests meanwhile keeps them, and this answer.
+  updateRun(engine.dir, run, (cur) => {
+    const { [requestId]: _answered, ...asks } = cur.asks || {};
+    return { permissions: { ...(cur.permissions || {}), [requestId]: answer === "deny" ? "deny" : "approve" }, asks };
+  }, engine.now());
   appendEvent(engine.dir, { kind: "permission.answer", run, request: requestId, answer, by, subject: ask?.subject ?? null, ...(grant ? { grant: grant.id } : {}) }, engine.now());
   return { run, request: requestId, answer, grant };
 }

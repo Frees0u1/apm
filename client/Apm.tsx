@@ -6,8 +6,8 @@ import { copyText, Icon, ScrollView, useToast, type ToastApi } from "@getpaseo/p
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
-  ago, apmView, canCancel, canRetry, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
-  overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runPill, runRetry, runsFeed, runtimeAction, runtimeDone, runtimeExtend,
+  ago, apmView, canCancel, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
+  overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, quotaResume, whoami,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, type EngineStatus, type Inbox, type InboxItem, type ProviderBlock, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { ApmSettingsTab } from "./ApmSettings";
@@ -47,6 +47,18 @@ function useAct(toast: ToastApi) {
   return { busy, act };
 }
 export type Act = ReturnType<typeof useAct>;
+
+// The maintainer's gh login, so a run they started reads "started by you".
+function useMe(): string | null {
+  const fetch = useRpc(whoami);
+  const [me, setMe] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch({}).then((r) => live && setMe(r.user)).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  return me;
+}
 
 /* ---------- Lane chip (9.1) ---------- */
 
@@ -184,11 +196,12 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, p.repo);
   const a = useAct(p.toast);
   const [sheet, setSheet] = useState<RunRow | null>(null);
+  const me = useMe();
   const lost = status.state.status === "error" && !status.data;
   const left = (
     <>
       <WaitsOnYou repo={p.repo} data={box.data} status={status.data} a={a} onOpenReviews={p.onOpenReviews} />
-      <Runs data={runs.data?.runs ?? null} onOpen={setSheet} />
+      <Runs data={runs.data?.runs ?? null} me={me} onOpen={setSheet} />
     </>
   );
   const right = (
@@ -210,7 +223,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
           </View>
         )}
       </View>
-      <RunSheet repo={p.repo} run={sheet} a={a} toast={p.toast} openAgent={p.openAgent} onClose={() => setSheet(null)} />
+      <RunSheet repo={p.repo} run={sheet} me={me} a={a} toast={p.toast} openAgent={p.openAgent} onClose={() => setSheet(null)} />
     </ScrollView>
   );
 }
@@ -254,6 +267,7 @@ function Header(p: { repo: string; data: EngineStatus | null; a: Act; openAgent?
   const tick = useRpc(engineTickNow);
   const pause = useRpc(providerPause);
   const start = useRpc(overseerStart);
+  const resumeQuota = useRpc(quotaResume);
   const [setup, setSetup] = useState(false);
   if (!p.data) return <Skeleton h={72} />;
   const now = Date.now();
@@ -265,6 +279,7 @@ function Header(p: { repo: string; data: EngineStatus | null; a: Act; openAgent?
   const actions: ReactNode[] = [];
   if (h.state === "running") actions.push(<Btn key="pause" kind="secondary" label="Pause all" a11y="Pause dispatch in this repository" disabled={!!busy} onPress={() => void p.a.act("pause", () => pause({ repo: p.repo, pause: true }))} />);
   if (h.state === "paused" || h.state === "stopped") actions.push(<Btn key="resume" kind="secondary" label="Resume" a11y="Resume dispatch" disabled={!!busy} onPress={() => void p.a.act("resume", () => pause({ repo: p.repo, pause: false }))} />);
+  if (h.state === "quota") actions.push(<Btn key="early" kind="secondary" label="Resume early" a11y="Let work start despite the quota threshold for 5 hours" disabled={!!busy} onPress={() => void p.a.act("early", () => resumeQuota({ repo: p.repo }))} />);
   if (h.state === "error") actions.push(<Btn key="retry" kind="secondary" label="Retry now" a11y="Tick the engine now" disabled={!!busy} onPress={() => void p.a.act("tick", () => tick({ repo: p.repo }))} />);
   if (h.state === "overseer-missing") actions.push(<Btn key="start" kind="accent" label="Start overseer" a11y="Start the overseer agent" disabled={!!busy} onPress={() => void p.a.act("start", () => start({ repo: p.repo }))} />);
   if (h.state === "unset") actions.push(<Btn key="setup" kind="secondary" label="Set up" a11y="How to set up APM here" onPress={() => setSetup(true)} />);
@@ -337,6 +352,7 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
   const shown = compact && !more ? items.slice(0, 2) : items;
   const now = Date.now();
   const verifier = p.status?.panel?.capacity.find((x) => x.role === "verifier");
+  const full = !!verifier && verifier.active >= verifier.max;
   const busy = p.a.busy;
   const head = (icon: string, color: string, title: ReactNode, meta: string) => (
     <View style={{ flexDirection: "row", gap: 12 }}>
@@ -391,7 +407,8 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
         <Row key={it.key} first={i === 0}>
           {head("CircleDashed", c.foregroundMuted, strong(`PR #${it.pr} has no verdict and no verifier`),
             ["The engine starts one at the next free slot", verifier ? `verifier ${verifier.active}/${verifier.max} busy` : null, it.since ? ago(it.since, now) : null].filter(Boolean).join(" · "))}
-          {actions(<Btn kind="secondary" label="Start now" a11y={`Start a verifier for PR #${it.pr} now`} disabled={!!busy} onPress={() => void p.a.act(it.key, () => tick({ repo: p.repo }))} />)}
+          {actions(<Btn kind="secondary" label="Start now" a11y={full ? "Every verifier slot is busy; the engine starts it at the next free slot" : `Start a verifier for PR #${it.pr} now`} disabled={!!busy || full}
+            onPress={() => void p.a.act(it.key, () => tick({ repo: p.repo }), `The engine starts a verifier for PR #${it.pr} at its next tick`)} />)}
         </Row>
       );
     }
@@ -465,7 +482,7 @@ const runSub = (r: RunRow) => r.note ?? r.result?.summary ?? (r.delivery?.lastEr
 const runAge = (r: RunRow, now: number) => ago(r.times.started ?? r.times.admitted ?? null, now).replace(" ago", "");
 
 // Runs (9.3.2): a table like Stats By role; two-line rows on compact.
-function Runs({ data, onOpen }: { data: RunRow[] | null; onOpen(r: RunRow): void }) {
+function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; onOpen(r: RunRow): void }) {
   const { c, compact } = useUi();
   const [filter, setFilter] = useState<RunFilter>("active");
   if (!data) return <View style={{ gap: 8 }}><Title text="Runs" /><Skeleton h={132} /></View>;
@@ -508,7 +525,7 @@ function Runs({ data, onOpen }: { data: RunRow[] | null; onOpen(r: RunRow): void
                       <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, fontWeight: "600", color: c.foreground }}>{runTitle(r)}</Text>
                       <StatePill state={r.state} />
                     </View>
-                    <Meta text={[r.provider, r.model, runAge(r, now), startedByText(r, null)].filter(Boolean).join(" · ")} />
+                    <Meta text={[r.provider, r.model, runAge(r, now), startedByText(r, me)].filter(Boolean).join(" · ")} />
                   </View>
                 </View>
               ) : (
@@ -521,7 +538,7 @@ function Runs({ data, onOpen }: { data: RunRow[] | null; onOpen(r: RunRow): void
                   <Text numberOfLines={1} style={{ flex: 2, fontSize: 13, color: c.foregroundMuted }}>{[r.provider, r.model].filter(Boolean).join(" · ")}</Text>
                   <View style={{ flex: 2 }}><StatePill state={r.state} /></View>
                   <Text style={{ flex: 1, fontSize: 13, color: c.foregroundMuted, fontVariant: TABULAR }}>{runAge(r, now)}</Text>
-                  <Text numberOfLines={1} style={{ flex: 1.4, fontSize: 13, color: c.foregroundMuted }}>{startedByText(r, null)}</Text>
+                  <Text numberOfLines={1} style={{ flex: 1.4, fontSize: 13, color: c.foregroundMuted }}>{startedByText(r, me)}</Text>
                 </View>
               )}
             </Row>
@@ -540,7 +557,7 @@ const eventText = (e: RunDetail["events"][number]) =>
   : e.kind === "run.cancel" ? `cancelled by ${e.by}` : e.kind === "run.retry" ? `retry queued by ${e.by}` : e.kind ?? "";
 
 // The run sheet (9.3.3): timeline, delivery sources, and Retry / Cancel / Open conversation.
-function RunSheet(p: { repo: string; run: RunRow | null; a: Act; toast: ToastApi; openAgent?: (agentId: string) => void; onClose(): void }) {
+function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: Act; toast: ToastApi; openAgent?: (agentId: string) => void; onClose(): void }) {
   const { c } = useUi();
   const get = useRpc(runGet);
   const retry = useRpc(runRetry);
@@ -565,7 +582,7 @@ function RunSheet(p: { repo: string; run: RunRow | null; a: Act; toast: ToastApi
         <>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <RunAvatar r={r} />
-            <View style={{ flex: 1 }}><Text selectable style={{ fontFamily: MONO, fontSize: 12, color: c.foregroundMuted }}>{`run ${r.run} · ${[r.provider, r.model].filter(Boolean).join(" · ")} · attempt ${r.attempt} · started by ${startedByText(r, null)} ${runAge(r, now)} ago`}</Text></View>
+            <View style={{ flex: 1 }}><Text selectable style={{ fontFamily: MONO, fontSize: 12, color: c.foregroundMuted }}>{`run ${r.run} · ${[r.provider, r.model].filter(Boolean).join(" · ")} · attempt ${r.attempt} · started by ${startedByText(r, p.me)} ${runAge(r, now)} ago`}</Text></View>
             <StatePill state={r.state} />
           </View>
           <View style={{ gap: 4 }}>
@@ -601,10 +618,14 @@ const pct = (w: { usedPercent: number | null }) => (w.usedPercent == null ? "–
 function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string; a: Act }) {
   const { c } = useUi();
   const pause = useRpc(providerPause);
+  const resumeQuota = useRpc(quotaResume);
   if (!data?.panel) return data ? null : <View style={{ gap: 8 }}><Title text="Providers" /><Skeleton h={96} /></View>;
   const now = Date.now();
   const list = data.panel.providers;
-  const word = (x: ProviderBlock) => (x.pause ? { t: `paused${x.pause.reason ? ` · ${x.pause.reason}` : ""}`, col: c.statusWarning } : !x.allowed ? { t: "not in profile", col: x.running.length ? c.statusWarning : c.foregroundMuted } : { t: "allowed", col: c.statusSuccess });
+  const word = (x: ProviderBlock) => {
+    const w = providerWord(x);
+    return { t: w.text, col: w.tone === "warning" ? c.statusWarning : w.tone === "success" ? c.statusSuccess : c.foregroundMuted };
+  };
   return (
     <View style={{ gap: 8 }}>
       <Title text="Providers" count={list.length} />
@@ -619,6 +640,15 @@ function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string;
                   <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 12, fontWeight: "500", color: w.col }}>{w.t}</Text>
                 </View>
                 {x.quota?.error ? <Meta text={`quota: ${x.quota.error}`} /> : null}
+                {!x.pause && x.status?.available === false ? (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Text style={{ flex: 1, fontSize: 12, color: c.foregroundMuted }}>
+                      {[x.status.pausePercent != null ? `Pause threshold ${x.status.pausePercent}%` : x.status.detail, x.status.resetsAt ? `resumes ${clock(x.status.resetsAt, now)}` : null].filter(Boolean).join(" · ")}
+                    </Text>
+                    <Btn kind="quiet" label="Resume early" a11y={`Let work start on ${x.name} despite its quota for 5 hours`} disabled={!!a.busy}
+                      onPress={() => void a.act(`q:${x.name}`, () => resumeQuota({ repo, provider: x.name }))} />
+                  </View>
+                ) : null}
                 {(x.quota?.windows ?? []).map((q) => (
                   <View key={q.name} style={{ gap: 4 }}>
                     <Text style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>
@@ -648,22 +678,27 @@ function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string;
   );
 }
 
-// Capacity (9.3.5): busy and allowed slots per role; pressing opens Settings.
+// Capacity (9.3.5): busy and allowed slots per role, with a live override marked; Change opens Settings.
 function Capacity({ data, onSettings }: { data: EngineStatus | null; onSettings(): void }) {
   const { c } = useUi();
   if (!data?.panel) return null;
+  const now = Date.now();
   return (
     <View style={{ gap: 8 }}>
       <Title text="Capacity" right={<Btn kind="quiet" label="Change" a11y="Change capacity in Settings" onPress={onSettings} />} />
       <Group>
-        {data.panel.capacity.map((x, i) => (
+        {data.panel.capacity.map((x, i) => {
+          const over = capacityOverride(x.role, data.overrides, now);
+          return (
           <Row key={x.role} first={i === 0}>
-            <View style={{ flexDirection: "row", alignItems: "center" }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Text style={{ flex: 1, fontSize: 13, fontWeight: "500", color: c.foreground }}>{x.role}</Text>
+              {over ? <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 12, fontWeight: "500", color: c.statusWarning }}>{over}</Text> : null}
               <Text style={{ fontSize: 13, fontWeight: "600", color: x.active >= x.max ? c.foreground : c.foregroundMuted, fontVariant: TABULAR }}>{x.active}/{x.max}</Text>
             </View>
           </Row>
-        ))}
+          );
+        })}
       </Group>
     </View>
   );
@@ -674,7 +709,6 @@ function Capacity({ data, onSettings }: { data: EngineStatus | null; onSettings(
 function Runtime({ repo, entries, error, a }: { repo: string; entries: RuntimeEntry[] | null; error: string | null; a: Act }) {
   const { c } = useUi();
   const release = useRpc(runtimeRelease);
-  const done = useRpc(runtimeDone);
   const extend = useRpc(runtimeExtend);
   if (!entries) return <View style={{ gap: 8 }}><Title text="Runtime" /><Skeleton h={88} /></View>;
   const now = Date.now();
@@ -695,7 +729,7 @@ function Runtime({ repo, entries, error, a }: { repo: string; entries: RuntimeEn
                   <>
                     {typeof e.until === "string" ? <Btn kind="quiet" label="+1 h" a11y={`Extend ${runtimeWhat(e)} by an hour`} disabled={!!a.busy} onPress={() => void a.act(e.id, () => extend({ repo, id: e.id, for: new Date(Date.parse(e.until as string) + 3600_000).toISOString() }))} /> : null}
                     <Btn kind="quiet" label={runtimeAction(e)} a11y={`${runtimeAction(e)}: ${runtimeWhat(e)}`} disabled={!!a.busy}
-                      onPress={() => void a.act(e.id, () => (e.kind === "rule" ? done : release)({ repo, id: e.id }))} />
+                      onPress={() => void a.act(e.id, () => release({ repo, id: e.id }))} />
                   </>
                 )}
               </View>

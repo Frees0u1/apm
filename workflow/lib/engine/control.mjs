@@ -1,19 +1,20 @@
 // The maintainer's run controls (the board's run sheet, `apm-flow engine cancel|retry`): cancel a live run, retry an
 // ended one. Both are recorded in events.jsonl with who asked. The engine applies a retry at its next tick: the job
 // goes into the durable queue (tick.mjs), where admit() decides when it starts.
-import { hasHandle, isTerminal, readRun, transition, updateRun } from "./runs.mjs";
+import { ACTIVE_STATES, hasHandle, readRun, transition, updateRun } from "./runs.mjs";
 import { appendEvent } from "./store.mjs";
 import { enqueueJobs } from "./tick.mjs";
 
 // The states a retry starts again from: the run ended without a result the engine could route.
 export const RETRYABLE = ["failed", "lost", "no_report", "cancelled"];
 
-// Cancels a run that has not ended: its agent is archived on the backend (when it has one), then the run becomes
-// `cancelled`. An archive failure is noted on the run, never a reason to leave it running.
+// Cancels a run that still works (queued, starting, running, waiting): its agent is archived on the backend (when it
+// has one), then the run becomes `cancelled`. An ended, reported or published run is not cancelled, since that would
+// drop its report before routing. An archive failure is noted on the run, never a reason to leave it running.
 export async function cancelRun(engine, run, { by, backend = null }) {
   const r = readRun(engine.dir, run);
   if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
-  if (isTerminal(r)) throw Object.assign(new Error(`run ${run} is already ${r.state}`), { code: "ENDED" });
+  if (!ACTIVE_STATES.includes(r.state)) throw Object.assign(new Error(`run ${run} is ${r.state}; only a ${ACTIVE_STATES.join(", ")} run can be cancelled`), { code: "ENDED" });
   let note = `cancelled by ${by}`;
   if (backend && hasHandle(r.backend)) {
     try {

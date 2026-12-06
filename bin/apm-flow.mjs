@@ -49,7 +49,7 @@ import { tick as engineTick } from "../workflow/lib/engine/tick.mjs";
 import { cancelRun, retryRun } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
-import { readEvents } from "../workflow/lib/engine/store.mjs";
+import { appendEvent, readEvents } from "../workflow/lib/engine/store.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
@@ -263,7 +263,7 @@ Work
                                             check quota and cooldowns across participating providers and print the active (or fallback) provider
   quota set [--enabled true|false] [--pause <1-100>] [--backlog <1-100>] [--provider <name>]
                                             update quota settings in your active local profile
-  quota resume [--hours <n>] [--provider <name>] [--dispatch] [--json]
+  quota resume [--hours <n>] [--provider <name>] [--dispatch] [--json] [--by <login>]
                                             clear PAUSED, runtime cooldowns and cached probe errors, ignore usage temporarily,
                                             and optionally run dispatch immediately (--dispatch)
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
@@ -392,7 +392,7 @@ const FLAGS = {
   quota: { "--role": true, "--provider": true, "--start-work": false, "--json": false },
   "quota check": { "--role": true, "--provider": true, "--start-work": false, "--json": false },
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
-  "quota resume": { "--hours": true, "--provider": true, "--dispatch": false, "--json": false },
+  "quota resume": { "--hours": true, "--provider": true, "--dispatch": false, "--json": false, "--by": true },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
   stats: { "--since": true, "--by": true, "--json": false },
@@ -1851,6 +1851,7 @@ async function main() {
           }
         }
         const res = resumeQuota(config, dir, { provider: prov, hours });
+        appendEvent(dir, { kind: "quota.resume", provider: prov, hours, by: byLogin(config.root) });
         if (json) return console.log(JSON.stringify(res, null, 2));
         const cleared = [
           ...(res.clearedPause ? ["PAUSED"] : []),

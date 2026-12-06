@@ -155,11 +155,12 @@ export const permissionRespond = defineRpc({ name: "apm.permission.respond", inp
 export const runRetry = defineRpc({ name: "apm.run.retry", input: repoIn.extend({ run: z.string() }), output: ok });
 export const runCancel = defineRpc({ name: "apm.run.cancel", input: repoIn.extend({ run: z.string() }), output: ok });
 export const providerPause = defineRpc({ name: "apm.provider.pause", input: repoIn.extend({ provider: z.string().optional(), pause: z.boolean(), reason: z.string().optional() }), output: ok });
+// "Resume early": the quota guard ignores usage for a while (apm-flow quota resume), for one provider or all.
+export const quotaResume = defineRpc({ name: "apm.quota.resume", input: repoIn.extend({ provider: z.string().optional() }), output: ok });
 export const engineTickNow = defineRpc({ name: "apm.engine.tick", input: repoIn, output: ok });
 export const overseerStart = defineRpc({ name: "apm.overseer.start", input: repoIn, output: z.object({ ok: z.literal(true), message: z.string(), agentId: z.string() }) });
 export const runtimeRelease = defineRpc({ name: "apm.runtime.release", input: repoIn.extend({ id: z.string() }), output: ok });
 export const runtimeExtend = defineRpc({ name: "apm.runtime.extend", input: repoIn.extend({ id: z.string(), for: z.string().min(1) }), output: ok });
-export const runtimeDone = defineRpc({ name: "apm.runtime.done", input: repoIn.extend({ id: z.string() }), output: ok });
 export const profileUse = defineRpc({ name: "apm.profile.use", input: repoIn.extend({ name: z.string().min(1) }), output: ok });
 export const profileNew = defineRpc({ name: "apm.profile.new", input: repoIn.extend({ name: z.string().min(1), from: z.string().optional() }), output: ok });
 // changes: key -> new value, null removes the key from the profile ("Reset to base").

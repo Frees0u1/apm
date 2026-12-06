@@ -1,6 +1,6 @@
 # 6. Status panel: design exploration
 
-Status: **implemented** (W7, 2026-12-06; what the board does is in [docs/design.md section 9](../design.md#9-the-apm-panel-architecture-v2)). This replaces the Overseer sheet (`docs/design.md` 7.4, `client/Overseer.tsx`) with an **APM status panel** that has two tabs, **Status** and **Settings**. It is the board side of [3. Lifecycle architecture](03-lifecycle-architecture.md) and [4. Config and runtime state](04-config-and-runtime-state.md). Figma: see the link in [README](README.md#status-panel-figma).
+Status: **implemented** (W7, 2026-12-06; what the board does is in [docs/design.md section 9](../design.md#9-the-apm-panel-architecture-v2)). This replaces the v1 Overseer sheet with an **APM status panel** that has two tabs, **Status** and **Settings**. It is the board side of [3. Lifecycle architecture](03-lifecycle-architecture.md) and [4. Config and runtime state](04-config-and-runtime-state.md). Figma: see the link in [README](README.md#status-panel-figma).
 
 It keeps the board's existing visual system ([docs/design.md](../design.md) section 1): Paseo's 11 theme tokens, the host type scale (12/13/14/16/20, weights 500 and 600), the 4-point grid, radii 4/6/8/12/16, wide ≥ 600 and compact < 600, no shadows, no alpha tints, and status never told by color alone. No new visual direction is introduced.
 
@@ -42,7 +42,7 @@ Order is by urgency, top to bottom (wide: left column 2/3, right column 1/3).
 **Header (full width), one line:**
 
 - the engine state word with its icon: Running, Paused, Stopped, Error or Not set up;
-- the detail line: `tick 12 s ago · overseer idle · Paseo 0.19.1`;
+- the detail line: `tick 12 s ago · overseer idle · 0 need attention` (the Figma frame also shows the overseer's model, the Paseo version and an `Updated 12 s ago` stamp; the panel read has neither the model nor the Paseo version, so the board leaves them out);
 - the **profile chip** (`codebuddy-only · 2 overrides`), which jumps to Settings;
 - quiet actions: Pause all / Resume, and Open overseer.
 
@@ -52,31 +52,32 @@ A failed preflight adds a warning row under the header (`statusWarning` 1px outl
 
 1. **Waits on you** (the lead element). One row per item, newest-urgent first. Every row has an icon, one sentence and its action.
    - *Decision* (`HelpCircle`): "Lander for PR #137 returned needs-user: checks failed after rebase." Actions A / B / C as small buttons, plus Open.
-   - *Permission* (`ShieldQuestion`): "#98 implementer (codebuddy) asks to run `npm view puppeteer version`." Actions: Deny, Allow once, Always allow. Always allow writes a grant to the repository's `permissions.yml` (4.3), which applies under every profile; the button's confirmation says "Allowed for implementer in all profiles".
+   - *Permission* (`ShieldQuestion`): "#98 implementer (codebuddy) asks to run `npm view puppeteer version`." Actions: Deny, Allow once, Always allow. Always allow writes a grant to the repository's `permissions.yml` (4.3), which applies under every profile; the button's confirmation says "Allowed for implementer in all profiles". The row leaves once the agent no longer lists the request (answered in Paseo itself, or its turn cancelled).
    - *Review* (`Eye`): "PR #166 Verdict:Pass at a3f9c1e · waits for your approval." Action: Open in Reviews.
-   - *No verdict* (`CircleDashed`): "PR #144 has no verdict and no verifier. The engine starts one at the next free slot." Action: Start now.
+   - *No verdict* (`CircleDashed`): "PR #144 has no verdict and no verifier. The engine starts one at the next free slot." Action: Start now (ticks the engine; disabled while every verifier slot is busy).
    - Empty: "Nothing waits on you." in 13 muted, and the block shrinks to one line.
 2. **Runs**: a table like Stats By role.
    - Columns: agent avatar (2.6), role and target (`verifier · PR #144`), provider and model, a **state pill**, age, started by (`engine`, `overseer d-17`, `you`).
-   - State pills, word plus icon: `running`, `waiting` (red family), `lost` (`statusDanger` outline), `no report` (`statusDanger`), `ended` and `published` (muted).
+   - State pills, word plus icon: `running`, `waiting on you` (red family, as the Figma frame), `lost` (`statusDanger` outline), `no report` (`statusDanger`), `ended` and `published` (muted).
    - Filter pills: Active, Needs attention, All (24 h).
-   - Row press opens the run sheet: timeline of states, delivery source, log or conversation link, and Retry / Cancel / Open conversation.
+   - Row press opens the run sheet: timeline of states, delivery source, log or conversation link, and Retry / Cancel / Open conversation. Cancel is offered only while the run works (queued, starting, running, waiting); an ended run is left to deliver its report.
 
 **Right column:**
 
 3. **Providers.** One block per provider in the active profile, plus any provider with running agents.
-   - Content: the name, `allowed` or `not in profile` (warning when agents still run on it), quota windows as thin meters with the percentage and reset time (`5h 41% · resets 17:20`), and the cooldown, if any.
-   - Action: Pause provider / Resume.
+   - Content: the name, `allowed`, `not in profile` (warning when agents still run on it), `paused` or `paused · quota` (over the quota gate admission applies: the cached quota and rate-limit cooldowns, never a probe), quota windows as thin meters with the percentage and reset time (`5h 41% · resets 17:20`), and for a provider over its gate `Pause threshold 90% · resumes 17:20`.
+   - Action: Pause provider / Resume; Resume early for a provider over its gate (`apm-flow quota resume --provider`: the guard ignores usage for 5 h).
 4. **Runtime.** Pauses, holds, deferrals and rules, each with reason, author and expiry (`until 18:00`, `until labelled Size:*`).
-   - Actions: Release, Extend, Mark done. Expired entries are shown for 10 minutes, struck through, then dropped.
-5. **Capacity**: `implementer 2/3 · verifier 1/2 · lander 0/1 · reviewer 0/2` as a compact line, linking to the setting.
+   - Actions: Release, Extend, Done (a rule; the same `runtime rm` as Release). Expired entries are shown for 10 minutes, struck through, then dropped.
+5. **Capacity**: one row per role (`implementer 2/3`), a live override of the role's capacity marked as in the Figma frame (`override → 1 until 18:00`), and Change, linking to the setting.
 
 **States of the header:**
 
 | State | Icon, color | Line | Extra |
 |---|---|---|---|
 | Running | `Activity`, success | `tick 12 s ago · overseer idle` | — |
-| Paused (quota or maintainer) | `CirclePause`, warning | `quota: claude 5h 92% · resumes 17:20` or `paused by you until 18:00` | Resume |
+| Paused (maintainer) | `CirclePause`, warning | `paused by you until 18:00` | Resume |
+| Paused (quota) | `CirclePause`, warning | `quota: claude 5h 92% · resumes 17:20`: every allowed provider is paused or over its quota gate, at least one for quota | Resume early |
 | Stopped | `CircleStop`, muted | `dispatch stopped by you` | Resume |
 | Engine error | `AlertCircle`, danger | `last tick failed 3 min ago: GitHub 502` | Retry now, Open log; the rest stays visible with a "stale since …" note |
 | Overseer missing | `UserX`, warning | `no overseer agent · 2 decisions wait` | Start overseer (creates the Paseo agent on the profile's model) |
@@ -122,11 +123,13 @@ A failed preflight adds a warning row under the header (`statusWarning` 1px outl
 | Header, health | `engine.json`, `overseer.json`, preflight cache | `apm.engine.status` subscription |
 | Waits on you | `decisions/`, Paseo `pendingPermissions`, snapshot (PRs without verdict, approved PRs) | `apm.inbox` subscription; `apm.decide`, `apm.permission.respond` RPCs |
 | Runs | `runs/*.json`, Paseo agent status | `apm.runs` subscription; `apm.run.retry`, `apm.run.cancel` |
-| Providers | Paseo usage cache, provider pauses, active profile | part of `apm.engine.status`; `apm.provider.pause` |
-| Runtime | `runtime.json` | `apm.runtime` subscription; `apm.runtime.release`, `.extend`, `.done` |
+| Providers | cached quota and its gate, provider pauses, active profile | part of `apm.engine.status`; `apm.provider.pause`, `apm.quota.resume` |
+| Runtime | `runtime.json` | `apm.runtime` subscription; `apm.runtime.release` (also Done on a rule), `.extend` |
 | Profile, effective config with sources | `ConfigStore.effective({sources: true})` | `apm.config.get`; `apm.profile.use`, `apm.profile.save`, `apm.override.add`, `apm.config.explain` |
 
 Every write RPC checks the repository is selected in board settings (`checkRepo`, as today), validates with the shared schema, writes through `ConfigStore` or the engine, and appends an event with the maintainer's gh login.
+
+The plugin bundle cannot import the engine or `ConfigStore` (`test/plugin-boundary.test.ts`), so the server reads and writes through the bundled `apm-flow` in the checkout (`engine panel --json`, `config --sources --json`, and the CLI's write commands), as [docs/design.md 9.5](../design.md#95-data) records. The cost: every lane's engine chip keeps `apm.engine.status` open, so while the board is open it runs `engine panel` about every 10 s per repository, not only while the panel is open. The read is files only (no GitHub call, no quota probe).
 
 ## 6.7 Decisions (maintainer, 2026-12-06)
 

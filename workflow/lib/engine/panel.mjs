@@ -1,7 +1,8 @@
 // The board's APM status panel reads one repository through `apm-flow engine panel --json` (docs/architecture-v2/06
 // section 6.6): engine health, the overseer claim, cached preflight failures, the active profile, runtime entries,
 // what waits on the maintainer (decisions, pending permission requests, PRs without a verdict, PRs to approve), runs,
-// capacity and providers. Files only: no GitHub call, no quota probe, no Paseo connection, so the board can ask often.
+// capacity and providers (with the quota gate admission applies). Files only: no GitHub call, no quota probe, no Paseo
+// connection, so the board can ask often.
 import path from "node:path";
 import { activeOverseer, currentClaim } from "../overseer.mjs";
 import { PREFLIGHT } from "../preflight.mjs";
@@ -16,7 +17,7 @@ import { pendingSignals } from "./signals.mjs";
 import { readSnapshot } from "./snapshot.mjs";
 import { readJson } from "./store.mjs";
 import { engineStale, readHealth, readQueue } from "./tick.mjs";
-import { attentionRuns } from "./cli.mjs";
+import { attentionRuns, cachedProviderStatus } from "./cli.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
 export const RECENT_MS = 24 * 3600_000;
@@ -47,8 +48,26 @@ function runtimeEntries(store, now) {
   }
 }
 
+// The quota gate admit() applies (cachedProviderStatus) over a provider's targets: available when any target is; else
+// the blocked target that resumes first. null when no participating target names the provider.
+function gate(config, dir, targets, now) {
+  if (!targets.length) return null;
+  const st = targets.map((t) => {
+    try {
+      return cachedProviderStatus(config, dir, () => now)(t);
+    } catch (e) {
+      return { available: true, skipKind: null, detail: e.message, pausePercent: null, resetsAt: null };
+    }
+  });
+  const open = st.find((s) => s.available);
+  const blocked = st.filter((s) => !s.available).sort((a, b) => (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity))[0];
+  const s = open ?? blocked;
+  return { available: Boolean(open), kind: s.skipKind ?? null, detail: s.detail ?? null, pausePercent: s.pausePercent ?? null, resetsAt: s.resetsAt ? new Date(s.resetsAt).toISOString() : null };
+}
+
 function providers(config, dir, runs, pauses, now) {
-  const allowed = [...new Set(allParticipatingTargets(config).map((t) => parseTarget(t).provider))];
+  const targets = allParticipatingTargets(config);
+  const allowed = [...new Set(targets.map((t) => parseTarget(t).provider))];
   const live = runs.filter(isActive);
   const names = [...new Set([...allowed, ...live.map((r) => parseTarget(r.provider || "").provider).filter(Boolean)])];
   return names.map((name) => {
@@ -65,6 +84,7 @@ function providers(config, dir, runs, pauses, now) {
       running: live.filter((r) => parseTarget(r.provider || "").provider === name).map((r) => ({ run: r.run, role: r.role, ref: r.ref })),
       pause: pauses.find((e) => e.provider && parseTarget(e.provider).provider === name) ?? null,
       quota,
+      status: gate(config, dir, targets.filter((t) => parseTarget(t).provider === name), now),
     };
   });
 }

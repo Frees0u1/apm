@@ -39,6 +39,8 @@ const windowSchema = z.object({ name: z.string(), usedPercent: z.number().nullab
 export const providerSchema = z.object({
   name: z.string(), allowed: z.boolean(), running: z.array(z.object({ run: z.string(), role: z.string(), ref })),
   pause: runtimeEntrySchema.nullable(), quota: z.object({ error: z.string().nullable(), windows: z.array(windowSchema) }).nullable(),
+  // The quota gate admission applies (kind: threshold, cooldown or error when not available); null: no target names it.
+  status: z.object({ available: z.boolean(), kind: z.string().nullable(), detail: z.string().nullable(), pausePercent: z.number().nullable(), resetsAt: z.string().nullable() }).nullable().optional(),
 });
 export type ProviderBlock = z.infer<typeof providerSchema>;
 
@@ -74,6 +76,7 @@ export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
   panel: panelSchema.pick({ health: true, stale: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
+  overrides: z.array(runtimeEntrySchema),
   openDecisions: z.number(),
   counts: z.object({ runs: z.number(), waits: z.number() }),
 });
@@ -102,11 +105,12 @@ export type ConfigView = z.infer<typeof configViewSchema>;
 
 /* ---------- The engine header (06 section 6.3) ---------- */
 
-export const ENGINE_STATES = ["running", "paused", "stopped", "error", "overseer-missing", "unset"] as const;
+export const ENGINE_STATES = ["running", "paused", "quota", "stopped", "error", "overseer-missing", "unset"] as const;
 export type EngineState = (typeof ENGINE_STATES)[number];
 export const ENGINE: Record<EngineState, { icon: string; word: string; color: "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted" }> = {
   running: { icon: "Activity", word: "Running", color: "statusSuccess" },
   paused: { icon: "CirclePause", word: "Paused", color: "statusWarning" },
+  quota: { icon: "CirclePause", word: "Paused (quota)", color: "statusWarning" },
   stopped: { icon: "CircleStop", word: "Stopped", color: "foregroundMuted" },
   error: { icon: "AlertCircle", word: "Engine error", color: "statusDanger" },
   "overseer-missing": { icon: "UserX", word: "Overseer missing", color: "statusWarning" },
@@ -151,8 +155,37 @@ export function engineHeader(s: EngineStatus, now: number): { state: EngineState
     const first = allowed[0].pause!;
     return { state: "paused", line: `every provider paused: ${allowed.map((x) => `${x.name} ${untilText(x.pause!.until, now)}`).join(", ")}${first.reason ? ` · ${first.reason}` : ""}` };
   }
+  // Every allowed provider paused or over its quota gate, at least one for quota: admission starts nothing.
+  const quotaOut = (x: ProviderBlock) => x.status?.available === false;
+  if (allowed.length && allowed.every((x) => x.pause || quotaOut(x))) {
+    const out = allowed.filter((x) => !x.pause && quotaOut(x));
+    const resumes = out.map((x) => x.status!.resetsAt).filter((t): t is string => !!t).sort()[0];
+    return { state: "quota", line: `quota: ${out.map(quotaText).join(", ")}${resumes ? ` · resumes ${clock(resumes, now)}` : ""}` };
+  }
   if (!p?.overseer?.online && s.openDecisions > 0) return { state: "overseer-missing", line: `no overseer agent · ${s.openDecisions} decision${s.openDecisions === 1 ? "" : "s"} wait` };
   return { state: "running", line: [tick, overseer, `${p?.attention ?? 0} need attention`].filter(Boolean).join(" · ") };
+}
+
+// A provider over its quota gate, as the header and its block say it: `claude 5h 92%` (the windows at or over the
+// threshold), else the gate's detail (a cooldown, a probe error).
+export function quotaText(x: ProviderBlock): string {
+  const at = x.status?.pausePercent;
+  const over = at == null ? [] : (x.quota?.windows ?? []).filter((w) => (w.usedPercent ?? 0) >= at);
+  if (over.length) return `${x.name} ${over.map((w) => `${w.name} ${Math.round(w.usedPercent ?? 0)}%`).join(", ")}`;
+  return `${x.name} ${x.status?.kind === "cooldown" ? "rate-limited" : x.status?.detail ?? "unavailable"}`;
+}
+// The provider block's state word (06 section 6.3): paused by someone, paused for quota, not in profile, or allowed.
+export function providerWord(x: ProviderBlock): { text: string; tone: "warning" | "muted" | "success" } {
+  if (x.pause) return { text: `paused${x.pause.reason ? ` · ${x.pause.reason}` : ""}`, tone: "warning" };
+  if (x.status?.available === false) return { text: "paused · quota", tone: "warning" };
+  if (!x.allowed) return { text: "not in profile", tone: x.running.length ? "warning" : "muted" };
+  return { text: "allowed", tone: "success" };
+}
+
+// The Capacity row's override marker (`override → 1 until 18:00`): a live override of dispatch.capacity.<role>.
+export function capacityOverride(role: string, overrides: RuntimeEntry[], now: number): string | null {
+  const e = overrides.find((x) => !x.expired && x.key === `dispatch.capacity.${role}`);
+  return e ? `override → ${showValue(e.value)}${e.until ? ` ${untilText(e.until, now)}` : ""}` : null;
 }
 
 /* ---------- Waits on you ---------- */
@@ -207,7 +240,8 @@ export function runPill(state: string): Pill {
 export const startedByText = (r: RunRow, me: string | null) =>
   !r.startedBy || r.startedBy.kind === "engine" ? "engine" : r.startedBy.by && r.startedBy.by === me ? "you" : r.startedBy.kind === "overseer" ? `overseer${r.startedBy.by ? ` ${r.startedBy.by}` : ""}` : r.startedBy.by ?? r.startedBy.kind;
 export const canRetry = (r: RunRow) => ["failed", "lost", "no_report", "cancelled"].includes(r.state);
-export const canCancel = (r: RunRow) => ["queued", "starting", "running", "waiting", "ended", "reported", "published"].includes(r.state);
+// Only a run that still works can be cancelled: cancelling an ended or published one would drop its report.
+export const canCancel = (r: RunRow) => ["queued", "starting", "running", "waiting"].includes(r.state);
 
 /* ---------- Settings: effective config with sources (06 section 6.4) ---------- */
 
