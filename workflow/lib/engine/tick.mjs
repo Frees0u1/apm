@@ -187,9 +187,11 @@ export async function launch(engine, job, decision) {
       provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
       mode: decision.permission?.mode, labels: runLabels(record), metadata: { "apm.run": record.run }, idempotencyKey: record.run,
     });
-    // cwd: the agent's worktree (the backend's, else the launcher's), where the outbox is read; git never commits it.
-    excludeOutbox(handle.cwd ?? built.cwd ?? null);
-    return transition(engine.dir, record.run, "running", { backend: { ...handle, kind: backend.kind }, cwd: handle.cwd ?? built.cwd ?? null }, engine.now());
+    // cwd: the agent's worktree, where the outbox is read; git never commits it. The backend's, else the launcher's
+    // when the run has no worktree of its own (a backend that makes the worktree must return its cwd).
+    const cwd = handle.cwd ?? (built.worktree ? null : built.cwd ?? null);
+    excludeOutbox(cwd);
+    return transition(engine.dir, record.run, "running", { backend: { ...handle, kind: backend.kind }, cwd }, engine.now());
   } catch (e) {
     return transition(engine.dir, record.run, "failed", { note: `start failed: ${e.message}` }, engine.now());
   }

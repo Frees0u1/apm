@@ -45,13 +45,13 @@ function fakeApi({ agents = [], workspaces = {}, models = { claude: [{ id: "clau
         const want = Object.entries(o.filter?.labels ?? {});
         return { entries: agents.filter((a) => want.every(([k, v]) => a.labels?.[k] === v)).map((agent) => ({ agent })), pageInfo: { hasMore: false } };
       },
-      create: async (o) => (calls.push(["create", o]), { id: newAgent(o).id, workspaceId: agents.at(-1).workspaceId }),
+      create: async (o) => (calls.push(["create", o]), { id: newAgent(o).id, workspaceId: agents.at(-1).workspaceId, cwd: "/wt/issue-12" }),
       ref,
     },
     workspaces: {
       ref: (id) => ({
         refresh: async () => workspaces[id] ?? null,
-        agents: { create: async (o) => (calls.push(["create-in", id, o]), { id: newAgent(o, id).id, workspaceId: id }) },
+        agents: { create: async (o) => (calls.push(["create-in", id, o]), { id: newAgent(o, id).id, workspaceId: id, cwd: null, refresh: async () => ({ agent: { cwd: workspaces[id]?.workspaceDirectory ?? null } }) }) },
       }),
     },
     providers: {
@@ -73,7 +73,7 @@ test("paseo: create labels the agent, keys it by run, makes the worktree, never 
   const api = fakeApi();
   const b = assertBackend(paseoBackend(api));
   const h = await b.create(spec());
-  assert.deepEqual(h, { kind: "paseo", agentId: "agent-1", workspaceId: "wks-1" });
+  assert.deepEqual(h, { kind: "paseo", agentId: "agent-1", workspaceId: "wks-1", cwd: "/wt/issue-12" }, "the cwd is the worktree Paseo made, where the outbox is read");
   const [, o] = api.calls.find((c) => c[0] === "create");
   assert.equal(o.idempotencyKey, "r1");
   assert.deepEqual(o.labels, { "apm.repo": "acme/widgets", "apm.role": "implementer", "apm.run": "r1", "apm.issue": "12", "apm.worktree": "issue-12" });
@@ -100,6 +100,7 @@ test("paseo: a later run of the same issue reuses the live workspace (one worktr
   await b.create(spec());
   const h = await b.create(spec({ run: "r2", idempotencyKey: "r2", worktree: { mode: "checkout-pr", prNumber: 30 }, labels: { ...spec().labels, "apm.run": "r2", "apm.role": "verifier" } }));
   assert.equal(h.workspaceId, "wks-1");
+  assert.equal(h.cwd, "/wt/issue-12", "a handle without a cwd is refreshed once for it");
   const inWs = api.calls.find((c) => c[0] === "create-in");
   assert.equal(inWs[1], "wks-1");
   assert.equal("worktree" in inWs[2], false);

@@ -150,6 +150,22 @@ test("engine: a queued start is admitted and launched on the next tick, with lab
   assert.equal(agent.spec.idempotencyKey, run.run);
 });
 
+test("engine: a run's cwd is the worktree the backend made (where the outbox is read), never the main checkout", async (t) => {
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
+  t.after(() => fs.rmSync(wt, { recursive: true, force: true }));
+  const mem = memoryBackend();
+  const create = mem.create.bind(mem);
+  const { dir, engine } = engineFor(t, { backend: { ...mem, create: (spec) => ({ ...create(spec), cwd: wt }) } });
+  queueStart(dir, startJob({ role: "implementer", target: "12" }));
+  const started = (await tick(engine)).started[0].run;
+  assert.equal(runs.readRun(dir, started).cwd, wt);
+  // A backend that returns no cwd for a worktree it made leaves the run without one, not the launcher's checkout.
+  const plain = engineFor(t);
+  queueStart(plain.dir, startJob({ role: "implementer", target: "12" }));
+  const other = (await tick(plain.engine)).started[0].run;
+  assert.equal(runs.readRun(plain.dir, other).cwd, null);
+});
+
 test("engine: a re-asked agent still showing the failed turn is not re-asked again until a newer turn arrives", async (t) => {
   const { dir, engine, backend, advance } = engineFor(t);
   queueStart(dir, startJob({ role: "implementer", target: "12" }));

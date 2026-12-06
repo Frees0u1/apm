@@ -4,7 +4,8 @@
 // - Connection: the engine's own daemon connection (connectEngine), authenticated with ~/.paseo/local-credential, read
 //   again on every connect because the daemon rewrites it at start (S1). It does not wait for a hook to hand it an API.
 // - create: labels apm.repo / apm.issue / apm.pr / apm.role / apm.run (and apm.worktree), metadata { "apm.run" },
-//   idempotencyKey = run id, never autoArchive (S5: the engine archives after publishing). One worktree per issue: an
+//   idempotencyKey = run id, never autoArchive (S5: the engine archives after publishing). Returns the agent's cwd (its
+//   worktree), where the engine reads the outbox. One worktree per issue: an
 //   earlier run's live workspace with the same apm.worktree key is reused (workspaceId, S5); otherwise Paseo makes
 //   the worktree (checkout-branch, branch-off or checkout-pr) and its workspace. outputSchema only for Codex (S3).
 // - list: agents by label (per run for reconcile), archived ones included, so the engine reconciles every tick without
@@ -33,7 +34,7 @@ export async function connectEngine(opts = {}, load = (name) => import(name)) {
 // An agent snapshot in the shape backend.list() returns.
 export function agentView(agent) {
   return {
-    handle: { kind: PASEO_KIND, agentId: agent.id, workspaceId: agent.workspaceId ?? null },
+    handle: { kind: PASEO_KIND, agentId: agent.id, workspaceId: agent.workspaceId ?? null, cwd: agent.cwd ?? null },
     labels: agent.labels ?? {},
     status: agent.status,
     pendingPermissions: Array.isArray(agent.pendingPermissions) ? agent.pendingPermissions.length : 0,
@@ -136,7 +137,10 @@ export function paseoBackend(api, { log = () => {} } = {}) {
       const handle = workspaceId
         ? await api.workspaces.ref(workspaceId).agents.create(options)
         : await api.agents.create({ ...options, cwd: spec.cwd, ...(spec.worktree ? { worktree: spec.worktree } : {}) });
-      return { kind: PASEO_KIND, agentId: handle.id, workspaceId: handle.workspaceId ?? workspaceId ?? null };
+      // cwd: the agent's worktree, where the engine reads the outbox (delivery.mjs). The create reply usually carries
+      // the snapshot; a handle without one is refreshed once.
+      const cwd = handle.cwd ?? (await handle.refresh?.().catch(() => null))?.agent?.cwd ?? null;
+      return { kind: PASEO_KIND, agentId: handle.id, workspaceId: handle.workspaceId ?? workspaceId ?? null, cwd };
     },
     // With runs (the engine's reconcile), only those runs' agents, by their apm.run label: a few small lists however
     // many agents the repository has had.
