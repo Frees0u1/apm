@@ -370,3 +370,12 @@ test("tick: retries of closed work start nothing and are dropped; a v1 lander fi
   assert.deepEqual(t2.dropped.map((d) => d.reason).sort(), ["#43 has no open PR", "#64 is not open"]);
   assert.deepEqual(readQueue(dir), []);
 });
+
+test("tick: work the overseer queues with apm-flow start goes before other ready work (A11, a rule such as Size:S first)", async (t) => {
+  // #20 (Size:M) comes first in pick order; the overseer applies "Size:S first" by queueing #21 (Size:S).
+  const { dir, engine } = setup(t, { issues: [issue(20, ["PendingPick", "Size:M"]), issue(21, ["PendingPick", "Size:S"])] });
+  enqueueJobs(dir, [{ role: "implementer", issue: 21, phase: "implement", cause: "rule" }], engine.now());
+  const t1 = await tick(engine);
+  assert.deepEqual(t1.started.map((s) => s.job.issue), [21]);
+  assert.match(t1.refused.find((r) => r.job.issue === 20).reasons.join(), /capacity/);
+});
