@@ -151,8 +151,15 @@ export function statePathForRepo(repo, env = process.env) {
 // Reads deployments.jsonl read-only; returns { deployments, warnings } (empty when absent).
 export function listDeployments(dir, { repo = null, limit = null } = {}) {
   const file = dir ? path.join(dir, DEPLOYMENTS_FILE) : null;
-  if (!file || !fs.existsSync(file)) return { deployments: [], warnings: [] };
-  return parseDeployments(fs.readFileSync(file, "utf8"), { repo, limit });
+  if (!file) return { deployments: [], warnings: [] };
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return { deployments: [], warnings: [] };
+    throw e;
+  }
+  return parseDeployments(text, { repo, limit });
 }
 
 export function formatDeployments(deployments) {

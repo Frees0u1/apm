@@ -1513,7 +1513,7 @@ async function main() {
         const end = flag("--end");
         if (start === end) fail(`deploy record requires exactly one of --start or --end\n${usage(cmd)}`);
         const repoOpt = option("--repo", null);
-        if (repoOpt !== null && !/^[\w.-]+\/[\w.-]+$/.test(repoOpt)) fail("deploy record: --repo must be owner/name");
+        if (repoOpt !== null && (!/^[\w.-]+\/[\w.-]+$/.test(repoOpt) || repoOpt.includes(".."))) fail("deploy record: --repo must be owner/name");
         const actor = option("--actor", null);
         const agentId = option("--agent", null);
         const run = option("--run", null);
@@ -1527,18 +1527,14 @@ async function main() {
         const failure = option("--failure", null);
         const extra = positional(2);
         if (extra.length) fail(`deploy record: unexpected argument ${extra[0]}\n${usage(cmd)}`);
-        let dir, repo;
-        if (repoOpt) {
-          dir = deployLedger.statePathForRepo(repoOpt);
-          repo = repoOpt;
-        } else {
-          const root = repoRoot();
-          dir = stateDir(root);
-          repo = repoSlug(root);
-        }
         if (start) {
-          if (id || status || summary || links.length || failure) fail(`deploy record --start does not accept --id, --status, --summary, --link or --failure\n${usage(cmd)}`);
+          if (id !== null || status !== null || summary !== null || links.length > 0 || failure !== null) {
+            fail(`deploy record --start does not accept --id, --status, --summary, --link or --failure\n${usage(cmd)}`);
+          }
           if (!sha) fail(`deploy record --start requires --sha <sha>\n${usage(cmd)}`);
+          const root = repoOpt ? null : repoRoot();
+          const dir = repoOpt ? deployLedger.statePathForRepo(repoOpt) : stateDir(root);
+          const repo = repoOpt || repoSlug(root);
           try {
             const rec = deployLedger.recordStart(dir, { repo, sha, ref, actor, agentId, run });
             return console.log(rec.id);
@@ -1546,8 +1542,9 @@ async function main() {
             fail(e.message);
           }
         }
-        if (sha || ref) fail(`deploy record --end does not accept --sha or --ref\n${usage(cmd)}`);
+        if (sha !== null || ref !== null) fail(`deploy record --end does not accept --sha or --ref\n${usage(cmd)}`);
         if (!id || !status) fail(`deploy record --end requires --id <id> --status <${deployLedger.END_STATUSES.join("|")}>\n${usage(cmd)}`);
+        const dir = repoOpt ? deployLedger.statePathForRepo(repoOpt) : statePath(repoRoot());
         try {
           const rec = deployLedger.recordEnd(dir, { id, status, summary, links, failure, actor, agentId, run });
           return console.log(`${rec.id} ${rec.status}`);
@@ -1557,14 +1554,16 @@ async function main() {
       }
       if (sub === "list") {
         const repoOpt = option("--repo", null);
-        if (repoOpt !== null && !/^[\w.-]+\/[\w.-]+$/.test(repoOpt)) fail("deploy list: --repo must be owner/name");
+        if (repoOpt !== null && (!/^[\w.-]+\/[\w.-]+$/.test(repoOpt) || repoOpt.includes(".."))) fail("deploy list: --repo must be owner/name");
         const limitOpt = option("--limit", null);
         if (limitOpt !== null && !/^[1-9]\d*$/.test(limitOpt)) fail("deploy list: --limit must be a positive integer");
         const json = flag("--json");
         const extra = positional(2);
         if (extra.length) fail(`deploy list: unexpected argument ${extra[0]}\n${usage(cmd)}`);
-        const dir = repoOpt ? deployLedger.statePathForRepo(repoOpt) : statePath(repoRoot());
-        const { deployments, warnings } = deployLedger.listDeployments(dir, { repo: repoOpt, limit: limitOpt ? Number(limitOpt) : null });
+        const root = repoOpt ? null : repoRoot();
+        const dir = repoOpt ? deployLedger.statePathForRepo(repoOpt) : statePath(root);
+        const repo = repoOpt || repoSlug(root);
+        const { deployments, warnings } = deployLedger.listDeployments(dir, { repo, limit: limitOpt ? Number(limitOpt) : null });
         for (const w of warnings) console.error(`warning: ${w}`);
         return console.log(json ? JSON.stringify(deployments, null, 2) : deployLedger.formatDeployments(deployments));
       }

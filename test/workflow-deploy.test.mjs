@@ -199,10 +199,11 @@ test("cli: apm-flow deploy record and deploy list work end-to-end", () => {
         env,
       });
 
-    // Absent file returns empty JSON array cleanly and creates no state directory.
+    // Absent file returns empty JSON array cleanly and creates no state directory; --end on missing id does not create it either.
     const empty = cli("deploy", "list", "--json");
     assert.equal(empty.status, 0, empty.stderr);
     assert.deepEqual(JSON.parse(empty.stdout), []);
+    assert.equal(cli("deploy", "record", "--end", "--id", "missing", "--status", "succeeded").status, 2);
     assert.equal(fs.existsSync(path.join(state, "apm", "acme-widgets")), false);
 
     // Start then end with repeatable --link flags.
@@ -254,10 +255,13 @@ test("cli: apm-flow deploy record and deploy list work end-to-end", () => {
     assert.equal(JSON.parse(withWarn.stdout).length, 1);
     assert.match(withWarn.stderr, /warning: deployments\.jsonl:2: malformed JSON/);
 
-    // Invalid flag combinations and stray positional arguments exit 2.
+    // Invalid flag combinations, path traversal in --repo, and stray positional arguments exit 2.
     assert.equal(cli("deploy", "record", "--start", "--end", "--sha", "abc").status, 2);
     assert.equal(cli("deploy", "record", "--start", "--sha", "abc", "--status", "succeeded").status, 2);
+    assert.equal(cli("deploy", "record", "--start", "--sha", "abc", "--summary", "").status, 2);
     assert.equal(cli("deploy", "record", "--start", "--sha", "abc", "stray").status, 2);
+    assert.equal(cli("deploy", "record", "--start", "--sha", "abc", "--repo", "../escape").status, 2);
+    assert.equal(cli("deploy", "list", "--repo", "../escape").status, 2);
     assert.equal(cli("deploy", "list", "--limit", "0").status, 2);
     assert.equal(cli("deploy", "list", "stray").status, 2);
   } finally {

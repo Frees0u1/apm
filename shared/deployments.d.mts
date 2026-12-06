@@ -24,7 +24,7 @@ export type Deployment = {
 export function parseDeploymentLine(
   line: string,
   lineNumber?: number,
-): { record: Deployment | null; warning: string | null };
+): { record: Deployment; warning: null } | { record: null; warning: string };
 
 export function parseDeployments(
   text: string | null | undefined,
