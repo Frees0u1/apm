@@ -16,6 +16,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Changed
 
 - Profile templates (`balanced`, `claude-only`, `codebuddy-only`, `frugal`) are now served directly from the APM kit (`workflow/templates/profiles/`) in every repository instead of being copied into each repository's `.github/apm/profiles/` by `apm-flow init`. Repositories may still optionally override or add templates under `.github/apm/profiles/`.
+- Board Reviews: clicking **Approve** on a code PR with **No verdict** now shows a warning-styled confirmation ("No verifier verdict for this commit", the pinned short commit SHA, **Cancel**, and **Approve anyway**; identifying the configured self-approval comment on your own PRs) before sending any GitHub write. **Verification passed** PRs, repositories with verdicts disabled, and draft design **Accept** actions keep the standard green confirmation (#135).
 - Paseo agents started by the engine are named by role (`Implementer`, `Implementer · revise`, `Verifier`, `Lander`, `Overseer · <owner/name>`), and their workspace is named after the issue (`#183 <issue title>`, set again on every run, so a renamed issue renames it). Runs that belong to no issue share a workspace named `No issue`. When a PR's merge is recorded, the issue's agents are archived and then its workspace. The name `[apm:<role> #n] <title>` is gone; the `apm.*` labels carry the facts (#194).
 
 ## [0.7.1] - 2026-12-06

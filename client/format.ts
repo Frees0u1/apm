@@ -59,3 +59,57 @@ export const stageOf = (pr: Pick<Pr, "column" | "draft" | "state" | "blocked" | 
   : pr.blocked ? "Waiting on maintainer"
   : !pr.state ? (pr.draft ? "Draft" : null)
   : pr.draft ? "Designing" : "Coding";
+
+export type ApprovalConfirm = {
+  warning: boolean;
+  notice: string | null;
+  sha7: string;
+  comment: string | null;
+  confirmKind: "warning" | "accent";
+  confirmLabel: string;
+  confirmA11y: string;
+  actionKind: "accept" | "own" | "approve";
+};
+
+// Two-step confirmation on a To review PR card: warn when a code PR has no verifier verdict
+// (in a repository with verdicts enabled), while keeping the standard accent confirmation for
+// Verification passed, repositories with verdicts off (verdict === null), and draft design Accept.
+export function approvalConfirmation(
+  pr: Pick<Pr, "number" | "draft" | "mine" | "selfApprove" | "verdict">,
+  headSha: string,
+): ApprovalConfirm {
+  const sha7 = headSha.slice(0, 7);
+  const design = pr.draft;
+  const own = pr.mine;
+  const comment = !design && own ? (pr.selfApprove || null) : null;
+  const actionKind = design ? "accept" : own ? "own" : "approve";
+  if (!design && pr.verdict === "none") {
+    return {
+      warning: true,
+      notice: "No verifier verdict for this commit",
+      sha7,
+      comment,
+      confirmKind: "warning",
+      confirmLabel: "Approve anyway",
+      confirmA11y: comment
+        ? `Approve anyway: comment ${comment} on your PR #${pr.number} at commit ${sha7} (no verifier verdict)`
+        : `Approve anyway: PR #${pr.number} at commit ${sha7} (no verifier verdict)`,
+      actionKind,
+    };
+  }
+  const verb = design ? "Accept" : "Approve";
+  return {
+    warning: false,
+    notice: null,
+    sha7,
+    comment,
+    confirmKind: "accent",
+    confirmLabel: comment ? `Comment ${comment}` : `${verb} ${sha7}`,
+    confirmA11y: design
+      ? `Accept design PR #${pr.number} at commit ${sha7}`
+      : comment
+        ? `Comment ${comment} on your PR #${pr.number} at commit ${sha7}`
+        : `Approve PR #${pr.number} at commit ${sha7}`,
+    actionKind,
+  };
+}

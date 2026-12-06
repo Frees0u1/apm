@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { age, enterChoice, errorText, firstLine, matchesRepo, neededPreview, stageOf } from "../client/format.ts";
+import { age, approvalConfirmation, enterChoice, errorText, firstLine, matchesRepo, neededPreview, stageOf } from "../client/format.ts";
 import { bodyExcerpt } from "../server/logic.ts";
 
 test("card age is compact and rounds down", () => {
@@ -60,4 +60,75 @@ test("stageOf: a blocked PR waits on the maintainer, an approved PR behind anoth
   assert.equal(stageOf({ ...pr, column: "merge", state: "PendingReview", blocked: false }), null);
   assert.equal(stageOf({ ...pr, column: "merge", blocked: false, queued: "PR #7 is landing" }), "Queued: PR #7 is landing");
   assert.equal(stageOf({ ...pr, column: "review", blocked: false, state: "PendingReview" }), "Code review");
+});
+
+test("approvalConfirmation: missing verifier verdict warns on regular and self-approval", () => {
+  const sha = "3f9c1e2abcdef1234567890";
+  const regular = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: "none" }, sha);
+  assert.deepEqual(regular, {
+    warning: true,
+    notice: "No verifier verdict for this commit",
+    sha7: "3f9c1e2",
+    comment: null,
+    confirmKind: "warning",
+    confirmLabel: "Approve anyway",
+    confirmA11y: "Approve anyway: PR #135 at commit 3f9c1e2 (no verifier verdict)",
+    actionKind: "approve",
+  });
+
+  const own = approvalConfirmation({ number: 135, draft: false, mine: true, selfApprove: "/approve", verdict: "none" }, sha);
+  assert.deepEqual(own, {
+    warning: true,
+    notice: "No verifier verdict for this commit",
+    sha7: "3f9c1e2",
+    comment: "/approve",
+    confirmKind: "warning",
+    confirmLabel: "Approve anyway",
+    confirmA11y: "Approve anyway: comment /approve on your PR #135 at commit 3f9c1e2 (no verifier verdict)",
+    actionKind: "own",
+  });
+});
+
+test("approvalConfirmation: passing verdict, verdicts disabled, and draft design Accept keep accent confirmation", () => {
+  const sha = "3f9c1e2abcdef1234567890";
+  const passed = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: "pass" }, sha);
+  assert.deepEqual(passed, {
+    warning: false,
+    notice: null,
+    sha7: "3f9c1e2",
+    comment: null,
+    confirmKind: "accent",
+    confirmLabel: "Approve 3f9c1e2",
+    confirmA11y: "Approve PR #135 at commit 3f9c1e2",
+    actionKind: "approve",
+  });
+
+  const passedOwn = approvalConfirmation({ number: 135, draft: false, mine: true, selfApprove: "/approve", verdict: "pass" }, sha);
+  assert.deepEqual(passedOwn, {
+    warning: false,
+    notice: null,
+    sha7: "3f9c1e2",
+    comment: "/approve",
+    confirmKind: "accent",
+    confirmLabel: "Comment /approve",
+    confirmA11y: "Comment /approve on your PR #135 at commit 3f9c1e2",
+    actionKind: "own",
+  });
+
+  const verdictsOff = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: null }, sha);
+  assert.equal(verdictsOff.warning, false);
+  assert.equal(verdictsOff.confirmKind, "accent");
+  assert.equal(verdictsOff.confirmLabel, "Approve 3f9c1e2");
+
+  const draftDesign = approvalConfirmation({ number: 135, draft: true, mine: false, selfApprove: null, verdict: "none" }, sha);
+  assert.deepEqual(draftDesign, {
+    warning: false,
+    notice: null,
+    sha7: "3f9c1e2",
+    comment: null,
+    confirmKind: "accent",
+    confirmLabel: "Accept 3f9c1e2",
+    confirmA11y: "Accept design PR #135 at commit 3f9c1e2",
+    actionKind: "accept",
+  });
 });
