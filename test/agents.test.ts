@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  ADJECTIVES, AGENT_COLORS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, issueCardAgents, itemAgents, namesFor, parseLedger, providerOf, rowLabel, SURNAMES, visibleAgents,
+  ADJECTIVES, AGENT_COLORS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, issueCardAgents, itemAgents, namesFor, parseLedger, profileAction, providerOf, rowLabel, SURNAMES, visibleAgents,
   type PaseoAgentInfo,
 } from "../shared/agents.ts";
 import { agentsOf, freshOverseer, MAX_ARCHIVES, repoAgents, stateDirOf } from "../server/agents.ts";
@@ -268,4 +268,13 @@ test("issue cards: lookup by #<issue>, Working shows active and past, other colu
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
+});
+
+test("profileAction: own conversation, the overseer's, or nothing", () => {
+  assert.deepEqual(profileAction({ open: "self" }, true), { kind: "open", label: "Open conversation", note: null });
+  const sub = profileAction({ open: "overseer" }, true);
+  assert.equal(sub.kind === "open" && sub.label, "Open overseer conversation");
+  assert.equal(profileAction({ open: null }, false).kind, "none");
+  assert.match(profileAction({ open: null }, false).note ?? "", /archived or gone/);
+  assert.equal(profileAction({ open: "self" }, false).kind, "none");
 });
