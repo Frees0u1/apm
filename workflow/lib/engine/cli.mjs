@@ -7,6 +7,7 @@ import { pendingSignals } from "./signals.mjs";
 import { ghMergedFacts } from "./landing.mjs";
 import { createLauncher } from "./launcher.mjs";
 import { refreshSnapshot } from "./snapshot.mjs";
+import { readEvents } from "./store.mjs";
 import { DEFAULT_INTERVAL_SECONDS, engineStale, readHealth, readQueue } from "./tick.mjs";
 
 // The engine `apm-flow engine tick` runs. Without a backend it starts nothing: admitted work becomes a `ready` signal.
@@ -20,6 +21,7 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, now =
     backends,
     launcher: backend ? createLauncher(config, dir, { backend: backend.kind, ...launcherDeps }) : null,
     publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends }),
+    promoteGh: backend ? (publishGh ?? (() => botGh(config))) : null,
     github: refresh ? { refresh: () => refreshSnapshot(dir, gh, config.root) } : null,
     mergedFacts: gh ? ghMergedFacts(gh) : null,
     intervalSeconds: config.engine?.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS,
@@ -40,6 +42,19 @@ export function formatRun(r, now = Date.now()) {
 
 // The runs that need someone: lost, no_report and failed runs not yet retried or answered, and waiting ones.
 export const attentionRuns = (runs) => runs.filter((r) => (["lost", "no_report", "failed"].includes(r.state) && !r.routed) || r.state === "waiting");
+
+// Recent Backlog promotions from events.jsonl (newest first), for `apm-flow status` and the APM panel.
+export function recentPromotions(dir, now = Date.now(), windowMs = 24 * 3600_000) {
+  return readEvents(dir, { kind: "backlog.promote", since: new Date(now - windowMs).toISOString() })
+    .filter((e) => e.issue)
+    .map((e) => ({ at: e.at, issue: e.issue, title: e.title ?? null, why: e.why ?? "", quota: e.quota ?? "" }))
+    .reverse();
+}
+
+export function formatPromotion(p, now = Date.now()) {
+  const what = p.title ? `#${p.issue} ${p.title}` : `#${p.issue}`;
+  return `${what} · ${p.why}${p.quota ? ` · ${p.quota}` : ""} · ${age(p.at, now)} ago`;
+}
 
 export function formatEngineStatus(dir, runs, now = Date.now()) {
   const h = readHealth(dir);

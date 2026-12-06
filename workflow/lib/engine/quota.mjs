@@ -159,17 +159,25 @@ export function formatQuota(config, usage, pauses = {}, now = Date.now()) {
   });
 }
 
-// Whether Backlog work may start now ({ ok, note }, what `apm-flow pool` takes): some implementer provider is under
-// dispatch.backlog.quotaPercent, so work already in flight keeps headroom. Unknown usage or the guard off: cap only.
-export function backlogBudget(config, usage, now = Date.now()) {
+// Whether Backlog work may start now ({ ok, note }, what `apm-flow pool` and the engine's Backlog step take): some
+// implementer provider is unpaused and under dispatch.backlog.quotaPercent (and quota.startWorkPercent when set), so
+// work already in flight keeps headroom. Unknown usage or the guard off: cap only.
+export function backlogBudget(config, usage, now = Date.now(), { pausedProviders = {} } = {}) {
   const b = config.dispatch.backlog;
   if (!b.enabled) return { ok: false, note: "dispatch.backlog.enabled is false" };
   const checks = roleProviders(config, "implementer").map((t) => {
-    if (!quotaSettingsFor(config, t).enabled) return { t, ok: true, detail: "guard off" };
-    const c = quotaCheck(config, usage, t, b.quotaPercent, now);
-    return { t, ok: !c.over, detail: c.detail };
+    const paused = pausedProviders[t] ?? pausedProviders[parseTarget(t).provider] ?? null;
+    if (paused) return { t, ok: false, paused: true, limit: b.quotaPercent, detail: `paused (${paused})` };
+    const s = quotaSettingsFor(config, t);
+    if (!s.enabled) return { t, ok: true, paused: false, limit: b.quotaPercent, detail: "guard off" };
+    const limit = config.quota?.startWorkPercent != null ? Math.min(b.quotaPercent, s.pausePercent, config.quota.startWorkPercent) : Math.min(b.quotaPercent, s.pausePercent);
+    const c = quotaCheck(config, usage, t, limit, now);
+    return { t, ok: !c.over, paused: false, limit, detail: c.detail };
   });
   const hit = checks.find((c) => c.ok);
-  if (hit) return { ok: true, note: `${hit.t}: ${hit.detail}, below ${b.quotaPercent}% for Backlog work` };
-  return { ok: false, note: `every implementer provider at or above ${b.quotaPercent}% (${checks.map((c) => `${c.t}: ${c.detail}`).join("; ")})` };
+  if (hit) return { ok: true, note: `${hit.t}: ${hit.detail}, below ${hit.limit}% for Backlog work` };
+  if (checks.length && checks.every((c) => !c.paused && c.limit === b.quotaPercent)) {
+    return { ok: false, note: `every implementer provider at or above ${b.quotaPercent}% (${checks.map((c) => `${c.t}: ${c.detail}`).join("; ")})` };
+  }
+  return { ok: false, note: `no implementer provider available for Backlog work (${checks.map((c) => `${c.t}: ${c.detail}`).join("; ")})` };
 }

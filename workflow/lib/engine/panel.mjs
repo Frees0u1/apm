@@ -16,7 +16,7 @@ import { pendingSignals } from "./signals.mjs";
 import { readSnapshot } from "./snapshot.mjs";
 import { readJson } from "./store.mjs";
 import { engineStale, readHealth, readQueue } from "./tick.mjs";
-import { attentionRuns } from "./cli.mjs";
+import { attentionRuns, recentPromotions } from "./cli.mjs";
 import { quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
@@ -137,5 +137,6 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     providers: providers(config, dir, runs, live.filter((e) => e.kind === "pause"), now),
     queue: queued.length,
     signals: pendingSignals(dir).length,
+    promotions: recentPromotions(dir, now, RECENT_MS),
   };
 }
