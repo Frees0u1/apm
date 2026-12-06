@@ -539,10 +539,38 @@
           },
           "review": {},
           "skillsDir": {
-            "type": "string"
+            "type": "object",
+            "properties": {
+              "user": {
+                "type": "string",
+                "minLength": 1
+              },
+              "project": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "description": "where the kit's skills are installed: user (~ allowed) and project (relative to the checkout)"
           },
           "agentsDir": {
-            "type": "string"
+            "type": "object",
+            "properties": {
+              "user": {
+                "type": "string",
+                "minLength": 1
+              },
+              "project": {
+                "type": "string",
+                "minLength": 1
+              },
+              "format": {
+                "enum": [
+                  "md",
+                  "toml"
+                ]
+              }
+            },
+            "description": "where the verifier agent is installed, and its file format"
           },
           "parseOnly": {
             "type": "boolean",
@@ -631,10 +659,38 @@
                 },
                 "review": {},
                 "skillsDir": {
-                  "type": "string"
+                  "type": "object",
+                  "properties": {
+                    "user": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "project": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "description": "where the kit's skills are installed: user (~ allowed) and project (relative to the checkout)"
                 },
                 "agentsDir": {
-                  "type": "string"
+                  "type": "object",
+                  "properties": {
+                    "user": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "project": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "format": {
+                      "enum": [
+                        "md",
+                        "toml"
+                      ]
+                    }
+                  },
+                  "description": "where the verifier agent is installed, and its file format"
                 },
                 "parseOnly": {
                   "type": "boolean",
