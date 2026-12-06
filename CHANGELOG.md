@@ -44,6 +44,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Architecture v2: an implementer's `needs-user` or `failed` always leaves its issue in `Blocked`. The publisher moves it there when the worker did not; a worker that stopped before claiming the issue had left it in `PendingPick`, and the engine started it again and again (#171–#173 in the live acceptance run). A permission request left pending is also decided again each tick, so a grant or a broker fix settles it without the maintainer.
 - Architecture v2: the permission broker reads CodeBuddy's requests. ACP providers send the tool call in Paseo's `detail` (`execute` with a shell command, or a read, edit or write path), not in `input`, so every CodeBuddy request used to stay pending for the maintainer. In the live acceptance run, implementers waited on `apm-flow doctor --offline`. An approve or deny now selects the request's one-time action.
 - Architecture v2: capacity counts the engine's live runs only. Before, `Working` issues left by v1 without an agent (#88, #98, #109 on this repository) filled every implementer slot, so the engine started nothing. Such an orphan is now adopted once as a `lost` implementer run and raises a decision request; it is never retried by itself.
 - Architecture v2: the board plugin builds in Paseo again. The engine's daemon connection moved from `shared/` to `server/paseo-connect.mjs`, because Paseo bundles `shared/` for the client and refuses Node modules there. A boundary test now refuses a Node built-in in `shared/`.

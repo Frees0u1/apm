@@ -216,3 +216,19 @@ test("config store: several profile keys in one validated write; runtime extend 
   assert.equal(store.runtime({ kind: "pause" })[0].until, later);
   assert.throws(() => store.extendRuntime("nope", later), /no runtime entry nope/);
 });
+
+test("permissions: a pending request is decided again each tick; a grant added since settles it without the maintainer (live acceptance)", async (t) => {
+  const { dir, store, config, backend, engine, start } = setup(t);
+  const r = start({ issue: 171, role: "implementer" });
+  backend.ask(r.run, bash("npm view puppeteer version", "req-9"));
+  assert.equal(await brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend), 1);
+  assert.equal(readRun(dir, r.run).permissions["req-9"], "pending");
+  // Still pending on the next tick: no second answer, no second ask.
+  assert.equal(await brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend), 1);
+  store.addGrant({ role: "implementer", pattern: "npm view *", by: "alice", reason: "test" });
+  assert.equal(await brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend), 0);
+  assert.deepEqual(backend.sent.at(-1).response, { behavior: "allow" });
+  assert.equal(readRun(dir, r.run).permissions["req-9"], "approve");
+  assert.equal(readRun(dir, r.run).asks?.["req-9"], undefined);
+  assert.equal(panelState({ config, dir, store, now: T0 }).permissions.length, 0);
+});
