@@ -69,6 +69,10 @@ test("runs: the registry belongs to the repository; an overseer claim moves none
   const first = overseer.claimOverseer(dir, { now: T0, paseoAgentId: "agent-a" });
   assert.ok(first.ok);
   assert.equal(overseer.claimOverseer(dir, { now: T0 + 1000 }).ok, false, "a second overseer is refused while the first is online");
+  // The same Paseo session starting again (a context reset) resumes its claim, id kept.
+  const again = overseer.claimOverseer(dir, { now: T0 + 1200, paseoAgentId: "agent-a" });
+  assert.deepEqual([again.ok, again.resumed, again.lock.id], [true, true, first.lock.id]);
+  assert.equal(overseer.claimOverseer(dir, { now: T0 + 1300, paseoAgentId: "agent-b" }).ok, false, "another session is refused");
   // The engine's own overseer agent stays recorded across a take-over and a release.
   overseer.editOverseer(dir, (cur) => ({ ...cur, agent: { kind: "memory", agentId: "eng-1" } }), T0 + 1500);
   const take = overseer.claimOverseer(dir, { force: true, now: T0 + 2000 });

@@ -22,7 +22,7 @@ dispatch: {provider: codex, maxImplementers: 3}
 designSkills: {primary: oil-ui, secondary: [oil-motion-effect]}
 ```
 
-**Coming from v1.** `.github/apm.yml` is no longer read. Without an active local profile every command stops and says so. `apm-flow migrate` imports the v1 state once: `.github/apm.yml` becomes your active profile, `PAUSED*`, provider cooldowns, `deferred.txt`, `holds/` and quota overrides become runtime entries, and agents still running in `agents.md` become runs in state `lost`, so the engine routes them. It is a dry run until `--apply`, keeps a backup and never deletes the old files. It refuses when the repository's facts (`maintainers`, `labels`, ...) are only in `.github/apm.yml`: move them into `.github/apm.example.yml` by PR first.
+**Coming from v1.** `.github/apm.yml` is no longer read. Without an active local profile every command stops and says so. `apm-flow migrate` imports the v1 state once: `.github/apm.yml` becomes your active profile, `PAUSED*`, provider cooldowns, `deferred.txt`, `holds/` and quota overrides become runtime entries, and agents still running in `agents.md` become runs in state `lost`, so the engine routes them. It is a dry run until `--apply`, keeps a backup and never deletes the old files. It refuses when the repository's facts (`maintainers`, `labels`, ...) are only in `.github/apm.yml`: move them into `.github/apm.example.yml` by PR first. Retired keys are dropped with a note: `preMerge`, `postMerge`, `dispatch.timeoutMinutes`, `dispatch.cooldownMinutes` and `dispatch` in `schedule.jobs`. A v1 `dispatch` launchd or systemd unit keeps calling the removed command until you remove it; the note gives its name and the commands.
 
 ## Profiles, overrides and the runtime layer
 

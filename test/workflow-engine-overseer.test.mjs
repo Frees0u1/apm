@@ -10,6 +10,7 @@ import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { briefOverseer, overseerBrief, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
 import { formatQuota, normalizeUsage, readUsage, syncQuotaPauses, usageFor, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
+import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { claimOverseer, readOverseer } from "../workflow/lib/overseer.mjs";
@@ -91,7 +92,50 @@ test("overseer: a claiming session's own agent gets the brief; a gone engine age
   const next = await briefOverseer(engine);
   assert.equal(next.created, true);
   assert.notEqual(next.agentId, session.agentId);
+  assert.deepEqual(next.briefed, ["d-1", "d-2"], "the decision the gone session never answered goes to its replacement");
+  const prompt = mem.agents.get(next.agentId).spec.prompt;
+  assert.match(prompt, /Decision d-1:/);
+  assert.match(prompt, /Decision d-2:/);
+  assert.equal(await briefOverseer(engine), null, "both are briefed to the new agent");
+
+  // That agent is archived in turn: the next one is a different agent (a new idempotency key), briefed on both.
+  mem.agents.get(next.agentId).archived = true;
+  const third = await briefOverseer(engine);
+  assert.equal(third.created, true);
+  assert.notEqual(third.agentId, next.agentId);
+  assert.deepEqual(third.briefed, ["d-1", "d-2"]);
   assert.match(overseerBrief({ repo: "acme/widgets", decisions: decisions.openDecisions(dir) }), /No standing rules/);
+});
+
+test("overseer: the engine's overseer agent's requests are brokered under the overseer policy; a maintainer's session is not", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  ask(dir, "run:r1:lost");
+  const { agentId } = await briefOverseer(engine);
+  const a = mem.agents.get(agentId);
+  a.status = "idle";
+  const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
+  a.requests.push(bash("q1", "apm-flow decide d-1 A"), bash("q2", "gh pr merge 5 --squash"), bash("q3", "curl https://example.com"));
+  ask(dir, "run:r2:lost");
+  // q3 stays for the maintainer, so the agent is busy: d-2 waits.
+  assert.deepEqual(await briefOverseer(engine), { waiting: agentId });
+  assert.deepEqual(mem.sent.filter((s) => s.permission).map((s) => [s.permission, s.response.behavior]), [["q1", "allow"], ["q2", "deny"]]);
+  assert.deepEqual(a.requests.map((q) => q.id), ["q3"]);
+  assert.ok(pendingSignals(dir).some((s) => s.kind === "permission" && /curl/.test(s.text)));
+  // Decided once: the next pass answers nothing again.
+  await briefOverseer(engine);
+  assert.equal(mem.sent.filter((s) => s.permission).length, 2);
+  a.requests = [];
+  assert.deepEqual((await briefOverseer(engine)).briefed, ["d-2"]);
+
+  // A maintainer's claiming session is their chat: its requests are left to them.
+  const session = mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "chat" });
+  const s = mem.agents.get(session.agentId);
+  s.status = "idle";
+  s.requests.push(bash("m1", "apm-flow decide d-3 A"));
+  claimOverseer(dir, { now: T0, paseoAgentId: session.agentId });
+  ask(dir, "run:r3:lost");
+  assert.deepEqual(await briefOverseer(engine), { waiting: session.agentId });
+  assert.equal(mem.sent.filter((x) => x.permission === "m1").length, 0);
 });
 
 test("overseer: the tick briefs a decision it raised", async (t) => {
@@ -137,6 +181,13 @@ test("quota: usage over the threshold pauses the provider (by engine) until the 
   assert.deepEqual(cleared.quota.pauses.map((p) => [p.provider, p.action]), [["claude", "clear"]]);
   assert.deepEqual(store.runtime({ kind: "pause" }), []);
   assert.equal(cleared.started.length, 1);
+  // A backend with no report (a Paseo daemon without the usage RPC) leaves the cache and the pauses alone.
+  mem.setUsage(null);
+  advance(30_000);
+  const none = await tick(engine);
+  assert.equal(none.quota, null);
+  assert.deepEqual(none.errors ?? [], []);
+  assert.equal(readUsage(dir).providers.claude.windows[0].usedPct, 40);
 });
 
 test("quota: a maintainer's pause is never touched, unknown usage never clears, the guard off writes nothing", (t) => {
@@ -149,6 +200,13 @@ test("quota: a maintainer's pause is never touched, unknown usage never clears, 
   assert.equal(store.runtime({ kind: "pause" }).length, 1);
   // A report two hours old is unknown: the pause stays until a fresh report says otherwise.
   assert.deepEqual(syncQuotaPauses(config, store, normalizeUsage(usage(10, { at: T0 }), T0), T0 + 2 * 3600_000), []);
+  assert.equal(store.runtime({ kind: "pause" }).length, 1);
+  // A failed fetch (status error, no windows) is unknown too: it never lifts the pause before the reset.
+  const failed = normalizeUsage({ fetchedAt: new Date(T0).toISOString(), providers: [{ providerId: "claude", status: "error", windows: [], error: "fetch failed" }] }, T0);
+  assert.equal(usageFor(config, failed, "claude", T0), null);
+  assert.deepEqual(syncQuotaPauses(config, store, failed, T0), []);
+  const noMeasure = normalizeUsage({ fetchedAt: new Date(T0).toISOString(), providers: [{ providerId: "claude", status: "available", windows: [{ id: "five_hour", label: "5h" }] }] }, T0);
+  assert.deepEqual(syncQuotaPauses(config, store, noMeasure, T0), []);
   assert.equal(store.runtime({ kind: "pause" }).length, 1);
   const off = { ...config, quota: { ...config.quota, enabled: false } };
   assert.deepEqual(syncQuotaPauses(off, store, normalizeUsage(usage(10), T0), T0).map((p) => p.action), ["clear"]);

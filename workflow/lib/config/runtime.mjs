@@ -1,7 +1,7 @@
 // The runtime layer as the commands read it (04 4.4). The engine's admit() reads pauses (dispatch-wide, or one
 // provider's: a rate-limit cooldown is a provider pause with an end), holds and deferrals (engine/admit.mjs
-// runtimeGates). The v1 dispatch, pool, watch and Backlog promotion read the dispatch-wide pause and deferrals here.
-// Readers never throw: a broken runtime.json must not stop the old paths. They warn on stderr instead (once per
+// runtimeGates). `apm-flow pool` and Backlog promotion read the dispatch-wide pause and deferrals here.
+// Readers never throw: a broken runtime.json must not stop those commands. They warn on stderr instead (once per
 // message), and every write refuses until the file is fixed (ConfigStore.readRuntime).
 import path from "node:path";
 import { repoSlug } from "../state.mjs";

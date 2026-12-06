@@ -74,7 +74,7 @@ test("launcher: the lander only merges and cleans up, says who authorized the me
     { login: "alice", approved: true, commit: head },
   ] };
   const p = rolePrompt({ role: "lander", issue: 12, pr: 30 }, "run-9", config, s);
-  assert.match(p, /Landing only merges and cleans up\. Do not deploy, run no `postMerge` or `preMerge` steps and hold no fleet/);
+  assert.match(p, /Landing only merges and cleans up; deploying is a separate flow\./);
   assert.match(p, new RegExp(`alice approved PR #30 at ${head}; that approval authorizes you to merge it\\.`));
   assert.match(p, /git reset --hard origin\/agent\/issue-12/);
   assert.match(p, /apm-flow merge-lock acquire --pr 30`\. Exit 3/);

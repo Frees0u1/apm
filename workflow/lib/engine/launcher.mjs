@@ -99,8 +99,7 @@ export function approvalOf(pr, maintainers = []) {
 }
 
 // The lander's whole job, in the prompt: landing only merges and cleans up (05 section 5.4). Deploy is a separate
-// flow, so no step of a skill or of workflow/spec/landing.md that deploys, runs postMerge or preMerge, or holds the
-// fleet applies.
+// flow.
 function landTask(job, config, snap) {
   const pr = snap?.prs?.find((p) => p.number === job.pr) ?? null;
   const branch = pr?.headRefName || (job.issue ? branchFor(config.branchPrefix, job.issue) : "the PR's head branch");
@@ -108,7 +107,7 @@ function landTask(job, config, snap) {
   const ok = approvalOf(pr, config.maintainers);
   const lock = `apm-flow merge-lock release --pr ${job.pr}`;
   return [
-    `You are the lander for ${target(job)}. Landing only merges and cleans up. Do not deploy, run no \`postMerge\` or \`preMerge\` steps and hold no fleet, whatever a skill or workflow/spec/landing.md says: deploying is a separate flow.`,
+    `You are the lander for ${target(job)}. Landing only merges and cleans up; deploying is a separate flow.`,
     // Said plainly, so a provider's permission check sees who authorized the merge (landing.md).
     `${ok?.by || "A maintainer"} approved PR #${job.pr}${ok ? ` at ${ok.sha}` : ""}; that approval authorizes you to merge it.`,
     "",

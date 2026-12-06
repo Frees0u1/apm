@@ -167,9 +167,15 @@ export function paseoBackend(api, { log = () => {} } = {}) {
     async archive(handle) {
       await api.agents.ref(handle.agentId).archive();
     },
-    // The provider usage report Paseo caches (`paseo usage ls`): the engine's quota source (quota.mjs).
+    // The provider usage report Paseo caches (`paseo usage ls`): the engine's quota source (quota.mjs). A daemon
+    // without the usage RPC (older than v0.1.98, "Update the host to list provider usage.") reports nothing: null.
     async usage() {
-      return api.providers.listUsage();
+      try {
+        return await api.providers.listUsage();
+      } catch (e) {
+        if (/^Update the host/.test(String(e?.message))) return null;
+        throw e;
+      }
     },
   };
 }

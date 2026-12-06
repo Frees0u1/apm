@@ -160,7 +160,8 @@ Work
   hold release <issue|pr>                   remove its hold
   hold ls|list [--json]                     active holds
   overseer start [--force]                  one command to start an overseer session: claim (only overseer.json changes;
-                                            refused while another overseer is online unless --force), then print the
+                                            refused while another overseer is online unless --force; the same Paseo
+                                            session resumes its claim), then print the
                                             effective profile, active rules, open decisions, live runs, preflight and a
                                             one-screen summary from the engine's snapshot
   overseer checkpoint                       before ending a turn: exit 1 while a decision request is unanswered

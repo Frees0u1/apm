@@ -357,7 +357,7 @@ export function format(rows, by, { runs = [], since = 0 } = {}) {
   const total = rows.reduce((s, r) => s + r.costUsd, 0);
   const notes = [
     `${since ? `Since ${new Date(since).toISOString().slice(0, 16).replace("T", " ")}Z` : "All time"}; ${runs.length} run(s); est. cost ${money(total)} at API list prices (a subscription is not billed per token).`,
-    "time: active time, without pauses over 30 minutes. Antigravity (agy) runs count only when the dispatcher started them.",
+    "time: active time, without pauses over 30 minutes. Antigravity (agy) runs are not counted.",
     ...(rows.some((r) => r.unpriced) ? ["*: some tokens are for a model without a price; add it under stats.prices in .github/apm.yml."] : []),
   ];
   return rows.length ? [line(head), ...body.map(line), "", ...notes].join("\n") : `No agent runs found for this repository. ${notes[1]}`;

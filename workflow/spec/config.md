@@ -48,7 +48,7 @@ The profile layer is required: without an active profile, loading the config fai
 
 **Migration.** `apm-flow migrate` is a one-time import from v1, a dry run unless `--apply`:
 
-- `.github/apm.yml` (or nothing, when it is absent) becomes the local profile `default` (`--name` for another) and is made active. Repository facts found in it are listed, for a PR, and left out.
+- `.github/apm.yml` (or nothing, when it is absent) becomes the local profile `default` (`--name` for another) and is made active. Repository facts found in it are listed, for a PR, and left out. Retired keys are dropped with a note: `preMerge` and `postMerge` (landing only merges and cleans up), `dispatch.timeoutMinutes`, `dispatch.cooldownMinutes` and `dispatch` in `schedule.jobs` (the engine runs the loop); the note names the v1 `dispatch` launchd or systemd unit (`apm-flow.<owner>-<repo>.dispatch`) to remove by hand, since `apm-flow schedule` no longer knows that job.
 - `PAUSED_DISPATCH` becomes a `pause`; the quota guard's `PAUSED` a `pause` until its latest reset time still ahead (none ahead: not imported); `dispatch.json` provider cooldowns provider `pause`s until they end; `deferred.txt` `defer`s; `holds/` `hold`s (expired ones skipped); `override*.json` with an `until` ahead `override`s turning the quota guard off.
 - Each `running` line in `agents.md` and `previous/*/agents.md` (newest per issue or PR and role) becomes a run in state `lost` in the run registry ([engine.md](engine.md)).
 

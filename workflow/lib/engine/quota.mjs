@@ -9,8 +9,9 @@
 //      (by `engine`, reason `quota: …`, until the latest reset of the windows over it); once the windows are under it
 //      again, the engine removes its own quota pause. A pause the maintainer wrote is never touched.
 // Admission reads the same cache (providerStatus): a provider over the threshold, or over `quota.startWorkPercent` for
-// new work, is skipped for the next one in the role's list. A report older than USAGE_MAX_AGE_MS, or a provider Paseo
-// has no usage source for (CodeBuddy), counts as unknown: available.
+// new work, is skipped for the next one in the role's list. A report older than USAGE_MAX_AGE_MS, a provider Paseo
+// has no usage source for (CodeBuddy), or a failed fetch (status error, or no measured window) counts as unknown:
+// available, and never clears a quota pause.
 import path from "node:path";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { DISPATCH_ROLES } from "../protocol.mjs";
@@ -53,14 +54,17 @@ export const readUsage = (dir) => readJson(path.join(dir, USAGE), null);
 export const writeUsage = (dir, usage) => writeJson(path.join(dir, USAGE), usage);
 
 // The windows that apply to one APM target ("claude", "agy:gemini"): its Paseo provider's, narrowed for a pool with a
-// quotaGroup to the windows naming it. null when unknown (no report, no source, or too old).
+// quotaGroup to the windows naming it. null when unknown (no report, no source, a failed fetch, no measured window, or
+// too old).
 export function usageFor(config, usage, target, now = Date.now()) {
   const base = parseTarget(target).provider;
   const u = usage?.providers?.[PASEO_PROVIDER[base] ?? base];
-  if (!u || u.status === "unavailable") return null;
+  if (!u || u.status === "unavailable" || u.status === "error") return null;
   const at = Date.parse(u.fetchedAt || usage.at);
   if (!(now - at < USAGE_MAX_AGE_MS)) return null;
-  let windows = u.windows.filter((w) => typeof w.usedPct === "number" && !(w.resetsAt && Date.parse(w.resetsAt) <= now));
+  const measured = u.windows.filter((w) => typeof w.usedPct === "number");
+  if (!measured.length) return null;
+  let windows = measured.filter((w) => !(w.resetsAt && Date.parse(w.resetsAt) <= now));
   let group = null;
   try {
     group = resolveProvider(config, target).quotaGroup ?? null;
@@ -129,12 +133,15 @@ export function syncQuotaPauses(config, store, usage, now = Date.now()) {
 }
 
 // The tick step: read usage from the backend that reports it, cache it, sync the pauses. Without such a backend the
-// cached report (if fresh) still feeds admission. Returns { usage, pauses } or null.
+// cached report (if fresh) still feeds admission, as it does when the backend has no report (a Paseo daemon
+// without the usage RPC). Returns { providers, pauses } or null.
 export async function refreshQuota(engine) {
   const backend = Object.values(engine.backends || {}).find((b) => typeof b.usage === "function");
   if (!backend) return null;
   const now = engine.now();
-  const usage = normalizeUsage(await backend.usage(), now);
+  const report = await backend.usage();
+  if (!report) return null;
+  const usage = normalizeUsage(report, now);
   writeUsage(engine.dir, usage);
   const pauses = syncQuotaPauses(engine.config, engine.store, usage, now);
   return { providers: Object.keys(usage.providers), pauses };

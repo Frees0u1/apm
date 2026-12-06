@@ -49,14 +49,16 @@ export function editOverseer(dir, edit, now = Date.now()) {
 }
 
 // {ok, lock, other?, resumed?, busy?}.
-// mine: the id this overseer holds. If the claim still carries it (fresh or stale: nobody took over), it is refreshed.
+// mine: the id this overseer holds. If the claim still carries it (fresh or stale: nobody took over), or the claim was
+// taken by the same Paseo session (paseoAgentId), it is refreshed and keeps its id.
 // Otherwise a new claim is refused while another overseer is online, unless force (the maintainer's take-over); it gets
 // a new id. paseoAgentId replaces the recorded one; a refresh without one keeps it.
 export function claimOverseer(dir, { force = false, mine = null, now = Date.now(), host = os.hostname(), id = crypto.randomBytes(4).toString("hex"), paseoAgentId = null } = {}) {
   let result;
   const r = editOverseer(dir, (current) => {
     const at = new Date(now).toISOString();
-    if (mine && current?.id === mine) {
+    // The holder by id, or the same Paseo session again (its PASEO_AGENT_ID, after a context reset): a refresh.
+    if (current?.id && ((mine && current.id === mine) || (paseoAgentId && current.paseoAgentId === paseoAgentId))) {
       const lock = { ...current, seen: at, ...(paseoAgentId ? { paseoAgentId } : {}) };
       result = { ok: true, lock, resumed: true };
       return lock;

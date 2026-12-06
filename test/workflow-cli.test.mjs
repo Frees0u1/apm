@@ -90,7 +90,11 @@ test("cli: overseer start claims and prints the session's facts in one call; che
     assert.ok(Date.now() - started < 10_000, "overseer start returns within 10 s");
     for (const part of [/^overseer [0-9a-f]{8} online/, /^Profile +default/m, /^Briefs +to this session's agent paseo-ov/m, /^Quota/m, /^Rules\n {2}rule-\S+ +rule: Land docs-only PRs/m, /^Open decisions +none/m, /^Runs +none running/m, /^Summary +no snapshot yet/m]) assert.match(r.stdout, part);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "overseer.json"), "utf8")).paseoAgentId, "paseo-ov");
-    assert.equal(run("overseer", "start").status, 1, "a second session is refused while the first is online");
+    const again = run("overseer", "start");
+    assert.equal(again.status, 0, "the same Paseo session starting again resumes its claim");
+    assert.match(again.stdout, /online \(claim refreshed\)/);
+    const other = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "overseer", "start"], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "paseo-other" } });
+    assert.equal(other.status, 1, "a second session is refused while the first is online");
     assert.equal(run("overseer", "checkpoint").status, 0);
     const { requestDecision } = await import("../workflow/lib/engine/decisions.mjs");
     requestDecision(dir, { key: "run:x:lost", question: "Run x was lost twice.", options: [{ id: "A", label: "retry" }, { id: "B", label: "ask the maintainer" }] });
