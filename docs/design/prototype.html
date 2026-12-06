@@ -530,9 +530,9 @@ const byRole = (list) => [...list].sort((x, y) => ROLE_ORDER.indexOf(x.role) - R
 const byRing = (list) => [...list].sort((x, y) => rank(x) - rank(y));
 function avatarRow(list, n) {
   if (!list || !list.length) return '';
-  const all = withNames(byRing(list)), shown = all.length > 3 ? all.slice(0, 2) : all;
+  const all = withNames(byRing(list)), shown = all.length > 2 ? all.slice(0, 1) : all;
   const rest = all.length - shown.length;
-  return `<span class="avs">${shown.map((a) => avatar(a, '', n)).join('')}${rest ? `<button class="more ${all.slice(2).some((a) => a.status === 'attention') ? 'att' : ''}" aria-label="${all.length} agents on #${n}, show all">+${rest}</button>` : ''}</span>`;
+  return `<span class="avs">${shown.map((a) => avatar(a, '', n)).join('')}${rest ? `<button class="more ${all.slice(shown.length).some((a) => a.status === 'attention') ? 'att' : ''}" aria-label="${all.length} agents on #${n}, show all">+${rest}</button>` : ''}</span>`;
 }
 const AGENTS = {
   27: [{id:'c41d9e0a7f2b', role:'implementer', provider:'codex', status:'running', open:true, model:'gpt-5', since:'8m'},
@@ -582,7 +582,7 @@ const PRIMARY = { Backlog:'Ready', Triage:'Ready', PendingPick:'Start', Working:
 const primaryBtn = (n, st) => q.get('primary') === '0' ? '' : `<button class="pbtn" aria-label="Move #${n} to ${PRIMARY[st]}">${PRIMARY[st]}</button>`;
 const issueCard = ([n,t,ago,tag], st, extra='') => `<article class="card ${extra}" aria-label="#${n} ${t}">
   <a class="t">${t}</a>${chipRow(n)}
-  <div class="meta"><span class="ref">${tag||''}#${n}</span><span>·</span><span>${ago}</span><span class="grow"></span>
+  <div class="meta"><span class="ref">${tag||''}#${n} · ${ago}</span><span class="grow"></span>
   ${st === 'Working' ? avatarRow(AGENTS[n], n) : ''}
   ${extra.includes('pending') ? '<span class="muted">Moving…</span>' : `${primaryBtn(n, st)}<button class="move" aria-label="Move #${n}">Move${I('down','i14')}</button>`}</div></article>`;
 

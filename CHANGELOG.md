@@ -15,6 +15,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Task cards keep the meta row on one line in the wide view: on an issue card the agent avatar row caps at one avatar plus the `+N` chip (from three agents), and the `#N · age` text gives way first, so the primary button and `Move` no longer fall off the card (issue #98).
 - `apm-flow report parse` no longer reads a report left by an earlier run on the same issue or PR: it considers only trusted reports of the agent's role posted since its run started (`--since`, or the start time on its `agents.md` line), so a worker that exits without posting is recorded as missing (issue #115).
 - Bot identity fails closed. With `identity: app` (or `APM_IDENTITY=app`), the `gh` wrapper and git's `push`, `fetch`, `pull`, `clone` and `ls-remote` stop with a clear error when the GitHub App token cannot be minted, instead of running as your own login (issue #114).
 - `apm-flow identity token` reads only the `identity` setting, so an unknown config key or label group from a newer branch no longer blocks or silently empties it. An `identity` value other than `human` or `app` is an error.

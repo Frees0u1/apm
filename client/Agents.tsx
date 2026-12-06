@@ -200,7 +200,7 @@ export function AgentAvatar({ agent, size, cut }: { agent: CardAgent; size: numb
 
 /* ---------- The row on a card ---------- */
 
-export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCardTarget; refText: string; activeOnly?: boolean }) {
+export function AgentRow({ item, refText, activeOnly = false, max = 3, shrink = false }: { item: AgentCardTarget; refText: string; activeOnly?: boolean; max?: number; shrink?: boolean }) {
   const { c, touch } = useUi();
   const { list, press } = useCardAgents(item, activeOnly);
   const [listOpen, setListOpen] = useState(false);
@@ -208,7 +208,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
   // Looked up on every render, so the sheet follows the agent's status and closes when the agent leaves the card.
   const profile = profileId ? list.find((a) => a.id === profileId) ?? null : null;
   if (!list.length) return null;
-  const { shown, hidden } = visibleAgents(list);
+  const { shown, hidden } = visibleAgents(list, max);
   const size = touch ? 28 : 24;
   const more = hidden.length ? (
     <View style={{ height: size, minWidth: size, paddingHorizontal: 6, borderRadius: size / 2, backgroundColor: c.surface2, alignItems: "center", justifyContent: "center" }}>
@@ -239,7 +239,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
     );
   }
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 4, paddingRight: 6, paddingVertical: 4, flexShrink: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 4, paddingRight: 6, paddingVertical: 4, flexShrink: shrink ? 1 : 0, minWidth: shrink ? 0 : undefined, overflow: shrink ? "hidden" : undefined }}>
       {shown.map((a) => {
         const label = profileLabel(a, refText);
         return (

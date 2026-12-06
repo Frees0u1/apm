@@ -208,8 +208,10 @@ export function cardAgents(p: {
 export const issueCardAgents = (list: CardAgent[], inWorking: boolean): CardAgent[] =>
   inWorking || list.some((a) => a.status !== "idle") ? list : [];
 
-// Up to 3 avatars; from 4 agents, the first 2 and a +N chip.
-export const visibleAgents = <T>(list: T[]) => (list.length > 3 ? { shown: list.slice(0, 2), hidden: list.slice(2) } : { shown: list, hidden: [] as T[] });
+// Up to `max` avatar slots; one more agent than that shows the first `max - 1` avatars and a +N chip for the rest.
+// Issue cards pass a smaller `max` because their meta row also holds the stage chip and the primary action button.
+export const visibleAgents = <T>(list: T[], max = 3) =>
+  list.length > max ? { shown: list.slice(0, max - 1), hidden: list.slice(max - 1) } : { shown: list, hidden: [] as T[] };
 
 const STATE_WORD: Record<AgentStatus, string> = { running: "running", idle: "idle", attention: "needs input" };
 export const stateWord = (a: Pick<CardAgent, "status">) => STATE_WORD[a.status];

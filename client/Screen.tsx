@@ -420,11 +420,11 @@ function IssueCard(p: { issue: Issue; stage: string | null; working: boolean; bl
         <TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} />
         <IssueChips chips={issue.chips} />
         {p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, minHeight: 24 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 24 }}>
           {stage ? <StageChip label={stage} /> : null}
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number} · {age(issue.updatedAt)}</Meta>
           <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 18 : 12, marginLeft: "auto" }}>
-            <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
+            <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} max={2} shrink />
             {p.moving ? <Meta>Moving…</Meta> : (
               <>
                 {p.primary ? <Btn kind="primary" label={p.primary.label} a11y={`Move #${issue.number} to ${p.primary.to}`} onPress={p.onPrimary!} /> : null}
@@ -1427,7 +1427,7 @@ function Meta({ children, label, shrink }: { children: ReactNode; label?: string
   const { c } = useUi();
   return (
     <Text accessibilityLabel={label} numberOfLines={shrink ? 1 : undefined}
-      style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR, flexShrink: shrink ? 1 : undefined }}>
+      style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR, flexShrink: shrink ? 1 : undefined, minWidth: shrink ? 0 : undefined }}>
       {children}
     </Text>
   );

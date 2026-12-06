@@ -148,9 +148,11 @@ test("card: a clash suffix stays with its agent when statuses change; an errored
   assert.equal(err[0].status, "attention");
 });
 
-test("card: up to three avatars, else two and a +N chip", () => {
+test("card: up to three avatars, else two and a +N chip; a smaller max shows fewer", () => {
   assert.deepEqual(visibleAgents([1, 2, 3]), { shown: [1, 2, 3], hidden: [] });
   assert.deepEqual(visibleAgents([1, 2, 3, 4]), { shown: [1, 2], hidden: [3, 4] });
+  assert.deepEqual(visibleAgents([1, 2], 2), { shown: [1, 2], hidden: [] });
+  assert.deepEqual(visibleAgents([1, 2, 3], 2), { shown: [1], hidden: [2, 3] });
 });
 
 test("card: past agents stay next to active ones; PR matches its own number and linked issues", () => {
