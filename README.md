@@ -33,7 +33,7 @@ APM (Agent Program Manager) takes on the coordination work of a technical progra
 
 ## Highlights
 
-- **GitHub-native state machine.** Issues and PRs move through explicit GitHub labels from the backlog through design, implementation, review, or a blocker. A maintainer approves a specific commit.
+- **GitHub-native state machine.** Issues and PRs move through explicit GitHub labels from the backlog through design, implementation, review, or a blocker. A maintainer approves a specific commit. An issue marked `/verify` waits in the optional `Verifying` state after its merge until the live check is confirmed.
 - **Multi-agent orchestration across providers.** Use Claude Code, CodeBuddy Code (`codebuddy`), Codex, Antigravity CLI (`agy`), or a configured CLI. Set models, reasoning effort and quota pools by role (including `deployer`), with configurable fallback when a provider reaches its limit. `apm-flow spawn` and `apm-flow dispatch` share the same quota gate and cooldowns; a provider you name with `--provider` that is unavailable is an error, not a silent switch, and `--force` overrides it. Headless `agy` runs get per-role permission rules from `.github/apm/agy-settings.json`, including git access in linked worktrees with the sandbox on ([details](docs/headless-permissions.md)).
 - **Three rounds of review and a CI gate.** The implementer runs a self-review, independent review in parallel and a final self-review. `apm-flow ci` checks the pushed head before it goes to the maintainer.
 - **Issue hygiene stays visible without blocking delivery.** CI reports label and type problems in existing issues as a warning; code checks on pull requests remain blocking.

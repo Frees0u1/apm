@@ -391,6 +391,18 @@ test("Tasks columns: kit states in board order, PendingDesign folded into Workin
   assert.equal(issueStage(null, DEFAULT_STATES), null);
 });
 
+test("Verifying is an optional state: after PendingReview, entered by the lander, left to Working, PendingPick or Blocked", () => {
+  const V = [...DEFAULT_STATES, "Verifying"];
+  assert.deepEqual(boardColumns(V), ["PendingPick", "Working", "Blocked", "PendingReview", "Verifying", "Backlog", "Triage"]);
+  assert.deepEqual(boardColumns(DEFAULT_STATES), ["PendingPick", "Working", "Blocked", "PendingReview", "Backlog", "Triage"]);
+  const to = (from: string | null) => boardColumns(V).filter((s) => canMoveTo(from, s, V));
+  assert.deepEqual(to("Verifying"), ["PendingPick", "Working", "Blocked"]);
+  assert.equal(canMove("PendingReview", "Verifying", V), false); // the lander moves it, not the board
+  assert.equal(canMove("Working", "Verifying", V), false);
+  // A repository without the label keeps the kit's rules, and its own workflow still moves freely.
+  assert.equal(canMove("Backlog", "Working", DEFAULT_STATES), false);
+});
+
 test("Tasks moves follow the state machine in workflow/spec/states.md", () => {
   const K = DEFAULT_STATES;
   const to = (from: string | null) => boardColumns(K).filter((s) => canMoveTo(from, s, K));

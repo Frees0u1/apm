@@ -2,7 +2,10 @@
 
 import { hasMarker, PHASES, phaseOf } from "../../shared/markers.mjs";
 
-export const STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"];
+// Every state label the workflow knows. Verifying is optional: a repository whose label list lacks it still validates,
+// and nothing uses it there (workflow/spec/states.md section 1.2). The rest are required.
+export const STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked", "Verifying"];
+export const REQUIRED_STATES = STATES.filter((s) => s !== "Verifying");
 export const PR_STATES = ["Working", "PendingDesign", "PendingReview", "Blocked"];
 // The verifier's verdict on a PR's current head (group verdict, workflow/spec/labels.md); fixed names, like the states.
 export const VERDICT_LABELS = { pass: "Verdict:Pass", fail: "Verdict:Fail" };

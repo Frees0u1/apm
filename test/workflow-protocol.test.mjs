@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  agyEffortProblem, blockedReply, branchFor, commandPassesEffort, defaultDepthProblem, describeSize, DISPATCH_ROLES, effortForIssue, effortFromModel, modelChoice, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, parseRetryAt, isBlockerNote, pickIssue, phaseOf, resumeSignal, stateAfter, tickChecklist, userSignal,
+  agyEffortProblem, blockedReply, branchFor, commandPassesEffort, defaultDepthProblem, describeSize, DISPATCH_ROLES, effortForIssue, effortFromModel, modelChoice, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, parseRetryAt, isBlockerNote, pickIssue, phaseOf, REQUIRED_STATES, resumeSignal, STATES, stateAfter, tickChecklist, userSignal,
 } from "../workflow/lib/protocol.mjs";
 
 const opts = { maintainers: ["alice"], agents: ["claude", "codex"] };
@@ -129,6 +129,7 @@ test("modelFor: a mode label decides alone (its model or default); else size by 
 test("results and branches", () => {
   assert.equal(stateAfter("done"), null);
   assert.equal(stateAfter("awaiting-approval"), "PendingReview");
+  assert.ok(STATES.includes("Verifying") && !REQUIRED_STATES.includes("Verifying"));
   assert.equal(stateAfter("design-review"), "PendingDesign");
   assert.equal(stateAfter("whatever"), "Blocked");
   assert.equal(branchFor("agent/issue-", 12), "agent/issue-12");

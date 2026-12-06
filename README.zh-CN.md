@@ -33,7 +33,7 @@ APM（Agent Program Manager）承担技术项目经理（TPM）的协调工作�
 
 ## 亮点
 
-- **用 GitHub 跟踪每项工作的状态。** Issue 和 PR 通过标签流转，待派、进行中、设计评审、待审批和阻塞都能在 GitHub 上看见。维护者批准的是具体提交。
+- **用 GitHub 跟踪每项工作的状态。** Issue 和 PR 通过标签流转，待派、进行中、设计评审、待审批和阻塞都能在 GitHub 上看见。维护者批准的是具体提交。标了 `/verify` 的需求在合入后进入可选的 `Verifying` 状态，等实际环境验证确认后再关闭。
 - **不同智能体可以分工。** 你可以搭配 Claude Code、CodeBuddy Code（`codebuddy`）、Codex、Antigravity CLI（`agy`）或自定义 CLI，按角色（含 `deployer`）配置模型、推理档位和额度池。额度用完后可按配置切换。`apm-flow spawn` 与 `apm-flow dispatch` 共用同一套额度检查和冷却记录；用 `--provider` 指定的智能体若不可用会直接报错而不是悄悄换一个，可用 `--force` 强制放行。无头 `agy` 按角色使用 `.github/apm/agy-settings.json` 中的权限规则，包括在不关闭沙箱的前提下于链接 worktree 中使用 git（[详情](docs/headless-permissions.md)）。
 - **三轮评审，CI 通过才交给维护者。** 实现者先自审，再交给独立评审者并行检查，最后自己复查。`apm-flow ci` 等待推送的提交通过检查。每次智能体运行都带有唯一的运行 ID，先前运行留下的报告不会被当成当前运行的结果。
 - **Issue 规范问题会提示，但不挡交付。** CI 会报告现有 issue 的标签和类型问题，但不会因此阻塞代码检查和 PR 合入。

@@ -13,8 +13,9 @@ Every **open** issue carries exactly one state label. A **closed** issue carries
 | `PendingPick` | Ready for an agent to pick up | A maintainer, the overseer, a planning agent, the dispatcher (from `Backlog`) |
 | `Working` | An agent claimed it and is working | The dispatcher or the implementing agent |
 | `PendingDesign` | A design draft waits on a draft PR | The design agent |
-| `PendingReview` | A PR waits for approval, or a merged change is being verified | The implementing agent |
+| `PendingReview` | A PR waits for approval | The implementing agent |
 | `Blocked` | Waiting on a maintainer's input: a decision, a definition, access, configuration | Anyone, with a blocker comment (section 4) |
+| `Verifying` | Optional (section 1.2). The PR is merged; a live check a maintainer asked for (`/verify`) is still to be done before the issue counts as deployed | The lander, after the merge |
 
 Pull requests carry at most one of `Working`, `PendingDesign`, `PendingReview`, `Blocked` (set via `apm-flow pr-label <pr> <state|none>`), and none once merged or closed. A `Blocked` issue's open PR is labeled `Blocked` too (`apm-flow pr-label <pr> Blocked`), and the board shows a `Blocked` PR in `Working`, not `Pending merge` (even if approved). The board also treats an open PR as blocked, label or not, when an issue it links to is `Blocked`, and shows an approved PR queued behind another landing's merge lock (or fleet hold) with a "Queued" chip. When the maintainer unblocks the issue, the overseer clears `Blocked` on its open PR via `apm-flow pr-label <pr> <state>` (for example `Working` when resuming work, or `PendingReview` / `PendingDesign` when returning to review); `apm-flow audit` and `apm-flow labels check` report an open PR still labeled `Blocked` while its issue is not. Next to its state, an open PR may carry one verdict label, `Verdict:Pass` or `Verdict:Fail`: the verifier's verdict on its current head, set by the workflow and cleared when the head moves ([report.md](report.md#verdict-labels)).
 
@@ -39,6 +40,10 @@ stateDiagram-v2
   Blocked --> Working: reply after an agent got stuck (resume the phase)
   Blocked --> PendingPick: reply to a manual block
   PendingReview --> [*]: approved, merged, verified, closed
+  PendingReview --> Verifying: merged, a maintainer asked for /verify (section 1.2)
+  Verifying --> [*]: verified, closed
+  Verifying --> PendingPick: the check failed, fix needed
+  Verifying --> Working: the check failed, fix needed
   Triage --> [*]: recovered, closed
 ```
 
@@ -54,9 +59,12 @@ stateDiagram-v2
 | `Blocked` → `PendingPick` | dispatcher, overseer | a maintainer replied after the newest `apm:blocked`; the overseer clears `Blocked` on any open PR (`apm-flow pr-label <pr> <state>`) |
 | `Blocked` → resume | dispatcher, overseer | a maintainer replied after the newest `apm:needs-user` (an agent's phase marker); the overseer clears `Blocked` on its open PR (`apm-flow pr-label <pr> <state>`) |
 | `/reject` on a PR | dispatcher | close the PR, delete the branch, issue to `Triage` (the maintainer decides what next) |
-| close | lander | remove every state label |
+| close | lander | remove every state label (not when the issue goes to `Verifying`, section 1.2) |
+| merged → `Verifying` | lander | `apm-flow issue-state <n> Verifying` instead of closing, only for an issue marked `/verify` (section 1.2) |
+| `Verifying` → closed | maintainer, or the overseer once the check is confirmed | close the issue and remove `Verifying` |
+| `Verifying` → `PendingPick` / `Working` | maintainer, overseer | the live check failed: say what in a comment, then move it |
 
-**On the board.** The Tasks tab moves an issue only along this diagram, plus two steps from the table below: any state to `Blocked` (with the blocker comment, section 4) and `PendingReview` to `Triage` (as `/reject` does). An issue with no state can go to `Backlog`, `Triage` or `Blocked`. Moves to or from a state label outside these seven are not restricted, and a repository whose state labels do not include all seven moves freely. `PendingDesign` shows inside the `Working` column, so the board does not offer `Working` → `PendingDesign` (the design agent sets it); Move still offers `PendingDesign` → `Working`. The server checks the step on the issue's current labels, except for an issue with two state labels, which the move repairs. **Reply & unblock** moves to `board.unblockTo` as configured, without this check. Code: `canMove` and `moveRefusal` in `shared/contracts.ts`.
+**On the board.** The Tasks tab moves an issue only along this diagram, plus two steps from the table below: any state to `Blocked` (with the blocker comment, section 4) and `PendingReview` to `Triage` (as `/reject` does). It never moves an issue into `Verifying` (only the lander sets it, section 1.2). An issue with no state can go to `Backlog`, `Triage` or `Blocked`. Moves to or from a state label outside these seven (and the optional `Verifying`, section 1.2) are not restricted, and a repository whose state labels do not include all seven moves freely. `PendingDesign` shows inside the `Working` column, so the board does not offer `Working` → `PendingDesign` (the design agent sets it); Move still offers `PendingDesign` → `Working`. The server checks the step on the issue's current labels, except for an issue with two state labels, which the move repairs. **Reply & unblock** moves to `board.unblockTo` as configured, without this check. Code: `canMove` and `moveRefusal` in `shared/contracts.ts`.
 
 **A reply does not unblock by itself.** It only makes the issue eligible again. The agent that picks it up rereads every maintainer input and checks whether the newest "Needed" was answered. If not, it goes back to `Blocked` with a fresh blocker comment that says what it read and what is still missing.
 
@@ -73,6 +81,17 @@ Budget: at most `dispatch.maxImplementers` running, at most `dispatch.backlog.ma
 With `quota.startWorkPercent` set, new implementations from PendingPick and automatic Backlog promotions also require a provider below its effective start threshold. Reserved work stays queued. Watch continues polling for maintainer signals and worker completions and suppresses ready and pool wake-ups while the reserve is in effect.
 
 `apm-flow promote <n>` moves the issue to `PendingPick` and posts `<!-- apm:promoted -->` with one line: why, and the rank inputs. Then it is dispatched as usual.
+
+### 1.2 Verifying: merged, not yet verified
+
+Some work only counts once it is checked in the real environment after the merge (a deploy, an upgrade, a live check). `Verifying` holds such an issue after its PR merged.
+
+- **Optional.** It is a state label like the others, listed in the default catalog ([`workflow/templates/apm.example.yml`](../templates/apm.example.yml)). A repository that wants it adds the entry to its own `labels` list and runs `apm-flow labels sync` to create it; one whose `labels` list does not have it is still valid: `REQUIRED_STATES` in [`protocol.mjs`](../lib/protocol.mjs) leaves it out, and nothing uses it there. It is for issues only, never for a PR (a merged PR has no state).
+- **Which issues.** Only those a maintainer marked: the issue body or a maintainer's comment has a line that is exactly `/verify`. Every other issue closes at the merge as before.
+- **In.** The lander, after its post-merge steps ([landing.md](landing.md)): it posts `<!-- apm:done -->` listing what is still to verify, runs `apm-flow issue-state <n> Verifying`, leaves the issue open and reports `done`. Its PR ends with `Refs #<n>` instead of `Closes #<n>`, so the merge does not close the issue. The dispatcher's hand-back keeps `Verifying` on an open issue after a `done` land run instead of removing the state.
+- **Out.** Whoever confirms the check closes the issue and removes `Verifying`; a failed check goes back to `PendingPick` (or `Blocked` with a blocker comment) with a comment saying what failed. No agent role or report status exists for the check: it is a person's, or the overseer's after a person confirmed it.
+- **Checks.** An open `Verifying` issue is a state like any other: `apm-flow labels check` and `audit` need exactly one state label on it, and none once it is closed. Native Status (`nativeStatus`) shows it as `In review`, like a merged `PendingReview` issue.
+- **On the board.** A `Verifying` column after `PendingReview`, in its own color family (lime). The board does not move an issue into it; from it, Move offers `Working`, `PendingPick` and `Blocked`.
 
 ## 2. Markers
 
@@ -166,8 +185,9 @@ Every agent run ends with the report envelope defined in [report.md](report.md):
 |---|---|
 | `awaiting-approval`, `split` | `PendingReview` |
 | `design-review` | `PendingDesign` |
-| `done` | closed, no state |
-| `needs-user`, `failed`, or no valid report | `Blocked`, except that an issue the land run's merge closed stays closed without a state ([landing.md](landing.md) §2) |
+| `done` | closed, no state — except an issue marked `/verify`, which stays open in `Verifying` (section 1.2) |
+| `needs-user`, `failed` | `Blocked`, except that an issue the land run's merge closed stays closed without a state ([landing.md](landing.md) §2) |
+| no valid report | `Blocked`, except that an issue the land run's merge closed stays closed without a state ([landing.md](landing.md) §2), and an issue the land run left open in `Verifying` keeps that state (section 1.2) |
 
 ## 6. Branches and worktrees
 
