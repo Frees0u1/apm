@@ -341,13 +341,16 @@ export async function dispatch(config, { dryRun = false, force = false, doctor, 
       }
       const jobRole = agentRole(job);
       const gated = !["land", "reject", "requeue"].includes(job.phase);
+      const startWork = job.phase === "promote" || (job.phase === "implement" && !job.key);
       const readyIssue = job.phase === "implement" && !job.pr ? s.ready.find((i) => i.number === job.issue) || null : null;
       if (dryRun) {
+        let picked;
         if (gated && !force) {
-          const gate = evaluateQuotaGate(config, dir, jobRole, { now: now(), writePaused: false });
+          const gate = evaluateQuotaGate(config, dir, jobRole, { now: now(), writePaused: false, startWork });
           if (gate.status !== "ok") return log(`[dry-run] quota guard: ${gate.message}`);
+          picked = gate;
         }
-        const picked = pickDispatchProvider(config, dir, jobRole, { now: now(), force, allowSoftExceeded: job.phase === "land" });
+        picked ??= pickDispatchProvider(config, dir, jobRole, { now: now(), force, allowSoftExceeded: job.phase === "land" });
         if (!picked.provider && !["reject", "requeue"].includes(job.phase)) return log(`[dry-run] quota guard: paused: ${picked.reason}`);
         const previewTarget = picked.provider || roleProviders(config, jobRole)[0];
         const previewProvider = resolveProvider(config, previewTarget);
@@ -361,11 +364,12 @@ export async function dispatch(config, { dryRun = false, force = false, doctor, 
       // The quota guard stops new work only; landing and rejecting finish what the maintainer already decided.
       let picked;
       if (gated && !force) {
-        const gate = evaluateQuotaGate(config, dir, jobRole, { now: now(), writePaused: true });
+        const gate = evaluateQuotaGate(config, dir, jobRole, { now: now(), writePaused: true, startWork });
         if (gate.resumedFromPause) {
           if (state.notified) delete state.notified.quota;
           log(`quota recovered: PAUSED cleared, resuming dispatch on ${gate.provider}`);
         }
+        if (gate.status === "reserved") return log(`quota guard: ${gate.message}`);
         if (gate.status !== "ok") {
           notify("quota", "APM dispatcher paused", gate.message);
           return log(`quota guard: ${gate.message}`);

@@ -67,11 +67,12 @@ export async function spawnWorker(config, gh, opts, deps = {}) {
   }
   const job = spawnJob(opts);
   const role = agentRole(job);
+  const startWork = job.phase === "implement" && !job.pr;
   let picked = null;
   let name = providerName;
   if (!name) {
     // --force ignores quota thresholds and cooldowns, the same as `apm-flow dispatch --force`.
-    picked = selectProvider(config, dir, role, { ignoreQuota: force, ignoreCooldowns: force });
+    picked = selectProvider(config, dir, role, { ignoreQuota: force, ignoreCooldowns: force, startWork });
     if (!picked.provider && job.phase === "land" && !force) {
       const soft = selectProvider(config, dir, role, { ignoreQuota: true, ignoreCooldowns: false });
       if (soft.provider) picked = soft;
@@ -89,7 +90,7 @@ export async function spawnWorker(config, gh, opts, deps = {}) {
   // A provider named with --provider is held to the same quota and cooldown checks, and never swapped for another:
   // unavailable, it is an error that says why (landing ignores only the soft quota threshold, as in dispatch).
   if (providerName && !force) {
-    const st = providerQuotaStatus(config, dir, providerTarget, { ignoreQuota: job.phase === "land", probe: !dryRun });
+    const st = providerQuotaStatus(config, dir, providerTarget, { ignoreQuota: job.phase === "land", probe: !dryRun, startWork });
     if (!st.available) {
       const e = new Error(`cannot spawn ${role} on ${providerTarget}: ${st.detail}. Not switching to another provider. Wait for reset, run \`apm-flow quota resume --provider ${providerTarget}\`, pick another with \`--provider\`, omit \`--provider\` to choose automatically, or pass \`--force\` to ignore quota and cooldowns.`);
       e.code = "QUOTA_EXHAUSTED";

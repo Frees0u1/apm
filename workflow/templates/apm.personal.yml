@@ -29,5 +29,27 @@
 #   jobs: [report]
 # identity: app
 # appSlug: my-apm-bot
+#
+# Optional starting point for one Claude subscription. Merge these keys into your
+# existing sections. If you use this example, check dispatch.roles for overrides
+# that still route work to other providers.
+# dispatch:
+#   provider: claude
+#   providers: [claude]
+#   maxImplementers: 2
+# review:
+#   providers: [claude]
+#   maxReviewers: 1
+# quota:
+#   enabled: true
+#   startWorkPercent: 75
+# providers:
+#   claude:
+#     models: {S: standard, M: standard, default: M}
+#     efforts: {S: low, M: medium}
+#     roles: {reviewer: standard, verifier: standard}
+#
+# Choose the interactive overseer's model separately in its launcher or Paseo session.
+#
 # Create per-repository worker permissions with `apm-flow permissions init agy` (or claude or codex).
 # The permission profile lives outside the checkout and is shared by linked worktrees.

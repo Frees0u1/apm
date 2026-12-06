@@ -540,6 +540,57 @@ test("dispatch: land phase falls back to another lander provider on a runtime ra
   });
 });
 
+test("start-work quota reserve keeps pending work queued without globally pausing", async () => {
+  await withTempRepo(async (root, dir) => {
+    const now = Date.now();
+    const quota = { enabled: true, pausePercent: 90, startWorkPercent: 75 };
+    const cfg = makeSingleConfig(root, { quota });
+    const issue = { number: 73, title: "Work", labels: [{ name: "PendingPick" }, { name: "Size:S" }] };
+    const gh = { openIssues: () => [issue], openPrs: () => [], issueItems: () => [], json: () => issue };
+    const cacheUsage = (usedPercent) => writeJson(path.join(dir, "quota-claude.json"), {
+      provider: "claude", windows: [{ name: "5h", usedPercent }], error: null, readAt: now,
+    });
+    cacheUsage(75);
+    assert.equal(evaluateQuotaGate(cfg, dir, "implementer").status, "ok");
+    assert.equal(evaluateQuotaGate(cfg, dir, "implementer", { startWork: true }).status, "reserved");
+    assert.equal(evaluateQuotaGate(makeSingleConfig(root), dir, "implementer", { startWork: true }).status, "ok");
+    assert.ok(!fs.existsSync(path.join(dir, "PAUSED")));
+
+    const multi = makeConfig(root, {
+      quota, dispatch: { roles: { implementer: ["claude", "agy:gemini"] } },
+    });
+    writeJson(path.join(dir, "quota-agy.json"), {
+      provider: "agy", windows: [{ name: "gemini:5h", group: "gemini", usedPercent: 50 }], error: null, readAt: now,
+    });
+    assert.equal(evaluateQuotaGate(multi, dir, "implementer").provider, "claude");
+    assert.equal(evaluateQuotaGate(multi, dir, "implementer", { startWork: true }).provider, "agy:gemini");
+
+    const log = [];
+    await dispatch(cfg, { dryRun: true, deps: { gh, now: () => now, log: (line) => log.push(line) } });
+    assert.ok(log.some((line) => line.includes("new work deferred")));
+
+    const spawn = (extra) => spawnWorker(cfg, gh, {
+      id: "ov1", issue: 73, phase: "implement", dryRun: true, ...extra,
+    }, { currentClaim: () => ({ id: "ov1" }) });
+    await assert.rejects(spawn({}), { code: "QUOTA_EXHAUSTED" });
+    await assert.rejects(spawn({ provider: "claude" }), { code: "QUOTA_EXHAUSTED" });
+    assert.equal((await spawn({ phase: "revise", pr: 74 })).provider, "claude");
+    assert.equal((await spawn({ force: true })).provider, "claude");
+
+    let passes = 0;
+    const wake = await watch(cfg, gh, [], {
+      intervalMs: 1, now: () => now,
+      guard: () => {
+        if (++passes === 2) cacheUsage(74);
+        if (passes > 2) throw new Error("Watch did not wake below the start threshold");
+      },
+    });
+    assert.equal(passes, 2);
+    assert.equal(wake, "ready to dispatch: #73");
+    assert.ok(!fs.existsSync(path.join(dir, "PAUSED")));
+  });
+});
+
 test("watch: wakes once when entering pause, sleeps while paused, and wakes on quota recovery", async () => {
   await withTempRepo(async (root, dir) => {
     let clock = Date.parse("2026-12-05T14:00:00Z");
