@@ -64,7 +64,7 @@ test("stageOf: a blocked PR waits on the maintainer, an approved PR behind anoth
 
 test("approvalConfirmation: missing verifier verdict warns on regular and self-approval", () => {
   const sha = "3f9c1e2abcdef1234567890";
-  const regular = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: "none" }, sha);
+  const regular = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: "none", headSha: sha }, sha);
   assert.deepEqual(regular, {
     warning: true,
     notice: "No verifier verdict for this commit",
@@ -76,7 +76,7 @@ test("approvalConfirmation: missing verifier verdict warns on regular and self-a
     actionKind: "approve",
   });
 
-  const own = approvalConfirmation({ number: 135, draft: false, mine: true, selfApprove: "/approve", verdict: "none" }, sha);
+  const own = approvalConfirmation({ number: 135, draft: false, mine: true, selfApprove: "/approve", verdict: "none", headSha: sha }, sha);
   assert.deepEqual(own, {
     warning: true,
     notice: "No verifier verdict for this commit",
@@ -87,11 +87,19 @@ test("approvalConfirmation: missing verifier verdict warns on regular and self-a
     confirmA11y: "Approve anyway: comment /approve on your PR #135 at commit 3f9c1e2 (no verifier verdict)",
     actionKind: "own",
   });
+
+  // Summary loaded a newer head commit than the PR card's passing verdict: treat as no verdict.
+  const newerSha = "bbb2222abcdef1234567890";
+  const stalePass = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: "pass", headSha: sha }, newerSha);
+  assert.equal(stalePass.warning, true);
+  assert.equal(stalePass.sha7, "bbb2222");
+  assert.equal(stalePass.confirmKind, "warning");
+  assert.equal(stalePass.confirmLabel, "Approve anyway");
 });
 
 test("approvalConfirmation: passing verdict, verdicts disabled, and draft design Accept keep accent confirmation", () => {
   const sha = "3f9c1e2abcdef1234567890";
-  const passed = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: "pass" }, sha);
+  const passed = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: "pass", headSha: sha }, sha);
   assert.deepEqual(passed, {
     warning: false,
     notice: null,
@@ -103,7 +111,7 @@ test("approvalConfirmation: passing verdict, verdicts disabled, and draft design
     actionKind: "approve",
   });
 
-  const passedOwn = approvalConfirmation({ number: 135, draft: false, mine: true, selfApprove: "/approve", verdict: "pass" }, sha);
+  const passedOwn = approvalConfirmation({ number: 135, draft: false, mine: true, selfApprove: "/approve", verdict: "pass", headSha: sha }, sha);
   assert.deepEqual(passedOwn, {
     warning: false,
     notice: null,
@@ -115,18 +123,18 @@ test("approvalConfirmation: passing verdict, verdicts disabled, and draft design
     actionKind: "own",
   });
 
-  const verdictsOff = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: null }, sha);
+  const verdictsOff = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: null, headSha: sha }, sha);
   assert.equal(verdictsOff.warning, false);
   assert.equal(verdictsOff.confirmKind, "accent");
   assert.equal(verdictsOff.confirmLabel, "Approve 3f9c1e2");
 
-  const verdictsOffOwn = approvalConfirmation({ number: 135, draft: false, mine: true, selfApprove: "/approve", verdict: null }, sha);
+  const verdictsOffOwn = approvalConfirmation({ number: 135, draft: false, mine: true, selfApprove: "/approve", verdict: null, headSha: sha }, sha);
   assert.equal(verdictsOffOwn.warning, false);
   assert.equal(verdictsOffOwn.confirmKind, "accent");
   assert.equal(verdictsOffOwn.confirmLabel, "Comment /approve");
   assert.equal(verdictsOffOwn.actionKind, "own");
 
-  const draftDesign = approvalConfirmation({ number: 135, draft: true, mine: false, selfApprove: null, verdict: "none" }, sha);
+  const draftDesign = approvalConfirmation({ number: 135, draft: true, mine: false, selfApprove: null, verdict: "none", headSha: sha }, sha);
   assert.deepEqual(draftDesign, {
     warning: false,
     notice: null,

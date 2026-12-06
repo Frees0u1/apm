@@ -74,8 +74,10 @@ export type ApprovalConfirm = {
 // Two-step confirmation on a To review PR card: warn when a code PR has no verifier verdict
 // (in a repository with verdicts enabled), while keeping the standard accent confirmation for
 // Verification passed, repositories with verdicts off (verdict === null), and draft design Accept.
+// When headSha differs from pr.headSha (e.g. Summary fetched a newer commit), pr.verdict is for the
+// older commit so the current head has no verdict yet.
 export function approvalConfirmation(
-  pr: Pick<Pr, "number" | "draft" | "mine" | "selfApprove" | "verdict">,
+  pr: Pick<Pr, "number" | "draft" | "mine" | "selfApprove" | "verdict" | "headSha">,
   headSha: string,
 ): ApprovalConfirm {
   const sha7 = headSha.slice(0, 7);
@@ -83,7 +85,8 @@ export function approvalConfirmation(
   const own = pr.mine;
   const comment = !design && own ? (pr.selfApprove || null) : null;
   const actionKind = design ? "accept" : own ? "own" : "approve";
-  if (!design && pr.verdict === "none") {
+  const verdict = pr.verdict !== null && headSha !== pr.headSha ? "none" : pr.verdict;
+  if (!design && verdict === "none") {
     return {
       warning: true,
       notice: "No verifier verdict for this commit",

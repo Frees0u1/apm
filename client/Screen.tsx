@@ -645,14 +645,14 @@ function PrCardBody({ pr }: { pr: Pr }) {
     onError: (e) => { if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] }); },
     onSettled: () => { setConfirmSha(null); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
   });
+  const confirm = approvalConfirmation(pr, activeSha);
   useEffect(() => {
-    if (!confirming || mut.isPending) return;
+    if (!confirming || confirm.warning || mut.isPending) return;
     const t = setTimeout(() => setConfirmSha(null), 5000);
     return () => clearTimeout(t);
-  }, [confirming, mut.isPending]);
+  }, [confirming, confirm.warning, mut.isPending]);
   const check = CHECKS[pr.checks];
   const stale = mut.error && isStale(mut.error);
-  const confirm = approvalConfirmation(pr, activeSha);
   const stage = stageOf(pr);
   const verb = design ? "Accept" : "Approve";
   // The state pill is left out where the column already says it: PendingReview or PendingDesign in To review, and
