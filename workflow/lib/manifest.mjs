@@ -21,6 +21,7 @@ export const MANIFEST = {
   setup: e(["admin", "gh-write", "install"], NONE),
   init: e(["admin", "write"], NONE),
   config: read,
+  repos: read,
   profile: e(["read"], ALL, { use: admin, new: admin, set: admin, unset: admin, edit: admin, save: admin }),
   override: e(["read"], ALL, { add: e(["state"], OVERSEER), rm: e(["state"], OVERSEER) }),
   pause: e(["state"], OVERSEER),

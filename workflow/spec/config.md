@@ -54,6 +54,12 @@ The profile layer is required: without an active profile, loading the config fai
 
 With `--apply` it backs the old file up under `…/repos/<owner>/<repo>/backup/`, writes the profile, makes it active, records the entries and creates the runs. It never deletes or edits the old files, nothing reads them after the import, and running it again changes nothing; a different profile of the same name needs `--force`. Before writing anything it checks that the config would be valid with the new profile active. A repository whose facts (`maintainers`, `labels`, ...) live only in `.github/apm.yml` fails that check: the dry run lists it as `blocked:` and `--apply` refuses, until the facts are moved into `.github/apm.example.yml` by PR.
 
+### Machine repository registry
+
+`apm-flow` keeps a machine-level registry of configured APM repositories at `${XDG_CONFIG_HOME:-~/.config}/apm/repositories.json` (mode `0600`, beside the per-repository permission profiles). Each entry records only the repository `slug`, its canonical primary checkout `path` (linked worktrees normalize to their primary checkout) and `lastSeen` timestamp — never secrets. `apm-flow init` and `apm-flow setup` register the current repository, and repo-scoped CLI commands refresh its entry on use (best-effort, so read-only environments are never blocked).
+
+`apm-flow repos [list] [--json] [--scan <dir>]...` enumerates APM repositories from any working directory without modifying any discovered checkout. It validates registered checkouts, optionally scans one or more root directories (repeat `--scan <dir>` for multiple roots, read-only) for git checkouts containing `.github/apm.example.yml` or `.github/apm.yml`, and de-duplicates results by slug (registry entries take precedence over scanned entries). With `--json`, it outputs `{ repos: [{ slug, path, source, lastSeen }], skipped: [{ slug, path, source, reason }] }`, where `source` is `"registry"` or `"scan"`. Missing, moved, non-git, or unconfigured checkouts are reported in `skipped` and do not fail the command.
+
 Every key is optional except `maintainers` and `labels`.
 
 | Key | Default | Meaning |
