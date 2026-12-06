@@ -75,7 +75,7 @@ Select your repositories in the board after installing it. See the [board guide 
 |---|---|
 | Installation, upgrades and troubleshooting | [Setup](docs/setup.md) |
 | Issue states, review, verification and landing | [Workflow](docs/workflow.md) |
-| Models, quota, concurrency and repository settings | [Configuration](docs/configuration.md) |
+| Models, quota, concurrency and repository settings | [Configuration](docs/configuration.md) · [Single Claude subscription and quota reserve](docs/configuration.md#single-claude-subscription) |
 | Overseer, watch, scheduled dispatch and stats | [Running the agents](docs/overseer.md) |
 | Headless permissions and bot attribution | [Permissions](docs/headless-permissions.md), [GitHub App](docs/bot-identity.md) |
 | Design review and Figma | [Design review](docs/figma-design-review.md) |

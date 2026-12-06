@@ -22,6 +22,38 @@ dispatch: {provider: codex, maxImplementers: 3}
 designSkills: {primary: oil-ui, secondary: [oil-motion-effect]}
 ```
 
+## Single Claude subscription
+
+If Claude is your only worker provider, start with two concurrent implementers and one independent reviewer per PR in the second review round. Merge these settings into your existing `.github/apm.yml`.
+
+```yaml
+dispatch:
+  provider: claude
+  providers: [claude]
+  maxImplementers: 2
+review:
+  providers: [claude]
+  maxReviewers: 1
+quota:
+  enabled: true
+  startWorkPercent: 75
+providers:
+  claude:
+    models: {S: standard, M: standard, default: M}
+    efforts: {S: low, M: medium}
+    roles: {reviewer: standard, verifier: standard}
+```
+
+Under the built-in Claude tiers, S runs on Sonnet with low effort. M and unsized work run on Sonnet with medium effort. The reviewer and verifier also use Sonnet. Check `apm-flow config` for any inherited `dispatch.roles` entries that send work to other providers, and use `apm-flow model <issue|role> --provider claude --json` to check the model and effort.
+
+At 75% in any quota window, that provider stops taking new implementations, including PendingPick work. Existing work can continue under the usual quota and cooldown rules. Run `apm-flow quota --start-work` to check whether a new implementation can start. Automatic Backlog promotion must also meet its own quota threshold. If you omit `startWorkPercent`, or set it to `null`, new work uses the general quota threshold.
+
+Choose the interactive overseer's model in the launcher or Paseo session. Haiku with low effort is a starting point for routine coordination. Landing normally inherits the implementer's model.
+
+When resuming an implementation that stopped before opening a PR, add `--continue` to `apm-flow spawn --phase implement`. This applies the ordinary quota and cooldown rules.
+
+## Other configuration
+
 **Design skills are recommended, never required.** `designSkills` names one primary skill that leads `Design` work and up to two secondary ones; the kit recommends only `oil-ui`, and a repository puts its recommendation in `.github/apm.example.yml` (this one: `oil-ui`). The design agent uses those that are installed and designs without them otherwise. `apm-flow doctor` warns (`design.skills`) when one is missing for the dispatch provider, and the overseer then asks you once whether to install it.
 
 **Models, pools, reasoning effort, multi-provider routing and quota fallback.** Each provider names models as tiers (`light`, `standard`, `deep`), optional reasoning `efforts` (`low`, `medium`, `high`, `xhigh`, `max`), and optional **quota pools** (`providers.<name>.pools.<pool>`) when one CLI tracks separate quota buckets (for example `agy:gemini` and `agy:claude-gpt`, each with its own `S` / `M` / `L` candidate model lists). Before creating an agent, the overseer checks `apm-flow quota --role <role>` (to pick the active provider/pool or fall back down the role's configured list when a provider is over quota or in runtime cooldown) and `apm-flow model <issue|role> --provider <target> --json` (which returns the candidate model list, default effort and `sizeFrom`: whether the size came from a label, a mode label or `models.default`; the overseer may override `--effort` based on task complexity). It runs that check for **every** issue it dispatches, and reads and labels an issue without a `Size:` label (S, M or L) before starting it; `apm-flow pool` marks such issues `[no Size label]`. Size picks the model list, `efforts` picks the reasoning depth: unsized work runs as `M` (built-in `models.default: M`, which on Claude is opus then sonnet at `efforts.M: medium` and on `agy:gemini` is `gemini-4-neon-medium` then `gemini-4-neon-high` — the same model list and effort a `Size:M` issue gets), never the deepest setting by accident, and `apm-flow doctor` warns when a worker's `models.default` starts deeper than its `M` entry. Built-in `agy` commands do not pass `--effort` because `agy` model names already encode depth (e.g. `gemini-4-neon-medium`); `apm-flow model` reports the effort implied by the chosen model name, and `apm-flow doctor` warns (`agy.effort.<target>`) if a configured `agy` command passes `--effort` together with a depth-suffixed model. The lander calls back the PR's original implementer and keeps its provider, pool and model, unless that provider hits a runtime limit: then the lander falls back down the `lander` role's list. Every headless `agy` run gets its role's permission rules from the repository's `.github/apm/agy-settings.json` ([Headless permissions](headless-permissions.md)), so a second maintainer or a new machine needs no hand-edited `~/.gemini` file. Set `dispatch.providers` and `dispatch.roles` in your `.github/apm.yml`, and adjust quota thresholds directly with `apm-flow quota set`:

@@ -80,6 +80,7 @@ schedule:
 quota:
   enabled: false
   pausePercent: 90
+  # startWorkPercent: 75  # Optional earlier stop for starting new implementation work.
 
 # Round two of apm-polish-pr: independent reviewers in parallel, planned by `apm-flow review plan`.
 # providers: who reviews, round-robin in this order ([] = dispatch.provider, then every provider configured below).

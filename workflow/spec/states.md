@@ -70,6 +70,8 @@ Candidates are ranked by priority (catalog order, none last), then type (`issueT
 
 Budget: at most `dispatch.maxImplementers` running, at most `dispatch.backlog.maxPerRun` promoted per run (default: the cap), and only while every quota window is below `dispatch.backlog.quotaPercent` (default 70, under `quota.pausePercent`), so work in flight keeps headroom. With the quota guard off or the quota unreadable, only the cap applies, and `apm-flow pool` says so. `dispatch.backlog.enabled: false` turns it off.
 
+With `quota.startWorkPercent` set, new implementations from PendingPick and automatic Backlog promotions also require a provider below its effective start threshold. Reserved work stays queued. Watch continues polling for maintainer signals and worker completions and suppresses ready and pool wake-ups while the reserve is in effect.
+
 `apm-flow promote <n>` moves the issue to `PendingPick` and posts `<!-- apm:promoted -->` with one line: why, and the rank inputs. Then it is dispatched as usual.
 
 ## 2. Markers

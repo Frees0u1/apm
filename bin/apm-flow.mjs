@@ -122,7 +122,7 @@ Work
                                             whenever it stops; --fleet (from the preMerge steps) also stops spawn
                                             and dispatch and waits until no other agent runs. Exit 3 on timeout
                                             (default 30); a lock not refreshed for 2 hours is ignored
-  spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>]
+  spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>] [--continue]
         [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run] [--force]
                                             the overseer's way to start a worker from the shell: the run dispatch
                                             would make (worktree, prompt, model, permissions), detached so it
@@ -160,7 +160,7 @@ Work
   report template --role <r> --status <s> [--issue <n>] [--pr <n>] [--head <sha>]
                                             print a valid apm-report block to fill in (--head: the PR head
                                             a verifier checked; required in its pass and fail)
-  quota [check] [--role <role>] [--provider <name>] [--json]
+  quota [check] [--role <role>] [--provider <name>] [--start-work] [--json]
                                             check quota and cooldowns across participating providers and print the active (or fallback) provider
   quota set [--enabled true|false] [--pause <1-100>] [--backlog <1-100>] [--provider <name>]
                                             update quota settings in your personal .github/apm.yml directly
@@ -237,7 +237,7 @@ const FLAGS = {
   "hold list": { "--json": false },
   overseer: { "--force": false, "--id": true },
   "merge-lock": { "--pr": true, "--issue": true, "--fleet": false, "--timeout": true },
-  spawn: { "--id": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--brief-file": true, "--dry-run": false, "--force": false },
+  spawn: { "--id": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--brief-file": true, "--dry-run": false, "--force": false, "--continue": false },
   "identity facts": { "--slug": true },
   "identity guide": { "--name": true, "--org": true },
   "identity prompt": { "--name": true, "--org": true },
@@ -254,8 +254,8 @@ const FLAGS = {
   "report post": { "--pr": true, "--issue": true, "--run": true },
   "report start": { "--issue": true, "--pr": true, "--role": true, "--agent": true, "--provider": true, "--run": true },
   "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true, "--head": true },
-  quota: { "--role": true, "--provider": true, "--json": false },
-  "quota check": { "--role": true, "--provider": true, "--json": false },
+  quota: { "--role": true, "--provider": true, "--start-work": false, "--json": false },
+  "quota check": { "--role": true, "--provider": true, "--start-work": false, "--json": false },
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
   "quota resume": { "--hours": true, "--provider": true, "--dispatch": false, "--json": false },
   review: { "--base": true, "--json": false },
@@ -1113,11 +1113,12 @@ async function main() {
       if (effort != null && !EFFORT_LEVELS.includes(effort)) fail(`--effort is one of ${EFFORT_LEVELS.join(", ")}`);
       const briefFile = option("--brief-file", null);
       const brief = briefFile == null ? "" : briefFile === "-" ? readStdin() : fs.readFileSync(briefFile, "utf8");
-      const usageLine = "spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>] [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run] [--force]";
+      const usageLine = "spawn --id <overseer id> --issue <n> [--pr <n>] [--phase implement|revise|land] [--provider <p>] [--model <m>] [--effort <level>] [--brief-file <path|->] [--dry-run] [--force] [--continue]";
       try {
         const r = await spawnWorker(config, gh, {
           id: option("--id", null), issue: num("--issue"), pr: num("--pr"), phase: option("--phase", "implement"),
-          provider: option("--provider", null), model: option("--model", null), effort, brief, dryRun: flag("--dry-run"), force: flag("--force"), editLedger,
+          provider: option("--provider", null), model: option("--model", null), effort, brief,
+          dryRun: flag("--dry-run"), force: flag("--force"), continuation: flag("--continue"), editLedger,
         });
         const fallbackNote = r.fallback ? ` (fallback: ${r.fallbackReason})` : "";
         if (r.pid == null) return console.log(`[dry-run] ${r.ref} ${r.role} on ${r.provider}${fallbackNote} (model ${r.model}, effort ${r.effort}; ${r.size}) in ${r.cwd}\n${JSON.stringify(r.args)}`);
@@ -1173,7 +1174,12 @@ async function main() {
     }
     case "pool": {
       const { config, gh } = ctx();
-      const { items, notes } = pool(config, gh, backlogBudget(config, stateDir(config.root)));
+      const dir = stateDir(config.root);
+      if (config.quota.startWorkPercent != null) {
+        const gate = evaluateQuotaGate(config, dir, "implementer", { startWork: true, writePaused: false });
+        if (gate.status === "reserved") return console.log(gate.message);
+      }
+      const { items, notes } = pool(config, gh, backlogBudget(config, dir));
       return [...items, ...notes].forEach((l) => console.log(l));
     }
     case "promote": {
@@ -1395,9 +1401,11 @@ async function main() {
         return;
       }
       const role = option("--role", "implementer");
+      const startWork = flag("--start-work");
       const action = positional(1)[0] || "check";
       if (action !== "check") fail("quota [check|set|resume]");
       if (!DISPATCH_ROLES.includes(role)) fail(`--role must be one of: ${DISPATCH_ROLES.join(", ")}`);
+      if (startWork && role !== "implementer") fail("--start-work applies only to new implementers");
       if (prov) {
         try {
           resolveProvider(config, prov);
@@ -1416,7 +1424,7 @@ async function main() {
       }
       const formatCheckedJson = (c) => ({ ...c, resetsAt: c.resetsAt ? new Date(c.resetsAt).toISOString().replace(/\.\d+Z$/, "Z") : null });
       if (prov) {
-        const st = providerQuotaStatus(config, dir, prov);
+        const st = providerQuotaStatus(config, dir, prov, { startWork });
         const gate = st.available ? "ok" : `paused: ${prov} (${st.detail})`;
         if (json) {
           console.log(JSON.stringify({
@@ -1431,7 +1439,7 @@ async function main() {
         }
         return process.exit(st.available ? 0 : 3);
       }
-      const gate = evaluateQuotaGate(config, dir, role);
+      const gate = evaluateQuotaGate(config, dir, role, { startWork });
       const earliestIso = gate.earliestResetAt ? new Date(gate.earliestResetAt).toISOString().replace(/\.\d+Z$/, "Z") : null;
       if (json) {
         console.log(JSON.stringify({

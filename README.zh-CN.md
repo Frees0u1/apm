@@ -77,7 +77,7 @@ paseo plugin install git:Frees0u1/apm
 |---|---|
 | 安装、升级和排查 | [安装指南](docs/setup.md) |
 | 任务状态、评审、验证与合入 | [工作流](docs/workflow.md) |
-| 模型路由、额度、并发和仓库配置 | [配置](docs/configuration.md) |
+| 模型路由、额度、并发和仓库配置 | [配置](docs/configuration.md) · [单个 Claude 订阅的配置与停派线](docs/configuration.md#single-claude-subscription) |
 | 监工、watch、后台调度和统计 | [运行智能体](docs/overseer.md) |
 | 后台运行权限与机器人身份 | [权限](docs/headless-permissions.md)、[GitHub App](docs/bot-identity.md) |
 | 设计评审与 Figma | [设计评审](docs/figma-design-review.md) |

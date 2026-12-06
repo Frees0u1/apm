@@ -197,8 +197,9 @@ export function currentQuota(config, dir, maxAgeMs = 10 * 60_000, target = confi
   return base === "agy" || p.quotaGroup ? filterAgyQuota(raw, p) : raw;
 }
 
-export function providerQuotaStatus(config, dir, target, { maxAgeMs = 10 * 60_000, now = Date.now(), probe = true, ignoreQuota = false, ignoreCooldowns = false, cooldownState = null } = {}) {
-  const { enabled, pausePercent } = quotaSettingsFor(config, target);
+export function providerQuotaStatus(config, dir, target, { maxAgeMs = 10 * 60_000, now = Date.now(), probe = true, ignoreQuota = false, ignoreCooldowns = false, cooldownState = null, startWork = false } = {}) {
+  const { enabled, pausePercent: generalLimit } = quotaSettingsFor(config, target);
+  const pausePercent = startWork ? Math.min(generalLimit, config.quota.startWorkPercent ?? generalLimit) : generalLimit;
   const cd = ignoreCooldowns ? null : activeCooldownFor(cooldownState ?? readProviderCooldowns(dir, now), target);
   if (!enabled) {
     if (cd) {
@@ -258,14 +259,14 @@ export function formatExhaustion(checked, now = Date.now()) {
 
 // Picks the first participating provider for `role` that has quota headroom and no active cooldown; falls back down
 // the role's configured provider list before pausing. Returns { provider, fallback, reason, earliestResetAt, checked }.
-export function selectProvider(config, dir, role = "implementer", { maxAgeMs = 10 * 60_000, now = Date.now(), probe = true, exclude = null, ignoreQuota = false, ignoreCooldowns = false } = {}) {
+export function selectProvider(config, dir, role = "implementer", { maxAgeMs = 10 * 60_000, now = Date.now(), probe = true, exclude = null, ignoreQuota = false, ignoreCooldowns = false, startWork = false } = {}) {
   const candidates = roleProviders(config, role);
   const skipSet = exclude ? new Set(exclude) : null;
   const liveCooldowns = readProviderCooldowns(dir, now);
   const checked = candidates.map((name) => {
     const excluded = Boolean(skipSet?.has(name));
     const st = providerQuotaStatus(config, dir, name, {
-      maxAgeMs, now, probe,
+      maxAgeMs, now, probe, startWork,
       ignoreQuota: excluded ? false : ignoreQuota,
       ignoreCooldowns: excluded ? false : ignoreCooldowns,
       cooldownState: excluded || !ignoreCooldowns ? liveCooldowns : { cooldowns: {}, legacyUntil: 0 },
@@ -298,7 +299,7 @@ function writePausedFile(pausedFile, why, now) {
 
 // Re-checks quotas and cooldowns even when PAUSED already exists: auto-clears PAUSED as soon as any provider recovers,
 // and writes/updates PAUSED with every provider tried, why each was skipped, and the earliest reset time when exhausted.
-export function evaluateQuotaGate(config, dir, role = "implementer", { now = Date.now(), maxAgeMs = 10 * 60_000, writePaused = true } = {}) {
+export function evaluateQuotaGate(config, dir, role = "implementer", { now = Date.now(), maxAgeMs = 10 * 60_000, writePaused = true, startWork = false } = {}) {
   const pausedFile = path.join(dir, "PAUSED");
   const wasPaused = fs.existsSync(pausedFile);
   const candidates = roleProviders(config, role);
@@ -312,9 +313,12 @@ export function evaluateQuotaGate(config, dir, role = "implementer", { now = Dat
   if (sel.provider) {
     const canClearGlobal = wasPaused && (role === "implementer" || Boolean(selectProvider(config, dir, "implementer", { maxAgeMs, now }).provider));
     if (writePaused && canClearGlobal) fs.rmSync(pausedFile, { force: true });
+    const available = startWork && config.quota.startWorkPercent != null
+      ? selectProvider(config, dir, role, { maxAgeMs, now, startWork: true }) : sel;
     return {
-      status: "ok", message: "ok", provider: sel.provider, fallback: sel.fallback,
-      resumedFromPause: canClearGlobal, earliestResetAt: null, reason: sel.reason, checked: sel.checked,
+      status: available.provider ? "ok" : "reserved",
+      message: available.provider ? "ok" : `new work deferred: ${available.reason}`,
+      ...available, resumedFromPause: canClearGlobal,
     };
   }
   const shouldWriteGlobal = writePaused && (role === "implementer" || !selectProvider(config, dir, "implementer", { maxAgeMs, now }).provider);
@@ -532,13 +536,15 @@ export async function watch(config, gh, exclude, { intervalMs = 120_000, guard =
       continue;
     }
     const handled = new Set([...numbersIn(path.join(dir, "handled.txt")), ...numbersIn(path.join(dir, "deferred.txt"))]);
-    const fresh = s.ready.filter((i) => !handled.has(i.number)).map((i) => `#${i.number}`);
+    const canStart = config.quota.startWorkPercent == null ||
+      Boolean(selectProvider(config, dir, "implementer", { now: scannedAt, startWork: true }).provider);
+    const fresh = canStart ? s.ready.filter((i) => !handled.has(i.number)).map((i) => `#${i.number}`) : [];
     if (pausedState) {
       return `quota recovered: ${q.provider} available${fresh.length ? `; ready to dispatch: ${fresh.join(" ")}` : ""}`;
     }
     if (scannedAt - lastBeat >= 15 * 60_000) {
       lastBeat = scannedAt;
-      const left = pool(config, gh, backlogBudget(config, dir, { now: scannedAt })).items;
+      const left = canStart ? pool(config, gh, backlogBudget(config, dir, { now: scannedAt })).items : [];
       if (left.length) return `pool not empty: ${left.join("; ")}`;
       const found = audit(config, gh).filter((l) => !l.includes("checklist ticked"));
       const last = path.join(dir, "audit-last.txt");
