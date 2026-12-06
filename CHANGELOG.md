@@ -37,6 +37,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- `docs/configuration.md` now documents the object shape of `providers.<name>.skillsDir` (`user` and `project`) and `providers.<name>.agentsDir` (`user`, `project` and `format`, `md` or `toml`) next to the provider table, with a YAML example (issue #171).
+
 - Formal releases start from `0.6.0` and default to the next patch in the latest released series. Only the GitHub repository owner can authorize the next minor with an Approve review whose body is exactly `/release-minor X.Y.0`. Tagged release builds use the plain version. Later main builds retain their commit hash.
 - Rewrote both READMEs to present APM as the technical program manager for AI-driven development, with localized line drawings of the workflow, concise throughput figures and a feature highlights section. Kept one Paseo Tasks screenshot in each README and put the detailed board examples in its guide.
 
