@@ -33,9 +33,10 @@ import * as skills from "../workflow/lib/skills.mjs";
 import { spawnWorker } from "../workflow/lib/spawn.mjs";
 import * as mergelock from "../workflow/lib/mergelock.mjs";
 import * as agentsLedger from "../workflow/lib/ledger.mjs";
+import * as deployLedger from "../workflow/lib/deploy.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
-import { readJson, repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
+import { readJson, repoSlug, stateDir, statePath, writeJson } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { backlogBudget, evaluateQuotaGate, providerQuotaStatus, quotaSettingsFor, readProviderCooldowns, readQuotaState, recordWorkerExit, report, resumeQuota, signalKeys, watch } from "../workflow/lib/watch.mjs";
 
@@ -160,6 +161,13 @@ Work
   report template --role <r> --status <s> [--issue <n>] [--pr <n>] [--head <sha>]
                                             print a valid apm-report block to fill in (--head: the PR head
                                             a verifier checked; required in its pass and fail)
+  deploy record --start --sha <sha> [--ref <ref>] [--actor <name>] [--agent <id>] [--run <id>] [--repo <owner/name>]
+                                            record the start of a deployment in deployments.jsonl and print its id
+  deploy record --end --id <id> --status <succeeded|failed|needs-user> [--summary <text>] [--link <url>]...
+                [--failure <text>] [--agent <id>] [--run <id>] [--actor <name>] [--repo <owner/name>]
+                                            finish a running deployment in deployments.jsonl
+  deploy list [--repo <owner/name>] [--limit <n>] [--json]
+                                            list recorded deployments from deployments.jsonl, newest first
   quota [check] [--role <role>] [--provider <name>] [--start-work] [--json]
                                             check quota and cooldowns across participating providers and print the active (or fallback) provider
   quota set [--enabled true|false] [--pause <1-100>] [--backlog <1-100>] [--provider <name>]
@@ -211,6 +219,14 @@ const option = (name, fallback) => {
   argv.splice(i, 2);
   return v;
 };
+const options = (name) => {
+  const out = [];
+  for (let i = flagIndex(name); i >= 0; i = flagIndex(name)) {
+    out.push(argv[i + 1]);
+    argv.splice(i, 2);
+  }
+  return out;
+};
 const fail = (msg) => {
   console.error(msg);
   process.exit(2);
@@ -254,6 +270,8 @@ const FLAGS = {
   "report post": { "--pr": true, "--issue": true, "--run": true },
   "report start": { "--issue": true, "--pr": true, "--role": true, "--agent": true, "--provider": true, "--run": true },
   "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true, "--head": true },
+  "deploy record": { "--start": false, "--end": false, "--sha": true, "--ref": true, "--id": true, "--status": true, "--summary": true, "--link": true, "--failure": true, "--agent": true, "--run": true, "--actor": true, "--repo": true },
+  "deploy list": { "--repo": true, "--limit": true, "--json": false },
   quota: { "--role": true, "--provider": true, "--start-work": false, "--json": false },
   "quota check": { "--role": true, "--provider": true, "--start-work": false, "--json": false },
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
@@ -1489,6 +1507,69 @@ async function main() {
         fail(e.message);
       }
     }
+    case "deploy": {
+      if (sub === "record") {
+        const start = flag("--start");
+        const end = flag("--end");
+        if (start === end) fail(`deploy record requires exactly one of --start or --end\n${usage(cmd)}`);
+        const repoOpt = option("--repo", null);
+        if (repoOpt !== null && (!/^[\w.-]+\/[\w.-]+$/.test(repoOpt) || repoOpt.includes(".."))) fail("deploy record: --repo must be owner/name");
+        const actor = option("--actor", null);
+        const agentId = option("--agent", null);
+        const run = option("--run", null);
+        if (run !== null && !envelope.RUN_ID.test(run)) fail("--run takes a run id: 1-64 letters, digits, . : _ -");
+        const sha = option("--sha", null);
+        const ref = option("--ref", null);
+        const id = option("--id", null);
+        const status = option("--status", null);
+        const summary = option("--summary", null);
+        const links = options("--link");
+        const failure = option("--failure", null);
+        const extra = positional(2);
+        if (extra.length) fail(`deploy record: unexpected argument ${extra[0]}\n${usage(cmd)}`);
+        if (start) {
+          if (id !== null || status !== null || summary !== null || links.length > 0 || failure !== null) {
+            fail(`deploy record --start does not accept --id, --status, --summary, --link or --failure\n${usage(cmd)}`);
+          }
+          if (!sha) fail(`deploy record --start requires --sha <sha>\n${usage(cmd)}`);
+          const root = repoOpt ? null : repoRoot();
+          const dir = repoOpt ? deployLedger.statePathForRepo(repoOpt) : stateDir(root);
+          const repo = repoOpt || repoSlug(root);
+          try {
+            const rec = deployLedger.recordStart(dir, { repo, sha, ref, actor, agentId, run });
+            return console.log(rec.id);
+          } catch (e) {
+            fail(e.message);
+          }
+        }
+        if (sha !== null || ref !== null) fail(`deploy record --end does not accept --sha or --ref\n${usage(cmd)}`);
+        if (!id || !status) fail(`deploy record --end requires --id <id> --status <${deployLedger.END_STATUSES.join("|")}>\n${usage(cmd)}`);
+        const dir = repoOpt ? deployLedger.statePathForRepo(repoOpt) : statePath(repoRoot());
+        try {
+          const rec = deployLedger.recordEnd(dir, { id, status, summary, links, failure, actor, agentId, run });
+          return console.log(`${rec.id} ${rec.status}`);
+        } catch (e) {
+          fail(e.message);
+        }
+      }
+      if (sub === "list") {
+        const repoOpt = option("--repo", null);
+        if (repoOpt !== null && (!/^[\w.-]+\/[\w.-]+$/.test(repoOpt) || repoOpt.includes(".."))) fail("deploy list: --repo must be owner/name");
+        const limitOpt = option("--limit", null);
+        if (limitOpt !== null && !/^[1-9]\d*$/.test(limitOpt)) fail("deploy list: --limit must be a positive integer");
+        const json = flag("--json");
+        const extra = positional(2);
+        if (extra.length) fail(`deploy list: unexpected argument ${extra[0]}\n${usage(cmd)}`);
+        const root = repoOpt ? null : repoRoot();
+        const dir = repoOpt ? deployLedger.statePathForRepo(repoOpt) : statePath(root);
+        const repo = repoOpt || repoSlug(root);
+        const { deployments, warnings } = deployLedger.listDeployments(dir, { repo, limit: limitOpt ? Number(limitOpt) : null });
+        for (const w of warnings) console.error(`warning: ${w}`);
+        return console.log(json ? JSON.stringify(deployments, null, 2) : deployLedger.formatDeployments(deployments));
+      }
+      fail(usage(cmd));
+    }
+
     case "state": {
       return console.log(stateDir(repoRoot()));
     }
