@@ -64,6 +64,22 @@ export const canMoveTo = (from: string | null, column: string, states: string[])
   states.includes(column) && columnOf(column, states) === column && canMove(from, column, states);
 export const dropTarget = (from: string | null, column: string, states: string[]) =>
   (from === null || columnOf(from, states) !== column) && canMoveTo(from, column, states);
+// The single forward step the Tasks card's primary button takes: the most common next state, in one click.
+// null where there is no single obvious step (PendingReview branches to revise or reject; Blocked and
+// PendingDesign have their own reply/design flows). A workflow of its own (not all of the kit's states)
+// has no defined next step, so its cards and custom states get no primary button.
+const PRIMARY_STEP: Record<string, string> = {
+  "": "Triage", // an open issue with no state enters like a new one
+  Backlog: "PendingPick",
+  Triage: "PendingPick",
+  PendingPick: "Working",
+  Working: "PendingReview",
+};
+export const primaryMove = (from: string | null, states: string[]): string | null => {
+  if (!DEFAULT_STATES.every((s) => states.includes(s))) return null;
+  const to: string | undefined = PRIMARY_STEP[from ?? ""];
+  return to !== undefined && canMoveTo(from, to, states) ? to : null;
+};
 // The server's check on the issue's fresh labels: null when the move may go ahead, else why not. An issue with two
 // state labels is not checked: which one it is in is unclear, and the move repairs it to one.
 export function moveRefusal(states: string[], labels: string[], to: string): string | null {

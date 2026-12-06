@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { acceptRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, issueStage, moveRefusal, importLegacy, markerRegex, settingsSchema, STALE_DESIGN, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema } from "../shared/contracts.ts";
+import { BLOCKED_TEMPLATE, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, issueStage, moveRefusal, importLegacy, markerRegex, primaryMove, settingsSchema, STALE_DESIGN, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema } from "../shared/contracts.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
 
@@ -431,3 +431,23 @@ test("Tasks moves follow the state machine in workflow/spec/states.md", () => {
   assert.equal(canMoveTo("Working", "PendingDesign", K), false);
   assert.equal(canMoveTo("Triage", "PendingDesign", ["Triage", "PendingDesign"]), true); // no Working: its own column
 });
+
+test("Tasks primary button is the single forward step", () => {
+  const K = DEFAULT_STATES;
+  assert.equal(primaryMove("Backlog", K), "PendingPick");
+  assert.equal(primaryMove("Triage", K), "PendingPick");
+  assert.equal(primaryMove("PendingPick", K), "Working");
+  assert.equal(primaryMove("Working", K), "PendingReview");
+  assert.equal(primaryMove(null, K), "Triage"); // an issue with no state enters like a new one
+  // No single obvious next step: these cards show no primary button.
+  assert.equal(primaryMove("PendingReview", K), null);
+  assert.equal(primaryMove("PendingDesign", K), null);
+  assert.equal(primaryMove("Blocked", K), null);
+  // A custom state, and a workflow that lacks the kit's states, have no defined next step.
+  assert.equal(primaryMove("Done", [...K, "Done"]), null);
+  assert.equal(primaryMove("Triage", ["Triage", "Working", "PendingReview"]), null);
+  assert.equal(primaryMove("Backlog", ["Backlog", "PendingPick"]), null); // target exists, but it is not the kit workflow
+  // The step only shows when the repository actually has the target state as a column.
+  assert.equal(primaryMove("Working", ["Working", "Blocked"]), null);
+});
+
