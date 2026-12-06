@@ -38,7 +38,7 @@ APM (Agent Program Manager) takes on the coordination work of a technical progra
 - **Three rounds of review and a CI gate.** The implementer runs a self-review, independent review in parallel and a final self-review. `apm-flow ci` checks the pushed head before it goes to the maintainer.
 - **Issue hygiene stays visible without blocking delivery.** CI reports label and type problems in existing issues as a warning; code checks on pull requests remain blocking.
 - **Scheduled runs, bot identity and usage stats.** Run an interactive overseer or schedule `apm-flow dispatch`. Scope local permissions with `apm-flow permissions`, attribute agent work to a GitHub App (agents never silently fall back to your own login), and track time, tokens and estimated cost by role with `apm-flow stats`.
-- **One-command repository setup.** `apm-flow setup` checks prerequisites, writes config, syncs labels, installs skills and runs doctor.
+- **One-command repository setup and discovery.** `apm-flow setup` checks prerequisites, writes config, syncs labels, installs skills and runs doctor. `apm-flow repos` lists every APM repository on the machine from the local registry (`${XDG_CONFIG_HOME:-~/.config}/apm/repositories.json`) and optional `--scan` roots.
 - **Optional Paseo board.** Track each repository in its own lane, see active agents and blockers, open PR summaries, approve a specific commit or accept a design draft, preview new requests with screenshots, and inspect agent stats.
 
 ## Quick start

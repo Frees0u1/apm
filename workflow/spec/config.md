@@ -17,6 +17,12 @@ A repository from before the split commits `.github/apm.yml` and has no example.
 
 After a GitHub repository rename, update the checkout's `origin` and the repository entry in the APM board's Settings. The CLI derives the runtime state directory (`${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<repo>/`) and GitHub App key directory (`${XDG_CONFIG_HOME:-~/.config}/apm/app/<owner>-<repo>/`) from the remote. With the overseer and workers stopped, move those directories or give the new name a symlink to the existing directory. Local provider permission profiles are keyed by the checkout's Git common directory. Update any rules that explicitly name the old repository, then run `apm-flow doctor` from the checkout.
 
+### Machine repository registry
+
+`apm-flow` keeps a machine-level registry of configured APM repositories at `${XDG_CONFIG_HOME:-~/.config}/apm/repositories.json` (mode `0600`, beside the per-repository permission profiles). Each entry records only the repository `slug`, its canonical primary checkout `path` (linked worktrees normalize to their primary checkout) and `lastSeen` timestamp — never secrets. `apm-flow init` and `apm-flow setup` register the current repository, and repo-scoped CLI commands refresh its entry on use (best-effort, so read-only environments are never blocked).
+
+`apm-flow repos [list] [--json] [--scan <dir>]...` enumerates APM repositories from any working directory without modifying any discovered checkout. It validates registered checkouts, optionally scans one or more root directories (repeat `--scan <dir>` for multiple roots, read-only) for git checkouts containing `.github/apm.example.yml` or `.github/apm.yml`, and de-duplicates results by slug (registry entries take precedence over scanned entries). With `--json`, it outputs `{ repos: [{ slug, path, source, lastSeen }], skipped: [{ slug, path, source, reason }] }`, where `source` is `"registry"` or `"scan"`. Missing, moved, non-git, or unconfigured checkouts are reported in `skipped` and do not fail the command.
+
 Every key is optional except `maintainers` and `labels`.
 
 | Key | Default | Meaning |
