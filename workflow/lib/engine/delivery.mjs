@@ -9,6 +9,7 @@
 // Also here, the verifier rules: a verifier-specific timeout (config verifier.timeoutMinutes, default 20), and "every
 // PendingReview PR has a verdict for its head or a live verifier run; otherwise the engine queues one" (subject to
 // admit(), like every job).
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { extractReport, FENCE, reportSchema, reportText } from "../report.mjs";
@@ -66,17 +67,46 @@ export function reportIn(text, r) {
 }
 
 // Reads the outbox report of run `r`: { path, text } (text null when there is no readable file), or null when the run
-// has no known worktree.
+// has no known worktree. Only a regular file inside the worktree is read: a symlink (or a folder linked out of the
+// worktree) could make the engine publish a file the worker should not reach.
 export function readOutbox(r) {
   if (!r.cwd) return null;
   const file = outboxReport(r.cwd, r.run);
   try {
-    const st = fs.statSync(file);
-    if (!st.isFile()) return { path: file, text: null, why: "not a file" };
+    const st = fs.lstatSync(file);
+    if (!st.isFile()) return { path: file, text: null, why: st.isSymbolicLink() ? "a symlink, not a file" : "not a file" };
+    const root = fs.realpathSync(r.cwd);
+    if (!fs.realpathSync(file).startsWith(root + path.sep)) return { path: file, text: null, why: "outside the worktree" };
     if (st.size > OUTBOX_MAX_BYTES) return { path: file, text: null, why: `larger than ${OUTBOX_MAX_BYTES} bytes` };
     return { path: file, text: fs.readFileSync(file, "utf8") };
   } catch (e) {
     return { path: file, text: null, why: e.code === "ENOENT" ? "no file" : e.message };
+  }
+}
+
+// Removes run `r`'s outbox folder (after its agent is archived: nobody needs its files any more). Never throws.
+export function removeOutbox(r) {
+  if (!r?.cwd || !r.run) return;
+  try {
+    fs.rmSync(outboxDir(r.cwd, r.run), { recursive: true, force: true });
+  } catch {}
+}
+
+// Keeps the outbox out of commits in a worktree whose repository predates `/.apm/` in .gitignore: adds `/.apm/` to the
+// repository's info/exclude (shared by its worktrees). Returns whether it changed the file; never throws.
+export function excludeOutbox(cwd) {
+  if (!cwd) return false;
+  try {
+    const res = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], { cwd, encoding: "utf8" });
+    const file = res.status === 0 ? res.stdout.trim() : "";
+    if (!file) return false;
+    const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+    if (text.split("\n").some((l) => ["/.apm/", ".apm/", "/.apm", ".apm"].includes(l.trim()))) return false;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}/.apm/\n`);
+    return true;
+  } catch {
+    return false;
   }
 }
 

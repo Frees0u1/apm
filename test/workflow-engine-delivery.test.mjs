@@ -2,6 +2,7 @@
 // publishing with an injected gh layer (idempotent, verdict label, archive); the verifier timeout and the PendingReview
 // rule. Acceptance scenarios A3 and A5 (docs/architecture-v2/05).
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,11 +10,12 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cliEngine } from "../workflow/lib/engine/cli.mjs";
-import { outboxReport, pendingReviewJobs, reask, reportContract, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
+import { excludeOutbox, outboxDir, outboxReport, pendingReviewJobs, readOutbox, reask, reportContract, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
 import { archiveAfterPublish, botGh, COMMENT_MAX, commentBody, makePublisher, targetOf } from "../workflow/lib/engine/publisher.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
+import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
-import { readQueue, tick } from "../workflow/lib/engine/tick.mjs";
+import { PUBLISH_SIGNAL_AFTER, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 import { extractReport, reportSchema } from "../workflow/lib/report.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -211,6 +213,100 @@ test("publisher: a re-run never posts twice; a failure is recorded and retried n
   assert.equal(got.delivery.publishError, null);
 });
 
+test("publisher: a lenient block (no v, no next) is posted complete, parses strictly and gets Verdict:Pass", async (t) => {
+  const gh = fakeGh({ prs: { 30: ghPr(["PendingReview"]) } });
+  const s = setup(t, { publisher: true, gh, prs: [openPr()] });
+  const r = await verifierRun(s);
+  const lenient = "```apm-report\n" + JSON.stringify({ role: "verifier", issue: null, pr: 30, status: "pass", needs: null, summary: "ok", head: HEAD }) + "\n```";
+  s.mem.finish(r.run, `Checked.\n\n${lenient}\n`);
+  s.advance(30_000);
+  const t1 = await tick(s.engine);
+  assert.deepEqual(t1.errors, []);
+  assert.equal(runs.readRun(s.dir, r.run).state, "recorded");
+  const [posted] = gh.issueItems(30);
+  const strict = extractReport(posted.body);
+  assert.deepEqual(strict.errors, [], "the posted block parses strictly");
+  assert.equal(strict.report.v, 1);
+  assert.equal(strict.report.next, "maintainer");
+  assert.equal(strict.report.run, r.run);
+  assert.match(posted.body, /^<!-- apm:report -->\nChecked\./);
+  assert.ok(gh.prs[30].labels.some((l) => l.name === "Verdict:Pass"));
+});
+
+test("publisher: only a trusted comment naming the run counts as already posted", async () => {
+  const gh = fakeGh({ prs: { 30: ghPr() } });
+  const r = { role: "verifier", pr: 30, issue: null, status: "fail", next: "implementer", head: HEAD };
+  const run = { run: "v9", role: "verifier", ref: { issue: 12, pr: 30 }, result: extractReport(block(r)).report, delivery: { text: block(r) } };
+  gh.items.set(30, [{ body: `<!-- apm:report -->\n${block({ ...r, run: "v9" })}`, at: "2026-12-06T09:00:00Z", login: "mallory", bot: false }]);
+  assert.equal((await makePublisher({ config, gh, backends: {} })(run)).comment, "posted", "an untrusted author does not suppress the post");
+  assert.equal((await makePublisher({ config, gh, backends: {} })(run)).comment, "already posted");
+});
+
+test("publisher: the outbox folder is removed once the agent is archived, kept when it is not", async (t) => {
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
+  t.after(() => fs.rmSync(wt, { recursive: true, force: true }));
+  const mem = memoryBackend();
+  const pub = makePublisher({ config, gh: fakeGh(), backends: { memory: mem } });
+  const make = (run, r) => {
+    fs.mkdirSync(outboxDir(wt, run), { recursive: true });
+    fs.writeFileSync(path.join(outboxDir(wt, run), "shot.png"), "x");
+    const handle = mem.create({ labels: { "apm.run": run }, idempotencyKey: run });
+    return { run, role: "implementer", ref: { issue: 12, pr: 30 }, cwd: wt, backend: handle, result: extractReport(block(r)).report, delivery: { text: block(r) } };
+  };
+  assert.equal((await pub(make("i1", { role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" }))).archived, true);
+  assert.equal(fs.existsSync(outboxDir(wt, "i1")), false);
+  assert.equal((await pub(make("i2", { role: "implementer", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which API?" }))).archived, false);
+  assert.equal(fs.existsSync(outboxDir(wt, "i2")), true, "the maintainer may still look at it");
+});
+
+test("publish: a run that keeps failing to publish raises one run signal and keeps being retried", async (t) => {
+  const s = setup(t, { publisher: true, gh: fakeGh({ prs: { 30: ghPr() } }) });
+  s.engine.publisher = async () => {
+    throw new Error("gh: HTTP 502");
+  };
+  const r = await verifierRun(s);
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "fail", next: "implementer", head: HEAD }));
+  for (let i = 1; i <= PUBLISH_SIGNAL_AFTER + 1; i++) {
+    s.advance(30_000);
+    const res = await tick(s.engine);
+    assert.equal(res.signals.includes(`run:${r.run}:publish-failing`), i === PUBLISH_SIGNAL_AFTER, `tick ${i}`);
+  }
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "reported");
+  assert.equal(got.delivery.publishFailures, PUBLISH_SIGNAL_AFTER + 1);
+  assert.match(pendingSignals(s.dir).find((x) => x.key === `run:${r.run}:publish-failing`).text, /verifier report of run v1 could not be published \(3 tries\): gh: HTTP 502/);
+});
+
+test("outbox: a symlinked report or folder is not read; a regular file is", (t) => {
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "apm-out-"));
+  t.after(() => [wt, outside].forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+  fs.writeFileSync(path.join(outside, "report.md"), "secret");
+  fs.mkdirSync(outboxDir(wt, "r1"), { recursive: true });
+  fs.symlinkSync(path.join(outside, "report.md"), outboxReport(wt, "r1"));
+  assert.deepEqual(readOutbox({ cwd: wt, run: "r1" }), { path: outboxReport(wt, "r1"), text: null, why: "a symlink, not a file" });
+  fs.symlinkSync(outside, outboxDir(wt, "r2"));
+  assert.deepEqual(readOutbox({ cwd: wt, run: "r2" }), { path: outboxReport(wt, "r2"), text: null, why: "outside the worktree" });
+  fs.mkdirSync(outboxDir(wt, "r3"), { recursive: true });
+  fs.writeFileSync(outboxReport(wt, "r3"), "fine");
+  assert.equal(readOutbox({ cwd: wt, run: "r3" }).text, "fine");
+});
+
+test("outbox: excludeOutbox (called at launch) keeps /.apm/ out of git through info/exclude, once", (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-git-"));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd: repo }).status, 0);
+  assert.equal(excludeOutbox(repo), true);
+  assert.equal(excludeOutbox(repo), false, "already there");
+  fs.mkdirSync(outboxDir(repo, "r1"), { recursive: true });
+  fs.writeFileSync(outboxReport(repo, "r1"), "x");
+  assert.equal(spawnSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: repo, encoding: "utf8" }).stdout.trim(), "");
+  const plain = fs.mkdtempSync(path.join(os.tmpdir(), "apm-nogit-"));
+  t.after(() => fs.rmSync(plain, { recursive: true, force: true }));
+  assert.equal(excludeOutbox(plain), false, "not a repository: nothing to do");
+  assert.equal(excludeOutbox(null), false);
+});
+
 test("publisher: target, archive policy, trimming and the bot identity", async () => {
   assert.equal(targetOf({ ref: { issue: 12, pr: 30 } }), 30);
   assert.equal(targetOf({ ref: { issue: 12, pr: null }, result: { pr: null } }), 12);
@@ -221,7 +317,7 @@ test("publisher: target, archive policy, trimming and the bot identity", async (
   assert.equal(archiveAfterPublish("implementer", "failed"), false);
 
   const long = `${"x".repeat(COMMENT_MAX * 2)}\n\n${block({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" })}`;
-  const body = commentBody(long, "r1");
+  const body = commentBody(long, { ...extractReport(long).report, run: "r1" });
   assert.ok(body.length <= COMMENT_MAX);
   assert.match(body, /details trimmed/);
   assert.equal(extractReport(body).report.run, "r1");

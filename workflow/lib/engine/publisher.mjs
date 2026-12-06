@@ -1,17 +1,20 @@
 // The publisher (docs/architecture-v2/03 section 3.4): puts a reported run's report on GitHub with the bot identity.
 // Workers never post their own reports. For each `reported` run the engine's publish step calls publish(run), which:
 //   1. validates the report against the envelope (workflow/spec/report.schema.json, generated from report.mjs);
-//   2. adds the run id to its block and posts the `<!-- apm:report -->` comment on the PR (or the issue without one),
-//      unless a report comment naming this run is already there: a re-run never posts twice;
+//   2. replaces the agent's block with the validated report plus the run id (a lenient block without `v` or `next` is
+//      posted complete, so every strict reader parses it), checks the comment parses strictly, and posts the
+//      `<!-- apm:report -->` comment on the PR (or the issue without one), unless a trusted report comment naming this
+//      run is already there: a re-run never posts twice;
 //   3. for a verifier report on a PR, syncs the verdict label for the PR's head (verdict.mjs);
-//   4. archives the agent when the role's policy says so (ARCHIVE).
+//   4. archives the agent when the role's policy says so (ARCHIVE), and then removes its outbox folder.
 // The engine then records `published`. Every GitHub write goes through the injected gh layer (github.mjs shape:
 // issueItems, comment, json, gh, list); tests pass a fake.
 import { makeGh } from "../github.mjs";
 import { token as appToken } from "../identity.mjs";
-import { extractReport, isReportComment, reportComment, validateReport, withRun } from "../report.mjs";
+import { extractReport, replaceBlock, reportComment, trustedReport, validateReport } from "../report.mjs";
 import { repoSlug } from "../state.mjs";
 import { syncVerdict } from "../verdict.mjs";
+import { removeOutbox } from "./delivery.mjs";
 
 // A GitHub comment holds at most 65,536 characters; longer details are trimmed, the block always stays.
 export const COMMENT_MAX = 65_000;
@@ -21,9 +24,10 @@ export const COMMENT_MAX = 65_000;
 export const ARCHIVE = { verifier: "always", reviewer: "always", lander: "always", implementer: "done", planner: "done", setup: "done", deployer: "done" };
 export const archiveAfterPublish = (role, status) => (ARCHIVE[role] === "always" ? true : ARCHIVE[role] === "done" ? !["needs-user", "failed"].includes(status) : false);
 
-// The comment body: marker, details, block; details trimmed so the whole fits in one comment.
-export function commentBody(text, run) {
-  const body = reportComment(withRun(text, run));
+// The comment body: marker, details, then the block holding `report` (the validated report with its run id); details
+// trimmed so the whole fits in one comment.
+export function commentBody(text, report) {
+  const body = reportComment(replaceBlock(text, report));
   if (body.length <= COMMENT_MAX) return body;
   const i = body.lastIndexOf("```apm-report");
   const block = body.slice(i);
@@ -50,13 +54,15 @@ export function makePublisher({ config, gh, backends = {} }) {
     const report = run.result;
     const errors = validateReport(report);
     if (errors.length) throw new Error(`run ${run.run}: invalid report: ${errors.join("; ")}`);
-    const text = run.delivery?.text || "```apm-report\n" + JSON.stringify(report) + "\n```";
+    const body = commentBody(run.delivery?.text || "", { ...report, run: run.run });
+    const strict = extractReport(body);
+    if (strict.errors.length) throw new Error(`run ${run.run}: the comment would not parse: ${strict.errors.join("; ")}`);
     const target = targetOf(run);
     const out = { published: true, target, comment: null, verdict: null, archived: false };
     if (target) {
       const g = await ghOf();
-      const posted = g.issueItems(target).some((i) => isReportComment(i.body) && extractReport(i.body, { lenient: true }).report?.run === run.run);
-      if (!posted) g.comment(target, commentBody(text, run.run));
+      const posted = g.issueItems(target).some((i) => trustedReport(i, config) && extractReport(i.body, { lenient: true }).report?.run === run.run);
+      if (!posted) g.comment(target, body);
       out.comment = posted ? "already posted" : "posted";
       const pr = run.ref?.pr ?? report.pr;
       if (run.role === "verifier" && pr) {
@@ -73,6 +79,7 @@ export function makePublisher({ config, gh, backends = {} }) {
       try {
         await backend.archive(run.backend);
         out.archived = true;
+        removeOutbox(run);
       } catch (e) {
         out.archiveError = String(e?.message || e).split("\n")[0];
       }

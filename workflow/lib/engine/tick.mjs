@@ -26,7 +26,7 @@ import { scan, summarize } from "../status.mjs";
 import { signalKeys } from "../watch.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
-import { collect, pendingReviewJobs, reportContract, verifierTimeouts } from "./delivery.mjs";
+import { collect, excludeOutbox, pendingReviewJobs, reportContract, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { createRun, listRuns, newRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
@@ -66,8 +66,10 @@ export async function reconcile(engine, runs) {
 }
 
 // Publish: each reported run through engine.publisher (publisher.mjs). Without a publisher, a report stays `reported`
-// and is still routed. One run's failure is recorded on it (delivery.publishError) and retried next tick; the others
-// still publish.
+// and is still routed. One run's failure is recorded on it (delivery.publishError, publishFailures) and retried every
+// tick; the others still publish. From the PUBLISH_SIGNAL_AFTER-th failure in a row the tick queues a `run` signal, so
+// the maintainer hears that a report is stuck instead of only the health line naming it.
+export const PUBLISH_SIGNAL_AFTER = 3;
 export async function publish(engine, runs) {
   if (!engine.publisher) return [];
   const now = engine.now();
@@ -76,13 +78,14 @@ export async function publish(engine, runs) {
     try {
       const res = await engine.publisher(r);
       if (res?.published) {
-        transition(engine.dir, r.run, "published", { delivery: { ...(r.delivery || {}), published: res, publishError: null } }, now);
+        transition(engine.dir, r.run, "published", { delivery: { ...(r.delivery || {}), published: res, publishError: null, publishFailures: 0 } }, now);
         out.push({ run: r.run, to: "published", target: res.target ?? null });
       }
     } catch (e) {
       const error = String(e?.message || e).split("\n")[0];
-      updateRun(engine.dir, r.run, { delivery: { ...(r.delivery || {}), publishError: error } }, now);
-      out.push({ run: r.run, error });
+      const failures = (r.delivery?.publishFailures ?? 0) + 1;
+      updateRun(engine.dir, r.run, { delivery: { ...(r.delivery || {}), publishError: error, publishFailures: failures } }, now);
+      out.push({ run: r.run, error, failures, ref: r.ref, role: r.role });
     }
   }
   return out;
@@ -177,7 +180,8 @@ export async function launch(engine, job, decision) {
       provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
       mode: decision.permission?.mode, labels: runLabels(record), metadata: { "apm.run": record.run }, idempotencyKey: record.run,
     });
-    // cwd: the agent's worktree (the backend's, else the launcher's), where the outbox is read.
+    // cwd: the agent's worktree (the backend's, else the launcher's), where the outbox is read; git never commits it.
+    excludeOutbox(handle.cwd ?? built.cwd ?? null);
     return transition(engine.dir, record.run, "running", { backend: { ...handle, kind: backend.kind }, cwd: handle.cwd ?? built.cwd ?? null }, engine.now());
   } catch (e) {
     return transition(engine.dir, record.run, "failed", { note: `start failed: ${e.message}` }, engine.now());
@@ -318,6 +322,7 @@ async function tickOnce(engine) {
   // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), GitHub signals.
   const sigs = [
     ...routed.signals,
+    ...result.published.filter((p) => p.error && p.failures >= PUBLISH_SIGNAL_AFTER).map((p) => ({ key: `run:${p.run}:publish-failing`, kind: "run", text: `${p.role} report of run ${p.run} could not be published (${p.failures} tries): ${p.error}`, ref: p.ref ?? null })),
     ...filled.admitted.map((a) => ({ key: readyKey(a.job), kind: "ready", text: `${a.job.role} for ${a.job.issue ? `#${a.job.issue}` : `PR #${a.job.pr}`} can start on ${a.decision.provider} (a slot is free)`, ref: { issue: a.job.issue ?? null, pr: a.job.pr ?? null } })),
     ...(await step("github-signals", () => githubSignals(engine, snap), [])),
   ];
