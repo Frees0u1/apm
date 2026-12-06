@@ -1,0 +1,260 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { discoverRepos, formatRepos, readRegistry, registerRepo, registryPath, scanRepos, tryRegisterRepo, writeRegistry } from "../workflow/lib/repos.mjs";
+import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
+
+const CLI = path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs");
+const TEMPLATE = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
+
+function makeRepo(dir, { remote = null, config = "example" } = {}) {
+  fs.mkdirSync(dir, { recursive: true });
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+  if (remote) execFileSync("git", ["remote", "add", "origin", remote], { cwd: dir });
+  if (config) {
+    fs.mkdirSync(path.join(dir, ".github"), { recursive: true });
+    const name = config === "personal" ? "apm.yml" : "apm.example.yml";
+    fs.writeFileSync(path.join(dir, ".github", name), TEMPLATE.replace("[octocat]", "[alice]"));
+  }
+  return fs.realpathSync(dir);
+}
+
+function runCli(cwd, env, ...args) {
+  return spawnSync(process.execPath, [CLI, ...args], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, ...env },
+  });
+}
+
+test("repos: registryPath honors absolute XDG_CONFIG_HOME and ignores relative values", () => {
+  assert.equal(registryPath({ XDG_CONFIG_HOME: "/tmp/xdg-cfg", HOME: "/tmp/home" }), path.resolve("/tmp/xdg-cfg", "apm", "repositories.json"));
+  assert.equal(registryPath({ XDG_CONFIG_HOME: "relative/path", HOME: "/tmp/home" }), path.resolve("/tmp/home", ".config", "apm", "repositories.json"));
+  assert.equal(registryPath({ HOME: "/tmp/home" }), path.resolve("/tmp/home", ".config", "apm", "repositories.json"));
+});
+
+test("repos: registry read/write, worktree normalization, rename replacement and no secrets", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-reg-"));
+  const xdg = path.join(tmp, "xdg");
+  const env = { XDG_CONFIG_HOME: xdg };
+  try {
+    // Missing registry returns empty list.
+    assert.deepEqual(readRegistry({ env }), { version: 1, repos: [] });
+
+    const repoA = makeRepo(path.join(tmp, "a"), { remote: "https://github.com/Acme/Alpha.git" });
+    execFileSync("git", ["add", "."], { cwd: repoA });
+    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repoA });
+    const wt = path.join(repoA, ".worktrees", "issue-1");
+    execFileSync("git", ["worktree", "add", "-q", "-b", "agent/issue-1", wt], { cwd: repoA });
+
+    // Registering from a linked worktree records the primary checkout path.
+    const t1 = new Date("2026-12-06T01:00:00.000Z");
+    const entry = registerRepo(wt, { env, now: t1 });
+    assert.deepEqual(entry, { slug: "Acme/Alpha", path: repoA, lastSeen: "2026-12-06T01:00:00.000Z" });
+    assert.deepEqual(Object.keys(entry).sort(), ["lastSeen", "path", "slug"]);
+
+    // Re-registering refreshes lastSeen without duplicating.
+    const t2 = new Date("2026-12-06T02:00:00.000Z");
+    registerRepo(repoA, { env, now: t2 });
+    const reg = readRegistry({ env });
+    assert.equal(reg.repos.length, 1);
+    assert.equal(reg.repos[0].lastSeen, "2026-12-06T02:00:00.000Z");
+
+    // Renaming origin remote replaces the old slug entry for the same checkout path.
+    execFileSync("git", ["remote", "set-url", "origin", "git@github.com:Acme/Alpha-Renamed.git"], { cwd: repoA });
+    registerRepo(repoA, { env, now: t2 });
+    const renamed = readRegistry({ env });
+    assert.equal(renamed.repos.length, 1);
+    assert.equal(renamed.repos[0].slug, "Acme/Alpha-Renamed");
+    assert.equal(renamed.repos[0].path, repoA);
+
+    // A git repo without APM config is not registered.
+    const plain = makeRepo(path.join(tmp, "plain"), { remote: "https://github.com/Acme/Plain.git", config: null });
+    assert.equal(registerRepo(plain, { env }), null);
+    assert.equal(tryRegisterRepo(path.join(tmp, "does-not-exist"), { env }), null);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("repos: scan discovery, de-duplication by slug and non-fatal skipped entries", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-scan-"));
+  const xdg = path.join(tmp, "xdg");
+  const env = { XDG_CONFIG_HOME: xdg };
+  try {
+    const root1 = path.join(tmp, "src");
+    const root2 = path.join(tmp, "more");
+
+    const regAndScanned = makeRepo(path.join(root1, "alpha"), { remote: "https://github.com/Acme/Alpha.git", config: "example" });
+    const scannedPersonal = makeRepo(path.join(root1, "nested", "beta"), { remote: "https://github.com/Acme/Beta.git", config: "personal" });
+    const duplicateSlug = makeRepo(path.join(root2, "beta-clone"), { remote: "https://github.com/acme/beta.git", config: "example" });
+    const scannedRoot2 = makeRepo(path.join(root2, "gamma"), { remote: "https://github.com/Acme/Gamma.git", config: "example" });
+    // Non-APM git repo: ignored cleanly.
+    makeRepo(path.join(root1, "plain"), { remote: "https://github.com/Acme/Plain.git", config: null });
+    // Non-git folder with .github/apm.yml: reported in skipped, not fatal.
+    const nonGit = path.join(root1, "not-a-repo");
+    fs.mkdirSync(path.join(nonGit, ".github"), { recursive: true });
+    fs.writeFileSync(path.join(nonGit, ".github", "apm.yml"), "maintainers: [alice]\n");
+
+    // Register alpha so it appears from registry, not scan, even when root1 is scanned.
+    registerRepo(regAndScanned, { env, now: new Date("2026-12-06T03:00:00.000Z") });
+
+    const beforeStatus = execFileSync("git", ["status", "--porcelain"], { cwd: scannedPersonal, encoding: "utf8" });
+    const result = discoverRepos({ scanDirs: [root1, root2, path.join(tmp, "missing-root")], env });
+
+    assert.deepEqual(
+      result.repos.map(({ slug, path: p, source }) => ({ slug, path: p, source })),
+      [
+        { slug: "Acme/Alpha", path: regAndScanned, source: "registry" },
+        { slug: "Acme/Beta", path: scannedPersonal, source: "scan" },
+        { slug: "Acme/Gamma", path: scannedRoot2, source: "scan" },
+      ],
+    );
+    // Duplicate slug (beta-clone) was de-duplicated out.
+    assert.ok(!result.repos.some((r) => r.path === duplicateSlug));
+    // Non-git folder and missing scan root were reported and skipped.
+    assert.ok(result.skipped.some((s) => s.path === fs.realpathSync(nonGit) && s.source === "scan" && /not a git checkout/.test(s.reason)));
+    assert.ok(result.skipped.some((s) => s.source === "scan" && /scan directory not found/.test(s.reason)));
+    // Discovered repo was never modified.
+    assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: scannedPersonal, encoding: "utf8" }), beforeStatus);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("repos: moved or deleted checkout is reported and skipped, not an error", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-moved-"));
+  const xdg = path.join(tmp, "xdg");
+  const env = { XDG_CONFIG_HOME: xdg };
+  try {
+    const oldLoc = makeRepo(path.join(tmp, "old-loc"), { remote: "https://github.com/Acme/Moved.git" });
+    const deleted = makeRepo(path.join(tmp, "deleted"), { remote: "https://github.com/Acme/Deleted.git" });
+    const unconfigured = makeRepo(path.join(tmp, "unconfigured"), { remote: "https://github.com/Acme/NoCfg.git" });
+    const alive = makeRepo(path.join(tmp, "alive"), { remote: "https://github.com/Acme/Alive.git" });
+
+    registerRepo(oldLoc, { env });
+    registerRepo(deleted, { env });
+    registerRepo(unconfigured, { env });
+    registerRepo(alive, { env });
+
+    // Move oldLoc to a new folder under scanRoot; delete deleted; strip config from unconfigured.
+    const scanRoot = path.join(tmp, "new-home");
+    fs.mkdirSync(scanRoot, { recursive: true });
+    const newLoc = path.join(scanRoot, "moved-repo");
+    fs.renameSync(oldLoc, newLoc);
+    fs.rmSync(deleted, { recursive: true, force: true });
+    fs.rmSync(path.join(unconfigured, ".github"), { recursive: true, force: true });
+
+    const result = discoverRepos({ scanDirs: [scanRoot], env });
+    assert.deepEqual(
+      result.repos.map(({ slug, path: p, source }) => ({ slug, path: p, source })),
+      [
+        { slug: "Acme/Alive", path: alive, source: "registry" },
+        { slug: "Acme/Moved", path: fs.realpathSync(newLoc), source: "scan" },
+      ],
+    );
+    assert.equal(result.skipped.length, 3);
+    assert.ok(result.skipped.some((s) => s.slug === "Acme/Moved" && s.source === "registry" && /checkout not found/.test(s.reason)));
+    assert.ok(result.skipped.some((s) => s.slug === "Acme/Deleted" && s.source === "registry" && /checkout not found/.test(s.reason)));
+    assert.ok(result.skipped.some((s) => s.slug === "Acme/NoCfg" && s.source === "registry" && /no APM config/.test(s.reason)));
+
+    const text = formatRepos(result);
+    assert.match(text, /Acme\/Alive\s+.*registry/);
+    assert.match(text, /Acme\/Moved\s+.*scan/);
+    assert.match(text, /skipped:/);
+    assert.match(text, /Acme\/Deleted/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("repos: corrupt registry JSON is reported in skipped without crashing scan", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-corrupt-"));
+  const xdg = path.join(tmp, "xdg");
+  const env = { XDG_CONFIG_HOME: xdg };
+  try {
+    const file = registryPath(env);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "{not valid json");
+    const repo = makeRepo(path.join(tmp, "work", "r1"), { remote: "https://github.com/Acme/R1.git" });
+
+    assert.throws(() => readRegistry({ env }), /expected valid JSON/);
+    const result = discoverRepos({ scanDirs: [path.join(tmp, "work")], env });
+    assert.equal(result.repos.length, 1);
+    assert.equal(result.repos[0].slug, "Acme/R1");
+    assert.ok(result.skipped.some((s) => s.source === "registry" && /expected valid JSON/.test(s.reason)));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("cli: init registers repo, config refreshes lastSeen, and repos works outside any git repo", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-cli-"));
+  const xdg = path.join(tmp, "xdg");
+  const env = { XDG_CONFIG_HOME: xdg };
+  try {
+    const repo = makeRepo(path.join(tmp, "repo-init"), { remote: "https://github.com/Acme/InitRepo.git", config: null });
+    const init = runCli(repo, env, "init", "--maintainer", "alice");
+    assert.equal(init.status, 0, init.stderr);
+
+    const afterInit = readRegistry({ env });
+    assert.equal(afterInit.repos.length, 1);
+    assert.equal(afterInit.repos[0].slug, "Acme/InitRepo");
+    assert.equal(afterInit.repos[0].path, repo);
+
+    // Wind lastSeen back and verify `apm-flow config` refreshes it on use.
+    writeRegistry({ version: 1, repos: [{ slug: "Acme/InitRepo", path: repo, lastSeen: "2020-01-01T00:00:00.000Z" }] }, { env });
+    const cfg = runCli(repo, env, "config");
+    assert.equal(cfg.status, 0, cfg.stderr);
+    const afterCfg = readRegistry({ env });
+    assert.notEqual(afterCfg.repos[0].lastSeen, "2020-01-01T00:00:00.000Z");
+
+    // Add a second unregistered repo in a scan dir and run `apm-flow repos` from a non-git dir.
+    const scanDir = path.join(tmp, "scan-dir");
+    const extra = makeRepo(path.join(scanDir, "extra"), { remote: "https://github.com/Acme/Extra.git" });
+    const outside = path.join(tmp, "outside");
+    fs.mkdirSync(outside, { recursive: true });
+
+    const listJson = runCli(outside, env, "repos", "list", "--json", "--scan", scanDir);
+    assert.equal(listJson.status, 0, listJson.stderr);
+    const parsed = JSON.parse(listJson.stdout);
+    assert.deepEqual(
+      parsed.repos.map(({ slug, path: p, source }) => ({ slug, path: p, source })),
+      [
+        { slug: "Acme/Extra", path: extra, source: "scan" },
+        { slug: "Acme/InitRepo", path: repo, source: "registry" },
+      ],
+    );
+    assert.deepEqual(parsed.skipped, []);
+
+    const listText = runCli(outside, env, "repos", "--scan", scanDir);
+    assert.equal(listText.status, 0, listText.stderr);
+    assert.match(listText.stdout, /Acme\/InitRepo\s+.*registry/);
+    assert.match(listText.stdout, /Acme\/Extra\s+.*scan/);
+
+    // Unknown subcommand exits 2.
+    const bad = runCli(outside, env, "repos", "bogus");
+    assert.equal(bad.status, 2);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("repos: scanRepos ignores non-existent dirs and respects maxDepth", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-depth-"));
+  try {
+    const deep = makeRepo(path.join(tmp, "a", "b", "c", "deep-repo"), { remote: "https://github.com/Acme/Deep.git" });
+    const shallow = scanRepos([tmp], { maxDepth: 2 });
+    assert.equal(shallow.repos.length, 0);
+    const deeper = scanRepos([tmp], { maxDepth: 5 });
+    assert.equal(deeper.repos.length, 1);
+    assert.equal(deeper.repos[0].path, deep);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
