@@ -2,6 +2,6 @@
 // outside handlers and hooks). The engine host uses it to find each repository's checkout among the workspaces.
 import { createPaseoApi } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { connectPaseo } from "../shared/paseo-connect.mjs";
+import { connectPaseo } from "./paseo-connect.mjs";
 
 export const connectBoard = () => connectPaseo({ DaemonClient, createPaseoApi }, { clientId: "apm-board", reconnect: true });
