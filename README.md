@@ -78,7 +78,7 @@ Install and upgrade from a release tag (a directory install is for developing th
 | Installation, upgrades and troubleshooting | [Setup](docs/setup.md) |
 | Issue states, review, verification and landing | [Workflow](docs/workflow.md) |
 | Models, quota, concurrency and repository settings | [Configuration](docs/configuration.md) · [Single Claude subscription and quota reserve](docs/configuration.md#single-claude-subscription) |
-| Overseer, watch, scheduled dispatch and stats | [Running the agents](docs/overseer.md) |
+| Overseer, watch, scheduled dispatch and stats | [Running the agents](docs/overseer.md) · [Deployment ledger](docs/deploy.md) |
 | Headless permissions and bot attribution | [Permissions](docs/headless-permissions.md), [GitHub App](docs/bot-identity.md) |
 | Design review and Figma | [Design review](docs/figma-design-review.md) |
 | Feedback, development and releases | [Development](docs/development.md) |

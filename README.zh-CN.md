@@ -80,7 +80,7 @@ paseo plugin update apm --ref v<version>
 | 安装、升级和排查 | [安装指南](docs/setup.md) |
 | 任务状态、评审、验证与合入 | [工作流](docs/workflow.md) |
 | 模型路由、额度、并发和仓库配置 | [配置](docs/configuration.md) · [单个 Claude 订阅的配置与停派线](docs/configuration.md#single-claude-subscription) |
-| 监工、watch、后台调度和统计 | [运行智能体](docs/overseer.md) |
+| 监工、watch、后台调度、统计与部署台账 | [运行智能体](docs/overseer.md) · [部署台账](docs/deploy.md) |
 | 后台运行权限与机器人身份 | [权限](docs/headless-permissions.md)、[GitHub App](docs/bot-identity.md) |
 | 设计评审与 Figma | [设计评审](docs/figma-design-review.md) |
 | 反馈、开发和版本发布 | [开发指南](docs/development.md) |
