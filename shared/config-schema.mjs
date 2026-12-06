@@ -355,6 +355,19 @@ export function toJsonSchema(n = SCHEMA, top = true) {
   return top ? { $schema: "https://json-schema.org/draft/2020-12/schema", $id: "https://github.com/Frees0u1/apm/workflow/spec/config.schema.json", title: "APM configuration (one layer)", ...res } : res;
 }
 
+// Snapshot of a live run cancelled by a hard off (`pause --now`), kept on the pause entry so `resume` can requeue it.
+export const STOPPED_RUN = obj({
+  run: str({ min: 1 }),
+  role: str({ min: 1 }),
+  phase: union([str(), node("null")]),
+  issue: union([int({ min: 1 }), node("null")]),
+  pr: union([int({ min: 1 }), node("null")]),
+  attempt: int({ min: 1 }),
+  provider: union([str(), node("null")]),
+  agentId: union([str(), node("null")]),
+  backendKind: union([str(), node("null")]),
+});
+
 // Runtime entries (4.4): typed, expiring. `until` is an ISO time or a condition {labelled: "<glob>"}.
 export const RUNTIME_ENTRY = obj({
   id: str({ min: 1 }),
@@ -367,6 +380,9 @@ export const RUNTIME_ENTRY = obj({
   key: str({ min: 1 }),
   value: any(),
   provider: str(),
+  drain: bool(),
+  hard: bool(),
+  stopped: list(STOPPED_RUN),
   issue: int({ min: 1 }),
   pr: int({ min: 1 }),
   text: str(),

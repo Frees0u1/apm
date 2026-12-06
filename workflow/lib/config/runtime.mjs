@@ -54,7 +54,7 @@ export function describeEntry(e) {
   const until = e.until == null ? "" : typeof e.until === "string" ? ` until ${e.until}` : ` until labelled ${e.until.labelled}`;
   const what =
     e.kind === "override" ? `${e.key} = ${JSON.stringify(e.value)}`
-    : e.kind === "pause" ? `dispatch${e.provider ? ` on ${e.provider}` : ""} paused`
+    : e.kind === "pause" ? (e.provider ? `dispatch on ${e.provider} paused` : e.hard ? `dispatch off (hard off${e.stopped?.length ? `, ${e.stopped.length} stopped` : ""})` : e.drain ? "dispatch draining" : "dispatch paused")
     : e.kind === "defer" ? `#${e.issue} deferred`
     : e.kind === "hold" ? `${e.pr ? `PR #${e.pr}` : `#${e.issue}`} held`
     : e.kind === "rule" ? `rule: ${e.text}`

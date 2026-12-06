@@ -135,6 +135,13 @@ test("cli v2: pause stops admission, resume lifts it; hold, defer, rules, runtim
   assert.match(ok(cli(root, "resume")), /resumed: dispatch/);
   assert.match(ok(cli(root, "runtime", "ls")), /dispatch on agy paused/);
   assert.match(ok(cli(root, "resume", "--provider", "agy")), /resumed: agy/);
+  assert.equal(cli(root, "pause", "--provider", "agy", "--now").status, 2);
+  assert.match(ok(cli(root, "pause", "--now", "--reason", "release freeze")), /dispatch stopped \(hard off\)/);
+  const hardEntry = storeFor(root).runtime({ kind: "pause" }).find((e) => !e.provider);
+  assert.equal(hardEntry.hard, true);
+  assert.equal(hardEntry.drain, false);
+  assert.equal(cli(root, "resume", "--restart-stopped", "--drop-stopped").status, 2);
+  assert.match(ok(cli(root, "resume", "--drop-stopped")), /resumed: dispatch/);
   // A hold is a runtime entry the engine's admission refuses work on.
   assert.equal(cli(root, "hold", "40").status, 2);
   assert.match(ok(cli(root, "hold", "#40", "--reason", "waiting on a provider decision", "--for", "2h")), /hold/);

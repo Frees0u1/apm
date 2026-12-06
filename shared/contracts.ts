@@ -154,7 +154,18 @@ export const decideRpc = defineRpc({ name: "apm.decide", input: repoIn.extend({ 
 export const permissionRespond = defineRpc({ name: "apm.permission.respond", input: repoIn.extend({ run: z.string(), request: z.string(), answer: z.enum(["deny", "once", "always"]) }), output: ok });
 export const runRetry = defineRpc({ name: "apm.run.retry", input: repoIn.extend({ run: z.string() }), output: ok });
 export const runCancel = defineRpc({ name: "apm.run.cancel", input: repoIn.extend({ run: z.string() }), output: ok });
-export const providerPause = defineRpc({ name: "apm.provider.pause", input: repoIn.extend({ provider: z.string().optional(), pause: z.boolean(), reason: z.string().optional() }), output: ok });
+export const providerPause = defineRpc({
+  name: "apm.provider.pause",
+  input: repoIn.extend({
+    provider: z.string().optional(),
+    pause: z.boolean(),
+    now: z.boolean().optional(),
+    reason: z.string().optional(),
+    restartStopped: z.boolean().optional(),
+    dropRuns: z.array(z.string()).optional(),
+  }),
+  output: ok,
+});
 export const engineTickNow = defineRpc({ name: "apm.engine.tick", input: repoIn, output: ok });
 // "Start overseer": ticks the engine, which creates the overseer agent while a decision is open.
 export const overseerStart = defineRpc({ name: "apm.overseer.start", input: repoIn, output: ok });

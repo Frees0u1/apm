@@ -142,7 +142,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(permissionRespond, ({ repo, run, request, answer }) => apm.permission(repo, run, request, answer));
   server.handle(runRetry, ({ repo, run }) => apm.retry(repo, run));
   server.handle(runCancel, ({ repo, run }) => apm.cancel(repo, run));
-  server.handle(providerPause, ({ repo, provider, pause, reason }) => apm.pause(repo, { provider, pause, reason }));
+  server.handle(providerPause, ({ repo, provider, pause, now, reason, restartStopped, dropRuns }) => apm.pause(repo, { provider, pause, now, reason, restartStopped, dropRuns }));
   server.handle(engineTickNow, ({ repo }) => apm.tickNow(repo));
   server.handle(overseerStart, ({ repo }) => apm.startOverseer(repo));
   server.handle(runtimeRelease, ({ repo, id }) => apm.release(repo, id));

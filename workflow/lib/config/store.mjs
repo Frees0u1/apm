@@ -335,6 +335,19 @@ export class ConfigStore {
       return entry;
     });
   }
+  // Updates one runtime entry in place under the lock (e.g. recording runs stopped by a hard off). Returns the updated
+  // entry, or null if the entry is no longer present.
+  updateRuntime(id, edit) {
+    return this.#updateRuntime((entries) => {
+      const cur = entries.find((e) => e.id === id);
+      if (!cur) return null;
+      const entry = edit(cur);
+      const errors = validateRuntimeEntry(entry);
+      if (errors.length) throw new Error(`not updated:\n- ${errors.join("\n- ")}`);
+      this.#writeRuntime(entries.map((e) => (e.id === id ? entry : e)));
+      return entry;
+    });
+  }
   // Drops expired entries and records each expiry. Returns the dropped ones.
   pruneRuntime() {
     const now = this.now();

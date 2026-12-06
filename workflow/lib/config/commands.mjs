@@ -239,15 +239,29 @@ export function runtimeExtend(store, id, opts = {}) {
   return { out: describeEntry(e) };
 }
 
-export function pause(store, { provider, by, reason, ...opts } = {}) {
+export function pause(store, { provider, by, reason, now = false, ...opts } = {}) {
+  if (now && provider) throw usage("pause --now stops the repository engine and cannot be combined with --provider");
   const same = (e) => e.kind === "pause" && (e.provider || null) === (provider || null);
-  const e = store.addRuntime({ kind: "pause", provider: provider || undefined, until: until(opts, store.now()), reason, by }, { replace: same });
-  return { out: `${provider ? `${provider} paused` : "dispatch paused"} (${e.id})${e.until ? ` until ${e.until}` : " until apm-flow resume"}` };
+  const prevStopped = now
+    ? store.runtime({ kind: "pause" }).filter(same).flatMap((e) => (Array.isArray(e.stopped) ? e.stopped : []))
+    : [];
+  const fields = {
+    kind: "pause",
+    provider: provider || undefined,
+    until: until(opts, store.now()),
+    reason,
+    by,
+    ...(provider ? {} : now ? { drain: false, hard: true, stopped: prevStopped } : { drain: true }),
+  };
+  const e = store.addRuntime(fields, { replace: same });
+  const label = provider ? `${provider} paused` : now ? "dispatch stopped (hard off)" : "dispatch paused";
+  const tail = !provider && !now ? " (draining)" : "";
+  return { entry: e, out: `${label} (${e.id})${e.until ? ` until ${e.until}` : " until apm-flow resume"}${tail}` };
 }
 
 export function resume(store, { provider, all = false, by } = {}) {
   const removed = store.removeRuntime((e) => e.kind === "pause" && (all || (e.provider || null) === (provider || null)), { by, reason: "resumed" });
-  return { out: removed.length ? `resumed: ${removed.map((e) => (e.provider ? e.provider : "dispatch")).join(", ")}` : `nothing to resume${provider ? ` for ${provider}` : ""}` };
+  return { removed, out: removed.length ? `resumed: ${removed.map((e) => (e.provider ? e.provider : "dispatch")).join(", ")}` : `nothing to resume${provider ? ` for ${provider}` : ""}` };
 }
 
 export function defer(store, issue, opts = {}) {

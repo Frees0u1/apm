@@ -22,6 +22,17 @@ export interface Checked {
   errors: string[];
   warnings: string[];
 }
+export interface StoppedRun {
+  run: string;
+  role: string;
+  phase?: string | null;
+  issue?: number | null;
+  pr?: number | null;
+  attempt?: number;
+  provider?: string | null;
+  agentId?: string | null;
+  backendKind?: string | null;
+}
 export interface RuntimeEntry {
   id: string;
   kind: "override" | "pause" | "hold" | "defer" | "rule";
@@ -33,6 +44,9 @@ export interface RuntimeEntry {
   key?: string;
   value?: unknown;
   provider?: string;
+  drain?: boolean;
+  hard?: boolean;
+  stopped?: StoppedRun[];
   issue?: number;
   pr?: number;
   text?: string;

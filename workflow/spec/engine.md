@@ -114,6 +114,7 @@ Model and thinking come from the issue's labels for implementers and landers, an
    - idle, closed, archived or error: `ended`.
 
    Hook events are hints only (spike S1): they are lost while the plugin reloads, so the listing on every tick decides.
+   Then **hard off**: if an active dispatch-wide `pause` entry has `hard: true` (`apm-flow pause --now`), every still-live run (`queued`, `starting`, `running`, `waiting`) is archived on its backend and marked `cancelled` with `"stopped by <who>: hard off"`, and its snapshot is recorded in the pause entry's `stopped` list. Worktrees, branches, PRs, delivered reports and queued jobs stay as they are.
    Then the **verifier timeout**: a live verifier run older than `verifier.timeoutMinutes` (default 20) since it started (its `started` time; a `starting` run without one counts from `starting`, else `admitted`) is archived on its backend and becomes `lost` with the note `timed out after <n> min`, so routing retries it or asks.
    Then the **orphans**: a `Working` issue in the snapshot that no implementer or planner run of the registry covers (a v1 orphan, a label set by hand) is adopted once as a `lost` implementer run (`startedBy.kind` `orphan`, `revise` when the issue has an open agent PR, else `implement`). Routing never retries an orphan by itself: it opens a decision request, because the work may no longer be wanted.
    Then **closed work**: a live run (`queued` to `waiting`) other than a lander whose PR is no longer open (merged or closed) or whose issue is closed, as the snapshot shows for 2 minutes in a row (`goneAt` on the run), is stopped: its agent is archived and the run becomes `cancelled` (`run.cancel` by `engine`, with the reason). A lander closes its own work and ends by itself.
@@ -269,7 +270,9 @@ One GraphQL query per page reads every open issue and PR: labels, issue type, th
 | `apm-flow engine cancel <run> [--by <who>]` | for a `queued`, `starting`, `running` or `waiting` run: archives its agent and marks it `cancelled` (routed, so nothing retries it); an ended run is left to deliver its report; event `run.cancel` |
 | `apm-flow engine retry <run> [--by <who>]` | queues the run's job again, attempt + 1, for a `failed`, `lost`, `no_report` or `cancelled` run; event `run.retry` |
 | `apm-flow engine permission <run> <request> deny\|once\|always [--by <who>]` | the maintainer's answer to a pending permission request (below) |
-| `apm-flow status [--json]` | the summary, plus the registry's live runs, runs needing attention, pauses and holds from the runtime layer, and open decisions |
+| `apm-flow pause [--now] [--provider <p>] [--for <dur>\|--until <time>] [--reason <text>]` | graceful off (`drain: true`: live runs finish and report, fill starts nothing), hard off (`--now`: cancels and archives live runs, records them in `stopped`), or per-provider pause (`--provider`); the overseer is told via signal/brief and never resumes by itself |
+| `apm-flow resume [--provider <p>] [--all] [--restart-stopped \| --drop-stopped] [--drop <run,...>]` | lifts the off state or provider pause; after a hard off, requeues stopped runs as continuations (`continuation: true`) unless `--drop-stopped` (or `--drop`) is passed |
+| `apm-flow status [--json]` | the summary, plus the registry's live runs, runs needing attention, off/draining state (and runs stopped by a hard off), pauses and holds from the runtime layer, and open decisions |
 
 ## Left for later
 

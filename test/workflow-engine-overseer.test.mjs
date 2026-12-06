@@ -290,3 +290,11 @@ test("overseer: a maintainer's own claiming session is never replaced on provide
   assert.deepEqual([r.created, r.agentId], [false, session.agentId]);
   assert.equal(overseers(mem).length, 0);
 });
+
+test("overseer: brief includes engine draining/off notice and forbids self-resume (#199)", async () => {
+  const { overseerBrief } = await import("../workflow/lib/engine/overseer.mjs");
+  const draining = overseerBrief({ repo: "acme/widgets", pause: { id: "p1", at: "2026-12-06T12:00:00Z", by: "alice", reason: "release", drain: true }, liveRuns: 2 });
+  assert.match(draining, /Engine state: draining \(2 runs left, by alice: release\)\. Never resume the engine yourself/);
+  const hard = overseerBrief({ repo: "acme/widgets", pause: { id: "p2", at: "2026-12-06T12:00:00Z", by: "alice", reason: "freeze", hard: true }, liveRuns: 0 });
+  assert.match(hard, /Engine state: off \(hard off since 2026-12-06T12:00:00Z by alice: freeze\)\. Never resume the engine yourself/);
+});

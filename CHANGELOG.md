@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- Engine on/off controls for a repository: graceful off (`apm-flow pause`, `drain: true` — live runs finish and report while fill starts nothing, showing `draining: N runs left` until 0 then `off`), hard off (`apm-flow pause --now` — cancels and archives all live runs with `stopped by <who>: hard off`, keeping worktrees, branches and queued jobs), and resume (`apm-flow resume [--restart-stopped | --drop-stopped] [--drop <run,...>]` — requeues stopped runs as `continuation: true` on their existing branches). `apm-flow status` shows the off/draining state and stopped runs; the overseer is informed and instructed never to resume on its own; the board header offers a **Drain** / **Stop now** (with live-run confirmation) / **Resume** (with stopped-run checklist) menu and the lane chip reflects draining/off states (#199).
 - Engine Paseo handoff (`forkContext`): when a worker run is retried (automatically, via decision `A`, or via `apm-flow engine retry`) or an engine-owned overseer switches away from a paused or over-quota provider to the next available provider in the active profile, the engine calls Paseo's `buildAgentForkContext` and attaches the prior agent's conversation context to the replacement agent (recording `run.handoff` / `overseer.handoff` events).
 
 ### Fixed
