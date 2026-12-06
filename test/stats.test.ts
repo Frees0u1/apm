@@ -64,6 +64,7 @@ function fake(over: Partial<StatsDeps> = {}, workspaces: string[] = ["/work/acme
     settings: async () => ({ repos: ["acme/widgets"], statsCheckouts: {} }),
     remoteOf: async (dir) => (dir.startsWith("/work/acme") ? "Acme/Widgets" : null),
     primaryOf: async (dir) => (dir.startsWith("/work/acme") ? "/work/acme" : null),
+    registry: async () => ({}),
     run: async (cwd, window) => { calls.run.push(`${cwd} ${window}`); return out; },
     titles: async (_repo, numbers) => { calls.titles.push(numbers); return Object.fromEntries(numbers.map((n) => [n, `Issue ${n}`])); },
     closingIssues: async () => [1],
@@ -210,4 +211,38 @@ test("stats: the bundled CLI is found without a module URL, as in Paseo's in-mem
   // Bundled: the installed plugin's directory from `paseo plugin ls apm`, then kept for later requests.
   assert.equal(await locateCli({ url: undefined, pluginDir: async () => repo }), cli);
   assert.equal(await locateCli({ url: undefined, pluginDir: fail }), cli);
+});
+
+test("stats server: the machine's repository registry finds the checkout without a Paseo workspace (live acceptance)", async () => {
+  const reg = fake({ registry: async () => ({ "acme/widgets": "/work/acme" }) }, []);
+  const r = await reg.stats.agentStats(reg.api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(r.status === "ok" && r.checkout, "/work/acme");
+  assert.equal(reg.calls.list, 0, "a registry entry skips the workspaces");
+  assert.deepEqual(await reg.stats.checkouts(reg.api), { checkouts: [{ repo: "acme/widgets", path: "/work/acme", source: "registry" }] });
+  // A moved or other repository's directory is ignored, and the workspaces answer.
+  const moved = fake({ registry: async () => ({ "acme/widgets": "/gone/acme" }) });
+  assert.deepEqual(await moved.stats.checkouts(moved.api), { checkouts: [{ repo: "acme/widgets", path: "/work/acme", source: "workspace" }] });
+  const other = fake({ registry: async () => ({ "acme/widgets": "/work/acme" }), remoteOf: async () => "Acme/Other" }, []);
+  assert.deepEqual(await other.stats.checkouts(other.api), { checkouts: [{ repo: "acme/widgets", path: null, source: null }] });
+  // A Settings path still wins over the registry.
+  const set = fake({ registry: async () => ({ "acme/widgets": "/work/acme" }), settings: async () => ({ repos: ["acme/widgets"], statsCheckouts: { "acme/widgets": "/work/acme-other" } }) }, []);
+  assert.equal((await set.stats.checkouts(set.api)).checkouts[0].source, "settings");
+});
+
+test("stats server: readRepoRegistry reads APM's config home and ignores a missing or corrupt file", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { readRepoRegistry } = await import("../server/stats.ts");
+  const home = mkdtempSync(join(tmpdir(), "apm-reg-"));
+  try {
+    assert.deepEqual(await readRepoRegistry({ APM_CONFIG_HOME: home }), {});
+    writeFileSync(join(home, "repositories.json"), JSON.stringify({ version: 1, repos: [{ slug: "Acme/Widgets", path: "/work/acme", lastSeen: "x" }, { slug: 5, path: "/x" }] }));
+    assert.deepEqual(await readRepoRegistry({ APM_CONFIG_HOME: home }), { "acme/widgets": "/work/acme" });
+    mkdirSync(join(home, "x"));
+    writeFileSync(join(home, "repositories.json"), "{ not json");
+    assert.deepEqual(await readRepoRegistry({ APM_CONFIG_HOME: home }), {});
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
