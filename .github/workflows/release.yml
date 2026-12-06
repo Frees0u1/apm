@@ -25,6 +25,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
       - name: Tag and publish v<version> if it is new
         env:
           GH_TOKEN: ${{ github.token }}
@@ -37,6 +41,7 @@ jobs:
             exit 0
           fi
           release_commit=$(node scripts/check-release.mjs publish "$GITHUB_SHA")
+          APM_PLUGIN_REF="$release_commit" bash .github/scripts/plugin-git-install.sh
           # The notes are the version's own CHANGELOG section; a bump without one is a mistake, not a release.
           git show "$release_commit:CHANGELOG.md" | awk -v h="## [$v]" 'index($0, h) == 1 {found = 1; next} found && /^## \[/ {found = 0} found' > notes.md
           if ! grep -q '[^[:space:]]' notes.md; then

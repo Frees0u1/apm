@@ -41,6 +41,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Removed
 
 - **Breaking: `apm-flow spawn` is gone**, with the detached CLI process it started. Ask the engine with `apm-flow start <role> <n>` instead. There is no plain CLI process backend and no way to start runs inside another agent (the overseer skill starts every worker with `apm-flow start`); the backend interface stays for one to be added later.
+- A per-run `runId`: `apm-flow spawn` and `apm-flow report start` give each agent run a unique id (`run:<id>` in `agents.md`), `apm-flow report post --run <id>` embeds it in the `apm-report` block as the optional `run` key, and `report parse --run <id>` matches it, so concurrent or back-to-back runs of one role never collide. Reports without `run` still parse by time and role. `workflow/spec/report.md` and its JSON Schema changed; run `apm-flow skills update --provider <name>` (issue #115).
+- CI and the Release workflow now verify the board installs from a Git source and reaches `running` in a throwaway daemon, failing before a release is tagged when that path breaks; OVERVIEW documents installing and upgrading from a release tag (issue #34).
 
 ### Fixed
 
