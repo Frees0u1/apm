@@ -50,6 +50,7 @@ jobs:
         run: bash .github/scripts/plugin-git-install.sh
         env:
           APM_PLUGIN_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          APM_PLUGIN_SOURCE: ${{ github.event_name == 'pull_request' && format('git:{0}', github.event.pull_request.head.repo.full_name) || '' }}
 
   issues:
     if: github.event_name != 'pull_request'

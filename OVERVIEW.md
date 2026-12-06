@@ -14,7 +14,7 @@ A board for repositories where people and AI agents share the work, driven by is
 
 ## Setup
 
-Install from a release tag and upgrade the same way the CLI is installed and upgraded:
+Install from a release tag, and upgrade with a newer tag:
 
 ```sh
 paseo plugin install git:Frees0u1/apm --ref v<version>
