@@ -64,7 +64,7 @@ The engine applies this table to each collected report once. It is generated fro
 | implementer | `awaiting-approval` | verify | The engine starts a verifier on the PR. |
 | implementer | `design-review` | maintainer | A run signal: the design draft PR waits for the maintainer. |
 | implementer | `split` | dispatch | The child issues are ready work: the engine starts them as capacity allows. |
-| implementer | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (implementation question); the worker left the issue in Blocked. |
+| implementer | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (implementation question); the issue is in Blocked (the worker moves it; the publisher does when it did not). |
 | implementer | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
 | verifier | `pass` | maintainer | The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval. |
 | verifier | `fail` | implementer | The publisher posts the report on the PR and sets `Verdict:Fail`; the engine starts the implementer's revise run, which fixes every blocking item and nit in that report. |

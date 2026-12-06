@@ -109,7 +109,7 @@ Model and thinking come from the issue's labels for implementers and landers, an
 1. **Snapshot.** Refresh `snapshot.json` (below), or use the cached one.
 2. **Reconcile.** For each backend, list its agents by the `apm.repo` label and compare them with the live runs (`starting`, `running`, `waiting`):
    - no agent: the run is `lost` (a run still `starting` gets a 2-minute grace);
-   - a pending permission: first the **permission broker** ([permissions.md](permissions.md)) decides each request it has not seen, with the run's worktree and the repository as its context: an approve or a deny is answered on the backend (`respondToPermission`) and no longer holds the run; a pending one queues a `permission` signal and leaves the request for the maintainer. While any request is left, the run is `waiting`; once the maintainer answers it in Paseo, the next tick moves the run back to `running`. Each request is decided once (`permissions` on the run);
+   - a pending permission: first the **permission broker** ([permissions.md](permissions.md)) decides each request it has not seen, with the run's worktree and the repository as its context: an approve or a deny is answered on the backend (`respondToPermission`) and no longer holds the run; a pending one queues a `permission` signal and leaves the request for the maintainer. While any request is left, the run is `waiting`; once the maintainer answers it in Paseo, the next tick moves the run back to `running`. Each request is answered once (`permissions` on the run); a pending one is decided again each tick and answered as soon as a grant or the policy covers it;
    - running: `running`;
    - idle, closed, archived or error: `ended`.
 
@@ -156,7 +156,7 @@ A block counts only when it is valid and belongs to the run: the run's role, and
 
 1. validates the report against the envelope;
 2. replaces the agent's block with the validated report plus the run id, so a lenient block (without `v` or `next`, which collection completes) is posted complete and every strict reader (verdict labels, the PendingReview rule, a revise) parses it; the comment must parse strictly or nothing is posted. It posts `<!-- apm:report -->`, the details and the block on the PR, or on the issue when there is no PR (a run with neither, `setup`, posts nothing). Details are trimmed to fit one GitHub comment; the block always stays. **Idempotent:** when a trusted report comment (the same rule verdict reads use) naming this run is already there, nothing is posted again;
-3. for a verifier report on a PR, syncs the verdict label for the PR's current head ([report.md](report.md#verdict-labels));
+3. for a verifier report on a PR, syncs the verdict label for the PR's current head ([report.md](report.md#verdict-labels)); for an implementer, planner or lander report of `needs-user` or `failed`, moves its issue to `Blocked` when it is open and not there yet ([states.md](states.md) section 5), so a worker that stopped before claiming the issue does not leave it `PendingPick` to be started again;
 4. archives the agent on its backend when the role's policy says so: always for `verifier`, `reviewer` and `lander`; for the other roles unless the status is `needs-user` or `failed`, so the maintainer can still open the agent. Once the agent is archived, the run's outbox folder is removed; otherwise it stays with the agent.
 
 Every GitHub write goes through one injected `gh` layer (`github.mjs` shape); tests use a fake. `apm-flow engine tick` publishes with the bot identity.

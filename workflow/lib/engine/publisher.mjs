@@ -6,6 +6,9 @@
 //      `<!-- apm:report -->` comment on the PR (or the issue without one), unless a trusted report comment naming this
 //      run is already there: a re-run never posts twice;
 //   3. for a verifier report on a PR, syncs the verdict label for the PR's head (verdict.mjs);
+//   3b. for an implementer, planner or lander report of `needs-user` or `failed`, moves its open issue to Blocked
+//      (states.md section 5) unless it is there already: a worker that stopped before claiming the issue left it in
+//      PendingPick, where the engine would start it again and again;
 //   4. archives the agent when the role's policy says so (ARCHIVE), and then removes its outbox folder.
 // The engine then records `published`. Every GitHub write goes through the injected gh layer (github.mjs shape:
 // issueItems, comment, json, gh, list); tests pass a fake.
@@ -13,11 +16,14 @@ import { makeGh } from "../github.mjs";
 import { token as appToken } from "../identity.mjs";
 import { extractReport, replaceBlock, reportComment, trustedReport, validateReport } from "../report.mjs";
 import { repoSlug } from "../state.mjs";
+import { STATES } from "../protocol.mjs";
 import { syncVerdict } from "../verdict.mjs";
 import { removeOutbox } from "./delivery.mjs";
 
 // A GitHub comment holds at most 65,536 characters; longer details are trimmed, the block always stays.
 export const COMMENT_MAX = 65_000;
+// Statuses after which an issue waits for the maintainer in Blocked (states.md section 5).
+const BLOCKS = ["needs-user", "failed"];
 
 // When the agent is archived after its report is published: always for the read-only and one-shot roles; for the
 // others unless the report hands a question or a failure to someone (the maintainer may want to look at the agent).
@@ -64,6 +70,18 @@ export function makePublisher({ config, gh, backends = {} }) {
       const posted = g.issueItems(target).some((i) => trustedReport(i, config) && extractReport(i.body, { lenient: true }).report?.run === run.run);
       if (!posted) g.comment(target, body);
       out.comment = posted ? "already posted" : "posted";
+      const issue = run.ref?.issue ?? report.issue;
+      if (BLOCKS.includes(report.status) && ["implementer", "planner", "lander"].includes(run.role) && issue) {
+        try {
+          const i = g.json("api", `repos/{owner}/{repo}/issues/${issue}`);
+          if (i?.state === "open" && !(i.labels || []).some((l) => (l.name ?? l) === "Blocked")) {
+            g.setState(issue, STATES, "Blocked");
+            out.state = "Blocked";
+          }
+        } catch (e) {
+          out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+        }
+      }
       const pr = run.ref?.pr ?? report.pr;
       if (run.role === "verifier" && pr) {
         try {

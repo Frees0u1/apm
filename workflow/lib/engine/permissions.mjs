@@ -24,13 +24,15 @@ const label = (r) => `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}
 // ctx: { worktree, repo } of the run (the broker needs them to tell a worktree edit from a primary-checkout edit, and
 // which paths a read may name; the state directory, engine.dir, is readable too).
 // Returns the broker's decision ({ decision, rule, response, ... }); an unknown run is pending ("not an APM run").
+// The broker's decision for run r, with no side effects.
+const decideFor = (engine, r, request, ctx) =>
+  decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: engine.store ? engine.store.grants() : [], request, ctx: { commands: engine.config?.commands, state: engine.dir, ...ctx } });
+
 export function onPermission(engine, target, request, ctx = {}) {
   const now = engine.now ? engine.now() : Date.now();
   const r = runFor(engine.dir, target);
   if (!r) return { decision: "pending", rule: "no-run", subject: normalize(request).subject, response: null };
-  const policy = rolePolicy(engine.config, r.role);
-  const grants = engine.store ? engine.store.grants() : [];
-  const d = decide({ run: { role: r.role, provider: r.provider }, policy, grants, request, ctx: { commands: engine.config?.commands, state: engine.dir, ...ctx } });
+  const d = decideFor(engine, r, request, ctx);
   appendEvent(engine.dir, { kind: "permission", run: r.run, request: request.id ?? null, decision: d.decision, rule: d.rule, subject: d.subject }, now);
   if (d.decision === "pending") {
     if (r.state === "running") transition(engine.dir, r.run, "waiting", { note: `permission: ${d.subject}` }, now);
@@ -64,6 +66,16 @@ export async function brokerRequests(engine, r, agent, backend) {
   for (const q of requests) {
     const prior = r.permissions?.[q.id];
     if (prior === "pending") {
+      // Decided again every tick: a grant added since, or a newer broker, may settle it without the maintainer.
+      const again = decideFor(engine, r, q, { worktree: r.cwd ?? null, repo: engine.config?.root ?? null });
+      if (again.response) {
+        try {
+          await backend.respondToPermission(r.backend, q.id, again.response);
+          decided[q.id] = again.decision;
+          appendEvent(engine.dir, { kind: "permission", run: r.run, request: q.id, decision: again.decision, rule: again.rule, subject: again.subject, again: true }, engine.now());
+          continue;
+        } catch {}
+      }
       left++;
       continue;
     }
@@ -90,9 +102,10 @@ export async function brokerRequests(engine, r, agent, backend) {
       const permissions = { ...(cur.permissions || {}) };
       const asks = { ...(cur.asks || {}) };
       for (const [id, v] of Object.entries(decided)) {
-        if (permissions[id]) continue; // answered meanwhile (answerPermission)
+        if (permissions[id] && permissions[id] !== "pending") continue; // answered meanwhile (answerPermission)
         permissions[id] = v;
         if (asked[id]) asks[id] = asked[id];
+        else if (v !== "pending") delete asks[id]; // a pending request settled on a later tick
       }
       for (const id of gone(permissions)) {
         delete permissions[id];

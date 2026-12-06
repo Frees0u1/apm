@@ -404,3 +404,19 @@ test("PendingReview rule: what counts as covered", (t) => {
   e.gh = { issueItems: () => [trusted(pass)] };
   assert.deepEqual(pendingReviewJobs(e, snap([openPr(undefined, { complete: false })]), []), []);
 });
+
+test("publisher: an implementer's needs-user or failed moves its open issue to Blocked; Blocked, closed and other roles are left alone (live acceptance)", async () => {
+  const issues = { 171: { state: "open", labels: names(["PendingPick", "Size:S"]) }, 172: { state: "open", labels: names(["Blocked"]) }, 173: { state: "closed", labels: [] } };
+  const gh = fakeGh();
+  const moved = [];
+  gh.json = (...a) => (a[0] === "api" ? issues[Number(/issues\/(\d+)/.exec(a[1])[1])] ?? null : null);
+  gh.setState = (n, states, to) => moved.push([n, to, states.includes("PendingPick")]);
+  const pub = makePublisher({ config, gh });
+  const run = (issue, status, role = "implementer") => ({ run: `r${issue}${status}`, role, ref: { issue, pr: null }, result: { v: 1, role, issue, pr: null, status, next: status === "failed" ? "retry" : "maintainer", summary: "s", needs: status === "needs-user" ? "apm-flow doctor failed; run the apm-setup skill" : null }, delivery: { text: "" } });
+  assert.equal((await pub(run(171, "needs-user"))).state, "Blocked");
+  assert.deepEqual(moved, [[171, "Blocked", true]]);
+  await pub(run(172, "needs-user"));
+  await pub(run(173, "failed"));
+  await pub({ ...run(171, "needs-user", "verifier"), run: "v171" });
+  assert.equal(moved.length, 1, "already Blocked, closed, or a verifier: no move");
+});
