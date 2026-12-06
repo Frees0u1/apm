@@ -7,7 +7,7 @@ import {
   ADJECTIVES, AGENT_COLORS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, issueCardAgents, itemAgents, namesFor, parseLedger, profileAction, providerOf, rowLabel, SURNAMES, visibleAgents,
   type PaseoAgentInfo,
 } from "../shared/agents.ts";
-import { agentsOf, freshOverseer, MAX_ARCHIVES, repoAgents, stateDirOf } from "../server/agents.ts";
+import { agentsOf, freshOverseer, MAX_ARCHIVES, mergeLockOf, repoAgents, stateDirOf } from "../server/agents.ts";
 
 test("names: 64 x 64 Docker-style words, stable for an id, _2 on a clash", () => {
   assert.equal(ADJECTIVES.length, 64);
@@ -277,4 +277,19 @@ test("profileAction: own conversation, the overseer's, or nothing", () => {
   assert.equal(profileAction({ open: null }, false).kind, "none");
   assert.match(profileAction({ open: null }, false).note ?? "", /archived or gone/);
   assert.equal(profileAction({ open: "self" }, false).kind, "none");
+});
+
+test("mergeLockOf reads the repository's merge-lock.json from its state directory", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-lock-"));
+  try {
+    assert.equal(mergeLockOf("acme/widgets", base), null);
+    fs.mkdirSync(path.join(base, "acme-widgets"));
+    assert.equal(mergeLockOf("acme/widgets", base), null);
+    fs.writeFileSync(path.join(base, "acme-widgets", "merge-lock.json"), JSON.stringify({ pr: 5, fleet: true }));
+    assert.deepEqual(mergeLockOf("Acme/Widgets", base), { pr: 5, fleet: true });
+    fs.writeFileSync(path.join(base, "acme-widgets", "merge-lock.json"), "{");
+    assert.equal(mergeLockOf("acme/widgets", base), null);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
 });

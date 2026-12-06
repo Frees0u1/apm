@@ -275,6 +275,10 @@ export const prSchema = z.object({
   selfApprove: z.string().nullable(),
   // Linked issue numbers (from the branch name and closing keywords in the PR body), for matching agents.
   issues: z.array(z.number()).default([]),
+  // Blocked PRs: the body of the blocking issue's newest blocker comment (its "Needed" section is shown); null when none.
+  blocker: z.string().nullable().default(null),
+  // Pending merge only: why an approved PR is not landing yet (another PR holds the merge lock on this host), else null.
+  queued: z.string().nullable().default(null),
   // Agents recorded in the overseer's ledger (current and archived) for this PR and its linked issues (docs/design.md 2.6).
   agents: z.array(ledgerAgentSchema).default([]),
 });

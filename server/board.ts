@@ -1,9 +1,9 @@
 import { blockedLabel, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
-import { acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict } from "./logic";
+import { BLOCKED_STATE, queuedReason, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
 import { issueChips } from "../shared/chips";
-import { agentsOf, repoAgents } from "./agents";
+import { agentsOf, mergeLockOf, repoAgents } from "./agents";
 
 type Label = { name: string };
 const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels.some((l) => l.name === s)) ?? null;
@@ -158,21 +158,39 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
   const trusted = (login: string) => people.includes(login.toLowerCase());
   const raw = await ghJson<RawPr[]>(["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json",
     "number,title,url,isDraft,updatedAt,headRefName,headRefOid,body,author,labels,statusCheckRollup,reviews"]);
+  // An approved PR whose issue is Blocked (a lander stopped, the PR label was never moved) is blocked too: the issue's
+  // state decides, so one read of the repository's blocked issues places every PR. A failed read changes nothing.
+  const blockedIssues = new Set<number>(blockedState
+    ? await ghJson<{ number: number }[]>(["issue", "list", "-R", repo, "--state", "open", "--label", blockedState, "--limit", "100", "--json", "number"])
+      .then((l) => l.map((i) => i.number)).catch(() => [])
+    : []);
+  const marker = markerRegex(config.blocked.markerPattern);
+  const lock = mergeLockOf(repo);
   return Promise.all(raw.map(async (p): Promise<Pr> => {
     const mine = p.author.login.toLowerCase() === me.toLowerCase();
-    const state = stateOf(stateLabels, p.labels);
+    const issues = prLinkedIssues(repo, p.headRefName ?? "", mine || trusted(p.author.login) ? p.body ?? "" : "", branchPrefix);
+    const blockingIssue = issues.find((n) => blockedIssues.has(n));
+    const isBlocked = !!blockedState && (p.labels.some((l) => l.name === blockedState) || blockingIssue !== undefined);
+    const state = isBlocked ? blockedState : stateOf(stateLabels, p.labels);
     // Columns read the kit's PendingReview/PendingDesign labels; a workflow without PendingReview is placed as unlabeled.
     const states = stateLabels.includes(REVIEW_STATE) ? stateLabels.filter((s) => p.labels.some((l) => l.name === s)) : [];
+    if (isBlocked && !states.includes(BLOCKED_STATE)) states.push(BLOCKED_STATE);
     const shown = cardVerdict(config.labels, p.labels.map((l) => l.name));
     const column = await placePr({ ...p, states, verdict: shown === "none" ? null : shown }, { me, mine, selfApprove: selfApprove || null },
       () => ghJson<PrDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]));
+    // The Needed text comes from the blocking issue's newest blocker comment. A PR labeled Blocked whose issue is not
+    // blocked has none (an older comment there would be stale); `apm-flow audit` flags that mismatch.
+    const reasonOf = blockingIssue;
+    const blocker = reasonOf === undefined ? null : await ghJson<{ comments: { body: string }[] }>(["issue", "view", String(reasonOf), "-R", repo, "--json", "comments"])
+      .then((v) => blockerOf(v.comments, marker)?.body ?? null).catch(() => null);
     return {
       repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
-      draft: p.isDraft, changes: changesRequested(p.reviews, me), verdict: shown,
-      checks: checksOf(p.statusCheckRollup), state, blocked: !!state && state === blockedState, headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
+      draft: p.isDraft, changes: changesRequested(p.reviews, me), verdict: shown, blocker,
+      queued: column === "merge" ? queuedReason(lock, p.number) : null,
+      checks: checksOf(p.statusCheckRollup), state, blocked: isBlocked, headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
       selfApprove: mine && selfApprove ? selfApprove : null,
       // Closing keywords count only from a trusted author: anyone can write `Fixes #28` in a PR body.
-      issues: prLinkedIssues(repo, p.headRefName ?? "", mine || trusted(p.author.login) ? p.body ?? "" : "", branchPrefix),
+      issues,
       agents: [],
     };
   }));

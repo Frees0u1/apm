@@ -42,6 +42,8 @@ intake:
 - Without either label it stays where it was before: `PendingReview` or no state label in To review, `Working` in Working.
 - Approved at its head, it is in **Pending merge** whatever its verdict.
 - Drafts, `Blocked` and an accepted design keep their columns.
+- A PR is **blocked** when it carries the repository's blocked label or when an issue it links to (its branch name or `Closes #n`) is in the blocked state, so a lander that stopped with `needs-user` keeps an approved PR out of Pending merge even when nobody moved the PR's label. It stays in **Working**, in the Blocked color, with a **Waiting on maintainer** chip and the "Needed" part of the issue's newest blocker comment (or "No reason given").
+- An approved PR in Pending merge shows a **Queued: …** chip when another PR holds the merge lock on this host (`merge-lock.json` in the repository's `apm-flow` state directory, the file `apm-flow merge-lock` writes): "PR #N is landing", or "PR #N is landing an upgrade, no agent starts until it is done" while the lock holds the fleet. A lock the PR holds itself, a lock not refreshed for two hours and a missing lock show nothing. Another host's lock is not visible.
 
 Code reviews in To review and Revise show a shield: green for **Verification passed**, red for **Verification failed**, gray for **No verdict**. The label is also the shield's name for screen readers and its hover text. A repository that lists no verdict labels in `labels` has verdicts off: no shield, and PRs placed as without a verdict.
 
