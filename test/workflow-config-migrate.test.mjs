@@ -7,13 +7,15 @@ import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { applyMigration, formatMigration, planMigration } from "../workflow/lib/config/migrate.mjs";
 import { resolveConfig } from "../workflow/lib/config/resolve.mjs";
 
+// A valid repository config (the kit's template), so the profile migrate writes leaves a working config.
+const EXAMPLE = fs.readFileSync(new URL("../workflow/templates/apm.example.yml", import.meta.url), "utf8").replace("[octocat]", "[alice]");
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 const PERSONAL = "# my choices\ndispatch:\n  provider: claude\n  maxImplementers: 2 # two\nreport:\n  language: zh-CN\nbranchPrefix: mine/\n";
 
 function setup() {
   const root = tmp("apm-mig-repo-");
   fs.mkdirSync(path.join(root, ".github"), { recursive: true });
-  fs.writeFileSync(path.join(root, ".github", "apm.example.yml"), "maintainers: [alice]\nlabels: []\n");
+  fs.writeFileSync(path.join(root, ".github", "apm.example.yml"), EXAMPLE);
   fs.writeFileSync(path.join(root, ".github", "apm.yml"), PERSONAL);
   const state = tmp("apm-mig-state-");
   fs.writeFileSync(path.join(state, "PAUSED_DISPATCH"), "away until Monday\n");
@@ -82,4 +84,29 @@ test("migrate: without a personal file there is no profile to write", () => {
   const plan = planMigration(store);
   assert.equal(plan.profile, null);
   assert.match(plan.notes.join(), /nothing to move/);
+});
+
+test("migrate: a repository from before the split (facts only in apm.yml, no example) is refused, nothing written", () => {
+  const { root, state, store } = setup();
+  const legacy = EXAMPLE;
+  fs.rmSync(path.join(root, ".github", "apm.example.yml"));
+  fs.writeFileSync(path.join(root, ".github", "apm.yml"), legacy);
+  const plan = planMigration(store, { stateDir: state });
+  assert.ok(plan.blockers.length, "the dry run says why --apply would refuse");
+  assert.match(plan.blockers[0], /maintainers/);
+  assert.match(plan.blockers[0], /no \.github\/apm\.example\.yml/);
+  assert.match(formatMigration(plan), /blocked: /);
+  assert.throws(() => applyMigration(store, plan, { by: "alice" }), /not migrated, nothing written/);
+  assert.equal(store.active(), null);
+  assert.equal(store.localProfiles().length, 0);
+  assert.equal(store.runtime().length, 0);
+  assert.equal(fs.readFileSync(path.join(root, ".github", "apm.yml"), "utf8"), legacy);
+});
+
+test("migrate: a postMerge brief path in apm.yml is a repository fact, left out of the profile", () => {
+  const { root, store } = setup();
+  fs.writeFileSync(path.join(root, ".github", "apm.yml"), `${PERSONAL}postMerge: docs/post-merge.md\n`);
+  const plan = planMigration(store);
+  assert.ok(plan.facts.includes("postMerge"));
+  assert.doesNotMatch(plan.profile.text, /post-merge\.md/);
 });

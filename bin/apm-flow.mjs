@@ -75,7 +75,8 @@ Setup
                                             change a run-policy value for a while (runtime layer)
   override ls [--json] | rm <id>            list or remove overrides
   pause [--provider <p>] [--for <dur>|--until <time>] [--reason <text>]
-                                            pause dispatch (or record one provider's pause); replaces PAUSED_DISPATCH
+                                            pause dispatch (or record one provider's pause); replaces PAUSED_DISPATCH;
+                                            a provider pause is recorded and listed, not yet enforced
   resume [--provider <p>] [--all]           remove the pause
   defer <issue> --reason <text> [--for <dur>|--until <time>|--until-label <glob>]
                                             keep an issue out of the pool, with a reason; --until-label clears
@@ -213,6 +214,8 @@ Work
   post-merge plan <pr> [--base <b>] [--head <h>] [--files <a,b>] [--labels <a,b>] [--type <t>] [--json]
                                             the post-merge pipelines and steps a merged PR selects (dry run), after
                                             the local profile's skip and overrides; flags replace what gh reports
+                                            (base, head, files, labels); the issue type is not fetched, so pass
+                                            --type when a pipeline's when.type should match
   agy-settings --role <role> [--cwd <dir>]  write the agy permission rules for a role's headless run in <dir>
                                             (default: here) from .github/apm/agy-settings.json (else the kit's
                                             defaults) and print the file to pass as agy --settings <file>

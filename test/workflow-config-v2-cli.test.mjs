@@ -182,3 +182,22 @@ test("cli v2: quota set writes the active local profile, not .github/apm.yml", (
   assert.equal(c.quota.enabled, true);
   assert.match(fs.readFileSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "quotaset", "profiles", "mine.yml"), "utf8"), /pausePercent: 80/);
 });
+
+test("cli v2: without a profile, an override reaches loadConfig too, so config get and every command agree", () => {
+  const root = repo("legacyoverride");
+  fs.writeFileSync(path.join(root, ".github", "apm.yml"), "dispatch:\n  maxImplementers: 2\n");
+  assert.equal(loadConfig(root).v2.profile, null);
+  ok(cli(root, "override", "add", "dispatch.maxImplementers", "1", "--for", "2h", "--reason", "land one"));
+  assert.equal(ok(cli(root, "config", "get", "dispatch.maxImplementers")).trim(), "1");
+  assert.equal(JSON.parse(ok(cli(root, "config", "--json"))).config.dispatch.maxImplementers, 1);
+  assert.equal(loadConfig(root).dispatch.maxImplementers, 1);
+  // A broken runtime.json leaves the config readable, without the override, and says so.
+  fs.writeFileSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "legacyoverride", "runtime.json"), "{broken");
+  const c = loadConfig(root);
+  assert.equal(c.dispatch.maxImplementers, 2);
+  assert.ok(c.v2.warnings.some((w) => /runtime overrides not applied/.test(w)));
+  const r = cli(root, "defer", "5", "--reason", "later");
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /Nothing was changed/);
+  assert.equal(fs.readFileSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "legacyoverride", "runtime.json"), "utf8"), "{broken");
+});

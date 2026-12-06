@@ -177,7 +177,75 @@ test("runtime bridge: a dispatch-wide pause and deferrals reach the current comm
   assert.equal(conditionMet({ labelled: "Size:*" }, ["Priority:P1"]), false);
   assert.equal(store.runtime().length, 4);
   fs.writeFileSync(live.runtimeFile, "{ broken");
-  assert.deepEqual([...deferredIssues(root, { env })], [], "a broken runtime.json never stops the old paths");
+  const warnings = [];
+  assert.deepEqual([...deferredIssues(root, { env, warn: (m) => warnings.push(m) })], [], "a broken runtime.json never stops the old paths");
+  assert.equal(dispatchPause(root, { env, warn: (m) => warnings.push(m) }), null);
+  assert.equal(warnings.length, 2, "but each reader says so");
+  assert.match(warnings[0], /runtime entries not applied: .*runtime\.json: not valid JSON/);
+});
+
+test("store: a corrupt runtime.json is never overwritten; writes refuse and record it, reads say so", () => {
+  const { store } = setup();
+  store.addRuntime({ kind: "pause", reason: "away", by: "alice" });
+  for (const broken of ["{broken", '{"version":1}']) {
+    fs.writeFileSync(store.runtimeFile, broken);
+    assert.throws(() => store.runtime(), /runtime\.json: (not valid JSON \(.*\)|no entries list)\. Nothing was changed/);
+    assert.throws(() => store.addRuntime({ kind: "defer", issue: 5, reason: "later", by: "alice" }), /Nothing was changed/);
+    assert.throws(() => store.removeRuntime(() => true, { by: "alice" }), /Nothing was changed/);
+    assert.throws(() => store.pruneRuntime(), /Nothing was changed/);
+    assert.equal(fs.readFileSync(store.runtimeFile, "utf8"), broken, "the file is left for the maintainer to fix");
+  }
+  const events = fs.readFileSync(store.eventsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.ok(events.filter((e) => e.type === "runtime.corrupt").length >= 2);
+  // The effective config still resolves, without the overrides, and says why.
+  const r = resolveConfig(store);
+  assert.equal(r.config.dispatch.maxImplementers, 4);
+  assert.ok(r.warnings.some((w) => /runtime overrides not applied/.test(w)));
+  // A missing file is simply empty.
+  fs.rmSync(store.runtimeFile);
+  assert.deepEqual(store.runtime(), []);
+});
+
+test("store: addRuntime with replace swaps entries in one locked step", () => {
+  const { store } = setup();
+  const a = store.addRuntime({ kind: "pause", reason: "first", by: "alice" });
+  store.addRuntime({ kind: "pause", provider: "agy", reason: "agy", by: "alice" });
+  const b = store.addRuntime({ kind: "pause", reason: "second", by: "bob" }, { replace: (e) => e.kind === "pause" && !e.provider });
+  assert.deepEqual(store.runtime().map((e) => e.reason).sort(), ["agy", "second"]);
+  const events = fs.readFileSync(store.eventsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(events.filter((e) => e.type === "runtime.remove").map((e) => [e.id, e.reason, e.by]), [[a.id, "replaced", "bob"]]);
+  assert.notEqual(a.id, b.id);
+});
+
+test("store: concurrent profile edits from several processes all land", async () => {
+  const { env, store } = setup();
+  store.writeProfileText("fast", "# mine\ndispatch:\n  maxImplementers: 3\n", { by: "alice" });
+  const storeUrl = new URL("../workflow/lib/config/store.mjs", import.meta.url).href;
+  const edits = [["dispatch.timeoutMinutes", 60], ["dispatch.cooldownMinutes", 5], ["quota.enabled", true], ["quota.pausePercent", 80], ["report.language", "zh-CN"], ["schedule.intervalMinutes", 7]];
+  const { spawn } = await import("node:child_process");
+  const run = ([key, value]) =>
+    new Promise((resolve, reject) => {
+      const code = `const { ConfigStore } = await import(${JSON.stringify(storeUrl)}); new ConfigStore({ root: ${JSON.stringify(store.root)}, slug: "acme/widgets", env: ${JSON.stringify(env)} }).editProfile("fast", ${JSON.stringify(key)}, ${JSON.stringify(value)}, { by: "alice" });`;
+      const p = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "ignore", "pipe"] });
+      let err = "";
+      p.stderr.on("data", (d) => (err += d));
+      p.on("exit", (c) => (c === 0 ? resolve() : reject(new Error(err))));
+    });
+  await Promise.all(edits.map(run));
+  const text = fs.readFileSync(store.profileFile("fast"), "utf8");
+  assert.match(text, /# mine/);
+  assert.match(text, /maxImplementers: 3/);
+  for (const [key] of edits) assert.match(text, new RegExp(`${key.split(".").at(-1)}:`), `${key} kept`);
+});
+
+test("resolve: a string postMerge (the brief) and a profile's postMerge mapping merge instead of replacing", () => {
+  const { store } = setup({ example: "maintainers: [alice]\nlabels: []\npostMerge: docs/post-merge.md\n" });
+  store.writeProfileText("p", "postMerge:\n  env:\n    REGION: eu\n", { by: "alice" });
+  const r = resolveConfig(store, { profile: "p" });
+  assert.deepEqual(r.config.postMerge, { brief: "docs/post-merge.md", env: { REGION: "eu" } });
+  assert.equal(explain(r, "postMerge.brief").chain.at(-1).layer, "repo");
+  // A string brief in a profile is a repository fact, like postMerge.brief.
+  assert.throws(() => store.writeProfileText("q", "postMerge: docs/other.md\n", { by: "alice" }), /postMerge is a repository fact/);
 });
 
 test("actor: --by, APM_ACTOR, the first maintainer, then the OS user", () => {

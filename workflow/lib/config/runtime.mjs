@@ -1,23 +1,32 @@
 // The runtime layer as the current commands read it (04 4.4): a dispatch-wide pause stops `apm-flow dispatch`, and
 // deferrals keep issues out of pool, status, watch and Backlog promotion, next to the old PAUSED_DISPATCH and
 // deferred.txt files. Provider pauses and cooldowns are recorded and listed; the engine (W1) enforces them.
-// Readers never throw: a broken runtime.json must not stop the old paths.
+// Readers never throw: a broken runtime.json must not stop the old paths. They warn on stderr instead (once per
+// message), and every write refuses until the file is fixed (ConfigStore.readRuntime).
 import path from "node:path";
 import { repoSlug } from "../state.mjs";
 import { ConfigStore } from "./store.mjs";
 
 export const storeFor = (root, opts = {}) => new ConfigStore({ root, slug: repoSlug(root), ...opts });
 
-const safe = (fn, fallback) => {
+const warned = new Set();
+export function warnOnce(message, write = (m) => process.stderr.write(m)) {
+  if (warned.has(message)) return;
+  warned.add(message);
+  write(`apm-flow: warning: ${message}\n`);
+}
+
+const safe = (fn, fallback, warn = warnOnce) => {
   try {
     return fn();
-  } catch {
+  } catch (e) {
+    warn(`runtime entries not applied: ${e.message}`);
     return fallback;
   }
 };
 
 // The active dispatch-wide pause entry (no provider), or null.
-export const dispatchPause = (root, opts) => safe(() => storeFor(root, opts).runtime({ kind: "pause" }).find((e) => !e.provider) ?? null, null);
+export const dispatchPause = (root, { warn, ...opts } = {}) => safe(() => storeFor(root, opts).runtime({ kind: "pause" }).find((e) => !e.provider) ?? null, null, warn);
 
 // Whether a label condition {labelled: "<glob>"} is met by an issue's labels.
 export const conditionMet = (until, labels = []) =>
@@ -27,7 +36,7 @@ const labelNames = (issue) => (issue?.labels || []).map((l) => (typeof l === "st
 
 // Issue numbers deferred in the runtime layer. With issues (from GitHub), a deferral whose label condition is met no
 // longer counts, so stale deferrals clear themselves (#139).
-export function deferredIssues(root, { issues = null, ...opts } = {}) {
+export function deferredIssues(root, { issues = null, warn, ...opts } = {}) {
   return safe(() => {
     const byNumber = new Map((issues || []).map((i) => [i.number, i]));
     const out = new Set();
@@ -37,7 +46,7 @@ export function deferredIssues(root, { issues = null, ...opts } = {}) {
       out.add(e.issue);
     }
     return out;
-  }, new Set());
+  }, new Set(), warn);
 }
 
 // One line per entry, for runtime ls and the kind-specific lists.

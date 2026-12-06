@@ -7,7 +7,7 @@ import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, V
 import { repoSlug } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
 import { coherence, nodeAt, validateValue } from "../../shared/config-schema.mjs";
-import { resolveConfig } from "./config/resolve.mjs";
+import { applyOverrides, liftPostMerge, resolveConfig } from "./config/resolve.mjs";
 import { ConfigStore } from "./config/store.mjs";
 
 export const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -320,6 +320,13 @@ export function ensureIgnored(root, rel) {
 }
 
 // The config store of a checkout (workflow/lib/config/store.mjs): local profiles, runtime layer, grants.
+// The legacy personal file over the example, a string postMerge lifted to {brief} when the other file uses the mapping.
+function legacyOverlay(files) {
+  const read = (f, name) => (f ? readYaml(fs.readFileSync(f, "utf8"), name) : {});
+  const base = read(files.example, EXAMPLE_PATH);
+  return overlay(base, liftPostMerge(base, null, read(files.personal, CONFIG_PATH)));
+}
+
 export const configStore = (root) => new ConfigStore({ root, slug: repoSlug(root) });
 
 // The active local profile's name, or null (then the legacy personal file is the personal layer). Never throws.
@@ -348,8 +355,7 @@ export function identitySettings(root = repoRoot()) {
   if (activeProfile(root)) raw = resolveConfig(configStore(root), { includeKit: false, primary: primaryOrNull(root) }).config;
   else {
     if (!files.example && !files.personal) return null;
-    const read = (f, name) => (f ? readYaml(fs.readFileSync(f, "utf8"), name) : {});
-    raw = overlay(read(files.example, EXAMPLE_PATH), read(files.personal, CONFIG_PATH));
+    raw = legacyOverlay(files);
   }
   if (raw.identity !== undefined && !["human", "app"].includes(raw.identity)) throw new Error(`identity must be human or app, not ${JSON.stringify(raw.identity)}`);
   return { identity: raw.identity ?? "human" };
@@ -376,9 +382,16 @@ export function loadConfig(root = repoRoot()) {
     v2 = { profile: r.profile, revision: r.revision, warnings: r.warnings, legacy: null };
   } else {
     if (!files.example && !files.personal) throw new Error(`Neither ${EXAMPLE_PATH} nor ${CONFIG_PATH} found in ${root}. Run \`apm-flow init\` first.`);
-    const read = (f, name) => (f ? readYaml(fs.readFileSync(f, "utf8"), name) : {});
-    merged = overlay(read(files.example, EXAMPLE_PATH), read(files.personal, CONFIG_PATH));
+    merged = legacyOverlay(files);
     names = [files.example && EXAMPLE_PATH, files.personal && CONFIG_PATH].filter(Boolean).join(" + ");
+    // Runtime overrides apply without a profile too: `config get` and dispatch must see the same value.
+    const warnings = [];
+    try {
+      applyOverrides(configStore(root), merged, { warnings });
+    } catch (e) {
+      warnings.push(`runtime overrides not applied: ${e.message}`);
+    }
+    v2 = { ...v2, warnings };
   }
   const { config, errors } = validateConfig(merged);
   if (errors.length) throw new Error(`${names} is invalid:\n- ${errors.join("\n- ")}`);

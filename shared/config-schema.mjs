@@ -105,7 +105,8 @@ export const SCHEMA = obj({
         overrides: map(obj({ run: str({ min: 1 }), cwd: str(), expect: str(), timeoutMinutes: num({ min: 0 }) }), { scope: "policy" }),
       }),
     ],
-    { scope: "any", default: "" },
+    // The string form is the brief's path: a repository fact, like postMerge.brief.
+    { scope: "any", default: "", stringScope: "repo" },
   ),
   designSkills: obj({ primary: str({ default: "" }), secondary: list(str(), { default: [], max: 2 }) }, { scope: "any" }),
   schedule: obj({ jobs: list(oneOf(SCHEDULE_JOBS), { default: [] }), intervalMinutes: int({ default: 10, min: 1 }) }, { scope: "policy" }),
@@ -314,7 +315,9 @@ export function misplacedKeys(value, allowed, n = SCHEMA, at = [], inherited = n
     const scope = f.scope ?? inherited ?? "any";
     const hasChildScopes = (f.t === "object" && Object.values(f.fields).some((x) => x.scope)) || (f.t === "union" && f.variants.some((x) => x.t === "object" && Object.values(x.fields).some((y) => y.scope)));
     if (hasChildScopes && isObj(v)) out.push(...misplacedKeys(v, allowed, f, [...at, k], scope));
-    else if (scope !== "any" && !allowed.includes(scope)) out.push(joinKey([...at, k]));
+    else if (f.stringScope && typeof v === "string") {
+      if (!allowed.includes(f.stringScope)) out.push(joinKey([...at, k]));
+    } else if (scope !== "any" && !allowed.includes(scope)) out.push(joinKey([...at, k]));
   }
   return out;
 }

@@ -101,7 +101,7 @@ export function resolveConfig(store, { includeKit = true, profile, runtime = tru
   const errors = [];
   const add = (raw, src) => {
     layers.push(src);
-    mergeInto(config, sources, raw, src);
+    mergeInto(config, sources, liftPostMerge(config, sources, raw), src);
   };
   if (includeKit) add(kitDefaults(), { layer: "kit" });
 
@@ -136,24 +136,55 @@ export function resolveConfig(store, { includeKit = true, profile, runtime = tru
     }
   }
 
-  if (runtime)
-    for (const e of store.runtime({ kind: "override" })) {
-      const n = nodeAt(e.key);
-      if (!n || n.scope === "repo") {
-        warnings.push(`runtime ${e.id}: ${e.key} cannot be overridden; ignored`);
-        continue;
-      }
-      const src = { layer: "runtime", id: e.id, until: e.until ?? null, by: e.by, reason: e.reason ?? "" };
-      layers.push(src);
-      const wrapped = {};
-      setIn(wrapped, e.key, e.value);
-      mergeInto(config, sources, wrapped, src);
-    }
+  if (runtime) applyOverrides(store, config, { sources, layers, warnings });
 
   const effective = validateValue(config);
   warnings.push(...effective.warnings.filter((w) => !warnings.some((x) => x.endsWith(w))));
   errors.push(...coherence(config));
   return { config, sources, layers, profile: profileInfo, legacy, warnings: [...new Set(warnings)], errors: [...new Set(errors)], revision: revisionOf(config) };
+}
+
+// Applies the active runtime overrides to config in place (the last layer). An unreadable runtime.json and a key that
+// cannot be overridden become warnings, so a broken file never stops a command that only reads the config.
+export function applyOverrides(store, config, { sources = new Map(), layers = [], warnings = [] } = {}) {
+  let entries = [];
+  try {
+    entries = store.runtime({ kind: "override" });
+  } catch (e) {
+    warnings.push(`runtime overrides not applied: ${e.message}`);
+  }
+  for (const e of entries) {
+    const n = nodeAt(e.key);
+    if (!n || n.scope === "repo") {
+      warnings.push(`runtime ${e.id}: ${e.key} cannot be overridden; ignored`);
+      continue;
+    }
+    const src = { layer: "runtime", id: e.id, until: e.until ?? null, by: e.by, reason: e.reason ?? "" };
+    layers.push(src);
+    const wrapped = {};
+    setIn(wrapped, e.key, e.value);
+    mergeInto(config, sources, liftPostMerge(config, sources, wrapped), src);
+  }
+  return { config, warnings };
+}
+
+// postMerge is a brief's path (a string) or a mapping {brief, pipelines, skip, env, overrides}. When a layer and
+// what lies below it use different forms, the string becomes {brief}, so a profile's postMerge.skip keeps the
+// repository's brief and a later brief keeps the pipelines. Returns the layer's raw, adjusted (acc is changed in place).
+export function liftPostMerge(acc, sources, raw) {
+  if (!isObj(raw) || raw.postMerge === undefined) return raw;
+  const below = acc.postMerge;
+  const top = raw.postMerge;
+  if (typeof below === "string" && isObj(top)) {
+    acc.postMerge = { brief: below };
+    if (sources?.has("postMerge")) {
+      sources.set("postMerge.brief", sources.get("postMerge"));
+      sources.delete("postMerge");
+    }
+    return raw;
+  }
+  if (isObj(below) && typeof top === "string") return { ...raw, postMerge: { brief: top } };
+  return raw;
 }
 
 // The chain of values for a key, base layer first, the winner last: [{layer, file, profile, value, until, by, ...}].

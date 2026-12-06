@@ -227,9 +227,8 @@ export function runtimeRemove(store, id, { kind, by } = {}) {
 }
 
 export function pause(store, { provider, by, reason, ...opts } = {}) {
-  const existing = store.runtime({ kind: "pause" }).find((e) => (e.provider || null) === (provider || null));
-  if (existing) store.removeRuntime(existing.id, { by, reason: "replaced" });
-  const e = store.addRuntime({ kind: "pause", provider: provider || undefined, until: until(opts, store.now()), reason, by });
+  const same = (e) => e.kind === "pause" && (e.provider || null) === (provider || null);
+  const e = store.addRuntime({ kind: "pause", provider: provider || undefined, until: until(opts, store.now()), reason, by }, { replace: same });
   return { out: `${provider ? `${provider} paused` : "dispatch paused"} (${e.id})${e.until ? ` until ${e.until}` : " until apm-flow resume"}` };
 }
 
@@ -242,8 +241,7 @@ export function defer(store, issue, opts = {}) {
   const n = Number(String(issue ?? "").replace(/^#/, ""));
   if (!Number.isInteger(n) || n < 1) throw usage("defer <issue> --reason <text> [--for <dur>|--until <time>|--until-label <glob>]");
   if (!opts.reason) throw usage("defer: --reason is required, so the pool can say why");
-  store.removeRuntime((e) => e.kind === "defer" && e.issue === n, { by: opts.by, reason: "replaced" });
-  const e = store.addRuntime({ kind: "defer", issue: n, until: until(opts, store.now()), reason: opts.reason, by: opts.by });
+  const e = store.addRuntime({ kind: "defer", issue: n, until: until(opts, store.now()), reason: opts.reason, by: opts.by }, { replace: (x) => x.kind === "defer" && x.issue === n });
   return { out: describeEntry(e) };
 }
 

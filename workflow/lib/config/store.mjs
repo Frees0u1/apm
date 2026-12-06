@@ -82,6 +82,16 @@ export function validateProfile(raw, label) {
   return out;
 }
 
+// runtime.json exists but cannot be read as runtime entries. Writes refuse; readers that must not stop warn.
+export class RuntimeFileError extends Error {
+  constructor(file, detail) {
+    super(`${file}: ${detail}. Nothing was changed. Fix the file, or move it aside to start with no runtime entries (its pauses, deferrals, overrides and rules are not applied until then).`);
+    this.name = "RuntimeFileError";
+    this.file = file;
+    this.detail = detail;
+  }
+}
+
 const safeErrors = (fn) => {
   try {
     return fn().errors;
@@ -169,7 +179,13 @@ export class ConfigStore {
   }
 
   // Writes a profile from YAML text, after validating it. Refuses to replace an existing one unless replace is set.
-  writeProfileText(name, text, { by, replace = false, event = "profile.write" } = {}) {
+  writeProfileText(name, text, opts = {}) {
+    this.profileFile(name);
+    return withLock(this.dir, () => this.#writeProfileLocked(name, text, opts));
+  }
+
+  // The body of writeProfileText; the caller holds the lock, so a read-modify-write (editProfile) is one step.
+  #writeProfileLocked(name, text, { by, replace = false, event = "profile.write" } = {}) {
     const file = this.profileFile(name);
     let raw;
     try {
@@ -189,12 +205,10 @@ export class ConfigStore {
     }
     if (!errors.length) errors.push(...this.#newEffectiveErrors(name, raw));
     if (errors.length) throw new Error(`not written:\n- ${errors.join("\n- ")}`);
-    return withLock(this.dir, () => {
-      if (fs.existsSync(file) && !replace) throw new Error(`profile ${name} exists; not replaced`);
-      atomicWrite(file, text.endsWith("\n") ? text : `${text}\n`);
-      this.event(event, { profile: name, by });
-      return file;
-    });
+    if (fs.existsSync(file) && !replace) throw new Error(`profile ${name} exists; not replaced`);
+    atomicWrite(file, text.endsWith("\n") ? text : `${text}\n`);
+    this.event(event, { profile: name, by });
+    return file;
   }
 
   // Errors the effective config with this profile would have that it does not have now (coherence across layers,
@@ -211,27 +225,41 @@ export class ConfigStore {
   }
 
   // Sets (value !== undefined) or removes one key in a local profile, keeping its comments. The schema checks the key.
+  // The read, the edit and the write happen under one lock, so two concurrent edits never lose one.
   editProfile(name, key, value, { by } = {}) {
     const file = this.profileFile(name);
-    if (!fs.existsSync(file)) throw new Error(`no local profile "${name}"`);
     if (key !== "extends") {
       const n = nodeAt(key);
       if (!n) throw new Error(`${key}: not a config key (apm-flow config schema lists them)`);
     }
-    const doc = YAML.parseDocument(fs.readFileSync(file, "utf8"));
-    if (value === undefined) doc.deleteIn(splitKey(key));
-    else doc.setIn(splitKey(key), value);
-    return this.writeProfileText(name, String(doc), { by, replace: true, event: value === undefined ? "profile.unset" : "profile.set" });
+    return withLock(this.dir, () => {
+      if (!fs.existsSync(file)) throw new Error(`no local profile "${name}"`);
+      const doc = YAML.parseDocument(fs.readFileSync(file, "utf8"));
+      if (value === undefined) doc.deleteIn(splitKey(key));
+      else doc.setIn(splitKey(key), value);
+      return this.#writeProfileLocked(name, String(doc), { by, replace: true, event: value === undefined ? "profile.unset" : "profile.set" });
+    });
   }
 
   // --- runtime layer
+  // The entries in runtime.json; a missing file has none. An unreadable file throws (RuntimeFileError) instead of
+  // reading as empty: a write built on "empty" would silently drop every pause, deferral, override and rule.
   readRuntime() {
+    let text;
     try {
-      const data = JSON.parse(fs.readFileSync(this.runtimeFile, "utf8"));
-      return Array.isArray(data?.entries) ? data.entries : [];
-    } catch {
-      return [];
+      text = fs.readFileSync(this.runtimeFile, "utf8");
+    } catch (e) {
+      if (e.code === "ENOENT") return [];
+      throw new RuntimeFileError(this.runtimeFile, e.message);
     }
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch (e) {
+      throw new RuntimeFileError(this.runtimeFile, `not valid JSON (${e.message.split("\n")[0]})`);
+    }
+    if (!Array.isArray(data?.entries)) throw new RuntimeFileError(this.runtimeFile, "no entries list");
+    return data.entries;
   }
   runtime({ includeExpired = false, kind } = {}) {
     const now = this.now();
@@ -240,16 +268,33 @@ export class ConfigStore {
   #writeRuntime(entries) {
     atomicWrite(this.runtimeFile, `${JSON.stringify({ version: 1, entries }, null, 2)}\n`);
   }
-  addRuntime(fields) {
+  // Read-modify-write of runtime.json under the lock. A corrupt file is recorded in events.jsonl and left as it is.
+  #updateRuntime(fn) {
+    return withLock(this.dir, () => {
+      let entries;
+      try {
+        entries = this.readRuntime();
+      } catch (e) {
+        if (e instanceof RuntimeFileError) this.event("runtime.corrupt", { file: this.runtimeFile, error: e.detail });
+        throw e;
+      }
+      return fn(entries);
+    });
+  }
+  // Records an entry. replace (a predicate) removes matching entries in the same step, e.g. the earlier pause of the
+  // same provider; each removal is recorded with replaceReason.
+  addRuntime(fields, { replace = null, by = fields.by, replaceReason = "replaced" } = {}) {
     const entry = { id: fields.id || `${fields.kind}-${crypto.randomBytes(3).toString("hex")}`, at: new Date(this.now()).toISOString(), ...fields };
     for (const k of Object.keys(entry)) if (entry[k] === undefined) delete entry[k];
     if (!RUNTIME_KINDS.includes(entry.kind)) throw new Error(`runtime kind: one of ${RUNTIME_KINDS.join(", ")}`);
     const errors = validateRuntimeEntry(entry);
     if (errors.length) throw new Error(`not recorded:\n- ${errors.join("\n- ")}`);
-    return withLock(this.dir, () => {
-      const entries = this.readRuntime().filter((e) => e.id !== entry.id);
+    return this.#updateRuntime((all) => {
+      const removed = replace ? all.filter(replace) : [];
+      const entries = all.filter((e) => e.id !== entry.id && !removed.includes(e));
       entries.push(entry);
       this.#writeRuntime(entries);
+      for (const e of removed) this.event("runtime.remove", { id: e.id, kind: e.kind, by, reason: replaceReason });
       this.event("runtime.add", { entry });
       return entry;
     });
@@ -257,8 +302,7 @@ export class ConfigStore {
   // Removes entries by id (or by a predicate). Returns the removed ones.
   removeRuntime(match, { by, reason = "removed" } = {}) {
     const pred = typeof match === "function" ? match : (e) => e.id === match;
-    return withLock(this.dir, () => {
-      const entries = this.readRuntime();
+    return this.#updateRuntime((entries) => {
       const removed = entries.filter(pred);
       if (removed.length) {
         this.#writeRuntime(entries.filter((e) => !pred(e)));
