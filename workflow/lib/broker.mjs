@@ -70,11 +70,11 @@ export function apmFlowCommand(cmd) {
   return m ? [m[1] || "help", m[2] || null] : null;
 }
 
-// Whether every path a read names lies in the run's worktree, the repository or the APM state (ctx.worktree, ctx.repo,
-// ctx.state). Relative paths are taken from the worktree (the run's working directory); a path the shell would
+// Whether every path a read names lies in the run's worktree, the repository, the APM state or the kit the agent
+// follows (ctx.worktree, ctx.repo, ctx.state, ctx.kit: its installed APM skills and agent files, the apm-flow package). Relative paths are taken from the worktree (the run's working directory); a path the shell would
 // expand ($VAR, ~) is never inside.
 const readable = (p, ctx) => {
-  const dirs = [ctx.worktree, ctx.repo, ctx.state].filter(Boolean);
+  const dirs = [ctx.worktree, ctx.repo, ctx.state, ...(ctx.kit || [])].filter(Boolean);
   if (!dirs.length) return false;
   if (/[$`]/.test(p) || p.startsWith("~")) return false;
   const file = path.resolve(ctx.worktree || ctx.repo || ctx.state, p);

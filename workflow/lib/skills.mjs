@@ -63,6 +63,21 @@ function dirs(config, providerName, scope, root) {
   return { skills, agents: pick(p.agentsDir), agentFormat: p.agentsDir?.format || null, provider: p };
 }
 
+// What an agent of this provider may read of the kit: the installed APM skills (user scope), the installed APM agent
+// files, and the apm-flow package itself (skills, specs, templates). Paths only; nothing is read. A provider without a
+// known skills directory contributes only the package.
+export function kitReadPaths(config, providerName) {
+  const out = [PACKAGE_ROOT];
+  try {
+    const d = dirs(config, providerName, "user", PACKAGE_ROOT);
+    out.push(...sourceSkills().map((name) => path.join(d.skills, name)));
+    if (d.agents) out.push(...sourceAgents().map((f) => path.join(d.agents, d.agentFormat === "toml" ? f.replace(/\.md$/, ".toml") : f)));
+  } catch {
+    // unknown provider: the package only
+  }
+  return out;
+}
+
 // Install units: { entry (file carrying the stamp), remove (path to delete on uninstall), files: [{path, text|copyFrom}] }.
 export function plan(config, providerName, scope, root) {
   const d = dirs(config, providerName, scope, root);
