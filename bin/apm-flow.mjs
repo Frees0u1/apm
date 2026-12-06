@@ -36,7 +36,7 @@ import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
-import { attentionRuns, cliEngine, formatDecisions, formatEngineStatus, formatRun } from "../workflow/lib/engine/cli.mjs";
+import { attentionRuns, cliEngine, formatDecisions, formatEngineStatus, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
 import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
@@ -1300,13 +1300,15 @@ async function main() {
       const gates = runtimeGates(configStore(config.root));
       const pauses = [...(gates.paused.all ? [`dispatch: ${gates.paused.all}`] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
       const openDecisions = engineDecisions.openDecisions(dir);
+      const promotions = recentPromotions(dir);
       const liveText = live.length ? `\n\nRuns:\n${live.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
       const runsText = attention.length ? `\n\nRuns needing attention:\n${attention.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
       const pausedText = pauses.length ? `\n\nPaused:\n${pauses.map((p) => `  ${p}`).join("\n")}` : "";
       const heldText = gates.held.length ? `\n\nHeld:\n${gates.held.map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`}: ${h.reason}`).join("\n")}` : "";
       const decisionsText = openDecisions.length ? `\n\nOpen decisions:\n${openDecisions.map((d) => `  ${engineDecisions.describeDecision(d)}`).join("\n")}` : "";
+      const promotedText = promotions.length ? `\n\nPromoted from Backlog (24 h):\n${promotions.map((p) => `  ${formatPromotion(p)}`).join("\n")}` : "";
       const snapText = snap ? `\nSnapshot     ${Math.round(snapshotAge(snap) / 1000)}s old (apm-flow engine tick refreshes it)` : "";
-      console.log(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, paused: gates.paused, held: gates.held, decisions: openDecisions, snapshot: snap ? { at: snap.at } : null, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${liveText}${runsText}${pausedText}${heldText}${decisionsText}`);
+      console.log(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, paused: gates.paused, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${liveText}${runsText}${pausedText}${heldText}${decisionsText}${promotedText}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
@@ -1409,7 +1411,8 @@ async function main() {
         if (flag("--json")) console.log(JSON.stringify(r, null, 2));
         else if (r.skipped) console.log(`tick skipped: another engine holds the lease (${r.holder.host} pid ${r.holder.pid} since ${r.holder.at})`);
         else {
-          console.log(`tick ${r.durationMs} ms · snapshot ${r.snapshot ? `${r.snapshot.issues} issues, ${r.snapshot.prs} PRs` : "none"} · reconciled ${r.reconciled.length} · collected ${r.collected.length} · routed ${r.routed.length} · admitted ${r.admitted.length} · new signals ${r.signals.length}`);
+          const prom = r.promoted?.length ? ` · promoted ${r.promoted.length}` : "";
+          console.log(`tick ${r.durationMs} ms · snapshot ${r.snapshot ? `${r.snapshot.issues} issues, ${r.snapshot.prs} PRs` : "none"} · reconciled ${r.reconciled.length} · collected ${r.collected.length} · routed ${r.routed.length} · admitted ${r.admitted.length}${prom} · new signals ${r.signals.length}`);
           for (const e of r.errors) console.error(`error in ${e.step}: ${e.error}`);
         }
         return process.exit(r.errors.length ? 1 : 0);

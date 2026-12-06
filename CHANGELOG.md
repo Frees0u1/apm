@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- Engine Backlog promotion: after `fill`, when no ready `PendingPick` work remains for the free implementer capacity, dispatch is not paused or drained, `dispatch.backlog.enabled` is true, and an unpaused implementer provider is below `dispatch.backlog.quotaPercent` (and `quota.startWorkPercent` when set), the engine promotes up to `dispatch.backlog.maxPerRun` (else the free capacity) eligible `Backlog` issues to `PendingPick` with the `apm:promoted` comment and a `backlog.promote` event in `events.jsonl`. Recent promotions (24 h) show in `apm-flow status` and the board's APM Status panel (#204).
 - Engine Paseo handoff (`forkContext`): when a worker run is retried (automatically, via decision `A`, or via `apm-flow engine retry`) or an engine-owned overseer switches away from a paused or over-quota provider to the next available provider in the active profile, the engine calls Paseo's `buildAgentForkContext` and attaches the prior agent's conversation context to the replacement agent (recording `run.handoff` / `overseer.handoff` events).
 
 ### Fixed
