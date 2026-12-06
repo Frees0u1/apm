@@ -1,5 +1,6 @@
-// The report envelope every agent ends with, and the overseer's routing table. Spec: workflow/spec/report.md.
-// The overseer reads only formatLine() output and acts by ROUTES; it never opens transcripts or diffs.
+// The report envelope every worker ends with, and the routing table the engine applies to it. Spec:
+// workflow/spec/report.md. The engine collects the block (last message, then the outbox), records it on the run,
+// publishes it (publisher.mjs) and routes it by `next` (engine/tick.mjs); no agent posts or records a report.
 import { hasMarker } from "../../shared/markers.mjs";
 import { isTrustedActor, marker } from "./protocol.mjs";
 
@@ -7,40 +8,40 @@ export const FENCE = "apm-report";
 export const REPORT_MARKER = marker("report");
 export const SUMMARY_MAX = 120;
 
-const MAINTAINER = (what) => ({ next: "maintainer", action: `Put the issue in Blocked if it is open and not there yet (\`apm-flow issue-state <issue> Blocked\`, and \`apm-flow pr-label <pr> Blocked\` for its open PR), then pass \`needs\` to the maintainer verbatim (${what}).` });
-const RETRY = { next: "retry", action: "Call the same agent back once to continue from its checkpoint. A second `failed` from it: mark it stuck and tell the maintainer." };
+const MAINTAINER = (what) => ({ next: "maintainer", action: `A run signal: the overseer passes \`needs\` to the maintainer verbatim (${what}); the worker left the issue in Blocked.` });
+const RETRY = { next: "retry", action: "The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request." };
+const READY = { next: "dispatch", action: "The child issues are ready work: the engine starts them as capacity allows." };
 
-// role -> status -> { next, action }. `next` is fixed by the status; the action is what the overseer does, nothing more.
-const POOL = { next: "dispatch", action: "Run `apm-flow pool` and dispatch its items up to the cap; an item marked `(from Backlog)` goes through `apm-flow promote <n>` first." };
+// role -> status -> { next, action }. `next` is fixed by the status; the action is what the engine does with it.
 export const ROUTES = {
   implementer: {
-    "awaiting-approval": { next: "verify", action: "Dispatch the verifier on the PR (the PR's own verifier if it has one)." },
-    "design-review": { next: "maintainer", action: "Tell the maintainer the design draft PR waits for them." },
-    split: POOL,
+    "awaiting-approval": { next: "verify", action: "The engine starts a verifier on the PR." },
+    "design-review": { next: "maintainer", action: "A run signal: the design draft PR waits for the maintainer." },
+    split: READY,
     "needs-user": MAINTAINER("implementation question"),
     failed: RETRY,
   },
   verifier: {
-    pass: { next: "maintainer", action: "Post the report on the PR. If the PR is not a draft, its head is still the commit the verifier checked, no implementer is running for the issue, and the issue or the PR is still in `Working` (a revise left it there), move that one to `PendingReview` (`apm-flow issue-state <n> PendingReview` for the issue, `apm-flow pr-label <pr> PendingReview` for the PR). Then tell the maintainer the PR is ready for their approval." },
-    fail: { next: "implementer", action: "Post the report on the PR, then call the PR's implementer back: \"Fix every blocking item and nit in the latest apm:report comment on the PR.\"" },
+    pass: { next: "maintainer", action: "The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval." },
+    fail: { next: "implementer", action: "The publisher posts the report on the PR and sets `Verdict:Fail`; the engine starts the implementer's revise run, which fixes every blocking item and nit in that report." },
     "needs-user": MAINTAINER("the verdict needs a decision"),
     failed: RETRY,
   },
   lander: {
-    done: { next: "none", action: "Run `apm-flow audit`; the issue is done." },
-    "awaiting-approval": { next: "verify", action: "The lander changed the PR after approval, so the approval no longer counts. Dispatch the PR's verifier again; the maintainer approves anew." },
+    done: { next: "none", action: "The engine records the `merged` event and archives the issue's agents; the issue is done." },
+    "awaiting-approval": { next: "verify", action: "The lander changed the PR after approval, so the approval no longer counts: the engine starts the verifier again and the maintainer approves anew." },
     "needs-user": MAINTAINER("landing needs approval or a decision"),
     failed: RETRY,
   },
   planner: {
-    planned: POOL,
+    planned: READY,
     "needs-user": MAINTAINER("scope decision"),
     failed: RETRY,
   },
   setup: {
-    ready: { next: "none", action: "Continue the loop." },
-    "needs-user": { next: "maintainer", action: "Stop the loop and pass `needs` to the maintainer verbatim." },
-    failed: { next: "maintainer", action: "Stop the loop and tell the maintainer setup failed, with the summary." },
+    ready: { next: "none", action: "Nothing: the engine goes on." },
+    "needs-user": { next: "maintainer", action: "A run signal: the overseer passes `needs` to the maintainer verbatim." },
+    failed: { next: "maintainer", action: "A run signal: setup failed, with the summary, for the maintainer." },
   },
 };
 export const ROLES = Object.keys(ROUTES);
@@ -48,18 +49,18 @@ export const NEXTS = [...new Set(Object.values(ROUTES).flatMap((r) => Object.val
 const KEYS = ["v", "role", "issue", "pr", "status", "next", "needs", "summary"];
 // The verifier's `head`: the PR head commit it checked, so its verdict labels that commit only (workflow/lib/verdict.mjs).
 // Required on its pass and fail, allowed on its other statuses, and no other role has it.
-// The optional `run`: the id of the agent run that wrote the report (`report post --run`), so `report parse` can tell
-// concurrent or back-to-back runs of one role apart. Any role may carry it; reports without it are legacy and still parse.
+// The optional `run`: the id of the engine run that wrote the report (the launcher names it in the prompt), so a report
+// is matched to its run and concurrent or back-to-back runs of one role are told apart. Any role may carry it.
 const OPTIONAL = ["head", "run"];
 export const RUN_ID = /^[\w.:-]{1,64}$/;
 export const HEAD_STATUSES = ["pass", "fail"];
 const SHA = /^[0-9a-f]{40}$/;
 export const needsHead = (r) => r?.role === "verifier" && HEAD_STATUSES.includes(r.status);
 
-// What the overseer does when a report is missing or invalid: `resend` once, then `stuck` (see workflow/spec/report.md).
+// What the engine does when a report is missing or invalid (workflow/spec/engine.md, "Delivery").
 export const MISSING = {
-  resend: { next: "resend", action: "Ask the agent once: \"Resend only your apm-report block.\" Do not open its transcript or the diff." },
-  stuck: { next: "maintainer", action: "The agent is stuck. Tell the maintainer; do not fill the gap yourself." },
+  resend: { next: "resend", action: "The engine re-asks the agent for its block (at most twice), naming the outbox file." },
+  stuck: { next: "no_report", action: "The run is `no_report`, with the sources checked: retried within the budget, else a decision request." },
 };
 
 const isNum = (v) => v === null || (Number.isInteger(v) && v > 0);
@@ -87,7 +88,7 @@ export function validateReport(r) {
 }
 
 // What `report parse` derives instead of rejecting: a missing `v` is 1, a missing `next` follows from role and status.
-// A `next` that is given still has to match. `report post` and the dispatcher stay strict.
+// A `next` that is given still has to match. The publisher posts the completed block, so strict readers parse it.
 export function completeReport(r) {
   if (!r || typeof r !== "object" || Array.isArray(r)) return r;
   const route = ROUTES[r.role]?.[r.status];
@@ -129,7 +130,7 @@ export function extractReport(text, { lenient = false } = {}) {
   return { report: errors.length ? null : report, errors };
 }
 
-// The message with `run` set in its last apm-report block (`report post --run`). A block that already names another run
+// The message with `run` set in its last apm-report block. A block that already names another run
 // is an error: the message belongs to a different run. Text without a parseable block is returned unchanged, so
 // extractReport reports what is wrong with it.
 export function withRun(text, run) {
@@ -207,28 +208,7 @@ export function selectReportItem(items, config, { role = null, since = null, run
 }
 export const selectReport = (items, config, opts) => selectReportItem(items, config, opts)?.body ?? "";
 
-// agents.md: one line per agent, keyed by number and role:
-// `#12 implementer awaiting-approval -> verify · since <iso> · id:<agent> · provider:<provider>`.
-// The id and provider are kept from the previous line when an entry omits them (the provider only for the same id).
-export function recordLine(text, entry, now = new Date().toISOString()) {
-  const key = `${entry.ref} ${entry.role} `;
-  const lines = String(text || "").split("\n").filter((l) => l.trim());
-  const old = lines.find((l) => l.startsWith(key));
-  const id = entry.id ?? / · id:(\S+)/.exec(old || "")?.[1];
-  // The old provider belongs to the old agent: kept only while the id stays the same.
-  const oldId = / · id:(\S+)/.exec(old || "")?.[1];
-  const provider = entry.provider ?? (entry.id == null || entry.id === oldId ? / · provider:(\S+)/.exec(old || "")?.[1] : undefined);
-  // run: the id of this agent run, only on its running line; the report that replaces the line drops it.
-  // pid: the process a v1 detached worker ran, only on its running line (a report replaces the line without it).
-  const line = `${key}${entry.status} -> ${entry.next} · since ${now}${id ? ` · id:${id}` : ""}${provider ? ` · provider:${provider}` : ""}${entry.run ? ` · run:${entry.run}` : ""}${entry.pid ? ` · pid:${entry.pid}` : ""}`;
-  return [...lines.filter((l) => !l.startsWith(key)), line].join("\n") + "\n";
-}
-// The ledger entry for a missing or invalid report: resend the first time, stuck from then on.
-// The run id stays on the line, so a resend is still matched to the same run.
-export const missEntry = (previous, ref, role, id, provider, run) =>
-  previous === "invalid" || previous === "stuck" ? { ref, role, status: "stuck", next: "maintainer", id, provider, ...(run ? { run } : {}) } : { ref, role, status: "invalid", next: "resend", id, provider, ...(run ? { run } : {}) };
-
-// Whether a process still runs on this machine (EPERM: it runs under another user).
+// Whether a process still runs on this machine (EPERM: it runs under another user); the engine lease uses it.
 export const pidAlive = (pid) => {
   try {
     process.kill(pid, 0);
@@ -237,39 +217,6 @@ export const pidAlive = (pid) => {
     return e.code === "EPERM";
   }
 };
-
-// Running lines whose report is due: the agent's process (recorded by v1 tooling) is gone, or `reported(agent)`
-// finds a report of its role on GitHub newer than the line, which no one recorded yet. Lines without a pid (subagents)
-// are due only when reported. [{ ref, role, number, pr, id, provider, pid, since, why, line }]
-export function endedAgents(text, alive = pidAlive, reported = () => false) {
-  return String(text || "")
-    .split("\n")
-    .map((line) => ({ line, m: /^(PR #|#)(\d+) (\S+) running -> .* · since (\S+)/.exec(line), pid: Number(/ · pid:(\d+)/.exec(line)?.[1]) || null }))
-    .filter((x) => x.m)
-    .map(({ line, m, pid }) => ({
-      ref: `${m[1]}${m[2]}`, role: m[3], number: Number(m[2]), pr: m[1] === "PR #", pid, since: m[4], line,
-      id: / · id:(\S+)/.exec(line)?.[1] ?? null, provider: / · provider:(\S+)/.exec(line)?.[1] ?? null, run: / · run:(\S+)/.exec(line)?.[1] ?? null,
-    }))
-    .map((a) => ({ ...a, why: a.pid && !alive(a.pid) ? `pid ${a.pid} gone` : reported(a) ? "report posted" : null }))
-    .filter((a) => a.why);
-}
-
-// The command that records an ended agent's report.
-export const parseCommandFor = (a) =>
-  `apm-flow report parse ${a.pr ? "--pr" : "--issue"} ${a.number} --record --role ${a.role}${a.id ? ` --agent ${a.id}` : ""}${a.provider ? ` --provider ${a.provider}` : ""}${a.run ? ` --run ${a.run}` : ""}`;
-
-// The recorded status of an agent, or null.
-export const statusOf = (text, ref, role) => {
-  const line = String(text || "").split("\n").find((l) => l.startsWith(`${ref} ${role} `));
-  return line ? line.slice(`${ref} ${role} `.length).split(" ")[0] : null;
-};
-
-// Printed at the top of `apm-flow status` and every `apm-flow watch` return.
-export const OVERSEER_REMINDER = [
-  "[apm] You orchestrate only: dispatch, route by the table, report. Never edit, diff or re-check work yourself.",
-  "[apm] Read agents only through `apm-flow report parse`; never transcripts, logs or diffs.",
-  "[apm] Doubt about quality -> dispatch the verifier. Routing table: apm-overseer skill, \"Routing\".",
-].join("\n");
 
 // JSON Schema of the envelope, derived from ROUTES. workflow/spec/report.schema.json is this, and a test keeps it so.
 export function reportSchema() {
@@ -305,12 +252,12 @@ export function reportSchema() {
   };
 }
 
-// The routing table as Markdown. The apm-overseer skill and workflow/spec/report.md contain exactly this (tested).
+// The routing table as Markdown. workflow/spec/report.md contains exactly this (tested).
 export function routingTable() {
   const rows = ROLES.flatMap((role) => Object.entries(ROUTES[role]).map(([status, r]) => `| ${role} | \`${status}\` | ${r.next} | ${r.action} |`));
   const missing = [
     `| any | missing or invalid block, first time | ${MISSING.resend.next} | ${MISSING.resend.action} |`,
     `| any | missing or invalid block, second time | ${MISSING.stuck.next} | ${MISSING.stuck.action} |`,
   ];
-  return ["| Role | Status | Next | Overseer action |", "|---|---|---|---|", ...rows, ...missing].join("\n");
+  return ["| Role | Status | Next | Engine action |", "|---|---|---|---|", ...rows, ...missing].join("\n");
 }

@@ -103,10 +103,8 @@ test("config: the CLI and the board accept and reject the same maintainers", () 
   }
 });
 
-test("config: types of dispatch times, template and memory path are checked without throwing", () => {
+test("config: types of the template and memory path are checked without throwing", () => {
   const errs = (yaml) => parseConfig(withKeys(yaml)).errors;
-  assert.ok(errs("dispatch: {timeoutMinutes: \"4h\"}").some((e) => e.startsWith("dispatch.timeoutMinutes")));
-  assert.ok(errs("dispatch: {cooldownMinutes: 0}").some((e) => e.startsWith("dispatch.cooldownMinutes")));
   assert.ok(errs("verifierMemory: ../outside.md").some((e) => e.startsWith("verifierMemory")));
   assert.ok(errs("verifierMemory: docs/../../x.md").some((e) => e.startsWith("verifierMemory")));
   assert.deepEqual(errs("verifierMemory: docs/verifier.md"), []);

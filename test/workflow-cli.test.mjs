@@ -33,7 +33,7 @@ test("cli: --help prints usage and writes nothing", () => {
 });
 
 test("cli: an unknown flag is a usage error (exit 2) before anything runs", () => {
-  for (const args of [["labels", "sync", "--bogus"], ["promote", "5", "--dry-run"], ["report", "post", "--issue", "3", "--record"], ["dispatch", "--now"], ["init", "--forse"]]) {
+  for (const args of [["labels", "sync", "--bogus"], ["promote", "5", "--dry-run"], ["report", "parse", "--record"], ["status", "--now"], ["init", "--forse"]]) {
     const r = cli(...args);
     assert.equal(r.status, 2, args.join(" "));
     assert.match(r.stderr, /unknown flag/);
@@ -72,137 +72,34 @@ test("cli: every flag the commands read is in FLAGS", () => {
   for (const name of used) assert.ok(table.includes(`"${name}":`), `${name} is read but not in FLAGS`);
 });
 
-test("cli: one watch per repository, acks on disk, and a watch whose overseer was replaced ends", async () => {
-  const { spawn } = await import("node:child_process");
+test("cli: overseer start claims and prints the session's facts in one call; checkpoint fails while a decision is open", async () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
-  spawnSync("git", ["init", "-q"], { cwd: repo });
-  fs.mkdirSync(path.join(repo, ".github"));
-  const template = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
-  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), template.replace("[octocat]", "[alice]"));
-  useLocalProfile(repo);
-  // A temporary state directory: never the live one of an overseer running on this machine.
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-state-"));
-  const env = { ...process.env, XDG_STATE_HOME: state, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
-  const run = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env });
-  const start = (...args) => {
-    const p = spawn(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, env });
-    const out = { stdout: "", stderr: "", code: null };
-    p.stdout.on("data", (d) => (out.stdout += d));
-    p.stderr.on("data", (d) => (out.stderr += d));
-    out.done = new Promise((r) => p.on("exit", (code) => r((out.code = code))));
-    return { p, out };
-  };
-  const dir = run("state").stdout.trim();
-  assert.ok(dir.startsWith(state));
-  const lock = path.join(dir, "watch.json");
-  const until = async (cond, what) => {
-    for (let i = 0; i < 100 && !cond(); i++) await new Promise((r) => setTimeout(r, 100));
-    assert.ok(cond(), what);
-  };
-
-  const id = /overseer (\w+) online/.exec(run("overseer", "claim").stdout)[1];
-  const first = start("watch", "--id", id, "--interval", "1");
-  await until(() => fs.existsSync(lock), "the first watch takes the lock");
-  // The second exits at once with "already watching" and its own exit code; the first keeps running.
-  const second = run("watch", "--id", id);
-  assert.equal(second.status, 4, second.stderr);
-  assert.match(second.stderr, /already watching: pid \d+ on .* since .*\(overseer \w+\)/);
-  assert.equal(first.out.code, null);
-  // A watch for an id that is not the claim is refused before it touches the lock.
-  const wrong = run("watch", "--id", "nope");
-  assert.equal(wrong.status, 5);
-  assert.match(wrong.stderr, new RegExp(`overseer nope does not hold the claim \\(overseer ${id} does\\)`));
-  // While an overseer is online, a watch without its id is refused: it would hold the overseer's lock.
-  const anonymous = run("watch");
-  assert.equal(anonymous.status, 5);
-  assert.match(anonymous.stderr, /owns the watch; run apm-flow watch --id/);
-  // ack: checked syntax, recorded on disk, refused for an id that is not the claim.
-  assert.equal(run("ack", "27").status, 2);
-  assert.equal(run("ack", "--id", "nope", "27:land").status, 5);
-  assert.equal(run("ack", "27:land").status, 5, "while an overseer is online, only it acks");
-  const ack = run("ack", "--id", id, "#27:comment@2026-12-04T10:00:00Z 28:land");
-  assert.equal(ack.status, 0, ack.stderr);
-  assert.match(ack.stdout, /acked 27:comment@2026-12-04T10:00:00Z, 28:land/);
-  // Another overseer takes over: the old watch ends at its next pass, without removing anything but its own lock.
-  const other = /overseer (\w+) online/.exec(run("overseer", "claim", "--force").stdout)[1];
-  await first.out.done;
-  assert.equal(first.out.code, 5, first.out.stderr);
-  assert.match(first.out.stderr, new RegExp(`overseer ${id} does not hold the claim \\(overseer ${other} does\\)`));
-  assert.ok(!fs.existsSync(lock), "the ended watch released its lock");
-  // An interrupted watch releases its lock; a lock left by a dead pid does not block the next watch.
-  const third = start("watch", "--id", other, "--interval", "1");
-  await until(() => fs.existsSync(lock), "the new overseer's watch takes the lock");
-  third.p.kill("SIGTERM");
-  await third.out.done;
-  assert.ok(!fs.existsSync(lock), "released on SIGTERM");
-  fs.writeFileSync(lock, JSON.stringify({ pid: 999999, id: other, host: os.hostname(), token: "x", since: new Date().toISOString(), seen: new Date().toISOString(), intervalMs: 1000 }));
-  const fourth = start("watch", "--id", other, "--interval", "1");
-  await until(() => /took over the watch lock from pid 999999/.test(fourth.out.stderr), "takes over a dead pid's lock");
-  fourth.p.kill("SIGINT");
-  await fourth.out.done;
-  assert.ok(!fs.existsSync(lock));
-});
-
-test("cli: report start marks an agent running in agents.md; a claim inside Paseo records its agent id", () => {
-  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-state-"));
   try {
     spawnSync("git", ["init", "-q"], { cwd: repo });
-    const env = { ...process.env, XDG_STATE_HOME: state, PASEO_AGENT_ID: "paseo-ov", PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/widgets.git"], { cwd: repo });
+    fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
+    fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]"));
+    useLocalProfile(repo);
+    const env = { ...process.env, PASEO_AGENT_ID: "paseo-ov", PATH: `${bin}${path.delimiter}${process.env.PATH}` };
     const run = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env });
     const dir = run("state").stdout.trim();
-    const r = run("report", "start", "--issue", "28", "--role", "implementer", "--agent", "a1", "--provider", "agy:gemini");
+    assert.equal(run("rules", "add", "Land docs-only PRs without asking").status, 0);
+    const started = Date.now();
+    const r = run("overseer", "start");
     assert.equal(r.status, 0, r.stderr);
-    assert.match(fs.readFileSync(path.join(dir, "agents.md"), "utf8"), /^#28 implementer running -> report · since \S+ · id:a1 · provider:agy:gemini · run:[0-9a-f]{12}\n$/);
-    assert.notEqual(run("report", "start", "--issue", "28", "--role", "boss", "--agent", "a1").status, 0);
-    assert.notEqual(run("report", "start", "--issue", "28", "--role", "implementer").status, 0);
-    assert.equal(run("overseer", "claim").status, 0);
+    assert.ok(Date.now() - started < 10_000, "overseer start returns within 10 s");
+    for (const part of [/^overseer [0-9a-f]{8} online/, /^Profile +default/m, /^Briefs +to this session's agent paseo-ov/m, /^Quota/m, /^Rules\n {2}rule-\S+ +rule: Land docs-only PRs/m, /^Open decisions +none/m, /^Runs +none running/m, /^Summary +no snapshot yet/m]) assert.match(r.stdout, part);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "overseer.json"), "utf8")).paseoAgentId, "paseo-ov");
+    assert.equal(run("overseer", "start").status, 1, "a second session is refused while the first is online");
+    assert.equal(run("overseer", "checkpoint").status, 0);
+    const { requestDecision } = await import("../workflow/lib/engine/decisions.mjs");
+    requestDecision(dir, { key: "run:x:lost", question: "Run x was lost twice.", options: [{ id: "A", label: "retry" }, { id: "B", label: "ask the maintainer" }] });
+    const c = run("overseer", "checkpoint");
+    assert.equal(c.status, 1);
+    assert.match(c.stdout, /1 decision\(s\) unanswered[\s\S]*apm-flow decide d-1 <A\|B>/);
+    assert.equal(run("decide", "d-1", "A").status, 0);
+    assert.equal(run("overseer", "checkpoint").status, 0);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
-    fs.rmSync(state, { recursive: true, force: true });
-  }
-});
-
-test("cli: a verifier report on a PR replaces the running line of the issue --number names", () => {
-  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-state-"));
-  try {
-    spawnSync("git", ["init", "-q"], { cwd: repo });
-    const env = { ...process.env, XDG_STATE_HOME: state, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
-    const run = (args, input) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env, input });
-    const dir = run(["state"]).stdout.trim();
-    assert.equal(run(["report", "start", "--issue", "28", "--role", "verifier", "--agent", "v1", "--provider", "claude"]).status, 0);
-    const msg = 'Verdict.\n\n```apm-report\n{"v":1,"role":"verifier","issue":null,"pr":30,"status":"pass","next":"maintainer","needs":null,"summary":"ok","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}\n```\n';
-    const r = run(["report", "parse", "--record", "--number", "28"], msg);
-    assert.equal(r.status, 0, r.stderr + r.stdout);
-    assert.match(fs.readFileSync(path.join(dir, "agents.md"), "utf8"), /^#28 verifier pass -> maintainer · since \S+ · id:v1 · provider:claude\n$/);
-    // A setup report names no PR: it stays on the setup line even with --number.
-    const setup = '```apm-report\n{"v":1,"role":"setup","issue":null,"pr":null,"status":"ready","next":"none","needs":null,"summary":"ok"}\n```\n';
-    assert.equal(run(["report", "parse", "--record", "--number", "5"], setup).status, 0);
-    assert.match(fs.readFileSync(path.join(dir, "agents.md"), "utf8"), /^setup setup ready -> none/m);
-  } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
-    fs.rmSync(state, { recursive: true, force: true });
-  }
-});
-
-test("cli: report start after a missed report keeps it counted, so a second miss is stuck", () => {
-  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-state-"));
-  try {
-    spawnSync("git", ["init", "-q"], { cwd: repo });
-    const env = { ...process.env, XDG_STATE_HOME: state, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
-    const run = (args, input = "") => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env, input });
-    run(["report", "start", "--issue", "9", "--role", "implementer", "--agent", "a1"]);
-    assert.equal(run(["report", "parse", "--record", "--role", "implementer", "--number", "9"], "no block").status, 1);
-    const again = run(["report", "start", "--issue", "9", "--role", "implementer", "--agent", "a1"]);
-    assert.match(again.stdout, /stays invalid/);
-    assert.equal(run(["report", "parse", "--record", "--role", "implementer", "--number", "9"], "still no block").status, 3);
-    // A replacement agent starts a fresh line.
-    assert.match(run(["report", "start", "--issue", "9", "--role", "implementer", "--agent", "a2"]).stdout, /running · id:a2/);
-  } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
-    fs.rmSync(state, { recursive: true, force: true });
   }
 });

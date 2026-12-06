@@ -244,6 +244,22 @@ export function undefer(store, issue, { by } = {}) {
   return { out: removed.length ? `#${n} no longer deferred` : `#${n} was not deferred` };
 }
 
+// A hold keeps the engine from starting work on an issue or PR (issues and PRs share one number sequence on GitHub).
+export function hold(store, number, opts = {}) {
+  const n = Number(String(number ?? "").replace(/^#/, ""));
+  if (!Number.isInteger(n) || n < 1) throw usage("hold <issue|pr> --reason <text> [--for <dur>|--until <time>]");
+  if (!opts.reason) throw usage("hold: --reason is required, so status can say why");
+  const e = store.addRuntime({ kind: "hold", issue: n, until: until(opts, store.now()), reason: opts.reason, by: opts.by }, { replace: (x) => x.kind === "hold" && (x.issue === n || x.pr === n) });
+  return { out: describeEntry(e) };
+}
+
+export function unhold(store, number, { by } = {}) {
+  const n = Number(String(number ?? "").replace(/^#/, ""));
+  if (!Number.isInteger(n) || n < 1) throw usage("hold release <issue|pr>");
+  const removed = store.removeRuntime((e) => e.kind === "hold" && (e.issue === n || e.pr === n), { by, reason: "released" });
+  return { out: removed.length ? `#${n} no longer held` : `#${n} was not held` };
+}
+
 export function ruleAdd(store, text, opts = {}) {
   if (!text) throw usage("rules add <text> [--for <dur>|--until <time>] [--scope <text>]");
   const e = store.addRuntime({ kind: "rule", text, until: until(opts, store.now()), scope: opts.scope, reason: opts.reason, by: opts.by });

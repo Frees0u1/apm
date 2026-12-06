@@ -1,0 +1,168 @@
+// Usage-based quota from Paseo (03 sections 3.3 and 3.7, 02 spike item 7). Paseo reports each provider account's
+// usage windows (`providers.listUsage`, what `paseo usage ls` prints); APM no longer starts provider CLIs to probe.
+//
+// Every tick with a backend that reports usage, the engine
+//   1. writes the report to usage.json in the state directory (what `apm-flow quota` and admission read),
+//   2. for each provider the active profile uses with the quota guard on (`quota.enabled`, or per provider
+//      `quota.providers.<p>.enabled`), compares every window with the pause threshold (`quota.pausePercent`, per
+//      provider `quota.providers.<p>.pausePercent`): over it, the engine writes a provider `pause` runtime entry
+//      (by `engine`, reason `quota: …`, until the latest reset of the windows over it); once the windows are under it
+//      again, the engine removes its own quota pause. A pause the maintainer wrote is never touched.
+// Admission reads the same cache (providerStatus): a provider over the threshold, or over `quota.startWorkPercent` for
+// new work, is skipped for the next one in the role's list. A report older than USAGE_MAX_AGE_MS, or a provider Paseo
+// has no usage source for (CodeBuddy), counts as unknown: available.
+import path from "node:path";
+import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
+import { DISPATCH_ROLES } from "../protocol.mjs";
+import { PASEO_PROVIDER } from "./models.mjs";
+import { readJson, writeJson } from "./store.mjs";
+
+export const USAGE = "usage.json";
+export const USAGE_MAX_AGE_MS = 60 * 60_000;
+export const QUOTA_REASON = "quota:";
+
+export function quotaSettingsFor(config, target) {
+  const { provider: base } = parseTarget(target);
+  const byBase = config.quota?.providers?.[base] || {};
+  const byTarget = target !== base ? config.quota?.providers?.[target] || {} : {};
+  return {
+    enabled: byTarget.enabled ?? byBase.enabled ?? Boolean(config.quota?.enabled),
+    pausePercent: byTarget.pausePercent ?? byBase.pausePercent ?? (config.quota?.pausePercent ?? 90),
+  };
+}
+
+const iso = (t) => (t ? new Date(t).toISOString().replace(/\.\d+Z$/, "Z") : null);
+
+// Paseo's listUsage payload -> { v, at, providers: { <paseo id>: { status, fetchedAt, windows: [{ id, label, usedPct,
+// resetsAt }], error } } }.
+export function normalizeUsage(payload, now = Date.now()) {
+  const providers = {};
+  for (const p of payload?.providers || []) {
+    if (!p?.providerId) continue;
+    providers[p.providerId] = {
+      status: p.status ?? null,
+      fetchedAt: p.fetchedAt ?? payload.fetchedAt ?? null,
+      windows: (p.windows || []).map((w) => ({ id: w.id, label: w.label ?? w.id, usedPct: typeof w.usedPct === "number" ? w.usedPct : typeof w.remainingPct === "number" ? 100 - w.remainingPct : null, resetsAt: w.resetsAt ?? null })),
+      error: p.error ?? null,
+    };
+  }
+  return { v: 1, at: new Date(now).toISOString(), providers };
+}
+
+export const readUsage = (dir) => readJson(path.join(dir, USAGE), null);
+export const writeUsage = (dir, usage) => writeJson(path.join(dir, USAGE), usage);
+
+// The windows that apply to one APM target ("claude", "agy:gemini"): its Paseo provider's, narrowed for a pool with a
+// quotaGroup to the windows naming it. null when unknown (no report, no source, or too old).
+export function usageFor(config, usage, target, now = Date.now()) {
+  const base = parseTarget(target).provider;
+  const u = usage?.providers?.[PASEO_PROVIDER[base] ?? base];
+  if (!u || u.status === "unavailable") return null;
+  const at = Date.parse(u.fetchedAt || usage.at);
+  if (!(now - at < USAGE_MAX_AGE_MS)) return null;
+  let windows = u.windows.filter((w) => typeof w.usedPct === "number" && !(w.resetsAt && Date.parse(w.resetsAt) <= now));
+  let group = null;
+  try {
+    group = resolveProvider(config, target).quotaGroup ?? null;
+  } catch {}
+  if (group) {
+    const words = String(group).toLowerCase().split("-");
+    const mine = windows.filter((w) => words.some((g) => `${w.id} ${w.label}`.toLowerCase().includes(g)));
+    if (mine.length) windows = mine;
+  }
+  return { windows, fetchedAt: u.fetchedAt || usage.at, error: u.error };
+}
+
+// { over, used, pct, resetsAt, detail } for a target against a threshold (percent used).
+export function quotaCheck(config, usage, target, pct, now = Date.now()) {
+  const u = usageFor(config, usage, target, now);
+  if (!u) return { over: false, used: null, pct, resetsAt: null, detail: "usage unknown" };
+  const over = u.windows.filter((w) => w.usedPct >= pct);
+  const shown = u.windows.map((w) => `${w.label} ${Math.round(w.usedPct)}%`).join(", ") || "no windows";
+  if (!over.length) return { over: false, used: Math.max(0, ...u.windows.map((w) => w.usedPct)), pct, resetsAt: null, detail: shown };
+  const resets = over.map((w) => Date.parse(w.resetsAt)).filter(Number.isFinite);
+  const resetsAt = resets.length === over.length ? Math.max(...resets) : null;
+  return { over: true, used: Math.max(...over.map((w) => w.usedPct)), pct, resetsAt, detail: `${over.map((w) => `${w.label} ${Math.round(w.usedPct)}%`).join(", ")} >= ${pct}%${resetsAt ? `, resets ${iso(resetsAt)}` : ""}` };
+}
+
+// The providerStatus admit() calls: unavailable when the guard is on and a window is over the threshold (for a new
+// implementation, the lower of it and quota.startWorkPercent).
+export function usageProviderStatus(config, usage, now = Date.now()) {
+  return (target, { startWork = false } = {}) => {
+    const s = quotaSettingsFor(config, target);
+    if (!s.enabled) return { available: true, detail: "guard off" };
+    const pct = startWork && config.quota?.startWorkPercent != null ? Math.min(s.pausePercent, config.quota.startWorkPercent) : s.pausePercent;
+    const c = quotaCheck(config, usage, target, pct, now);
+    return { available: !c.over, detail: c.detail };
+  };
+}
+
+// Every provider the active profile uses, for any role.
+export const profileProviders = (config) => [...new Set(DISPATCH_ROLES.flatMap((r) => roleProviders(config, r)))];
+
+const isQuotaPause = (e, target) => e.kind === "pause" && e.provider === target && e.by === "engine" && String(e.reason || "").startsWith(QUOTA_REASON);
+
+// Writes and clears the engine's quota pauses from a usage report. Returns [{ provider, action: "pause"|"clear",
+// detail }].
+export function syncQuotaPauses(config, store, usage, now = Date.now()) {
+  if (!store) return [];
+  const out = [];
+  const entries = store.runtime();
+  for (const target of profileProviders(config)) {
+    const s = quotaSettingsFor(config, target);
+    const mine = entries.filter((e) => isQuotaPause(e, target));
+    const c = s.enabled ? quotaCheck(config, usage, target, s.pausePercent, now) : { over: false, detail: "guard off" };
+    if (c.over) {
+      const reason = `${QUOTA_REASON} ${c.detail}`;
+      const until = c.resetsAt ? new Date(c.resetsAt).toISOString() : undefined;
+      if (mine.some((e) => (e.until ?? null) === (until ?? null))) continue;
+      // Only when no other pause of the provider stands: a maintainer's pause is theirs.
+      if (entries.some((e) => e.kind === "pause" && e.provider === target && !isQuotaPause(e, target))) continue;
+      store.addRuntime({ kind: "pause", provider: target, until, reason, by: "engine" }, { replace: (e) => isQuotaPause(e, target), by: "engine", replaceReason: "quota changed" });
+      out.push({ provider: target, action: "pause", detail: c.detail });
+    } else if (mine.length && c.detail !== "usage unknown") {
+      store.removeRuntime((e) => isQuotaPause(e, target), { by: "engine", reason: "quota reset" });
+      out.push({ provider: target, action: "clear", detail: c.detail });
+    }
+  }
+  return out;
+}
+
+// The tick step: read usage from the backend that reports it, cache it, sync the pauses. Without such a backend the
+// cached report (if fresh) still feeds admission. Returns { usage, pauses } or null.
+export async function refreshQuota(engine) {
+  const backend = Object.values(engine.backends || {}).find((b) => typeof b.usage === "function");
+  if (!backend) return null;
+  const now = engine.now();
+  const usage = normalizeUsage(await backend.usage(), now);
+  writeUsage(engine.dir, usage);
+  const pauses = syncQuotaPauses(engine.config, engine.store, usage, now);
+  return { providers: Object.keys(usage.providers), pauses };
+}
+
+// One line per provider of the profile, for `apm-flow quota` and `overseer start`.
+export function formatQuota(config, usage, pauses = {}, now = Date.now()) {
+  const status = usageProviderStatus(config, usage, now);
+  return profileProviders(config).map((t) => {
+    const s = quotaSettingsFor(config, t);
+    const c = quotaCheck(config, usage, t, s.pausePercent, now);
+    const paused = pauses[t] ? ` · paused: ${pauses[t]}` : "";
+    const ok = pauses[t] ? "PAUSED" : status(t).available ? "ok    " : "FULL  ";
+    return `${ok} ${t.padEnd(14)} ${c.detail} (limit ${s.pausePercent}%${s.enabled ? "" : ", guard off"})${paused}`;
+  });
+}
+
+// Whether Backlog work may start now ({ ok, note }, what `apm-flow pool` takes): some implementer provider is under
+// dispatch.backlog.quotaPercent, so work already in flight keeps headroom. Unknown usage or the guard off: cap only.
+export function backlogBudget(config, usage, now = Date.now()) {
+  const b = config.dispatch.backlog;
+  if (!b.enabled) return { ok: false, note: "dispatch.backlog.enabled is false" };
+  const checks = roleProviders(config, "implementer").map((t) => {
+    if (!quotaSettingsFor(config, t).enabled) return { t, ok: true, detail: "guard off" };
+    const c = quotaCheck(config, usage, t, b.quotaPercent, now);
+    return { t, ok: !c.over, detail: c.detail };
+  });
+  const hit = checks.find((c) => c.ok);
+  if (hit) return { ok: true, note: `${hit.t}: ${hit.detail}, below ${b.quotaPercent}% for Backlog work` };
+  return { ok: false, note: `every implementer provider at or above ${b.quotaPercent}% (${checks.map((c) => `${c.t}: ${c.detail}`).join("; ")})` };
+}

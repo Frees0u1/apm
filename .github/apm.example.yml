@@ -30,7 +30,7 @@ board:
 
 branchPrefix: agent/issue-
 worktreeDir: .worktrees
-# How issue bodies declare dependencies; the dispatcher skips issues whose dependencies are still open.
+# How issue bodies declare dependencies; the engine skips issues whose dependencies are still open.
 dependsPattern: 'Depends on #(\d+)'
 # Native GitHub issue types; [] when the repository has none.
 issueTypes: [Bug, Feature, Task]
@@ -59,11 +59,9 @@ designSkills:
 dispatch:
   provider: claude
   maxImplementers: 5
-  timeoutMinutes: 240
-  cooldownMinutes: 30
 
-# Jobs `apm-flow schedule install` sets up (launchd on macOS, systemd user timers on Linux): dispatch, report, audit.
-# Scheduled dispatch on the overseer's host skips a fresh claim and can take over after it expires.
+# Jobs `apm-flow schedule install` sets up (launchd on macOS, systemd user timers on Linux): report, audit.
+# Workers need no schedule: the engine in the APM board ticks every repository.
 schedule:
   jobs: []
   intervalMinutes: 10
@@ -102,7 +100,7 @@ providers: {}
 #    review: {skill: code-review, command: [claude, -p, "--model={model}", "Review {base}...{head}, files {files}, focus {focus}"]}
 #  codex: {}        # list a provider here to make it a reviewer too
 
-# Desktop notifications from the dispatcher and the report job. Placeholders: {title} {message}.
+# Desktop notifications from the report job. Placeholders: {title} {message}.
 notify: []
 #  macOS: [osascript, -e, 'display notification "{message}" with title "{title}"']
 #  Linux: [notify-send, "{title}", "{message}"]

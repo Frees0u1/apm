@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  agyEffortProblem, blockedReply, branchFor, commandPassesEffort, defaultDepthProblem, describeSize, effortForIssue, effortFromModel, modelChoice, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, parseRetryAt, isBlockerNote, pickIssue, phaseOf, resumeSignal, stateAfter, tickChecklist, userSignal,
+  agyEffortProblem, blockedReply, branchFor, commandPassesEffort, defaultDepthProblem, describeSize, effortForIssue, effortFromModel, modelChoice, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, isBlockerNote, pickIssue, phaseOf, resumeSignal, stateAfter, tickChecklist, userSignal,
 } from "../workflow/lib/protocol.mjs";
 
 const opts = { maintainers: ["alice"], agents: ["claude", "codex"] };
@@ -137,24 +137,14 @@ test("results and branches", () => {
   assert.equal(issueFromBranch("agent/issue-", "feature/12"), null);
 });
 
-test("parseRetryAt: dated and time-only, local time, rolls to tomorrow", () => {
-  const now = new Date(2026, 11, 4, 22, 0);
-  assert.equal(parseRetryAt("try again at Dec 6th, 2026 1:05 AM.", now), new Date(2026, 11, 6, 1, 5).getTime());
-  assert.equal(parseRetryAt("try again at 11:18 PM.", now), new Date(2026, 11, 4, 23, 18).getTime());
-  assert.equal(parseRetryAt("try again at 9:00 PM.", now), new Date(2026, 11, 5, 21, 0).getTime());
-  assert.equal(parseRetryAt("try again at 12:00 AM.", now), new Date(2026, 11, 5, 0, 0).getTime());
-  assert.equal(parseRetryAt("nothing here", now), null);
-});
-
 test("tickChecklist: ticks closed children only", () => {
   const { body, children } = tickChecklist("- [ ] #1 a\n- [x] #2 b\n* [ ] #3 c\n", (n) => n !== 3);
   assert.deepEqual(children, [1, 2, 3]);
   assert.equal(body, "- [x] #1 a\n- [x] #2 b\n* [ ] #3 c\n");
 });
 
-test("model tiers: labels and roles name a tier or a model id; a revise or land run gets the issue's model", async () => {
+test("model tiers: labels and roles name a tier or a model id; they resolve through the catalog", async () => {
   const { resolveProvider } = await import("../workflow/lib/providers.mjs");
-  const { jobModel } = await import("../workflow/lib/dispatch.mjs");
   const tiers = { light: "haiku", standard: "sonnet", deep: "opus" };
   assert.equal(resolveTier("standard", tiers), "sonnet");
   assert.equal(resolveTier("gpt-x", tiers), "gpt-x", "a value that is not a tier is a model id");
@@ -175,9 +165,6 @@ test("model tiers: labels and roles name a tier or a model id; a revise or land 
   assert.equal(modelForRole(mine, "verifier"), "sonnet");
   assert.deepEqual(MODEL_ROLES, ["verifier", "reviewer", "planner", "setup"]);
   // The dispatcher: a new implementer brings its model; revise and land use the issue's, as the implementer did.
-  assert.equal(jobModel({ phase: "implement", model: "haiku" }, { labels: [{ name: "Size:M" }] }, claude, catalog), "haiku");
-  assert.equal(jobModel({ phase: "land" }, { labels: [{ name: "Size:S" }] }, claude, catalog), "sonnet");
-  assert.equal(jobModel({ phase: "revise" }, null, claude, catalog), "opus");
 });
 
 test("models.default may name another entry: unsized work runs as M, at M's effort, and says where its size came from", async () => {

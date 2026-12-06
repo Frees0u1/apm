@@ -13,7 +13,8 @@ const HOMES = { APM_CONFIG_HOME: tmp("apm-cli-home-"), XDG_STATE_HOME: tmp("apm-
 process.env.APM_CONFIG_HOME = HOMES.APM_CONFIG_HOME;
 process.env.XDG_STATE_HOME = HOMES.XDG_STATE_HOME;
 const { loadConfig, identitySettings } = await import("../workflow/lib/config.mjs");
-const { dispatch } = await import("../workflow/lib/dispatch.mjs");
+const { runtimeGates } = await import("../workflow/lib/engine/admit.mjs");
+const { storeFor } = await import("../workflow/lib/config/runtime.mjs");
 
 const example = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
 const cli = (cwd, ...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd, encoding: "utf8", env: { ...process.env, ...HOMES } });
@@ -121,18 +122,26 @@ test("cli v2: every template makes a valid profile, and codebuddy-only routes no
     assert.equal(fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "github", "apm", "profiles", f), "utf8"), fs.readFileSync(path.join(PACKAGE_ROOT, ".github", "apm", "profiles", f), "utf8"), f);
 });
 
-test("cli v2: pause stops dispatch, resume lifts it; defer, rules, runtime ls and permission grants", async () => {
+test("cli v2: pause stops admission, resume lifts it; hold, defer, rules, runtime ls and permission grants", async () => {
   const root = repo("runtime");
   ok(cli(root, "profile", "new", "default"));
   ok(cli(root, "profile", "use", "default"));
   assert.match(ok(cli(root, "pause", "--reason", "away", "--for", "1h")), /dispatch paused \(pause-\w+\) until/);
   ok(cli(root, "pause", "--provider", "agy", "--reason", "quota"));
-  const lines = [];
-  await dispatch(loadConfig(root), { deps: { log: (l) => lines.push(l) } });
-  assert.match(lines.join("\n"), /paused \(runtime pause-\w+ until .*: away; apm-flow resume\)/);
+  // The engine's admission reads the pause (engine/admit.mjs).
+  const gates = runtimeGates(storeFor(root));
+  assert.match(gates.paused.all, /^away until .*, by alice$/);
+  assert.match(gates.paused.providers.agy, /^quota, by alice$/);
   assert.match(ok(cli(root, "resume")), /resumed: dispatch/);
   assert.match(ok(cli(root, "runtime", "ls")), /dispatch on agy paused/);
   assert.match(ok(cli(root, "resume", "--provider", "agy")), /resumed: agy/);
+  // A hold is a runtime entry the engine's admission refuses work on.
+  assert.equal(cli(root, "hold", "40").status, 2);
+  assert.match(ok(cli(root, "hold", "#40", "--reason", "waiting on a provider decision", "--for", "2h")), /hold/);
+  assert.deepEqual(runtimeGates(storeFor(root)).held.map((h) => h.issue), [40]);
+  assert.equal(JSON.parse(ok(cli(root, "hold", "ls", "--json"))).length, 1);
+  assert.match(ok(cli(root, "hold", "release", "40")), /#40 no longer held/);
+  assert.match(ok(cli(root, "hold", "release", "40")), /#40 was not held/);
   const noReason = cli(root, "defer", "12");
   assert.equal(noReason.status, 2);
   assert.match(ok(cli(root, "defer", "#12", "--reason", "needs a size", "--until-label", "Size:*")), /#12 deferred until labelled Size:\*/);

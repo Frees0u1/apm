@@ -14,6 +14,7 @@ import { allParticipatingProviders, allParticipatingTargets, applyPermissionMode
 import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
 import { installed, VERSION } from "./skills.mjs";
+import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { preflight } from "./preflight.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
 
@@ -283,34 +284,21 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
     if (kind === "cron") add(check(`schedule.${job}`, false, "cron entries cannot be verified", `apm-flow schedule print ${job} and keep it in your crontab`, "warn"));
     else add(check(`schedule.${job}`, isInstalled(kind, name), `${kind} ${name}`, `apm-flow schedule install ${job}`));
   }
+  // The quota guard reads the usage Paseo reports (engine/quota.mjs); a provider without a fresh report counts as
+  // available, so the guard is a warning, never a failure.
   const quotaActive = config.quota.enabled || Object.values(config.quota.providers || {}).some((pq) => pq?.enabled);
   if (quotaActive) {
-    const targets = allParticipatingTargets(config);
-    const withReader = targets.filter((t) => {
-      try {
-        return Boolean(resolveProvider(config, t).quota);
-      } catch {
-        return false;
-      }
-    });
-    const missing = targets.filter((t) => !withReader.includes(t));
-    const summary = targets
-      .map((t) => {
-        const base = parseTarget(t).provider;
-        const pq = config.quota.providers?.[t] ?? config.quota.providers?.[base];
-        const enabled = pq?.enabled ?? config.quota.enabled;
-        const pct = pq?.pausePercent ?? config.quota.pausePercent;
-        return enabled ? `${t}@${pct}%` : `${t}:off`;
-      })
-      .join(", ");
+    const usage = readUsage(dir || stateDir(root));
+    const targets = allParticipatingTargets(config).filter((t) => quotaSettingsFor(config, t).enabled);
+    const unknown = targets.filter((t) => !usageFor(config, usage, t, now));
+    const summary = targets.map((t) => `${t}@${quotaSettingsFor(config, t).pausePercent}%`).join(", ");
     add(
       check(
         "quota",
-        withReader.length > 0,
-        withReader.length
-          ? `${targets.length > 1 ? `guard (${summary})` : `guard at ${config.quota.pausePercent}%`}${missing.length ? `; no reader for ${missing.join(", ")}` : ""}`
-          : `${targets.join(", ")} has no quota reader`,
-        `set quota.enabled: false in your local profile (apm-flow profile set)`,
+        !unknown.length,
+        `guard (${summary || "no provider"})${unknown.length ? `; no fresh Paseo usage for ${unknown.join(", ")}, so admission counts it available` : ""}`,
+        "keep Paseo running with the APM plugin: the engine reads provider usage every tick (paseo usage ls shows it); CodeBuddy has no usage source",
+        "warn",
       ),
     );
   }

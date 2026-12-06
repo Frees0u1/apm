@@ -114,7 +114,7 @@ function landTask(job, config, snap) {
     "",
     `1. You are in this ${job.issue ? "issue" : "PR"}'s worktree, which may be behind the PR. \`git status --porcelain\` must print nothing. \`git fetch origin\`, then \`git reset --hard origin/${branch}\`.`,
     `2. Check the approval: origin/${branch} is a commit a maintainer approved (an Approve review on that commit, or a maintainer's \`/approve\` newer than it), and no maintainer asked for a change after it. Otherwise do not merge: hand back \`awaiting-approval\` when the head moved, else \`needs-user\`.`,
-    `3. \`apm-flow merge-lock acquire --pr ${job.pr}${job.issue ? ` --issue ${job.issue}` : ""}\` (no \`--fleet\`). Exit 3: hand back \`failed\`. From here on, run \`${lock}\` whenever this run ends, merged or not.`,
+    `3. \`apm-flow merge-lock acquire --pr ${job.pr}\`. Exit 3: hand back \`failed\`. From here on, run \`${lock}\` whenever this run ends, merged or not.`,
     `4. If origin/${base} moved, \`git rebase origin/${base}\`. Resolve a conflict only when both sides can be kept and nothing else changes; otherwise \`git rebase --abort\` and hand back \`needs-user\`. Run the tests. A change beyond the rebase is not merged: push it with a lease, post \`<!-- apm:awaiting-approval -->\` listing it, and hand back \`awaiting-approval\`.`,
     `5. If the rebase moved the head, \`git push --force-with-lease=${branch}:<approved commit> origin HEAD:${branch}\`. Pass \`apm-flow ci ${job.pr}\`, then \`gh pr merge ${job.pr} --squash --match-head-commit <head>\` (no \`--delete-branch\`). A pushed rebase that cannot merge: post \`<!-- apm:awaiting-approval -->\` and hand back \`awaiting-approval\`.`,
     `6. Clean up: \`git push origin --delete ${branch}\` if the branch is still there${job.issue ? `; close issue #${job.issue} if the merge did not, then remove its state label` : ""}. Leave the worktree and the agents to the engine.`,
@@ -136,7 +136,7 @@ function task(job, config, snap) {
     case "verifier":
       return [verifierRules(), "", `Verify ${target(job)}. You are in this ${job.issue ? "issue" : "PR"}'s worktree, which may be behind the PR: pin the head as the rules say (\`git fetch origin\`, then check out the PR head).`];
     case "planner":
-      return [`Plan issue #${job.issue}: turn it into a tracker of child issues (a checklist of \`- [ ] #n\`, dependencies and acceptance criteria), as section 4 of the apm-overseer skill describes.`];
+      return [`Plan issue #${job.issue}: turn it into a tracker of child issues (a checklist of \`- [ ] #n\`, dependencies and acceptance criteria), as the "Planning a large issue" section of the apm-overseer skill describes. Create the child issues; start no worker: the engine starts ready children.`];
     default:
       throw new Error(`the engine has no report envelope for the ${job.role} role`);
   }
@@ -150,7 +150,7 @@ export function reportContract(job, run) {
   return [
     "## Your report",
     "",
-    "Do not post your report on GitHub and do not set verdict labels: the engine collects your report and publishes it with the bot identity. Skip any `apm-flow report post` step a skill gives you.",
+    "Do not post your report on GitHub and do not set verdict labels: the engine collects your report and publishes it with the bot identity.",
     `Your final message ends with exactly one \`\`\`apm-report fenced JSON block, nothing after it (workflow/spec/report.md). Set "run": "${run}", "role": "${job.role}", "issue": ${job.issue ?? "null"}, "pr": ${job.pr ?? "null"}; status is one of ${Object.keys(ROUTES[job.role]).join(", ")}. Text above the block is the details for the GitHub trail.`,
     "The block follows this JSON Schema:",
     "",

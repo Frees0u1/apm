@@ -13,10 +13,7 @@ const REFRESH_MS = 60_000;
 // One word per state, its icon and color. The word always shows, so color is never the only signal (1.1).
 export const OVERSEER: Record<OverseerState, { icon: string; word: string; color: keyof Pick<C, "statusSuccess" | "statusWarning" | "foregroundMuted"> }> = {
   running: { icon: "Activity", word: "Running", color: "statusSuccess" },
-  scheduled: { icon: "Clock", word: "Scheduled", color: "foregroundMuted" },
-  paused: { icon: "CirclePause", word: "Paused", color: "statusWarning" },
-  stopped: { icon: "CircleStop", word: "Stopped", color: "foregroundMuted" },
-  off: { icon: "PowerOff", word: "Off", color: "foregroundMuted" },
+  off: { icon: "PowerOff", word: "Off", color: "statusWarning" },
   unknown: { icon: "CircleHelp", word: "Not on this host", color: "foregroundMuted" },
 };
 
@@ -98,12 +95,10 @@ export function OverseerChip({ repo, data, loading, failed, onOpen }: { repo: st
 const since = (t: string | null) => (t ? `${age(t)} ago` : "never");
 
 function stateLine(o: Overseer): string {
+  const session = o.host ? ` · overseer session on ${o.host} since ${since(o.since)}` : " · no overseer session";
   switch (o.state) {
-    case "running": return `Since ${since(o.since)} on ${o.host ?? "this host"} · seen ${since(o.seen)}`;
-    case "paused": return `Quota guard stopped new work · overseer seen ${since(o.seen)}`;
-    case "stopped": return `A maintainer stopped dispatching${o.detail ? ` · overseer seen ${since(o.seen)}` : ""}`;
-    case "scheduled": return `No overseer; the scheduled dispatcher ran ${since(o.dispatcherAt)}`;
-    case "off": return o.detail ? `No overseer or dispatcher run lately · last ${o.detail}` : "No overseer and no dispatcher run on this host yet";
+    case "running": return `The engine ticked ${since(o.engineAt)}${session}`;
+    case "off": return o.engineAt ? `The engine has not ticked since ${since(o.engineAt)}` : "The engine has not ticked on this host yet";
     case "unknown": return `This host has no APM state for ${o.repo}`;
   }
 }
@@ -129,7 +124,7 @@ export function OverseerSheet({ data, onClose }: { data: Overseer | null; onClos
     </View>
   );
   const rule = { borderTopWidth: 1, borderColor: c.border, paddingTop: 12 } as const;
-  const cmd = "run the apm-overseer skill";
+  const cmd = "apm-flow doctor";
   return (
     <Sheet title={o ? `Overseer · ${o.repo}` : "Overseer"} open={!!o} onOpenChange={(v) => { if (!v) onClose(); }} contentContainerStyle={{ gap: 12 }}>
       {o && s ? (
@@ -144,8 +139,8 @@ export function OverseerSheet({ data, onClose }: { data: Overseer | null; onClos
           </View>
           {o.state !== "unknown" ? (
             <View style={{ ...rule, gap: 8 }}>
-              {row("Watch", o.watching ? "Waiting for signals" : "Not running")}
-              {row("Dispatcher", o.dispatcherAt ? `Last run ${since(o.dispatcherAt)}` : "Not scheduled")}
+              {row("Engine", o.engineAt ? `Last tick ${since(o.engineAt)}` : "No tick yet")}
+              {row("Overseer", o.host ? `Online on ${o.host}, seen ${since(o.seen)}` : o.seen ? `Offline, last seen ${since(o.seen)}` : "No session")}
               {row("Quota", o.quota ?? "—")}
               {o.dir ? row("Records", o.dir, true) : null}
             </View>
@@ -175,7 +170,7 @@ export function OverseerSheet({ data, onClose }: { data: Overseer | null; onClos
           {o.state === "off" || o.state === "unknown" ? (
             <View style={{ ...rule, gap: 8 }}>
               <Text style={{ fontSize: 13, color: c.foregroundMuted }}>
-                {o.state === "off" ? `Start one from an agent chat in this host's checkout of ${o.repo}:`
+                {o.state === "off" ? `The engine runs in the APM plugin of Paseo on this host. To find out why it stopped, run in the checkout of ${o.repo}:`
                   : "The overseer reads and writes its state in the checkout on the machine it runs on; this host has none for this repository."}
               </Text>
               {o.state === "off" ? (
@@ -185,8 +180,6 @@ export function OverseerSheet({ data, onClose }: { data: Overseer | null; onClos
                 </View>
               ) : null}
             </View>
-          ) : o.state === "paused" ? (
-            <Text style={{ ...rule, fontSize: 13, color: c.foregroundMuted }}>New work starts again when the quota window resets, or after <Text style={{ fontFamily: MONO, fontSize: 12 }}>apm-flow quota resume</Text> in the repository.</Text>
           ) : null}
         </>
       ) : null}

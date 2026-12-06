@@ -105,8 +105,6 @@ test("cli: status reads a fresh snapshot instead of listing GitHub, and lists ru
   runs.createRun(dir, runs.newRun({ issue: 7, role: "implementer", run: "i7", provider: "claude" }));
   runs.transition(dir, "i7", "starting");
   runs.transition(dir, "i7", "running", { backend: { kind: "paseo", agentId: "a7" } });
-  // agents.md is not read: its running line is no run.
-  fs.writeFileSync(path.join(dir, "agents.md"), `#3 implementer running -> report · since ${new Date().toISOString()} · run:old\n`);
   assert.equal(run("pause", "--provider", "codex", "--for", "1h", "--reason", "rate limited", "--by", "alice").status, 0);
   runs.transition(dir, "i8", "no_report", { note: "no apm-report block" });
   decisions.requestDecision(dir, { key: "k", question: "planner for #3 failed again.", options: [{ id: "A", label: "retry" }, { id: "C", label: "drop it" }] });
@@ -129,16 +127,6 @@ test("cli: status reads a fresh snapshot instead of listing GitHub, and lists ru
   // A stale snapshot is ignored: GitHub is listed again.
   writeSnapshot(dir, { v: 1, repo: slug, at: new Date(Date.now() - 10 * 60_000).toISOString(), defaultBranch: "main", issues: [], prs: [] });
   assert.match(run("status", "--fast").calls, /issues\?state=open/);
-});
-
-test("cli: report parse --record (v1) never touches the run registry", (t) => {
-  const { dir, runWith } = scratch(t);
-  runs.createRun(dir, runs.newRun({ issue: 9, role: "implementer", run: "sp9" }));
-  const msg = '```apm-report\n{"v":1,"role":"implementer","issue":9,"pr":31,"status":"awaiting-approval","next":"verify","needs":null,"summary":"ok"}\n```\n';
-  const r = runWith(["report", "parse", "--record", "--number", "9", "--run", "sp9"], msg);
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /#9 implementer awaiting-approval -> verify/);
-  assert.equal(runs.readRun(dir, "sp9").state, "queued");
 });
 
 test("cli: without an active local profile, commands say to run apm-flow migrate", (t) => {

@@ -182,69 +182,6 @@ test("config: the verdict group takes only the kit's two names, and the template
   assert.ok(parseConfig(YAML.stringify(doc)).errors.some((e) => /Verdict:Maybe.*a verdict label is Verdict:Pass or Verdict:Fail/.test(e)));
 });
 
-test("cli: report post of a verifier report sets the PR's verdict label for the head it names", async () => {
-  const { spawnSync } = await import("node:child_process");
-  const os = await import("node:os");
-  const { PACKAGE_ROOT } = await import("../workflow/lib/skills.mjs");
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-verdict-"));
-  try {
-    const repo = path.join(tmp, "repo");
-    const bin = path.join(tmp, "bin");
-    fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
-    fs.mkdirSync(bin);
-    spawnSync("git", ["init", "-q"], { cwd: repo });
-    const doc = YAML.parse(fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8"));
-    fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), YAML.stringify({ ...doc, maintainers: ["alice"] }));
-    const { useLocalProfile } = await import("./profile-helper.mjs");
-    useLocalProfile(repo);
-    const posted = report("fail", NEW);
-    const comments = JSON.stringify([[{ body: posted, created_at: "2026-12-05T10:00:00Z", user: { login: "alice", type: "User" } }]]);
-    const view = JSON.stringify({ state: "OPEN", headRefOid: NEW, labels: [{ name: "PendingReview" }, { name: "Verdict:Pass" }] });
-    const log = path.join(tmp, "calls.txt");
-    fs.writeFileSync(path.join(tmp, "view.json"), view);
-    fs.writeFileSync(path.join(tmp, "comments.json"), comments);
-    // Answers the reads report post makes from files (sh's echo would expand the JSON's \n); every call is logged.
-    fs.writeFileSync(path.join(bin, "gh"), [
-      "#!/bin/sh",
-      `printf '%s\\n' "$*" >> ${JSON.stringify(log)}`,
-      'case "$*" in',
-      `  "pr view 4 --json state,isDraft,headRefOid,labels") cat ${JSON.stringify(path.join(tmp, "view.json"))} ;;`,
-      `  *"/issues/4/timeline?per_page=100"*) echo '[[]]' ;;`,
-      `  *"/issues/4/comments?per_page=100"*) cat ${JSON.stringify(path.join(tmp, "comments.json"))} ;;`,
-      "  *) echo '{}' ;;",
-      "esac",
-    ].join("\n"), { mode: 0o755 });
-    const env = { ...process.env, XDG_STATE_HOME: tmp, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
-    const r = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "report", "post", "--pr", "4"], { cwd: repo, encoding: "utf8", env, input: posted.replace("<!-- apm:report -->\n", "") });
-    assert.equal(r.status, 0, r.stderr + r.stdout);
-    assert.match(r.stdout, /posted on PR #4\nPR #4: Verdict:Fail/, r.stderr + fs.readFileSync(log, "utf8"));
-    const calls = fs.readFileSync(log, "utf8");
-    assert.match(calls, /POST repos\/\{owner\}\/\{repo\}\/issues\/4\/comments/);
-    assert.match(calls, /POST repos\/\{owner\}\/\{repo\}\/issues\/4\/labels -f labels\[\]=Verdict:Fail/);
-    assert.match(calls, /DELETE repos\/\{owner\}\/\{repo\}\/issues\/4\/labels\/Verdict%3APass/);
-    // Posted on the issue: the sync reads the PR's comments, so it labels nothing and says so.
-    fs.rmSync(log);
-    const onIssue = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "report", "post", "--issue", "3"], { cwd: repo, encoding: "utf8", env, input: posted.replace("<!-- apm:report -->\n", "") });
-    assert.equal(onIssue.status, 0, onIssue.stderr);
-    assert.equal(onIssue.stdout, "posted on issue #3\n");
-    assert.match(onIssue.stderr, /only when posted on its PR \(report post --pr <n>\)/);
-    assert.doesNotMatch(fs.readFileSync(log, "utf8"), /labels/);
-    // A report for an older head labels nothing, and says the current head is not verified.
-    fs.rmSync(log);
-    const stale = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "report", "post", "--pr", "4"], { cwd: repo, encoding: "utf8", env, input: report("pass", OLD).replace("<!-- apm:report -->\n", "") });
-    assert.equal(stale.status, 0, stale.stderr);
-    assert.match(stale.stderr, new RegExp(`checked ${OLD.slice(0, 7)}, but PR #4 is now at ${NEW.slice(0, 7)}`));
-    // A report without a head is refused before anything is posted.
-    fs.rmSync(log);
-    const bad = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "report", "post", "--pr", "4"], { cwd: repo, encoding: "utf8", env, input: report("fail", null) });
-    assert.equal(bad.status, 2);
-    assert.match(bad.stderr, /not posted: .*head is the full SHA/);
-    assert.ok(!fs.existsSync(log));
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
-});
-
 test("labels check: a verdict label is on PRs only, at most one", async () => {
   const { checkIssues } = await import("../workflow/lib/labels.mjs");
   const c = { ...config, labels: [...config.labels, { name: "Triage", group: "state" }], issueTypes: [] };

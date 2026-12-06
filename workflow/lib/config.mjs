@@ -15,7 +15,7 @@ export const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 export const EXAMPLE_PATH = ".github/apm.example.yml";
 // The v1 personal file: only apm-flow migrate reads it.
 export const CONFIG_PATH = ".github/apm.yml";
-export const SCHEDULE_JOBS = ["dispatch", "report", "audit"];
+export const SCHEDULE_JOBS = ["report", "audit"];
 const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy"];
 const BUILTIN_POOLS = { agy: ["gemini", "claude-gpt"] };
 // Groups the kit interprets (rules in workflow/spec/labels.md); `area` and `custom` belong to the repository.
@@ -51,7 +51,7 @@ const DEFAULTS = {
   report: { language: "en" },
   verifierMemory: ".github/apm/verifier-memory.md",
   board: { unblockTo: "PendingPick", verdictPattern: "verdict|review", blockedTemplate: "" },
-  dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxImplementers: 5, timeoutMinutes: 240, cooldownMinutes: 30, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
+  dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxImplementers: 5, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
   quota: { enabled: false, pausePercent: 90, startWorkPercent: null, providers: {} },
   // apm-flow stats: model id -> USD per million tokens, over the built-in Claude list (workflow/lib/stats.mjs).
   stats: { prices: {} },
@@ -140,7 +140,6 @@ export function validateConfig(raw) {
   }
   const n = c.dispatch.maxImplementers;
   if (!Number.isInteger(n) || n < 1) errors.push("dispatch.maxImplementers: a whole number of at least 1");
-  for (const k of ["timeoutMinutes", "cooldownMinutes"]) if (typeof c.dispatch[k] !== "number" || !(c.dispatch[k] > 0)) errors.push(`dispatch.${k}: a positive number of minutes`);
   const b = c.dispatch.backlog;
   if (typeof b.enabled !== "boolean") errors.push("dispatch.backlog.enabled: true or false");
   if (typeof b.quotaPercent !== "number" || b.quotaPercent <= 0 || b.quotaPercent > 100) errors.push("dispatch.backlog.quotaPercent: 1 to 100");

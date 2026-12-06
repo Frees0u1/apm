@@ -167,5 +167,9 @@ export function paseoBackend(api, { log = () => {} } = {}) {
     async archive(handle) {
       await api.agents.ref(handle.agentId).archive();
     },
+    // The provider usage report Paseo caches (`paseo usage ls`): the engine's quota source (quota.mjs).
+    async usage() {
+      return api.providers.listUsage();
+    },
   };
 }

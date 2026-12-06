@@ -42,7 +42,7 @@ Start one reviewer per slice, all at the same time:
 - **Slice on another provider:** run its `command` as a background process.
 - **A headless Antigravity CLI (`agy`) run** may start reviewer commands only when its role has the `review` group in `.github/apm/agy-settings.json`, which no role has by default. Without it, do not try (a denied command empties your whole answer): mark each slice you cannot start as not done, with that reason, in the report and the PR.
 
-**Wait for every reviewer before you go on,** and never end your turn while one is still running. A headless run (the dispatcher's) or a subagent stops when its turn ends and takes its background reviewers with it, so their reports are lost and the round is not done. Start subagent reviewers so that their results come back to you in this turn (in parallel, not detached), and wait for background commands to exit.
+**Wait for every reviewer before you go on,** and never end your turn while one is still running. A worker run the engine started, or a subagent, stops when its turn ends and takes its background reviewers with it, so their reports are lost and the round is not done. Start subagent reviewers so that their results come back to you in this turn (in parallel, not detached), and wait for background commands to exit.
 
 Reviewers do not see each other, round one, or your opinions. Each report must start with the exact tool it invoked. If the invocation fails or the tool is missing, that slice's review is **not done**. Say so in the report and the PR, and never replace it with your own reading.
 
@@ -92,11 +92,11 @@ The full rules are in the kit's `workflow/spec/landing.md`. In short:
 
 The findings and fixes per round, what was not fixed and why, the PR link and merge result, what was cleaned up, and what remains unverified. Then exactly one `apm-report` block, nothing after it (kit spec `workflow/spec/report.md`):
 
-- inside apm-work-issue, these details go into that skill's report, which carries the block;
+- inside apm-work-issue, these details go into that skill's report, which carries the block and goes where its Hand-back says (never posted by you);
 - stand-alone and stopped before merging: role `implementer`, status `awaiting-approval` (next `verify`) only once `apm-flow ci <n>` exits 0, or `needs-user` (next `maintainer`) on a stop condition, with the question in `needs`;
 - stand-alone and merged: role `lander`, status `done`, next `none`.
 
-`apm-flow report template --role <role> --status <status> --issue <n>` prints a valid block to fill in.
+Stand-alone, `apm-flow report template --role <role> --status <status> --issue <n>` prints a valid block to fill in.
 
 ```apm-report
 {"v":1,"role":"lander","issue":null,"pr":130,"status":"done","next":"none","needs":null,"summary":"merged after three rounds, cleaned up"}

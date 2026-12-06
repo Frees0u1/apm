@@ -1,8 +1,8 @@
 ---
 name: apm-setup
-description: Sets up or repairs the APM agent workflow on a machine and repository. It covers required tools, GitHub sign-in, the config (.github/apm.example.yml shared, .github/apm.yml personal), the verifier memory, labels, skills per provider, and the optional scheduler and the recommended bot identity, finishing when `apm-flow doctor` passes. Use the first time, when any apm skill or the dispatcher says "run apm-setup", after upgrading apm-flow, or when asked to "set up APM" or "fix the APM setup".
+description: Sets up or repairs the APM agent workflow on a machine and repository. It covers required tools, GitHub sign-in, the APM plugin in Paseo (whose engine runs the work), the config (.github/apm.example.yml shared, a local profile per maintainer, `apm-flow migrate` from a v1 .github/apm.yml), the verifier memory, labels, skills per provider, and the recommended bot identity, finishing when `apm-flow doctor` passes. Use the first time, when any apm skill or doctor says "run apm-setup", after upgrading apm-flow, or when asked to "set up APM" or "fix the APM setup".
 license: MIT
-compatibility: Requires a shell with git; installs or checks Node.js 22+, GitHub CLI 2.48+ and the apm-flow CLI.
+compatibility: Requires a shell with git; installs or checks Node.js 22+, GitHub CLI 2.48+, the apm-flow CLI and Paseo with the APM plugin.
 ---
 
 # Set up the APM workflow
@@ -19,7 +19,7 @@ The mechanical part is a script; run it before anything else and let it lead:
    - runs `apm-flow init`, `apm-flow labels sync` and `apm-flow skills install` for the agent CLIs it finds;
    - runs doctor.
 3. If it prints `STOP`, do what the lines under it say when you can (a command in this repository). When it needs the maintainer's hands, such as installing software or `gh auth login`, tell them the exact command and wait. Then run `apm-flow setup` again.
-4. When it passes, it prints "What is left". If it says to restart agent sessions and this session started before the skills were installed, tell the maintainer to restart and to ask a new session for this skill. Otherwise do the items with the steps below: the repository's settings (step 4), the verifier memory, committing the new files (step 10), and the bot identity (step 9).
+4. When it passes, it prints "What is left". If it says to restart agent sessions and this session started before the skills were installed, tell the maintainer to restart and to ask a new session for this skill. Otherwise do the items with the steps below: the APM plugin (step 2), the repository's settings and the local profile (step 4), the verifier memory, committing the new files (step 10), and the bot identity (step 9).
 
 The steps below say what the script does and what it cannot: judgment and the maintainer's choices.
 
@@ -32,8 +32,9 @@ The steps below say what the script does and what it cannot: judgment and the ma
 | GitHub CLI 2.48+ | `gh --version` | https://cli.github.com |
 | apm-flow | `apm-flow version` | `npm install -g github:Frees0u1/apm` (a release: `#v<version>`); in a clone of the kit, `npm install -g .` |
 | the agent CLI for each provider in use | `claude --version`, `codex --version`, … | the provider's install docs |
+| Paseo with the APM plugin | `paseo plugin ls` lists `apm`; doctor's preflight checks the Paseo version and that the engine ticks | the maintainer runs `paseo plugin install git:Frees0u1/apm`, then selects the repository in the board's Settings |
 
-After upgrading apm-flow, always do step 6 again, because installed skills carry the version they were built for. Keep exactly one copy of the CLI on PATH (check with `which -a apm-flow`): agents may run with another PATH than your shell, for example with a tool's own Node first, and an old copy there misreads the config. `apm-flow doctor` warns about extra copies.
+The plugin's engine runs the delivery loop: it ticks every repository selected in the board and starts every worker as a Paseo agent. Installing the plugin and restarting Paseo are the maintainer's actions; never do them without their go-ahead. After upgrading apm-flow, always do step 6 again, because installed skills carry the version they were built for. Keep exactly one copy of the CLI on PATH (check with `which -a apm-flow`): agents may run with another PATH than your shell, for example with a tool's own Node first, and an old copy there misreads the config. `apm-flow doctor` warns about extra copies.
 
 ## 3. GitHub sign-in for the acting identity
 
@@ -44,25 +45,26 @@ After upgrading apm-flow, always do step 6 again, because installed skills carry
 
 In the repository's primary checkout:
 
-1. Run `apm-flow init`. It writes what is missing: the shared `.github/apm.example.yml` (with `maintainers` from the signed-in login), the maintainer's own git-ignored `.github/apm.yml`, the verifier memory, issue forms and a PR template. A repository that commits `.github/apm.yml` and has no example is from before the split: propose `git mv .github/apm.yml .github/apm.example.yml` in a PR, then run init again.
-   - **Shared** settings (everything below except the provider choices) go in `.github/apm.example.yml` and are committed.
-   - **The maintainer's own** choices go in `.github/apm.yml`, only where they differ: provider, models, cap, schedule, quota, notifications, report language, identity. Never commit it.
+1. Run `apm-flow init`. It writes what is missing: the shared `.github/apm.example.yml` (with `maintainers` from the signed-in login), the profile templates under `.github/apm/profiles/`, the verifier memory, issue forms and a PR template, and, when no profile is active, the maintainer's local profile `default` (outside the checkout, shared by its worktrees), made active.
+   - **Shared** settings, the repository's facts (maintainers, labels, commands, branch prefix, …), go in `.github/apm.example.yml` and are committed.
+   - **The maintainer's own** run policy (providers, models, cap, quota, notifications, report language, identity) lives in their local profile: `apm-flow profile ls` lists them, `apm-flow profile set <name> <key> <value>` edits one, `apm-flow profile new <name> --from repo:<template>` starts one from a committed template, `apm-flow profile use <name>` switches. A shared starting point goes into a template by PR (`apm-flow profile export <name>`).
+   - **A repository set up before config v2** has a personal `.github/apm.yml`, which is no longer read. Run `apm-flow migrate` (a dry run) and show the maintainer what it would import; with their go-ahead, `apm-flow migrate --apply` writes it into the local profile `default` and makes it active. If the dry run says `blocked:`, the repository's facts live only in `.github/apm.yml`: move them into `.github/apm.example.yml` in a PR first.
 2. Infer what you can, then confirm or ask:
    - **maintainers:** the logins whose comments count as decisions; `gh api repos/{owner}/{repo}/collaborators --jq '.[].login'` gives candidates.
    - **commands.test:** from `package.json` scripts, `Makefile`, CI workflows.
    - **commands.setup:** what a fresh worktree needs, e.g. `npm ci`.
    - **commands.deploy:** ask; empty is fine. Landing never runs it: it is for a separate flow that follows merges.
-   - **designSkills:** recommended design skills for `Design` work, one primary and up to two secondary. The kit recommends only `oil-ui`; put the repository's recommendation in `.github/apm.example.yml`, and each developer may choose their own in `.github/apm.yml`. Nothing requires them; offer to install the named ones for the maintainer's provider.
+   - **designSkills:** recommended design skills for `Design` work, one primary and up to two secondary. The kit recommends only `oil-ui`; put the repository's recommendation in `.github/apm.example.yml`, and each developer may choose their own in their local profile. Nothing requires them; offer to install the named ones for the maintainer's provider.
    - **branchPrefix:** keep the default unless existing agent branches use another prefix.
-   - **dispatch.provider and models:** which agent CLI runs headless work.
+   - **dispatch.provider and models** (local profile): which agent CLI the engine starts workers on.
    - **issueTypes:** `[]` if the repository has no native issue types.
    - **area labels:** `Area:*` entries for the repository's main domains.
    - **approveCommand** and **board** keys: keep the defaults unless the maintainer uses other words.
-3. Run `apm-flow doctor --offline` to validate both files together; `apm-flow config` shows the result.
+3. Run `apm-flow config check` to validate every layer; `apm-flow config` shows the effective result and `apm-flow config explain <key>` where a value comes from.
 
 ### Verifier memory
 
-The verifier reads `verifierMemory` (default `.github/apm/verifier-memory.md`) before every verdict; the rules are in the kit's `workflow/spec/memory.md`. `apm-flow init` writes an empty skeleton and adds it to `.gitignore`: the memory is local to the primary checkout (worktrees read that copy), so the overseer's lessons need no PRs. A repository that already tracks the file keeps it tracked; to make it local, add it to `.gitignore` and `git rm --cached` it in a PR, keeping a copy, because pulling that PR deletes the file from the checkout. If its sections are still empty, fill them once by distilling the repository's own rules:
+The verifier reads `verifierMemory` (default `.github/apm/verifier-memory.md`) before every verdict; the rules are in the kit's `workflow/spec/memory.md`. `apm-flow init` writes an empty skeleton and adds it to `.gitignore`: the memory is local to the primary checkout (worktrees read that copy), so the lessons collected after each verdict need no PRs. A repository that already tracks the file keeps it tracked; to make it local, add it to `.gitignore` and `git rm --cached` it in a PR, keeping a copy, because pulling that PR deletes the file from the checkout. If its sections are still empty, fill them once by distilling the repository's own rules:
 
 1. Read `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, any known-issues document, the test, build and deploy commands (scripts, CI workflows) and release rules.
 2. Keep only what a reviewer can check on a diff. Write one line per rule with its source, under:
@@ -72,7 +74,7 @@ The verifier reads `verifierMemory` (default `.github/apm/verifier-memory.md`) b
    - **Intentional (not bugs):** things that look wrong but are deliberate.
 3. Do not copy whole documents or style preferences that tools already enforce. Stay well under the limit, then run `apm-flow memory check`.
 
-If the file already has entries, leave them; the overseer maintains it from here.
+If the file already has entries, leave them; `apm-flow memory collect` adds the verifier's lessons from here.
 
 ## 5. Labels
 
@@ -86,19 +88,12 @@ Restart the agent session after installing, so the provider picks up the new ski
 
 ## 7. Overseer guard (optional, Claude Code only)
 
-If the maintainer runs the overseer in Claude Code, offer `apm-flow hooks install --provider claude` (user scope by default). It adds a PreToolUse hook that, only in sessions started with `APM_ROLE=overseer`, blocks edits, diffs and reading agent transcripts. Other providers have no such hook; skip this step for them. `apm-flow hooks status --provider claude` shows whether it is installed.
+If the maintainer runs overseer sessions in Claude Code, offer `apm-flow hooks install --provider claude` (user scope by default). It adds a PreToolUse hook that, only in sessions started with `APM_ROLE=overseer`, blocks edits, diffs and reading agent transcripts. Other providers have no such hook; skip this step for them. `apm-flow hooks status --provider claude` shows whether it is installed.
 
-## 8. Scheduled jobs (optional)
+## 8. Worker permissions and scheduled jobs (optional)
 
-Only if the maintainer wants unattended runs:
-
-- For each dispatch provider the maintainer wants to use, run `apm-flow permissions init <provider>` for `agy`, `claude`, or `codex`. It prints a local profile shared by the checkout and its worktrees. Review the provider's example and have the maintainer choose which rules to add for the repository's actual commands. Run `apm-flow doctor` afterward to check the format and common headless prerequisites. Other providers use their own settings.
-
-- set `schedule.jobs` in the maintainer's own `.github/apm.yml` (`dispatch`, `report`, `audit`) and `schedule.intervalMinutes`;
-- run `apm-flow schedule install`. It writes launchd agents on macOS and systemd user timers on Linux, with PATH set explicitly. Elsewhere it prints a crontab line for the maintainer;
-- for desktop notifications, set `notify` (see the comments in the config file).
-
-Scheduled dispatch can serve as a fallback on the overseer's host. While the interactive overseer has a fresh claim, dispatch skips the repository. After release or expiration, the next scheduled tick may take over and will hold ownership until it finishes.
+- The engine's permission broker answers a worker's permission requests by its role's policy and leaves the rest for the maintainer in Paseo. For each provider the maintainer uses, `apm-flow permissions init <provider>` prints a local permission profile shared by the checkout and its worktrees; review the example with the maintainer and add only rules for the repository's real commands. `apm-flow permissions policy <role>` shows what a role may do. Run `apm-flow doctor` afterwards.
+- Only if the maintainer wants them: set `schedule.jobs` in their local profile (`report`: a notification when what needs them changes or the engine stalls; `audit`: label and checklist upkeep) and `schedule.intervalMinutes`, then run `apm-flow schedule install`. It writes launchd agents on macOS and systemd user timers on Linux, with PATH set explicitly; elsewhere it prints a crontab line. For desktop notifications, set `notify`.
 
 ## 9. Bot identity (strongly recommended, `identity: app`)
 
@@ -110,15 +105,15 @@ Agents work without it, as the maintainer's own login, but then nobody can tell 
    - **By a browser agent**: if they have an agent that can use their signed-in browser (Claude in Chrome, a computer-use agent), give them `apm-flow identity prompt` to paste. It creates and installs the App and reports only the App's slug, Client ID and the downloaded key's path, never the key itself. If you can use the browser yourself and the maintainer agrees, follow that prompt yourself.
    Creating the App, generating its key and installing it are the maintainer's actions on GitHub; never do them without their go-ahead.
    Go step by step: after each one, run `apm-flow identity guide` again and do its Next line.
-3. `apm-flow identity keys --slug <slug> --client-id <Client ID>` saves the App's key for this repository (mode 600; a rejected key or another App's key replaces nothing) and sets `identity: app` and `appSlug` in the maintainer's own `.github/apm.yml`. Private Apps created by `identity guide` cannot be looked up via `GET /apps/<slug>` (GitHub returns 404), so copy the public **Client ID** from the App's settings page; the newest `<slug>.*.private-key.pem` in Downloads is found automatically (pass `--pem` when it is elsewhere). Public Apps and already-saved keys can omit `--client-id`. Then the downloaded .pem can be deleted.
-4. `apm-flow identity session --shell` puts the agent-aware `gh`/`git` wrapper first on PATH in your shell profile, in `~/.paseo/bin/paseo-launch.sh` when present, and as `env.PATH` for every available Paseo provider in `~/.paseo/config.json`, so **any** provider (`claude`, `agy`, `codex`, Paseo) uses the bot identity automatically on `identity: app` repositories while staying transparent in your own human shell and on non-app repositories. For Claude Code repo-local sessions you may also run `apm-flow identity session --provider claude` (`.claude/settings.local.json`, git-ignored). You can also launch any CLI ad hoc via `apm-flow identity run -- <command...>`. The headless dispatcher sets `PATH` and `APM_IDENTITY=app` itself in worktrees. git must use gh's credentials: `gh auth setup-git`. Restart agent sessions (and the Paseo daemon) afterwards. In a human terminal, `identity.wrappers` passing with "human shell uses … (expected)" is correct.
+3. `apm-flow identity keys --slug <slug> --client-id <Client ID>` saves the App's key for this repository (mode 600; a rejected key or another App's key replaces nothing) and sets `identity: app` and `appSlug` in the maintainer's active local profile. Private Apps created by `identity guide` cannot be looked up via `GET /apps/<slug>` (GitHub returns 404), so copy the public **Client ID** from the App's settings page; the newest `<slug>.*.private-key.pem` in Downloads is found automatically (pass `--pem` when it is elsewhere). Public Apps and already-saved keys can omit `--client-id`. Then the downloaded .pem can be deleted.
+4. `apm-flow identity session --shell` puts the agent-aware `gh`/`git` wrapper first on PATH in your shell profile, in `~/.paseo/bin/paseo-launch.sh` when present, and as `env.PATH` for every available Paseo provider in `~/.paseo/config.json`, so **any** provider (`claude`, `agy`, `codex`, Paseo) uses the bot identity automatically on `identity: app` repositories while staying transparent in your own human shell and on non-app repositories. For Claude Code repo-local sessions you may also run `apm-flow identity session --provider claude` (`.claude/settings.local.json`, git-ignored). You can also launch any CLI ad hoc via `apm-flow identity run -- <command...>`. The engine publishes every report with the App's token. git must use gh's credentials: `gh auth setup-git`. Restart agent sessions (and the Paseo daemon) afterwards. In a human terminal, `identity.wrappers` passing with "human shell uses … (expected)" is correct.
 5. Run `apm-flow doctor`: it checks the keys, the App, that it is installed on this repository, and its permissions, with a fix for each. When the App was given new permissions later, the owner accepts them on the installation's page.
 
 Only `<appSlug>[bot]` is trusted besides the maintainers, who then approve with the Approve button. This gives attribution, not isolation: agents could still reach the maintainer's own gh login.
 
 ## 10. Finish
 
-Run `apm-flow doctor` until every required check passes; warnings may stay if the maintainer accepts them. Report the final doctor output and anything left for the maintainer. If you changed `.github/apm.example.yml`, `.gitignore`, the issue forms or the PR template, commit them on a branch and open a PR. The maintainer's `.github/apm.yml` and the verifier memory stay local. Do not push to the default branch.
+Run `apm-flow doctor` until every required check passes; warnings may stay if the maintainer accepts them. Report the final doctor output and anything left for the maintainer. If you changed `.github/apm.example.yml`, `.github/apm/profiles/`, `.gitignore`, the issue forms or the PR template, commit them on a branch and open a PR. The maintainer's local profile, a leftover `.github/apm.yml` and the verifier memory stay local. Do not push to the default branch.
 
 End with exactly one `apm-report` block, nothing after it (kit spec `workflow/spec/report.md`): status `ready` (next `none`) when doctor passes, `needs-user` (next `maintainer`, the step that needs their hands in `needs`), or `failed` (next `maintainer`). `apm-flow report template --role setup --status <status>` prints a valid block to fill in.
 

@@ -5,11 +5,10 @@ import path from "node:path";
 import test from "node:test";
 import YAML from "yaml";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { nextJob, promoteBlocked } from "../workflow/lib/dispatch.mjs";
 import { pool, promote } from "../workflow/lib/ops.mjs";
 import { backlogCandidates } from "../workflow/lib/protocol.mjs";
 import { stateDir } from "../workflow/lib/state.mjs";
-import { backlogBudget } from "../workflow/lib/watch.mjs";
+import { backlogBudget } from "../workflow/lib/engine/quota.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const withArea = template.replace(/^labels:\n/m, 'labels:\n  - {name: "Area:design", group: area, color: "FFFFFF"}\n');
@@ -79,23 +78,18 @@ test("backlog: priority, then type order, then smaller size, then oldest", () =>
   assert.deepEqual(backlogCandidates(issues, opts(issues)).map((c) => c.issue.number), [14, 9, 12, 11, 15, 10, 13]);
 });
 
-const writeQuota = (usedPercent, extra = {}) => fs.writeFileSync(path.join(stateDir(root), "quota.json"), JSON.stringify({ windows: [{ name: "5h", usedPercent }], ...extra, readAt: Date.now() }));
 const quotaOn = { ...config, quota: { enabled: true, pausePercent: 90 } };
 
-test("backlog: quota gate below quotaPercent, cap only when unknown", () => {
-  const dir = stateDir(root);
-  assert.deepEqual(backlogBudget({ ...config, dispatch: { ...config.dispatch, backlog: { ...config.dispatch.backlog, enabled: false } } }, dir).ok, false);
-  assert.deepEqual(backlogBudget(config, dir), { ok: true, note: "quota guard off, cap only" });
-  writeQuota(50);
-  assert.deepEqual(backlogBudget(quotaOn, dir), { ok: true, note: "quota 5h 50%, below 70%" });
-  writeQuota(75);
-  assert.deepEqual(backlogBudget(quotaOn, dir), { ok: false, note: "quota 5h 75%, at or above 70%" });
-  writeQuota(0, { error: "limit reached" });
-  assert.equal(backlogBudget(quotaOn, dir).ok, false);
-  fs.rmSync(path.join(dir, "quota.json"));
-  // A provider without a quota reader: unreadable, so only the cap applies.
-  const noReader = { ...quotaOn, dispatch: { ...quotaOn.dispatch, provider: "plain" }, providers: { plain: { command: ["plain", "{prompt}"] } } };
-  assert.deepEqual(backlogBudget(noReader, dir), { ok: true, note: "quota unreadable, cap only" });
+test("backlog: Paseo usage below quotaPercent opens Backlog; unknown usage or the guard off leaves the cap only", () => {
+  const now = Date.parse("2026-12-06T12:00:00Z");
+  const usage = (used) => ({ v: 1, at: new Date(now).toISOString(), providers: { claude: { status: "available", fetchedAt: new Date(now - 60_000).toISOString(), windows: [{ id: "five_hour", label: "5h", usedPct: used, resetsAt: "2026-12-06T15:00:00Z" }], error: null } } });
+  assert.equal(backlogBudget({ ...config, dispatch: { ...config.dispatch, backlog: { ...config.dispatch.backlog, enabled: false } } }, usage(10), now).ok, false);
+  assert.deepEqual(backlogBudget(config, null, now), { ok: true, note: "claude: guard off, below 70% for Backlog work" });
+  assert.deepEqual(backlogBudget(quotaOn, usage(50), now), { ok: true, note: "claude: 5h 50%, below 70% for Backlog work" });
+  assert.deepEqual(backlogBudget(quotaOn, usage(75), now), { ok: false, note: "every implementer provider at or above 70% (claude: 5h 75% >= 70%, resets 2026-12-06T15:00:00Z)" });
+  // No report, or one older than an hour: unknown, so only the cap applies.
+  assert.equal(backlogBudget(quotaOn, null, now).ok, true);
+  assert.equal(backlogBudget(quotaOn, usage(99), now + 2 * 3600_000).ok, true);
 });
 
 test("backlog: config defaults and validation", () => {
@@ -110,24 +104,6 @@ test("backlog: config defaults and validation", () => {
   const partial = withBacklog({ exclude: ["Area:design"] });
   assert.deepEqual(partial.errors, []);
   assert.deepEqual(partial.config.dispatch.backlog, { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: ["Area:design"] });
-});
-
-test("dispatch: Backlog only when PendingPick has nothing ready, never the largest size", () => {
-  const s = { prs: [], blocked: [], waiting: [], unanswered: [] };
-  const ready = [{ number: 6, labels: [{ name: "Size:S" }] }];
-  const backlog = [{ issue: { number: 20 }, plan: true, why: "Size:L" }, { issue: { number: 21 }, plan: false, why: "Bug" }];
-  assert.equal(nextJob({ ...s, ready, backlog }, {}, config).phase, "implement");
-  assert.deepEqual(nextJob({ ...s, ready: [], backlog }, {}, config), { phase: "promote", issue: 21, why: "Bug" });
-  assert.equal(nextJob({ ...s, ready: [], backlog: backlog.slice(0, 1) }, {}, config), null);
-});
-
-test("dispatch: a promotion counts Working issues against the cap, like pool", () => {
-  const ok = { ok: true, note: "quota guard off, cap only" };
-  const cap = { ...config, dispatch: { ...config.dispatch, maxImplementers: 2, backlog: { ...config.dispatch.backlog, maxPerRun: null } } };
-  assert.equal(promoteBlocked({ working: 1 }, 0, ok, cap), null);
-  assert.equal(promoteBlocked({ working: 2 }, 0, ok, cap), "Backlog not used: 2 of 2 implementers Working");
-  assert.equal(promoteBlocked({ working: 0 }, 2, ok, cap), "2 Backlog issue(s) promoted this run");
-  assert.equal(promoteBlocked({ working: 0 }, 0, { ok: false, note: "quota 5h 80%, at or above 70%" }, cap), "Backlog not used: quota 5h 80%, at or above 70%");
 });
 
 const fakeGh = (issues, prs = []) => {

@@ -122,7 +122,6 @@
           "type": "array",
           "items": {
             "enum": [
-              "dispatch",
               "report",
               "audit"
             ]
@@ -338,16 +337,6 @@
             ]
           },
           "description": "running agents allowed per role"
-        },
-        "timeoutMinutes": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "default": 240
-        },
-        "cooldownMinutes": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "default": 30
         },
         "backlog": {
           "type": "object",

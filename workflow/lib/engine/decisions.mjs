@@ -72,3 +72,19 @@ export function markApplied(dir, id, what, now = Date.now()) {
 }
 
 export const answeredDecisions = (dir) => allDecisions(dir).filter((d) => d.status === "answered");
+
+// Records that the open decisions `ids` were sent to the overseer agent `agentId` (engine/overseer.mjs), so each brief
+// goes out once per agent. Returns the ids marked.
+export function markBriefed(dir, ids, agentId, now = Date.now()) {
+  return locked(dir, MUTEX, () => {
+    const done = [];
+    for (const id of ids) {
+      const d = readDecision(dir, id);
+      if (!d || d.status !== "open") continue;
+      writeJson(fileOf(dir, id), { ...d, briefed: { agentId, at: new Date(now).toISOString() } });
+      done.push(id);
+    }
+    if (done.length) appendEvent(dir, { kind: "decision.briefed", ids: done, agentId }, now);
+    return done;
+  });
+}

@@ -1,17 +1,17 @@
 # Headless permissions
 
-What unattended agent runs (`apm-flow dispatch`, scheduled jobs) may do, per provider. For the dispatcher itself see [overseer.md](overseer.md).
+What unattended agent runs (the workers the engine starts in Paseo, provider commands the kit runs) may do, per provider. For the engine itself see [overseer.md](overseer.md).
 
 **Role policies.** Each role has a policy, a list of capabilities (`read`, `test`, `write`, `git`, `push`, `gh-read`, `gh-write`, `merge`, `state`, ...): planners `read`, reviewers and verifiers `review`, implementers `implement`, landers `land`, the overseer `overseer`. APM compiles a policy per provider (Claude Code and CodeBuddy tool rules, Codex sandbox flags, agy rules), and takes the `apm-flow` commands a role may run from the command manifest. `apm-flow permissions policy [<role>] --provider <name>` prints the result. Change a policy in your local profile with `permissions.policies.<policy>: [capabilities]`. When an agent asks for something its compiled rules leave open, the permission broker approves it inside the policy, denies what the role clearly may not do (a verifier editing, an implementer merging) and leaves the rest for you; "Always allow" adds a grant (`apm-flow permissions ls|revoke`). Spec: [permissions.md](../workflow/spec/permissions.md).
 
 Use `apm-flow permissions init <provider>` to create a local profile outside Git. The command prints the file to edit, and `apm-flow permissions path <provider>` prints it again. Each clone and its linked worktrees share the same profile. Add `--example` to start from an example generated from the role policies. Existing profiles are kept.
 
 - **AGY:** add local `allow` or `deny` lists under `roles.implementer` or `roles.lander`. APM adds those rules when it renders that role's repository settings. The reviewer, verifier and planner still use the repository's read-only rules. For a shell launch, keep using `apm-flow agy-settings --role <role> --cwd <dir>`.
-- **Claude Code:** add native `permissions.allow`, `deny`, or `ask` lists. **CodeBuddy Code:** the same `permissions.allow`, `deny`, or `ask` lists. **Codex:** use `networkAccess` and `allowGitMetadata` for a workspace-write run. APM applies these profiles during dispatch or when you start the provider with `apm-flow permissions run <claude|codebuddy|codex> -- <native arguments>`.
+- **Claude Code:** add native `permissions.allow`, `deny`, or `ask` lists. **CodeBuddy Code:** the same `permissions.allow`, `deny`, or `ask` lists. **Codex:** use `networkAccess` and `allowGitMetadata` for a workspace-write run. APM applies these profiles to the runs it starts, or when you start the provider with `apm-flow permissions run <claude|codebuddy|codex> -- <native arguments>`.
 
 To migrate a legacy local AGY settings file, put the rules you still need under their respective worker roles in the new profile. Remove the old explicit `--settings` argument so APM can render the repository rules and the local additions together.
 
-Headless runs (`apm-flow dispatch`, scheduled jobs) use each provider's safe default: Claude Code and CodeBuddy Code with `--permission-mode acceptEdits`, Codex with `--sandbox workspace-write`, Antigravity CLI (`agy`) with the repository's own rules. For Claude Code, CodeBuddy Code and Codex, edits work, but `git push` and `gh` (opening PRs, comments) are blocked until you allow them in the provider's own settings:
+Unattended runs use each provider's safe default: Claude Code and CodeBuddy Code with `--permission-mode acceptEdits`, Codex with `--sandbox workspace-write`, Antigravity CLI (`agy`) with the repository's own rules. For Claude Code, CodeBuddy Code and Codex, edits work, but `git push` and `gh` (opening PRs, comments) are blocked until you allow them in the provider's own settings:
 
 - **Claude Code:** add to `permissions.allow` in `~/.claude/settings.json` (or the repository's `.claude/settings.json`): `"Bash(git push:*)"`, `"Bash(gh:*)"`, and your test command, e.g. `"Bash(npm test:*)"`.
 - **CodeBuddy Code:** add the same rules to `permissions.allow` in `~/.codebuddy/settings.json` (or the repository's `.codebuddy/settings.json`): `"Bash(git push:*)"`, `"Bash(gh:*)"`, and your test command.
@@ -27,6 +27,6 @@ Headless runs (`apm-flow dispatch`, scheduled jobs) use each provider's safe def
 
 These rules allow a shell call only when every command in it is allowed, so agents run one command per call. A chained call (the pattern to avoid: a merge joined to a branch deletion with `&&`) goes to the provider's approval check instead, which in Claude Code's auto mode may refuse a merge it cannot see you authorized. An agent never retries a refused command in another form: it names the command in its report (a refused merge stops the run and comes back to you), and the lander's brief states who approved which commit, so the check can see the merge is authorized.
 
-`apm-flow doctor` warns while push or `gh` is not allowed for the dispatch provider. Interactive sessions ask as usual, so this matters only for unattended runs. Turning all checks off (`--dangerously-…` flags in `providers.<name>.command`) is possible but unsafe: see [SECURITY.md](../SECURITY.md).
+`apm-flow doctor` warns while push or `gh` is not allowed for a worker provider. Interactive sessions ask as usual, so this matters only for unattended runs. Turning all checks off (`--dangerously-…` flags in `providers.<name>.command`) is possible but unsafe: see [SECURITY.md](../SECURITY.md).
 
 Agents act as your `gh` login by default. **Give them a bot identity**: with `identity: app` they write as your own GitHub App, so their work is told apart from yours ([Bot identity](bot-identity.md), [config.md](../workflow/spec/config.md)).

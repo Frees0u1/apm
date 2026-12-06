@@ -4,7 +4,7 @@ Status: architecture v2 (engine core, Paseo backend, launcher, engine host, deli
 
 The engine is deterministic code with no LLM context. It owns the loop that today lives in the overseer's head: read state once per tick, decide by rule, start runs, collect their results and ask for a judgment only when a rule says so. The core has no Paseo import; backends are adapters behind one interface.
 
-The run registry is the only record of runs. `status` and `engine runs` read it; nothing reads or writes `agents.md` for the engine. Only the engine creates runs, and only the engine starts workers: as Paseo agents, through the launcher. `report parse --record` (v1) does not move registry runs. The board's engine host runs one tick per repository every interval (below); `apm-flow engine tick` runs one pass from the shell; without `--paseo` it starts nothing, and admitted work becomes a `ready` signal for the overseer.
+The run registry is the only record of runs. `status` and `engine runs` read it. Only the engine creates runs, and only the engine starts workers: as Paseo agents, through the launcher. The board's engine host runs one tick per repository every interval (below); `apm-flow engine tick` runs one pass from the shell; without `--paseo` it starts nothing, and admitted work becomes a `ready` signal.
 
 `apm-flow migrate --apply` imports the v1 ledger once: each `running` line in `agents.md` (and archived `previous/*/agents.md`), newest per issue or PR and role, becomes a run in state `lost` with backend `{ kind: "v1", agentId }`, so it is routed like any lost run ([config.md](config.md)).
 
@@ -21,6 +21,8 @@ All in the repository's state directory (`apm-flow state`). They belong to the r
 | `queue.json` | jobs routing made that could not start yet (capacity, quota, a hold), or that were admitted without a launcher and wait for a run; retried every tick |
 | `engine.lease` | the single-engine lease: `host`, `pid`, `at` of the tick in progress |
 | `snapshot.json` | the last GitHub snapshot |
+| `usage.json` | the last usage report Paseo gave per provider: `{ v, at, providers: { <paseo id>: { status, fetchedAt, windows: [{ id, label, usedPct, resetsAt }], error } } }` (Quota, below) |
+| `overseer.json` | the overseer session's claim (`id`, `host`, `since`, `seen`, `paseoAgentId` inside Paseo) and the overseer agent the engine started (`agent: { kind, agentId, at }`) |
 | `engine.json` | health: `host`, `pid`, `lastTick`, `durationMs`, `error`, `runs` (count per state), `snapshotAt`, `intervalSeconds` |
 
 ## Run record
@@ -69,7 +71,7 @@ Rules:
 
 `admit(job)` (`engine/admit.mjs`) is the one gate for every start path: the engine's fill step and `apm-flow admit`. A job is `{ role, issue?, pr?, phase?, provider?, model?, effort?, force?, continuation? }`. It returns `{ ok, provider, model, thinking, permission, reasons[], notes[], paseo, job }`; `reasons` lists every gate that refused, not only the first.
 
-Its inputs are the run registry, the config v2 runtime layer (`runtime.json`: pauses, holds, deferrals; [config.md](config.md)) and the effective config (capacity, providers, models). It reads no v1 file (`agents.md`, `PAUSED*`, `deferred.txt`, `holds/`, the merge lock). An unreadable `runtime.json` refuses everything until it is fixed.
+Its inputs are the run registry, the config v2 runtime layer (`runtime.json`: pauses, holds, deferrals; [config.md](config.md)) and the effective config (capacity, providers, models). An unreadable `runtime.json` refuses everything until it is fixed.
 
 Gates, in order:
 
@@ -124,13 +126,16 @@ Model and thinking come from the issue's labels for implementers and landers, an
    - `lost`, `no_report` and `failed` runs are retried within the budget, else they open a decision.
    - A published run becomes `recorded`.
    - A lander's `done` becomes one `merged` event `{ repo, pr, issue, base, sha, files }` in `events.jsonl` and a `merged` signal, from the PR's facts on GitHub, and the issue's ended agents are archived ([landing.md](landing.md) section 3). Without the facts (GitHub unreachable) it waits for a later tick.
+   Before routing, the **quota** step reads usage from the backend (below, "Quota").
+   Then the **maintainer signals**: from the snapshot, a maintainer's `land` on a PR queues a lander, `revise` or `design-ok` an implementer phase, and a maintainer's reply on a `Blocked` issue resumes it (`implement` without a PR, else the phase its marker names, else `revise`). `/reject` is left to the maintainer and the overseer. A signal whose role already has a run on the same target admitted at or after the signal's time is done; nothing else is recorded. An issue or PR with a runtime `hold` gets nothing (admission refuses it).
    Then the **PendingReview rule** (below) queues a verifier for every PendingReview PR that has neither a verdict for its head nor a verifier.
 6. **Fill.** First the queued jobs, then ready work from the snapshot (`PendingPick`, no agent PR, in pick order, not taken by an implementer run admitted since the issue last changed), each through `admit()`.
    - With a launcher, an admitted job becomes a run: `queued`, then `starting`, then `create()` on the backend with what the launcher built (below), then `running`, or `failed` with the error.
    - Without a launcher (`engine tick` without `--paseo`), an admitted job becomes a `ready` signal. A queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses no work.
    - A job refused because the same run is live leaves the queue; any other refusal keeps it queued with its reasons.
 7. **Signals.** Queue run outcomes, ready work and the GitHub signals the snapshot shows; prune what is gone.
-8. **Health.** Write `engine.json`. The engine is stale when its last tick is older than three intervals (default interval 30 s).
+8. **Overseer.** Brief the overseer agent on every open decision it has not been sent (below, "Overseer").
+9. **Health.** Write `engine.json`. The engine is stale when its last tick is older than three intervals (default interval 30 s).
 
 ## Delivery
 
@@ -176,6 +181,7 @@ A backend (`engine/backend.mjs`) has `kind` and:
 | `send(handle, text)` | continues the agent (a re-ask, an overseer brief) |
 | `respondToPermission(handle, requestId, response)` | answers a pending permission request (`{ behavior: "allow" \| "deny", message? }`) |
 | `archive(handle)` | archives the agent; the engine archives after `published`, never with `autoArchive` (spike S5) |
+| `usage()` (optional) | the provider accounts' usage windows (Paseo `providers.listUsage`, what `paseo usage ls` prints) |
 
 Every agent carries the labels `apm.repo`, `apm.role`, `apm.run`, and `apm.issue` / `apm.pr` when set.
 
@@ -210,6 +216,24 @@ The board's server (`server/engine-host.ts`, started by `index.server.ts`) hosts
 - The hooks `agent.turn.after`, `agent.close.after` and `agent.permission.before` of an agent with `apm.run` metadata only bring the next tick forward (2 s); a tick already running ticks again right after. Hook events are lost while the plugin reloads, so the tick's label listing stays the record.
 - Health is the tick's `engine.json`. The daemon does not restart a crashed plugin (spike S1): a stale `engine.json` shows it.
 
+## Quota
+
+Paseo reports each provider account's usage windows; APM starts no provider CLI to probe. Every tick with a backend that has `usage()`, the engine writes `usage.json` and, for each provider the active profile uses with the quota guard on (`quota.enabled`, or `quota.providers.<p>.enabled`), compares each window with `quota.pausePercent` (or `quota.providers.<p>.pausePercent`):
+
+- over it, the engine writes a provider `pause` runtime entry (`by: engine`, reason `quota: …`, until the latest reset of the windows over it), unless another pause of that provider stands: a maintainer's pause is never replaced or removed;
+- once every window is under it, the engine removes its own quota pause. Unknown usage never clears one.
+
+Admission's provider status reads the same file: a provider over the threshold (for new implementation work, over the lower of it and `quota.startWorkPercent`) is skipped for the next one in the role's list. A report older than an hour, or a provider Paseo has no usage source for (CodeBuddy), is unknown and counts as available. `apm-flow quota` prints usage, thresholds and pauses per provider; `apm-flow doctor` warns about a guarded provider without fresh usage.
+
+## Overseer
+
+The engine runs the loop; the overseer only answers decision requests and talks with the maintainer.
+
+- **The agent.** When a decision is open and not yet briefed, the engine briefs one overseer Paseo agent per repository: the claiming session's own agent (`overseer.json` `paseoAgentId`, while the claim is fresh), else the agent it created earlier (`overseer.json` `agent`, while it is not archived), else any live agent labelled `apm.repo=<repo>`, `apm.role=overseer`, else a new one with those labels, on the active profile's `overseer.provider`, `overseer.model` and `overseer.effort` (default: the planner's first provider and its default model), whose first prompt is the brief.
+- **The brief.** The rules in force (`rule` runtime entries) and each open decision with its options and the `apm-flow decide` line. It is sent while the agent is idle (a busy one gets it on a later tick); each decision is briefed once (`briefed` on the decision).
+- **Rules.** `apm-flow rules add <text> [--for <dur>] [--scope <text>]` records a maintainer's standing instruction as a `rule` runtime entry; `rules ls` lists them, `rules done <id>` ends one.
+- **A session.** `apm-flow overseer start [--force]` claims the repository (only `overseer.json` changes) and prints, in seconds and from the engine's files, the profile, the engine's health, where briefs go, preflight problems, quota, rules, other runtime entries, open decisions, live runs, runs needing attention and a summary from the snapshot. A second session is refused while a claim is fresh (exit 1), unless `--force`. `apm-flow overseer checkpoint` exits 1 while any decision is unanswered.
+
 ## Starting work by hand
 
 `apm-flow start <role> <n>` writes a job to `queue.json`, deduplicated by role, target, phase and attempt, with `cause: start:<user>`. It starts no process. The engine's next tick passes it through `admit()` and the launcher like any other job; a refused job stays queued with its reasons. `<n>` is the issue for `implementer` and `planner`, the PR for `verifier` and `lander`; a PR's issue comes from its `<branchPrefix><n>` head branch in the snapshot. An implementer with `--pr` runs the `revise` phase. Only roles with a report envelope ([report.md](report.md)) can be started: a `reviewer` cannot until its envelope is defined.
@@ -230,12 +254,16 @@ One GraphQL query per page reads every open issue and PR: labels, issue type, th
 | `apm-flow start <role> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <e>] [--force] [--json]` | queues a job for the engine; exit 2 on a usage error |
 | `apm-flow engine tick [--no-refresh] [--paseo] [--json]` | one tick; with `--paseo` (the engine host) it starts admitted work as Paseo agents, without it no backend and no launcher; exit 1 when a step failed or the daemon is unreachable |
 | `apm-flow engine status [--json]`, `engine runs [--all] [--json]`, `engine signals [--all] [--json]`, `engine ack <key>... [--by <who>]` | health, the registry and the queue |
+| `apm-flow overseer start [--force]`, `overseer checkpoint`, `overseer claim --id <id>`, `overseer release <id>` | an overseer session (above) |
+| `apm-flow rules add <text> [--for <dur>] [--scope <text>]`, `rules ls`, `rules done <id>` | the maintainer's standing instructions |
+| `apm-flow quota [--json]` | usage and pauses per provider |
 | `apm-flow status [--json]` | the summary, plus the registry's live runs, runs needing attention, pauses and holds from the runtime layer, and open decisions |
 
 ## Left for later
 
-- Removing the v1 paths (`dispatch`, `watch`, `agents.md` and the ledger, `handled.txt`, `acks/`, `holds/`, `PAUSED*`, `report start`/`report post`) and `overseer claim`'s archiving of them.
-- The skills rewritten for v2 (`apm-work-issue` and `apm-overseer` still name `apm-flow report post`, which the manifest and the broker deny for every worker role), and the overseer as a decision agent.
+- `/reject` on a PR (close it, delete the branch, the issue to `Triage`, an `apm:rejected` comment) is done by the maintainer or the overseer; the engine does not act on it yet.
+- A reply to a manual block without a PR starts an implementer directly instead of passing through `PendingPick`.
+- `apm-flow memory collect` after a verifier report is the overseer's step; the engine does not run it.
 - A `reviewer` report envelope, so `apm-flow start reviewer` can work.
-- Removing an agent's worktree after its report is published and the agent archived (the publisher removes only the run's outbox folder), usage-based quota from Paseo, and reading the cached preflight before starting work.
+- Removing an agent's worktree after its report is published and the agent archived (the publisher removes only the run's outbox folder), and reading the cached preflight before starting work.
 - The board's Control page (runs, decisions, permission requests).
