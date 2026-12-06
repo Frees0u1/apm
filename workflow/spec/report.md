@@ -30,6 +30,8 @@ No other keys. A verifier gets the head from `gh pr view <pr> --json headRefOid`
 
 ## The GitHub trail
 
+**Architecture v2.** Runs the engine starts never post their own report: the engine collects it from the last message or the outbox file `<worktree>/.apm/outbox/<run>/report.md`, adds the run id, posts this comment with the bot identity (once per run) and syncs the verdict label ([engine.md](engine.md#delivery)). The ways below are v1's and go with it.
+
 The same message is posted on the PR (or the issue when there is no PR) as a comment whose first line is `<!-- apm:report -->`. A phase marker may follow it on the next line (markers sit in the comment's leading marker lines, [states.md](states.md) §2), so a report that is also a phase change, such as `<!-- apm:design-review -->` on the second line, counts as that phase:
 
 - agents that write to GitHub post it themselves: `apm-flow report post --pr <n> < message` (or `--issue <n>`); it refuses a message without a valid block;

@@ -93,6 +93,7 @@ Every key is optional except `maintainers` and `labels`.
 | `dispatch.backlog.maxPerRun` | `null` | At most this many promotions per dispatcher run; `null` means `dispatch.maxImplementers`. |
 | `dispatch.backlog.exclude` | `[]` | Label names (from `labels`) whose issues are never auto-picked, e.g. `[Area:Design]`. |
 | `dispatch.timeoutMinutes` | `240` | A headless run is stopped after this long (a positive number). |
+| `verifier.timeoutMinutes` | `20` | The engine archives a verifier run still live after this long since it started and marks it `lost` ("timed out"), so it is retried within the budget or put to the overseer ([engine.md](engine.md#delivery)). |
 | `dispatch.cooldownMinutes` | `30` | Per-provider cooldown wait in `dispatch.json` (`providerCooldowns`) after a runtime rate limit when the provider's message has no reset time. |
 | `schedule.jobs` | `[]` | Any of `dispatch`, `report`, `audit`. `apm-flow schedule install` sets them up, and doctor checks they are installed. |
 | `schedule.intervalMinutes` | `10` | How often scheduled jobs run. With cron it must divide an hour (e.g. 10, 15) or be whole hours dividing a day. |

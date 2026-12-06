@@ -8,22 +8,25 @@
 //   launcher: { backend, build(job, decision, run) -> { prompt, cwd, title } } | null
 //                                    null: the engine admits ready work but starts nothing; it queues a `ready` signal
 //                                    for the overseer instead (only when a slot is free, #138)
-//   publisher: async (run) -> { published: true } | null   (W3; without one, reports stay `reported`)
+//   publisher: async (run) -> { published: true, ... } | null   (publisher.mjs; without one, reports stay `reported` and
+//                                    are routed as they are)
 //   store: the ConfigStore (runtime layer: pauses, holds, deferrals) | null
 //   providerStatus(target, {role, land, startWork}) -> { available, detail } | null   (null: every provider available)
 //   github: { refresh() -> snapshot } | null                 null: the cached snapshot is used
 //   gh: the live gh helper (for scan() on the snapshot) | null
 //   retryBudget (default 1), startGraceMs (default 120 s), reasks (default 2), now()
+// Delivery (collect, the verifier timeout, the PendingReview rule) lives in delivery.mjs.
 // }
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pickIssue } from "../protocol.mjs";
-import { extractReport, formatLine, pidAlive, routeOf } from "../report.mjs";
+import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, summarize } from "../status.mjs";
 import { signalKeys } from "../watch.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
+import { collect, pendingReviewJobs, reportContract, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { createRun, listRuns, newRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
@@ -33,8 +36,7 @@ import { ENGINE, locked, QUEUE, readJson, writeJson } from "./store.mjs";
 export const DEFAULT_INTERVAL_SECONDS = 30;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
 export const readyKey = (job) => `ready:${job.role}:${job.pr ? `pr-${job.pr}` : `issue-${job.issue}`}`;
-// The message that re-asks an agent for its report (spike S3: the same loop the Paseo CLI uses).
-export const REASK = "Your run ended without a valid apm-report block. Respond again with only your final report: one ```apm-report fenced JSON block as workflow/spec/report.md describes, nothing else.";
+export { collect, reask, reportMatches } from "./delivery.mjs";
 const LIVE = ["starting", "running", "waiting"];
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
@@ -63,55 +65,24 @@ export async function reconcile(engine, runs) {
   return out;
 }
 
-// Whether a report found for a run belongs to it: its role, and its run id, issue and PR where the report names them.
-export function reportMatches(report, r) {
-  if (!report || report.role !== r.role) return false;
-  if (report.run && report.run !== r.run) return false;
-  if (report.issue && r.ref?.issue && Number(report.issue) !== Number(r.ref.issue)) return false;
-  if (report.pr && r.ref?.pr && Number(report.pr) !== Number(r.ref.pr)) return false;
-  return true;
-}
-
-// Collect: an ended run's report from its last turn; re-ask up to `reasks` times; then no_report with the sources
-// checked.
-export async function collect(engine, runs) {
-  const now = engine.now();
-  const out = [];
-  for (const r of runs.filter((x) => x.state === "ended")) {
-    const backend = engine.backends?.[r.backend?.kind];
-    if (!backend) continue;
-    const turn = await backend.lastTurn(r.backend);
-    const { report, errors } = turn ? extractReport(turn.text, { lenient: true }) : { report: null, errors: ["no last turn"] };
-    const valid = reportMatches(report, r) ? report : null;
-    if (valid) {
-      transition(engine.dir, r.run, "reported", { result: valid, delivery: { ...(r.delivery || {}), source: "last-turn", at: turn.at ?? new Date(now).toISOString() } }, now);
-      out.push({ run: r.run, to: "reported", line: formatLine(valid) });
-      continue;
-    }
-    const asks = r.delivery?.asks ?? 0;
-    const why = report && report.role !== r.role ? `report role ${report.role} is not ${r.role}` : report ? `the report names another run (${report.run ?? `#${report.issue ?? report.pr}`})` : errors.join("; ");
-    if (asks < (engine.reasks ?? 2)) {
-      await backend.send(r.backend, REASK);
-      transition(engine.dir, r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError: why } }, now);
-      out.push({ run: r.run, to: "running", reask: asks + 1 });
-    } else {
-      transition(engine.dir, r.run, "no_report", { note: why, delivery: { ...(r.delivery || {}), checked: ["last turn"], lastError: why } }, now);
-      out.push({ run: r.run, to: "no_report" });
-    }
-  }
-  return out;
-}
-
-// Publish (W3 plugs in engine.publisher). Without a publisher, a report stays `reported` and is still routed.
+// Publish: each reported run through engine.publisher (publisher.mjs). Without a publisher, a report stays `reported`
+// and is still routed. One run's failure is recorded on it (delivery.publishError) and retried next tick; the others
+// still publish.
 export async function publish(engine, runs) {
   if (!engine.publisher) return [];
   const now = engine.now();
   const out = [];
   for (const r of runs.filter((x) => x.state === "reported")) {
-    const res = await engine.publisher(r);
-    if (res?.published) {
-      transition(engine.dir, r.run, "published", { delivery: { ...(r.delivery || {}), published: res } }, now);
-      out.push({ run: r.run, to: "published" });
+    try {
+      const res = await engine.publisher(r);
+      if (res?.published) {
+        transition(engine.dir, r.run, "published", { delivery: { ...(r.delivery || {}), published: res, publishError: null } }, now);
+        out.push({ run: r.run, to: "published", target: res.target ?? null });
+      }
+    } catch (e) {
+      const error = String(e?.message || e).split("\n")[0];
+      updateRun(engine.dir, r.run, { delivery: { ...(r.delivery || {}), publishError: error } }, now);
+      out.push({ run: r.run, error });
     }
   }
   return out;
@@ -132,9 +103,14 @@ export function route(engine, runs) {
   const sigs = [];
   const routed = [];
   const budget = engine.retryBudget ?? 1;
+  // With a publisher, a report is routed once it is on GitHub (a revise reads it there); without one, once reported.
+  const routable = engine.publisher ? ["published"] : ["reported", "published"];
   for (const r of runs) {
-    if (r.routed) continue;
-    if (["reported", "published"].includes(r.state) && r.result) {
+    if (r.routed) {
+      if (r.state === "published") transition(engine.dir, r.run, "recorded", {}, now);
+      continue;
+    }
+    if (routable.includes(r.state) && r.result) {
       const res = r.result;
       const rt = routeOf(res);
       if (!rt) continue;
@@ -197,11 +173,12 @@ export async function launch(engine, job, decision) {
   try {
     const built = await engine.launcher.build(job, decision, record);
     const handle = await backend.create({
-      run: record.run, title: runTitle(record, built.title), cwd: built.cwd, worktree: built.worktree ?? null, prompt: built.prompt,
+      run: record.run, title: runTitle(record, built.title), cwd: built.cwd, worktree: built.worktree ?? null, prompt: `${built.prompt}\n\n${reportContract(record)}`,
       provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
       mode: decision.permission?.mode, labels: runLabels(record), metadata: { "apm.run": record.run }, idempotencyKey: record.run,
     });
-    return transition(engine.dir, record.run, "running", { backend: { ...handle, kind: backend.kind } }, engine.now());
+    // cwd: the agent's worktree (the backend's, else the launcher's), where the outbox is read.
+    return transition(engine.dir, record.run, "running", { backend: { ...handle, kind: backend.kind }, cwd: handle.cwd ?? built.cwd ?? null }, engine.now());
   } catch (e) {
     return transition(engine.dir, record.run, "failed", { note: `start failed: ${e.message}` }, engine.now());
   }
@@ -323,13 +300,18 @@ async function tickOnce(engine) {
   result.snapshot = snap ? { at: snap.at, issues: snap.issues.length, prs: snap.prs.length } : null;
   // 2. Reconcile and collect.
   result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engine.dir)), []);
+  result.timedOut = await step("verifier-timeout", () => verifierTimeouts(engine, listRuns(engine.dir)), []);
   result.collected = await step("collect", () => collect(engine, listRuns(engine.dir)), []);
   result.published = await step("publish", () => publish(engine, listRuns(engine.dir)), []);
+  for (const p of result.published.filter((x) => x.error)) errors.push({ step: "publish", error: `run ${p.run}: ${p.error}` });
   // 3. Route.
   const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [] });
   result.routed = routed.routed;
+  // Every PendingReview PR has a verdict for its head or a live verifier; otherwise a verifier job (admit decides).
+  const review = await step("pending-review", () => pendingReviewJobs(engine, snap, listRuns(engine.dir), [...readQueue(engine.dir).map((q) => q.job), ...routed.jobs]), []);
+  result.reviewJobs = review.map((j) => j.pr);
   // 4. Fill.
-  const filled = await step("fill", () => fill(engine, routed.jobs, snap), { started: [], admitted: [], refused: [] });
+  const filled = await step("fill", () => fill(engine, [...routed.jobs, ...review], snap), { started: [], admitted: [], refused: [] });
   result.started = filled.started;
   result.admitted = filled.admitted.map((a) => ({ job: a.job, provider: a.decision.provider }));
   result.refused = filled.refused;

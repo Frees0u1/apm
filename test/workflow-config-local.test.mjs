@@ -70,6 +70,7 @@ test("init: writes the shared example and creates and activates your local profi
   assert.ok(!fs.existsSync(path.join(root, CONFIG_PATH)), "no .github/apm.yml");
   assert.match(fs.readFileSync(path.join(root, EXAMPLE_PATH), "utf8"), /^maintainers: \[alice\]/m);
   assert.match(fs.readFileSync(path.join(root, ".gitignore"), "utf8"), /^\/\.github\/apm\/verifier-memory\.md$/m);
+  assert.match(fs.readFileSync(path.join(root, ".gitignore"), "utf8"), /^\/\.apm\/$/m, "the worker outbox is never committed");
 
   assert.equal(cli(root, "profile", "set", "default", "report.language", "zh-CN").status, 0);
   const again = cli(root, "init", "--maintainer", "bob", "--force");

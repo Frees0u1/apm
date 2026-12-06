@@ -79,7 +79,7 @@ Select your repositories in the board after installing it. See the [board guide 
 | Issue states, review, verification and landing | [Workflow](docs/workflow.md) |
 | Models, quota, concurrency and repository settings | [Configuration](docs/configuration.md) · [Single Claude subscription and quota reserve](docs/configuration.md#single-claude-subscription) |
 | Overseer, watch, scheduled dispatch and stats | [Running the agents](docs/overseer.md) |
-| Engine preview: run registry, admission gate (`apm-flow admit`), signals, decisions (`apm-flow decide`), `apm-flow engine` | [Running the agents](docs/overseer.md#engine-core) · [spec](workflow/spec/engine.md) |
+| Engine preview: run registry, admission gate (`apm-flow admit`), report delivery (last message, then `.apm/outbox/`) and publishing with the bot identity, verifier timeout, signals, decisions (`apm-flow decide`), `apm-flow engine` | [Running the agents](docs/overseer.md#engine-core) · [spec](workflow/spec/engine.md) |
 | Headless permissions and bot attribution | [Permissions](docs/headless-permissions.md), [GitHub App](docs/bot-identity.md) |
 | Design review and Figma | [Design review](docs/figma-design-review.md) |
 | Feedback, development and releases | [Development](docs/development.md) |

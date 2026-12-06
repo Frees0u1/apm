@@ -13,7 +13,7 @@ import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as signals from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { attentionRuns } from "../workflow/lib/engine/cli.mjs";
-import { acquireLease, engineStale, enqueueJobs, LEASE_MS, readHealth, readQueue, REASK, reportMatches, tick } from "../workflow/lib/engine/tick.mjs";
+import { acquireLease, engineStale, enqueueJobs, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick } from "../workflow/lib/engine/tick.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -83,7 +83,7 @@ test("tick: ready work starts on a free slot, ends with a report, and routing st
   const t2 = await tick(engine);
   assert.deepEqual(t2.errors, []);
   const done = runs.readRun(dir, run.run);
-  assert.equal(done.state, "reported"); // no publisher yet (W3)
+  assert.equal(done.state, "reported"); // no publisher in this engine: routed as reported
   assert.equal(done.result.status, "awaiting-approval");
   assert.equal(done.routed.next, "verify");
   const verifier = runs.listRuns(dir, { role: "verifier" })[0];
@@ -153,13 +153,14 @@ test("tick: a worker that ends without a report is re-asked twice, then no_repor
     assert.equal(runs.readRun(dir, run).state, "running");
     assert.equal(runs.readRun(dir, run).delivery.asks, i);
   }
-  assert.deepEqual(mem.sent.map((s) => s.text), [REASK, REASK]);
+  assert.deepEqual(mem.sent.map((s) => s.text), [reask(run), reask(run)]);
   mem.finish(run, "Still nothing.");
   advance(30_000);
   await tick(engine);
   const r = runs.readRun(dir, run);
   assert.equal(r.state, "no_report");
-  assert.deepEqual(r.delivery.checked, ["last turn"]);
+  assert.deepEqual(r.delivery.checked, ["last message", path.join("/tmp/wt", ".apm", "outbox", run, "report.md")]);
+  assert.match(r.note, /outbox: no file/);
   assert.match(r.note, /no ```apm-report block/);
   assert.equal(decisions.openDecisions(dir).length, 1);
 });

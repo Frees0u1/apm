@@ -1,0 +1,179 @@
+// Result delivery (docs/architecture-v2/03 section 3.4, spec: workflow/spec/engine.md "Delivery"). The engine collects a
+// run's report itself; the worker only has to produce it. Two sources, in order:
+//   1. the last assistant message: the last ```apm-report block in it;
+//   2. the outbox file <worktree>/.apm/outbox/<run>/report.md (git-ignored, inside every sandbox), for a report too long
+//      for a message or with artifacts next to it.
+// When neither holds a valid report of the run, the agent is re-asked (backend.send) at most `reasks` times (default 2);
+// after that the run is `no_report`, with the sources checked. The publisher (publisher.mjs) puts the report on GitHub.
+//
+// Also here, the verifier rules: a verifier-specific timeout (config verifier.timeoutMinutes, default 20), and "every
+// PendingReview PR has a verdict for its head or a live verifier run; otherwise the engine queues one" (subject to
+// admit(), like every job).
+import fs from "node:fs";
+import path from "node:path";
+import { extractReport, FENCE, reportSchema, reportText } from "../report.mjs";
+import { verifiedFor, COMPLETED } from "../verdict.mjs";
+import { ACTIVE_STATES, OPEN_STATES, transition } from "./runs.mjs";
+
+export const OUTBOX = path.join(".apm", "outbox");
+export const outboxDir = (cwd, run) => path.join(cwd, OUTBOX, run);
+export const outboxReport = (cwd, run) => path.join(outboxDir(cwd, run), "report.md");
+// The worktree-relative path the prompt names (always with forward slashes).
+export const outboxRel = (run) => `.apm/outbox/${run}/report.md`;
+// A report file larger than this is not read (a GitHub comment holds 65,536 characters; the publisher trims to fit).
+export const OUTBOX_MAX_BYTES = 1 << 20;
+export const DEFAULT_VERIFIER_TIMEOUT_MINUTES = 20;
+
+// The message that re-asks an agent for its report (spike S3: the same loop the Paseo CLI uses).
+export const reask = (run) =>
+  `Your run ended without a valid apm-report block. Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.`;
+
+// The report contract the engine adds to every worker prompt: the schema, the run id, the outbox and the rule that the
+// worker never posts to GitHub itself.
+export function reportContract(run) {
+  return [
+    "## Your report (required)",
+    "",
+    `End your final message with exactly one fenced \`\`\`${FENCE} block holding one JSON object that matches this JSON Schema, with "run": "${run.run}". Text above the block is the details for the GitHub trail (findings, fixes, test results, blocking items).`,
+    "",
+    "```json",
+    JSON.stringify(reportSchema()),
+    "```",
+    "",
+    `If the details are too long for a message, or you have artifacts (screenshots, logs), write the whole report (details, then the block) to \`${outboxRel(run.run)}\` in your worktree and put the artifacts next to it. Do not commit that folder.`,
+    "",
+    "Do not post the report to GitHub and do not set verdict labels: the engine publishes your report with the bot identity.",
+  ].join("\n");
+}
+
+// Whether a report found for a run belongs to it: its role, and its run id, issue and PR where the report names them.
+export function reportMatches(report, r) {
+  if (!report || report.role !== r.role) return false;
+  if (report.run && report.run !== r.run) return false;
+  if (report.issue && r.ref?.issue && Number(report.issue) !== Number(r.ref.issue)) return false;
+  if (report.pr && r.ref?.pr && Number(report.pr) !== Number(r.ref.pr)) return false;
+  return true;
+}
+
+// The report of run `r` in `text`: { report, text, why }. `report` is null when the text holds none that is valid and
+// belongs to the run; `why` then says what is wrong.
+export function reportIn(text, r) {
+  if (text == null) return { report: null, text: null, why: "nothing to read" };
+  const { report, errors } = extractReport(text, { lenient: true });
+  if (reportMatches(report, r)) return { report, text: reportText(text), why: null };
+  const why = report && report.role !== r.role ? `report role ${report.role} is not ${r.role}` : report ? `the report names another run (${report.run ?? `#${report.issue ?? report.pr}`})` : errors.join("; ");
+  return { report: null, text: null, why };
+}
+
+// Reads the outbox report of run `r`: { path, text } (text null when there is no readable file), or null when the run
+// has no known worktree.
+export function readOutbox(r) {
+  if (!r.cwd) return null;
+  const file = outboxReport(r.cwd, r.run);
+  try {
+    const st = fs.statSync(file);
+    if (!st.isFile()) return { path: file, text: null, why: "not a file" };
+    if (st.size > OUTBOX_MAX_BYTES) return { path: file, text: null, why: `larger than ${OUTBOX_MAX_BYTES} bytes` };
+    return { path: file, text: fs.readFileSync(file, "utf8") };
+  } catch (e) {
+    return { path: file, text: null, why: e.code === "ENOENT" ? "no file" : e.message };
+  }
+}
+
+// Collect: for each ended run, the last message, then the outbox file; re-ask up to `engine.reasks` (2) times; then
+// no_report with the sources checked.
+export async function collect(engine, runs) {
+  const now = engine.now();
+  const out = [];
+  for (const r of runs.filter((x) => x.state === "ended")) {
+    const backend = engine.backends?.[r.backend?.kind];
+    if (!backend) continue;
+    const checked = [];
+    const why = [];
+    const turn = await backend.lastTurn(r.backend);
+    checked.push("last message");
+    let found = reportIn(turn?.text ?? null, r);
+    let source = "last-message";
+    let at = turn?.at ?? null;
+    if (!found.report) {
+      why.push(`last message: ${turn ? found.why : "no last message"}`);
+      const box = readOutbox(r);
+      checked.push(box ? box.path : "outbox (no worktree recorded for the run)");
+      if (box?.text != null) {
+        found = reportIn(box.text, r);
+        source = "outbox";
+        at = new Date(now).toISOString();
+        if (!found.report) why.push(`outbox: ${found.why}`);
+      } else if (box) why.push(`outbox: ${box.why}`);
+    }
+    if (found.report) {
+      transition(engine.dir, r.run, "reported", { result: found.report, delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
+      out.push({ run: r.run, to: "reported", source });
+      continue;
+    }
+    const asks = r.delivery?.asks ?? 0;
+    const lastError = why.join("; ");
+    if (asks < (engine.reasks ?? 2)) {
+      await backend.send(r.backend, reask(r.run));
+      transition(engine.dir, r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked } }, now);
+      out.push({ run: r.run, to: "running", reask: asks + 1 });
+    } else {
+      transition(engine.dir, r.run, "no_report", { note: `no report: ${lastError}`, delivery: { ...(r.delivery || {}), checked, lastError } }, now);
+      out.push({ run: r.run, to: "no_report", checked });
+    }
+  }
+  return out;
+}
+
+// The verifier timeout: a live verifier run (starting, running, waiting) older than verifier.timeoutMinutes since it
+// started is archived on its backend and marked `lost` ("timed out"), so routing retries it within the budget or asks.
+export async function verifierTimeouts(engine, runs) {
+  const minutes = engine.config?.verifier?.timeoutMinutes ?? DEFAULT_VERIFIER_TIMEOUT_MINUTES;
+  const now = engine.now();
+  const out = [];
+  for (const r of runs.filter((x) => x.role === "verifier" && ["starting", "running", "waiting"].includes(x.state))) {
+    const since = Date.parse(r.times?.started || r.times?.starting || r.times?.admitted);
+    if (!(now - since >= minutes * 60_000)) continue;
+    let note = `timed out after ${minutes} min`;
+    const backend = engine.backends?.[r.backend?.kind];
+    try {
+      if (backend && r.backend?.agentId) await backend.archive(r.backend);
+    } catch (e) {
+      note += ` (archive failed: ${String(e?.message || e).split("\n")[0]})`;
+    }
+    transition(engine.dir, r.run, "lost", { note }, now);
+    out.push({ run: r.run, to: "lost", note });
+  }
+  return out;
+}
+
+const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
+
+// "Every PendingReview PR has a verdict for its head or a live verifier run": verifier jobs for the open, non-draft
+// PRs in PendingReview (the PR's label, or its agent issue's) that have neither. A PR is left alone when:
+//   - a verifier run for it is live or still being delivered (queued .. published);
+//   - a verifier run or a trusted report completed a verification of its current head (pass, fail, needs-user);
+//   - a verifier job for it is already queued (`pending`: queued and routed jobs);
+//   - its newest verifier run, admitted after the head commit, was routed to a decision: the overseer decides.
+// snap: the tick's snapshot; runs: the registry; pending: jobs already queued or routed this tick.
+export function pendingReviewJobs(engine, snap, runs, pending = []) {
+  if (!snap) return [];
+  const prefix = engine.config?.branchPrefix || "";
+  const jobs = [];
+  for (const pr of snap.prs || []) {
+    if (pr.isDraft || !pr.headRefOid) continue;
+    const n = prefix && pr.headRefName?.startsWith(prefix) ? Number(pr.headRefName.slice(prefix.length)) || null : null;
+    const issue = n ? (snap.issues || []).find((i) => i.number === n) : null;
+    if (!names(pr).includes("PendingReview") && !(issue && names(issue).includes("PendingReview"))) continue;
+    const mine = runs.filter((r) => r.role === "verifier" && r.ref?.pr === pr.number);
+    if (mine.some((r) => [...ACTIVE_STATES, ...OPEN_STATES].includes(r.state))) continue;
+    if (mine.some((r) => r.result?.head === pr.headRefOid && COMPLETED.includes(r.result.status))) continue;
+    if (pending.some((j) => j.role === "verifier" && j.pr === pr.number)) continue;
+    const latest = [...mine].sort((a, b) => String(a.times?.admitted).localeCompare(String(b.times?.admitted))).at(-1);
+    if (latest?.routed?.next === "decision" && (!pr.headAt || String(latest.times?.admitted) > pr.headAt)) continue;
+    const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
+    if (verifiedFor(items, pr.headRefOid, engine.config)) continue;
+    jobs.push({ role: "verifier", issue: n, pr: pr.number, cause: "pending-review" });
+  }
+  return jobs;
+}

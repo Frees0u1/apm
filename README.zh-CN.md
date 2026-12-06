@@ -81,7 +81,7 @@ paseo plugin install git:Frees0u1/apm
 | 任务状态、评审、验证与合入 | [工作流](docs/workflow.md) |
 | 模型路由、额度、并发和仓库配置 | [配置](docs/configuration.md) · [单个 Claude 订阅的配置与停派线](docs/configuration.md#single-claude-subscription) |
 | 监工、watch、后台调度和统计 | [运行智能体](docs/overseer.md) |
-| 引擎预览：运行登记、统一准入（`apm-flow admit`）、信号队列、决策请求（`apm-flow decide`）、`apm-flow engine` | [运行智能体](docs/overseer.md#engine-core) · [规范](workflow/spec/engine.md) |
+| 引擎预览：运行登记、统一准入（`apm-flow admit`）、报告收取（先最后一条消息，再 `.apm/outbox/`）并以 bot 身份发布、验证者超时、信号队列、决策请求（`apm-flow decide`）、`apm-flow engine` | [运行智能体](docs/overseer.md#engine-core) · [规范](workflow/spec/engine.md) |
 | 后台运行权限与机器人身份 | [权限](docs/headless-permissions.md)、[GitHub App](docs/bot-identity.md) |
 | 设计评审与 Figma | [设计评审](docs/figma-design-review.md) |
 | 反馈、开发和版本发布 | [开发指南](docs/development.md) |
