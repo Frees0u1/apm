@@ -38,6 +38,7 @@ export function agentView(agent) {
     labels: agent.labels ?? {},
     status: agent.status,
     pendingPermissions: Array.isArray(agent.pendingPermissions) ? agent.pendingPermissions.length : 0,
+    requests: Array.isArray(agent.pendingPermissions) ? agent.pendingPermissions : [],
     archived: Boolean(agent.archivedAt),
     updatedAt: agent.updatedAt ?? null,
   };

@@ -51,6 +51,34 @@ test("backend: the interface is checked; labels, title and agent status mapping"
   assert.equal(stateFromAgent({ status: "initializing", pendingPermissions: 0 }), "running");
 });
 
+test("tick: the broker answers an agent's permission requests; a pending one waits for the maintainer (A6)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const run = (await tick(engine)).started[0].run;
+  const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
+  // Inside the policy: approved on the backend; clearly forbidden: denied. Neither holds the run.
+  mem.ask(run, bash("p1", "npm test"));
+  mem.ask(run, bash("p2", "gh pr merge 5 --squash"));
+  advance(30_000);
+  await tick(engine);
+  assert.deepEqual(mem.sent.filter((s) => s.permission).map((s) => [s.permission, s.response.behavior]), [["p1", "allow"], ["p2", "deny"]]);
+  assert.equal(runs.readRun(dir, run).state, "running");
+  // Anything else stays for the maintainer: the run waits, a permission signal is queued, nothing is answered.
+  mem.ask(run, bash("p3", "npm view left-pad version"));
+  advance(30_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "waiting");
+  assert.ok(signals.pendingSignals(dir).some((x) => x.key === `permission:${run}:p3`));
+  advance(30_000);
+  await tick(engine);
+  assert.equal(mem.sent.filter((s) => s.permission).length, 2, "a request is decided once");
+  assert.equal(runs.readRun(dir, run).state, "waiting");
+  // The maintainer answers in Paseo: the agent lists no request and the run is running again.
+  mem.answer(run, "p3");
+  advance(30_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "running");
+});
+
 test("tick: ready work starts on a free slot, ends with a report, and routing starts the verifier (A2)", async (t) => {
   const { dir, mem, engine, built, advance } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["Backlog"])] });
   const t1 = await tick(engine);

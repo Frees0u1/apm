@@ -7,6 +7,7 @@ export function memoryBackend({ kind = "memory" } = {}) {
   let turnSeq = 0;
   const byRun = (run) => [...agents.values()].find((a) => a.labels["apm.run"] === run);
   const get = (h) => agents.get(typeof h === "string" ? h : h?.agentId);
+  const view = (a) => ({ handle: a.handle, labels: a.labels, status: a.status, pendingPermissions: a.pendingPermissions + a.requests.length, requests: [...a.requests], archived: a.archived });
   return {
     kind,
     agents,
@@ -16,23 +17,23 @@ export function memoryBackend({ kind = "memory" } = {}) {
       if (existing) return existing.handle;
       const agentId = `mem-${++seq}`;
       const handle = { kind, agentId };
-      agents.set(agentId, { handle, spec, labels: { ...spec.labels }, idempotencyKey: spec.idempotencyKey ?? null, status: "running", pendingPermissions: 0, archived: false, turns: [] });
+      agents.set(agentId, { handle, spec, labels: { ...spec.labels }, idempotencyKey: spec.idempotencyKey ?? null, status: "running", pendingPermissions: 0, requests: [], archived: false, turns: [] });
       return handle;
     },
     list({ labels = {} } = {}) {
       return [...agents.values()]
         .filter((a) => Object.entries(labels).every(([k, v]) => a.labels[k] === v))
-        .map((a) => ({ handle: a.handle, labels: a.labels, status: a.status, pendingPermissions: a.pendingPermissions, archived: a.archived }));
+        .map(view);
     },
     status(h) {
       const a = get(h);
-      return a ? { handle: a.handle, labels: a.labels, status: a.status, pendingPermissions: a.pendingPermissions, archived: a.archived } : null;
+      return a ? view(a) : null;
     },
     respondToPermission(h, requestId, response) {
       const a = get(h);
       if (!a) throw new Error(`no agent ${h?.agentId ?? h}`);
       sent.push({ agentId: a.handle.agentId, permission: requestId, response });
-      a.pendingPermissions = Math.max(0, a.pendingPermissions - 1);
+      a.requests = a.requests.filter((q) => q.id !== requestId);
     },
     lastTurn(h) {
       const a = get(h);
@@ -58,12 +59,16 @@ export function memoryBackend({ kind = "memory" } = {}) {
     fail(run) {
       byRun(run).status = "error";
     },
-    ask(run) {
-      byRun(run).pendingPermissions += 1;
+    // ask(run): a request the backend cannot describe (counted only); ask(run, request): a Paseo permission request
+    // the broker decides. answer(run[, id]): the maintainer answers one in Paseo.
+    ask(run, request = null) {
+      if (request) byRun(run).requests.push(request);
+      else byRun(run).pendingPermissions += 1;
     },
-    answer(run) {
+    answer(run, id = null) {
       const a = byRun(run);
-      a.pendingPermissions = Math.max(0, a.pendingPermissions - 1);
+      if (id) a.requests = a.requests.filter((q) => q.id !== id);
+      else a.pendingPermissions = Math.max(0, a.pendingPermissions - 1);
     },
     remove(run) {
       agents.delete(byRun(run).handle.agentId);

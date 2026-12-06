@@ -50,7 +50,7 @@ Writers run in mode `accept-edits`; read-only roles in `auto` (`plan` on agy). `
 
 ## 4. The permission broker
 
-For each Paseo permission request of an APM run (`agent.permission.before`), the engine calls the broker, a pure function of the run's role and provider, its policy, the grants and the request. It answers:
+For each Paseo permission request of an APM run, the engine calls the broker once (every tick's reconcile reads the requests each live run's agent lists; `agent.permission.before` only brings that tick forward, [engine.md](engine.md)). An approve or a deny is answered on the backend (`respondToPermission`). The broker is a pure function of the run's role and provider, its policy, the grants and the request. It answers:
 
 - **approve:** a grant covers it, or the request is inside the policy;
 - **deny (rule):** clearly forbidden for the role: a capability in `write`, `git`, `push`, `gh-write`, `merge`, `primary` that the policy lacks, or an `apm-flow` command the manifest withholds. The rule is named (`policy:review/no-write`, `manifest:merge-lock acquire`) in the deny message Paseo passes to the agent;
@@ -62,7 +62,7 @@ How requests are read:
 - **`gh-read`** never carries `--jq`, `-q`, `--template`, `-t` or `--web`: a jq filter or template can print `GH_TOKEN`. `gh api` is a read only as a GET without fields: `-X`/`--method` other than GET, `-f`, `-F` (also attached, `-fbody=x`), `--field`, `--raw-field` and `--input` make it `gh-write`.
 - **A grant** is a command glob, and a glob's `*` would span `&&`, `;`, `|` and `$(`; so a joined or hidden command is covered only by a grant whose pattern is exactly that command line.
 
-A pending request marks the run `waiting` and queues a `permission` signal (`permission:<run>:<request id>`) for the maintainer. Their "Always allow" writes a grant `{ id, role, pattern, by, at, provider? }` to `permissions.yml` (applied under every profile; `apm-flow permissions ls|revoke`). The proposed pattern is the request's first two words and `*` (`npm view *`) only for a command the broker has no capability for whose second word is a sub-command; anything else (`rm -rf /tmp/x`, `git push origin x`, a joined command, an edit or read) is recorded exactly. The maintainer may record another pattern. Moving the run back from `waiting` to `running` after "Allow once" or "Always allow" is the Paseo backend's (W2; [engine.md](engine.md)).
+A pending request marks the run `waiting` and queues a `permission` signal (`permission:<run>:<request id>`) for the maintainer. Their "Always allow" writes a grant `{ id, role, pattern, by, at, provider? }` to `permissions.yml` (applied under every profile; `apm-flow permissions ls|revoke`). The proposed pattern is the request's first two words and `*` (`npm view *`) only for a command the broker has no capability for whose second word is a sub-command; anything else (`rm -rf /tmp/x`, `git push origin x`, a joined command, an edit or read) is recorded exactly. The maintainer may record another pattern. Once the maintainer answers in Paseo, the agent lists no pending request and the next reconcile moves the run back from `waiting` to `running`.
 
 ## 5. Preflight
 

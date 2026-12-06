@@ -1,11 +1,13 @@
-// The engine's permission hook (03 section 3.6, spec: workflow/spec/permissions.md). The Paseo backend (W2) calls
-// onPermission() for every `agent.permission.before` of an APM run and answers Paseo with the result's `response`
-// when the decision is approve or deny. A pending request is left for the maintainer: the run is marked `waiting`
-// and a `permission` signal is queued, so the board and the overseer see it. The maintainer's "Always allow" calls
+// The engine's permission hook (03 section 3.6, spec: workflow/spec/permissions.md). Every tick's reconcile calls
+// brokerRequests() for each live run with the pending requests its agent lists (`agent.permission.before` only nudges
+// the board's engine host to tick early; hook events are hints, spike S1). onPermission() decides each new request; an
+// approve or deny is answered on the backend (respondToPermission). A pending request is left for the maintainer: the
+// run is marked `waiting` and a `permission` signal is queued, so the board and the overseer see it; once the
+// maintainer answers in Paseo the agent lists no request and reconcile moves the run back to `running`. The maintainer's "Always allow" calls
 // alwaysAllow(), which writes a grant into permissions.yml (applied under every profile).
 import { decide, normalize, patternFor } from "../broker.mjs";
 import { rolePolicy } from "../policy.mjs";
-import { listRuns, readRun, transition } from "./runs.mjs";
+import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 import { appendEvent } from "./store.mjs";
 
@@ -43,4 +45,36 @@ export function alwaysAllow(engine, target, request, { by, reason = null, patter
   if (!r) throw new Error("not an APM run");
   if (!engine.store) throw new Error("no config store to write the grant to");
   return engine.store.addGrant({ role: r.role, pattern: pattern || patternFor(request), by, reason: reason || `always allowed from run ${r.run}` });
+}
+
+// The requests an agent lists for run `r` (backend list()/status() shape: `requests`, Paseo AgentPermissionRequest
+// objects), each decided once: approve and deny are answered on the backend, pending stays for the maintainer. The
+// decisions are kept on the run (`permissions`: request id -> decision) so a request is never decided twice. Returns how
+// many of the agent's requests are still pending (the run is `waiting` while any is).
+export async function brokerRequests(engine, r, agent, backend) {
+  const requests = Array.isArray(agent?.requests) ? agent.requests.filter((q) => q?.id) : [];
+  if (!requests.length) return agent?.pendingPermissions ?? 0;
+  const seen = { ...(r.permissions || {}) };
+  let left = 0;
+  for (const q of requests) {
+    if (seen[q.id] === "pending") {
+      left++;
+      continue;
+    }
+    if (seen[q.id]) continue; // answered on an earlier tick; the agent has not dropped it yet
+    const d = onPermission(engine, { run: r.run }, q, { worktree: r.cwd ?? null, repo: engine.config?.root ?? null });
+    if (d.response) {
+      try {
+        await backend.respondToPermission(r.backend, q.id, d.response);
+        seen[q.id] = d.decision;
+      } catch {
+        left++; // tried again next tick
+      }
+    } else {
+      seen[q.id] = "pending";
+      left++;
+    }
+  }
+  updateRun(engine.dir, r.run, { permissions: seen }, engine.now());
+  return left;
 }

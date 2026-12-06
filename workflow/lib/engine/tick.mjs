@@ -30,7 +30,8 @@ import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { recordLandings } from "./landing.mjs";
-import { createRun, listRuns, newRun, transition, updateRun } from "./runs.mjs";
+import { brokerRequests } from "./permissions.mjs";
+import { createRun, listRuns, newRun, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { readSnapshot, snapshotGh } from "./snapshot.mjs";
 import { ENGINE, locked, QUEUE, readJson, writeJson } from "./store.mjs";
@@ -61,6 +62,12 @@ export async function reconcile(engine, runs) {
       // the listed agent's, or collect, send and archive would have nothing to address.
       const adopt = agent?.handle?.agentId && !r.backend?.agentId ? { backend: { ...agent.handle, kind }, ...(agent.handle.cwd && !r.cwd ? { cwd: agent.handle.cwd } : {}) } : null;
       if (adopt) r = updateRun(engine.dir, r.run, adopt, now);
+      // Pending permission requests go through the broker first: what it approves or denies no longer holds the run.
+      if (agent && !agent.archived && r.backend?.agentId) {
+        const left = await brokerRequests(engine, r, agent, backend);
+        r = readRun(engine.dir, r.run) ?? r; // the broker may have moved it to `waiting`
+        agent.pendingPermissions = left;
+      }
       const to = stateFromAgent(agent);
       if (!to || to === r.state) continue;
       const note = to === "lost" ? "backend gone, no end event" : to === "ended" && agent?.status === "error" ? "agent ended in error" : null;
