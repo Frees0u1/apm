@@ -12,6 +12,7 @@ import { TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import { PACKAGE_ROOT, install as installSkills } from "../workflow/lib/skills.mjs";
 import { spawnWorker } from "../workflow/lib/spawn.mjs";
 import { stateDir, writeJson } from "../workflow/lib/state.mjs";
+import { useLocalProfile } from "./profile-helper.mjs";
 import {
   backlogBudget,
   evaluateQuotaGate,
@@ -798,9 +799,8 @@ test("cli: quota check, quota resume [--dispatch], dispatch --force --dry-run, a
     fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
     fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), baseYaml);
     fs.writeFileSync(path.join(repo, ".github", "apm", "verifier-memory.md"), MEMORY_TEMPLATE);
-    fs.writeFileSync(
-      path.join(repo, ".github", "apm.yml"),
-      [
+    useLocalProfile(repo, {
+      text: [
         "dispatch:",
         "  provider: agy:gemini",
         "  providers: [agy:gemini, claude]",
@@ -810,7 +810,7 @@ test("cli: quota check, quota resume [--dispatch], dispatch --force --dry-run, a
         "  enabled: true",
         "  pausePercent: 90",
       ].join("\n"),
-    );
+    });
     // Install skills at user scope inside fakeHome (avoids project .agents/skills triggering codex partly-installed check).
     const savedHome = process.env.HOME;
     process.env.HOME = fakeHome;

@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import YAML from "yaml";
 import { GRANT, misplacedKeys, nodeAt, RUNTIME_KINDS, splitKey, validateRuntimeEntry, validateValue } from "../../../shared/config-schema.mjs";
-import { PROFILE_NAME, RECOMMENDED_DIR, repoConfigDir, stateDirOf } from "./paths.mjs";
+import { PROFILE_NAME, TEMPLATES_DIR, repoConfigDir, stateDirOf } from "./paths.mjs";
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
 import { resolveConfig } from "./resolve.mjs";
 
@@ -74,10 +74,11 @@ export const isExpired = (entry, now = Date.now()) => typeof entry?.until === "s
 
 // Checks one profile's raw mapping: types, unknown keys, and keys a profile may not hold (repository facts).
 export function validateProfile(raw, label) {
-  const { extends: _extends, ...values } = isObj(raw) ? raw : {};
+  const { extends: ext, ...values } = isObj(raw) ? raw : {};
   const { errors, warnings } = validateValue(isObj(raw) ? values : raw);
   const out = { errors: errors.map((e) => `${label}: ${e}`), warnings: warnings.map((w) => `${label}: ${w}`) };
-  if (isObj(raw) && raw.extends !== undefined && typeof raw.extends !== "string") out.errors.push(`${label}: extends: a profile name, or repo:<name> for a recommended one`);
+  // A profile is complete on its own: a base it once named would silently stop applying, so say so.
+  if (ext !== undefined) out.errors.push(`${label}: extends is not supported; a profile is complete on its own (copy a template with apm-flow profile new <name> --from repo:<template>)`);
   for (const k of misplacedKeys(values, ["policy"])) out.errors.push(`${label}: ${k} is a repository fact, not run policy; set it in .github/apm.example.yml by PR`);
   return out;
 }
@@ -101,7 +102,7 @@ const safeErrors = (fn) => {
 };
 
 export class ConfigStore {
-  // root: the checkout (for the repository config and recommended profiles); slug: owner/repo.
+  // root: the checkout (for the repository config and the profile templates); slug: owner/repo.
   constructor({ root, slug, env = process.env, now = () => Date.now() }) {
     this.root = root;
     this.slug = slug;
@@ -125,17 +126,17 @@ export class ConfigStore {
     return line;
   }
 
-  // --- recommended profiles (committed templates)
-  recommendedDir() {
-    return path.join(this.root, RECOMMENDED_DIR);
+  // --- profile templates (committed; only a starting point for profile new --from)
+  templatesDir() {
+    return path.join(this.root, TEMPLATES_DIR);
   }
-  recommended() {
-    const dir = this.recommendedDir();
+  templates() {
+    const dir = this.templatesDir();
     if (!fs.existsSync(dir)) return [];
     return fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).map((f) => ({ name: f.replace(/\.ya?ml$/, ""), file: path.join(dir, f) })).sort((a, b) => a.name.localeCompare(b.name));
   }
-  recommendedFile(name) {
-    return this.recommended().find((p) => p.name === name)?.file ?? null;
+  templateFile(name) {
+    return this.templates().find((p) => p.name === name)?.file ?? null;
   }
 
   // --- local profiles
@@ -150,14 +151,14 @@ export class ConfigStore {
   hasProfile(name) {
     return PROFILE_NAME.test(name) && fs.existsSync(this.profileFile(name));
   }
-  // A reference: "repo:<name>" (recommended) or "<name>" (local). Returns { kind, name, file, raw }.
+  // A reference: "repo:<name>" (a template) or "<name>" (local). Returns { kind, name, file, raw }.
   readRef(ref) {
     const repo = ref.startsWith("repo:");
     const name = repo ? ref.slice(5) : ref;
     if (!repo && this.pending?.name === name) return { kind: "profile", name, file: this.profileFile(name), raw: this.pending.raw };
-    const file = repo ? this.recommendedFile(name) : this.hasProfile(name) ? this.profileFile(name) : null;
-    if (!file) throw new Error(repo ? `no recommended profile "${name}" in ${RECOMMENDED_DIR}` : `no local profile "${name}" (apm-flow profile ls)`);
-    return { kind: repo ? "template" : "profile", name, file, raw: parseYamlFile(file, repo ? `${RECOMMENDED_DIR}/${path.basename(file)}` : `profile ${name}`) };
+    const file = repo ? this.templateFile(name) : this.hasProfile(name) ? this.profileFile(name) : null;
+    if (!file) throw new Error(repo ? `no template "${name}" in ${TEMPLATES_DIR}` : `no local profile "${name}" (apm-flow profile ls)`);
+    return { kind: repo ? "template" : "profile", name, file, raw: parseYamlFile(file, repo ? `${TEMPLATES_DIR}/${path.basename(file)}` : `profile ${name}`) };
   }
   active() {
     try {
@@ -195,14 +196,6 @@ export class ConfigStore {
     }
     if (!isObj(raw)) throw new Error(`profile ${name}: must be a mapping`);
     const { errors } = validateProfile(raw, `profile ${name}`);
-    if (raw.extends) {
-      try {
-        if (raw.extends === name) throw new Error(`profile ${name}: extends itself`);
-        this.readRef(raw.extends);
-      } catch (e) {
-        errors.push(e.message);
-      }
-    }
     if (!errors.length) errors.push(...this.#newEffectiveErrors(name, raw));
     if (errors.length) throw new Error(`not written:\n- ${errors.join("\n- ")}`);
     if (fs.existsSync(file) && !replace) throw new Error(`profile ${name} exists; not replaced`);
@@ -212,7 +205,8 @@ export class ConfigStore {
   }
 
   // Errors the effective config with this profile would have that it does not have now (coherence across layers,
-  // e.g. postMerge.skip naming a step that is not a machine step), so an unrelated old problem never blocks a write.
+  // e.g. a role's provider that the repository's dispatch.providers does not allow), so an unrelated old problem never
+  // blocks a write.
   #newEffectiveErrors(name, raw) {
     const before = this.hasProfile(name) ? safeErrors(() => resolveConfig(this, { profile: name, runtime: false })) : [];
     this.pending = { name, raw };
@@ -228,10 +222,7 @@ export class ConfigStore {
   // The read, the edit and the write happen under one lock, so two concurrent edits never lose one.
   editProfile(name, key, value, { by } = {}) {
     const file = this.profileFile(name);
-    if (key !== "extends") {
-      const n = nodeAt(key);
-      if (!n) throw new Error(`${key}: not a config key (apm-flow config schema lists them)`);
-    }
+    if (!nodeAt(key)) throw new Error(`${key}: not a config key (apm-flow config schema lists them)`);
     return withLock(this.dir, () => {
       if (!fs.existsSync(file)) throw new Error(`no local profile "${name}"`);
       const doc = YAML.parseDocument(fs.readFileSync(file, "utf8"));

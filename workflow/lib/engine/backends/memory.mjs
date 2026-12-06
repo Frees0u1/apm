@@ -1,6 +1,6 @@
 // An in-memory backend with the launcher interface (../backend.mjs), for tests and the acceptance scenarios. A test
 // drives the agents: finish(), fail(), ask(), answer(), remove().
-export function memoryBackend({ kind = "memory", delivery = "last-turn" } = {}) {
+export function memoryBackend({ kind = "memory" } = {}) {
   const agents = new Map();
   const sent = [];
   let seq = 0;
@@ -8,7 +8,6 @@ export function memoryBackend({ kind = "memory", delivery = "last-turn" } = {}) 
   const get = (h) => agents.get(typeof h === "string" ? h : h?.agentId);
   return {
     kind,
-    delivery,
     agents,
     sent,
     create(spec) {

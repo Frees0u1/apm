@@ -24,7 +24,7 @@ export interface Checked {
 }
 export interface RuntimeEntry {
   id: string;
-  kind: "override" | "pause" | "providerCooldown" | "hold" | "fleetHold" | "defer" | "rule";
+  kind: "override" | "pause" | "hold" | "defer" | "rule";
   at: string;
   by: string;
   reason?: string;

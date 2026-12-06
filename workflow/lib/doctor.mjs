@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { AGY_SETTINGS_PATH, commandValueWarnings, isAgy, renderProblems, settingsSource, validateSettings, wildcardRules } from "./agysettings.mjs";
-import { CONFIG_PATH, EXAMPLE_PATH, isTracked, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
+import { EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
 import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, isWrapperDir, LEVEL, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
@@ -44,7 +44,7 @@ export function mergeHookCheck(key, rel, text, onDefault = null) {
   const ok = Boolean(text?.trim()) && onDefault !== false;
   const detail = !text?.trim() ? `${rel} is ${text === null ? "missing" : "empty"}` : onDefault === false ? `${rel} is not on the default branch yet` : `${rel} present`;
   const what = key === "preMerge" ? "pre-merge" : "post-merge";
-  return check(key, ok, detail, `write the repository's ${what} steps there and commit them to the default branch (the lander reads them from there), or set ${key}: "" in ${CONFIG_PATH}`, "warn");
+  return check(key, ok, detail, `write the repository's ${what} steps there and commit them to the default branch (the lander reads them from there), or set ${key}: "" in ${EXAMPLE_PATH} by PR`, "warn");
 }
 export const postMergeCheck = (rel, text, onDefault = null) => mergeHookCheck("postMerge", rel, text, onDefault);
 
@@ -89,7 +89,7 @@ export function designSkillsCheck(provider, names, find) {
     "design.skills",
     !missing.length,
     missing.length ? `recommended design skills not installed for ${provider}: ${missing.join(", ")}${note}` : `design skills installed for ${provider}: ${names.filter((n) => !unknown.includes(n)).join(", ") || "none checked"}${note}`,
-    `optional: install them for ${provider} (user or repository skills), or change designSkills in your ${CONFIG_PATH}; design work runs without them`,
+    `optional: install them for ${provider} (user or repository skills), or change designSkills in your local profile (apm-flow profile set); design work runs without them`,
     "warn",
   );
 }
@@ -155,15 +155,9 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   let config;
   try {
     config = loadConfig(repoRoot(cwd));
-    const { example, personal } = config.files;
-    const names = [example && EXAMPLE_PATH, personal && CONFIG_PATH].filter(Boolean).join(" + ");
-    add(check("config", true, `${names} valid${personal ? "" : ` (no ${CONFIG_PATH} of your own; apm-flow init writes one)`}`));
-    // The personal file holds one developer's choices; committed, it would impose them on everyone.
-    if (example && personal && personal.startsWith(config.root + path.sep) && (p.tracked || isTracked)(config.root, CONFIG_PATH)) {
-      add(check("config.personal", false, `${CONFIG_PATH} is committed, but it is your own file`, `move shared settings to ${EXAMPLE_PATH}, then \`git rm --cached ${CONFIG_PATH}\` and add it to .gitignore`, "warn"));
-    }
+    add(check("config", true, `${[config.files.example && EXAMPLE_PATH, `profile ${config.v2.profile.name}`].filter(Boolean).join(" + ")} valid`));
   } catch (e) {
-    add(check("config", false, e.message, `${SETUP}, or \`apm-flow init\``));
+    add(check("config", false, e.message, e.code === "NO_PROFILE" ? "apm-flow migrate --apply (after a dry run), or apm-flow init" : `${SETUP}, or \`apm-flow init\``));
     return results;
   }
   const root = config.root;
@@ -212,7 +206,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
     if (config.identity === "human") {
       const who = p.run("gh", ["api", "user", "--jq", ".login"]);
       add(check("gh.auth", who.ok, who.ok ? `signed in as ${who.out}` : "gh is not signed in", "gh auth login"));
-      if (who.ok && !isMaintainer(who.out, config.maintainers)) add(check("gh.maintainer", false, `${who.out} is not in maintainers`, `add it to maintainers in ${CONFIG_PATH}, or sign in as a maintainer`, "warn"));
+      if (who.ok && !isMaintainer(who.out, config.maintainers)) add(check("gh.maintainer", false, `${who.out} is not in maintainers`, `add it to maintainers in ${EXAMPLE_PATH} by PR, or sign in as a maintainer`, "warn"));
     }
     const repo = p.run("gh", ["api", "repos/{owner}/{repo}", "--jq", "[.full_name, (.permissions.push // \"app\")] | @tsv"]);
     const [name, push] = repo.out.split("\t");
@@ -232,7 +226,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
     try {
       scopes = ["user", "project"].map((scope) => ({ scope, units: installed(config, name, scope, root) }));
     } catch (e) {
-      if (required) add(check(`skills.${name}`, false, e.message, `set providers.${name}.skillsDir in ${CONFIG_PATH}`));
+      if (required) add(check(`skills.${name}`, false, e.message, `set providers.${name}.skillsDir in your local profile (apm-flow profile set)`));
       continue;
     }
     const r = evaluateSkills(name, scopes, VERSION, required);
@@ -271,7 +265,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   // deepest tier).
   for (const target of workerTargets) {
     const problem = defaultDepthProblem(resolveProvider(config, target));
-    if (problem) add(check(`models.${target}`, false, problem, `set providers.${target.replace(":", ".pools.")}.models.default: M in ${CONFIG_PATH} (size picks the model list, efforts the depth), or label every issue with a size`, "warn"));
+    if (problem) add(check(`models.${target}`, false, problem, `set providers.${target.replace(":", ".pools.")}.models.default: M in your local profile (apm-flow profile set) (size picks the model list, efforts the depth), or label every issue with a size`, "warn"));
   }
   for (const target of workerTargets) {
     const { provider } = parseTarget(target);
@@ -321,7 +315,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
         const poolCmd = cmdKey === "review.command" ? poolCfg?.review?.command : poolCfg?.command;
         return pool && commandPassesEffort(poolCmd) ? `providers.${baseName}.pools.${pool}.${cmdKey}` : `providers.${baseName}.${cmdKey}`;
       };
-      add(check(`agy.effort.${target}`, false, problem.detail, `remove --effort from ${problem.commands.map(keyFor).join(" and ")} in ${CONFIG_PATH}; agy chooses effort from the model name`, "warn"));
+      add(check(`agy.effort.${target}`, false, problem.detail, `remove --effort from ${problem.commands.map(keyFor).join(" and ")} in your local profile (apm-flow profile set); agy chooses effort from the model name`, "warn"));
     }
   }
 
@@ -329,7 +323,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
   for (const name of reviewProviders(config)) {
     const tool = resolveProvider(config, name).review || {};
     if (!tool.skill && !tool.command) {
-      add(check(`review.${name}`, false, "no review tool configured", `set providers.${name}.review.command (or .skill) in ${CONFIG_PATH}`));
+      add(check(`review.${name}`, false, "no review tool configured", `set providers.${name}.review.command (or .skill) in your local profile (apm-flow profile set)`));
       continue;
     }
     const cmd = (tool.command || resolveProvider(config, name).command)[0];
@@ -370,7 +364,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe } = {}) 
         withReader.length
           ? `${targets.length > 1 ? `guard (${summary})` : `guard at ${config.quota.pausePercent}%`}${missing.length ? `; no reader for ${missing.join(", ")}` : ""}`
           : `${targets.join(", ")} has no quota reader`,
-        `set quota.enabled: false in ${CONFIG_PATH}`,
+        `set quota.enabled: false in your local profile (apm-flow profile set)`,
       ),
     );
   }

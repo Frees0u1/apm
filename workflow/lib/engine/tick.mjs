@@ -9,6 +9,8 @@
 //                                    null: the engine admits ready work but starts nothing; it queues a `ready` signal
 //                                    for the overseer instead (only when a slot is free, #138)
 //   publisher: async (run) -> { published: true } | null   (W3; without one, reports stay `reported`)
+//   store: the ConfigStore (runtime layer: pauses, holds, deferrals) | null
+//   providerStatus(target, {role, land, startWork}) -> { available, detail } | null   (null: every provider available)
 //   github: { refresh() -> snapshot } | null                 null: the cached snapshot is used
 //   gh: the live gh helper (for scan() on the snapshot) | null
 //   retryBudget (default 1), startGraceMs (default 120 s), reasks (default 2), now()
@@ -23,17 +25,12 @@ import { signalKeys } from "../watch.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
 import { answeredDecisions, markApplied, requestDecision } from "./decisions.mjs";
-import { syncLedgerView } from "./ledgerview.mjs";
-import { awaitsRecord, createRun, listRuns, newRun, transition, updateRun } from "./runs.mjs";
+import { createRun, listRuns, newRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { readSnapshot, snapshotGh } from "./snapshot.mjs";
 import { ENGINE, locked, QUEUE, readJson, writeJson } from "./store.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
-// How long a legacy run may stay ended without `report parse --record` before it needs someone (status, a run signal).
-export const RECORD_GRACE_MS = 10 * 60_000;
-export const unrecordedTooLong = (r, now = Date.now(), graceMs = RECORD_GRACE_MS) =>
-  awaitsRecord(r) && now - Date.parse(r.times?.ended || r.times?.updated) > graceMs;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
 export const readyKey = (job) => `ready:${job.role}:${job.pr ? `pr-${job.pr}` : `issue-${job.issue}`}`;
 // The message that re-asks an agent for its report (spike S3: the same loop the Paseo CLI uses).
@@ -76,9 +73,7 @@ export function reportMatches(report, r) {
 }
 
 // Collect: an ended run's report from its last turn; re-ask up to `reasks` times; then no_report with the sources
-// checked. A backend with legacy delivery (the worker posts its own report) is never moved from here: its run stays
-// `ended` (marked legacy, the log's report kept as a hint) until `report parse --record` confirms the comment, and
-// `status` lists it past the grace (attentionRuns), so it is never silent and never recorded from the log alone.
+// checked.
 export async function collect(engine, runs) {
   const now = engine.now();
   const out = [];
@@ -88,11 +83,6 @@ export async function collect(engine, runs) {
     const turn = await backend.lastTurn(r.backend);
     const { report, errors } = turn ? extractReport(turn.text, { lenient: true }) : { report: null, errors: ["no last turn"] };
     const valid = reportMatches(report, r) ? report : null;
-    if (backend.delivery === "legacy") {
-      const logReport = valid ? formatLine(valid) : null;
-      if (!r.delivery?.legacy || r.delivery.logReport !== logReport) updateRun(engine.dir, r.run, { delivery: { ...(r.delivery || {}), legacy: true, logReport } }, now);
-      continue;
-    }
     if (valid) {
       transition(engine.dir, r.run, "reported", { result: valid, delivery: { ...(r.delivery || {}), source: "last-turn", at: turn.at ?? new Date(now).toISOString() } }, now);
       out.push({ run: r.run, to: "reported", line: formatLine(valid) });
@@ -135,8 +125,7 @@ const retryDecision = (r, what) => ({
 });
 
 // 3. Route: apply the routing table to reported results; lost, no_report and failed runs are retried within the budget
-// or raise a decision request. Each run is routed once (`routed`). A legacy run ended for longer than the record grace
-// without `report parse --record` raises a run signal. Returns { routed, jobs, signals }.
+// or raise a decision request. Each run is routed once (`routed`). Returns { routed, jobs, signals }.
 export function route(engine, runs) {
   const now = engine.now();
   const jobs = [];
@@ -167,9 +156,6 @@ export function route(engine, runs) {
       else requestDecision(engine.dir, retryDecision(r, what), now);
       updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next: (r.attempt ?? 1) <= budget ? "retry" : "decision" } }, now);
       routed.push({ run: r.run, next: (r.attempt ?? 1) <= budget ? "retry" : "decision" });
-    } else if (unrecordedTooLong(r, now, engine.recordGraceMs ?? RECORD_GRACE_MS)) {
-      // The worker posts its own report: the engine never records it from the log, it only says the run is due.
-      sigs.push({ key: `run:${r.run}:unrecorded`, kind: "run", text: `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} ${r.role} ended without a recorded report (run ${r.run}${r.delivery?.logReport ? `; its log says ${r.delivery.logReport}` : ""}): record it with apm-flow report parse --record --run ${r.run}`, ref: r.ref });
     }
   }
   // Answered decisions about runs: A retry, B a signal for the maintainer, C nothing.
@@ -255,7 +241,7 @@ export async function fill(engine, jobs, snap) {
   const ready = readyFromSnapshot(snap, engine.config, listRuns(engine.dir)).map((i) => ({ role: "implementer", issue: i.number, phase: "implement", ready: true }));
   for (const { key, job } of [...queued, ...ready.map((j) => ({ key: null, job: j }))]) {
     const issue = snap && job.issue ? snap.issues.find((i) => i.number === job.issue) ?? null : undefined;
-    const ctx = gatherAdmitContext(engine.config, engine.dir, { job, now: engine.now(), working, issue, openIssues: open });
+    const ctx = gatherAdmitContext(engine.config, engine.dir, { store: engine.store ?? null, job, now: engine.now(), working, issue, openIssues: open, providerStatus: engine.providerStatus ?? null });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     const d = admit(job, ctx);
     if (!d.ok) {
@@ -356,8 +342,6 @@ async function tickOnce(engine) {
   result.signals = await step("signals", () => sigs.map((s) => enqueue(engine.dir, s, engine.now())).filter((x) => x.added || x.reopened).map((x) => x.signal.key), []);
   // Acked GitHub and ready signals whose situation is gone are dropped, so the same situation later wakes again.
   if (snap) await step("signals-prune", () => pruneSignals(engine.dir, { live: new Set(sigs.map((s) => s.key)), before: started, kinds: engine.gh ? ["github", "ready"] : ["ready"] }), []);
-  // The rendered agents.md view.
-  result.ledger = await step("ledger", () => syncLedgerView(engine.dir), []);
   // 6. Health.
   const ended = engine.now();
   const counts = {};

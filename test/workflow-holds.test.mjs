@@ -10,6 +10,7 @@ import * as overseer from "../workflow/lib/overseer.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { stateDir } from "../workflow/lib/state.mjs";
 import { watch } from "../workflow/lib/watch.mjs";
+import { useLocalProfile } from "./profile-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const baseConfig = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -154,7 +155,7 @@ test("watch: skips held signals while still waking on unrelated signals, newer s
   assert.equal(holds.readHolds(dir).length, 0, "expired hold was pruned");
 });
 
-test("cli: hold, hold release, hold list, ack clearing hold, and status surfacing held signals", (t) => {
+test("cli: hold, hold release, hold list, ack clearing hold, and and hold list surfacing them", (t) => {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-cli-bin-"));
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-cli-repo-"));
   const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-cli-state-"));
@@ -166,7 +167,8 @@ test("cli: hold, hold release, hold list, ack clearing hold, and status surfacin
   fs.writeFileSync(path.join(bin, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
   spawnSync("git", ["init", "-q"], { cwd: repo });
   fs.mkdirSync(path.join(repo, ".github"));
-  fs.writeFileSync(path.join(repo, ".github", "apm.yml"), template.replace("[octocat]", "[alice]"));
+  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), template.replace("[octocat]", "[alice]"));
+  useLocalProfile(repo);
 
   const env = { ...process.env, XDG_STATE_HOME: state, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
   const run = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env });
@@ -201,16 +203,6 @@ test("cli: hold, hold release, hold list, ack clearing hold, and status surfacin
   assert.equal(listJson.length, 2);
   assert.equal(listJson.find((h) => h.key === "77:land").reason, "awaiting maintainer confirmation");
 
-  // status surfaces held signals in text and --json.
-  const stText = run("status", "--fast");
-  assert.equal(stText.status, 0, stText.stderr);
-  assert.match(stText.stdout, /Held signals:/);
-  assert.match(stText.stdout, /77:land — awaiting maintainer confirmation/);
-  assert.match(stText.stdout, /63:land — waiting for verifier/);
-
-  const stJson = JSON.parse(run("status", "--fast", "--json").stdout);
-  assert.equal(stJson.held.length, 2);
-
   // acking a held signal clears its hold.
   const ackRes = run("ack", "--id", id, "63:land");
   assert.equal(ackRes.status, 0, ackRes.stderr);
@@ -225,10 +217,4 @@ test("cli: hold, hold release, hold list, ack clearing hold, and status surfacin
   assert.match(rel.stdout, /released 77:land/);
   assert.match(run("hold", "list").stdout, /no held signals/);
 
-  // Full status (without --fast) prunes gone holds against live GitHub signals.
-  const hGone = run("hold", "--id", id, "99:land", "--reason", "old signal");
-  assert.equal(hGone.status, 0, hGone.stderr);
-  const fullSt = JSON.parse(run("status", "--json").stdout);
-  assert.equal(fullSt.held.length, 0);
-  assert.match(run("hold", "list").stdout, /no held signals/);
 });

@@ -134,7 +134,7 @@ A one-time `apm-flow migrate` moves the old files into the new layout. It writes
 | `apm-flow config [--json] [--sources]` | effective config; `--sources` adds layer, file and expiry per leaf |
 | `apm-flow config explain <key>` | the chain of values for one key and which one wins |
 | `apm-flow config check` | schema and coherence check of all layers |
-| `apm-flow profile list` | local and recommended profiles, the active one marked |
+| `apm-flow profile list` | local profiles and the repository's templates, the active one marked |
 | `apm-flow profile use <name>` | switch the active profile (one step; recorded) |
 | `apm-flow profile new <name> [--from repo:<p>\|<local>]` | create a local profile from a template |
 | `apm-flow profile set <name> <key> <value>` / `unset` | edit a local profile, validated before writing |

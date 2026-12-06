@@ -21,6 +21,7 @@ import {
 import { reviewProviders, reviewTool } from "../workflow/lib/review.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { backlogBudget, quotaGate, selectProvider } from "../workflow/lib/watch.mjs";
+import { useLocalProfile } from "./profile-helper.mjs";
 
 const baseYaml = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
 
@@ -223,13 +224,14 @@ test("multi-provider quota: automatic quota-wall fallback across role providers 
   assert.equal(quotaGate(config, dir, "implementer"), "ok");
 });
 
-test("cli: quota set edits .github/apm.yml directly and clears PAUSED; model --json reports effort and permissionMode", () => {
+test("cli: quota set edits the active local profile and clears PAUSED; model --json reports effort and permissionMode", () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-cli-mp-"));
   const stateHome = path.join(repo, ".state");
   spawnSync("git", ["init", "-q"], { cwd: repo });
   spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/widgets.git"], { cwd: repo });
   fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
   fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), baseYaml);
+  const profile = useLocalProfile(repo).profileFile("default");
   const run = (...args) =>
     spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], {
       cwd: repo,
@@ -243,7 +245,7 @@ test("cli: quota set edits .github/apm.yml directly and clears PAUSED; model --j
 
   r = run("quota", "set", "--provider", "agy", "--pause", "92");
   assert.equal(r.status, 0, r.stderr);
-  const personal = fs.readFileSync(path.join(repo, ".github", "apm.yml"), "utf8");
+  const personal = fs.readFileSync(profile, "utf8");
   assert.match(personal, /pausePercent:\s*92/);
 
   const bad = run("quota", "set", "--pause", "105");
@@ -271,7 +273,8 @@ test("cli: quota set edits .github/apm.yml directly and clears PAUSED; model --j
 
   const rPool = run("quota", "set", "--provider", "agy:gemini", "--pause", "88");
   assert.equal(rPool.status, 0, rPool.stderr);
-  assert.match(fs.readFileSync(path.join(repo, ".github", "apm.yml"), "utf8"), /agy:gemini[\s\S]*pausePercent:\s*88/);
+  assert.match(fs.readFileSync(profile, "utf8"), /agy:gemini[\s\S]*pausePercent:\s*88/);
+  assert.equal(fs.existsSync(path.join(repo, ".github", "apm.yml")), false);
 });
 
 test("provider pools: agy:gemini and agy:claude-gpt track separate quota buckets from one cached agy usage file", () => {
@@ -341,15 +344,14 @@ test("doctor: warns when a configured agy command passes --effort with a depth-s
   };
 
   // Built-in agy defaults: no agy.effort warning.
-  fs.writeFileSync(path.join(repo, ".github", "apm.yml"), "dispatch:\n  provider: agy:gemini\n");
+  useLocalProfile(repo, { text: "dispatch:\n  provider: agy:gemini\n" });
   const clean = runDoctor({ cwd: repo, offline: true, probe });
   assert.equal(clean.some((c) => c.id.startsWith("agy.effort.")), false);
 
   // Overriding agy command with --effort alongside depth-suffixed models triggers a warning.
-  fs.writeFileSync(
-    path.join(repo, ".github", "apm.yml"),
-    'dispatch:\n  provider: agy:gemini\nproviders:\n  agy:\n    command: [agy, -p, "{prompt}", "--model={model}", "--effort={effort}", --mode, accept-edits]\n',
-  );
+  useLocalProfile(repo, {
+    text: 'dispatch:\n  provider: agy:gemini\nproviders:\n  agy:\n    command: [agy, -p, "{prompt}", "--model={model}", "--effort={effort}", --mode, accept-edits]\n',
+  });
   const warned = runDoctor({ cwd: repo, offline: true, probe });
   const w = warned.find((c) => c.id === "agy.effort.agy:gemini");
   assert.ok(w, "expected agy.effort.agy:gemini warning");

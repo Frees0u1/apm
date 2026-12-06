@@ -6,11 +6,15 @@ import test from "node:test";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { applyMigration, formatMigration, planMigration } from "../workflow/lib/config/migrate.mjs";
 import { resolveConfig } from "../workflow/lib/config/resolve.mjs";
+import * as runs from "../workflow/lib/engine/runs.mjs";
 
 // A valid repository config (the kit's template), so the profile migrate writes leaves a working config.
 const EXAMPLE = fs.readFileSync(new URL("../workflow/templates/apm.example.yml", import.meta.url), "utf8").replace("[octocat]", "[alice]");
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 const PERSONAL = "# my choices\ndispatch:\n  provider: claude\n  maxImplementers: 2 # two\nreport:\n  language: zh-CN\nbranchPrefix: mine/\n";
+
+const NOW = Date.parse("2026-12-06T10:00:00Z");
+const at = (ms) => new Date(NOW + ms).toISOString();
 
 function setup() {
   const root = tmp("apm-mig-repo-");
@@ -20,10 +24,27 @@ function setup() {
   const state = tmp("apm-mig-state-");
   fs.writeFileSync(path.join(state, "PAUSED_DISPATCH"), "away until Monday\n");
   fs.writeFileSync(path.join(state, "deferred.txt"), "12 # needs a size\n# a comment\n13\n");
-  fs.writeFileSync(path.join(state, "override-agy.json"), "{}");
-  const env = { APM_CONFIG_HOME: tmp("apm-mig-home-"), XDG_STATE_HOME: tmp("apm-mig-xdg-") };
-  const store = new ConfigStore({ root, slug: "acme/widgets", env });
-  return { root, state, store };
+  return { root, state, store: storeOf(root) };
+}
+const storeOf = (root) => new ConfigStore({ root, slug: "acme/widgets", env: { APM_CONFIG_HOME: tmp("apm-mig-home-"), XDG_STATE_HOME: tmp("apm-mig-xdg-") }, now: () => NOW });
+
+// Every v1 state file migrate imports, next to ones it leaves (expired, or naming nothing).
+function v1State(state) {
+  fs.writeFileSync(path.join(state, "PAUSED"), `${at(-60_000)} claude over quota (resets ${at(3600_000)}); codex cooling down (until ${at(1800_000)})`);
+  fs.writeFileSync(path.join(state, "dispatch.json"), JSON.stringify({ handled: {}, providerCooldowns: { agy: { until: NOW + 900_000, reason: "429", setAt: NOW }, codex: { until: NOW - 1, reason: "old" } } }));
+  fs.mkdirSync(path.join(state, "holds"));
+  fs.writeFileSync(path.join(state, "holds", encodeURIComponent("77:land")), JSON.stringify({ key: "77:land", reason: "awaiting confirmation", until: null }));
+  fs.writeFileSync(path.join(state, "holds", encodeURIComponent("63:land")), JSON.stringify({ key: "63:land", reason: "old", until: at(-1000) }));
+  fs.writeFileSync(path.join(state, "override.json"), JSON.stringify({ until: NOW + 7200_000, at: NOW }));
+  fs.writeFileSync(path.join(state, "override-claude.json"), JSON.stringify({ until: NOW + 3600_000, at: NOW }));
+  fs.writeFileSync(path.join(state, "override-codex.json"), JSON.stringify({ until: NOW - 1, at: NOW }));
+  fs.writeFileSync(path.join(state, "agents.md"), [
+    `#5 implementer running -> report · since ${at(-3600_000)} · id:abcdef12 · provider:claude · run:r5`,
+    `PR #30 verifier running -> report · since ${at(-600_000)}`,
+    `#6 implementer awaiting-approval -> verify · since ${at(-60_000)}`,
+  ].join("\n"));
+  fs.mkdirSync(path.join(state, "previous", "2026-12-05"), { recursive: true });
+  fs.writeFileSync(path.join(state, "previous", "2026-12-05", "agents.md"), `#8 planner running -> report · since ${at(-86400_000)}\n#5 implementer running -> report · since ${at(-90000_000)}\n`);
 }
 
 test("migrate: a dry run proposes the profile, lists repository facts and runtime entries, and writes nothing", () => {
@@ -38,7 +59,6 @@ test("migrate: a dry run proposes the profile, lists repository facts and runtim
   const text = formatMigration(plan);
   assert.match(text, /would write local profile default/);
   assert.match(text, /Dry run: nothing written/);
-  assert.match(plan.notes.join(), /override-agy\.json/);
   assert.equal(store.localProfiles().length, 0);
   assert.equal(store.active(), null);
   assert.equal(fs.readFileSync(path.join(root, ".github", "apm.yml"), "utf8"), PERSONAL);
@@ -46,7 +66,7 @@ test("migrate: a dry run proposes the profile, lists repository facts and runtim
 
 test("migrate: apply writes a backup, the profile, activates it and records runtime entries; twice is a no-op", () => {
   const { root, state, store } = setup();
-  const done = applyMigration(store, planMigration(store, { stateDir: state }), { by: "alice" });
+  const done = applyMigration(store, planMigration(store, { stateDir: state }), { by: "alice", stateDir: state });
   assert.ok(fs.existsSync(done.backup));
   assert.equal(store.active(), "default");
   assert.equal(store.runtime().length, 3);
@@ -78,12 +98,54 @@ test("migrate: a profile of the same name with other content needs --force, and 
   assert.ok(fs.readdirSync(path.join(store.dir, "backup")).some((f) => f.startsWith("default.yml.")));
 });
 
-test("migrate: without a personal file there is no profile to write", () => {
+test("migrate: without a personal file the profile starts empty, so the machine still gets an active profile", () => {
   const { root, store } = setup();
   fs.rmSync(path.join(root, ".github", "apm.yml"));
   const plan = planMigration(store);
-  assert.equal(plan.profile, null);
-  assert.match(plan.notes.join(), /nothing to move/);
+  assert.deepEqual(plan.profile.keys, []);
+  assert.match(plan.notes.join(), /the profile starts empty/);
+  assert.match(formatMigration(plan), /would write local profile default \(empty\)/);
+  const done = applyMigration(store, plan, { by: "alice" });
+  assert.equal(done.backup, null);
+  assert.equal(store.active(), "default");
+  assert.equal(planMigration(store).profile.same, true, "a second run keeps it");
+});
+
+test("migrate: PAUSED, cooldowns, holds/, override*.json and open agents.md lines are imported once; expired ones are not", () => {
+  const { state, store } = setup();
+  v1State(state);
+  const plan = planMigration(store, { stateDir: state });
+  const kinds = plan.runtime.map((e) => `${e.kind}${e.provider ? `:${e.provider}` : ""}${e.issue ? `#${e.issue}` : ""}${e.key ? `:${e.key}` : ""}`);
+  assert.deepEqual(kinds, ["pause", "pause:agy", "defer#12", "defer#13", "hold#77", "override:quota.providers.claude.enabled", "override:quota.enabled"]);
+  assert.equal(plan.runtime.find((e) => e.provider === "agy").until, at(900_000));
+  assert.deepEqual(plan.runtime.filter((e) => e.kind === "override").map((e) => [e.value, e.until]), [[false, at(3600_000)], [false, at(7200_000)]]);
+  assert.match(plan.runtime.find((e) => e.kind === "hold").reason, /77:land: awaiting confirmation/);
+  // PAUSED_DISPATCH wins the dispatch-wide pause; PAUSED alone becomes a pause until its latest reset ahead.
+  const { store: s2 } = setup();
+  fs.rmSync(path.join(state, "PAUSED_DISPATCH"));
+  assert.equal(planMigration(s2, { stateDir: state }).runtime[0].until, at(3600_000));
+  fs.writeFileSync(path.join(state, "PAUSED_DISPATCH"), "away\n");
+
+  assert.deepEqual(plan.runs.map((r) => [r.run, r.state, r.role, r.ref.issue, r.ref.pr]).sort(), [
+    ["r5", "lost", "implementer", 5, null],
+    [`v1.issue8.planner.${at(-86400_000).replace(/\D/g, "").slice(0, 14)}`, "lost", "planner", 8, null],
+    [`v1.pr30.verifier.${at(-600_000).replace(/\D/g, "").slice(0, 14)}`, "lost", "verifier", null, 30],
+  ].sort());
+  const r5 = plan.runs.find((r) => r.run === "r5");
+  assert.equal(r5.provider, "claude");
+  assert.deepEqual(r5.backend, { kind: "v1", agentId: "abcdef12" });
+  assert.match(formatMigration(plan), /would record run r5 \(#5 implementer\) as lost/);
+  assert.equal(runs.listRuns(state).length, 0, "a dry run writes no run");
+
+  const done = applyMigration(store, plan, { by: "alice", stateDir: state });
+  assert.equal(done.runs.length, 3);
+  assert.equal(runs.readRun(state, "r5").state, "lost");
+  assert.equal(store.runtime().length, 7);
+  const again = planMigration(store, { stateDir: state });
+  assert.deepEqual(again.runtime, []);
+  assert.deepEqual(again.runs, []);
+  // The old files stay.
+  for (const f of ["agents.md", "PAUSED", "dispatch.json", "holds", "override.json"]) assert.ok(fs.existsSync(path.join(state, f)), f);
 });
 
 test("migrate: a repository from before the split (facts only in apm.yml, no example) is refused, nothing written", () => {

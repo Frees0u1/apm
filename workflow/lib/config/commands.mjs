@@ -42,7 +42,7 @@ export function configSources(store, { json = false, primary } = {}) {
   const rows = Object.entries(Object.fromEntries(r.sources)).filter(([, c]) => !c.at(-1).replaced);
   if (json) return { json: { profile: r.profile, revision: r.revision, config: r.config, sources: Object.fromEntries(rows.map(([k, c]) => [k, { ...c.at(-1), value: undefined }])), warnings: r.warnings, errors: r.errors } };
   const width = Math.min(48, Math.max(...rows.map(([k]) => k.length)));
-  const lines = [`# profile: ${r.profile ? `${r.profile.name} (${r.profile.chain.join(" -> ")})` : r.legacy ? "none (legacy .github/apm.yml)" : "none"}; revision ${r.revision}`];
+  const lines = [`# profile: ${r.profile ? r.profile.name : "none (apm-flow migrate, or apm-flow profile new <name> and profile use <name>)"}; revision ${r.revision}`];
   for (const [k, c] of rows) lines.push(`${k.padEnd(width)}  ${show(getIn(r.config, k)).slice(0, 80).padEnd(40)}  ${badge(c.at(-1))}`);
   for (const w of r.warnings) lines.push(`warning: ${w}`);
   for (const e of r.errors) lines.push(`error: ${e}`);
@@ -73,7 +73,7 @@ export function configExplain(store, key, { json = false, primary } = {}) {
       chain.forEach((s, i) => lines.push(line(s, i === chain.length - 1)));
     }
   else lines.push("  (no layer sets it; schema default none)");
-  lines.push("(* wins; layers: kit -> repo -> template -> profile|legacy -> runtime)");
+  lines.push("(* wins; layers: kit -> repo -> profile -> runtime)");
   return { out: lines.join("\n") };
 }
 
@@ -93,20 +93,14 @@ export const configSchema = () => ({ json: toJsonSchema() });
 // --- profiles
 export function profileList(store, { json = false } = {}) {
   const active = store.active();
-  const local = store.localProfiles().map((name) => {
-    let ext = null;
-    try {
-      ext = store.readRef(name).raw.extends ?? null;
-    } catch {}
-    return { name, kind: "local", active: name === active, extends: ext, file: store.profileFile(name) };
-  });
-  const repo = store.recommended().map((p) => ({ name: `repo:${p.name}`, kind: "recommended", active: false, file: p.file }));
-  if (json) return { json: { active, profiles: [...local, ...repo] } };
+  const local = store.localProfiles().map((name) => ({ name, kind: "local", active: name === active, file: store.profileFile(name) }));
+  const templates = store.templates().map((p) => ({ name: `repo:${p.name}`, kind: "template", active: false, file: p.file }));
+  if (json) return { json: { active, profiles: [...local, ...templates] } };
   const lines = [];
-  if (!local.length) lines.push("no local profiles (the legacy .github/apm.yml is in use; apm-flow migrate or apm-flow profile new <name>)");
-  for (const p of local) lines.push(`${p.active ? "*" : " "} ${p.name}${p.extends ? `  (extends ${p.extends})` : ""}`);
+  if (!local.length) lines.push("no local profiles (apm-flow migrate imports .github/apm.yml; or apm-flow profile new <name> [--from repo:<template>])");
+  for (const p of local) lines.push(`${p.active ? "*" : " "} ${p.name}`);
   if (active && !local.some((p) => p.active)) lines.push(`! active profile "${active}" does not exist`);
-  if (repo.length) lines.push("recommended (from the repository):", ...repo.map((p) => `  ${p.name}`));
+  if (templates.length) lines.push("templates (from the repository; profile new <name> --from <template> copies one):", ...templates.map((p) => `  ${p.name}`));
   return { out: lines.join("\n") };
 }
 
@@ -121,31 +115,30 @@ export function profileShow(store, name, { json = false, primary } = {}) {
   return { out: `# ${p.file}\n${fs.readFileSync(p.file, "utf8").trimEnd()}` };
 }
 
-// Switches the active profile. A name with only a recommended profile behind it gets a local profile extending it first.
+// Switches the active profile (a local one; a template is copied first with profile new --from).
 export function profileUse(store, name, { by } = {}) {
   if (!name) throw usage("profile use <name>");
-  const bare = name.replace(/^repo:/, "");
-  const notes = [];
-  if (!store.hasProfile(bare)) {
-    if (!store.recommendedFile(bare)) throw new Error(`no profile "${bare}" (apm-flow profile ls)`);
-    store.writeProfileText(bare, `# Local profile, extends the repository's recommended ${bare}; add your own values below.\nextends: repo:${bare}\n`, { by, event: "profile.new" });
-    notes.push(`created local profile ${bare} (extends repo:${bare})`);
+  if (name.startsWith("repo:") || !store.hasProfile(name)) {
+    const bare = name.replace(/^repo:/, "");
+    const hint = store.templateFile(bare) ? `; copy the template first: apm-flow profile new ${bare} --from repo:${bare}` : " (apm-flow profile ls)";
+    throw new Error(`no local profile "${bare}"${hint}`);
   }
-  const r = resolveConfig(store, { profile: bare, runtime: false });
-  if (r.errors.length) throw new Error(`profile ${bare} is invalid, not switched:\n- ${r.errors.join("\n- ")}`);
-  const { from, to } = store.use(bare, by);
-  notes.push(from === to ? `profile ${to} is already active` : `active profile: ${to}${from ? ` (was ${from})` : ""}; takes effect at the next command or tick`);
-  return { out: notes.join("\n") };
+  const r = resolveConfig(store, { profile: name, runtime: false });
+  if (r.errors.length) throw new Error(`profile ${name} is invalid, not switched:\n- ${r.errors.join("\n- ")}`);
+  const { from, to } = store.use(name, by);
+  return { out: from === to ? `profile ${to} is already active` : `active profile: ${to}${from ? ` (was ${from})` : ""}; takes effect at the next command or tick` };
 }
 
+// A new local profile: empty, or a copy of a template (repo:<name>) or of another local profile. A copy is made once;
+// later changes to the template do not flow into it (profile diff <name> repo:<template> shows them).
 export function profileNew(store, name, { from, force = false, by } = {}) {
-  if (!name) throw usage("profile new <name> [--from repo:<p>|<local>]");
-  let text;
-  if (!from) text = `# Local profile ${name}: run policy for this repository on this machine (workflow/spec/config.md).\n{}\n`;
-  else if (from.startsWith("repo:")) {
-    store.readRef(from);
-    text = `# Local profile ${name}, extends the repository's recommended ${from.slice(5)}; add your own values below.\nextends: ${from}\n`;
-  } else text = fs.readFileSync(store.readRef(from).file, "utf8");
+  if (!name) throw usage("profile new <name> [--from repo:<template>|<local>]");
+  let text = `# Local profile ${name}: run policy for this repository on this machine (workflow/spec/config.md).\n{}\n`;
+  if (from) {
+    const src = store.readRef(from);
+    const body = fs.readFileSync(src.file, "utf8");
+    text = src.kind === "template" ? `# Local profile ${name}, copied from the template ${from} on ${new Date(store.now()).toISOString().slice(0, 10)}.\n${body}` : body;
+  }
   const file = store.writeProfileText(name, text, { by, replace: force, event: "profile.new" });
   return { out: `wrote ${file}${store.active() ? "" : `\nactivate it with apm-flow profile use ${name}`}` };
 }
@@ -177,8 +170,8 @@ export function profileDiff(store, a, b, { json = false, primary } = {}) {
   return { out: [`--- ${a}`, `+++ ${nameB}`, ...diff.map((d) => `${d.key}: ${show(d.a)} -> ${show(d.b)}`)].join("\n") };
 }
 
-// Values the personal layers decide (template, profile, legacy file, runtime overrides), nested.
-function personalValues(resolved, layers = ["template", "profile", "legacy", "runtime"]) {
+// Values the personal layers decide (the profile, runtime overrides), nested.
+function personalValues(resolved, layers = ["profile", "runtime"]) {
   const out = {};
   for (const [k, chain] of resolved.sources) {
     const s = chain.at(-1);
@@ -192,18 +185,18 @@ export function profileSave(store, name, { force = false, by, primary } = {}) {
   if (!name) throw usage("profile save <name>");
   const r = resolveConfig(store, { primary });
   const values = personalValues(r);
-  const header = `# Local profile ${name}, saved by apm-flow profile save from ${r.profile ? `profile ${r.profile.name}` : "the legacy .github/apm.yml"}${store.runtime({ kind: "override" }).length ? " with its runtime overrides" : ""}.\n`;
+  const header = `# Local profile ${name}, saved by apm-flow profile save from ${r.profile ? `profile ${r.profile.name}` : "the repository config"}${store.runtime({ kind: "override" }).length ? " with its runtime overrides" : ""}.\n`;
   const file = store.writeProfileText(name, header + YAML.stringify(values), { by, replace: force, event: "profile.save" });
   return { out: `wrote ${file}` };
 }
 
-// A profile flattened (its extends chain resolved) as a recommended-profile file, to propose by PR.
+// A profile's run-policy values as a template file, to propose by PR.
 export function profileExport(store, name, { primary } = {}) {
   if (!name) throw usage("profile export <name>");
   const r = resolveConfig(store, { profile: name, runtime: false, primary });
   if (r.errors.length) throw new Error(`profile ${name} is invalid:\n- ${r.errors.join("\n- ")}`);
-  const values = personalValues(r, ["template", "profile"]);
-  return { out: `# Recommended profile ${name.replace(/^repo:/, "")}: save as .github/apm/profiles/${name.replace(/^repo:/, "")}.yml and propose it by PR.\n${YAML.stringify(values)}`.trimEnd() };
+  const values = personalValues(r, ["profile"]);
+  return { out: `# Profile template ${name.replace(/^repo:/, "")}: save as .github/apm/profiles/${name.replace(/^repo:/, "")}.yml and propose it by PR.\n${YAML.stringify(values)}`.trimEnd() };
 }
 
 // --- runtime entries
@@ -248,7 +241,7 @@ export function defer(store, issue, opts = {}) {
 export function undefer(store, issue, { by } = {}) {
   const n = Number(String(issue ?? "").replace(/^#/, ""));
   const removed = store.removeRuntime((e) => e.kind === "defer" && e.issue === n, { by, reason: "undeferred" });
-  return { out: removed.length ? `#${n} no longer deferred` : `#${n} was not deferred in the runtime layer${n ? " (deferred.txt is separate)" : ""}` };
+  return { out: removed.length ? `#${n} no longer deferred` : `#${n} was not deferred` };
 }
 
 export function ruleAdd(store, text, opts = {}) {
@@ -278,9 +271,9 @@ export function grantRevoke(store, id, { by } = {}) {
 }
 
 // --- migrate
-export function migrate(store, { apply = false, force = false, name = "default", json = false, by, primary, stateDir, postMergeBrief } = {}) {
-  const plan = planMigration(store, { name, primary, stateDir, postMergeBrief });
+export function migrate(store, { apply = false, force = false, name = "default", json = false, by, primary, stateDir } = {}) {
+  const plan = planMigration(store, { name, primary, stateDir });
   if (!apply) return json ? { json: { applied: false, ...plan } } : { out: formatMigration(plan) };
-  const done = applyMigration(store, plan, { by, force });
+  const done = applyMigration(store, plan, { by, force, stateDir });
   return json ? { json: { applied: true, ...plan, done } } : { out: `${formatMigration(plan, { applied: true })}${done.backup ? `\nbackup: ${done.backup}` : ""}` };
 }

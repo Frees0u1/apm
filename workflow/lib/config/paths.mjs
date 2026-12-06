@@ -31,5 +31,5 @@ export function stateDirOf(slug, env = process.env) {
 }
 
 export const PROFILE_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
-// The committed templates in a checkout.
-export const RECOMMENDED_DIR = ".github/apm/profiles";
+// The committed profile templates in a checkout: a starting point for profile new --from, never a config layer.
+export const TEMPLATES_DIR = ".github/apm/profiles";

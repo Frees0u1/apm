@@ -195,6 +195,8 @@ test("cli: report post of a verifier report sets the PR's verdict label for the 
     spawnSync("git", ["init", "-q"], { cwd: repo });
     const doc = YAML.parse(fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8"));
     fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), YAML.stringify({ ...doc, maintainers: ["alice"] }));
+    const { useLocalProfile } = await import("./profile-helper.mjs");
+    useLocalProfile(repo);
     const posted = report("fail", NEW);
     const comments = JSON.stringify([[{ body: posted, created_at: "2026-12-05T10:00:00Z", user: { login: "alice", type: "User" } }]]);
     const view = JSON.stringify({ state: "OPEN", headRefOid: NEW, labels: [{ name: "PendingReview" }, { name: "Verdict:Pass" }] });

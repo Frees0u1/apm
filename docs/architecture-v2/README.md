@@ -29,7 +29,7 @@ Running the delivery loop in December 2026 produced a stream of failures: the ov
 - **Delivery by the platform.** The engine collects the report (last message, then outbox file) and publishes it with the bot identity.
 - **The overseer becomes a decision agent.** It answers short decision requests and keeps the maintainer's rules. It no longer polls or counts, so a small model can do it.
 - **Config v2:**
-  - The repository holds repository facts and recommended profiles only.
+  - The repository holds repository facts and profile templates only.
   - Each machine keeps several local profiles per repository outside the checkout, with one active, switched in one step.
   - Temporary overrides, pauses, holds, deferrals and rules are typed entries with expiry and author.
   - Every effective value shows its source.

@@ -1,6 +1,6 @@
-// The runtime layer as the current commands read it (04 4.4): a dispatch-wide pause stops `apm-flow dispatch`, and
-// deferrals keep issues out of pool, status, watch and Backlog promotion, next to the old PAUSED_DISPATCH and
-// deferred.txt files. Provider pauses and cooldowns are recorded and listed; the engine (W1) enforces them.
+// The runtime layer as the commands read it (04 4.4). The engine's admit() reads pauses (dispatch-wide, or one
+// provider's: a rate-limit cooldown is a provider pause with an end), holds and deferrals (engine/admit.mjs
+// runtimeGates). The v1 dispatch, pool, watch and Backlog promotion read the dispatch-wide pause and deferrals here.
 // Readers never throw: a broken runtime.json must not stop the old paths. They warn on stderr instead (once per
 // message), and every write refuses until the file is fixed (ConfigStore.readRuntime).
 import path from "node:path";
@@ -55,10 +55,8 @@ export function describeEntry(e) {
   const what =
     e.kind === "override" ? `${e.key} = ${JSON.stringify(e.value)}`
     : e.kind === "pause" ? `dispatch${e.provider ? ` on ${e.provider}` : ""} paused`
-    : e.kind === "providerCooldown" ? `${e.provider} cooling down`
     : e.kind === "defer" ? `#${e.issue} deferred`
     : e.kind === "hold" ? `${e.pr ? `PR #${e.pr}` : `#${e.issue}`} held`
-    : e.kind === "fleetHold" ? "fleet held"
     : e.kind === "rule" ? `rule: ${e.text}`
     : e.kind;
   return `${e.id}  ${what}${until}  (${e.by}${e.reason ? `: ${e.reason}` : ""})`;

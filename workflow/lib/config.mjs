@@ -6,14 +6,14 @@ import YAML from "yaml";
 import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, VERDICT_LABELS } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
-import { coherence, nodeAt, validateValue } from "../../shared/config-schema.mjs";
-import { applyOverrides, liftPostMerge, resolveConfig } from "./config/resolve.mjs";
+import { resolveConfig } from "./config/resolve.mjs";
 import { ConfigStore } from "./config/store.mjs";
 
 export const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-// Two files make a repository's config (workflow/spec/config.md): the committed example, shared by everyone and read
-// by CI and the board, and each developer's own git-ignored file, layered over it.
+// The repository config (workflow/spec/config.md): committed, shared by everyone and read by CI and the board. Each
+// maintainer's run policy lives in a local profile outside the checkout (config/store.mjs).
 export const EXAMPLE_PATH = ".github/apm.example.yml";
+// The v1 personal file: only apm-flow migrate reads it.
 export const CONFIG_PATH = ".github/apm.yml";
 export const SCHEDULE_JOBS = ["dispatch", "report", "audit"];
 const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy"];
@@ -98,22 +98,12 @@ export function parseConfig(text) {
 }
 
 export function validateConfig(raw) {
-  // postMerge may be the brief's path (a string) or, since config v2, a mapping {brief, pipelines, skip, env,
-  // overrides} (workflow/spec/config.md). Consumers keep reading postMerge as the brief; the mapping is postMergeConfig.
-  let postMergeConfig = null;
-  const pmErrors = [];
-  if (isObj(raw?.postMerge)) {
-    postMergeConfig = raw.postMerge;
-    pmErrors.push(...validateValue(postMergeConfig, nodeAt("postMerge"), ["postMerge"]).errors, ...coherence({ postMerge: postMergeConfig }));
-    raw = { ...raw, postMerge: typeof postMergeConfig.brief === "string" ? postMergeConfig.brief : "" };
-  }
   const c = { ...DEFAULTS, ...raw };
   for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "intake", "stats"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
   c.dispatch.backlog = { ...DEFAULTS.dispatch.backlog, ...(isObj(raw.dispatch?.backlog) ? raw.dispatch.backlog : {}) };
   c.dispatch.roles = isObj(raw.dispatch?.roles) ? { ...raw.dispatch.roles } : {};
   c.quota.providers = isObj(raw.quota?.providers) ? { ...raw.quota.providers } : {};
-  if (postMergeConfig) c.postMergeConfig = postMergeConfig;
-  const errors = [...pmErrors];
+  const errors = [];
   if (!strList(c.maintainers) || !c.maintainers.length) errors.push("maintainers: list at least one GitHub login");
   if (!["human", "app"].includes(c.identity)) errors.push("identity: use human or app");
   if (c.identity === "app" && (typeof c.appSlug !== "string" || !/^[a-z0-9][a-z0-9-]*$/i.test(c.appSlug))) errors.push("appSlug: the GitHub App's slug (its bot login is <appSlug>[bot]), required with identity: app");
@@ -217,7 +207,7 @@ export function validateConfig(raw) {
   if (typeof c.approveCommand !== "string" || !/^\S+$/.test(c.approveCommand)) errors.push("approveCommand: one word, e.g. /approve");
   if (typeof c.verifierMemory !== "string" || !insideRepo(c.verifierMemory)) errors.push("verifierMemory: a path inside the repository");
   if (typeof c.preMerge !== "string" || (c.preMerge && !(insideRepo(c.preMerge) && /\.md$/i.test(c.preMerge)))) errors.push("preMerge: a Markdown file inside the repository, or \"\" for none");
-  if (typeof c.postMerge !== "string" || (c.postMerge && !(insideRepo(c.postMerge) && /\.md$/i.test(c.postMerge)))) errors.push(`postMerge${postMergeConfig ? ".brief" : ""}: a Markdown file inside the repository, or "" for none`);
+  if (typeof c.postMerge !== "string" || (c.postMerge && !(insideRepo(c.postMerge) && /\.md$/i.test(c.postMerge)))) errors.push(`postMerge: a Markdown file inside the repository, or "" for none`);
   const ds = c.designSkills;
   const skillName = (s) => typeof s === "string" && /^[\w.-]+(:[\w.-]+)?$/.test(s);
   if (!(ds.primary === "" || skillName(ds.primary))) errors.push("designSkills.primary: a skill name such as oil-ui, or \"\" for none");
@@ -294,10 +284,10 @@ export function localFile(root, rel) {
 // The verifier memory file; where it would be created when there is none yet.
 export const memoryFile = (root, rel) => localFile(root, rel) ?? path.join(root, rel);
 
-// The files behind the config: the committed example in this checkout, and the personal file (see localFile).
+// The repository config file of this checkout, or null.
 export function configFiles(root) {
   const example = path.join(root, EXAMPLE_PATH);
-  return { example: fs.existsSync(example) ? example : null, personal: localFile(root, CONFIG_PATH) };
+  return { example: fs.existsSync(example) ? example : null };
 }
 
 export function isTracked(root, rel) {
@@ -320,16 +310,9 @@ export function ensureIgnored(root, rel) {
 }
 
 // The config store of a checkout (workflow/lib/config/store.mjs): local profiles, runtime layer, grants.
-// The legacy personal file over the example, a string postMerge lifted to {brief} when the other file uses the mapping.
-function legacyOverlay(files) {
-  const read = (f, name) => (f ? readYaml(fs.readFileSync(f, "utf8"), name) : {});
-  const base = read(files.example, EXAMPLE_PATH);
-  return overlay(base, liftPostMerge(base, null, read(files.personal, CONFIG_PATH)));
-}
-
 export const configStore = (root) => new ConfigStore({ root, slug: repoSlug(root) });
 
-// The active local profile's name, or null (then the legacy personal file is the personal layer). Never throws.
+// The active local profile's name, or null. Never throws.
 export function activeProfile(root) {
   try {
     return configStore(root).active();
@@ -338,65 +321,35 @@ export function activeProfile(root) {
   }
 }
 
-const primaryOrNull = (root) => {
-  try {
-    return primaryRoot(root);
-  } catch {
-    return null;
-  }
-};
+// What to do on a machine without an active local profile.
+export const NO_PROFILE = `no active local profile for this repository: run apm-flow migrate (imports ${CONFIG_PATH} once; dry run first, then --apply), or apm-flow profile new <name> [--from repo:<template>] and apm-flow profile use <name>`;
 
-// Only the identity setting, read straight from the YAML: no schema validation, so a newer or older config (an
-// unknown key or label group) never keeps a token from being minted. null when no config file exists; throws when a
-// file is not valid YAML. With an active local profile, the profile's identity counts.
+// Only the identity setting, read straight from the layers: no schema validation, so a newer or older config (an
+// unknown key or label group) never keeps a token from being minted. null when there is neither a repository config
+// nor an active profile; throws when a file is not valid YAML.
 export function identitySettings(root = repoRoot()) {
-  const files = configFiles(root);
-  let raw;
-  if (activeProfile(root)) raw = resolveConfig(configStore(root), { includeKit: false, primary: primaryOrNull(root) }).config;
-  else {
-    if (!files.example && !files.personal) return null;
-    raw = legacyOverlay(files);
-  }
+  if (!activeProfile(root) && !configFiles(root).example) return null;
+  const raw = resolveConfig(configStore(root), { includeKit: false, runtime: false }).config;
   if (raw.identity !== undefined && !["human", "app"].includes(raw.identity)) throw new Error(`identity must be human or app, not ${JSON.stringify(raw.identity)}`);
   return { identity: raw.identity ?? "human" };
 }
 
-// The effective config. With an active local profile (apm-flow profile use), it is read through the config store:
-// repository config, recommended profiles the profile extends, the profile, then runtime overrides
-// (workflow/spec/config.md). Without one, the personal file layered over the example, as before: either may be
-// missing, not both. A repository from before the split (a committed .github/apm.yml, no example) works as before.
-// The v2 details (profile, revision, warnings) are on the non-enumerable `v2` property.
+// The effective config: the repository config, the active local profile, then runtime overrides
+// (workflow/spec/config.md). Without an active profile it refuses and says to run apm-flow migrate. The v2 details
+// (profile, revision, warnings) are on the non-enumerable `v2` property.
 export function loadConfig(root = repoRoot()) {
   const files = configFiles(root);
   const profile = activeProfile(root);
-  let merged;
-  let names;
-  let v2 = { profile: null, revision: null, warnings: [], legacy: files.personal };
-  if (profile) {
-    const r = resolveConfig(configStore(root), { includeKit: false, primary: primaryOrNull(root) });
-    names = [files.example && EXAMPLE_PATH, `profile ${profile}`].filter(Boolean).join(" + ");
-    if (r.errors.length) throw new Error(`${names} is invalid:\n- ${r.errors.join("\n- ")}`);
-    merged = r.config;
-    files.personal = null;
-    files.profile = configStore(root).profileFile(profile);
-    v2 = { profile: r.profile, revision: r.revision, warnings: r.warnings, legacy: null };
-  } else {
-    if (!files.example && !files.personal) throw new Error(`Neither ${EXAMPLE_PATH} nor ${CONFIG_PATH} found in ${root}. Run \`apm-flow init\` first.`);
-    merged = legacyOverlay(files);
-    names = [files.example && EXAMPLE_PATH, files.personal && CONFIG_PATH].filter(Boolean).join(" + ");
-    // Runtime overrides apply without a profile too: `config get` and dispatch must see the same value.
-    const warnings = [];
-    try {
-      applyOverrides(configStore(root), merged, { warnings });
-    } catch (e) {
-      warnings.push(`runtime overrides not applied: ${e.message}`);
-    }
-    v2 = { ...v2, warnings };
-  }
-  const { config, errors } = validateConfig(merged);
+  if (!profile) throw Object.assign(new Error(NO_PROFILE), { code: "NO_PROFILE" });
+  const store = configStore(root);
+  const r = resolveConfig(store, { includeKit: false });
+  const names = [files.example && EXAMPLE_PATH, `profile ${profile}`].filter(Boolean).join(" + ");
+  if (r.errors.length) throw new Error(`${names} is invalid:\n- ${r.errors.join("\n- ")}`);
+  files.profile = store.profileFile(profile);
+  const { config, errors } = validateConfig(r.config);
   if (errors.length) throw new Error(`${names} is invalid:\n- ${errors.join("\n- ")}`);
   const out = { ...config, maintainers: resolveMaintainers(config.maintainers, repoSlug(root)), root, files };
-  Object.defineProperty(out, "v2", { value: v2, enumerable: false });
+  Object.defineProperty(out, "v2", { value: { profile: r.profile, revision: r.revision, warnings: r.warnings }, enumerable: false });
   return out;
 }
 

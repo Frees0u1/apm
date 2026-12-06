@@ -7,9 +7,8 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import * as agy from "../workflow/lib/agysettings.mjs";
 import * as ci from "../workflow/lib/ci.mjs";
-import { activeProfile, CONFIG_PATH, configStore, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
+import { activeProfile, CONFIG_PATH, configStore, NO_PROFILE, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
 import * as v2 from "../workflow/lib/config/commands.mjs";
-import { formatPlan, planPostMerge } from "../workflow/lib/config/postmerge.mjs";
 import { actor } from "../workflow/lib/config/store.mjs";
 import YAML from "yaml";
 import { dispatch } from "../workflow/lib/dispatch.mjs";
@@ -40,10 +39,10 @@ import * as stats from "../workflow/lib/stats.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
 import { readJson, repoSlug, stateDir, writeJson } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
-import { admit, formatAdmit, gatherAdmitContext } from "../workflow/lib/engine/admit.mjs";
-import { attentionRuns, cliEngine, formatDecisions, formatEngineStatus, formatRun, recordReport, recordSpawn } from "../workflow/lib/engine/cli.mjs";
+import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
+import { attentionRuns, cliEngine, formatDecisions, formatEngineStatus, formatRun } from "../workflow/lib/engine/cli.mjs";
 import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
-import { listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
+import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
 import { tick as engineTick } from "../workflow/lib/engine/tick.mjs";
@@ -57,33 +56,32 @@ Setup
                                             GitHub sign-in, then init, labels sync (--prune with --prune-labels),
                                             skills install (for the given or installed agent CLIs) and doctor; stops
                                             with the exact command at anything that needs you, and ends with what is left
-  init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), your git-ignored ${CONFIG_PATH},
-                                            issue forms and PR template
-  config [--json] [--sources]              the effective config: ${EXAMPLE_PATH}, then the active local profile
-                                            (or, before apm-flow migrate, your ${CONFIG_PATH}), then runtime
-                                            overrides; --sources names the layer behind every value
+  init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), issue forms and PR template, and
+                                            create and activate your local profile "default" when none is active
+  config [--json] [--sources]              the effective config: ${EXAMPLE_PATH}, then the active local profile,
+                                            then runtime overrides; --sources names the layer behind every value
   config get <key> [--json]                 one effective value
   config explain <key> [--json]             the chain of values for a key, layer by layer, and which one wins
   config check [--json]                     schema and coherence check of every layer; exit 1 on an error
   config schema                             the config's JSON Schema
-  profile ls|list [--json]                  local profiles (* active) and the repository's recommended ones
+  profile ls|list [--json]                  local profiles (* active) and the repository's templates
   profile show [<name>|repo:<name>] [--json]
-                                            a profile's file (default: the active one)
-  profile use <name> [--by <login>]         switch the active profile in one step (recorded); a recommended
-                                            name gets a local profile extending it first
-  profile new <name> [--from repo:<p>|<local>] [--force]
-                                            create a local profile, empty, extending a recommended one, or a copy
+                                            a profile's or template's file (default: the active profile)
+  profile use <name> [--by <login>]         switch the active profile in one step (recorded)
+  profile new <name> [--from repo:<template>|<local>] [--force]
+                                            create a local profile: empty, or a copy of a template or another profile
   profile set <name> <key> <value> | unset <name> <key>
                                             edit a local profile, validated before writing, comments kept
-  profile diff <a> [<b>] [--json]           compare two profiles, or one with the effective config now
+  profile diff <a> [<b>] [--json]           compare two profiles (repo:<template> too), or one with the effective
+                                            config now
   profile save <name> [--force]             save what is in effect now (profile and overrides) as a local profile
-  profile export <name>                     print a profile as a recommended-profile file, for a PR
+  profile export <name>                     print a profile as a template file, for a PR
   override add <key> <value> [--for <dur>|--until <time>] --reason <text>
                                             change a run-policy value for a while (runtime layer)
   override ls [--json] | rm <id>            list or remove overrides
   pause [--provider <p>] [--for <dur>|--until <time>] [--reason <text>]
-                                            pause dispatch (or record one provider's pause); replaces PAUSED_DISPATCH;
-                                            a provider pause is recorded and listed, not yet enforced
+                                            pause dispatch, or one provider (the engine's admit refuses it and
+                                            falls back); a provider cooldown is a provider pause with an end
   resume [--provider <p>] [--all]           remove the pause
   defer <issue> --reason <text> [--for <dur>|--until <time>|--until-label <glob>]
                                             keep an issue out of the pool, with a reason; --until-label clears
@@ -93,9 +91,10 @@ Setup
                                             standing maintainer instructions
   runtime ls [--json] [--all] | prune       every runtime entry with its expiry; prune drops expired ones
   migrate [--apply] [--force] [--name <profile>] [--json]
-                                            propose moving ${CONFIG_PATH} into a local profile (default "default")
-                                            and PAUSED_DISPATCH/deferred.txt into runtime entries; dry run unless
-                                            --apply; keeps a backup and never deletes the old files
+                                            one-time import from v1: ${CONFIG_PATH} into a local profile (default
+                                            "default", made active), PAUSED*, deferred.txt, holds/ and override*.json
+                                            into runtime entries, open agents.md lines into runs in state lost; dry
+                                            run unless --apply; keeps a backup and never deletes the old files
   model [<issue>|<role>] [--provider <name>] [--effort <level>] [--json]
                                             the model to start an agent with: for an issue (its implementer) or
                                             a role (verifier, reviewer, planner, setup); "(default)" when none.
@@ -141,8 +140,9 @@ Setup
 
 Work
   status [--json] [--fast]                  what needs whom; exit 1 when the maintainer is needed. Reads the engine's
-                                            GitHub snapshot while it is under 2 minutes old, and lists runs that
-                                            were lost or ended without a report, and open decision requests
+                                            GitHub snapshot while it is under 2 minutes old, the run registry (live
+                                            runs, and runs lost, failed or ended without a report), runtime pauses
+                                            and holds, and open decision requests
   pool                                      PendingPick issues not yet dispatched or deferred, then ranked
                                             Backlog candidates when capacity and quota allow
   promote <issue> [--provider <name>]       move a Backlog candidate to PendingPick with an apm:promoted
@@ -181,13 +181,13 @@ Work
                                             outlives the shell call, logged in the state directory and recorded
                                             in agents.md with its pid; watch wakes you when it ends. A --provider that is over
                                             quota or cooling down is an error, never swapped; --force ignores both.
-                                            The run is recorded in the run registry too; --dry-run also prints admit
+                                            (v1: not recorded in the run registry)
   admit --role <role> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>]
         [--force] [--continue] [--json] [--dry-run]
-                                            every gate a run would pass before it starts (fleet hold, merge lock,
-                                            pause, capacity per role, dependencies, deferrals, holds, provider policy,
-                                            quota and cooldowns), in one place, and the provider, model, thinking and
-                                            permission it would get; starts nothing. Exit 0 admitted, 3 refused
+                                            every gate a run would pass before it starts (runtime pauses, holds and
+                                            deferrals, one run per target, capacity per role, dependencies, provider
+                                            policy), in one place, and the provider, model, thinking and permission
+                                            it would get; starts nothing. Exit 0 admitted, 3 refused
   decide <id> <option> [--note <text>]      answer an engine decision request (the overseer or the maintainer)
   decide list [--all] [--json]              open decision requests (--all: answered ones too)
   engine tick [--no-refresh] [--json]       one engine pass: refresh the GitHub snapshot (one GraphQL query), reconcile
@@ -231,16 +231,11 @@ Work
   quota [check] [--role <role>] [--provider <name>] [--start-work] [--json]
                                             check quota and cooldowns across participating providers and print the active (or fallback) provider
   quota set [--enabled true|false] [--pause <1-100>] [--backlog <1-100>] [--provider <name>]
-                                            update quota settings in your personal .github/apm.yml directly
+                                            update quota settings in your active local profile
   quota resume [--hours <n>] [--provider <name>] [--dispatch] [--json]
                                             clear PAUSED, runtime cooldowns and cached probe errors, ignore usage temporarily,
                                             and optionally run dispatch immediately (--dispatch)
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
-  post-merge plan <pr> [--base <b>] [--head <h>] [--files <a,b>] [--labels <a,b>] [--type <t>] [--json]
-                                            the post-merge pipelines and steps a merged PR selects (dry run), after
-                                            the local profile's skip and overrides; flags replace what gh reports
-                                            (base, head, files, labels); the issue type is not fetched, so pass
-                                            --type when a pipeline's when.type should match
   agy-settings --role <role> [--cwd <dir>]  write the agy permission rules for a role's headless run in <dir>
                                             (default: here) from .github/apm/agy-settings.json (else the kit's
                                             defaults) and print the file to pass as agy --settings <file>
@@ -315,7 +310,6 @@ const FLAGS = {
   "permissions grant": { "--role": true, "--pattern": true, "--reason": true, "--provider": true, "--by": true },
   "permissions revoke": { "--by": true },
   migrate: { "--apply": false, "--force": false, "--name": true, "--json": false, "--by": true },
-  "post-merge": { "--base": true, "--head": true, "--files": true, "--labels": true, "--type": true, "--json": false },
   model: { "--provider": true, "--effort": true, "--json": false },
   skills: { "--provider": true, "--scope": true, "--force": false },
   "labels sync": { "--prune": false, "--dry-run": false },
@@ -729,20 +723,13 @@ async function identityCommand(sub) {
   fail("identity guide|prompt|keys|session|run|path|token");
 }
 
-// Sets keys ("a.b" for nested ones) in the maintainer's own settings, keeping comments and the rest: the active local
-// profile when there is one (shared by every worktree of the repository), else .github/apm.yml.
+// Sets keys ("a.b" for nested ones) in the maintainer's active local profile (shared by every worktree of the
+// repository), keeping comments and the rest.
 function setPersonal(root, values) {
   const profile = activeProfile(root);
-  if (profile) {
-    const store = configStore(root);
-    for (const [k, v] of Object.entries(values)) store.editProfile(profile, k, v, { by: actor({ env: process.env }) });
-    return;
-  }
-  const file = path.join(root, CONFIG_PATH);
-  const doc = YAML.parseDocument(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
-  for (const [k, v] of Object.entries(values)) doc.setIn(k.split("."), v);
-  fs.writeFileSync(file, String(doc));
-  ensureIgnored(root, CONFIG_PATH);
+  if (!profile) fail(NO_PROFILE);
+  const store = configStore(root);
+  for (const [k, v] of Object.entries(values)) store.editProfile(profile, k, v, { by: actor({ env: process.env }) });
 }
 
 // Enforces overseer ownership for watch-steering commands (ack, hold, hold release).
@@ -928,20 +915,11 @@ function reportCommand(sub) {
     // Without a number an invalid report would land on a shared key and mark other agents stuck.
     if (!r && (!who || !ref)) fail("--record of an invalid report needs --role and --issue, --pr or --number");
     let entry;
-    let lineRun = null;
     editLedger((old) => {
-      lineRun = / · run:(\S+)/.exec(old.split("\n").find((l) => l.startsWith(`${ref} ${who} `)) || "")?.[1] ?? null;
+      const lineRun = / · run:(\S+)/.exec(old.split("\n").find((l) => l.startsWith(`${ref} ${who} `)) || "")?.[1] ?? null;
       entry = r ? { ref, role: who, status: r.status, next: r.next, id: agent, provider } : envelope.missEntry(envelope.statusOf(old, ref, who), ref, who, agent, provider, runOpt ?? lineRun);
       return { text: envelope.recordLine(old, entry) };
     });
-    // The run registry follows: a run it knows (spawn's) is ended, reported and recorded; a miss ends it (invalid)
-    // or moves it to no_report (stuck), so the engine's ledger view keeps the miss.
-    try {
-      const state = recordReport(stateDir(repoRoot()), runOpt ?? lineRun, r, Date.now(), { miss: r ? null : entry.status });
-      if (state) console.error(`run ${runOpt ?? lineRun}: ${state}`);
-    } catch (e) {
-      console.error(`recorded, but the run registry was not updated: ${e.message}`);
-    }
     // A spawned worker that ended on a rate limit without a report, or with a stuck or failed one: its provider
     // cools down, as for a dispatched run.
     if (agent && provider && (!r || ["needs-user", "failed"].includes(r.status))) {
@@ -1000,13 +978,16 @@ async function main() {
         fs.writeFileSync(example, tpl.replace("maintainers: [octocat]", `maintainers: [${maintainer}]`));
         console.log(`wrote ${EXAMPLE_PATH} (shared: commit it)`);
       }
-      if (!legacy) {
-        // Your own choices; never replaced, not even with --force.
-        if (!fs.existsSync(personal)) {
-          fs.copyFileSync(path.join(KIT_ROOT, "templates", "apm.personal.yml"), personal);
-          console.log(`wrote ${CONFIG_PATH} (yours: git-ignored, layered over the example)`);
+      if (!legacy && !activeProfile(root)) {
+        // Your own run policy: a local profile outside the checkout, never replaced, not even with --force. A v1
+        // .github/apm.yml is imported by apm-flow migrate instead.
+        if (fs.existsSync(personal)) console.log(`${CONFIG_PATH} found: import it into your local profile with apm-flow migrate (dry run first, then --apply)`);
+        else {
+          const store = configStore(root);
+          if (!store.hasProfile("default")) store.writeProfileText("default", fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.personal.yml"), "utf8"), { by: actor({ env: process.env }), event: "profile.new" });
+          store.use("default", actor({ env: process.env }));
+          console.log(`wrote local profile default (${store.profileFile("default")}) and made it active (yours: outside the checkout)`);
         }
-        if (ensureIgnored(root, CONFIG_PATH)) console.log(`added ${CONFIG_PATH} to .gitignore`);
       }
       const gh = path.join(KIT_ROOT, "templates", "github");
       for (const rel of walk(gh)) {
@@ -1016,7 +997,13 @@ async function main() {
         fs.copyFileSync(path.join(gh, rel), to);
         console.log(`wrote .github/${rel}`);
       }
-      const memoryRel = loadConfig(root).verifierMemory;
+      let memoryRel;
+      try {
+        memoryRel = loadConfig(root).verifierMemory;
+      } catch (e) {
+        if (e.code !== "NO_PROFILE") throw e;
+        return console.log("Next: apm-flow migrate, then apm-flow init again for anything still missing.");
+      }
       const memory = path.join(root, memoryRel);
       if (!fs.existsSync(memory)) {
         fs.mkdirSync(path.dirname(memory), { recursive: true });
@@ -1052,11 +1039,9 @@ async function main() {
       const config = loadConfig(repoRoot());
       const { root, files, ...effective } = config;
       const rel = (f) => (f ? path.relative(root, f) || f : "none");
-      if (flag("--json")) return console.log(JSON.stringify({ files: { example: files.example, personal: files.personal, ...(files.profile ? { profile: files.profile } : {}) }, ...(config.v2.profile ? { profile: config.v2.profile, revision: config.v2.revision } : {}), config: effective }, null, 2));
-      const prof = config.v2.profile;
-      const personalLine = prof ? `# profile:  ${prof.name} (${prof.chain.join(" -> ")}), revision ${config.v2.revision}` : `# personal: ${files.personal?.startsWith(root + path.sep) ? rel(files.personal) : files.personal ?? "none"}`;
+      if (flag("--json")) return console.log(JSON.stringify({ files, profile: config.v2.profile, revision: config.v2.revision, config: effective }, null, 2));
       for (const w of config.v2.warnings) console.error(`warning: ${w}`);
-      return console.log(`# example:  ${rel(files.example)}\n${personalLine}\n${YAML.stringify(effective)}`);
+      return console.log(`# example:  ${rel(files.example)}\n# profile:  ${config.v2.profile.name} (${files.profile}), revision ${config.v2.revision}\n${YAML.stringify(effective)}`);
     }
 
     case "permissions": {
@@ -1174,38 +1159,7 @@ async function main() {
       const json = flag("--json");
       const name = option("--name", "default");
       const by = byLogin(root);
-      let brief = null;
-      try {
-        const c = loadConfig(root);
-        if (c.postMerge && !c.postMergeConfig?.pipelines) brief = path.join(root, c.postMerge);
-      } catch {}
-      return emit(cmd, () => v2.migrate(store, { apply, force, json, name, by, primary, stateDir: stateDir(primary || root), postMergeBrief: brief }));
-    }
-
-    case "post-merge": {
-      if (sub !== "plan") fail(usage(cmd));
-      const root = repoRoot();
-      const json = flag("--json");
-      const listOpt = (n) => {
-        const v = option(n);
-        return v === undefined ? undefined : v.split(",").map((x) => x.trim()).filter(Boolean);
-      };
-      const given = { base: option("--base"), head: option("--head"), files: listOpt("--files"), labels: listOpt("--labels"), type: option("--type") };
-      const pr = argv[2];
-      if (!pr && !(given.base && given.files)) fail(`apm-flow post-merge plan: name a PR, or give --base and --files\n${usage(cmd)}`);
-      let facts = {};
-      if (pr && !(given.base && given.files && given.head && given.labels)) {
-        try {
-          const raw = JSON.parse(execFileSync("gh", ["pr", "view", String(pr), "--json", "baseRefName,headRefName,files,labels"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
-          facts = { base: raw.baseRefName, head: raw.headRefName, files: (raw.files || []).map((f) => f.path), labels: (raw.labels || []).map((l) => l.name) };
-        } catch (e) {
-          fail(`could not read PR ${pr} with gh (${String(e.stderr || e.message).trim().split("\n")[0]}); pass --base, --head and --files`);
-        }
-      }
-      const ctx = { label: pr ? `PR #${pr}` : "the change", ...facts, ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)) };
-      const config = loadConfig(root);
-      const plan = planPostMerge(config.postMergeConfig ?? config.postMerge, ctx);
-      return console.log(json ? JSON.stringify({ ...ctx, ...plan }, null, 2) : formatPlan(plan, ctx));
+      return emit(cmd, () => v2.migrate(store, { apply, force, json, name, by, primary, stateDir: stateDir(primary || root) }));
     }
 
     case "model": {
@@ -1422,26 +1376,10 @@ async function main() {
         provider: option("--provider", null), model: option("--model", null), effort, brief,
         dryRun: flag("--dry-run"), force: flag("--force"), continuation: flag("--continue"), editLedger,
       };
-      const engineDir = stateDir(primaryRoot(config.root));
       try {
         const r = await spawnWorker(config, gh, opts);
         const fallbackNote = r.fallback ? ` (fallback: ${r.fallbackReason})` : "";
-        if (r.pid == null) {
-          // The same gates the engine applies (engine/admit.mjs), for comparison: spawn's own checks still decide.
-          const job = { role: r.role, issue: opts.issue, pr: opts.pr, phase: opts.phase, provider: opts.provider, model: opts.model, effort: opts.effort, force: opts.force, continuation: opts.continuation };
-          let admitLine;
-          try {
-            admitLine = formatAdmit(admit(job, gatherAdmitContext(config, engineDir, { gh, job })));
-          } catch (e) {
-            admitLine = `admit: not evaluated (${e.message})`;
-          }
-          return console.log(`[dry-run] ${r.ref} ${r.role} on ${r.provider}${fallbackNote} (model ${r.model}, effort ${r.effort}; ${r.size}) in ${r.cwd}\n${JSON.stringify(r.args)}\n${admitLine}`);
-        }
-        try {
-          recordSpawn(engineDir, { run: r.run, repo: repoSlug(config.root), issue: opts.issue, pr: opts.pr, role: r.role, phase: opts.phase, provider: r.provider, model: r.model, effort: r.effort, permissionMode: config.dispatch.permissionMode, pid: r.pid, logFile: r.logFile, overseer: opts.id });
-        } catch (e) {
-          console.error(`started, but not recorded in the run registry: ${e.message}`);
-        }
+        if (r.pid == null) return console.log(`[dry-run] ${r.ref} ${r.role} on ${r.provider}${fallbackNote} (model ${r.model}, effort ${r.effort}; ${r.size}) in ${r.cwd}\n${JSON.stringify(r.args)}`);
         return console.log(`${r.ref} ${r.role} running · id:${r.id} · provider:${r.provider}${fallbackNote} · model:${r.model} · effort:${r.effort} · ${r.size} · pid:${r.pid}\nlog: ${r.logFile}\nwhen it ends (watch says so): ${r.parse}`);
       } catch (e) {
         if (e.code === "HELD") {
@@ -1467,13 +1405,7 @@ async function main() {
       // The engine's snapshot while it is fresh (engine/snapshot.mjs): one GraphQL read instead of a scan per item.
       const snap = freshSnapshot(dir, { repo: repoSlug(config.root) });
       const gh = snap ? snapshotGh(liveGh, snap) : liveGh;
-      const scannedAt = snap ? Date.parse(snap.at) : Date.now();
       const sum = summarize(scan(config, gh, { withUnanswered: !fast }));
-      // Ghosts are closed first (ledger.mjs), then the agents whose report is due are listed.
-      const healed = agentsLedger.syncLedger(dir, config, gh);
-      if (!fast) holds.pruneHolds(dir, new Set(signalKeys(sum).map((k) => k.key)), scannedAt);
-      const file = path.join(dir, "agents.md");
-      const ended = envelope.endedAgents(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "", undefined, (a) => Boolean(agentsLedger.reportedSince(config, gh, a)));
       const quota = readQuotaState(config, dir);
       const quotaLine = quota.paused
         ? `\nQuota        PAUSED — ${quota.explanation} (run apm-flow quota resume or apm-flow dispatch --force)`
@@ -1484,21 +1416,21 @@ async function main() {
             : quota.legacyCooldownUntil
               ? `\nQuota        cooling down until ${quota.legacyCooldownUntil} (run apm-flow quota resume or apm-flow dispatch --force)`
               : "";
-      const healedText = healed.length ? `\n\nLedger healed:\n${healed.map((n) => `  ${n}`).join("\n")}` : "";
-      // An overseer that is online without a live watch is not woken by anything: say so.
-      const claim = overseer.activeOverseer(dir);
-      const wl = readJson(path.join(dir, watchlock.WATCH_LOCK), null);
-      const noWatch = claim && (!wl || watchlock.lockGone(dir, wl)) ? `\n\nNo watch is running for overseer ${claim.id}: nothing wakes it for a maintainer comment, an approval or an ended agent. Start \`apm-flow watch --id ${claim.id}\` in the background. Ack handled signals (\`apm-flow ack\`) or hold unhandled ones (\`apm-flow hold <key> --reason ...\`), then keep the watch running.` : "";
-      const activeHolds = holds.readHolds(dir);
-      const heldText = activeHolds.length ? `\n\nHeld signals:\n${activeHolds.map((h) => `  ${holds.formatHold(h)}`).join("\n")}` : "";
-      const endedText = ended.length ? `\n\nEnded without a recorded report (record each):\n${ended.map((a) => `  ${a.ref} ${a.role} (${a.why}): ${envelope.parseCommandFor(a)}`).join("\n")}` : "";
-      // The run registry and decision requests (engine/): runs lost or ended without a report, and what waits on a decision.
-      const attention = attentionRuns(listEngineRuns(dir));
+      // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
+      // report. Pauses and holds come from the runtime layer; decisions from the engine.
+      const runs = listEngineRuns(dir);
+      const live = runs.filter((r) => ACTIVE_STATES.includes(r.state));
+      const attention = attentionRuns(runs);
+      const gates = runtimeGates(configStore(config.root));
+      const pauses = [...(gates.paused.all ? [`dispatch: ${gates.paused.all}`] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
       const openDecisions = engineDecisions.openDecisions(dir);
+      const liveText = live.length ? `\n\nRuns:\n${live.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
       const runsText = attention.length ? `\n\nRuns needing attention:\n${attention.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
+      const pausedText = pauses.length ? `\n\nPaused:\n${pauses.map((p) => `  ${p}`).join("\n")}` : "";
+      const heldText = gates.held.length ? `\n\nHeld:\n${gates.held.map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`}: ${h.reason}`).join("\n")}` : "";
       const decisionsText = openDecisions.length ? `\n\nOpen decisions:\n${openDecisions.map((d) => `  ${engineDecisions.describeDecision(d)}`).join("\n")}` : "";
       const snapText = snap ? `\nSnapshot     ${Math.round(snapshotAge(snap) / 1000)}s old (apm-flow engine tick refreshes it)` : "";
-      console.log(flag("--json") ? JSON.stringify({ ...sum, held: activeHolds, ended: ended.map(({ line, ...a }) => a), quota, runs: attention, decisions: openDecisions, snapshot: snap ? { at: snap.at } : null, needsUser: needsUser(sum) }, null, 2) : `${envelope.OVERSEER_REMINDER}\n\n${formatSummary(sum)}${snapText}${quotaLine}${healedText}${heldText}${endedText}${runsText}${decisionsText}${noWatch}`);
+      console.log(flag("--json") ? JSON.stringify({ ...sum, quota, runs: live, attention, paused: gates.paused, held: gates.held, decisions: openDecisions, snapshot: snap ? { at: snap.at } : null, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${quotaLine}${liveText}${runsText}${pausedText}${heldText}${decisionsText}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
@@ -1638,7 +1570,7 @@ async function main() {
         role, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", undefined), provider: option("--provider", null), model: option("--model", null),
         effort, force: flag("--force"), continuation: flag("--continue"),
       };
-      const d = admit(job, gatherAdmitContext(config, stateDir(primaryRoot(config.root)), { gh, job }));
+      const d = admit(job, gatherAdmitContext(config, stateDir(primaryRoot(config.root)), { store: configStore(config.root), gh, job }));
       console.log(flag("--json") ? JSON.stringify(d, null, 2) : formatAdmit(d));
       return process.exit(d.ok ? 0 : 3);
     }
@@ -1667,7 +1599,7 @@ async function main() {
       if (sub === "tick") {
         const { config, gh } = ctx();
         const dir = stateDir(primaryRoot(config.root));
-        const r = await engineTick(cliEngine(config, gh, dir, { refresh: !flag("--no-refresh") }));
+        const r = await engineTick(cliEngine(config, gh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh") }));
         if (flag("--json")) console.log(JSON.stringify(r, null, 2));
         else if (r.skipped) console.log(`tick skipped: another engine holds the lease (${r.holder.host} pid ${r.holder.pid} since ${r.holder.at})`);
         else {

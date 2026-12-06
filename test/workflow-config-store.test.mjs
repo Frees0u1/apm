@@ -7,6 +7,7 @@ import test from "node:test";
 import { configHome, repoConfigDir } from "../workflow/lib/config/paths.mjs";
 import { actor, ConfigStore, grantCovers, isExpired, parseUntil, withLock } from "../workflow/lib/config/store.mjs";
 import { badge, explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
+import { validateValue } from "../shared/config-schema.mjs";
 import { conditionMet, deferredIssues, dispatchPause } from "../workflow/lib/config/runtime.mjs";
 
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
@@ -38,7 +39,7 @@ test("store: profiles are validated before writing, comments are kept, the switc
   assert.throws(() => store.writeProfileText("fast", "dispatch: {}\n", { by: "alice" }), /exists/);
   assert.throws(() => store.writeProfileText("bad", "maintainers: [bob]\n", { by: "alice" }), /maintainers is a repository fact/);
   assert.throws(() => store.writeProfileText("bad", "dispatch:\n  maxImplementers: lots\n", { by: "alice" }), /whole number/);
-  assert.throws(() => store.writeProfileText("bad", "extends: repo:nope\n", { by: "alice" }), /no recommended profile/);
+  assert.throws(() => store.writeProfileText("bad", "extends: repo:balanced\n", { by: "alice" }), /extends is not supported; a profile is complete on its own/);
   assert.throws(() => store.profileFile("../x"), /profile name/);
   assert.equal(store.hasProfile("bad"), false);
   store.editProfile("fast", "quota.enabled", true, { by: "alice" });
@@ -107,52 +108,51 @@ test("store: the lock serializes writers and a stale lock is taken over", () => 
   assert.equal(fs.existsSync(path.join(dir, ".lock")), false);
 });
 
-test("resolve: kit -> repo -> recommended (extends) -> local profile -> runtime, with a source per value", () => {
+test("resolve: kit -> repo -> local profile -> runtime, with a source per value; a template is never a layer", () => {
   const { root, store } = setup();
   recommend(root, "claude-only", "dispatch:\n  provider: claude\n  providers: [claude]\nreview:\n  providers: [claude]\n");
-  store.writeProfileText("mine", "extends: repo:claude-only\nreport:\n  language: zh-CN\n", { by: "alice" });
+  store.writeProfileText("mine", "report:\n  language: zh-CN\n", { by: "alice" });
   store.use("mine", "alice");
   store.addRuntime({ kind: "override", key: "dispatch.maxImplementers", value: 1, until: "2026-12-06T18:00:00Z", reason: "land one", by: "alice" });
   const r = resolveConfig(store);
   assert.deepEqual(r.errors, []);
-  assert.deepEqual(r.profile, { name: "mine", chain: ["repo:claude-only", "mine"] });
+  assert.deepEqual(r.profile, { name: "mine" });
+  assert.deepEqual(r.layers.map((l) => l.layer), ["kit", "repo", "profile", "runtime"]);
   assert.equal(r.config.dispatch.maxImplementers, 1);
   assert.equal(r.config.dispatch.timeoutMinutes, 240);
   assert.equal(r.config.report.language, "zh-CN");
-  assert.deepEqual(r.config.review.providers, ["claude"]);
+  assert.deepEqual(r.config.review.providers, [], "the template's values do not apply");
   const e = explain(r, "dispatch.maxImplementers");
   assert.deepEqual(e.chain.map((s) => [s.layer, s.value]), [["kit", 5], ["repo", 4], ["runtime", 1]]);
   assert.equal(badge(e.chain.at(-1)), "override until 2026-12-06T18:00:00Z");
   assert.equal(badge(r.sources.get("report.language").at(-1)), "profile:mine");
-  assert.equal(badge(r.sources.get("dispatch.provider").at(-1)), "repo:claude-only");
   assert.equal(badge(r.sources.get("dispatch.cooldownMinutes").at(-1)), "kit");
   assert.ok(explain(r, "dispatch").leaves["dispatch.provider"]);
+  // A template resolves on its own (profile diff <name> repo:<template>).
+  assert.deepEqual(resolveConfig(store, { profile: "repo:claude-only", runtime: false }).config.review.providers, ["claude"]);
   // Another profile, without runtime, for diffs.
   assert.equal(resolveConfig(store, { profile: "mine", runtime: false }).config.dispatch.maxImplementers, 4);
   assert.notEqual(resolveConfig(store).revision, resolveConfig(store, { runtime: false }).revision);
   assert.equal(resolveConfig(store).revision, r.revision, "the revision is stable");
 });
 
-test("resolve: without an active profile the legacy personal file is the personal layer; with one it is ignored", () => {
+test("resolve: .github/apm.yml is never read; without an active profile only the kit and repository layers apply", () => {
   const { store } = setup({ personal: "dispatch:\n  maxImplementers: 2\n" });
   const r = resolveConfig(store);
-  assert.equal(r.config.dispatch.maxImplementers, 2);
-  assert.equal(r.sources.get("dispatch.maxImplementers").at(-1).layer, "legacy");
-  assert.ok(r.legacy);
+  assert.equal(r.config.dispatch.maxImplementers, 4);
+  assert.equal(r.profile, null);
+  assert.ok(!r.layers.some((l) => l.layer === "legacy"));
   store.writeProfileText("p", "dispatch:\n  maxImplementers: 3\n", { by: "alice" });
   store.use("p", "alice");
-  const r2 = resolveConfig(store);
-  assert.equal(r2.config.dispatch.maxImplementers, 3);
-  assert.ok(r2.warnings.some((w) => w.includes(".github/apm.yml is ignored while profile p is active")));
+  assert.equal(resolveConfig(store).config.dispatch.maxImplementers, 3);
 });
 
-test("resolve: a cycle in extends and an incoherent profile are errors", () => {
+test("resolve: a profile with extends (from before v2) and an incoherent profile are errors", () => {
   const { store } = setup();
   store.writeProfileText("a", "dispatch: {}\n", { by: "x" });
-  store.writeProfileText("b", "extends: a\n", { by: "x" });
-  assert.throws(() => store.editProfile("a", "extends", "b", { by: "x" }), /cycle/, "a write that makes a cycle is refused");
   fs.writeFileSync(store.profileFile("a"), "extends: b\n");
-  assert.match(resolveConfig(store, { profile: "a" }).errors.join(), /cycle/);
+  assert.match(resolveConfig(store, { profile: "a" }).errors.join(), /extends is not supported/);
+  assert.throws(() => store.editProfile("a", "extends", "b", { by: "x" }), /not a config key/);
   const { store: s2 } = setup();
   s2.writeProfileText("cb", "dispatch:\n  provider: codebuddy\n  providers: [codebuddy]\n", { by: "x" });
   assert.throws(() => s2.editProfile("cb", "dispatch.roles.verifier", ["claude"], { by: "x" }), /not in dispatch.providers/);
@@ -238,14 +238,12 @@ test("store: concurrent profile edits from several processes all land", async ()
   for (const [key] of edits) assert.match(text, new RegExp(`${key.split(".").at(-1)}:`), `${key} kept`);
 });
 
-test("resolve: a string postMerge (the brief) and a profile's postMerge mapping merge instead of replacing", () => {
+test("schema: postMerge is only the brief's path, a repository fact; there are no pipelines", () => {
   const { store } = setup({ example: "maintainers: [alice]\nlabels: []\npostMerge: docs/post-merge.md\n" });
-  store.writeProfileText("p", "postMerge:\n  env:\n    REGION: eu\n", { by: "alice" });
-  const r = resolveConfig(store, { profile: "p" });
-  assert.deepEqual(r.config.postMerge, { brief: "docs/post-merge.md", env: { REGION: "eu" } });
-  assert.equal(explain(r, "postMerge.brief").chain.at(-1).layer, "repo");
-  // A string brief in a profile is a repository fact, like postMerge.brief.
   assert.throws(() => store.writeProfileText("q", "postMerge: docs/other.md\n", { by: "alice" }), /postMerge is a repository fact/);
+  assert.equal(resolveConfig(store).config.postMerge, "docs/post-merge.md");
+  const { store: s2 } = setup({ example: "maintainers: [alice]\nlabels: []\npostMerge:\n  pipelines: []\n" });
+  assert.match(resolveConfig(s2).errors.join() + validateValue({ postMerge: { pipelines: [] } }).errors.join(), /postMerge: a string/);
 });
 
 test("actor: --by, APM_ACTOR, the first maintainer, then the OS user", () => {

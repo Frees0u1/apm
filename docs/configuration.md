@@ -2,7 +2,7 @@
 
 Settings for the workflow kit. Every key is documented in [workflow/spec/config.md](../workflow/spec/config.md). For setup steps see [setup.md](setup.md).
 
-The config is two files. **`.github/apm.example.yml` is committed**: the repository's shared settings, which CI, the board and every clone read. **`.github/apm.yml` is yours and git-ignored**: only what you choose differently (provider, models, cap, schedule, notifications, report language, identity), layered over the example. `apm-flow config` prints the result. Never commit `.github/apm.yml`; agents don't either.
+The config has two sources. **`.github/apm.example.yml` is committed**: the repository's facts and shared settings, which CI, the board and every clone read. **Your local profile** is yours and lives outside the checkout, under `~/.config/apm/repos/<owner>/<repo>/profiles/` (or `$APM_CONFIG_HOME/repos/…`), shared by every clone and worktree of the repository: only the run policy you choose differently (providers, models, capacity, schedule, quota, notifications, report language, identity), layered over the example. `apm-flow config` prints the result. `apm-flow init` creates the profile `default` and makes it active.
 
 ```yaml
 # .github/apm.example.yml (committed)
@@ -16,37 +16,40 @@ labels:                           # apm-flow init writes the full default list
 ```
 
 ```yaml
-# .github/apm.yml (yours, git-ignored)
+# ~/.config/apm/repos/<owner>/<repo>/profiles/default.yml (yours, outside the checkout)
 report: {language: zh-CN}
 dispatch: {provider: codex, maxImplementers: 3}
 designSkills: {primary: oil-ui, secondary: [oil-motion-effect]}
 ```
 
+**Coming from v1.** `.github/apm.yml` is no longer read. Without an active local profile every command stops and says so. `apm-flow migrate` imports the v1 state once: `.github/apm.yml` becomes your active profile, `PAUSED*`, provider cooldowns, `deferred.txt`, `holds/` and quota overrides become runtime entries, and agents still running in `agents.md` become runs in state `lost`, so the engine routes them. It is a dry run until `--apply`, keeps a backup and never deletes the old files. It refuses when the repository's facts (`maintainers`, `labels`, ...) are only in `.github/apm.yml`: move them into `.github/apm.example.yml` by PR first.
+
 ## Profiles, overrides and the runtime layer
 
-Run policy (providers, models, capacity, quota, review providers) can live outside the checkout, in **local profiles** under `~/.config/apm/repos/<owner>/<repo>/` (or `$APM_CONFIG_HOME/repos/…`), shared by every clone and worktree of the repository. The repository keeps its facts in `.github/apm.example.yml` and recommends profiles in `.github/apm/profiles/` (`balanced`, `claude-only`, `codebuddy-only`, `frugal`). Without a local profile, `.github/apm.yml` keeps working as before; `apm-flow migrate` proposes the move (dry run first, `--apply` to do it, and the old file is kept). It refuses when the repository's facts (`maintainers`, `labels`, ...) are only in `.github/apm.yml`: move them into `.github/apm.example.yml` by PR first. Runtime overrides, pauses and deferrals work with or without a profile.
+Exactly one local profile is active, and it is complete on its own (no `extends`). The repository may commit **templates** in `.github/apm/profiles/` (the kit ships `balanced`, `claude-only`, `codebuddy-only`, `frugal`): a template is never a layer, only a starting point you copy.
 
 ```sh
-apm-flow profile ls                         # local profiles (* active) and recommended ones
-apm-flow profile use claude-only            # one step; a local profile extending repo:claude-only is created
+apm-flow profile ls                         # local profiles (* active) and the repository's templates
+apm-flow profile new claude-only --from repo:claude-only   # copy a template into a local profile
+apm-flow profile use claude-only            # switch in one step
 apm-flow profile set claude-only dispatch.maxImplementers 3
 apm-flow profile diff claude-only repo:frugal
 apm-flow override add dispatch.maxImplementers 1 --for 2h --reason "land one at a time"
-apm-flow config explain dispatch.maxImplementers   # kit -> repo -> template -> profile -> runtime, the winner marked
+apm-flow config explain dispatch.maxImplementers   # kit -> repo -> profile -> runtime, the winner marked
 apm-flow config --sources                   # every value with the layer it came from
-apm-flow pause --reason "away" --for 3h     # dispatch stops until it expires or apm-flow resume
+apm-flow pause --reason "away" --for 3h     # nothing starts until it expires or apm-flow resume
+apm-flow pause --provider codex --for 1h    # codex gets no work; admission falls back to the next provider
 apm-flow defer 135 --reason "size it first" --until-label 'Size:*'
 apm-flow rules add "Size:S first, then M"
 apm-flow runtime ls
 apm-flow permissions ls                     # "always allow" grants, applied under every profile
-apm-flow post-merge plan 144                # the post-merge pipelines and steps PR #144 selects
 ```
 
-Every write is validated before it is written (a repository fact in a profile, or a role on a provider the profile does not allow, is refused with the reason), written atomically under a lock, and recorded in the state directory's `events.jsonl`. A damaged `runtime.json` is never overwritten: writes stop with the reason, commands that only read go on without the runtime entries and warn; fix the file or move it aside. Details: [workflow/spec/config.md](../workflow/spec/config.md#layers-profiles-and-the-runtime-layer-config-v2).
+Every write is validated before it is written (a repository fact in a profile, or a role on a provider the profile does not allow, is refused with the reason), written atomically under a lock, and recorded in the state directory's `events.jsonl`. A damaged `runtime.json` is never overwritten: writes stop with the reason, commands that only read go on without the runtime entries and warn, and the engine starts nothing until it is fixed; fix the file or move it aside. Details: [workflow/spec/config.md](../workflow/spec/config.md#layers-profiles-and-the-runtime-layer-config-v2).
 
 ## Single Claude subscription
 
-If Claude is your only worker provider, start with two concurrent implementers and one independent reviewer per PR in the second review round. Merge these settings into your existing `.github/apm.yml`.
+If Claude is your only worker provider, start with two concurrent implementers and one independent reviewer per PR in the second review round. Merge these settings into your local profile (`apm-flow profile show` prints it).
 
 ```yaml
 dispatch:

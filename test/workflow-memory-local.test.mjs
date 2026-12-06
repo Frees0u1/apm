@@ -7,6 +7,7 @@ import test from "node:test";
 import { ensureIgnored, isTracked, memoryFile } from "../workflow/lib/config.mjs";
 import { TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
+import { useLocalProfile } from "./profile-helper.mjs";
 
 const REL = path.join(".github", "apm", "verifier-memory.md");
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=octocat", "-c", "user.email=octocat@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
@@ -18,7 +19,10 @@ function repoWithWorktree() {
   git(root, "init", "-q");
   fs.mkdirSync(path.join(root, ".github"));
   const template = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
-  fs.writeFileSync(path.join(root, ".github", "apm.yml"), template.replace("[octocat]", "[alice]"));
+  fs.writeFileSync(path.join(root, ".github", "apm.example.yml"), template.replace("[octocat]", "[alice]"));
+  // A remote: every clone and worktree of the repository shares one local profile, keyed by owner/repo.
+  git(root, "remote", "add", "origin", `https://github.com/acme/${path.basename(root)}.git`);
+  useLocalProfile(root);
   git(root, "add", "-A");
   git(root, "commit", "-qm", "init");
   const tree = path.join(root, ".worktrees", "issue-1");
@@ -81,5 +85,6 @@ test("init: new memory is git-ignored; an already tracked one is left tracked", 
   git(tracked, "add", "-A");
   git(tracked, "commit", "-qm", "memory");
   assert.doesNotMatch(cli(tracked, "init", "--maintainer", "alice").stdout, /verifier-memory\.md to \.gitignore/);
-  assert.doesNotMatch(fs.readFileSync(path.join(tracked, ".gitignore"), "utf8"), /verifier-memory/);
+  const ignore = path.join(tracked, ".gitignore");
+  assert.doesNotMatch(fs.existsSync(ignore) ? fs.readFileSync(ignore, "utf8") : "", /verifier-memory/);
 });

@@ -5,5 +5,4 @@ export * from "./paths.mjs";
 export * from "./store.mjs";
 export * from "./resolve.mjs";
 export * from "./runtime.mjs";
-export * from "./postmerge.mjs";
 export * from "./migrate.mjs";

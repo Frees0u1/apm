@@ -8,7 +8,7 @@
 //   any     either (e.g. designSkills, which a repository recommends and a maintainer may change).
 // Lists replace on merge unless the node is marked `additive` (then the layers' items are concatenated, deduplicated).
 
-export const LAYERS = ["kit", "repo", "template", "profile", "legacy", "runtime"];
+export const LAYERS = ["kit", "repo", "profile", "runtime"];
 export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy"];
 export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "lander", "setup"];
 export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
@@ -16,7 +16,7 @@ export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
 export const SCHEDULE_JOBS = ["dispatch", "report", "audit"];
 export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "verdict", "area", "custom"];
-export const RUNTIME_KINDS = ["override", "pause", "providerCooldown", "hold", "fleetHold", "defer", "rule"];
+export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule"];
 
 // Review slices by domain; the first domain whose globs match a file takes it (workflow/lib/review.mjs).
 export const DEFAULT_DOMAINS = [
@@ -54,31 +54,6 @@ const providerBlockFields = {
 };
 const providerBlock = obj({ ...providerBlockFields, pools: map(obj(providerBlockFields, { open: true })) }, { open: true });
 
-// Post-merge pipelines (05-delivery-plan.md 5.4). `when` conditions all must match.
-const step = obj({
-  id: str({ min: 1, pattern: "^[A-Za-z0-9_.-]+$" }),
-  run: str({ min: 1 }),
-  cwd: str({ doc: "primary | worktree | <path>" }),
-  machine: bool({ doc: "changes this machine; a profile may skip or override it" }),
-  expect: str({ doc: "the output must contain this; {{mergedSha7}} is the merged commit" }),
-  timeoutMinutes: num({ min: 0 }),
-}, { required: ["id", "run"] });
-const pipeline = obj({
-  id: str({ min: 1, pattern: "^[A-Za-z0-9_.-]+$" }),
-  when: obj({
-    base: strOrList,
-    head: strOrList,
-    paths: list(str({ min: 1 })),
-    only: bool({ doc: "every changed file must match paths" }),
-    labels: list(str({ min: 1 })),
-    type: strOrList,
-  }),
-  exclusive: bool(),
-  steps: list(step),
-  onFailure: oneOf(["deployer", "maintainer", "ignore"]),
-  deployer: obj({ brief: str(), when: oneOf(["on-failure", "always", "never"]) }),
-}, { required: ["id"] });
-
 export const SCHEMA = obj({
   maintainers: list(str({ min: 1 }), { scope: "repo", default: [], doc: "GitHub logins whose signals count; @owner is the origin owner" }),
   identity: oneOf(["human", "app"], { scope: "policy", default: "human" }),
@@ -92,22 +67,8 @@ export const SCHEMA = obj({
   nativeStatus: bool({ scope: "repo", default: false }),
   commands: obj({ test: str({ default: "npm test" }), setup: str({ default: "" }), deploy: str({ default: "" }) }, { scope: "repo" }),
   preMerge: str({ scope: "repo", default: "" }),
-  // A Markdown brief (the format before pipelines), or the pipelines mapping: `brief` and `pipelines` are repository
-  // facts, `skip`, `env` and `overrides` belong to the local profile (machine-specific steps only).
-  postMerge: union(
-    [
-      str(),
-      obj({
-        brief: str({ scope: "repo" }),
-        pipelines: list(pipeline, { scope: "repo" }),
-        skip: list(str({ min: 1 }), { scope: "policy" }),
-        env: map(str(), { scope: "policy" }),
-        overrides: map(obj({ run: str({ min: 1 }), cwd: str(), expect: str(), timeoutMinutes: num({ min: 0 }) }), { scope: "policy" }),
-      }),
-    ],
-    // The string form is the brief's path: a repository fact, like postMerge.brief.
-    { scope: "any", default: "", stringScope: "repo" },
-  ),
+  // The lander's Markdown brief of steps after a merge (v1; landing in v2 only merges and cleans up).
+  postMerge: str({ scope: "repo", default: "" }),
   designSkills: obj({ primary: str({ default: "" }), secondary: list(str(), { default: [], max: 2 }) }, { scope: "any" }),
   schedule: obj({ jobs: list(oneOf(SCHEDULE_JOBS), { default: [] }), intervalMinutes: int({ default: 10, min: 1 }) }, { scope: "policy" }),
   review: obj(
@@ -313,11 +274,9 @@ export function misplacedKeys(value, allowed, n = SCHEMA, at = [], inherited = n
     const f = fields[k];
     if (!f) continue;
     const scope = f.scope ?? inherited ?? "any";
-    const hasChildScopes = (f.t === "object" && Object.values(f.fields).some((x) => x.scope)) || (f.t === "union" && f.variants.some((x) => x.t === "object" && Object.values(x.fields).some((y) => y.scope)));
+    const hasChildScopes = f.t === "object" && Object.values(f.fields).some((x) => x.scope);
     if (hasChildScopes && isObj(v)) out.push(...misplacedKeys(v, allowed, f, [...at, k], scope));
-    else if (f.stringScope && typeof v === "string") {
-      if (!allowed.includes(f.stringScope)) out.push(joinKey([...at, k]));
-    } else if (scope !== "any" && !allowed.includes(scope)) out.push(joinKey([...at, k]));
+    else if (scope !== "any" && !allowed.includes(scope)) out.push(joinKey([...at, k]));
   }
   return out;
 }
@@ -347,36 +306,6 @@ export function coherence(config) {
       if (parseOnly.has(base(t))) errors.push(`review.providers: "${t}" is parseOnly and never receives work`);
       else if (Array.isArray(d.providers) && d.providers.length && !inAllowed(t)) errors.push(`review.providers: "${t}" is not in dispatch.providers (${d.providers.join(", ")})`);
     }
-  const pm = config?.postMerge;
-  if (isObj(pm) && Array.isArray(pm.pipelines)) {
-    const ids = new Set();
-    const steps = new Map();
-    for (const p of pm.pipelines) {
-      if (!isObj(p)) continue;
-      if (ids.has(p.id)) errors.push(`postMerge.pipelines: duplicate id "${p.id}"`);
-      ids.add(p.id);
-      const seen = new Set();
-      for (const s of Array.isArray(p.steps) ? p.steps : []) {
-        if (!isObj(s)) continue;
-        if (seen.has(s.id)) errors.push(`postMerge.pipelines.${p.id}: duplicate step id "${s.id}"`);
-        seen.add(s.id);
-        steps.set(`${p.id}.${s.id}`, s);
-        steps.set(s.id, steps.has(s.id) ? null : s);
-      }
-    }
-    for (const id of Array.isArray(pm.skip) ? pm.skip : []) {
-      const s = steps.get(id);
-      if (s === undefined) errors.push(`postMerge.skip: no step "${id}"`);
-      else if (s === null) errors.push(`postMerge.skip: "${id}" names steps in several pipelines; use <pipeline>.<step>`);
-      else if (s.machine !== true) errors.push(`postMerge.skip: "${id}" is not a machine step; only steps marked machine: true can be skipped`);
-    }
-    for (const id of Object.keys(isObj(pm.overrides) ? pm.overrides : {})) {
-      const s = steps.get(id);
-      if (s === undefined) errors.push(`postMerge.overrides: no step "${id}"`);
-      else if (s === null) errors.push(`postMerge.overrides: "${id}" names steps in several pipelines; use <pipeline>.<step>`);
-      else if (s.machine !== true) errors.push(`postMerge.overrides: "${id}" is not a machine step; only steps marked machine: true can be overridden`);
-    }
-  }
   return errors;
 }
 
@@ -442,7 +371,7 @@ export const RUNTIME_ENTRY = obj({
 });
 
 // Per-kind required fields, beyond id, kind, at and by.
-export const RUNTIME_REQUIRED = { override: ["key", "value"], pause: [], providerCooldown: ["provider", "until"], hold: [], fleetHold: [], defer: ["issue"], rule: ["text"] };
+export const RUNTIME_REQUIRED = { override: ["key", "value"], pause: [], hold: [], defer: ["issue"], rule: ["text"] };
 
 export function validateRuntimeEntry(e) {
   const { errors } = validateValue(e, RUNTIME_ENTRY, ["runtime"]);

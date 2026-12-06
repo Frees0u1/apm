@@ -9,6 +9,7 @@ import { appChecks, botRecommendation, runDoctor } from "../workflow/lib/doctor.
 import { runAgent } from "../workflow/lib/dispatch.mjs";
 import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, isAgentSession, isWrapperDir, nextIdentityStep, paseoLaunchPath, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
+import { useLocalProfile } from "./profile-helper.mjs";
 
 const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" });
 const keysIn = (dir) => {
@@ -268,11 +269,11 @@ test("identity wrapper: passes through in human shells and non-app repos, activa
 test("doctor: identity.wrappers distinguishes human shell from agent session", () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-doc-wrap-"));
   spawnSync("git", ["init", "-q"], { cwd: repo });
-  spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/web.git"], { cwd: repo });
+  spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/web-wrappers.git"], { cwd: repo });
   fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
   const tpl = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
   fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), tpl);
-  fs.writeFileSync(path.join(repo, ".github", "apm.yml"), "identity: app\nappSlug: my-bot\n");
+  useLocalProfile(repo, { text: "identity: app\nappSlug: my-bot\n" });
   const baseProbe = {
     run: (c) => ({ ok: true, out: c === "gh" ? "gh version 2.69.0" : "git version 2.40.0" }),
     which: () => "/opt/homebrew/bin/gh",
@@ -388,11 +389,20 @@ test("identity wrappers: work through a renamed (symlinked) kit directory and fr
   assert.doesNotMatch(r.stdout, /REAL_GH/);
 });
 
-test("identitySettings: reads only identity and appSlug, from the example under the personal file", async () => {
+test("identitySettings: reads only identity and appSlug, from the repository config under the active profile", async () => {
   const { identitySettings } = await import("../workflow/lib/config.mjs");
   const repo = skewedRepo("human");
   assert.deepEqual(identitySettings(repo), { identity: "human" });
   fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), "labels: not-even-a-list\nidentity: app\n");
   assert.equal(identitySettings(repo).identity, "app");
   assert.equal(identitySettings(fs.mkdtempSync(path.join(os.tmpdir(), "apm-empty-"))), null);
+  // The active local profile is the layer above; a v1 .github/apm.yml is not read.
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "apm-idprof-"));
+  spawnSync("git", ["init", "-q"], { cwd: other });
+  fs.mkdirSync(path.join(other, ".github"));
+  fs.writeFileSync(path.join(other, ".github", "apm.example.yml"), "identity: human\n");
+  fs.writeFileSync(path.join(other, ".github", "apm.yml"), "identity: app\n");
+  assert.equal(identitySettings(other).identity, "human");
+  useLocalProfile(other, { text: "identity: app\nappSlug: bot\n" });
+  assert.equal(identitySettings(other).identity, "app");
 });

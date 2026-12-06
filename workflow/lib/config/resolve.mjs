@@ -1,7 +1,7 @@
-// The effective config with a source per value (04 4.3): kit defaults -> repository config -> recommended profiles
-// (through extends) -> the active local profile -> runtime overrides. Mappings merge key by key; lists and values
-// replace, unless the schema marks a list additive. Without an active local profile, the legacy personal file
-// (.github/apm.yml) takes the profile's place, so a machine that has not migrated works as before.
+// The effective config with a source per value (04 4.3): kit defaults -> repository config -> the active local profile
+// -> runtime overrides. Mappings merge key by key; lists and values replace, unless the schema marks a list additive.
+// A profile is complete on its own: templates (.github/apm/profiles/) are only copied by `profile new --from`, never
+// merged. The v1 personal file (.github/apm.yml) is never read here; `apm-flow migrate` imports it once.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,6 +9,7 @@ import { coherence, joinKey, kitDefaults, misplacedKeys, nodeAt, splitKey, valid
 import { parseYamlFile, validateProfile } from "./store.mjs";
 
 export const EXAMPLE_PATH = ".github/apm.example.yml";
+// The v1 personal file: read only by apm-flow migrate.
 export const CONFIG_PATH = ".github/apm.yml";
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -60,7 +61,7 @@ export function setIn(obj, at, value) {
 const stable = (v) => (Array.isArray(v) ? `[${v.map(stable).join(",")}]` : isObj(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}` : JSON.stringify(v));
 export const revisionOf = (config) => crypto.createHash("sha256").update(stable(config)).digest("hex").slice(0, 12);
 
-// The legacy personal file: this checkout's, else the primary checkout's (a linked worktree has no copy).
+// The v1 personal file: this checkout's, else the primary checkout's (a linked worktree has no copy). For migrate.
 export function legacyPersonalFile(root, primary) {
   for (const r of [root, primary].filter(Boolean)) {
     const f = path.join(r, CONFIG_PATH);
@@ -69,31 +70,11 @@ export function legacyPersonalFile(root, primary) {
   return null;
 }
 
-// The profile chain for a name, base first: [{kind, name, file, raw}]. Throws on a missing profile or a cycle.
-export function profileChain(store, ref) {
-  const chain = [];
-  const seen = new Set();
-  let next = ref;
-  while (next) {
-    if (seen.has(next)) throw new Error(`profile ${ref}: extends forms a cycle (${[...seen, next].join(" -> ")})`);
-    seen.add(next);
-    const p = store.readRef(next);
-    chain.unshift(p);
-    next = typeof p.raw.extends === "string" ? p.raw.extends : null;
-  }
-  return chain;
-}
-
-const withoutExtends = (raw) => {
-  const { extends: _e, ...rest } = raw;
-  return rest;
-};
-
-// Returns { config, sources, layers, profile, legacy, warnings, errors, revision }.
-//   includeKit: start from the kit defaults (false gives the old overlay of files only, for loadConfig).
-//   profile: resolve this local profile (or repo:<name>) instead of the active one; null for none (repo only).
+// Returns { config, sources, layers, profile, warnings, errors, revision }.
+//   includeKit: start from the kit defaults (false: the files only, for loadConfig, which fills defaults itself).
+//   profile: resolve this local profile (or a template, repo:<name>) instead of the active one; null for none.
 //   runtime: apply runtime overrides (default true).
-export function resolveConfig(store, { includeKit = true, profile, runtime = true, primary = null } = {}) {
+export function resolveConfig(store, { includeKit = true, profile, runtime = true } = {}) {
   const config = {};
   const sources = new Map();
   const layers = [];
@@ -101,7 +82,7 @@ export function resolveConfig(store, { includeKit = true, profile, runtime = tru
   const errors = [];
   const add = (raw, src) => {
     layers.push(src);
-    mergeInto(config, sources, liftPostMerge(config, sources, raw), src);
+    mergeInto(config, sources, raw, src);
   };
   if (includeKit) add(kitDefaults(), { layer: "kit" });
 
@@ -110,30 +91,18 @@ export function resolveConfig(store, { includeKit = true, profile, runtime = tru
 
   const active = profile === undefined ? store.active() : profile;
   let profileInfo = null;
-  let legacy = null;
   if (active) {
-    let chain = [];
     try {
-      chain = profileChain(store, active);
-    } catch (e) {
-      errors.push(e.message);
-    }
-    for (const p of chain) {
-      const label = p.kind === "template" ? `recommended profile ${p.name}` : `profile ${p.name}`;
+      const p = store.readRef(active);
+      const label = p.kind === "template" ? `template ${p.name}` : `profile ${p.name}`;
       const v = validateProfile(p.raw, label);
       errors.push(...v.errors);
       warnings.push(...v.warnings);
-      add(withoutExtends(p.raw), { layer: p.kind, profile: p.name, file: p.file });
+      add(p.raw, { layer: "profile", profile: p.kind === "template" ? `repo:${p.name}` : p.name, file: p.file });
+    } catch (e) {
+      errors.push(e.message);
     }
-    profileInfo = { name: active, chain: chain.map((p) => (p.kind === "template" ? `repo:${p.name}` : p.name)) };
-    const lf = profile === undefined ? legacyPersonalFile(store.root, primary) : null;
-    if (lf) warnings.push(`${CONFIG_PATH} is ignored while profile ${active} is active (apm-flow migrate moved it; delete it when you are sure)`);
-  } else if (profile === undefined) {
-    const lf = legacyPersonalFile(store.root, primary);
-    if (lf) {
-      legacy = lf;
-      add(parseYamlFile(lf, CONFIG_PATH), { layer: "legacy", file: lf });
-    }
+    profileInfo = { name: active };
   }
 
   if (runtime) applyOverrides(store, config, { sources, layers, warnings });
@@ -141,7 +110,7 @@ export function resolveConfig(store, { includeKit = true, profile, runtime = tru
   const effective = validateValue(config);
   warnings.push(...effective.warnings.filter((w) => !warnings.some((x) => x.endsWith(w))));
   errors.push(...coherence(config));
-  return { config, sources, layers, profile: profileInfo, legacy, warnings: [...new Set(warnings)], errors: [...new Set(errors)], revision: revisionOf(config) };
+  return { config, sources, layers, profile: profileInfo, warnings: [...new Set(warnings)], errors: [...new Set(errors)], revision: revisionOf(config) };
 }
 
 // Applies the active runtime overrides to config in place (the last layer). An unreadable runtime.json and a key that
@@ -163,28 +132,9 @@ export function applyOverrides(store, config, { sources = new Map(), layers = []
     layers.push(src);
     const wrapped = {};
     setIn(wrapped, e.key, e.value);
-    mergeInto(config, sources, liftPostMerge(config, sources, wrapped), src);
+    mergeInto(config, sources, wrapped, src);
   }
   return { config, warnings };
-}
-
-// postMerge is a brief's path (a string) or a mapping {brief, pipelines, skip, env, overrides}. When a layer and
-// what lies below it use different forms, the string becomes {brief}, so a profile's postMerge.skip keeps the
-// repository's brief and a later brief keeps the pipelines. Returns the layer's raw, adjusted (acc is changed in place).
-export function liftPostMerge(acc, sources, raw) {
-  if (!isObj(raw) || raw.postMerge === undefined) return raw;
-  const below = acc.postMerge;
-  const top = raw.postMerge;
-  if (typeof below === "string" && isObj(top)) {
-    acc.postMerge = { brief: below };
-    if (sources?.has("postMerge")) {
-      sources.set("postMerge.brief", sources.get("postMerge"));
-      sources.delete("postMerge");
-    }
-    return raw;
-  }
-  if (isObj(below) && typeof top === "string") return { ...raw, postMerge: { brief: top } };
-  return raw;
 }
 
 // The chain of values for a key, base layer first, the winner last: [{layer, file, profile, value, until, by, ...}].
@@ -207,10 +157,10 @@ export function sourceBadges(resolved) {
   }
   return out;
 }
-export const badge = (s) => (s.layer === "runtime" ? `override${s.until ? ` until ${s.until}` : ""}` : s.layer === "profile" ? `profile:${s.profile}` : s.layer === "template" ? `repo:${s.profile}` : s.layer);
+export const badge = (s) => (s.layer === "runtime" ? `override${s.until ? ` until ${s.until}` : ""}` : s.layer === "profile" ? `profile:${s.profile}` : s.layer);
 
 // Checks the layers a maintainer writes, each on its own (for apm-flow config check): every profile, every
-// recommended profile, the repository config (run-policy keys there are recommendations, so only types count).
+// template, the repository config (run-policy keys there are recommendations, so only types count).
 export function checkAll(store) {
   const errors = [];
   const warnings = [];
@@ -225,9 +175,9 @@ export function checkAll(store) {
       errors.push(e.message);
     }
   }
-  for (const p of store.recommended()) {
+  for (const p of store.templates()) {
     try {
-      const v = validateProfile(parseYamlFile(p.file), `recommended profile ${p.name}`);
+      const v = validateProfile(parseYamlFile(p.file), `template ${p.name}`);
       errors.push(...v.errors);
       warnings.push(...v.warnings);
     } catch (e) {
@@ -237,7 +187,7 @@ export function checkAll(store) {
   for (const name of store.localProfiles()) {
     try {
       const r = resolveConfig(store, { profile: name, runtime: false });
-      errors.push(...r.errors.map((e) => (e.startsWith("profile") || e.startsWith("recommended") ? e : `profile ${name}: ${e}`)));
+      errors.push(...r.errors.map((e) => (e.startsWith("profile") ? e : `profile ${name}: ${e}`)));
     } catch (e) {
       errors.push(e.message);
     }

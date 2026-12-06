@@ -24,7 +24,7 @@ When something needs you, it stops with `STOP` and says exactly what to do. Do i
 When it passes, it ends with **What is left**, only the items that apply, in order:
 1. Restart your agent sessions, so they load the new skills.
 2. In a new session, say "Run the apm-setup skill". It confirms the repository's settings with you and fills in the verifier memory from your `AGENTS.md`.
-3. Commit the new `.github` files on a branch and open a PR; the apm-setup skill does this. Your own `.github/apm.yml` stays uncommitted.
+3. Commit the new `.github` files on a branch and open a PR; the apm-setup skill does this. Your own settings live in your local profile, outside the checkout.
 4. Optional: remove unused unlisted GitHub labels if any were kept (`apm-flow labels sync --prune`, or rerun `apm-flow setup --prune-labels`).
 5. Give your agents a [bot identity](bot-identity.md).
 

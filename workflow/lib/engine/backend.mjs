@@ -1,13 +1,12 @@
 // The launcher backend interface (03 sections 3.1 and 3.3). The engine core never imports Paseo: a backend is an
-// object with these methods, so the Paseo backend (W2), the process backend and the in-memory fake used by tests are
-// interchangeable.
+// object with these methods. Paseo is the only backend v2 implements (W2); the in-memory fake (backends/memory.mjs)
+// stands in for it in tests. Any other backend (a detached CLI process, a subagent inside another host) implements
+// this interface and nothing else: the engine does not change for it.
 //
-//   kind                     "paseo" | "process" | "host" | "memory"
-//   delivery                 "last-turn": the engine reads the report from lastTurn() and decides no_report itself;
-//                            "legacy": the worker posts its own report (report parse --record moves the run on)
-//   create(spec)             -> { kind, agentId?, workspaceId?, pid?, logFile? } the handle. spec: { run, title, cwd,
-//                               worktree?, provider, model, thinking, mode, prompt, labels, metadata,
-//                               idempotencyKey } (idempotencyKey = run id: a retried create returns the same agent)
+//   kind                     "paseo" | "memory" | the name of another backend
+//   create(spec)             -> { kind, agentId, workspaceId? } the handle. spec: { run, title, cwd, worktree?, provider,
+//                               model, thinking, mode, prompt, labels, metadata, idempotencyKey } (idempotencyKey = run
+//                               id: a retried create returns the same agent)
 //   list({ labels, runs })   -> [{ handle, labels, status, pendingPermissions, archived }], every agent carrying the
 //                               labels (Paseo: agents.list by label over the engine's own daemon connection).
 //                               status: "initializing" | "running" | "idle" | "error" | "closed"
@@ -15,6 +14,7 @@
 //   send(handle, text)       -> continues the agent with a message (re-ask for a report, overseer briefs)
 //   archive(handle)          -> archives the agent (after published; never autoArchive, spike S5)
 //
+// The engine always collects the report itself (lastTurn); no backend relies on a worker posting its own report.
 // Spike S1: hook events (agent.turn.after, agent.close.after) are hints only; they are lost while the plugin reloads.
 // The engine reconciles by listing agents by label on every tick, so a missed event costs one tick, not a run.
 export const BACKEND_METHODS = ["create", "list", "lastTurn", "send", "archive"];

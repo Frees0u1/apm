@@ -30,12 +30,11 @@ test("config schema: unknown keys are warnings with a suggestion, wrong types ar
   assert.deepEqual(validateValue({ providers: { claude: { someNewKey: 1, tiers: { light: "haiku" } } } }), { errors: [], warnings: [] });
 });
 
-test("config schema: postMerge is a brief path or the pipelines mapping", () => {
+test("config schema: postMerge is only the brief's path; there are no post-merge pipelines", () => {
   assert.deepEqual(validateValue({ postMerge: ".github/apm/post-merge.md" }).errors, []);
-  assert.deepEqual(validateValue({ postMerge: { pipelines: [{ id: "a", when: { base: "main" }, steps: [{ id: "x", run: "true" }] }] } }).errors, []);
-  assert.deepEqual(validateValue({ postMerge: { pipelines: [{ id: "a", steps: [{ id: "x" }] }] } }).errors, ["postMerge.pipelines[0].steps[0].run: required"]);
-  assert.ok(validateValue({ postMerge: { pipelines: [{ id: "bad id", steps: [] }] } }).errors.some((e) => e.includes("does not match")));
+  assert.deepEqual(validateValue({ postMerge: { pipelines: [] } }).errors, ["postMerge: a string, not {\"pipelines\":[]}"]);
   assert.ok(validateValue({ postMerge: 3 }).errors.length);
+  assert.equal(nodeAt("postMerge.pipelines"), null);
 });
 
 test("config schema: scopes put repository facts and run policy in their layers", () => {
@@ -43,11 +42,10 @@ test("config schema: scopes put repository facts and run policy in their layers"
   assert.equal(scopeOf("dispatch.providers"), "policy");
   assert.equal(scopeOf("review.domains"), "repo");
   assert.equal(scopeOf("review.providers"), "policy");
-  assert.equal(scopeOf("postMerge.pipelines"), "repo");
-  assert.equal(scopeOf("postMerge.skip"), "policy");
+  assert.equal(scopeOf("postMerge"), "repo");
   assert.equal(scopeOf("providers.claude.tiers.light"), "policy");
   assert.equal(nodeAt("no.such.key"), null);
-  assert.deepEqual(misplacedKeys({ maintainers: [], dispatch: { provider: "claude" }, review: { domains: [], providers: [] }, postMerge: { pipelines: [], skip: [] }, designSkills: { primary: "" } }, ["policy"]), ["maintainers", "review.domains", "postMerge.pipelines"]);
+  assert.deepEqual(misplacedKeys({ maintainers: [], dispatch: { provider: "claude" }, review: { domains: [], providers: [] }, postMerge: "docs/x.md", designSkills: { primary: "" } }, ["policy"]), ["maintainers", "review.domains", "postMerge"]);
 });
 
 test("config schema: coherence keeps roles and reviewers inside the allowed providers and parseOnly out of work", () => {
@@ -57,9 +55,6 @@ test("config schema: coherence keeps roles and reviewers inside the allowed prov
   assert.ok(coherence({ dispatch: { provider: "old", providers: ["old"] }, providers: { old: { parseOnly: true } } })[0].includes("parseOnly"));
   // No dispatch.providers: roles may name any provider (today's behavior).
   assert.deepEqual(coherence({ dispatch: { provider: "claude", roles: { reviewer: ["codex"] } } }), []);
-  const pm = { pipelines: [{ id: "p", steps: [{ id: "pull", run: "git pull" }, { id: "install", run: "npm i -g .", machine: true }] }] };
-  assert.deepEqual(coherence({ postMerge: { ...pm, skip: ["install"], overrides: { "p.install": { run: "x" } } } }), []);
-  assert.deepEqual(coherence({ postMerge: { ...pm, skip: ["pull", "nope"] } }), ['postMerge.skip: "pull" is not a machine step; only steps marked machine: true can be skipped', 'postMerge.skip: no step "nope"']);
 });
 
 test("config schema: runtime entries are typed by kind", () => {
@@ -71,6 +66,9 @@ test("config schema: runtime entries are typed by kind", () => {
   assert.deepEqual(validateRuntimeEntry({ ...base, kind: "defer", issue: 3, until: { labelled: "Size:*" } }), []);
   assert.ok(validateRuntimeEntry({ ...base, kind: "pause", until: "soon" }).some((e) => e.includes("not a time")));
   assert.ok(validateRuntimeEntry({ ...base, kind: "nope" }).length);
+  // A cooldown is a provider pause with an end; the fleet hold is gone.
+  assert.deepEqual(validateRuntimeEntry({ ...base, kind: "pause", provider: "agy", until: "2026-12-06T18:00:00Z" }), []);
+  for (const kind of ["providerCooldown", "fleetHold"]) assert.ok(validateRuntimeEntry({ ...base, kind }).length, kind);
 });
 
 test("config schema: workflow/spec/config.schema.json is generated from the schema", () => {

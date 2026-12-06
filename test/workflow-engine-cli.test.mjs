@@ -9,6 +9,7 @@ import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as signals from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
+import { useLocalProfile } from "./profile-helper.mjs";
 
 // A scratch repository, its own state directory and a gh stub that records calls and answers `[]`.
 function scratch(t) {
@@ -21,8 +22,9 @@ function scratch(t) {
   spawnSync("git", ["init", "-q"], { cwd: repo });
   fs.mkdirSync(path.join(repo, ".github"));
   const template = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
-  fs.writeFileSync(path.join(repo, ".github", "apm.yml"), template.replace("[octocat]", "[alice]"));
+  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), template.replace("[octocat]", "[alice]"));
   const env = { ...process.env, XDG_STATE_HOME: state, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  const store = useLocalProfile(repo, { env });
   delete env.PASEO_AGENT_ID;
   const runWith = (args, input = "") => {
     fs.rmSync(log, { force: true });
@@ -31,20 +33,23 @@ function scratch(t) {
   };
   const run = (...args) => runWith(args);
   const dir = run("state").stdout.trim();
-  return { repo, dir, run, runWith, slug: `local/${path.basename(repo)}` };
+  return { repo, dir, run, runWith, store, slug: `local/${path.basename(repo)}` };
 }
 
 test("cli: admit prints the decision and exits 3 when refused; it writes nothing", (t) => {
   const { dir, run } = scratch(t);
+  // A v1 PAUSED_DISPATCH is not read; the runtime layer's pause is.
+  fs.writeFileSync(path.join(dir, "PAUSED_DISPATCH"), "maintainer paused");
   const ok = run("admit", "--role", "implementer", "--issue", "12", "--dry-run");
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stdout, /^admit #12 implementer: ok on claude/);
-  fs.writeFileSync(path.join(dir, "PAUSED_DISPATCH"), "maintainer paused");
+  assert.equal(run("pause", "--reason", "maintainer paused", "--by", "alice").status, 0);
   const no = run("admit", "--role", "verifier", "--issue", "12", "--pr", "30", "--json");
   assert.equal(no.status, 3);
   const d = JSON.parse(no.stdout);
   assert.equal(d.ok, false);
-  assert.deepEqual(d.reasons, ["paused: maintainer paused"]);
+  assert.equal(d.reasons.length, 1);
+  assert.match(d.reasons[0], /^paused: maintainer paused, by alice/);
   assert.equal(d.permission.policy, "review");
   assert.equal(run("admit", "--role", "wizard", "--issue", "1").status, 2);
   assert.equal(fs.existsSync(path.join(dir, "runs")), false);
@@ -95,55 +100,52 @@ test("cli: status reads a fresh snapshot instead of listing GitHub, and lists ru
   writeSnapshot(dir, { v: 1, repo: slug, at: new Date().toISOString(), defaultBranch: "main", issues: [{ number: 4, title: "Ready one", body: "", labels: [{ name: "PendingPick" }], items: [], complete: true }], prs: [] });
   runs.createRun(dir, runs.newRun({ issue: 8, role: "implementer", run: "i8" }));
   runs.transition(dir, "i8", "starting");
-  runs.transition(dir, "i8", "running", { backend: { kind: "process", pid: 1 } });
+  runs.transition(dir, "i8", "running", { backend: { kind: "paseo", agentId: "a8" } });
   runs.transition(dir, "i8", "ended");
+  runs.createRun(dir, runs.newRun({ issue: 7, role: "implementer", run: "i7", provider: "claude" }));
+  runs.transition(dir, "i7", "starting");
+  runs.transition(dir, "i7", "running", { backend: { kind: "paseo", agentId: "a7" } });
+  // agents.md is not read: its running line is no run.
+  fs.writeFileSync(path.join(dir, "agents.md"), `#3 implementer running -> report · since ${new Date().toISOString()} · run:old\n`);
+  assert.equal(run("pause", "--provider", "codex", "--for", "1h", "--reason", "rate limited", "--by", "alice").status, 0);
   runs.transition(dir, "i8", "no_report", { note: "no apm-report block" });
   decisions.requestDecision(dir, { key: "k", question: "planner for #3 failed again.", options: [{ id: "A", label: "retry" }, { id: "C", label: "drop it" }] });
   const st = run("status", "--fast");
   assert.equal(st.status, 0, st.stderr);
   assert.match(st.stdout, /Ready {8}1 \(next: issue #4 Ready one\)/);
   assert.match(st.stdout, /Snapshot {5}\d+s old/);
+  assert.match(st.stdout, /Runs:\n {2}i7 {2}#7 implementer running · claude · agent a7/);
   assert.match(st.stdout, /Runs needing attention:\n {2}i8 {2}#8 implementer no_report/);
+  assert.match(st.stdout, /Paused:\n {2}codex: rate limited until/);
+  assert.doesNotMatch(st.stdout, /#3 implementer|No watch|Ledger healed|\[apm\] You orchestrate/);
   assert.match(st.stdout, /Open decisions:\n {2}Decision d-1: planner for #3 failed again\./);
   assert.doesNotMatch(st.calls, /issues\?state=open/);
   assert.doesNotMatch(st.calls, /pr list/);
   const js = JSON.parse(run("status", "--fast", "--json").stdout);
-  assert.equal(js.runs[0].run, "i8");
+  assert.deepEqual(js.runs.map((r) => r.run), ["i7"]);
+  assert.deepEqual(js.attention.map((r) => r.run), ["i8"]);
+  assert.match(js.paused.providers.codex, /rate limited/);
   assert.equal(js.decisions[0].id, "d-1");
   // A stale snapshot is ignored: GitHub is listed again.
   writeSnapshot(dir, { v: 1, repo: slug, at: new Date(Date.now() - 10 * 60_000).toISOString(), defaultBranch: "main", issues: [], prs: [] });
   assert.match(run("status", "--fast").calls, /issues\?state=open/);
 });
 
-test("cli: report parse --record moves a registry run (spawn's) to recorded", (t) => {
+test("cli: report parse --record (v1) never touches the run registry", (t) => {
   const { dir, runWith } = scratch(t);
   runs.createRun(dir, runs.newRun({ issue: 9, role: "implementer", run: "sp9" }));
-  runs.transition(dir, "sp9", "starting");
-  runs.transition(dir, "sp9", "running", { backend: { kind: "process", pid: 1 } });
   const msg = '```apm-report\n{"v":1,"role":"implementer","issue":9,"pr":31,"status":"awaiting-approval","next":"verify","needs":null,"summary":"ok"}\n```\n';
   const r = runWith(["report", "parse", "--record", "--number", "9", "--run", "sp9"], msg);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /#9 implementer awaiting-approval -> verify/);
-  assert.match(r.stderr, /run sp9: recorded/);
-  const rec = runs.readRun(dir, "sp9");
-  assert.equal(rec.state, "recorded");
-  assert.equal(rec.result.status, "awaiting-approval");
-  assert.equal(rec.delivery.source, "comment");
-  // An unknown run id changes nothing in the registry.
-  assert.equal(runWith(["report", "parse", "--record", "--number", "9", "--run", "zz"], msg).status, 0);
+  assert.equal(runs.readRun(dir, "sp9").state, "queued");
 });
 
-test("cli: report parse --record of an invalid report moves the registry run too (ended, then no_report on stuck)", (t) => {
-  const { dir, runWith } = scratch(t);
-  runs.createRun(dir, runs.newRun({ issue: 9, role: "implementer", run: "sp9" }));
-  runs.transition(dir, "sp9", "starting");
-  runs.transition(dir, "sp9", "running", { backend: { kind: "process", pid: 1 } });
-  const first = runWith(["report", "parse", "--record", "--issue", "9", "--role", "implementer", "--run", "sp9"], "no block here");
-  assert.equal(first.status, 1);
-  assert.match(first.stderr, /run sp9: ended/);
-  assert.equal(runs.readRun(dir, "sp9").delivery.miss, "invalid");
-  const second = runWith(["report", "parse", "--record", "--issue", "9", "--role", "implementer", "--run", "sp9"], "still nothing");
-  assert.equal(second.status, 3);
-  assert.match(second.stderr, /run sp9: no_report/);
-  assert.match(fs.readFileSync(path.join(dir, "agents.md"), "utf8"), /#9 implementer stuck -> maintainer/);
+test("cli: without an active local profile, commands say to run apm-flow migrate", (t) => {
+  const { store, run } = scratch(t);
+  fs.rmSync(store.activeFile);
+  const r = run("status", "--fast");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /no active local profile for this repository: run apm-flow migrate/);
+  assert.match(run("admit", "--role", "implementer", "--issue", "1").stderr, /apm-flow migrate/);
 });

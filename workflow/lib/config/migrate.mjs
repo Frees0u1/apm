@@ -1,6 +1,14 @@
-// apm-flow migrate (04 4.7): proposes moving today's personal .github/apm.yml into a local profile, and today's
-// hand-made state files into runtime entries. Dry run by default. With apply it writes a backup, the profile, makes it
-// active and records the runtime entries; it is safe to run twice and never deletes or edits the old files.
+// apm-flow migrate (04 4.7): the one-time import of a v1 setup into v2. Dry run by default. With apply it writes a
+// backup, the local profile (made active), the runtime entries and the run records; it is safe to run twice and never
+// deletes or edits the old files, which nothing reads afterwards.
+//   .github/apm.yml                     -> local profile `default` (run policy only), made active; without the file,
+//                                          an empty profile, so the machine has an active profile either way
+//   PAUSED_DISPATCH, PAUSED             -> pause entries (PAUSED only while its reset time is ahead)
+//   dispatch.json provider cooldowns    -> provider pause entries until the cooldown ends
+//   deferred.txt                        -> defer entries
+//   holds/                              -> hold entries (issue and PR numbers share one sequence on GitHub)
+//   override*.json (quota resume)       -> override entries turning the quota guard off until they end
+//   agents.md and previous/*/agents.md  -> run records in state lost, one per open running line
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
@@ -8,7 +16,7 @@ import { misplacedKeys } from "../../../shared/config-schema.mjs";
 import { atomicWrite, parseYamlFile } from "./store.mjs";
 import { CONFIG_PATH, EXAMPLE_PATH, legacyPersonalFile, resolveConfig } from "./resolve.mjs";
 import { validateConfig } from "../config.mjs";
-import { proposePipeline } from "./postmerge.mjs";
+import { createRun, newRun, readRun, RUN_ROLES } from "../engine/runs.mjs";
 
 // The errors the config would have once the profile is active: the repository config and the profile, checked as
 // loadConfig checks them. A repository from before the split keeps its facts (maintainers, labels, ...) only in
@@ -26,74 +34,181 @@ function effectiveErrors(store, name, raw) {
   }
 }
 
-// Returns { legacy, profile: {name, text, keys, exists, same}, facts: [keys], runtime: [entries], pipeline, notes,
-// blockers }. blockers are the reasons --apply refuses.
-export function planMigration(store, { name = "default", primary = null, stateDir = null, postMergeBrief = null } = {}) {
+const readText = (file) => {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+};
+const readJsonFile = (file) => {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+};
+const iso = (ms) => new Date(ms).toISOString();
+const PROVIDER_KEY = /^[a-z][a-z0-9-]*$/;
+
+// The runtime entries the v1 state files stand for, without those the runtime layer already has. Returns { entries,
+// notes }.
+export function runtimeFromState(stateDir, existing, now) {
+  const entries = [];
+  const notes = [];
+  const has = (pred) => existing.some(pred) || entries.some(pred);
+  const paused = readText(path.join(stateDir, "PAUSED_DISPATCH"));
+  if (paused !== null && !has((e) => e.kind === "pause" && !e.provider)) entries.push({ kind: "pause", reason: `migrated from PAUSED_DISPATCH: ${paused.trim().split("\n")[0] || "set by hand"}`.slice(0, 300) });
+  const quotaPause = readText(path.join(stateDir, "PAUSED"));
+  if (quotaPause !== null) {
+    // The quota guard writes "<written at> <why>", the why naming each provider's reset time; it cleared itself once a
+    // provider recovered, so it becomes a pause only until the latest reset time still ahead.
+    const times = [...quotaPause.matchAll(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z/g)].slice(1).map((m) => Date.parse(m[0])).filter((t) => t > now);
+    if (times.length && !has((e) => e.kind === "pause" && !e.provider)) entries.push({ kind: "pause", until: iso(Math.max(...times)), reason: `migrated from PAUSED (quota): ${quotaPause.trim().replace(/^\S+\s+/, "")}`.slice(0, 300) });
+    else if (!times.length) notes.push("PAUSED names no reset time ahead: not imported (the quota pause is over)");
+  }
+  const dispatchState = readJsonFile(path.join(stateDir, "dispatch.json"));
+  for (const [target, cd] of Object.entries(dispatchState?.providerCooldowns || {})) {
+    const until = Number(cd?.until);
+    if (!(until > now) || has((e) => e.kind === "pause" && e.provider === target)) continue;
+    entries.push({ kind: "pause", provider: target, until: iso(until), reason: `migrated cooldown: ${cd?.reason || "usage limit reached"}`.slice(0, 300) });
+  }
+  const deferred = readText(path.join(stateDir, "deferred.txt"));
+  for (const line of (deferred ?? "").split("\n")) {
+    const m = /^\s*#?(\d+)\s*(?:#\s*(.*))?$/.exec(line);
+    if (!m) continue;
+    const issue = Number(m[1]);
+    if (!has((e) => e.kind === "defer" && e.issue === issue)) entries.push({ kind: "defer", issue, reason: m[2]?.trim() || "migrated from deferred.txt" });
+  }
+  let holdFiles = [];
+  try {
+    holdFiles = fs.readdirSync(path.join(stateDir, "holds")).filter((f) => !f.endsWith(".tmp")).sort();
+  } catch {}
+  for (const f of holdFiles) {
+    const h = readJsonFile(path.join(stateDir, "holds", f));
+    const n = Number(/^#?(\d+):/.exec(String(h?.key ?? ""))?.[1]);
+    if (!n) {
+      if (h?.key) notes.push(`hold ${h.key}: names no issue or PR; not imported`);
+      continue;
+    }
+    if (h.until && !(Date.parse(h.until) > now)) continue;
+    if (has((e) => e.kind === "hold" && (e.issue === n || e.pr === n))) continue;
+    entries.push({ kind: "hold", issue: n, ...(h.until ? { until: h.until } : {}), reason: `migrated hold ${h.key}: ${h.reason || "no reason"}`.slice(0, 300) });
+  }
+  let files = [];
+  try {
+    files = fs.readdirSync(stateDir).filter((f) => /^override(-.+)?\.json$/.test(f)).sort();
+  } catch {}
+  for (const f of files) {
+    const until = Number(readJsonFile(path.join(stateDir, f))?.until);
+    if (!(until > now)) continue;
+    const provider = /^override-(.+)\.json$/.exec(f)?.[1] ?? null;
+    if (provider && !PROVIDER_KEY.test(provider)) {
+      notes.push(`${f}: not a provider name the config knows; not imported`);
+      continue;
+    }
+    const key = provider ? `quota.providers.${provider}.enabled` : "quota.enabled";
+    if (!has((e) => e.kind === "override" && e.key === key)) entries.push({ kind: "override", key, value: false, until: iso(until), reason: `migrated from ${f} (quota resume)` });
+  }
+  return { entries, notes };
+}
+
+const LINE = /^(PR #|#)(\d+) (\S+) (\S+) -> (\S+) · since (\S+)/;
+const RUN_ID = /^[\w.:-]{1,64}$/;
+
+// One run record in state lost per running line of agents.md and previous/*/agents.md, newest line per target and
+// role. A line that already has a run record (its run id, or an earlier migration) is skipped.
+export function lostRunsFromLedger(stateDir, { repo = null, now = Date.now() } = {}) {
+  const files = [path.join(stateDir, "agents.md")];
+  try {
+    for (const d of fs.readdirSync(path.join(stateDir, "previous"))) files.push(path.join(stateDir, "previous", d, "agents.md"));
+  } catch {}
+  const byKey = new Map();
+  for (const file of files) {
+    for (const line of (readText(file) ?? "").split("\n")) {
+      const m = LINE.exec(line);
+      if (!m || m[4] !== "running" || !RUN_ROLES.includes(m[3])) continue;
+      const l = { pr: m[1] === "PR #", number: Number(m[2]), role: m[3], since: m[6], id: / · id:(\S+)/.exec(line)?.[1] ?? null, provider: / · provider:(\S+)/.exec(line)?.[1] ?? null, run: / · run:(\S+)/.exec(line)?.[1] ?? null };
+      const key = `${l.pr ? "pr" : "issue"}-${l.number}-${l.role}`;
+      if (!byKey.has(key) || String(byKey.get(key).since) < String(l.since)) byKey.set(key, l);
+    }
+  }
+  const out = [];
+  for (const l of byKey.values()) {
+    const run = l.run && RUN_ID.test(l.run) ? l.run : `v1.${l.pr ? "pr" : "issue"}${l.number}.${l.role}.${String(l.since).replace(/\D/g, "").slice(0, 14)}`;
+    if (readRun(stateDir, run)) continue;
+    const record = newRun({ run, repo, issue: l.pr ? null : l.number, pr: l.pr ? l.number : null, role: l.role, provider: l.provider, startedBy: { kind: "v1" }, backend: l.id ? { kind: "v1", agentId: l.id } : null }, now);
+    record.state = "lost";
+    record.note = `imported by apm-flow migrate: running in agents.md since ${l.since}`;
+    record.times.started = Number.isNaN(Date.parse(l.since)) ? null : l.since;
+    record.times.ended = iso(now);
+    out.push(record);
+  }
+  return out;
+}
+
+// Returns { legacy, profile: {name, text, keys, exists, same}, facts: [keys], runtime: [entries], runs: [records],
+// notes, blockers }. blockers are the reasons --apply refuses.
+export function planMigration(store, { name = "default", primary = null, stateDir = null } = {}) {
   const notes = [];
   const blockers = [];
   const legacy = legacyPersonalFile(store.root, primary);
-  let profile = null;
+  const now = store.now();
   let facts = [];
+  let text;
   if (legacy) {
     const raw = parseYamlFile(legacy, CONFIG_PATH);
     facts = misplacedKeys(raw, ["policy"]);
     const doc = YAML.parseDocument(fs.readFileSync(legacy, "utf8"));
     for (const k of facts) doc.deleteIn(k.split("."));
-    doc.commentBefore = ` Local profile "${name}", migrated by apm-flow migrate from ${CONFIG_PATH} on ${new Date(store.now()).toISOString().slice(0, 10)}.\n Run policy only; repository facts belong in .github/apm.example.yml.${doc.commentBefore ? `\n${doc.commentBefore}` : ""}`;
-    const text = String(doc);
-    const exists = store.hasProfile(name);
-    const same = exists && YAML.stringify(YAML.parse(fs.readFileSync(store.profileFile(name), "utf8")) ?? {}) === YAML.stringify(YAML.parse(text) ?? {});
-    profile = { name, text, keys: Object.keys(YAML.parse(text) ?? {}), exists, same };
-    const errors = effectiveErrors(store, name, YAML.parse(text) ?? {});
-    if (errors.length) {
-      const hasExample = fs.existsSync(path.join(store.root, EXAMPLE_PATH));
-      blockers.push(
-        `with profile ${name} active the config would be invalid:\n  - ${errors.join("\n  - ")}\n  ${hasExample ? `move the repository facts it needs (${facts.join(", ") || "see above"}) into ${EXAMPLE_PATH} by PR first` : `there is no ${EXAMPLE_PATH}: move the repository facts (${facts.join(", ") || "see above"}) from ${CONFIG_PATH} into a committed ${EXAMPLE_PATH} by PR first`}, then run apm-flow migrate again`,
-      );
-    }
+    doc.commentBefore = ` Local profile "${name}", migrated by apm-flow migrate from ${CONFIG_PATH} on ${iso(now).slice(0, 10)}.\n Run policy only; repository facts belong in .github/apm.example.yml.${doc.commentBefore ? `\n${doc.commentBefore}` : ""}`;
+    text = String(doc);
     if (facts.length) notes.push(`repository facts in ${CONFIG_PATH} (${facts.join(", ")}): move them into .github/apm.example.yml by PR if they should hold for everyone; the profile leaves them out`);
-  } else notes.push(`no ${CONFIG_PATH}: nothing to move into a profile`);
+  } else {
+    text = `# Local profile ${name}: run policy for this repository on this machine (workflow/spec/config.md).\n{}\n`;
+    notes.push(`no ${CONFIG_PATH}: the profile starts empty (the repository config's values apply)`);
+  }
+  const parsed = YAML.parse(text) ?? {};
+  const exists = store.hasProfile(name);
+  // An existing profile is kept as it is when there is nothing to import into it.
+  const same = exists && (!legacy || YAML.stringify(YAML.parse(fs.readFileSync(store.profileFile(name), "utf8")) ?? {}) === YAML.stringify(parsed));
+  const profile = { name, text, keys: Object.keys(parsed), exists, same };
+  const errors = same ? [] : effectiveErrors(store, name, parsed);
+  if (errors.length) {
+    const hasExample = fs.existsSync(path.join(store.root, EXAMPLE_PATH));
+    blockers.push(
+      `with profile ${name} active the config would be invalid:\n  - ${errors.join("\n  - ")}\n  ${hasExample ? `move the repository facts it needs (${facts.join(", ") || "see above"}) into ${EXAMPLE_PATH} by PR first` : `there is no ${EXAMPLE_PATH}: move the repository facts (${facts.join(", ") || "see above"})${legacy ? ` from ${CONFIG_PATH}` : ""} into a committed ${EXAMPLE_PATH} by PR first (apm-flow init writes one)`}, then run apm-flow migrate again`,
+    );
+  }
 
-  const runtime = [];
+  let runtime = [];
+  let runs = [];
   if (stateDir && fs.existsSync(stateDir)) {
-    const existing = store.runtime();
-    const pausedFile = path.join(stateDir, "PAUSED_DISPATCH");
-    if (fs.existsSync(pausedFile) && !existing.some((e) => e.kind === "pause" && !e.provider)) {
-      const why = fs.readFileSync(pausedFile, "utf8").trim().split("\n")[0] || "PAUSED_DISPATCH";
-      runtime.push({ kind: "pause", reason: `migrated from PAUSED_DISPATCH: ${why}`.slice(0, 300) });
+    let existing = [];
+    try {
+      existing = store.runtime({ includeExpired: true });
+    } catch (e) {
+      blockers.push(e.message);
     }
-    const deferredFile = path.join(stateDir, "deferred.txt");
-    if (fs.existsSync(deferredFile))
-      for (const line of fs.readFileSync(deferredFile, "utf8").split("\n")) {
-        const m = /^\s*(\d+)\s*(?:#\s*(.*))?$/.exec(line);
-        if (!m) continue;
-        const issue = Number(m[1]);
-        if (existing.some((e) => e.kind === "defer" && e.issue === issue) || runtime.some((e) => e.issue === issue)) continue;
-        runtime.push({ kind: "defer", issue, reason: m[2]?.trim() || "migrated from deferred.txt" });
-      }
-    const kept = ["PAUSED", "holds", "acks", "dispatch.json"].filter((f) => fs.existsSync(path.join(stateDir, f)));
-    const overrides = fs.readdirSync(stateDir).filter((f) => /^override.*\.json$/.test(f));
-    if (kept.length || overrides.length) notes.push(`kept as they are, still read by the current commands: ${[...kept, ...overrides].join(", ")}`);
-    if (runtime.length) notes.push("PAUSED_DISPATCH and deferred.txt stay in place too: the runtime entries are copies, and both are read until the engine replaces them");
+    const r = runtimeFromState(stateDir, existing, now);
+    runtime = r.entries;
+    notes.push(...r.notes);
+    runs = lostRunsFromLedger(stateDir, { repo: store.slug, now });
+    if (runtime.length || runs.length) notes.push("the old state files stay in place; nothing reads them after the import");
   }
-
-  let pipeline = null;
-  if (postMergeBrief && fs.existsSync(postMergeBrief)) {
-    pipeline = proposePipeline(fs.readFileSync(postMergeBrief, "utf8"));
-    if (pipeline) notes.push(`a post-merge pipeline proposed from the commands in ${path.basename(postMergeBrief)}: confirm it, then add it under postMerge.pipelines in .github/apm.example.yml by PR (the file stays the deployer brief)`);
-  }
-  return { legacy, profile, facts, runtime, pipeline, notes, blockers };
+  return { legacy, profile, facts, runtime, runs, notes, blockers };
 }
 
 export function formatMigration(plan, { applied = false } = {}) {
   const lines = [];
-  if (plan.profile) {
-    const p = plan.profile;
+  const p = plan.profile;
+  if (p) {
     const verb = applied ? "wrote" : "would write";
-    lines.push(p.same ? `profile ${p.name}: already migrated (same content)` : p.exists ? `profile ${p.name}: exists with other content; ${applied ? "replaced (--force)" : "not replaced without --force"}` : `${verb} local profile ${p.name} from ${CONFIG_PATH} (keys: ${p.keys.join(", ") || "none"}) and make it active`);
+    const what = plan.legacy ? `from ${CONFIG_PATH} (keys: ${p.keys.join(", ") || "none"})` : "(empty)";
+    lines.push(p.same ? `profile ${p.name}: already there${plan.legacy ? " (same content)" : ""}` : p.exists ? `profile ${p.name}: exists with other content; ${applied ? "replaced (--force)" : "not replaced without --force"}` : `${verb} local profile ${p.name} ${what} and make it active`);
   }
-  for (const e of plan.runtime) lines.push(`${applied ? "recorded" : "would record"} runtime ${e.kind}${e.issue ? ` #${e.issue}` : ""}: ${e.reason}`);
-  if (plan.pipeline) lines.push(`proposed post-merge pipeline:\n${YAML.stringify({ postMerge: { pipelines: [plan.pipeline] } }).replace(/^/gm, "  ")}`);
+  for (const e of plan.runtime) lines.push(`${applied ? "recorded" : "would record"} runtime ${e.kind}${e.provider ? ` ${e.provider}` : ""}${e.issue ? ` #${e.issue}` : ""}${e.key ? ` ${e.key}=${JSON.stringify(e.value)}` : ""}${e.until ? ` until ${e.until}` : ""}: ${e.reason}`);
+  for (const r of plan.runs || []) lines.push(`${applied ? "recorded" : "would record"} run ${r.run} (${r.ref.pr ? `PR #${r.ref.pr}` : `#${r.ref.issue}`} ${r.role}) as lost`);
   for (const n of plan.notes) lines.push(`note: ${n}`);
   for (const b of plan.blockers || []) lines.push(`blocked: ${b}`);
   if (!applied && plan.blockers?.length) lines.push("Dry run: nothing written. --apply refuses until the blocks above are resolved.");
@@ -102,20 +217,26 @@ export function formatMigration(plan, { applied = false } = {}) {
 }
 
 // Applies a plan. Throws when the profile exists with other content and force is not set.
-export function applyMigration(store, plan, { by, force = false } = {}) {
+export function applyMigration(store, plan, { by, force = false, stateDir = null } = {}) {
   if (plan.blockers?.length) throw new Error(`not migrated, nothing written:\n- ${plan.blockers.join("\n- ")}`);
-  const done = { backup: null, profile: null, active: null, runtime: [] };
+  const done = { backup: null, profile: null, active: null, runtime: [], runs: [] };
   if (plan.profile && !plan.profile.same) {
     if (plan.profile.exists && !force) throw new Error(`profile ${plan.profile.name} exists with other content; rerun with --force to replace it (a backup is kept)`);
-    const stamp = new Date(store.now()).toISOString().replace(/[:.]/g, "-");
-    const backup = path.join(store.dir, "backup", `apm.yml.${stamp}`);
-    atomicWrite(backup, fs.readFileSync(plan.legacy, "utf8"));
+    const stamp = iso(store.now()).replace(/[:.]/g, "-");
+    if (plan.legacy) {
+      done.backup = path.join(store.dir, "backup", `apm.yml.${stamp}`);
+      atomicWrite(done.backup, fs.readFileSync(plan.legacy, "utf8"));
+    }
     if (plan.profile.exists) atomicWrite(path.join(store.dir, "backup", `${plan.profile.name}.yml.${stamp}`), fs.readFileSync(store.profileFile(plan.profile.name), "utf8"));
-    done.backup = backup;
     done.profile = store.writeProfileText(plan.profile.name, plan.profile.text, { by, replace: plan.profile.exists, event: "migrate.profile" });
   }
   if (plan.profile && store.active() !== plan.profile.name) done.active = store.use(plan.profile.name, by).to;
   for (const e of plan.runtime) done.runtime.push(store.addRuntime({ ...e, by }));
-  store.event("migrate", { by, profile: plan.profile?.name ?? null, runtime: done.runtime.length });
+  if (stateDir)
+    for (const r of plan.runs || []) {
+      if (readRun(stateDir, r.run)) continue;
+      done.runs.push(createRun(stateDir, r, store.now()).run);
+    }
+  store.event("migrate", { by, profile: plan.profile?.name ?? null, runtime: done.runtime.length, runs: done.runs.length });
   return done;
 }

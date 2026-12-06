@@ -7,14 +7,13 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { assertBackend, runLabels, runTitle, stateFromAgent } from "../workflow/lib/engine/backend.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
-import { processBackend } from "../workflow/lib/engine/backends/process.mjs";
+import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as signals from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { attentionRuns } from "../workflow/lib/engine/cli.mjs";
-import { acquireLease, engineStale, enqueueJobs, LEASE_MS, readHealth, readQueue, REASK, RECORD_GRACE_MS, reportMatches, tick } from "../workflow/lib/engine/tick.mjs";
-import { endedAgents, recordLine } from "../workflow/lib/report.mjs";
+import { acquireLease, engineStale, enqueueJobs, LEASE_MS, readHealth, readQueue, REASK, reportMatches, tick } from "../workflow/lib/engine/tick.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -42,7 +41,6 @@ function setup(t, { launcher = true, issues = [], prs = [] } = {}) {
 test("backend: the interface is checked; labels, title and agent status mapping", () => {
   assert.throws(() => assertBackend({ kind: "x", create() {} }), /lacks list, lastTurn, send, archive/);
   assertBackend(memoryBackend());
-  assertBackend(processBackend());
   const r = { run: "r1", repo: "acme/widgets", role: "verifier", ref: { issue: 12, pr: 144 } };
   assert.deepEqual(runLabels(r), { "apm.repo": "acme/widgets", "apm.role": "verifier", "apm.run": "r1", "apm.issue": "12", "apm.pr": "144" });
   assert.equal(runTitle(r, "Check it"), "[apm:verifier PR #144] Check it");
@@ -67,8 +65,8 @@ test("tick: ready work starts on a free slot, ends with a report, and routing st
   assert.equal(agent.labels["apm.issue"], "12");
   assert.equal(agent.spec.idempotencyKey, run.run);
   assert.equal(agent.spec.title, "[apm:implementer #12] Fix it");
-  // agents.md shows it like any running agent.
-  assert.match(fs.readFileSync(path.join(dir, "agents.md"), "utf8"), new RegExp(`#12 implementer running -> report .* run:${run.run}`));
+  // The registry is the only record: the engine writes no agents.md.
+  assert.equal(fs.existsSync(path.join(dir, "agents.md")), false);
 
   // A permission request: waiting, then running again.
   mem.ask(run.run);
@@ -93,7 +91,6 @@ test("tick: ready work starts on a free slot, ends with a report, and routing st
   assert.deepEqual(verifier.ref, { issue: 12, pr: 30 });
   assert.equal(verifier.startedBy.cause, run.run);
   assert.ok(signals.pendingSignals(dir).some((s) => s.key === `run:${run.run}:awaiting-approval`));
-  assert.match(fs.readFileSync(path.join(dir, "agents.md"), "utf8"), /#12 implementer awaiting-approval -> verify/);
   // A routed run is not routed twice.
   advance(30_000);
   await tick(engine);
@@ -164,7 +161,6 @@ test("tick: a worker that ends without a report is re-asked twice, then no_repor
   assert.equal(r.state, "no_report");
   assert.deepEqual(r.delivery.checked, ["last turn"]);
   assert.match(r.note, /no ```apm-report block/);
-  assert.match(fs.readFileSync(path.join(dir, "agents.md"), "utf8"), /#12 implementer stuck -> maintainer/);
   assert.equal(decisions.openDecisions(dir).length, 1);
 });
 
@@ -207,54 +203,26 @@ test("tick: health goes to engine.json; a failing step is recorded and the other
   assert.equal(engineStale(null), true);
 });
 
-test("process backend: liveness from the pid, the log's report only a hint, legacy delivery never declares no_report", async (t) => {
-  const { dir, engine, advance } = setup(t, { launcher: false });
-  const log = path.join(dir, "w.log");
-  fs.writeFileSync(log, "working...\n");
-  let alive = true;
-  engine.backends = { process: processBackend({ alive: () => alive }) };
-  for (const id of ["p1", "p2"]) {
-    runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: id === "p1" ? 20 : 21, role: "implementer", run: id }, engine.now()), engine.now());
-    runs.transition(dir, id, "starting", {}, engine.now());
-    runs.transition(dir, id, "running", { backend: { kind: "process", pid: 4242, logFile: id === "p1" ? log : path.join(dir, "missing.log") } }, engine.now());
-  }
-  await tick(engine);
-  assert.equal(runs.readRun(dir, "p1").state, "running");
-  alive = false;
-  fs.appendFileSync(log, report({ role: "implementer", issue: 20, pr: 60, status: "awaiting-approval", next: "verify" }));
+test("tick: a runtime pause, hold or deferral keeps ready work from starting; lifting it starts the work", async (t) => {
+  const { dir, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  engine.store = store;
+  const pause = store.addRuntime({ kind: "pause", reason: "release day", by: "alice" });
+  const t1 = await tick(engine);
+  assert.equal(t1.started.length, 0);
+  assert.match(t1.refused[0].reasons.join(), /paused: release day/);
+  store.removeRuntime(pause.id, { by: "alice" });
+  const defer = store.addRuntime({ kind: "defer", issue: 12, reason: "no size", by: "alice" });
   advance(30_000);
-  await tick(engine);
-  // A report in the log is not proof it was posted: the run stays ended until `report parse --record` confirms it.
-  const p1 = runs.readRun(dir, "p1");
-  assert.equal(p1.state, "ended");
-  assert.equal(p1.delivery.legacy, true);
-  assert.match(p1.delivery.logReport, /awaiting-approval -> verify/);
-  assert.equal(runs.readRun(dir, "p2").state, "ended");
-  assert.equal(readQueue(dir).length, 0); // nothing routed from the log
-});
-
-test("process backend: a dead worker stays flagged after a tick, and past the grace it is a signal and needs attention", async (t) => {
-  const { dir, engine, advance } = setup(t, { launcher: false });
-  engine.backends = { process: processBackend({ alive: () => false }) };
-  runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 5, role: "implementer", run: "abc123" }, engine.now()), engine.now());
-  runs.transition(dir, "abc123", "starting", {}, engine.now());
-  runs.transition(dir, "abc123", "running", { backend: { kind: "process", pid: 999999, logFile: path.join(dir, "none.log") } }, engine.now());
-  const ledger = path.join(dir, "agents.md");
-  fs.writeFileSync(ledger, recordLine("", { ref: "#5", role: "implementer", status: "running", next: "report", id: "x", provider: "claude", run: "abc123", pid: 999999 }, new Date(engine.now()).toISOString()));
-  const dead = () => false;
-  assert.deepEqual(endedAgents(fs.readFileSync(ledger, "utf8"), dead).map((a) => a.why), ["pid 999999 gone"]);
+  assert.match((await tick(engine)).refused[0].reasons.join(), /deferred: #12/);
+  store.removeRuntime(defer.id, { by: "alice" });
+  // v1 files are never read.
+  fs.writeFileSync(path.join(dir, "PAUSED_DISPATCH"), "x");
+  fs.writeFileSync(path.join(dir, "deferred.txt"), "12\n");
   advance(30_000);
-  await tick(engine);
-  assert.equal(runs.readRun(dir, "abc123").state, "ended");
-  const text = fs.readFileSync(ledger, "utf8");
-  assert.match(text, /#5 implementer running -> report .* run:abc123 · pid:999999/);
-  assert.deepEqual(endedAgents(text, dead).map((a) => a.why), ["pid 999999 gone"]);
-  assert.deepEqual(attentionRuns(runs.listRuns(dir), engine.now()), []);
-  advance(RECORD_GRACE_MS + 1000);
-  await tick(engine);
-  assert.deepEqual(attentionRuns(runs.listRuns(dir), engine.now()).map((r) => r.run), ["abc123"]);
-  assert.ok(signals.pendingSignals(dir).some((s) => s.key === "run:abc123:unrecorded"));
-  assert.match(fs.readFileSync(ledger, "utf8"), /pid:999999/);
+  assert.equal((await tick(engine)).started.length, 1);
 });
 
 test("tick: a launch whose create() throws is failed, retried within budget, then a decision (never silent)", async (t) => {
