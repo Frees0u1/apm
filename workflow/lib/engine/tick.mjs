@@ -33,10 +33,10 @@ import { recordLandings } from "./landing.mjs";
 import { briefOverseer } from "./overseer.mjs";
 import { brokerRequests } from "./permissions.mjs";
 import { readUsage, refreshQuota, usageProviderStatus } from "./quota.mjs";
-import { createRun, listRuns, newRun, readRun, transition, updateRun } from "./runs.mjs";
+import { ACTIVE_STATES, createRun, hasHandle, listRuns, newRun, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { readSnapshot, snapshotGh } from "./snapshot.mjs";
-import { ENGINE, locked, QUEUE, readJson, writeJson } from "./store.mjs";
+import { appendEvent, ENGINE, locked, QUEUE, readJson, writeJson } from "./store.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
@@ -123,6 +123,42 @@ export function adoptOrphans(engine, snap, runsList) {
     record.times.ended = new Date(now).toISOString();
     createRun(engine.dir, record, now);
     out.push({ run: record.run, issue: i.number, pr });
+  }
+  return out;
+}
+
+// A live run whose work closed under it (its PR merged or closed, its issue closed) is stopped: it can no longer
+// deliver anything, and a verifier on a merged PR or an implementer on a closed issue only spends quota. Landers end by
+// themselves (they close the work). The snapshot must show it gone for GONE_GRACE_MS (`goneAt` on the run), so a
+// snapshot that lags behind a new PR cannot stop a fresh run. The agent is archived and the run becomes `cancelled`.
+export async function stopClosedWork(engine, snap, runsList) {
+  if (!snap) return [];
+  const now = engine.now();
+  const at = Date.parse(snap.at) || now;
+  const out = [];
+  for (const r of runsList.filter((x) => ACTIVE_STATES.includes(x.state) && x.role !== "lander" && (x.ref?.issue || x.ref?.pr))) {
+    const { gone } = openTarget({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null }, snap, engine.config);
+    if (!gone) {
+      if (r.goneAt) updateRun(engine.dir, r.run, { goneAt: null }, now);
+      continue;
+    }
+    if (!r.goneAt) {
+      updateRun(engine.dir, r.run, { goneAt: new Date(at).toISOString() }, now);
+      continue;
+    }
+    if (at - Date.parse(r.goneAt) < GONE_GRACE_MS) continue;
+    let note = `stopped by the engine: ${gone}`;
+    const backend = engine.backends?.[r.backend?.kind];
+    if (backend && hasHandle(r.backend)) {
+      try {
+        await backend.archive(r.backend);
+      } catch (e) {
+        note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
+      }
+    }
+    transition(engine.dir, r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+    appendEvent(engine.dir, { kind: "run.cancel", run: r.run, by: "engine", reason: gone }, now);
+    out.push({ run: r.run, role: r.role, ref: r.ref, gone });
   }
   return out;
 }
@@ -412,6 +448,7 @@ async function tickOnce(engine) {
   // Quota from the backend's usage report: cached for admission, provider pauses written and cleared (quota.mjs).
   result.quota = await step("quota", () => refreshQuota(engine), null);
   result.orphans = await step("orphans", () => adoptOrphans(engine, snap, listRuns(engine.dir)), []);
+  result.stopped = await step("closed-work", () => stopClosedWork(engine, snap, listRuns(engine.dir)), []);
   // 3. Route.
   const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [] });
   result.routed = routed.routed;
