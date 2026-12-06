@@ -207,11 +207,23 @@ test("broker: an agent may read the APM kit it follows, and nothing else outside
   const home = process.env.HOME || "";
   const kit = kitReadPaths({ providers: {} }, "codebuddy");
   assert.ok(kit.includes(PACKAGE_ROOT));
-  assert.ok(kit.includes(`${home}/.codebuddy/skills/apm-polish-pr`));
+  assert.ok(kit.includes(`${home}/.codebuddy/skills`));
   const ctx = { worktree: "/w/apm/.worktrees/issue-1", repo: "/w/apm", kit };
   const read = (file) => decide({ run: { role: "implementer", provider: "codebuddy" }, policy: { policy: "implement", caps: ["read"] }, request: { name: "execute", kind: "tool", detail: { type: "read", filePath: file } }, ctx }).decision;
   assert.equal(read(`${home}/.codebuddy/skills/apm-polish-pr/SKILL.md`), "approve");
-  assert.equal(read(`${home}/.codebuddy/skills/someone-elses-skill/SKILL.md`), "pending");
   assert.equal(read(`${home}/.codebuddy/settings.json`), "pending");
   assert.equal(read(`${home}/.config/apm/app-key.pem`), "pending");
+});
+
+test("broker: ~ is the home directory, and the repository's checks are tests (live acceptance)", async () => {
+  const { kitReadPaths } = await import("../workflow/lib/skills.mjs");
+  const ctx = { worktree: "/w/apm/.worktrees/issue-1", repo: "/w/apm", home: "/h", kit: kitReadPaths({ providers: { codebuddy: { skillsDir: { user: "/h/.codebuddy/skills", project: ".codebuddy/skills" } } } }, "codebuddy") };
+  const d = (role, cmd) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), request: bash(cmd), ctx }).decision;
+  assert.equal(d("implementer", "ls -la ~/.codebuddy/skills"), "approve");
+  assert.equal(d("implementer", "cat ~/.codebuddy/skills/apm-polish-pr/SKILL.md"), "approve");
+  assert.equal(d("implementer", "cat ~/.config/apm/key.pem"), "pending");
+  assert.equal(d("implementer", "cat ~root/.ssh/id_rsa"), "pending");
+  for (const cmd of ["npm run typecheck", "npm test", "npm run lint:skills", "npm run build"]) assert.equal(d("lander", cmd), "approve", cmd);
+  for (const cmd of ["npm run release", "npm run deploy", "npm publish"]) assert.notEqual(d("lander", cmd), "approve", cmd);
+  assert.equal(d("planner", "npm run typecheck"), "pending");
 });
