@@ -33,6 +33,8 @@ const CLASSIFIERS = [
   [/^git branch( (-a|-r|-v|-vv|--list|--show-current|--all|--remotes|--verbose|--contains \S+|--merged( \S+)?))*$/, "read"],
   [/^git tag( (-l|--list|-n\d*|--sort=\S+|\S+\*))*$/, "read"],
   [/^git worktree list\b/, "read"],
+  // Image size and format of a screenshot (`sips -g pixelWidth file.png`); the editing flags (-s, -c, -z, --out) are not here.
+  [/^sips( -g \S+)+( \S+)+$/, "read"],
   // Read forms only: `git remote add|remove|set-url` and a `git config` that sets a value stay unclassified.
   [/^git remote( -v| --verbose| show\b| get-url\b|$)/, "read"],
   [/^git config (--get|--get-all|--get-regexp|--list|-l)\b/, "read"],
@@ -209,7 +211,7 @@ const actionFor = (request, behavior) => {
 // The units a request is judged as: one per simple command of a shell line, else the request itself. A unit carries
 // what the rules and the invariants read (rules.mjs) and `c`, the broker's own classification (null: not known).
 export function unitsOf(req, ctx) {
-  const dirs = { worktree: ctx.worktree, scratch: ctx.worktree ? path.join(ctx.worktree, ".apm", "tmp") : null };
+  const dirs = { worktree: ctx.worktree, scratch: ctx.worktree ? path.join(ctx.worktree, ".apm") : null };
   if (req.kind === "command") {
     const tree = parseCommand(req.command);
     if (!tree) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true }];

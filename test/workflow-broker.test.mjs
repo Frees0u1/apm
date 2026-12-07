@@ -402,3 +402,8 @@ test("grants v2: scoped to the repository, expiring, listed with the config sour
   assert.deepEqual(store.pruneGrants().map((g) => g.id), [week.id]);
   assert.equal(store.grants({ includeExpired: true }).length, 2);
 });
+
+test("scratch: .apm/ (tmp and outbox) is free to write, sips reads image properties only", () => {
+  for (const cmd of ["mkdir -p .apm/outbox/abc", "rm -rf .apm/outbox/abc", "rm -f .apm/pr-214-body.md", "sips -g pixelWidth -g pixelHeight .apm/tmp/a.png"]) assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  for (const cmd of ["rm -rf src", "rm -rf /tmp/x", "sips -c 100 100 .apm/tmp/a.png", "rm -rf .apm/../src"]) assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
+});
