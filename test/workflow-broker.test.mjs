@@ -356,7 +356,7 @@ test("confine: a run's compiled policy lands in its worktree as the provider's l
 
 test("rules: only exact allowed MCP tools are preapproved in Paseo's tool policy", async () => {
   const { preapprovedTools } = await import("../workflow/lib/rules.mjs");
-  assert.deepEqual(preapprovedTools([{ match: "mcp figma/whoami", decision: "allow" }, { match: "mcp figma/*", decision: "allow" }, { match: "mcp paseo/x", decision: "deny" }, { match: "test", decision: "allow" }]), ["mcp__figma__whoami"]);
+  assert.deepEqual(preapprovedTools([{ match: "mcp figma/whoami", decision: "allow" }, { match: "mcp figma/whoami", decision: "allow" }, { match: "mcp figma/*", decision: "allow" }, { match: "mcp paseo/x", decision: "deny" }, { match: "test", decision: "allow" }]), [{ kind: "mcp", server: "figma", tool: "whoami" }]);
   assert.deepEqual(preapprovedTools(undefined), []);
 });
 
