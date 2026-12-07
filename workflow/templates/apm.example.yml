@@ -120,21 +120,21 @@ review:
 # reviewer, planner, lander, setup) how much model a job needs; any value may also be a model id. `apm-flow model <issue|role>`
 # prints the model an agent starts with; an implementer revising a PR uses the issue's model, while a lander uses
 # roles.lander. Built in for claude: these tiers, models {S: standard, M: [standard, deep], L: deep, Design: deep,
-# default: M}, efforts {M: medium, ...}, roles {verifier: standard, lander: standard}. Size picks the implementer model
+# default: M}, efforts {M: medium, ...}, roles {verifier: standard, lander: light}. Size picks the implementer model
 # list, efforts the depth: unsized work runs as M (default: M names that entry), and doctor warns when models.default
 # is deeper than M. Tiers are usually a personal choice: copy what you want into your local profile.
 providers: {}
 #  claude:
 #    tiers: {light: haiku, standard: sonnet, deep: opus}
 #    models: {S: standard, M: standard, Explore: standard, Design: deep, default: M}
-#    roles: {verifier: standard, reviewer: standard, planner: deep, lander: standard, setup: light}
+#    roles: {verifier: standard, reviewer: standard, planner: deep, lander: light, setup: light}
 #    efforts: {light: low, standard: medium, deep: high, M: medium, default: medium}
 #    review: {skill: code-review, command: [claude, -p, "--model={model}", "--effort={effort}", "Review {base}...{head}, files {files}, focus {focus}"]}
 #    command: [claude, -p, "{prompt}", "--model={model}", "--effort={effort}", --dangerously-skip-permissions]
 #  agy:
 #    tiers: {light: gemini-4-carbon-low, standard: gemini-4-neon-medium, deep: gemini-4-neon-high}
 #    models: {S: [standard], M: [standard, deep], L: [gemini-4-neon-xhigh, deep], Explore: standard, Design: deep, default: M}
-#    roles: {verifier: standard, reviewer: standard, planner: deep, lander: standard, setup: light}
+#    roles: {verifier: standard, reviewer: standard, planner: deep, lander: light, setup: light}
 #  codex:            # list a provider here to make it a reviewer too; tiers name the model ids your account offers
 #    tiers: {standard: <a model id>, deep: <a larger model id>}   # replace both with real model ids
 #    models: {S: standard, M: deep, default: M}

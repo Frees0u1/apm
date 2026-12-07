@@ -79,6 +79,7 @@ test("launcher: the lander only merges and cleans up, says who authorized the me
   assert.match(p, /git reset --hard origin\/agent\/issue-12/);
   assert.match(p, /apm-flow merge-lock acquire --pr 30`\. Exit 3/);
   assert.match(p, /gh pr merge 30 --squash --match-head-commit/);
+  assert.match(p, /more than 5 files conflict/);
   assert.match(p, /apm-flow merge-lock release --pr 30/);
   assert.match(p, /"role": "lander".*status is one of done, awaiting-approval, needs-user, failed/);
   // Nothing sends it to a skill phase that deploys, runs repository steps or posts its own report.
