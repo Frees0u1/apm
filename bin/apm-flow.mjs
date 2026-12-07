@@ -25,6 +25,7 @@ import { discoverableProviders, parseTarget, providerNames, resolveProvider, rol
 import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, MODEL_ROLES, modelChoice, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
 import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
+import * as mcp from "../workflow/lib/mcp.mjs";
 import * as repos from "../workflow/lib/repos.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
@@ -116,6 +117,8 @@ Setup
                                             into runtime entries, open agents.md lines into runs in state lost; dry
                                             run unless --apply; keeps a backup and never deletes the old files
   repos [list] [--json] [--scan <dir>]...   list APM repositories on this machine from the registry and optional scan roots
+  mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe]
+                                            inventory MCP servers across APM repositories and providers with auth state
   model [<issue>|<role>] [--provider <name>] [--effort <level>] [--json]
                                             the model to start an agent with: for an issue (its implementer) or
                                             a role (verifier, reviewer, planner, lander, setup); "(default)" when none.
@@ -358,6 +361,8 @@ const FLAGS = {
   migrate: { "--apply": false, "--force": false, "--name": true, "--json": false, "--by": true },
   repos: { "--json": false, "--scan": true },
   "repos list": { "--json": false, "--scan": true },
+  mcp: { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false },
+  "mcp list": { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false },
   model: { "--provider": true, "--effort": true, "--json": false },
   skills: { "--provider": true, "--scope": true, "--force": false },
   "labels sync": { "--prune": false, "--dry-run": false },
@@ -944,6 +949,26 @@ async function main() {
       if (action !== "list" || argsLeft.length > 1) fail("repos [list] [--json] [--scan <dir>]...");
       const result = repos.discoverRepos({ scanDirs });
       return console.log(json ? JSON.stringify(result, null, 2) : repos.formatRepos(result));
+    }
+
+    case "mcp": {
+      const json = flag("--json");
+      const providers = options("--provider");
+      const repo = option("--repo", null);
+      const scanDirs = options("--scan");
+      const noProbe = flag("--no-probe");
+      const argsLeft = positional(1);
+      const action = argsLeft[0] || "list";
+      if (action !== "list" || argsLeft.length > 1) {
+        fail("mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe]");
+      }
+      const result = mcp.inventoryMcpServers({
+        providers: providers.length ? providers : undefined,
+        repo,
+        scanDirs,
+        probe: !noProbe,
+      });
+      return console.log(json ? JSON.stringify(result, null, 2) : mcp.formatMcpInventory(result));
     }
 
     case "permissions": {

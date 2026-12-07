@@ -1,0 +1,55 @@
+# MCP server inventory and authorization
+
+`apm-flow mcp list` inspects every MCP server configured across the APM repositories on your machine (`apm-flow repos`) and prints a single de-duplicated summary: each server, the provider(s) exposing it, the repositories using it, and its authorization state.
+
+`apm-flow mcp list` is read-only. It never authorizes servers, never modifies provider configs, and never prints secrets or tokens. Batch authorization (`apm-flow mcp auth`) is tracked separately in #154.
+
+## Usage
+
+```sh
+apm-flow mcp list
+apm-flow mcp list --json
+apm-flow mcp list --provider claude
+apm-flow mcp list --repo owner/repo
+apm-flow mcp list --repo /path/to/checkout
+apm-flow mcp list --scan ~/src --no-probe
+```
+
+### Flags
+
+| Flag | Meaning |
+|---|---|
+| `--json` | Emit the stable JSON schema ([spec](../workflow/spec/mcp.md#json-schema---json)). |
+| `--provider <name>` | Filter to one or more providers (`claude`, `codex`, `codebuddy`, `agy`). Repeatable or comma-separated. |
+| `--repo <slug\|path>` | Filter to one repository by slug or local checkout path. |
+| `--scan <dir>` | Also scan `<dir>` for APM repositories (same as `apm-flow repos --scan`). Repeatable. |
+| `--no-probe` | Skip live CLI probes (`claude mcp list`, `codex mcp list --json`, `gcloud`) and classify purely from config files and environment variables. |
+
+## Where each provider stores MCP servers
+
+| Provider | User scope | Local scope (per repo) | Project scope (per repo) |
+|---|---|---|---|
+| **claude** | `~/.claude.json` (`$CLAUDE_CONFIG_DIR/.claude.json`), `mcpServers` | Same file, `projects["<repo>"].mcpServers` | `<repo>/.mcp.json` |
+| **codex** | `~/.codex/config.toml` (`$CODEX_HOME/config.toml`), `[mcp_servers.<name>]` | — | `<repo>/.codex/config.toml` |
+| **codebuddy** | First existing of `~/.codebuddy/.mcp.json`, `~/.codebuddy/mcp.json`, `~/.codebuddy.json` (JSONC) | Same file, `projects["<repo>"].mcpServers` | First existing of `<repo>/.mcp.json`, `<repo>/mcp.json` (JSONC) |
+| **agy** | `~/.gemini/config/mcp_config.json`, `mcpServers` | — | `<repo>/.agents/mcp_config.json` |
+
+Shared servers (for example, the same remote URL configured in multiple repositories or across `claude`, `codex` and `codebuddy`) appear once in the summary, listing every provider and repository that uses them. Repositories with no MCP servers and malformed config files are reported separately without failing the command.
+
+## Authorization states
+
+| State | Meaning |
+|---|---|
+| `none` | Stdio server (`command`/`args`) — no login needed. |
+| `valid` | Provider probe confirms valid credentials (e.g. `claude mcp list` reports Connected, or `gcloud` confirms Google ADC for `agy`). |
+| `missing` | Login or credential is missing (unset env var in `headers` / `bearer_token_env_var` / `env_http_headers`, `claude mcp list` reports `! Needs authentication`, or missing Google ADC file). |
+| `expired` | Provider probe reports expired credentials (`token expired` / `invalid_grant`). |
+| `unknown` | Live auth state cannot be read without an agent or live connection (CodeBuddy in-session OAuth, Codex OAuth token in Keychain/credential store, `agy` non-Google remote servers, static headers whose env vars are set, or when `--no-probe` is used). |
+
+When multiple providers expose the same server with different states, the per-provider breakdown is shown beneath the server row, and the summary column rolls up to the most actionable state (`expired` > `missing` > `unknown` > `valid` > `none`).
+
+## Related documents
+
+- [MCP inventory specification](../workflow/spec/mcp.md)
+- [Explore report: how agent providers store MCP servers and their authorization](reports/mcp-authorization-model.md)
+- [Configuration and repository discovery (`apm-flow repos`)](configuration.md)
