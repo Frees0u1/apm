@@ -30,6 +30,7 @@ export function requestDecision(dir, req, now = Date.now()) {
     const seq = all.reduce((m, d) => Math.max(m, d.seq || 0), 0) + 1;
     const decision = {
       id: `d-${seq}`, seq, key: req.key, question: req.question.trim(), options, ref: req.ref ?? null, run: req.run ?? null,
+      notifyOverseer: req.notifyOverseer !== false,
       status: "open", at: new Date(now).toISOString(), answer: null,
     };
     fs.mkdirSync(path.join(dir, DECISIONS), { recursive: true });
@@ -71,7 +72,47 @@ export function markApplied(dir, id, what, now = Date.now()) {
   });
 }
 
+export function dismissRunQuotaDecisions(dir, run, reason, now = Date.now()) {
+  return locked(dir, MUTEX, () => {
+    const dismissed = [];
+    for (const decision of allDecisions(dir).filter((item) => item.status === "open" && item.run === run && item.key?.startsWith(`run:${run}:quota:`))) {
+      writeJson(fileOf(dir, decision.id), { ...decision, status: "dismissed", dismissed: { reason, at: new Date(now).toISOString() } });
+      dismissed.push(decision.id);
+    }
+    if (dismissed.length) appendEvent(dir, { kind: "decision.dismissed", ids: dismissed, run, reason }, now);
+    return dismissed;
+  });
+}
+
 export const answeredDecisions = (dir) => allDecisions(dir).filter((d) => d.status === "answered");
+
+// One-time state migration for decisions written before Resume/Restart replaced A/B/C. Runtime routing handles only
+// the current schema; the migration preserves unanswered maintainer choices without keeping legacy branches alive.
+export function migrateLegacyDecisions(dir, now = Date.now()) {
+  return locked(dir, MUTEX, () => {
+    const changed = [];
+    for (const decision of allDecisions(dir)) {
+      const ids = (decision.options ?? []).map((option) => option.id.toLowerCase());
+      if (!ids.some((id) => ["a", "b", "c"].includes(id)) || ids.some((id) => ["resume", "restart"].includes(id))) continue;
+      const options = [{ id: "resume", label: "Resume this agent" }, { id: "restart", label: "Restart with a new agent" }];
+      let next;
+      const answer = decision.answer?.option?.toLowerCase();
+      if (decision.status === "answered" && answer === "a") {
+        next = { ...decision, options, answer: { ...decision.answer, option: "resume" } };
+      } else if (decision.status === "answered" && answer === "c") {
+        next = { ...decision, status: "dismissed", dismissed: { reason: "dropped by maintainer before decision migration", at: new Date(now).toISOString() } };
+      } else if (decision.status === "answered" && answer === "b") {
+        next = { ...decision, status: "open", options, answer: null, question: `${decision.question} Your prior answer requested maintainer input; choose how to continue.` };
+      } else if (decision.status === "open") {
+        next = { ...decision, options, question: `${decision.question} Choose how to continue.` };
+      } else continue;
+      writeJson(fileOf(dir, decision.id), next);
+      changed.push(decision.id);
+    }
+    if (changed.length) appendEvent(dir, { kind: "decision.migrated", ids: changed }, now);
+    return changed;
+  });
+}
 
 // Records that the open decisions `ids` were sent to the overseer agent `agentId` (engine/overseer.mjs), so each brief
 // goes out once per agent. Returns the ids marked.

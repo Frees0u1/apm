@@ -13,7 +13,7 @@
 //                               status: "initializing" | "running" | "idle" | "error" | "closed"
 //   status(handle)           -> one agent in list()'s shape, or null when the backend has no such agent
 //   lastTurn(handle)         -> { id?, text, at } | null, the final assistant turn (the first report source)
-//   send(handle, text)       -> continues the agent with a message (re-ask for a report, overseer briefs)
+//   send(handle, text, opts?) -> continues the agent with a message (re-ask for a report, overseer briefs)
 //   respondToPermission(handle, requestId, response)
 //                            -> answers a pending permission request ({ behavior: "allow" | "deny", message? })
 //   archive(handle)          -> archives the agent (after published; never autoArchive, spike S5)
@@ -66,7 +66,7 @@ export function stateFromAgent(agent) {
   if (!agent) return "lost";
   if (agent.status === "error") return "ended";
   if (agent.pendingPermissions > 0) return "waiting";
-  if (agent.status === "running" || agent.status === "initializing") return "running";
+  if (agent.activeTurn || agent.status === "running" || agent.status === "initializing") return "running";
   if (agent.status === "idle" || agent.status === "closed" || agent.archived) return "ended";
   return null;
 }

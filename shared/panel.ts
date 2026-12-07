@@ -36,7 +36,7 @@ export const runRowSchema = z.object({
 });
 export type RunRow = z.infer<typeof runRowSchema>;
 
-export const decisionSchema = z.object({ id: z.string(), question: z.string(), options: z.array(z.object({ id: z.string(), label: z.string() })), ref, run: z.string().nullable(), at: z.string() });
+export const decisionSchema = z.object({ id: z.string(), question: z.string(), options: z.array(z.object({ id: z.string(), label: z.string() })), ref, run: z.string().nullable(), agentId: z.string().nullable().optional(), at: z.string() });
 export const askSchema = z.object({
   run: z.string(), request: z.string(), role: z.string(), provider: z.string().nullable(), model: z.string().nullable(), ref, agentId: z.string().nullable(),
   subject: z.string().nullable(), rule: z.string().nullable(), pattern: z.string().nullable(), at: z.string().nullable(),
@@ -250,7 +250,7 @@ export const refText = (r: z.infer<typeof ref> | undefined, role?: string) =>
 
 export const RUN_FILTERS = ["active", "attention", "all"] as const;
 export type RunFilter = (typeof RUN_FILTERS)[number];
-const ACTIVE = ["queued", "starting", "running", "waiting", "ended", "reported", "published"];
+const ACTIVE = ["queued", "starting", "running", "waiting", "suspended", "ended", "reported", "published"];
 export const needsAttention = (r: RunRow) => r.state === "waiting" || (["lost", "no_report", "failed"].includes(r.state) && !r.routed);
 export function filterRuns(runs: RunRow[], f: RunFilter): RunRow[] {
   if (f === "all") return runs;
@@ -265,6 +265,7 @@ export function runPill(state: string): Pill {
     case "queued": case "starting": return { word: state, icon: "Clock", family: "pendingpick" };
     case "running": return { word: "running", icon: "Activity", family: "working" };
     case "waiting": return { word: "waiting on you", icon: "Hand", family: "blocked" };
+    case "suspended": return { word: "waiting for quota", icon: "Clock", family: "pendingpick" };
     case "lost": return { word: "lost", icon: "CircleDashed", outline: "statusDanger" };
     case "no_report": return { word: "no report", icon: "FileX", outline: "statusDanger" };
     case "failed": return { word: "failed", icon: "CircleX", outline: "statusDanger" };
@@ -278,7 +279,7 @@ export const startedByText = (r: RunRow, me: string | null) =>
   !r.startedBy || r.startedBy.kind === "engine" ? "engine" : r.startedBy.by && r.startedBy.by === me ? "you" : r.startedBy.kind === "overseer" ? `overseer${r.startedBy.by ? ` ${r.startedBy.by}` : ""}` : r.startedBy.by ?? r.startedBy.kind;
 export const canRetry = (r: RunRow) => ["failed", "lost", "no_report", "cancelled"].includes(r.state);
 // Only a run that still works can be cancelled: cancelling an ended or published one would drop its report.
-export const canCancel = (r: RunRow) => ["queued", "starting", "running", "waiting"].includes(r.state);
+export const canCancel = (r: RunRow) => ["queued", "starting", "running", "waiting", "suspended"].includes(r.state);
 
 /* ---------- Settings: effective config with sources (06 section 6.4) ---------- */
 

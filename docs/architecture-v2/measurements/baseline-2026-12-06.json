@@ -1,0 +1,301 @@
+{
+  "agy_quota_sessions_by_pool": {},
+  "captured_sgt": "2026-12-07T22:13:01.534269+08:00",
+  "events_in_window": {
+    "decision": 3,
+    "decision.answer": 3,
+    "decision.applied": 3,
+    "decision.briefed": 1,
+    "legacy": 10,
+    "pause": 1,
+    "permission": 93,
+    "run": 121,
+    "run.cancel": 2,
+    "run.update": 112,
+    "signal": 38,
+    "worker.recorded": 9
+  },
+  "machine_dashboard": {
+    "agy|gemini-4-neon": {
+      "cr": 45651941,
+      "cw": 0,
+      "i": 2815964,
+      "o": 384054,
+      "r": 510,
+      "rz": 222460
+    },
+    "claude|<synthetic>": {
+      "cr": 0,
+      "cw": 0,
+      "i": 0,
+      "o": 0,
+      "r": 17,
+      "rz": 0
+    },
+    "claude|claude-haiku-5-5": {
+      "cr": 311852,
+      "cw": 217019,
+      "i": 20,
+      "o": 1033,
+      "r": 10,
+      "rz": 628
+    },
+    "claude|claude-opus-5-5": {
+      "cr": 466024373,
+      "cw": 8276760,
+      "i": 5204,
+      "o": 1974273,
+      "r": 2612,
+      "rz": 461618
+    },
+    "claude|claude-sonnet-5-5": {
+      "cr": 105032329,
+      "cw": 2310606,
+      "i": 1742,
+      "o": 323719,
+      "r": 748,
+      "rz": 66320
+    },
+    "codebuddy|deepseek-v4-flash": {
+      "cr": 205440,
+      "cw": 0,
+      "i": 50882,
+      "o": 942,
+      "r": 9,
+      "rz": 268
+    },
+    "codebuddy|deepseek-v4-pro": {
+      "cr": 311957248,
+      "cw": 0,
+      "i": 4195506,
+      "o": 1970338,
+      "r": 2183,
+      "rz": 1579431
+    },
+    "codebuddy|deepseek-v4.1-flash": {
+      "cr": 26656128,
+      "cw": 0,
+      "i": 509614,
+      "o": 230189,
+      "r": 240,
+      "rz": 166284
+    },
+    "codebuddy|glm-5.2": {
+      "cr": 23914240,
+      "cw": 0,
+      "i": 638160,
+      "o": 226381,
+      "r": 187,
+      "rz": 171172
+    },
+    "codebuddy|hy4-flash-free": {
+      "cr": 3940096,
+      "cw": 0,
+      "i": 441197,
+      "o": 31157,
+      "r": 74,
+      "rz": 21682
+    },
+    "codex|codex-auto-review": {
+      "cr": 8557952,
+      "cw": 0,
+      "i": 506044,
+      "o": 13730,
+      "r": 145,
+      "rz": 5816
+    },
+    "codex|gpt-6-luna": {
+      "cr": 11573248,
+      "cw": 0,
+      "i": 1061489,
+      "o": 26004,
+      "r": 118,
+      "rz": 10963
+    },
+    "codex|gpt-6.1-sol": {
+      "cr": 10577664,
+      "cw": 0,
+      "i": 439384,
+      "o": 20370,
+      "r": 93,
+      "rz": 2043
+    },
+    "codex|gpt-6.2-sol": {
+      "cr": 39617152,
+      "cw": 0,
+      "i": 515003,
+      "o": 60240,
+      "r": 377,
+      "rz": 4026
+    },
+    "opencode|big-pickle": {
+      "cr": 87680,
+      "cw": 0,
+      "i": 77094,
+      "o": 316,
+      "r": 10,
+      "rz": 0
+    },
+    "opencode|deepseek-v4.1-flash-free": {
+      "cr": 14796288,
+      "cw": 0,
+      "i": 887371,
+      "o": 122728,
+      "r": 204,
+      "rz": 85607
+    },
+    "opencode|flint-40b-free": {
+      "cr": 16384,
+      "cw": 0,
+      "i": 15438,
+      "o": 59,
+      "r": 2,
+      "rz": 0
+    },
+    "opencode|gemini-4-hydrogen": {
+      "cr": 0,
+      "cw": 0,
+      "i": 16488,
+      "o": 22,
+      "r": 1,
+      "rz": 20
+    },
+    "opencode|gemini-4-neon": {
+      "cr": 0,
+      "cw": 0,
+      "i": 16488,
+      "o": 28,
+      "r": 1,
+      "rz": 26
+    },
+    "opencode|hy4-flash-free": {
+      "cr": 17408,
+      "cw": 0,
+      "i": 14640,
+      "o": 38,
+      "r": 2,
+      "rz": 21
+    },
+    "opencode|iceman-free": {
+      "cr": 15360,
+      "cw": 0,
+      "i": 15610,
+      "o": 94,
+      "r": 2,
+      "rz": 65
+    },
+    "opencode|mimo-v2.6-flash-free": {
+      "cr": 36800,
+      "cw": 0,
+      "i": 28659,
+      "o": 169,
+      "r": 4,
+      "rz": 0
+    },
+    "opencode|nemotron-3.5-lightning-free": {
+      "cr": 16896,
+      "cw": 0,
+      "i": 19879,
+      "o": 71,
+      "r": 2,
+      "rz": 42
+    },
+    "opencode|nemotron-3.5-super-vl-free": {
+      "cr": 17344,
+      "cw": 0,
+      "i": 19383,
+      "o": 64,
+      "r": 2,
+      "rz": 35
+    },
+    "opencode|seaglass-alpha-free": {
+      "cr": 146944,
+      "cw": 0,
+      "i": 20466,
+      "o": 238,
+      "r": 5,
+      "rz": 204
+    },
+    "opencode|subq-savant-1.4-free": {
+      "cr": 4608,
+      "cw": 0,
+      "i": 61749,
+      "o": 249,
+      "r": 4,
+      "rz": 147
+    },
+    "opencode|tinsel-alpha-free": {
+      "cr": 0,
+      "cw": 0,
+      "i": 26821,
+      "o": 15,
+      "r": 2,
+      "rz": 0
+    }
+  },
+  "plugin_file_mtime_sgt": "2026-12-07T21:18:56.505036+08:00",
+  "window_sgt": [
+    "2026-12-06T00:00:00+08:00",
+    "2026-12-06T22:00:00+08:00"
+  ],
+  "worker_cohorts": {
+    "None|unknown|implementer": {
+      "admitted": 3,
+      "agy_mapped": 0,
+      "asks_on_admitted_runs": 0,
+      "at_capture:lost": 3,
+      "attempt_2_plus": 0
+    },
+    "agy:gemini|unknown|implementer": {
+      "admitted": 1,
+      "agy_mapped": 0,
+      "asks_on_admitted_runs": 0,
+      "at_capture:lost": 1,
+      "attempt_2_plus": 0,
+      "previously_seen_agent": 0,
+      "run_with_agent": 1
+    },
+    "claude|unknown|implementer": {
+      "admitted": 5,
+      "agy_mapped": 0,
+      "asks_on_admitted_runs": 0,
+      "at_capture:lost": 5,
+      "attempt_2_plus": 0,
+      "previously_seen_agent": 0,
+      "run_with_agent": 5
+    },
+    "claude|unknown|lander": {
+      "admitted": 3,
+      "agy_mapped": 0,
+      "asks_on_admitted_runs": 0,
+      "at_capture:lost": 3,
+      "attempt_2_plus": 0,
+      "previously_seen_agent": 0,
+      "run_with_agent": 3
+    },
+    "codebuddy|deepseek-v4-pro|implementer": {
+      "admitted": 13,
+      "agy_mapped": 0,
+      "asks_on_admitted_runs": 2,
+      "at_capture:cancelled": 2,
+      "at_capture:recorded": 11,
+      "attempt_2_plus": 1,
+      "previously_seen_agent": 0,
+      "reported": 11,
+      "result:awaiting-approval": 2,
+      "result:needs-user": 9,
+      "run_with_agent": 13,
+      "seconds_to_report_total": 11489
+    },
+    "codebuddy|unknown|lander": {
+      "admitted": 1,
+      "agy_mapped": 0,
+      "asks_on_admitted_runs": 0,
+      "at_capture:lost": 1,
+      "attempt_2_plus": 0,
+      "previously_seen_agent": 0,
+      "run_with_agent": 1
+    }
+  },
+  "worker_distinct_agent_ids": 23
+}

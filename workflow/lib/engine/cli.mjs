@@ -78,7 +78,9 @@ export function formatEngineStatus(dir, runs, now = Date.now()) {
 export function formatDecisions(dir, { all = false } = {}) {
   const ds = all ? allDecisions(dir) : openDecisions(dir);
   if (!ds.length) return all ? "no decision requests" : "no open decision requests";
-  return ds.map((d) => (d.status === "open" ? describeDecision(d) : `${d.id} ${d.status}: ${d.answer?.option}${d.answer?.note ? ` (${d.answer.note})` : ""} by ${d.answer?.by ?? "-"} · ${d.question}`)).join("\n");
+  return ds.map((d) => (d.status === "open" ? describeDecision(d) : d.status === "dismissed"
+    ? `${d.id} dismissed: ${d.dismissed?.reason ?? "resolved"} · ${d.question}`
+    : `${d.id} ${d.status}: ${d.answer?.option}${d.answer?.note ? ` (${d.answer.note})` : ""} by ${d.answer?.by ?? "-"} · ${d.question}`)).join("\n");
 }
 
 export { ACTIVE_STATES };

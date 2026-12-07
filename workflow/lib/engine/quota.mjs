@@ -148,8 +148,7 @@ export async function refreshQuota(engine) {
 }
 
 // One line per provider of the profile, for `apm-flow quota` and `overseer start`.
-export function formatQuota(config, usage, pauses = {}, now = Date.now()) {
-  const status = usageProviderStatus(config, usage, now);
+export function formatQuota(config, usage, pauses = {}, now = Date.now(), status = usageProviderStatus(config, usage, now)) {
   return profileProviders(config).map((t) => {
     const s = quotaSettingsFor(config, t);
     const c = quotaCheck(config, usage, t, s.pausePercent, now);

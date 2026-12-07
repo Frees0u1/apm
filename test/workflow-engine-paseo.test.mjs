@@ -12,6 +12,8 @@ import { connectPaseo, paseoUrl, readCredential } from "../server/paseo-connect.
 function fakeApi({ agents = [], workspaces = {}, models = { claude: [{ id: "claude-haiku-5-5" }, { id: "claude-sonnet-5-5", isDefault: true }] }, modes = { claude: [{ id: "default" }, { id: "acceptEdits" }] } } = {}) {
   const calls = [];
   const byKey = new Map();
+  const timelineHandlers = new Map();
+  const timelineHistory = new Map();
   let seq = 0;
   const newAgent = (opts, workspaceId) => {
     if (opts.idempotencyKey && byKey.has(opts.idempotencyKey)) return byKey.get(opts.idempotencyKey);
@@ -26,7 +28,8 @@ function fakeApi({ agents = [], workspaces = {}, models = { claude: [{ id: "clau
     respondToPermission: async (o) => calls.push(["permit", id, o]),
     archive: async () => calls.push(["archive", id]),
     timeline: {
-      refetch: async (o) => (calls.push(["timeline", id, o]), {
+      subscribe: (handler) => (timelineHandlers.set(id, handler), () => timelineHandlers.delete(id)),
+      refetch: async (o) => (calls.push(["timeline", id, o]), timelineHistory.get(id) ?? {
         entries: [
           { turnId: "t1", item: { type: "assistant_message", text: "old" }, timestamp: "T1" },
           { turnId: "t2", item: { type: "user_message", text: "go" }, timestamp: "T2" },
@@ -39,6 +42,10 @@ function fakeApi({ agents = [], workspaces = {}, models = { claude: [{ id: "clau
   });
   const api = {
     calls,
+    records: agents,
+    emitTimeline: (id, event) => timelineHandlers.get(id)?.({ agentId: id, event }),
+    timelineHandlers,
+    setTimeline: (id, entries) => timelineHistory.set(id, { entries }),
     agents: {
       list: async (o) => {
         calls.push(["list", o]);
@@ -69,6 +76,33 @@ const spec = (extra = {}) => ({
   provider: "claude", model: "", thinking: "medium", mode: "accept-edits", prompt: "do it", outputSchema: { type: "object" },
   labels: { "apm.repo": "acme/widgets", "apm.role": "implementer", "apm.run": "r1", "apm.issue": "12" }, metadata: { "apm.run": "r1" }, idempotencyKey: "r1",
   ...extra,
+});
+
+test("paseo: preserves the structured turn_failed signal until the next successful turn", async () => {
+  const api = fakeApi();
+  const b = paseoBackend(api);
+  const handle = await b.create(spec());
+  api.emitTimeline(handle.agentId, { type: "turn_failed", provider: "codebuddy-code", code: "-32003", error: "Quota exceeded", diagnostic: '{"statusCode":429,"category":"quota"}', turnId: "t1" });
+  const failed = await b.status(handle);
+  assert.deepEqual(failed.lastFailure, { provider: "codebuddy-code", code: "-32003", error: "Quota exceeded", diagnostic: '{"statusCode":429,"category":"quota"}', turnId: "t1" });
+  api.emitTimeline(handle.agentId, { type: "turn_completed", provider: "codebuddy-code", turnId: "t2" });
+  assert.equal((await b.status(handle)).lastFailure, null);
+  await b.archive(handle);
+  assert.equal(api.timelineHandlers.has(handle.agentId), false);
+});
+
+test("paseo: recovers provider error text from the durable timeline after missing the live event", async () => {
+  const api = fakeApi();
+  const b = paseoBackend(api);
+  const handle = await b.create(spec());
+  api.records[0].status = "error";
+  api.records[0].lastError = "Provider request failed";
+  api.setTimeline(handle.agentId, [
+    { turnId: "t1", item: { type: "error", message: 'request failed: {"statusCode":429,"category":"quota","message":"insufficient_quota"}' }, timestamp: "T1" },
+  ]);
+  const failed = await b.status(handle);
+  assert.match(failed.lastFailure.error, /insufficient_quota/);
+  assert.equal(failed.lastFailure.turnId, "t1");
 });
 
 test("paseo: create labels the agent, keys it by run, makes the worktree, never auto-archives; the schema only for Codex", async () => {
@@ -125,6 +159,7 @@ test("paseo: list by label (archived included), status, last turn, send, permiss
   const b = paseoBackend(api);
   const listed = await b.list({ labels: { "apm.repo": "acme/widgets" } });
   assert.deepEqual(listed.map((a) => [a.handle.agentId, a.status, a.pendingPermissions, a.archived]), [["a1", "running", 1, false], ["a2", "closed", 0, true]]);
+  assert.equal(api.timelineHandlers.has("a2"), false, "archived history does not keep live timeline subscriptions");
   assert.deepEqual(api.calls.find((c) => c[0] === "list")[1].filter, { labels: { "apm.repo": "acme/widgets" }, includeArchived: true, includeBackground: true });
   assert.equal((await b.status({ agentId: "a1" })).pendingPermissions, 1);
   assert.equal(await b.status({ agentId: "nope" }), null);

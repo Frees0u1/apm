@@ -17,18 +17,19 @@ import { activeOverseer, editOverseer, readOverseer } from "../overseer.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { runtimeGates } from "./admit.mjs";
-import { describeDecision, markBriefed, openDecisions } from "./decisions.mjs";
+import { answeredDecisions, describeDecision, markApplied, markBriefed, openDecisions, requestDecision } from "./decisions.mjs";
 import { NO_ISSUE_KEY, workspaceTitle } from "./backend.mjs";
 import { toPaseo } from "./models.mjs";
 import { kitReadPaths } from "../skills.mjs";
-import { profileProviders, readUsage, usageProviderStatus } from "./quota.mjs";
+import { profileProviders } from "./quota.mjs";
+import { deliverMessage, messageId, quotaRejection, readyToSend, recordQuotaRejection, recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 import { appendEvent } from "./store.mjs";
 
 export const overseerLabels = (repo) => ({ "apm.repo": repo, "apm.role": "overseer" });
-const usable = (a) => a && !a.archived && !["closed", "error"].includes(a.status);
-const busy = (a) => ["running", "initializing"].includes(a.status) || a.pendingPermissions > 0;
+const usable = (a) => a && !a.archived && a.status !== "closed";
+const busy = (a) => a.activeTurn || ["running", "initializing"].includes(a.status) || a.pendingPermissions > 0;
 
 // Ordered provider candidates for the overseer: configured overseer.provider, then planner providers, then any other
 // provider in the active profile.
@@ -40,7 +41,7 @@ export function overseerCandidates(config) {
 // over their quota pause threshold. A dispatch-wide pause never blocks the overseer.
 export function overseerAvailability(engine, now = engine.now()) {
   const ctx = runtimeGates(engine.store);
-  const statusOf = usageProviderStatus(engine.config, readUsage(engine.dir), now);
+  const statusOf = recoveryProviderStatus(engine, now);
   const pauseOf = (t) => ctx.paused?.providers?.[t] ?? ctx.paused?.providers?.[parseTarget(t).provider] ?? null;
   return (target) => !pauseOf(target) && statusOf(target).available;
 }
@@ -115,15 +116,21 @@ export async function findOverseer(engine, backend, now) {
     claim?.paseoAgentId ? { handle: { kind: backend.kind, agentId: claim.paseoAgentId }, isClaim: true } : null,
     lock?.agent?.kind === backend.kind ? { handle: lock.agent, isClaim: false } : null,
   ].filter(Boolean);
+  const listed = [];
   for (const { handle: h, isClaim } of handles) {
-    let view = null;
     try {
-      view = await backend.status(h);
-    } catch {}
-    if (usable(view)) return { handle: view.handle ?? h, view, isClaim };
+      const view = await backend.status(h);
+      if (usable(view)) return { handle: view.handle ?? h, view, isClaim };
+    } catch (error) {
+      // Listing can recover a failed point lookup. A missing item in that list does not prove a failed lookup meant deletion.
+      if (!listed.length && !isClaim) listed.push(...await backend.list({ labels: overseerLabels(engine.repo) }));
+      const exact = listed.find((view) => view.handle?.agentId === h.agentId);
+      if (usable(exact)) return { handle: exact.handle, view: exact, isClaim };
+      if (!exact) throw error;
+    }
   }
-  const listed = (await backend.list({ labels: overseerLabels(engine.repo) })).find(usable);
-  return listed ? { handle: listed.handle, view: listed, isClaim: false } : null;
+  const fallback = (listed.length ? listed : await backend.list({ labels: overseerLabels(engine.repo) })).find(usable);
+  return fallback ? { handle: fallback.handle, view: fallback, isClaim: false } : null;
 }
 
 // An overseer agent the engine runs (labelled apm.role=overseer) has no run record, so reconcile never brokers its
@@ -191,71 +198,117 @@ export async function answerOverseerPermission(engine, requestId, answer, { by, 
   return { request: requestId, answer, grant };
 }
 
-// One pass: resolve the overseer agent, then send it every open decision it has not been sent (a decision briefed to
-// an agent that is gone goes to its replacement). When an engine-owned overseer's provider is paused or out of quota
-// and another configured provider is available (or the previous engine overseer died), the engine hands off its
-// conversation context via backend.forkContext() to a replacement overseer on the available provider.
-// Returns { agentId, briefed[], created, handoff? } or { waiting: agentId } while the agent is busy, or null when
-// there is nothing to send or no backend to send it on.
+// Deliver open decisions to the existing overseer. A provider wait keeps the same owner and pending decisions.
 export async function briefOverseer(engine) {
-  const open = openDecisions(engine.dir);
-  if (!open.length) return null;
-  const kind = engine.launcher?.backend;
-  const backend = kind ? engine.backends?.[kind] : null;
+  const backend = engine.backends?.[engine.launcher?.backend];
   if (!backend) return null;
   const now = engine.now();
-  const lock = readOverseer(engine.dir);
+  let lock = readOverseer(engine.dir);
+  for (const decision of answeredDecisions(engine.dir).filter((item) => item.key?.startsWith("overseer:quota:") && !item.run)) {
+    if (decision.answer.option === "resume") {
+      editOverseer(engine.dir, (cur) => ({ ...cur, quota: cur.quota ? { ...cur.quota, manualRequested: true } : null }), now);
+      markApplied(engine.dir, decision.id, "resume-overseer", now);
+    } else if (decision.answer.option === "restart") {
+      if (lock?.agent?.agentId) {
+        try {
+          await backend.archive({ kind: lock.agent.kind, agentId: lock.agent.agentId });
+        } catch {
+          continue;
+        }
+      }
+      editOverseer(engine.dir, (cur) => ({ ...cur, agent: null, briefIntent: null, quota: null }), now);
+      markApplied(engine.dir, decision.id, "restart-overseer", now);
+    } else markApplied(engine.dir, decision.id, "ignored", now);
+    lock = readOverseer(engine.dir);
+  }
+  const open = openDecisions(engine.dir).filter((decision) => decision.notifyOverseer !== false);
+  if (!open.length) return null;
   const found = await findOverseer(engine, backend, now);
   if (found) found.view = { ...found.view, pendingPermissions: await brokerOverseer(engine, found, backend) };
+  const currentProvider = found && !found.isClaim && lock?.agent?.agentId === found.handle.agentId ? lock.agent.provider ?? null : null;
+  const priorQuota = lock?.quota?.agentId === found?.handle.agentId ? lock?.quota : null;
+  let quota = priorQuota;
+  if (currentProvider && !busy(found.view)) {
+    const turn = await backend.lastTurn(found.handle);
+    const turnKey = turn?.id ?? turn?.at ?? found.view.lastFailure?.turnId ?? found.view.updatedAt ?? null;
+    const rejected = turnKey && turnKey !== priorQuota?.turn && (quotaRejection(currentProvider, found.view.lastFailure, found.view.updatedAt, now, priorQuota?.failures) ?? quotaRejection(currentProvider, found.view.lastError, found.view.updatedAt, now, priorQuota?.failures));
+    if (rejected) {
+      recordQuotaRejection(engine.dir, rejected, now);
+      quota = { ...rejected, turn: turnKey, agentId: found.handle.agentId, observedAt: new Date(now).toISOString(), manualRequested: false };
+      editOverseer(engine.dir, (cur) => ({ ...cur, quota }), now);
+      requestDecision(engine.dir, {
+        key: `overseer:quota:${rejected.failures}`, question: `The overseer agent was rejected by ${rejected.pool} quota. Choose how to continue.`,
+        options: [{ id: "resume", label: "Resume this agent" }, { id: "restart", label: "Restart the overseer" }],
+        notifyOverseer: false,
+      }, now);
+    }
+  }
   const available = overseerAvailability(engine, now);
   const choice = overseerChoice(engine.config, { available });
-  const currentProvider = found && !found.isClaim && lock?.agent?.agentId === found.handle.agentId ? lock.agent.provider ?? null : null;
-  const needsHandoff = Boolean(found && !found.isClaim && currentProvider && !available(currentProvider) && choice.provider !== currentProvider && available(choice.provider));
-  const pending = found && !needsHandoff ? open.filter((d) => d.briefed?.agentId !== found.handle.agentId) : open;
-  if (!pending.length) return null;
-  if (found && busy(found.view)) return { waiting: found.handle.agentId };
+  const intent = found && lock?.briefIntent?.agentId === found.handle.agentId ? lock.briefIntent : null;
+  const pending = !found ? open : open.filter((d) => intent
+    ? intent.ids.includes(d.id)
+    : d.briefed?.agentId !== found.handle.agentId || (quota && d.briefed.at <= quota.observedAt));
+  if (!pending.length) {
+    if (intent) editOverseer(engine.dir, (cur) => ({ ...cur, briefIntent: null }), now);
+    return null;
+  }
+  if (found && ((!intent && busy(found.view)) || (currentProvider && !available(currentProvider) && !quota?.manualRequested) || (quota && !quota.manualRequested))) {
+    return { waiting: found.handle.agentId };
+  }
+  if (!found && !available(choice.provider)) return { waiting: null };
   const rules = activeRules(engine.store);
   const pause = activePause(engine.store);
   const liveRuns = pause ? listRuns(engine.dir).filter((r) => ACTIVE_STATES.includes(r.state)).length : 0;
   let agentId;
   let created = false;
   let handoff = null;
-  if (found && !needsHandoff) {
-    await backend.send(found.handle, overseerBrief({ repo: engine.repo, rules, decisions: pending, pause, liveRuns }));
+  if (found) {
     agentId = found.handle.agentId;
-  } else {
-    const previousHandle = needsHandoff ? found.handle : (lock?.agent?.kind === backend.kind && lock.agent.agentId ? lock.agent : null);
-    const previous = previousHandle?.agentId ?? "none";
-    let attachment = null;
-    if (previousHandle && typeof backend.forkContext === "function") {
-      try {
-        attachment = (await backend.forkContext(previousHandle)) ?? null;
-      } catch {}
+    const ids = pending.map((d) => d.id);
+    const message = intent ?? { agentId, ids, id: messageId(agentId, `brief:${quota?.turn ?? "initial"}:${ids.join(",")}`) };
+    if (!intent) {
+      if (!await readyToSend(backend, found.handle, found.view)) return { waiting: agentId };
+      editOverseer(engine.dir, (cur) => ({ ...cur, briefIntent: { ...message, sessionKey: found.view.sessionKey ?? null } }), now);
+    } else if (intent.sessionKey && found.view.sessionKey !== intent.sessionKey) {
+      return { waiting: agentId };
     }
+    try {
+      await deliverMessage(backend, found.handle, overseerBrief({ repo: engine.repo, rules, decisions: pending, pause, liveRuns }), message.id, Boolean(intent));
+    } catch (error) {
+      const rejected = currentProvider && quotaRejection(currentProvider, error, now, now, quota?.failures);
+      if (!rejected) throw error;
+      recordQuotaRejection(engine.dir, rejected, now);
+      quota = { ...rejected, turn: message.id, agentId, observedAt: new Date(now).toISOString(), manualRequested: false };
+      editOverseer(engine.dir, (cur) => ({ ...cur, briefIntent: message, quota }), now);
+      requestDecision(engine.dir, {
+        key: `overseer:quota:${rejected.failures}`, question: `The overseer agent was rejected by ${rejected.pool} quota. Choose how to continue.`,
+        options: [{ id: "resume", label: "Resume this agent" }, { id: "restart", label: "Restart the overseer" }],
+        notifyOverseer: false,
+      }, now);
+      return { waiting: agentId };
+    }
+    if (quota?.manualRequested) editOverseer(engine.dir, (cur) => ({ ...cur, briefIntent: null, quota: null }), now);
+  } else {
+    const previous = lock?.agent?.agentId ?? "none";
     const handle = await backend.create({
       run: null, title: `Overseer · ${engine.repo}`, workspaceTitle: workspaceTitle(), cwd: engine.config.root, worktree: null, worktreeKey: NO_ISSUE_KEY,
       prompt: overseerPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns }),
-      ...(attachment ? { attachments: [attachment] } : {}),
       outputSchema: null,
       provider: choice.paseo.provider, model: choice.paseo.model, thinking: choice.paseo.thinking, mode: choice.mode,
       labels: overseerLabels(engine.repo), metadata: { "apm.role": "overseer" },
-      // Retry-safe until the new agent is recorded; a replacement (after `previous` is gone or handed off) gets a new key.
       idempotencyKey: `apm-overseer:${engine.repo}:after:${previous}`,
     });
     agentId = handle.agentId;
     created = true;
-    if (needsHandoff) {
-      try {
-        await backend.archive(found.handle);
-      } catch {}
-    }
-    editOverseer(engine.dir, (cur) => ({ ...(cur || {}), agent: { kind: backend.kind, agentId, provider: choice.provider, at: new Date(now).toISOString() } }), now);
-    if (needsHandoff || attachment) {
-      const fromProvider = needsHandoff ? currentProvider : (lock?.agent?.provider ?? null);
-      handoff = { from: previous, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachment) };
-      appendEvent(engine.dir, { kind: "overseer.handoff", fromAgentId: previous, toAgentId: agentId, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachment) }, now);
+    editOverseer(engine.dir, (cur) => ({ ...cur, briefIntent: null, quota: null, agent: { kind: backend.kind, agentId, provider: choice.provider, at: new Date(now).toISOString() } }), now);
+    if (previous !== "none") {
+      const fromProvider = lock.agent.provider ?? null;
+      handoff = { from: previous, fromProvider, toProvider: choice.provider, hasContext: false };
+      appendEvent(engine.dir, { kind: "overseer.handoff", fromAgentId: previous, toAgentId: agentId, fromProvider, toProvider: choice.provider, hasContext: false, reason: "original unavailable" }, now);
     }
   }
   const briefed = markBriefed(engine.dir, pending.map((d) => d.id), agentId, now);
+  if (found) editOverseer(engine.dir, (cur) => ({ ...cur, briefIntent: null }), now);
   return { agentId, briefed, created, ...(handoff ? { handoff } : {}) };
 }

@@ -235,47 +235,36 @@ test("quota: admission's provider status, start-work threshold, pools and unknow
   assert.deepEqual(lines, ["PAUSED claude         5h 80%, 7d 20% (limit 90%) · paused: quota: 5h, by engine"]);
 });
 
-test("overseer: hands off with forkContext when its provider hits quota or is paused and another provider is available", async (t) => {
+test("overseer: waits out quota and transient status errors, then replaces only a closed agent", async (t) => {
   const { dir, mem, engine, store } = setup(t, { quota: { enabled: true, pausePercent: 90 } });
-  engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: { planner: ["claude", "codex"] } };
-  engine.config.overseer = { provider: "claude", model: "claude-opus-4-6", effort: "high" };
-
-  // Start the overseer on claude.
+  engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"] };
   const d1 = ask(dir, "run:r1:lost");
   const first = await briefOverseer(engine);
-  assert.equal(first.created, true);
-  const oldAgent = mem.agents.get(first.agentId);
-  assert.equal(oldAgent.spec.provider, "claude");
-  assert.equal(oldAgent.spec.model, "claude-opus-4-6");
-  oldAgent.turns.push({ id: "t1", text: "Checking run r1 history", at: new Date(T0).toISOString() });
-
-  // Claude is paused for quota while the overseer is still busy: waits rather than interrupting.
-  store.addRuntime({ kind: "pause", provider: "claude", reason: "quota: 5h 95% >= 90%", by: "engine" });
-  assert.deepEqual(await briefOverseer(engine), { waiting: first.agentId });
-
-  // Once idle, the engine hands off to codex with forkContext attached, drops claude's model, and archives the old agent.
-  oldAgent.status = "idle";
-  const next = await briefOverseer(engine);
-  assert.equal(next.created, true);
-  assert.notEqual(next.agentId, first.agentId);
-  assert.deepEqual(next.briefed, [d1.id]);
-  assert.deepEqual(next.handoff, { from: first.agentId, fromProvider: "claude", toProvider: "codex", hasContext: true });
-  assert.equal(oldAgent.archived, true);
-  const newAgent = mem.agents.get(next.agentId);
-  assert.equal(newAgent.spec.provider, "codex");
-  assert.equal(newAgent.spec.model, "", "fallback provider does not inherit claude's model");
-  assert.equal(newAgent.spec.attachments.length, 1);
-  assert.match(newAgent.spec.attachments[0].text, /Checking run r1 history/);
-  assert.equal(readOverseer(dir).agent.provider, "codex");
-
-  // If the new overseer dies (error), its replacement also receives forkContext.
-  newAgent.status = "error";
+  const old = mem.agents.get(first.agentId);
+  old.status = "idle";
   const d2 = ask(dir, "run:r2:lost");
-  const recovered = await briefOverseer(engine);
-  assert.equal(recovered.created, true);
-  assert.notEqual(recovered.agentId, next.agentId);
-  assert.deepEqual(recovered.briefed, [d1.id, d2.id]);
-  assert.equal(mem.agents.get(recovered.agentId).spec.attachments.length, 1);
+  const pause = store.addRuntime({ kind: "pause", provider: "claude", reason: "quota: 5h 95% >= 90%", by: "engine" });
+  assert.deepEqual(await briefOverseer(engine), { waiting: first.agentId });
+  assert.equal(overseers(mem).length, 1);
+  store.removeRuntime((entry) => entry.id === pause.id);
+  const status = mem.status;
+  const list = mem.list;
+  mem.status = () => { throw new Error("temporary status timeout"); };
+  mem.list = () => [];
+  await assert.rejects(briefOverseer(engine), /temporary status timeout/);
+  assert.equal(mem.agents.size, 1);
+  mem.status = status;
+  mem.list = list;
+  const reused = await briefOverseer(engine);
+  assert.equal(reused.agentId, first.agentId);
+  assert.deepEqual(reused.briefed, [d2.id]);
+
+  old.status = "closed";
+  const replacement = await briefOverseer(engine);
+  assert.equal(replacement.created, true);
+  assert.notEqual(replacement.agentId, first.agentId);
+  assert.deepEqual(replacement.briefed, [d1.id, d2.id]);
+  assert.equal(replacement.handoff.hasContext, false);
 });
 
 test("overseer: a maintainer's own claiming session is never replaced on provider pause", async (t) => {

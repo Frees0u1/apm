@@ -5,7 +5,7 @@
 // (GitHub unreachable) is retried on the next tick. A `done` while GitHub does not show the merge yet (merge queue,
 // auto-merge, API lag) is checked again on the next MERGE_CHECKS - 1 ticks before it becomes a not-merged signal.
 import { appendEvent, readEvents } from "./store.mjs";
-import { isActive, listRuns, updateRun } from "./runs.mjs";
+import { ownsTarget, listRuns, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 
 export const MERGE_CHECKS = 3;
@@ -74,18 +74,22 @@ export async function archiveAgents(engine, { issue = null, pr = null }) {
   const out = [];
   const spaces = new Map();
   const live = new Set();
-  for (const r of listRuns(engine.dir)) {
+  const runs = listRuns(engine.dir);
+  const ownedAgents = new Set(runs.filter(ownsTarget).map((run) => run.backend?.agentId).filter(Boolean));
+  const archivedAgents = new Set();
+  for (const r of runs) {
     const mine = (issue && r.ref?.issue === issue) || (pr && r.ref?.pr === pr);
     if (!mine) continue;
-    if (isActive(r)) {
+    if (ownsTarget(r)) {
       if (r.backend?.workspaceId) live.add(r.backend.workspaceId);
       continue;
     }
-    if (r.archived || !r.backend?.agentId) continue;
+    if (r.archived || !r.backend?.agentId || ownedAgents.has(r.backend.agentId)) continue;
     const backend = engine.backends?.[r.backend.kind];
     if (!backend) continue;
     try {
-      await backend.archive(r.backend);
+      if (!archivedAgents.has(r.backend.agentId)) await backend.archive(r.backend);
+      archivedAgents.add(r.backend.agentId);
       updateRun(engine.dir, r.run, { archived: new Date(engine.now()).toISOString() }, engine.now());
       out.push(r.run);
       if (r.backend.workspaceId) spaces.set(r.backend.workspaceId, backend);

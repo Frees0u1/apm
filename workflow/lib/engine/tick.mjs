@@ -34,12 +34,14 @@ import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree } from "./confine.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, verifierTimeouts } from "./delivery.mjs";
-import { answeredDecisions, markApplied, requestDecision } from "./decisions.mjs";
-import { recordLandings } from "./landing.mjs";
+import { answeredDecisions, dismissRunQuotaDecisions, markApplied, migrateLegacyDecisions, requestDecision } from "./decisions.mjs";
+import { archiveAgents, recordLandings } from "./landing.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { brokerRequests } from "./permissions.mjs";
-import { backlogBudget, readUsage, refreshQuota, usageProviderStatus } from "./quota.mjs";
-import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, readRun, transition, updateRun } from "./runs.mjs";
+import { approvalOf } from "./launcher.mjs";
+import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
+import { dispatchContinuation, messageId, previousImplementer, quotaRejection, recoveryProviderStatus, resumeSuspended, reusableImplementer, sessionPolicy, suspendRun } from "./recovery.mjs";
+import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { readSnapshot, snapshotGh } from "./snapshot.mjs";
 import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, writeJson } from "./store.mjs";
@@ -63,14 +65,38 @@ export async function reconcile(engine, runs) {
     if (!mine.length) continue;
     const agents = await backend.list({ labels: { "apm.repo": engine.repo }, runs: mine });
     const byRun = new Map(agents.map((a) => [a.labels?.["apm.run"], a]));
+    const byAgent = new Map(agents.map((a) => [a.handle?.agentId, a]));
     for (let r of mine) {
-      const agent = byRun.get(r.run) ?? null;
+      if (r.state === "starting" && r.session?.job) {
+        const continued = await dispatchContinuation(engine, r, backend);
+        if (continued.state !== r.state) out.push({ run: r.run, from: r.state, to: continued.state });
+        continue;
+      }
+      let agent = byAgent.get(r.backend?.agentId) ?? byRun.get(r.run) ?? null;
+      if (!agent && r.backend?.agentId) agent = await backend.status(r.backend);
+      if (!agent && r.state === "starting" && r.startIntent && engine.launcher?.backend === kind) {
+        const { job } = r.startIntent;
+        const status = recoveryProviderStatus(engine, now);
+        const gates = gatherAdmitContext(engine.config, engine.dir, { store: engine.store, job, now, providerStatus: (target, opts) => status(target, { ...opts, resumeRun: r.run }) });
+        gates.active[r.role]--;
+        const d = admit({ ...job, provider: r.provider, model: r.model, effort: r.thinking, continuation: true, resumeRun: r.run }, gates);
+        if (d.ok && sessionPolicy(engine.config, d, r.role) === r.sessionPolicy) await createAgent(engine, r, backend);
+        continue;
+      }
       // A run that is still starting may not be listed yet.
       if (!agent && r.state === "starting" && now - Date.parse(r.times.starting || r.times.admitted) < (engine.startGraceMs ?? 120_000)) continue;
       // A tick that died between create() and the `running` transition left the run without its agent's handle: adopt
       // the listed agent's, or collect, send and archive would have nothing to address.
-      const adopt = agent?.handle?.agentId && !r.backend?.agentId ? { backend: { ...agent.handle, kind }, ...(agent.handle.cwd && !r.cwd ? { cwd: agent.handle.cwd } : {}) } : null;
-      if (adopt) r = updateRun(engine.dir, r.run, adopt, now);
+      const adopt = agent?.handle?.agentId && !r.backend?.agentId ? { backend: { ...agent.handle, kind }, startIntent: null, ...(agent.handle.cwd && !r.cwd ? { cwd: agent.handle.cwd } : {}) } : null;
+      const providerSessionKey = !r.providerSessionKey && agent?.sessionKey ? { providerSessionKey: agent.sessionKey } : null;
+      if (adopt || providerSessionKey) {
+        r = updateRun(engine.dir, r.run, { ...adopt, ...providerSessionKey }, now);
+        if (adopt) {
+          excludeOutbox(r.cwd);
+          const confined = confineWorktree(engine.config, r, r.cwd);
+          if (confined) appendEvent(engine.dir, { kind: "run.confine", run: r.run, file: confined.file, problems: confined.problems }, now);
+        }
+      }
       // Pending permission requests go through the broker first: what it approves or denies no longer holds the run.
       if (agent && !agent.archived && r.backend?.agentId) {
         const left = await brokerRequests(engine, r, agent, backend);
@@ -80,7 +106,13 @@ export async function reconcile(engine, runs) {
       const to = stateFromAgent(agent);
       if (!to || to === r.state) continue;
       const note = to === "lost" ? "backend gone, no end event" : to === "ended" && agent?.status === "error" ? "agent ended in error" : null;
-      transition(engine.dir, r.run, to, note ? { note } : {}, now);
+      const patch = note ? { note } : {};
+      if (to === "ended") patch.delivery = {
+        ...(r.delivery ?? {}), idleObservedAt: new Date(now).toISOString(),
+        backendError: agent?.status === "error" ? agent.lastError ?? null : null,
+        backendFailure: agent?.status === "error" ? agent.lastFailure ?? null : null,
+      };
+      transition(engine.dir, r.run, to, patch, now);
       out.push({ run: r.run, from: r.state, to });
     }
   }
@@ -97,8 +129,9 @@ export async function brokerPass(engine, { agent = null } = {}) {
     const mine = listRuns(engine.dir).filter((r) => r.backend?.kind === kind && r.backend?.agentId && LIVE.includes(r.state) && (!agent || r.backend.agentId === agent));
     const listed = mine.length || !agent ? await backend.list({ labels: { "apm.repo": engine.repo }, runs: mine }) : [];
     const byRun = new Map(listed.map((a) => [a.labels?.["apm.run"], a]));
+    const byAgent = new Map(listed.map((a) => [a.handle?.agentId, a]));
     for (const r of mine) {
-      const a = byRun.get(r.run);
+      const a = byAgent.get(r.backend.agentId) ?? byRun.get(r.run);
       if (!a || a.archived) continue;
       out.runs++;
       noteBypass(engine, r, a);
@@ -211,7 +244,7 @@ export async function stopClosedWork(engine, snap, runsList) {
   const now = engine.now();
   const at = Date.parse(snap.at) || now;
   const out = [];
-  for (const r of runsList.filter((x) => ACTIVE_STATES.includes(x.state) && x.role !== "lander" && (x.ref?.issue || x.ref?.pr))) {
+  for (const r of runsList.filter((x) => ownsTarget(x) && (x.role !== "lander" || x.state === "suspended") && (x.ref?.issue || x.ref?.pr))) {
     const { gone } = openTarget({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null }, snap, engine.config);
     if (!gone) {
       if (r.goneAt) updateRun(engine.dir, r.run, { goneAt: null }, now);
@@ -232,8 +265,30 @@ export async function stopClosedWork(engine, snap, runsList) {
       }
     }
     transition(engine.dir, r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+    dismissRunQuotaDecisions(engine.dir, r.run, gone, now);
     appendEvent(engine.dir, { kind: "run.cancel", run: r.run, by: "engine", reason: gone }, now);
     out.push({ run: r.run, role: r.role, ref: r.ref, gone });
+  }
+  // Successful implementers may retain their agent for a later revision. Once the target closes outside the lander,
+  // archive those retained sessions too, but only after the same grace used for live work.
+  const archivedTargets = new Set();
+  for (const r of listRuns(engine.dir).filter((run) => !ownsTarget(run) && !run.archived && run.role === "implementer" && run.backend?.agentId && (run.ref?.issue || run.ref?.pr))) {
+    const target = { issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null };
+    const { gone } = openTarget({ role: r.role, ...target }, snap, engine.config);
+    if (!gone) {
+      if (r.goneAt) updateRun(engine.dir, r.run, { goneAt: null }, now);
+      continue;
+    }
+    if (!r.goneAt) {
+      updateRun(engine.dir, r.run, { goneAt: new Date(at).toISOString() }, now);
+      continue;
+    }
+    if (at - Date.parse(r.goneAt) < GONE_GRACE_MS) continue;
+    const key = `${target.issue ?? "-"}:${target.pr ?? "-"}`;
+    if (archivedTargets.has(key)) continue;
+    archivedTargets.add(key);
+    const archived = await archiveAgents(engine, target);
+    if (archived.length) out.push({ runs: archived, role: "implementer", ref: target, gone, archived: true });
   }
   return out;
 }
@@ -241,7 +296,7 @@ export async function stopClosedWork(engine, snap, runsList) {
 const retryDecision = (r, what) => ({
   key: `run:${r.run}:${r.state}`,
   question: `${r.role} for ${r.ref?.pr ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} (run ${r.run}, attempt ${r.attempt}) ${what}.`,
-  options: [{ id: "A", label: "retry" }, { id: "B", label: "ask the maintainer" }, { id: "C", label: "drop it" }],
+  options: [{ id: "resume", label: "Resume" }, { id: "restart", label: "Restart" }],
   ref: r.ref, run: r.run,
 });
 
@@ -286,13 +341,45 @@ export function route(engine, runs) {
       routed.push({ run: r.run, next: retry ? "retry" : "decision" });
     }
   }
-  // Answered decisions about runs: A retry, B a signal for the maintainer, C nothing.
+  // Resume keeps the prior agent/context when it is still recoverable; launch falls back to a fresh agent only when
+  // reuse is impossible. Restart deliberately skips that handoff. Neither answer changes GitHub labels or PR state.
   for (const d of answeredDecisions(engine.dir)) {
     const r = d.run ? runs.find((x) => x.run === d.run) : null;
-    const opt = d.answer.option;
-    if (r && opt === "A") jobs.push(jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id, continuation: true }));
-    if (opt === "B") sigs.push({ key: `decision:${d.id}`, kind: "decision", text: `${d.id} needs the maintainer: ${d.question}${d.answer.note ? ` (${d.answer.note})` : ""}`, ref: d.ref });
-    markApplied(engine.dir, d.id, opt === "A" ? "retry" : opt === "B" ? "maintainer" : "none", now);
+    const opt = d.answer.option.toLowerCase();
+    if (r && (opt === "resume" || opt === "restart")) {
+      if (d.key?.startsWith(`run:${r.run}:quota:`)) {
+        const restartWasApplied = r.state === "cancelled" && /^quota run restarted by /.test(r.note ?? "");
+        if ((!restartWasApplied && r.state !== "suspended") || (!r.suspension && !restartWasApplied)) {
+          markApplied(engine.dir, d.id, "ignored-stale-quota-decision", now);
+          continue;
+        }
+        if (opt === "resume") {
+          updateRun(engine.dir, r.run, {
+            note: `quota resume requested by ${d.answer.by || "maintainer"}`,
+            suspension: { ...r.suspension, manualRequested: true },
+          }, now);
+        } else {
+          const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id, freshAgent: true });
+          delete job.handoffFrom;
+          enqueueJobs(engine.dir, [job], now); // The decision answer survives a crash before fill() runs.
+          if (r.state === "suspended") transition(engine.dir, r.run, "cancelled", { note: `quota run restarted by ${d.answer.by || "maintainer"}` }, now);
+          else if (r.state !== "cancelled") {
+            markApplied(engine.dir, d.id, "ignored-stale-quota-decision", now);
+            continue;
+          }
+          jobs.push(job);
+        }
+      } else {
+        const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id });
+        if (opt === "resume") jobs.push({ ...job, continuation: true });
+        else {
+          delete job.handoffFrom;
+          job.freshAgent = true;
+          jobs.push(job);
+        }
+      }
+    }
+    markApplied(engine.dir, d.id, opt === "resume" ? "resume" : opt === "restart" ? "restart" : "ignored", now);
   }
   return { routed, jobs, signals: sigs };
 }
@@ -312,44 +399,85 @@ export function readyFromSnapshot(snap, config, runsList = []) {
 }
 
 // Starts one admitted job on the launcher's backend. Returns the run.
-export async function launch(engine, job, decision) {
+export async function launch(engine, job, decision, snap = null) {
   const now = engine.now();
   const backend = engine.backends[engine.launcher.backend];
-  const record = newRun({
+  let record = newRun({
     repo: engine.repo, issue: job.issue, pr: job.pr, role: job.role, phase: decision.job.phase, attempt: job.attempt ?? 1,
     provider: decision.provider, model: decision.model, thinking: decision.thinking, permission: decision.permission, profile: engine.store?.active?.() ?? null,
     startedBy: { kind: "engine", cause: job.cause ?? null }, backend: { kind: backend.kind },
   }, now);
   createRun(engine.dir, record, now);
   transition(engine.dir, record.run, "starting", {}, now);
+  const targetPr = job.pr ? snap?.prs.find((pr) => pr.number === job.pr) : null;
+  if (targetPr) record = updateRun(engine.dir, record.run, {
+    targetHead: targetPr.headRefOid ?? null,
+    ...(job.role === "lander" ? { targetApproval: approvalOf(targetPr, engine.config.maintainers)?.sha ?? null } : {}),
+  }, now);
   try {
     const built = await engine.launcher.build(job, decision, record);
-    // Handoff: when retrying a previous run on the same backend, carry its conversation context via forkContext
-    // (Paseo's buildAgentForkContext) so a replacement agent (including after a provider/model switch) continues seamlessly.
-    let attachments;
-    if (job.handoffFrom?.agentId && job.handoffFrom.kind === backend.kind && typeof backend.forkContext === "function") {
-      try {
-        const attachment = await backend.forkContext(job.handoffFrom);
-        if (attachment) attachments = [attachment];
-      } catch {}
+    const policy = sessionPolicy(engine.config, decision, record.role);
+    const previous = job.freshAgent ? null : reusableImplementer(engine, { ...record, sessionPolicy: policy }, built, backend);
+    const provenance = { sessionPolicy: policy, worktreeKey: built.worktreeKey ?? null };
+    if (previous) {
+      const bound = updateRun(engine.dir, record.run, {
+        ...provenance, backend: previous.backend, cwd: previous.cwd, providerSessionKey: previous.providerSessionKey ?? null,
+        session: { originRun: previous.session?.originRun ?? previous.run, previousRun: previous.run, messageId: messageId(record.run, "start"), job },
+      }, now);
+      return await dispatchContinuation(engine, bound, backend);
     }
-    const handle = await backend.create({
-      run: record.run, title: runTitle(record), workspaceTitle: built.workspaceTitle ?? null, cwd: built.cwd, worktree: built.worktree ?? null, worktreeKey: built.worktreeKey ?? null,
-      prompt: built.prompt, ...(attachments ? { attachments } : {}), outputSchema: built.outputSchema ?? null,
-      provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
-      mode: decision.permission?.mode, preapproved: preapprovedTools(engine.config?.permissions?.rules?.[job.role]), labels: runLabels(record), metadata: { "apm.run": record.run, ...(record.repo ? { "apm.repo": record.repo } : {}) }, idempotencyKey: record.run,
-    });
-    if (attachments) appendEvent(engine.dir, { kind: "run.handoff", run: record.run, from: job.handoffFrom.run ?? job.handoffFrom.agentId, fromAgentId: job.handoffFrom.agentId, toProvider: decision.provider }, engine.now());
-    // cwd: the agent's worktree, where the outbox is read; git never commits it. The backend's, else the launcher's
-    // when the run has no worktree of its own (a backend that makes the worktree must return its cwd).
-    const cwd = handle.cwd ?? (built.worktree ? null : built.cwd ?? null);
-    excludeOutbox(cwd);
-    const confined = confineWorktree(engine.config, record, cwd);
-    if (confined) appendEvent(engine.dir, { kind: "run.confine", run: record.run, file: confined.file, problems: confined.problems }, engine.now());
-    return transition(engine.dir, record.run, "running", { backend: { ...handle, kind: backend.kind }, cwd }, engine.now());
+    const intent = { job, decision };
+    const starting = updateRun(engine.dir, record.run, { ...provenance, startIntent: intent }, now);
+    return await createAgent(engine, starting, backend, built);
   } catch (e) {
+    const current = readRun(engine.dir, record.run);
+    if (current?.session?.job) {
+      return updateRun(engine.dir, record.run, { note: `continuation pending: ${String(e.message).split("\n")[0]}` }, engine.now());
+    }
     return transition(engine.dir, record.run, "failed", { note: `start failed: ${e.message}` }, engine.now());
   }
+}
+
+// A create intent survives both a lost reply and a daemon restart. The original run id remains the backend key.
+async function createAgent(engine, run, backend, built) {
+  const { job, decision } = run.startIntent;
+  built ??= await engine.launcher.build(job, decision, run);
+  // Handoff: when retrying a previous run on the same backend, carry its conversation context via forkContext
+  // (Paseo's buildAgentForkContext) so a replacement agent (including after a provider/model switch) continues seamlessly.
+  let attachments;
+  if (job.handoffFrom?.agentId && job.handoffFrom.kind === backend.kind && typeof backend.forkContext === "function") {
+    try {
+      const attachment = await backend.forkContext(job.handoffFrom);
+      if (attachment) attachments = [attachment];
+    } catch {}
+  }
+  let handle;
+  try {
+    handle = await backend.create({
+      run: run.run, title: runTitle(run), workspaceTitle: built.workspaceTitle ?? null, cwd: built.cwd, worktree: built.worktree ?? null, worktreeKey: built.worktreeKey ?? null,
+      prompt: built.prompt, ...(attachments ? { attachments } : {}), outputSchema: built.outputSchema ?? null,
+      provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
+      mode: decision.permission?.mode, preapproved: preapprovedTools(engine.config?.permissions?.rules?.[job.role]), labels: runLabels(run), metadata: { "apm.run": run.run, ...(run.repo ? { "apm.repo": run.repo } : {}) }, idempotencyKey: run.run,
+    });
+  } catch (error) {
+    const at = engine.now();
+    const quota = quotaRejection(run.provider, error?.message, at, at, run.quotaRecoveries);
+    if (quota) return suspendRun(engine, run, quota, null);
+    // A transport failure cannot tell us whether Create succeeded. Reuse its idempotency key on a later tick.
+    if (/disconnect|timeout|timed out|websocket|ECONNRESET|EPIPE|ETIMEDOUT/i.test(String(error?.message))) {
+      return updateRun(engine.dir, run.run, { note: "waiting to confirm agent creation" }, at);
+    }
+    return transition(engine.dir, run.run, "failed", { note: `start failed: ${error.message}` }, at);
+  }
+  if (attachments) appendEvent(engine.dir, { kind: "run.handoff", run: run.run, from: job.handoffFrom.run ?? job.handoffFrom.agentId, fromAgentId: job.handoffFrom.agentId, toProvider: decision.provider }, engine.now());
+  // cwd: the agent's worktree, where the outbox is read; git never commits it. The backend's, else the launcher's
+  // when the run has no worktree of its own (a backend that makes the worktree must return its cwd).
+  const cwd = handle.cwd ?? (built.worktree ? null : built.cwd ?? null);
+  excludeOutbox(cwd);
+  const confined = confineWorktree(engine.config, run, cwd);
+  if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems }, engine.now());
+  appendEvent(engine.dir, { kind: "run.created", run: run.run, role: run.role, provider: decision.provider, model: decision.model }, engine.now());
+  return transition(engine.dir, run.run, "running", { backend: { ...handle, kind: backend.kind }, cwd, startIntent: null, suspension: null, note: null }, engine.now());
 }
 
 // The durable job queue: jobs routing made (a verifier to start, a retry) survive a refusal (capacity, quota, a hold)
@@ -371,8 +499,14 @@ export function editQueue(dir, edit) {
 export function enqueueJobs(dir, jobs, now = Date.now()) {
   if (!jobs.length) return readQueue(dir);
   return editQueue(dir, (q) => {
-    const have = new Set(q.map((x) => x.key));
-    return [...q, ...jobs.filter((j) => !have.has(jobKey(j))).map((j) => ({ key: jobKey(j), job: j, at: new Date(now).toISOString(), reasons: [] }))];
+    const next = [...q];
+    for (const job of jobs) {
+      const key = jobKey(job);
+      const at = next.findIndex((entry) => entry.key === key);
+      if (at < 0) next.push({ key, job, at: new Date(now).toISOString(), reasons: [] });
+      else if (job.freshAgent && !next[at].job.freshAgent) next[at] = { ...next[at], job: { ...next[at].job, ...job }, reasons: [] };
+    }
+    return next;
   });
 }
 
@@ -401,9 +535,9 @@ export async function fill(engine, jobs, snap) {
   const open = snap ? new Set(snap.issues.map((i) => i.number)) : undefined;
   const extra = {};
   const ready = readyFromSnapshot(snap, engine.config, listRuns(engine.dir)).map((i) => ({ role: "implementer", issue: i.number, phase: "implement", ready: true }));
-  const providerStatus = engine.providerStatus ?? usageProviderStatus(engine.config, readUsage(engine.dir), engine.now());
   for (const entry of [...queued, ...ready.map((j) => ({ key: null, job: j }))]) {
     const { key } = entry;
+    const providerStatus = recoveryProviderStatus(engine);
     let { job } = entry;
     // A retry, or any job queued before this snapshot was taken (its target must show in it if the work is still open):
     // a lander queued on approval of a PR that has since merged must not start. A job queued this tick is taken as is.
@@ -421,7 +555,16 @@ export async function fill(engine, jobs, snap) {
     const issue = snap && job.issue ? snap.issues.find((i) => i.number === job.issue) ?? null : undefined;
     const ctx = gatherAdmitContext(engine.config, engine.dir, { store: engine.store ?? null, job, now: engine.now(), issue, openIssues: open, providerStatus });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
-    const d = admit(job, ctx);
+    let d = admit(job, ctx);
+    if (job.role === "implementer" && !job.provider && !job.freshAgent && engine.launcher) {
+      const previous = previousImplementer(ctx.runs, engine.repo, job);
+      if (previous?.sessionPolicy && previous.worktreeKey && previous.backend.kind === engine.launcher.backend) {
+        const same = admit({ ...job, provider: previous.provider }, {
+          ...ctx, providerStatus: (target, opts) => providerStatus(target, { ...opts, startWork: false }),
+        });
+        if (same.provider && same.permission && sessionPolicy(engine.config, same, job.role) === previous.sessionPolicy) d = same;
+      }
+    }
     if (!d.ok) {
       out.refused.push({ job, reasons: d.reasons });
       if (key && d.reasons.some((r) => r.startsWith("already running"))) done.add(key);
@@ -430,7 +573,7 @@ export async function fill(engine, jobs, snap) {
     }
     if (engine.launcher && !engine.dryRun) {
       if (key) done.add(key);
-      const run = await launch(engine, job, d);
+      const run = await launch(engine, job, d, snap);
       out.started.push({ job, run: run.run, state: run.state });
     } else {
       extra[job.role] = (extra[job.role] || 0) + 1;
@@ -603,6 +746,7 @@ async function tickOnce(engine) {
     }
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
+  result.decisionsMigrated = await step("decision-migration", () => migrateLegacyDecisions(engine.dir, started), []);
   // Grants past their `until` are dropped like expired runtime entries.
   await step("grants-prune", () => engine.store?.pruneGrants?.() ?? [], []);
   // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.
@@ -622,6 +766,7 @@ async function tickOnce(engine) {
   result.quota = await step("quota", () => refreshQuota(engine), null);
   result.orphans = await step("orphans", () => adoptOrphans(engine, snap, listRuns(engine.dir)), []);
   result.stopped = await step("closed-work", () => stopClosedWork(engine, snap, listRuns(engine.dir)), []);
+  result.resumed = await step("resume", () => resumeSuspended(engine, snap, (run, backend) => createAgent(engine, run, backend)), []);
   // 3. Route.
   const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [] });
   result.routed = routed.routed;

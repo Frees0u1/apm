@@ -11,7 +11,8 @@ import { allParticipatingTargets, parseTarget } from "../providers.mjs";
 import { capacityFor } from "./admit.mjs";
 import { openDecisions } from "./decisions.mjs";
 import { pendingReviewJobs } from "./delivery.mjs";
-import { activeByRole, isActive, listRuns } from "./runs.mjs";
+import { recoveryProviderStatus } from "./recovery.mjs";
+import { activeByRole, isActive, listRuns, ownsTarget } from "./runs.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { readSnapshot } from "./snapshot.mjs";
 import { readJson } from "./store.mjs";
@@ -51,9 +52,11 @@ function runtimeEntries(store, now) {
 
 // The quota gate admission applies (usageProviderStatus) over a provider's targets: available when any target is;
 // else the blocked target that resets first. null when no participating target names the provider.
-function gate(config, usage, targets, now) {
+function gate(config, usage, targets, now, recoveryStatus) {
   if (!targets.length) return null;
   const st = targets.map((t) => {
+    const recovery = recoveryStatus(t);
+    if (recovery.hard) return { ...recovery, pausePercent: null };
     const s = quotaSettingsFor(config, t);
     if (!s.enabled) return { available: true, detail: "guard off", pausePercent: null, resetsAt: null };
     const c = quotaCheck(config, usage, t, s.pausePercent, now);
@@ -68,6 +71,7 @@ function gate(config, usage, targets, now) {
 function providers(config, dir, runs, pauses, now) {
   const usage = readUsage(dir);
   const targets = allParticipatingTargets(config);
+  const recoveryStatus = recoveryProviderStatus({ config, dir }, now);
   const allowed = [...new Set(targets.map((t) => parseTarget(t).provider))];
   const live = runs.filter(isActive);
   const names = [...new Set([...allowed, ...live.map((r) => parseTarget(r.provider || "").provider).filter(Boolean)])];
@@ -79,7 +83,7 @@ function providers(config, dir, runs, pauses, now) {
       running: live.filter((r) => parseTarget(r.provider || "").provider === name).map((r) => ({ run: r.run, role: r.role, ref: r.ref })),
       pause: pauses.find((e) => e.provider && parseTarget(e.provider).provider === name) ?? null,
       quota: u ? { error: u.error ? String(u.error) : null, windows: u.windows.map((w) => ({ name: w.label ?? w.id, usedPercent: w.usedPct, resetsAt: w.resetsAt ?? null })) } : null,
-      status: gate(config, usage, targets.filter((t) => parseTarget(t).provider === name), now),
+      status: gate(config, usage, targets.filter((t) => parseTarget(t).provider === name), now, recoveryStatus),
     };
   });
 }
@@ -95,6 +99,11 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
   const runs = listRuns(dir);
   const snap = readSnapshot(dir);
   const queued = readQueue(dir);
+
+  const decisions = openDecisions(dir).map((d) => ({
+    id: d.id, question: d.question, options: d.options, ref: d.ref, run: d.run, at: d.at,
+    agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
+  }));
 
   const permissions = runs.filter(isActive).flatMap((r) =>
     Object.entries(r.permissions || {})
@@ -115,7 +124,7 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
 
   const active = activeByRole(runs);
   const capacity = [...new Set([...CAPACITY_ROLES, ...Object.keys(active)])].map((role) => ({ role, active: active[role] || 0, max: capacityFor(config, role) }));
-  const recent = runs.filter((r) => isActive(r) || attentionRuns([r]).length || now - Date.parse(r.times?.updated || r.times?.admitted) < RECENT_MS);
+  const recent = runs.filter((r) => ownsTarget(r) || attentionRuns([r]).length || now - Date.parse(r.times?.updated || r.times?.admitted) < RECENT_MS);
 
   return {
     v: 1,
@@ -132,7 +141,7 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },
     runtime: runtime.entries,
     runtimeError: runtime.error,
-    decisions: openDecisions(dir).map((d) => ({ id: d.id, question: d.question, options: d.options, ref: d.ref, run: d.run, at: d.at })),
+    decisions,
     permissions,
     noVerdict,
     toApprove,
