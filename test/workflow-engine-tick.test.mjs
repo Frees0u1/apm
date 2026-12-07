@@ -1105,7 +1105,7 @@ test("a quota rejection during Create waits for Resume and retries the same run 
   assert.deepEqual((await tick(engine)).resumed, [{ run: first.run, to: "running" }]);
   assert.deepEqual(keys, [first.run, first.run]);
   assert.equal(runs.listRuns(dir).length, 1);
-
+});
 
 test("tick: light-tier lander escalate queues an escalated lander on the latest implementer's model without blocking, and a second escalate raises a decision (#227)", async (t) => {
   const { dir, mem, engine, built, advance } = setup(t, { issues: [issue(12, ["PendingReview", "Size:L"])], prs: [bare(30, 12)] });

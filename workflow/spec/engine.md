@@ -78,7 +78,7 @@ Reconcile follows the bound agent ID and uses the originating `apm.run` label fo
 
 ## Admission
 
-`admit(job)` (`engine/admit.mjs`) is the one gate for every start path: the engine's fill step and `apm-flow admit`. A job is `{ role, issue?, pr?, phase?, provider?, model?, effort?, force?, continuation? }`. It returns `{ ok, provider, model, thinking, permission, reasons[], notes[], paseo, job }`; `reasons` lists every gate that refused, not only the first.
+`admit(job)` (`engine/admit.mjs`) is the one gate for every start path: the engine's fill step and `apm-flow admit`. A job is `{ role, issue?, pr?, phase?, provider?, model?, effort?, force?, continuation?, escalated? }`. It returns `{ ok, provider, model, thinking, permission, reasons[], notes[], paseo, job }`; `reasons` lists every gate that refused, not only the first.
 
 Its inputs are the run registry, the config v2 runtime layer (`runtime.json`: pauses, holds, deferrals; [config.md](config.md)) and the effective config (capacity, providers, models). An unreadable `runtime.json` refuses everything until it is fixed.
 
