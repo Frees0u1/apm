@@ -115,6 +115,38 @@ export const PROVIDERS = {
     skillsDir: { user: () => path.join(home(), ".codebuddy", "skills"), project: ".codebuddy/skills" },
     agentsDir: { user: () => path.join(home(), ".codebuddy", "agents"), project: ".codebuddy/agents", format: "md" },
   },
+  opencode: {
+    // OpenCode (`opencode run`): the run uses the user's configured model unless a tier or model is set
+    // (providers.opencode.tiers / models, in OpenCode's `provider/model` form). It has no effort flag and no
+    // accept-edits mode: its default agent edits inside the worktree, other tools follow the user's OpenCode
+    // permission settings. `--auto` (approve whatever is not denied) is an explicit opt-in in the profile.
+    command: ["opencode", "run", "--model={model}", "{prompt}"],
+    models: {},
+    efforts: {},
+    // Read-only review: OpenCode's built-in `plan` agent.
+    review: {
+      skill: null,
+      command: ["opencode", "run", "--agent", "plan", "--model={model}", "Review the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done."],
+    },
+    // OpenCode reads skills from ~/.config/opencode/skills and .opencode/skills (it also reads .agents/skills).
+    skillsDir: { user: () => path.join(process.env.XDG_CONFIG_HOME || path.join(home(), ".config"), "opencode", "skills"), project: ".opencode/skills" },
+  },
+  gemini: {
+    // Gemini CLI (`gemini -p`): edits are auto-approved, other tools follow the user's settings. `--yolo` (approve all
+    // tools) is an explicit opt-in in the profile, never a default.
+    command: ["gemini", "-p", "{prompt}", "--model={model}", "--approval-mode", "auto_edit"],
+    permissionModes: { "accept-edits": "auto_edit", auto: "auto_edit", plan: "plan" },
+    tiers: { light: "gemini-3.5-flash-lite", standard: "gemini-3.8-flash", deep: "gemini-4-neon" },
+    models: { S: "standard", M: ["standard", "deep"], L: "deep", Design: "deep", default: "M" },
+    roles: { verifier: "standard" },
+    // Gemini CLI has no reasoning-effort setting.
+    efforts: {},
+    review: {
+      skill: null,
+      command: ["gemini", "-p", "Review the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done.", "--model={model}", "--approval-mode", "plan"],
+    },
+    skillsDir: { user: () => path.join(home(), ".gemini", "skills"), project: ".gemini/skills" },
+  },
 };
 
 export const providerNames = (config = { providers: {} }) => [...new Set([...Object.keys(PROVIDERS), ...Object.keys(config.providers || {})])];
@@ -182,12 +214,12 @@ export function resolveProvider(config, target) {
   };
 }
 
-// Rewrites the provider's mode flag (--permission-mode for claude, --mode for agy) to match dispatch.permissionMode.
+// Rewrites the provider's mode flag (--permission-mode for claude, --mode for agy, --approval-mode for gemini) to match dispatch.permissionMode.
 export function applyPermissionMode(command, provider, mode) {
   if (!mode || !provider.permissionModes?.[mode]) return [...command];
   const mapped = provider.permissionModes[mode];
   const out = [...command];
-  for (const flagName of ["--permission-mode", "--mode"]) {
+  for (const flagName of ["--permission-mode", "--mode", "--approval-mode"]) {
     const i = out.indexOf(flagName);
     if (i >= 0 && i + 1 < out.length) {
       out[i + 1] = mapped;
@@ -218,7 +250,7 @@ export function expandCommand(template, vars) {
 }
 
 // Flags that turn off a provider's permission checks or sandbox. Agents run on issue and PR text, so these are opt-in.
-export const UNSANDBOXED_FLAGS = ["--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox"];
+export const UNSANDBOXED_FLAGS = ["--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox", "--yolo", "--auto"];
 export const isUnsandboxed = (command = []) => command.some((a) => UNSANDBOXED_FLAGS.includes(a));
 
 const allowFrom = (read, file) => {

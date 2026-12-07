@@ -16,7 +16,7 @@ export const EXAMPLE_PATH = ".github/apm.example.yml";
 // The v1 personal file: only apm-flow migrate reads it.
 export const CONFIG_PATH = ".github/apm.yml";
 export const SCHEDULE_JOBS = ["report", "audit"];
-const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy"];
+const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "gemini"];
 const BUILTIN_POOLS = { agy: ["gemini", "claude-gpt"] };
 // Groups the kit interprets (rules in workflow/spec/labels.md); `area` and `custom` belong to the repository.
 export const KIT_GROUPS = ["state", "priority", "size", "mode", "source", "verdict"];

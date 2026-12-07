@@ -63,6 +63,11 @@ export function pickMode(modes = [], wanted) {
   return [wanted, camel].find((c) => ids.includes(c)) ?? null;
 }
 
+// Mode ids that differ from the APM word or its camelCase form: OpenCode's editing agent is `build` (it has no
+// accept-edits mode). Gemini CLI's `autoEdit` is deliberately not used: Gemini refuses it in an untrusted folder, which
+// every worktree is, so accept-edits runs in its default mode and the permission broker answers the requests.
+const MODE_ALIASES = { opencode: { "accept-edits": "build" } };
+
 export function paseoBackend(api, { client = null, log = () => {} } = {}) {
   const models = new Map();
   const modes = new Map();
@@ -81,7 +86,7 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
   const modeOf = async (provider, mode) => {
     if (!mode) return null;
     try {
-      return pickMode((await cached(modes, provider, () => api.providers.listModes(provider))).modes ?? [], mode);
+      return pickMode((await cached(modes, provider, () => api.providers.listModes(provider))).modes ?? [], MODE_ALIASES[provider]?.[mode] ?? mode);
     } catch (e) {
       log(`modes of ${provider}: ${e.message}`);
       return null;
