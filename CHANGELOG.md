@@ -25,6 +25,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Engine: cancel and clean up live `lander` runs (archive agent and workspace, release merge lock) when their PR is already merged or closed (#238).
 - Permissions: emit `{ kind: "mcp", server, tool }` objects from `preapprovedTools()` to match Paseo's `config.toolPolicy.preapproved` schema instead of `mcp__<server>__<tool>` strings.
 - Permission broker: recognize hyphenated MCP server names in single-underscore `mcp_<server>_<tool>` tool calls (such as `mcp_agy-fast_fast_batch_search`), so `mcp <server>/<glob>` rules and grants match them instead of falling through as `unknown`.
+- Engine: failing `gh` calls now preserve the exit code and the first lines of token-redacted `stderr` (without repeating the GraphQL query text) in `engine.json` `error` and `apm-flow engine status`, and the engine host logs repeated identical tick errors once with a repeat count on recovery or change (#209).
 - Engine: recognize structured Paseo quota failures across providers, with exact error-message matching as fallback. Quota runs wait for a maintainer's **Resume** or **Restart** choice instead of retrying automatically. Report collection respects active turns and gives delayed reports time to arrive. Compatible implementer follow-ups reuse the existing agent, and an overseer waits through quota or temporary lookup failures. See [session recovery](docs/workflow.md#session-recovery).
 - Engine: migrate saved A/B/C decisions on the first tick after upgrade; resume intact quota-failed sessions, validate PR heads and lander approvals before recovery, and persist fresh Restart jobs before cancelling suspended runs. Provider cooldowns remain isolated by provider pool; cancelled or closed work dismisses its quota prompt.
 
@@ -43,6 +44,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [0.7.1] - 2026-12-06
 
 ### Fixed
+
+- Engine: failing `gh` calls now preserve the exit code and the first lines of token-redacted `stderr` (without repeating the GraphQL query text) in `engine.json` `error` and `apm-flow engine status`, and the engine host logs repeated identical tick errors once with a repeat count on recovery or change (#209).
 
 - A job queued before the current snapshot whose PR or issue has since closed no longer starts. It waits 2 minutes for a lagging snapshot, then leaves the queue. Before, only retries were checked, so a lander queued on the approval of a PR that merged meanwhile (the v0.7.0 release PR) still started and was stopped two minutes later.
 - The board's engine host finds a repository's checkout in the machine's repository list (`apm-flow repos`) before looking at Paseo workspaces, so archiving a repository's last workspace no longer stops its engine ("no local checkout of … on this host"). The Settings path still wins, and the **Agent statistics** hint says where the checkout came from.
@@ -91,6 +94,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - CI and the Release workflow now verify the board installs from a Git source and reaches `running` in a throwaway daemon, failing before a release is tagged when that path breaks; OVERVIEW documents installing and upgrading from a release tag (issue #34).
 
 ### Fixed
+
+- Engine: failing `gh` calls now preserve the exit code and the first lines of token-redacted `stderr` (without repeating the GraphQL query text) in `engine.json` `error` and `apm-flow engine status`, and the engine host logs repeated identical tick errors once with a repeat count on recovery or change (#209).
 
 - Architecture v2: the engine stops a live run whose work closed under it (its PR merged or closed, its issue closed, for 2 minutes): the agent is archived and the run cancelled. No verifier starts on a PR a lander is merging. In the live acceptance run, the lander's rebase of PR #186 started a second verifier, which kept running after the merge.
 - Architecture v2: a lander or implementer runs the repository's checks without asking (`npm run typecheck`, `npm run lint:skills`, `npm run build`: `npm test` and `npm run test|typecheck|lint|check|build[:x]` are the `test` capability; release, deploy and publish scripts are not). The broker expands `~/` to the home directory, and the kit an agent may read is its provider's whole skills and agents directories, so `ls ~/.codebuddy/skills` is a read. In the live acceptance run, a lander waited on `npm run typecheck`.
@@ -194,6 +199,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Engine: failing `gh` calls now preserve the exit code and the first lines of token-redacted `stderr` (without repeating the GraphQL query text) in `engine.json` `error` and `apm-flow engine status`, and the engine host logs repeated identical tick errors once with a repeat count on recovery or change (#209).
+
 - `agents.md` no longer keeps ghosts of agents that are not running (root cause of the stale `PR #86 verifier` and `#72 lander` lines): `report start --pr <n>` keyed an agent PR as `PR #<n>` while the report was recorded on the issue's `#<issue>` line, so a verifier's running line was never replaced, and a finished agent nobody recorded stayed `running` although its report was on GitHub. Now an agent PR is keyed by its issue; `status`, `watch` and the merge lock's fleet wait heal the ledger (a `PR #<n>` line moves to or is dropped for its issue's, a `running` line with no live process and no posted report closes when its issue or PR is closed or after `dispatch.timeoutMinutes`), and an agent whose report is posted but not recorded is named as due (`agent ended: … (report posted)`), so the overseer records and routes it. The fleet hold no longer waits for ghosts ([report.md](workflow/spec/report.md)).
 - Board, Stats: the view failed with `Couldn't read agent statistics: The "path" argument must be of type string or an instance of URL. Received undefined` (issue #50). Paseo evaluates the bundled plugin server from memory, where `import.meta.url` is undefined, so the server could not locate its bundled `bin/apm-flow.mjs`. It now falls back to the installed plugin's directory from `paseo plugin ls apm --json` (through `PASEO_CLI`). `test/plugin-boundary.test.ts` also fails on any other path derived from `import.meta` in board code.
 - Board: the plugin update after PR #63 failed (`Plugin modules belong in client/, server/, or shared/: workflow/lib/stats-view.mjs`), so the Stats view never loaded (issue #50). The shared stats formatters moved to `shared/stats-view.mjs`, which the CLI imports from there; `test/plugin-boundary.test.ts` fails on any board import outside `client/`, `server/` and `shared/`.
@@ -237,6 +244,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Engine: failing `gh` calls now preserve the exit code and the first lines of token-redacted `stderr` (without repeating the GraphQL query text) in `engine.json` `error` and `apm-flow engine status`, and the engine host logs repeated identical tick errors once with a repeat count on recovery or change (#209).
+
 - Approved same-repository PRs without an issue branch enter the landing queue and rebase in a separate worktree. A scheduled dispatcher can take over after an overseer stops refreshing its claim, with exclusive ownership in both directions.
 
 - Board, **New request** (issue #55): the request field no longer loses typing. Chinese (and other IME) input shows while composing and once committed, and the caret stays where you type. The field is now uncontrolled like the board's other fields and still opens with your saved draft, also when **Edit** reopens a request in a sheet that is already open. A test keeps controlled `TextInput`s out of the client.
@@ -269,6 +278,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Release workflow: a version bump merged to main tags `v<version>` and publishes a GitHub Release with that version's CHANGELOG section.
 
 ### Fixed
+
+- Engine: failing `gh` calls now preserve the exit code and the first lines of token-redacted `stderr` (without repeating the GraphQL query text) in `engine.json` `error` and `apm-flow engine status`, and the engine host logs repeated identical tick errors once with a repeat count on recovery or change (#209).
 
 - README's workflow diagram: a semicolon in an edge label split it into stray states (`;`, `a`, `maintainer`, `must`). The diagram now follows states.md (resume after a block, review rounds and CI before review, landing), keeps both entry states on top, and colors states by who has the ball.
 
@@ -306,6 +317,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The verifier memory is git-ignored and local to the primary checkout: `apm-flow init` adds it to `.gitignore`, and the overseer no longer opens a PR for every collected lesson. In a linked worktree, `apm-flow memory`, `doctor` and the verifier (through `apm-flow memory path`) use the primary checkout's file. A repository that tracks the file keeps the old behavior, PRs included.
 
 ### Fixed
+
+- Engine: failing `gh` calls now preserve the exit code and the first lines of token-redacted `stderr` (without repeating the GraphQL query text) in `engine.json` `error` and `apm-flow engine status`, and the engine host logs repeated identical tick errors once with a repeat count on recovery or change (#209).
 
 - apm-polish-pr round two waits for every reviewer before going on and never ends a run while one is running; a headless implementer lost its reviewers' reports when its run ended (issue #6).
 - `apm-flow ci <pr>` run right after a push could read the previous head's checks, because GitHub shows a push on the PR a few seconds late, and pass a commit CI never saw. Run in the PR branch's checkout, it now waits until the PR's head is the local HEAD (exit 3 if it still is not after 3 minutes: push or pull); `--head <sha>` names the commit explicitly.
