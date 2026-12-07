@@ -73,6 +73,7 @@ export function newRun(fields, now = Date.now()) {
     role,
     phase: fields.phase ?? ROLE_PHASE[role],
     attempt: fields.attempt ?? 1,
+    ...(fields.escalated ? { escalated: true } : {}),
     state: "queued",
     startedBy: fields.startedBy ?? { kind: "engine" },
     backend: fields.backend ?? null,

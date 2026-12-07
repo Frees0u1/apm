@@ -418,13 +418,18 @@ test("publisher: an implementer's needs-user or failed moves its open issue to B
   await pub(run(172, "needs-user"));
   await pub(run(173, "failed"));
   await pub({ ...run(171, "needs-user", "verifier"), run: "v171" });
-  assert.equal(moved.length, 1, "already Blocked, closed, or a verifier: no move");
+  // A lander's escalate leaves the open issue unblocked (the engine queues an escalated lander instead).
+  const esc = await pub({ run: "l171esc", role: "lander", ref: { issue: 171, pr: 30 }, result: { v: 1, role: "lander", issue: 171, pr: 30, status: "escalate", next: "escalate", summary: "7 conflicted files", needs: null }, delivery: { text: "" } });
+  assert.equal(esc.published, true);
+  assert.equal(esc.state, undefined);
+  assert.equal(moved.length, 1, "already Blocked, closed, verifier, or lander escalate: no move");
 });
 
-test("pending review: no verifier starts on a PR a lander is merging (live acceptance)", async () => {
+test("pending review: no verifier starts on a PR a lander is merging or queued to land (live acceptance)", async () => {
   const { pendingReviewJobs } = await import("../workflow/lib/engine/delivery.mjs");
   const snap = { issues: [{ number: 5, labels: [{ name: "PendingReview" }] }], prs: [{ number: 9, headRefName: "agent/issue-5", headRefOid: "abc", labels: [{ name: "PendingReview" }], comments: [] }] };
   const engine = { config: { branchPrefix: "agent/issue-" } };
   assert.equal(pendingReviewJobs(engine, snap, []).length, 1);
   assert.equal(pendingReviewJobs(engine, snap, [{ role: "lander", ref: { pr: 9 }, state: "running" }]).length, 0);
+  assert.equal(pendingReviewJobs(engine, snap, [], [{ role: "lander", pr: 9, escalated: true }]).length, 0);
 });

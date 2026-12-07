@@ -83,7 +83,9 @@ export function admit(job, ctx) {
   // 5. Provider policy and availability: a provider pause (a rate-limit cooldown is one), and quota when the caller
   // passes providerStatus. A named provider must be one the role allows (unless forced) and is never swapped; without
   // one, the first available in the role's list wins. --force ignores quota, never a pause.
-  const allowed = roleProviders(config, role);
+  const allowed = role === "lander" && job.escalated
+    ? [...new Set([...roleProviders(config, "implementer"), ...roleProviders(config, "lander")])]
+    : roleProviders(config, role);
   const pauseOf = (t) => ctx.paused?.providers?.[t] ?? ctx.paused?.providers?.[parseTarget(t).provider] ?? null;
   const statusOf = (t) => {
     const status = ctx.providerStatus?.(t, { role, land: role === "lander", startWork: role === "implementer" && job.phase !== "revise" && !job.pr && !job.continuation });
@@ -121,6 +123,10 @@ export function admit(job, ctx) {
         const choice = modelChoice(ctx.issue || {}, p, config.labels || [], job.effort ?? "");
         model = job.model ?? choice.model ?? "";
         thinking = choice.effort || "";
+      } else if (role === "lander" && job.escalated) {
+        const choice = modelChoice(ctx.issue || {}, p, config.labels || [], job.effort ?? "");
+        model = job.model ?? choice.model ?? "";
+        thinking = job.effort === null ? "" : (job.effort || choice.effort || "");
       } else {
         model = job.model ?? modelForRole(p, role);
         thinking = effortForRole(p, role, job.effort ?? "");

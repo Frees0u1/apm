@@ -80,8 +80,19 @@ test("launcher: the lander only merges and cleans up, says who authorized the me
   assert.match(p, /apm-flow merge-lock acquire --pr 30`\. Exit 3/);
   assert.match(p, /gh pr merge 30 --squash --match-head-commit/);
   assert.match(p, /more than 5 files conflict/);
+  assert.match(p, /hand back `escalate`/);
   assert.match(p, /apm-flow merge-lock release --pr 30/);
-  assert.match(p, /"role": "lander".*status is one of done, awaiting-approval, needs-user, failed/);
+  assert.match(p, /"role": "lander".*status is one of done, awaiting-approval, escalate, needs-user, failed/);
+  // Escalated lander is told it is already on the implementer's model and may resolve >5 mechanical conflicts.
+  const esc = rolePrompt({ role: "lander", issue: 12, pr: 30, escalated: true }, "run-10", config, s);
+  assert.match(esc, /escalated lander for PR #30 \(issue #12\), running on the implementer's model/);
+  assert.match(esc, /already running on the implementer's model, so you may resolve more than 5 mechanical conflicts/);
+  assert.match(esc, /do not hand back `escalate` for file count alone/);
+  assert.match(esc, /behavioral decision, `git rebase --abort`, run `apm-flow merge-lock release --pr 30`, and hand back `needs-user`/);
+  // Codex flat schema for lander includes escalate in status and next.
+  const ls = codexOutputSchema({ role: "lander", issue: 12, pr: 30 }, "run-9");
+  assert.ok(ls.properties.status.enum.includes("escalate"));
+  assert.ok(ls.properties.next.enum.includes("escalate"));
   // Nothing sends it to a skill phase that deploys, runs repository steps or posts its own report.
   assert.doesNotMatch(p, /apm-work-issue/);
   assert.doesNotMatch(p, /merge-lock acquire[^`]*--fleet/);

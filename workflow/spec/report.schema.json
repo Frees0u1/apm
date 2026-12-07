@@ -58,7 +58,8 @@
         "dispatch",
         "retry",
         "implementer",
-        "none"
+        "none",
+        "escalate"
       ]
     },
     "needs": {
@@ -279,6 +280,19 @@
               },
               "next": {
                 "const": "verify"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "escalate"
+              },
+              "next": {
+                "const": "escalate"
               },
               "needs": {
                 "type": "null"

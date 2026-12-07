@@ -1105,4 +1105,129 @@ test("a quota rejection during Create waits for Resume and retries the same run 
   assert.deepEqual((await tick(engine)).resumed, [{ run: first.run, to: "running" }]);
   assert.deepEqual(keys, [first.run, first.run]);
   assert.equal(runs.listRuns(dir).length, 1);
+
+
+test("tick: light-tier lander escalate queues an escalated lander on the latest implementer's model without blocking, and a second escalate raises a decision (#227)", async (t) => {
+  const { dir, mem, engine, built, advance } = setup(t, { issues: [issue(12, ["PendingReview", "Size:L"])], prs: [bare(30, 12)] });
+  engine.config = { ...config, dispatch: { ...config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: { implementer: ["claude"], lander: ["codex"] }, maxImplementers: 2 } };
+  // Record an earlier implement run, a newer revise run, and a placeholder orphan run (no provider/model).
+  const t0 = Date.parse("2026-12-06T09:00:00Z");
+  const impl1 = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: null, role: "implementer", phase: "implement", provider: "claude", model: "sonnet", thinking: "medium", run: "i1" }, t0), t0);
+  runs.transition(dir, impl1.run, "cancelled", { routed: { at: new Date(t0).toISOString(), next: "none" } }, t0);
+  const impl2 = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "implementer", phase: "revise", provider: "claude", model: "opus", thinking: "high", run: "i2" }, t0 + 60_000), t0 + 60_000);
+  runs.transition(dir, impl2.run, "cancelled", { routed: { at: new Date(t0 + 60_000).toISOString(), next: "none" } }, t0 + 60_000);
+  const orphan = runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "implementer", phase: "revise", startedBy: { kind: "orphan" }, run: "iorph" }, t0 + 120_000);
+  orphan.state = "lost";
+  orphan.routed = { at: new Date(t0 + 120_000).toISOString(), next: "decision" };
+  runs.createRun(dir, orphan, t0 + 120_000);
+
+  // Start a light-tier lander on PR #30 (lander role -> codex).
+  enqueueJobs(dir, [{ role: "lander", issue: 12, pr: 30, cause: "approved" }], engine.now());
+  const t1 = await tick(engine);
+  assert.deepEqual(t1.errors, []);
+  const firstRunId = t1.started[0].run;
+  const firstRun = runs.readRun(dir, firstRunId);
+  assert.equal(firstRun.role, "lander");
+  assert.equal(firstRun.provider, "codex");
+  assert.equal(firstRun.escalated, undefined);
+  assert.equal(firstRun.attempt, 1);
+
+  // Light-tier lander hits >5 conflicted files and reports `escalate`.
+  mem.finish(firstRunId, report({ role: "lander", issue: 12, pr: 30, status: "escalate", next: "escalate", summary: "7 files conflicted on rebase" }));
+  advance(30_000);
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.errors, []);
+  assert.equal(runs.readRun(dir, firstRunId).routed.next, "escalate");
+  assert.equal(decisions.openDecisions(dir).length, 0, "first escalate does not open a decision");
+  assert.equal(t2.started.length, 1);
+  const escRunId = t2.started[0].run;
+  const escRun = runs.readRun(dir, escRunId);
+  assert.equal(escRun.role, "lander");
+  assert.equal(escRun.escalated, true);
+  assert.equal(escRun.attempt, 2);
+  assert.equal(escRun.provider, "claude", "picked latest implementer's provider");
+  assert.equal(escRun.model, "opus", "picked latest implementer's model (revise over implement, ignoring orphan)");
+  assert.equal(escRun.thinking, "high", "picked latest implementer's thinking");
+  assert.equal(built.at(-1).job.escalated, true);
+
+  // A second `escalate` from the already-escalated lander raises an overseer decision instead of looping.
+  mem.finish(escRunId, report({ role: "lander", issue: 12, pr: 30, status: "escalate", next: "escalate", summary: "still 7 files conflicted" }));
+  advance(30_000);
+  const t3 = await tick(engine);
+  assert.deepEqual(t3.errors, []);
+  assert.equal(t3.started.length, 0, "no third lander queued");
+  assert.equal(readQueue(dir).length, 0);
+  assert.equal(runs.readRun(dir, escRunId).routed.next, "decision");
+  const open = decisions.openDecisions(dir);
+  assert.equal(open.length, 1);
+  assert.equal(open[0].run, escRunId);
+  assert.match(open[0].question, /escalated lander for PR #30 .* reported escalate again: still 7 files conflicted/);
+
+  // Answering A retries the escalated lander while preserving `escalated: true`.
+  decisions.decide(dir, open[0].id, "A", { by: "overseer:1" });
+  advance(30_000);
+  const t4 = await tick(engine);
+  assert.equal(t4.started.length, 1);
+  const retried = runs.readRun(dir, t4.started[0].run);
+  assert.equal(retried.escalated, true);
+  assert.equal(retried.attempt, 3);
+  assert.equal(retried.provider, "claude");
+  assert.equal(retried.model, "opus");
+});
+
+test("tick: lander escalate falls back to implementer modelChoice for stand-alone PRs, issue labels without a run, and disallowed prior provider (#227)", async (t) => {
+  // 1. Stand-alone PR (issue: null, no prior implementer run) -> models.default (M -> sonnet / medium on Claude).
+  {
+    const standalone = { number: 99, title: "Stand-alone PR", isDraft: false, author: { login: "alice" }, headRefName: "feat/x", baseRefName: "main", isCrossRepository: false, headRefOid: "e".repeat(40), labels: [], comments: [], reviewItems: [], complete: true };
+    const { dir, mem, engine, advance } = setup(t, { issues: [], prs: [standalone] });
+    enqueueJobs(dir, [{ role: "lander", issue: null, pr: 99, cause: "approved" }], engine.now());
+    const t1 = await tick(engine);
+    const first = t1.started[0].run;
+    assert.equal(runs.readRun(dir, first).model, "haiku");
+    mem.finish(first, report({ role: "lander", issue: null, pr: 99, status: "escalate", next: "escalate", summary: "6 conflicted files" }));
+    advance(30_000);
+    const t2 = await tick(engine);
+    assert.equal(t2.started.length, 1);
+    const esc = runs.readRun(dir, t2.started[0].run);
+    assert.equal(esc.escalated, true);
+    assert.equal(esc.provider, "claude");
+    assert.equal(esc.model, "sonnet");
+    assert.equal(esc.thinking, "medium");
+    assert.equal(esc.attempt, 2);
+  }
+
+  // 2. Issue-linked PR with Size:L in snapshot but no prior implementer run -> modelChoice resolves opus / high.
+  {
+    const { dir, mem, engine, advance } = setup(t, { issues: [issue(25, ["PendingReview", "Size:L"])], prs: [bare(50, 25)] });
+    enqueueJobs(dir, [{ role: "lander", issue: 25, pr: 50, cause: "approved" }], engine.now());
+    const first = (await tick(engine)).started[0].run;
+    mem.finish(first, report({ role: "lander", issue: 25, pr: 50, status: "escalate", next: "escalate", summary: "8 conflicted files" }));
+    advance(30_000);
+    const t2 = await tick(engine);
+    const esc = runs.readRun(dir, t2.started[0].run);
+    assert.equal(esc.escalated, true);
+    assert.equal(esc.provider, "claude");
+    assert.equal(esc.model, "opus");
+    assert.equal(esc.thinking, "high");
+  }
+
+  // 3. Prior implementer ran on a provider no longer allowed in the active profile -> falls back to allowed implementer provider's modelChoice.
+  {
+    const { dir, mem, engine, advance } = setup(t, { issues: [issue(26, ["PendingReview", "Size:L"])], prs: [bare(51, 26)] });
+    const t0 = Date.parse("2026-12-06T09:00:00Z");
+    const oldImpl = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 26, pr: 51, role: "implementer", provider: "agy", model: "gemini-4-neon-high", thinking: "high", run: "iold" }, t0), t0);
+    runs.transition(dir, oldImpl.run, "cancelled", { routed: { at: new Date(t0).toISOString(), next: "none" } }, t0);
+    enqueueJobs(dir, [{ role: "lander", issue: 26, pr: 51, cause: "approved" }], engine.now());
+    const first = (await tick(engine)).started[0].run;
+    mem.finish(first, report({ role: "lander", issue: 26, pr: 51, status: "escalate", next: "escalate", summary: "6 conflicted files" }));
+    advance(30_000);
+    const t2 = await tick(engine);
+    assert.equal(t2.started.length, 1);
+    const esc = runs.readRun(dir, t2.started[0].run);
+    assert.equal(esc.escalated, true);
+    assert.equal(esc.provider, "claude");
+    assert.equal(esc.model, "opus");
+    assert.equal(esc.thinking, "high");
+  }
+
 });
