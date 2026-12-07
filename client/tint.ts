@@ -29,6 +29,8 @@ export function stateFamily(state: string | null | undefined, blocked?: string |
   return STATES[state.toLowerCase()] ?? null;
 }
 export const columnFamily = (column: string): Family | null => COLUMNS[column] ?? null;
+// Purple tint for the Manual mode badge (matches #5319E7).
+export const MANUAL_FAMILY: Family = family(263);
 
 // Families for state labels the kit does not define, in the gaps between the kit's hues: lime, teal, indigo, violet.
 const SPARE: Family[] = [family(93), family(172), family(238), family(296)];

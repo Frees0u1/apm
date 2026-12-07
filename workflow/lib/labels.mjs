@@ -1,6 +1,6 @@
 // Label sync and check. Rules: workflow/spec/labels.md.
 import { KIT_GROUPS } from "./config.mjs";
-import { isBlockerNote, phaseOf } from "./protocol.mjs";
+import { isBlockerNote, MANUAL_LABEL, phaseOf } from "./protocol.mjs";
 
 const norm = (s) => (s || "").toLowerCase();
 
@@ -56,7 +56,11 @@ export function checkIssues(issues, config) {
     const count = (g) => i.labels.filter((l) => groups.get(l) === g);
     const states = count("state");
     // Labels not in the list are the repository's own: never interpreted, never a problem.
-    for (const g of ["priority", "size", "mode"]) if (count(g).length > 1) problems.push(`${ref}: more than one ${g}: ${count(g).join(", ")}`);
+    // Manual may accompany another mode label (e.g. Design + Manual) so a maintainer can take over any work.
+    for (const g of ["priority", "size", "mode"]) {
+      const hits = g === "mode" ? count(g).filter((l) => l !== MANUAL_LABEL) : count(g);
+      if (hits.length > 1) problems.push(`${ref}: more than one ${g}: ${hits.join(", ")}`);
+    }
     const verdicts = count("verdict");
     if (i.pr) {
       if (i.state === "open" && states.length > 1) problems.push(`${ref}: more than one state: ${states.join(", ")}`);

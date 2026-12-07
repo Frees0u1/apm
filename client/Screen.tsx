@@ -12,7 +12,7 @@ import {
 } from "react-native";
 import {
   acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
-  repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, unblockTarget, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
+  repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
@@ -23,7 +23,7 @@ import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePr
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
 import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, stageOf } from "./format";
 import { ApmBrandMark, ApmLockup } from "./brand";
-import { boardFamilies, cachedTone, columnFamily, stateFamily, type Family, type Tone } from "./tint";
+import { boardFamilies, cachedTone, columnFamily, MANUAL_FAMILY, stateFamily, type Family, type Tone } from "./tint";
 
 type BoardView = "tasks" | "reviews" | "stats" | "apm";
 // Plugin settings as loaded, the gh login, and a save that throws so mutations can show why it failed.
@@ -340,6 +340,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const blocked = q.data?.blocked ?? null;
   const move = useRpc(moveIssue);
   const start = useRpc(startWork);
+  const manualToggle = useRpc(toggleManual);
   // A card moves only inside its own repository's lane, so the drag and the hovered cell carry the repository.
   const [drag, setDrag] = useState<{ key: string; repo: string; from: string | null; states: string[] } | null>(null);
   const [hover, setHover] = useState<string | null>(null); // `${repo}\0${state}`
@@ -353,6 +354,29 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const [alreadyRunning, setAlreadyRunning] = useState<AlreadyRunningTarget | null>(null);
   const setState = (v: { repo: string; number: number }, state: string | null) =>
     qc.setQueryData<IssueList>(key, (d) => d && { ...d, issues: d.issues.map((i) => (keyOf(i) === keyOf(v) ? { ...i, state } : i)) });
+  const setManualFlag = (v: { repo: string; number: number }, manual: boolean) =>
+    qc.setQueryData<IssueList>(key, (d) => d && { ...d, issues: d.issues.map((i) => (keyOf(i) === keyOf(v) ? { ...i, manual } : i)) });
+  const manualMut = useMutation({
+    mutationKey: ISSUE_MANUAL,
+    mutationFn: (v: { repo: string; number: number; manual: boolean }) => manualToggle({ repo: v.repo, kind: "issue", number: v.number, manual: v.manual }),
+    onMutate: async (v) => {
+      await qc.cancelQueries({ queryKey: key });
+      setManualFlag(v, v.manual);
+    },
+    onError: (e, v) => {
+      setManualFlag(v, !v.manual);
+      toast.error(`Couldn't ${v.manual ? "take over" : "hand back"} #${v.number}. ${msg(e)}`);
+    },
+    onSuccess: (_, v) => toast.show(v.manual ? `Took over #${v.number} manually` : `Handed #${v.number} back to APM`, { variant: "success" }),
+    onSettled: () => {
+      refetchAfterLastWrite(qc);
+      void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
+    },
+  });
+  const togglingManual = useMutationState({
+    filters: { mutationKey: ISSUE_MANUAL, status: "pending" },
+    select: (m) => keyOf(m.state.variables as { repo: string; number: number }),
+  });
   const mut = useMutation({
     mutationKey: ISSUE_MOVE,
     mutationFn: (v: MoveVars) => move({ repo: v.repo, number: v.number, to: v.to, reason: v.reason, needed: v.needed }),
@@ -447,9 +471,9 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
         }))}
         render={(i: Issue) => (
           <IssueCard issue={i} states={statesOf(i)} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!!blocked && i.state === blocked}
-            moving={moving.includes(keyOf(i))} starting={starting.includes(keyOf(i))} prs={prs} openAgent={openAgent}
+            moving={moving.includes(keyOf(i))} starting={starting.includes(keyOf(i))} togglingManual={togglingManual.includes(keyOf(i))} prs={prs} openAgent={openAgent}
             onMove={() => setPicking(keyOf(i))} onReady={() => moveTo(keyOf(i), "PendingPick")} onStart={() => startMut.mutate({ repo: i.repo, issue: i.number })}
-            onOpenBlocked={() => setDetail(keyOf(i))} onOpenReview={onOpenReview}
+            onToggleManual={() => manualMut.mutate({ repo: i.repo, number: i.number, manual: !i.manual })} onOpenBlocked={() => setDetail(keyOf(i))} onOpenReview={onOpenReview}
             onDragStart={() => setDrag({ key: keyOf(i), repo: i.repo, from: i.state, states: statesOf(i) })} onDragEnd={() => { setDrag(null); setHover(null); }} />
         )}
       />
@@ -476,6 +500,7 @@ const NO_OVERSEERS: { repo: string; agentId: string }[] = [];
 // refetch would overwrite cards still moving. Keys share the ["apm", "issue-write"] prefix for that count.
 const ISSUE_MOVE = ["apm", "issue-write", "move"];
 const ISSUE_REPLY = ["apm", "issue-write", "reply"];
+const ISSUE_MANUAL = ["apm", "issue-write", "manual"];
 const refetchAfterLastWrite = (qc: QueryClient) =>
   qc.isMutating({ mutationKey: ["apm", "issue-write"] }) <= 1 ? qc.invalidateQueries({ queryKey: ["apm", "issues"] }) : undefined;
 
@@ -659,9 +684,9 @@ function Multiline({ label, initial, onChange, hideLabel, mono, minHeight = 88, 
 }
 
 function IssueCard(p: {
-  issue: Issue; states: string[]; stage: string | null; working: boolean; blocked: boolean; moving: boolean; starting: boolean;
+  issue: Issue; states: string[]; stage: string | null; working: boolean; blocked: boolean; moving: boolean; starting: boolean; togglingManual: boolean;
   prs: Pr[]; openAgent?: (agentId: string) => void;
-  onMove(): void; onReady(): void; onStart(): void; onOpenBlocked(): void; onOpenReview(pr: Pr | null): void; onDragStart(): void; onDragEnd(): void;
+  onMove(): void; onReady(): void; onStart(): void; onToggleManual(): void; onOpenBlocked(): void; onOpenReview(pr: Pr | null): void; onDragStart(): void; onDragEnd(): void;
 }) {
   const { c, compact, reduceMotion, multi } = useUi();
   const { issue, stage } = p;
@@ -709,17 +734,36 @@ function IssueCard(p: {
         return;
     }
   };
+  const manualLabel = issue.manual ? "Hand back" : "Take over";
+  const manualTitle = issue.manual ? "Hand back to APM" : "Take over manually";
   return (
     <Draggable id={keyOf(issue)} reduceMotion={reduceMotion} onStart={p.onDragStart} onEnd={p.onDragEnd}>
       <Card outlined={highlight === keyOf(issue)}>
         <TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} />
-        <IssueChips chips={issue.chips} />
+        {issue.manual || issue.chips.shown.length || issue.chips.more.length ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+            {issue.manual ? <ManualBadge /> : null}
+            <IssueChips chips={issue.chips} />
+          </View>
+        ) : null}
         {p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, minHeight: 24 }}>
           {stage ? <StageChip label={stage} /> : null}
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number} · {age(issue.updatedAt)}</Meta>
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? 10 : 8, marginLeft: "auto" }}>
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
+            <Pressable accessibilityRole="button" accessibilityLabel={`${manualTitle} #${issue.number}`} disabled={p.togglingManual} onPress={p.onToggleManual}
+              // @ts-expect-error title is react-native-web's hover tooltip
+              title={manualTitle}
+              hitSlop={compact ? 10 : 6}
+              style={(s) => ({
+                height: 24, paddingHorizontal: 6, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 4,
+                opacity: p.togglingManual ? 0.5 : 1,
+                backgroundColor: (s as PressState).pressed || (s as PressState).hovered ? c.surface2 : "transparent",
+              })}>
+              <Icon name="Hand" size={12} color={c.foregroundMuted} />
+              <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{p.togglingManual ? "Saving…" : manualLabel}</Text>
+            </Pressable>
             {p.moving ? <Meta>Moving…</Meta> : (
               <Pressable accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
                 hitSlop={compact ? 10 : 6}
@@ -931,6 +975,26 @@ function PrCardBody({ pr }: { pr: Pr }) {
   const approve = useRpc(approvePr);
   const approveOwn = useRpc(selfApprovePr);
   const accept = useRpc(acceptDesign);
+  const manualToggle = useRpc(toggleManual);
+  const setPrManual = (manual: boolean) =>
+    qc.setQueryData<{ prs: Pr[]; errors: RepoError[]; overseers: { repo: string; agentId: string }[] }>(["apm", "prs"], (d) =>
+      d && { ...d, prs: d.prs.map((x) => (keyOf(x) === keyOf(pr) ? { ...x, manual } : x)) });
+  const manualMut = useMutation({
+    mutationFn: (manual: boolean) => manualToggle({ repo: pr.repo, kind: "pr", number: pr.number, manual }),
+    onMutate: async (manual) => {
+      await qc.cancelQueries({ queryKey: ["apm", "prs"] });
+      setPrManual(manual);
+    },
+    onSuccess: (_, manual) => toast.show(manual ? `Took over PR #${pr.number} manually` : `Handed PR #${pr.number} back to APM`, { variant: "success" }),
+    onError: (e, manual) => {
+      setPrManual(!manual);
+      toast.error(`Couldn't ${manual ? "take over" : "hand back"} PR #${pr.number}. ${msg(e)}`);
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
+      void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
+    },
+  });
   const own = pr.mine;
   const design = pr.draft;
   const [expanded, setExpanded] = useState(false);
@@ -977,8 +1041,9 @@ function PrCardBody({ pr }: { pr: Pr }) {
     <Card outlined={highlight === keyOf(pr)}>
       <TitleLink title={pr.title} url={pr.url} label={`Open PR ${refOf(pr, multi)}`} />
       <Meta label={`${refOf(pr, multi)} by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>#{pr.number} · {pr.author} · {age(pr.updatedAt)}</Meta>
-      {stage || verdict || pr.mine || pill || check ? (
+      {pr.manual || stage || verdict || pr.mine || pill || check ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+          {pr.manual ? <ManualBadge /> : null}
           {stage ? <StageChip label={stage} /> : null}
           {verdict ? (
             // @ts-expect-error title is react-native-web's hover tooltip (as in Agents.tsx)
@@ -1021,7 +1086,13 @@ function PrCardBody({ pr }: { pr: Pr }) {
       ) : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <AgentRow item={pr} refText={refOf(pr, multi)} />
-        <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 8, marginLeft: "auto" }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 8, marginLeft: "auto" }}>
+          {mut.isPending || confirming ? null : (
+            <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
+              label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
+              a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
+              onPress={() => manualMut.mutate(!pr.manual)} />
+          )}
           {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
             : <Btn kind="quiet" label="Summary" a11y={`Summary of PR #${pr.number}`} iconRight={expanded ? "ChevronUp" : "ChevronDown"} expanded={expanded} onPress={() => setExpanded(!expanded)} />}
           {canAct ? (
@@ -1782,6 +1853,18 @@ function StageChip({ label }: { label: string }) {
   return (
     <View style={{ borderWidth: 1, borderColor: c.border, borderRadius: 4, paddingHorizontal: 6 }}>
       <Text style={{ fontSize: 12, fontWeight: "600", lineHeight: 18, color: c.foreground }}>{label}</Text>
+    </View>
+  );
+}
+
+function ManualBadge() {
+  const { c } = useUi();
+  const tone = useTone()(MANUAL_FAMILY);
+  return (
+    <View accessible accessibilityLabel="Manual mode: maintainer-managed"
+      style={{ flexDirection: "row", alignItems: "center", gap: 4, borderWidth: 1, borderColor: tone?.border ?? c.border, backgroundColor: tone?.chip ?? c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
+      <Icon name="Hand" size={11} color={tone?.dot ?? c.foreground} />
+      <Text style={{ fontSize: 11, fontWeight: "600", lineHeight: 16, color: tone?.muted ?? c.foreground }}>Manual</Text>
     </View>
   );
 }

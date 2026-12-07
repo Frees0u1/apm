@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   acceptDesign, agentStats, apmSettings, apmView, approvePr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
-  reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, undoRequest, whoami,
+  reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, runCancel, runGet, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, startWork, webhookStatus,
 } from "./shared/contracts";
@@ -267,6 +267,11 @@ export default function contribute(server: PluginServerContext) {
   server.handle(commentIssue, async ({ repo, number, body, unblock }) => ({
     movedTo: await board.replyBlocked(repo, number, body, !!unblock),
   }));
+  server.handle(toggleManual, async ({ repo, kind, number, manual }) => {
+    const res = await board.setManual(repo, kind, number, manual);
+    engines.nudge(repo, { refreshGithub: true });
+    return res;
+  });
   server.handle(boardPrs, async () => {
     const { items, errors, overseers } = await board.listPrs();
     return { prs: items, errors, overseers };

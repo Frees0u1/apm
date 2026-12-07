@@ -561,7 +561,7 @@ test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row l
     repo: "acme/widgets", number: 10, title: "PR", url: "https://github.com/acme/widgets/pull/10", author: "bot",
     column: "review", draft: false, changes: false, verdict: "pass", checks: "pass", state: "PendingReview",
     blocked: false, headSha: "abc1234", updatedAt: "2026-12-06T12:00:00Z", mine: false, selfApprove: null,
-    issues: [191], blocker: null, queued: null, agents: [], ...over,
+    issues: [191], blocker: null, queued: null, agents: [], manual: false, ...over,
   });
   const draftPr = mkPr({ number: 11, draft: true, state: "PendingDesign" });
   const reviewPr = mkPr({ number: 12, draft: false, column: "review" });

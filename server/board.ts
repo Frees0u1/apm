@@ -1,4 +1,5 @@
-import { blockedLabel, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
+import { blockedLabel, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
+import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
 import { BLOCKED_STATE, queuedReason, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
@@ -28,6 +29,7 @@ const toIssue = (repo: string, config: Workflow, i: RawIssue): Issue => {
     repo, number: i.number, title: i.title, url: i.url, state, updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null, agents: [],
     // The stage chip of a PendingDesign card says "Design" (client Screen.tsx): a mode label of that name would repeat it.
     chips: issueChips(i.labels.map((l) => l.name), type, config.labels, state?.toLowerCase() === "pendingdesign" ? "Design" : null),
+    manual: i.labels.some((l) => l.name === MANUAL_LABEL),
   };
 };
 
@@ -156,14 +158,18 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
   const owner = repo.split("/")[0];
   const people = [me, ...maintainers.map((m) => (m === "@owner" ? owner : m))].map((m) => m.toLowerCase());
   const trusted = (login: string) => people.includes(login.toLowerCase());
-  const raw = await ghJson<RawPr[]>(["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json",
-    "number,title,url,isDraft,updatedAt,headRefName,headRefOid,baseRefName,body,author,labels,statusCheckRollup,reviews"]);
-  // An approved PR whose issue is Blocked (a lander stopped, the PR label was never moved) is blocked too: the issue's
-  // state decides, so one read of the repository's blocked issues places every PR. A failed read changes nothing.
-  const blockedIssues = new Set<number>(blockedState
-    ? await ghJson<{ number: number }[]>(["issue", "list", "-R", repo, "--state", "open", "--label", blockedState, "--limit", "100", "--json", "number"])
-      .then((l) => l.map((i) => i.number)).catch(() => [])
-    : []);
+  const [raw, blockedIssues, manualIssues] = await Promise.all([
+    ghJson<RawPr[]>(["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json",
+      "number,title,url,isDraft,updatedAt,headRefName,headRefOid,baseRefName,body,author,labels,statusCheckRollup,reviews"]),
+    // An approved PR whose issue is Blocked (a lander stopped, the PR label was never moved) is blocked too: the issue's
+    // state decides, so one read of the repository's blocked issues places every PR. A failed read changes nothing.
+    blockedState
+      ? ghJson<{ number: number }[]>(["issue", "list", "-R", repo, "--state", "open", "--label", blockedState, "--limit", "100", "--json", "number"])
+        .then((l) => new Set(l.map((i) => i.number))).catch(() => new Set<number>())
+      : Promise.resolve(new Set<number>()),
+    ghJson<{ number: number }[]>(["issue", "list", "-R", repo, "--state", "open", "--label", MANUAL_LABEL, "--limit", "100", "--json", "number"])
+      .then((l) => new Set(l.map((i) => i.number))).catch(() => new Set<number>()),
+  ]);
   const marker = markerRegex(config.blocked.markerPattern);
   const locks = mergeLocksOf(repo);
   return Promise.all(raw.map(async (p): Promise<Pr> => {
@@ -192,6 +198,7 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
       // Closing keywords count only from a trusted author: anyone can write `Fixes #28` in a PR body.
       issues,
       agents: [],
+      manual: p.labels.some((l) => l.name === MANUAL_LABEL) || issues.some((n) => manualIssues.has(n)),
     };
   }));
 }
@@ -288,6 +295,57 @@ export async function summarize(repo: string, number: number) {
     verdict: d.comments.filter((c) => re.test(c.body.slice(0, 80))).at(-1)?.body ?? null,
     body: d.body.slice(0, 1500),
   };
+}
+
+// Adds or removes the Manual mode label on an issue or PR. When handing a PR back to APM (manual: false), also
+// removes Manual from any linked issue carrying it so the PR does not remain stuck in manual mode.
+export async function setManual(repo: string, kind: "issue" | "pr", number: number, manual: boolean): Promise<{ manual: boolean }> {
+  await checkRepo(repo);
+  const addLabel = async (itemKind: "issue" | "pr", n: number) => {
+    try {
+      await gh([itemKind, "edit", String(n), "-R", repo, "--add-label", MANUAL_LABEL]);
+    } catch (e) {
+      if (!/not found|does not exist/i.test(String((e as Error).message))) throw e;
+      try {
+        await gh(["label", "create", MANUAL_LABEL, "--color", MANUAL_LABEL_DEF.color, "--description", MANUAL_LABEL_DEF.description, "-R", repo]);
+      } catch (ce) {
+        if (!/already exists/i.test(String((ce as Error).message))) throw ce;
+      }
+      await gh([itemKind, "edit", String(n), "-R", repo, "--add-label", MANUAL_LABEL]);
+    }
+  };
+  const removeLabel = async (itemKind: "issue" | "pr", n: number) => {
+    const have = (await ghJson<{ labels: Label[] }>([itemKind, "view", String(n), "-R", repo, "--json", "labels"])).labels.map((l) => l.name);
+    if (have.includes(MANUAL_LABEL)) await gh([itemKind, "edit", String(n), "-R", repo, "--remove-label", MANUAL_LABEL]);
+  };
+  if (kind === "issue") {
+    if (manual) await addLabel("issue", number);
+    else await removeLabel("issue", number);
+    return { manual };
+  }
+  if (manual) {
+    await addLabel("pr", number);
+    return { manual };
+  }
+  const [config, me, pr] = await Promise.all([
+    repoWorkflow(repo).then((r) => r.workflow),
+    whoami(),
+    ghJson<{ labels: Label[]; headRefName?: string; body?: string; author: { login: string } | null }>(
+      ["pr", "view", String(number), "-R", repo, "--json", "labels,headRefName,body,author"],
+    ),
+  ]);
+  if (pr.labels.some((l) => l.name === MANUAL_LABEL)) {
+    await gh(["pr", "edit", String(number), "-R", repo, "--remove-label", MANUAL_LABEL]);
+  }
+  const owner = repo.split("/")[0];
+  const people = [me, ...config.maintainers.map((m) => (m === "@owner" ? owner : m))].map((m) => m.toLowerCase());
+  const login = pr.author?.login?.toLowerCase() ?? "";
+  const trusted = Boolean(login) && people.includes(login);
+  const linked = prLinkedIssues(repo, pr.headRefName ?? "", trusted ? pr.body ?? "" : "", config.branchPrefix);
+  await Promise.all(linked.map((n) => removeLabel("issue", n).catch((e) => {
+    if (!/not found|could not resolve/i.test(String((e as Error).message))) throw e;
+  })));
+  return { manual };
 }
 
 // Repositories the signed-in gh user can open: own, collaborator and organisation repos.

@@ -283,6 +283,8 @@ export const issueSchema = z.object({
   agents: z.array(ledgerAgentSchema).default([]),
   // The card's chips (shared/chips.ts): priority, size, issue type and mode, most important first.
   chips: chipsSchema.default({ shown: [], more: [] }),
+  // Maintainer-managed lifecycle (Manual mode label): the APM engine starts no automatic workers on it.
+  manual: z.boolean().default(false),
 });
 export type Issue = z.infer<typeof issueSchema>;
 
@@ -291,6 +293,8 @@ export type Issue = z.infer<typeof issueSchema>;
 export const PR_COLUMNS = ["review", "revise", "working", "merge"] as const;
 // The verifier's verdict on a PR's current head, as the workflow labels it (workflow/spec/labels.md, group verdict).
 export const VERDICT_LABELS = { pass: "Verdict:Pass", fail: "Verdict:Fail" } as const;
+// Mode label for maintainer-managed lifecycles: the APM engine starts no automatic workers on items carrying it.
+export const MANUAL_LABEL = "Manual";
 export const prSchema = z.object({
   repo: z.string(),
   number: z.number(),
@@ -323,6 +327,8 @@ export const prSchema = z.object({
   queued: z.string().nullable().default(null),
   // Agents the engine ran for this PR and its linked issues, from its run registry (docs/design.md 2.6).
   agents: z.array(ledgerAgentSchema).default([]),
+  // Maintainer-managed lifecycle: true when the PR or a linked issue carries Manual.
+  manual: z.boolean().default(false),
 });
 export type Pr = z.infer<typeof prSchema>;
 
@@ -382,6 +388,12 @@ export const commentIssue = defineRpc({
   // unblock: after the comment, move the card from the blocked label to the repository's unblockTarget().
   input: z.object({ ...ref, body: z.string().trim().min(1), unblock: z.boolean().optional() }),
   output: z.object({ movedTo: z.string().nullable() }),
+});
+// Adds or removes the Manual mode label on an issue or PR (handing off to/from APM).
+export const toggleManual = defineRpc({
+  name: "apm.manual.toggle",
+  input: z.object({ ...ref, kind: z.enum(["issue", "pr"]), manual: z.boolean() }),
+  output: z.object({ manual: z.boolean() }),
 });
 // overseers: per repository, the engine's overseer agent (overseer.json agent, 2.6.1), where a gone agent's avatar leads.
 export const boardPrs = defineRpc({

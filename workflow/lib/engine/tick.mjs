@@ -24,7 +24,7 @@ import os from "node:os";
 import path from "node:path";
 import { activeLocks, releaseLock } from "../mergelock.mjs";
 import { conditionMet } from "../config/runtime.mjs";
-import { backlogCandidates, issueFromBranch, marker, pickIssue, STATES } from "../protocol.mjs";
+import { backlogCandidates, hasManualLabel, issueFromBranch, marker, pickIssue, STATES } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
@@ -198,9 +198,11 @@ export function adoptOrphans(engine, snap, runsList) {
   if (!snap) return [];
   const now = engine.now();
   const out = [];
-  for (const i of snap.issues.filter((x) => names(x).includes("Working"))) {
+  for (const i of snap.issues.filter((x) => names(x).includes("Working") && !hasManualLabel(x))) {
     if (runsList.some((r) => ["implementer", "planner"].includes(r.role) && r.ref?.issue === i.number)) continue;
-    const pr = snap.prs.find((p) => p.headRefName === `${engine.config.branchPrefix}${i.number}`)?.number ?? null;
+    const linkedPr = snap.prs.find((p) => p.headRefName === `${engine.config.branchPrefix}${i.number}`) ?? null;
+    if (hasManualLabel(linkedPr)) continue;
+    const pr = linkedPr?.number ?? null;
     const record = newRun({ repo: engine.repo, issue: i.number, pr, role: "implementer", phase: pr ? "revise" : "implement", startedBy: { kind: "orphan" } }, now);
     record.state = "lost";
     record.note = "Working on GitHub with no run in the registry: no agent works on it";
@@ -317,6 +319,35 @@ export async function stopClosedWork(engine, snap, runsList) {
     archivedTargets.add(key);
     const archived = await archiveAgents(engine, target);
     if (archived.length) out.push({ runs: archived, role: "implementer", ref: target, gone, archived: true });
+  }
+  return out;
+}
+
+// A live non-forced run whose issue or PR now carries Manual is cancelled so it does not race with maintainer edits.
+export async function stopManualWork(engine, snap, runsList) {
+  if (!snap) return [];
+  const now = engine.now();
+  const out = [];
+  const prefix = engine.config?.branchPrefix || "";
+  for (const r of runsList.filter((x) => ACTIVE_STATES.includes(x.state) && !x.startedBy?.force && (x.ref?.issue || x.ref?.pr))) {
+    const pr = r.ref?.pr ? (snap.prs || []).find((p) => p.number === r.ref.pr) ?? null : null;
+    const issueNum = r.ref?.issue ?? (pr && prefix ? issueFromBranch(prefix, pr.headRefName) : null);
+    const issue = issueNum ? (snap.issues || []).find((i) => i.number === issueNum) ?? null : null;
+    const linkedPr = !pr && issueNum && prefix ? (snap.prs || []).find((p) => issueFromBranch(prefix, p.headRefName) === issueNum) ?? null : null;
+    if (!hasManualLabel(issue) && !hasManualLabel(pr) && !hasManualLabel(linkedPr)) continue;
+    const reason = "Manual label added";
+    let note = `stopped by the engine: ${reason}`;
+    const backend = engine.backends?.[r.backend?.kind];
+    if (backend && hasHandle(r.backend)) {
+      try {
+        await backend.archive(r.backend);
+      } catch (e) {
+        note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
+      }
+    }
+    transition(engine.dir, r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+    appendEvent(engine.dir, { kind: "run.cancel", run: r.run, by: "engine", reason }, now);
+    out.push({ run: r.run, role: r.role, ref: r.ref, reason });
   }
   return out;
 }
@@ -473,7 +504,7 @@ export function readyFromSnapshot(snap, config, runsList = []) {
   const taken = (i) => runsList.some((r) => r.role === "implementer" && r.ref?.issue === i.number && !(Date.parse(i.updated_at) > Date.parse(r.times?.admitted)));
   const open = new Set(snap.issues.map((i) => i.number));
   const linked = new Set(snap.prs.map((p) => (p.headRefName?.startsWith(config.branchPrefix) ? Number(p.headRefName.slice(config.branchPrefix.length)) : null)).filter(Boolean));
-  let rest = snap.issues.filter((i) => names(i).includes("PendingPick") && !linked.has(i.number) && !taken(i));
+  let rest = snap.issues.filter((i) => names(i).includes("PendingPick") && !hasManualLabel(i) && !linked.has(i.number) && !taken(i));
   const out = [];
   for (let next; (next = pickIssue(rest, open, config.dependsPattern, config.labels || [])); rest = rest.filter((i) => i !== next)) out.push(next);
   return out;
@@ -487,7 +518,7 @@ export async function launch(engine, job, decision, snap = null) {
     repo: engine.repo, issue: job.issue, pr: job.pr, role: job.role, phase: decision.job.phase, attempt: job.attempt ?? 1,
     ...(job.escalated ? { escalated: true } : {}),
     provider: decision.provider, model: decision.model, thinking: decision.thinking, permission: decision.permission, profile: engine.store?.active?.() ?? null,
-    startedBy: { kind: "engine", cause: job.cause ?? null }, backend: { kind: backend.kind },
+    startedBy: { kind: "engine", cause: job.cause ?? null, ...(job.force ? { force: true } : {}) }, backend: { kind: backend.kind },
   }, now);
   createRun(engine.dir, record, now);
   transition(engine.dir, record.run, "starting", {}, now);
@@ -634,8 +665,16 @@ export async function fill(engine, jobs, snap) {
       }
       job = t.job;
     }
-    const issue = snap && job.issue ? snap.issues.find((i) => i.number === job.issue) ?? null : undefined;
-    const ctx = gatherAdmitContext(engine.config, engine.dir, { store: engine.store ?? null, job, now: engine.now(), issue, openIssues: open, providerStatus });
+    const pr = snap
+      ? (job.pr
+          ? snap.prs.find((p) => p.number === job.pr) ?? null
+          : job.issue && engine.config?.branchPrefix
+            ? snap.prs.find((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName) === job.issue) ?? null
+            : null)
+      : undefined;
+    const issueNum = job.issue ?? (pr && engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null);
+    const issue = snap && issueNum ? snap.issues.find((i) => i.number === issueNum) ?? null : undefined;
+    const ctx = gatherAdmitContext(engine.config, engine.dir, { store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, providerStatus });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     let d = admit(job, ctx);
     if (job.role === "implementer" && !job.provider && !job.freshAgent && engine.launcher) {
@@ -649,7 +688,7 @@ export async function fill(engine, jobs, snap) {
     }
     if (!d.ok) {
       out.refused.push({ job, reasons: d.reasons });
-      if (key && d.reasons.some((r) => r.startsWith("already running"))) done.add(key);
+      if (key && d.reasons.some((r) => r.startsWith("already running") || r.startsWith("manual:"))) done.add(key);
       else if (key) why.set(key, d.reasons);
       continue;
     }
@@ -751,6 +790,9 @@ export async function promoteBacklog(engine, snap, filled = null) {
 export function maintainerJobs(engine, snap, runsList = []) {
   if (!snap || !engine.gh) return [];
   const s = scan(engine.config, snapshotGh(engine.gh, snap));
+  const manualIssues = new Set((snap.issues || []).filter(hasManualLabel).map((i) => i.number));
+  const manualPrs = new Set((snap.prs || []).filter(hasManualLabel).map((p) => p.number));
+  const isManualTarget = (issue, pr) => (issue != null && manualIssues.has(issue)) || (pr != null && manualPrs.has(pr));
   const jobs = [];
   const add = (phase, issue, pr, at) => {
     const role = phase === "land" ? "lander" : "implementer";
@@ -760,10 +802,12 @@ export function maintainerJobs(engine, snap, runsList = []) {
   };
   const phaseOf = (action) => (action === "design-ok" ? "implement" : action);
   for (const p of s.prs) {
+    if (isManualTarget(p.issue, p.number)) continue;
     const a = p.signal?.action;
     if (a === "land" || (p.issue && ["revise", "design-ok"].includes(a))) add(phaseOf(a), p.issue, p.number, p.signal.at);
   }
   for (const b of s.blocked) {
+    if (isManualTarget(b.number, b.pr)) continue;
     const a = b.signal?.action;
     if (a === "reject") continue;
     const at = b.signal?.at ?? b.reply;
@@ -849,6 +893,7 @@ async function tickOnce(engine) {
   result.orphans = await step("orphans", () => adoptOrphans(engine, snap, listRuns(engine.dir)), []);
   result.stopped = await step("closed-work", () => stopClosedWork(engine, snap, listRuns(engine.dir)), []);
   result.resumed = await step("resume", () => resumeSuspended(engine, snap, (run, backend) => createAgent(engine, run, backend)), []);
+  result.manualStopped = await step("manual-work", () => stopManualWork(engine, snap, listRuns(engine.dir)), []);
   // 3. Route.
   const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [] });
   result.routed = routed.routed;

@@ -1,6 +1,6 @@
 // One scan of the repository's workflow state, shared by `status`, `pool`, the scheduled report and the engine's GitHub
 // signals. Zero LLM tokens.
-import { backlogCandidates, blockedReply, isMaintainer, isSignalItem, issueFromBranch, phaseOf, pickIssue, resumeSignal, userSignal } from "./protocol.mjs";
+import { backlogCandidates, blockedReply, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, phaseOf, pickIssue, resumeSignal, userSignal } from "./protocol.mjs";
 import { providerNames } from "./providers.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
 
@@ -42,11 +42,15 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
   const opts = signalOpts(config);
   const issues = gh.openIssues();
   const open = new Set(issues.map((i) => i.number));
+  const manualIssues = new Set(issues.filter(hasManualLabel).map((i) => i.number));
+  const rawPrs = gh.openPrs();
+  const manualPrIssues = new Set(rawPrs.filter(hasManualLabel).map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
+  const isManualIssue = (n) => manualIssues.has(n) || manualPrIssues.has(n);
   let defaultBranch;
-  const prs = gh
-    .openPrs()
+  const prs = rawPrs
     // A PR still labeled Working is the agent's (e.g. waiting for its CI gate), not yet the maintainer's to review.
-    .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, headBranch: pr.headRefName, baseBranch: pr.baseRefName, crossRepository: pr.isCrossRepository, reviewDecision: pr.reviewDecision, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working") }))
+    .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, headBranch: pr.headRefName, baseBranch: pr.baseRefName, crossRepository: pr.isCrossRepository, reviewDecision: pr.reviewDecision, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working"), manual: hasManualLabel(pr) }))
+    .filter((pr) => !pr.manual && !(pr.issue != null && manualIssues.has(pr.issue)))
     .filter((pr) => pr.issue || (pr.crossRepository === false && !pr.isDraft && !pr.working &&
       pr.reviewDecision !== "CHANGES_REQUESTED" && pr.headSha && pr.headBranch && pr.headBranch !== "main" &&
       pr.headBranch !== pr.baseBranch && pr.baseBranch && pr.baseBranch === (defaultBranch ??= gh.defaultBranch())))
@@ -59,17 +63,18 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
     .filter((pr) => pr.issue || pr.signal?.action === "land");
   const prByIssue = new Map(prs.filter((p) => p.issue).map((p) => [p.issue, p]));
   const blocked = issues
-    .filter((i) => names(i).includes("Blocked"))
+    .filter((i) => names(i).includes("Blocked") && !isManualIssue(i.number))
     .map((i) => {
       const items = gh.issueItems(i.number);
       return { number: i.number, title: i.title, pr: prByIssue.get(i.number)?.number ?? null, signal: resumeSignal(items, opts), reply: blockedReply(items, opts), buried: isBuried(items, opts) };
     });
-  const pending = issues.filter((i) => names(i).includes("PendingPick") && !prByIssue.has(i.number));
+  const pending = issues.filter((i) => names(i).includes("PendingPick") && !isManualIssue(i.number) && !prByIssue.has(i.number));
   const ready = [];
   for (let rest = pending, next; (next = pickIssue(rest, open, config.dependsPattern, config.labels)); rest = rest.filter((i) => i !== next)) ready.push(next);
   const waiting = pending.filter((i) => !ready.includes(i)).map((i) => i.number);
   const unanswered = withUnanswered
     ? issues
+        .filter((i) => !isManualIssue(i.number))
         .map((i) => ({ i, items: gh.issueItems(i.number) }))
         .filter(({ items }) => isUnanswered(items, opts))
         .map(({ i, items }) => ({ number: i.number, title: i.title, at: byTime(items).at(-1).at }))
