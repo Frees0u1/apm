@@ -7,13 +7,14 @@ import {
 import { type QueryClient, useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AccessibilityInfo, Animated, Platform, Pressable, RefreshControl, Text, View,
+  AccessibilityInfo, ActivityIndicator, Animated, Platform, Pressable, RefreshControl, Text, View,
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, moveIssue, prSummary, repoName,
-  repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, unblockTarget, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
+  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, moveIssue, prSummary, repoName,
+  repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, unblockTarget, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
+import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
 import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type PressState, type Ui } from "./kit";
 import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot, type ApmTab } from "./Apm";
@@ -349,6 +350,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   useEffect(() => { if (pickingKey && q.data && !picking) setPicking(null); }, [pickingKey, q.data, picking]);
   const [detail, setDetail] = useState<string | null>(null); // key of the blocked issue whose sheet is open
   const [blocking, setBlocking] = useState<{ repo: string; number: number; from: string | null } | null>(null);
+  const [alreadyRunning, setAlreadyRunning] = useState<AlreadyRunningTarget | null>(null);
   const setState = (v: { repo: string; number: number }, state: string | null) =>
     qc.setQueryData<IssueList>(key, (d) => d && { ...d, issues: d.issues.map((i) => (keyOf(i) === keyOf(v) ? { ...i, state } : i)) });
   const mut = useMutation({
@@ -373,7 +375,20 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const startMut = useMutation({
     mutationKey: ISSUE_START,
     mutationFn: (v: { repo: string; issue: number }) => start(v),
-    onSuccess: (r, v) => { toast.show(r.message || `Queued implementer for #${v.issue}`, { variant: "success" }); },
+    onSuccess: (r, v) => {
+      if (r.alreadyRunning) {
+        void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
+        setAlreadyRunning({
+          repo: v.repo,
+          issue: v.issue,
+          run: r.run,
+          state: r.state,
+          agentId: r.agentId,
+        });
+        return;
+      }
+      toast.show(r.message || `Queued implementer for #${v.issue}`, { variant: "success" });
+    },
     onError: (e, v) => { toast.error(`Couldn't start #${v.issue}. ${msg(e)}`); },
   });
   const starting = useMutationState({
@@ -448,6 +463,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
       <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} setState={setState} onClose={() => setDetail(null)} />
       <BlockDialog target={blocking} onClose={() => setBlocking(null)}
         submit={(reason, needed) => mut.mutateAsync({ ...blocking!, to: blocked!, reason, needed, inDialog: true })} />
+      <AlreadyRunningDialog target={alreadyRunning} openAgent={openAgent} onClose={() => setAlreadyRunning(null)} />
     </AgentsProvider>
     </RepoEnginesProvider>
   );
@@ -502,6 +518,129 @@ function BlockDialog({ target, onClose, submit }: {
   );
 }
 
+// Shown when "Start now" finds an implementer run is already active for the issue (issue #228).
+// Offers to jump directly to its Paseo conversation, waiting briefly if the run is still queued or starting.
+function AlreadyRunningDialog({ target, openAgent, onClose }: {
+  target: AlreadyRunningTarget | null; openAgent?: (agentId: string) => void; onClose(): void;
+}) {
+  const { c } = useUi();
+  const openApm = useContext(OpenApmContext);
+  const engine = useContext(RepoEnginesContext).get(target?.repo.toLowerCase() ?? "") ?? null;
+  const getRun = useRpc(runGet);
+  const liveRun = target
+    ? (target.run ? engine?.runs?.find((r) => r.run === target.run) : null) ?? activeImplementerRun(engine?.runs, target.issue)
+    : null;
+  const resolvedRun = liveRun?.run ?? target?.run ?? null;
+  const resolvedState = liveRun?.state ?? target?.state ?? null;
+  const resolvedAgentId = liveRun?.agentId ?? target?.agentId ?? null;
+  const [waiting, setWaiting] = useState(false);
+  const [fallbackNote, setFallbackNote] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const targetKey = target ? `${target.repo}\0${target.issue}\0${target.run ?? ""}` : null;
+
+  useEffect(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setWaiting(false);
+    setFallbackNote(null);
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, [targetKey]);
+
+  useEffect(() => {
+    if (!target || !waiting || !resolvedAgentId) return;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setWaiting(false);
+    onClose();
+    if (openAgent) openAgent(resolvedAgentId);
+    else openApm(target.repo, resolvedRun ?? undefined);
+  }, [target, waiting, resolvedAgentId, resolvedRun, openAgent, openApm, onClose]);
+
+  const cancel = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setWaiting(false);
+    onClose();
+  };
+
+  const openInApm = () => {
+    if (!target) return;
+    cancel();
+    openApm(target.repo, resolvedRun ?? undefined);
+  };
+
+  const confirm = () => {
+    if (!target || waiting) return;
+    if (resolvedAgentId) {
+      cancel();
+      if (openAgent) openAgent(resolvedAgentId);
+      else openApm(target.repo, resolvedRun ?? undefined);
+      return;
+    }
+    if (!resolvedRun || !openAgent) {
+      openInApm();
+      return;
+    }
+    setWaiting(true);
+    setFallbackNote(null);
+    const ctl = new AbortController();
+    abortRef.current = ctl;
+    void waitForRunAgent({
+      repo: target.repo,
+      run: resolvedRun,
+      initialState: resolvedState,
+      getRun,
+      signal: ctl.signal,
+    }).then((res) => {
+      if (ctl.signal.aborted || res.status === "aborted") return;
+      abortRef.current = null;
+      setWaiting(false);
+      if (res.status === "ready") {
+        onClose();
+        openAgent(res.agentId);
+      } else if (res.status === "ended") {
+        setFallbackNote(`Run ${resolvedRun} ended (${res.state}) before creating an agent conversation.`);
+      } else {
+        setFallbackNote(
+          `The agent conversation isn't ready yet${res.state ? ` (still ${res.state})` : ""}. Open the run in the APM panel to check its progress.`,
+        );
+      }
+    });
+  };
+
+  return (
+    <Sheet title="Implementer already running" open={!!target} onOpenChange={(o) => { if (!o) cancel(); }} contentContainerStyle={{ gap: 16 }}>
+      {target ? (
+        <>
+          <Text style={{ fontSize: 14, lineHeight: 20, color: c.foreground }}>
+            {alreadyRunningDescription(target.issue, resolvedState, resolvedRun)}
+          </Text>
+          {waiting ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <ActivityIndicator size="small" color={c.foregroundMuted} />
+              <Text style={{ fontSize: 13, color: c.foregroundMuted }}>Waiting for agent conversation…</Text>
+            </View>
+          ) : null}
+          {fallbackNote ? (
+            <Text style={{ fontSize: 13, lineHeight: 18, color: c.foregroundMuted }}>{fallbackNote}</Text>
+          ) : null}
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+            <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={cancel} />
+            {fallbackNote ? (
+              <Btn kind="primary" label="Open in APM" a11y={`Open run ${resolvedRun ?? ""} in APM panel`} onPress={openInApm} />
+            ) : (
+              <Btn kind="primary" label={waiting ? "Opening…" : "Open agent"} a11y={`Open agent for #${target.issue}`} disabled={waiting} onPress={confirm} />
+            )}
+          </View>
+        </>
+      ) : null}
+    </Sheet>
+  );
+}
+
 // Uncontrolled on purpose: inside a host Modal on native the content lives in a portal host that receives updates a
 // render late, so a controlled `value` could overwrite newer typing (dropped characters, cursor jumps). Remount with
 // a new `key` to reset it.
@@ -549,10 +688,11 @@ function IssueCard(p: {
         p.onStart();
         return;
       case "open-agent": {
-        if (p.openAgent && liveAgentId) {
-          p.openAgent(liveAgentId);
+        const run = workingRunForIssue(engine?.runs ?? [], issue.number);
+        const targetAgentId = liveAgentId ?? (run && ["queued", "starting", "running", "waiting"].includes(run.state) ? run.agentId : null);
+        if (p.openAgent && targetAgentId) {
+          p.openAgent(targetAgentId);
         } else {
-          const run = workingRunForIssue(engine?.runs ?? [], issue.number);
           openApm(issue.repo, run?.run);
         }
         return;

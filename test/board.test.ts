@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { acceptRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, queuedReason, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
+import { BLOCKED_TEMPLATE, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
+import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkFlow.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
 
@@ -512,6 +513,13 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
   };
   assert.match(startWorkRefusal("acme/widgets", 191, engine({ runs: [liveRun] })) ?? "", /already running: #191 implementer \(run r9\)/);
   assert.equal(startWorkRefusal("acme/widgets", 191, engine({ runs: [{ ...liveRun, state: "recorded" }] })), null);
+  // When the engine snapshot already has a live implementer run, PendingPick shows Open agent directly (#228).
+  for (const state of ["queued", "starting", "running", "waiting"]) {
+    assert.deepEqual(issuePrimaryAction(issue("PendingPick"), K, engine({ runs: [{ ...liveRun, state }] })), { kind: "open-agent", label: "Open agent" });
+    assert.equal(activeImplementerRun([{ ...liveRun, state }], 191)?.state, state);
+  }
+  assert.deepEqual(issuePrimaryAction(issue("PendingPick"), K, engine({ runs: [{ ...liveRun, state: "recorded" }] })), { kind: "start", label: "Start now", disabledReason: null });
+  assert.deepEqual(issuePrimaryAction(issue("PendingPick"), K, engine({ runs: [{ ...liveRun, role: "verifier" }] })), { kind: "start", label: "Start now", disabledReason: null });
   const fullStatus = baseStatus({ panel: { ...baseStatus().panel!, capacity: [{ role: "implementer", active: 2, max: 2 }] } });
   assert.match(startWorkRefusal("acme/widgets", 191, engine({ status: fullStatus })) ?? "", /capacity: 2 of 2 implementer slots busy/);
   const quotaStatus = baseStatus({
@@ -580,4 +588,90 @@ test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row l
   const movePos = cardBody.indexOf("accessibilityLabel={`Move #${issue.number}`}");
   const primaryPos = cardBody.indexOf("accessibilityLabel={primaryA11y}");
   assert.ok(agentsPos > 0 && movePos > agentsPos && primaryPos > movePos, "IssueCard renders AgentRow, then Move, then primary button");
+});
+
+test("already-running Start now dialog: copy, bounded agent readiness polling, early end, and cancellation", async () => {
+  assert.match(alreadyRunningDescription(228, "queued", "r1"), /already queued \(run r1\)\. Wait for its conversation/);
+  assert.match(alreadyRunningDescription(228, "starting", "r1"), /already starting \(run r1\)\. Wait for its conversation/);
+  assert.match(alreadyRunningDescription(228, "running", "r1"), /already running \(run r1\)\. Open its conversation/);
+
+  // 1. Polls through queued -> starting (with a transient error) -> running with agentId.
+  let t = 0;
+  let calls = 0;
+  const states = [
+    { run: { state: "queued", backend: null } },
+    new Error("transient"),
+    { run: { state: "starting", backend: { kind: "paseo", agentId: null } } },
+    { run: { state: "running", backend: { kind: "paseo", agentId: "agent-228" } } },
+  ];
+  const ready = await waitForRunAgent({
+    repo: "acme/widgets",
+    run: "r1",
+    initialState: "queued",
+    pollMs: 400,
+    timeoutMs: 2_000,
+    now: () => t,
+    sleep: async (ms) => { t += ms; },
+    getRun: async () => {
+      const next = states[calls++];
+      if (next instanceof Error) throw next;
+      return next as { run: Record<string, unknown> };
+    },
+  });
+  assert.deepEqual(ready, { status: "ready", agentId: "agent-228" });
+  assert.equal(calls, 4);
+
+  // 2. Ends early without waiting out timeout when run becomes terminal without agentId.
+  let endedTime = 0;
+  const ended = await waitForRunAgent({
+    repo: "acme/widgets",
+    run: "r2",
+    initialState: "starting",
+    pollMs: 400,
+    timeoutMs: 10_000,
+    now: () => endedTime,
+    sleep: async (ms) => { endedTime += ms; },
+    getRun: async () => ({ run: { state: "failed", backend: null } }),
+  });
+  assert.deepEqual(ended, { status: "ended", state: "failed" });
+  assert.equal(endedTime, 0);
+
+  // 3. Bounded timeout returns last known state.
+  let timeoutTime = 0;
+  const timedOut = await waitForRunAgent({
+    repo: "acme/widgets",
+    run: "r3",
+    initialState: "queued",
+    pollMs: 400,
+    timeoutMs: 1_000,
+    now: () => timeoutTime,
+    sleep: async (ms) => { timeoutTime += ms; },
+    getRun: async () => ({ run: { state: "starting", backend: null } }),
+  });
+  assert.deepEqual(timedOut, { status: "timeout", state: "starting" });
+  assert.equal(timeoutTime, 1_000);
+
+  // 4. Cancellation stops polling cleanly.
+  const ctl = new AbortController();
+  const aborted = await waitForRunAgent({
+    repo: "acme/widgets",
+    run: "r4",
+    initialState: "queued",
+    signal: ctl.signal,
+    pollMs: 5_000,
+    timeoutMs: 10_000,
+    getRun: async () => {
+      ctl.abort();
+      return { run: { state: "starting", backend: null } };
+    },
+  });
+  assert.deepEqual(aborted, { status: "aborted" });
+
+  // Screen.tsx renders AlreadyRunningDialog for startMut's alreadyRunning response.
+  const screenSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../client/Screen.tsx"), "utf8");
+  assert.match(screenSrc, /if \(r\.alreadyRunning\)/);
+  assert.match(screenSrc, /<AlreadyRunningDialog/);
+  assert.match(screenSrc, /Implementer already running/);
+  assert.match(screenSrc, /Open agent/);
+  assert.match(screenSrc, /Open in APM/);
 });

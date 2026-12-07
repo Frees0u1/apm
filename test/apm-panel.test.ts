@@ -285,3 +285,83 @@ test("apm server: startWork checks admit before queueing start implementer, surf
   await assert.rejects(apm.startWork("evil/repo", 191), /not one of the configured repositories/);
   assert.deepEqual(startWork.input.parse({ repo: "acme/widgets", issue: 191 }), { repo: "acme/widgets", issue: 191 });
 });
+
+test("apm server: startWork returns alreadyRunning metadata when admit refuses solely for an active implementer run", async () => {
+  // 1. Live run found in panel with agentId: returns structured alreadyRunning result, refreshes subscribers and nudges.
+  let runActive = false;
+  const f = fakes({
+    cli: async (_checkout, args) => {
+      f.calls.push({ checkout: _checkout, args });
+      const cmd = args.join(" ");
+      if (cmd === "admit --role implementer --issue 191 --json") {
+        runActive = true;
+        throw Object.assign(new Error("exit 3"), {
+          stdout: JSON.stringify({ ok: false, reasons: ["already running: #191 implementer (run r9)"] }),
+        });
+      }
+      if (cmd === "engine panel --json") {
+        return JSON.stringify(panel({ runs: runActive ? [run({ run: "r9", ref: { issue: 191, pr: null }, state: "running", agentId: "agent-9" })] : [] }));
+      }
+      return "unexpected";
+    },
+  });
+  const apm = createApm(f.deps);
+  const pushedRuns: unknown[] = [];
+  const ctl = new AbortController();
+  await apm.watch("acme/widgets", "runs", (e) => void pushedRuns.push(e), ctl.signal);
+  const res = await apm.startWork("acme/widgets", 191);
+  await new Promise((r) => setTimeout(r, 10));
+  ctl.abort();
+  assert.deepEqual(startWork.output.parse(res), {
+    ok: true,
+    alreadyRunning: true,
+    message: "Implementer for #191 is already running (run r9).",
+    run: "r9",
+    state: "running",
+    agentId: "agent-9",
+  });
+  assert.equal(f.nudges(), 1);
+  assert.equal(pushedRuns.length, 2, "watch subscriber receives a fresh runs push");
+  assert.ok(!f.calls.some((c) => c.args[0] === "start"), "never calls start implementer");
+
+  // 2. Queued/starting run lacking agentId in panel falls back to engine run <id> --json when missing from panel.
+  const fFallback = fakes({
+    cli: async (_checkout, args) => {
+      const cmd = args.join(" ");
+      if (cmd === "admit --role implementer --issue 191 --json") {
+        throw Object.assign(new Error("exit 3"), {
+          stdout: JSON.stringify({ ok: false, reasons: ["already running: #191 implementer (run r10)"] }),
+        });
+      }
+      if (cmd === "engine panel --json") return JSON.stringify(panel({ runs: [] }));
+      if (cmd === "engine run r10 --json") {
+        return JSON.stringify({ run: { run: "r10", state: "starting", backend: { kind: "paseo", agentId: null } }, events: [] });
+      }
+      return "unexpected";
+    },
+  });
+  const startingRes = await createApm(fFallback.deps).startWork("acme/widgets", 191);
+  assert.deepEqual(startWork.output.parse(startingRes), {
+    ok: true,
+    alreadyRunning: true,
+    message: "Implementer for #191 is already starting (run r10).",
+    run: "r10",
+    state: "starting",
+    agentId: null,
+  });
+  assert.equal(fFallback.nudges(), 1);
+
+  // 3. Real refusals alongside already running still throw an error.
+  const fMixed = fakes({
+    cli: async () => {
+      throw Object.assign(new Error("exit 3"), {
+        stdout: JSON.stringify({ ok: false, reasons: ["already running: #191 implementer (run r9)", "paused: maintenance"] }),
+      });
+    },
+  });
+  await assert.rejects(
+    createApm(fMixed.deps).startWork("acme/widgets", 191),
+    /already running: #191 implementer \(run r9\); paused: maintenance/,
+  );
+  assert.equal(fMixed.nudges(), 0);
+});

@@ -77,6 +77,11 @@ export function startWorkRefusal(
   return reasons.length ? reasons.join("; ") : null;
 }
 
+// Active (live) implementer run for an issue, if any (issue #228).
+export function activeImplementerRun(runs: readonly RunRow[] | null | undefined, issueNumber: number): RunRow | null {
+  return (runs ?? []).find((r) => r.role === "implementer" && r.ref?.issue === issueNumber && LIVE_RUN_STATES.includes(r.state)) ?? null;
+}
+
 // The primary button for an issue card, or null when the repository or the card's state is outside the kit's workflow.
 export function issuePrimaryAction(
   issue: Pick<Issue, "repo" | "number" | "state" | "blocker">,
@@ -91,6 +96,9 @@ export function issuePrimaryAction(
     case "Backlog":
       return { kind: "ready", label: "Ready", to: "PendingPick" };
     case "PendingPick":
+      if (activeImplementerRun(engine?.runs, issue.number)) {
+        return { kind: "open-agent", label: "Open agent" };
+      }
       return { kind: "start", label: "Start now", disabledReason: startWorkRefusal(issue.repo, issue.number, engine) };
     case "Working":
       return { kind: "open-agent", label: "Open agent" };
