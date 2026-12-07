@@ -22,7 +22,7 @@ import { NO_ISSUE_KEY, workspaceTitle } from "./backend.mjs";
 import { toPaseo } from "./models.mjs";
 import { kitReadPaths } from "../skills.mjs";
 import { profileProviders } from "./quota.mjs";
-import { deliverMessage, messageId, quotaRejection, recordQuotaRejection, recoveryProviderStatus } from "./recovery.mjs";
+import { deliverMessage, messageId, quotaRejection, readyToSend, recordQuotaRejection, recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 import { appendEvent } from "./store.mjs";
@@ -246,8 +246,10 @@ export async function briefOverseer(engine) {
     const ids = pending.map((d) => d.id);
     const message = intent ?? { agentId, ids, id: messageId(agentId, `brief:${quota?.turn ?? "initial"}:${ids.join(",")}`) };
     if (!intent) {
-      if (found.view.status === "error" && backend.reload) await backend.reload(found.handle);
-      editOverseer(engine.dir, (cur) => ({ ...cur, briefIntent: message }), now);
+      if (!await readyToSend(backend, found.handle, found.view)) return { waiting: agentId };
+      editOverseer(engine.dir, (cur) => ({ ...cur, briefIntent: { ...message, sessionKey: found.view.sessionKey ?? null } }), now);
+    } else if (intent.sessionKey && found.view.sessionKey !== intent.sessionKey) {
+      return { waiting: agentId };
     }
     await deliverMessage(backend, found.handle, overseerBrief({ repo: engine.repo, rules, decisions: pending, pause, liveRuns }), message.id, Boolean(intent));
   } else {

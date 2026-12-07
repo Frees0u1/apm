@@ -51,7 +51,7 @@ A failed preflight adds a warning row under the header (`statusWarning` 1px outl
 **Left column:**
 
 1. **Waits on you** (the lead element). One row per item, newest-urgent first. Every row has an icon, one sentence and its action.
-   - *Decision* (`HelpCircle`): "Lander for PR #137 returned needs-user: checks failed after rebase." Actions A / B / C as small buttons, plus Open.
+   - *Decision* (`HelpCircle`): a recovery question for a lost or failed run. Actions are **Resume** (reuse the prior session when recoverable), **Restart** (fresh agent), and **Open chat** when the run has an agent conversation. Recovery actions do not change issue or PR labels.
    - *Permission* (`ShieldQuestion`): "#98 implementer (codebuddy) asks to run `npm view puppeteer version`." Actions: Deny, Allow once, Always allow. Always allow writes a grant to the repository's `permissions.yml` (4.3), which applies under every profile; the button's confirmation says "Allowed for implementer in all profiles". The row leaves once the agent no longer lists the request (answered in Paseo itself, or its turn cancelled).
    - *Review* (`Eye`): "PR #166 Verdict:Pass at a3f9c1e · waits for your approval." Action: Open in Reviews.
    - *No verdict* (`CircleDashed`): "PR #144 has no verdict and no verifier. The engine starts one at the next free slot." Action: Start now (ticks the engine; disabled while every verifier slot is busy).

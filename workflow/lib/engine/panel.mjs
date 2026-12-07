@@ -100,6 +100,11 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
   const snap = readSnapshot(dir);
   const queued = readQueue(dir);
 
+  const decisions = openDecisions(dir).map((d) => ({
+    id: d.id, question: d.question, options: d.options, ref: d.ref, run: d.run, at: d.at,
+    agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
+  }));
+
   const permissions = runs.filter(isActive).flatMap((r) =>
     Object.entries(r.permissions || {})
       .filter(([, v]) => v === "pending")
@@ -136,7 +141,7 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },
     runtime: runtime.entries,
     runtimeError: runtime.error,
-    decisions: openDecisions(dir).map((d) => ({ id: d.id, question: d.question, options: d.options, ref: d.ref, run: d.run, at: d.at })),
+    decisions,
     permissions,
     noVerdict,
     toApprove,

@@ -106,8 +106,8 @@ Model and thinking come from the issue's labels for implementers, and from `prov
 
 - **One per situation.** While a request with the same `key` is open, no second one is made.
 - **Answer.** `apm-flow decide <id> <option> [--note <text>] [--by <who>]` answers it; option ids match case-insensitively. The answer records `by`: `--by` (the board passes the maintainer's gh login), else the overseer's Paseo agent id, else the local user.
-- **Apply.** The next tick applies the answer once and marks the request `applied`. For a run's request: `A` retries it as the next attempt, `B` queues a `decision` signal for the maintainer, `C` drops it.
-- **Brief.** `describeDecision()` is the text sent to the overseer: `Decision d-17: <question> Options: A …, B …. Answer with apm-flow decide d-17 <A|B> [--note ...].`
+- **Apply.** The next tick applies the answer once and marks the request `applied`. A run recovery request offers `resume` and `restart`: `resume` queues the next attempt with the prior agent/context available for reuse, falling back to a replacement only when that session cannot be recovered; `restart` queues a fresh attempt without handing off the prior conversation. Neither action changes GitHub issue or PR labels. The board also offers **Open chat** when the run still has an agent conversation.
+- **Brief.** `describeDecision()` is the text sent to the overseer and lists the request's actual option ids, for example `apm-flow decide d-17 <resume|restart> [--note ...]` for run recovery.
 
 ## Tick
 

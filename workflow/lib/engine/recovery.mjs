@@ -67,6 +67,16 @@ export async function deliverMessage(backend, handle, text, id, reconcile) {
   await backend.send(handle, text, { messageId: id, activeTurnBehavior: "queue" });
 }
 
+// The SDK reload response is another agent snapshot. Require the same persisted provider conversation whenever
+// the backend exposed its identity, even if Paseo retained the same outer agent id.
+export async function readyToSend(backend, handle, view, expectedSession = null) {
+  const current = view.status === "error" && backend.reload ? await backend.reload(handle) : view;
+  if (!current || current.archived || current.status === "closed" || current.status === "error" ||
+      current.pendingPermissions || current.activeTurn || current.status === "running" || current.status === "initializing") return false;
+  const original = expectedSession ?? view.sessionKey;
+  return !original || current.sessionKey === original;
+}
+
 export function suspendRun(engine, run, rejection, turn) {
   const now = engine.now();
   recordQuotaRejection(engine.dir, rejection, now);
@@ -114,9 +124,10 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
     }
     const intent = hold.intent ?? { id: messageId(run.run, `quota:${hold.failures}`), at: new Date(now).toISOString() };
     if (!hold.intent) {
-      if (agent.activeTurn || agent.status === "running" || agent.status === "initializing" || agent.pendingPermissions) continue;
-      if (agent.status === "error" && backend.reload) await backend.reload(run.backend);
-      updateRun(engine.dir, run.run, { suspension: { ...hold, intent } }, now);
+      if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) continue;
+      updateRun(engine.dir, run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
+    } else if (run.providerSessionKey && agent.sessionKey !== run.providerSessionKey) {
+      continue;
     }
     await deliverMessage(backend, run.backend, `Resume APM run ${run.run} after a temporary provider quota error. Continue the original task in this workspace from the current state. Check Git and GitHub for completed side effects before repeating any actions. Finish with the original apm-report for this run.`, intent.id, Boolean(hold.intent));
     transition(engine.dir, run.run, "running", {
@@ -124,7 +135,7 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
       delivery: { ...(run.delivery ?? {}), previousTurn: hold.failedTurn, dispatchedAt: intent.at, idleObservedAt: null },
       times: { started: new Date(now).toISOString(), ended: null },
     }, now);
-    appendEvent(engine.dir, { kind: "run.resumed", run: run.run, pool: hold.pool }, now);
+    appendEvent(engine.dir, { kind: "run.resumed", run: run.run, pool: hold.pool, messageId: intent.id }, now);
     out.push({ run: run.run, to: "running" });
   }
   return out;
@@ -186,11 +197,12 @@ export async function dispatchContinuation(engine, run, backend) {
   if (!decision.ok || sessionPolicy(engine.config, decision, run.role) !== run.sessionPolicy) return run;
   const retry = Boolean(session.dispatchedAt);
   if (!retry) {
-    if (agent.activeTurn || agent.status === "running" || agent.status === "initializing" || agent.pendingPermissions) return run;
+    if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) return run;
     const last = await backend.lastTurn(run.backend);
-    if (agent.status === "error" && backend.reload) await backend.reload(run.backend);
     Object.assign(session, { previousTurn: last?.id ?? last?.at ?? null, dispatchedAt: new Date(now).toISOString() });
-    run = updateRun(engine.dir, run.run, { session }, now);
+    run = updateRun(engine.dir, run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, session }, now);
+  } else if (run.providerSessionKey && agent.sessionKey !== run.providerSessionKey) {
+    return run;
   }
   const built = await engine.launcher.build(session.job, decision, run);
   await deliverMessage(backend, run.backend, `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${built.prompt}`, session.messageId, retry);
@@ -198,6 +210,6 @@ export async function dispatchContinuation(engine, run, backend) {
     session: { ...session, job: null },
     delivery: { previousTurn: session.previousTurn, dispatchedAt: session.dispatchedAt },
   }, now);
-  appendEvent(engine.dir, { kind: "run.reused", run: run.run, from: session.previousRun, role: run.role, provider: run.provider, model: run.model }, now);
+  appendEvent(engine.dir, { kind: "run.reused", run: run.run, from: session.previousRun, role: run.role, provider: run.provider, model: run.model, messageId: session.messageId }, now);
   return next;
 }

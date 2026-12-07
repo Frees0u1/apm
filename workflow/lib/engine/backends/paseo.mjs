@@ -11,6 +11,7 @@
 // - list: agents by label (per run for reconcile), archived ones included, so the engine reconciles every tick without
 //   hook events (S1).
 // - lastTurn: the final turn's assistant text from the timeline (S3/S5).
+import { createHash } from "node:crypto";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
 
 export const PASEO_KIND = "paseo";
@@ -33,6 +34,7 @@ export async function connectEngine(opts = {}, load = (name) => import(name)) {
 
 // An agent snapshot in the shape backend.list() returns.
 export function agentView(agent) {
+  const sessionId = agent.persistence?.sessionId ?? agent.runtimeInfo?.sessionId;
   return {
     handle: { kind: PASEO_KIND, agentId: agent.id, workspaceId: agent.workspaceId ?? null, cwd: agent.cwd ?? null },
     labels: agent.labels ?? {},
@@ -44,6 +46,7 @@ export function agentView(agent) {
     updatedAt: agent.updatedAt ?? null,
     activeTurn: agent.activeTurn ?? null,
     lastError: agent.lastError ?? null,
+    sessionKey: sessionId ? createHash("sha256").update(sessionId).digest("hex") : null,
   };
 }
 
@@ -181,7 +184,8 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
         [entry.item.clientMessageId, entry.item.messageId, entry.clientMessageId].includes(id));
     },
     async reload(handle) {
-      await api.agents.ref(handle.agentId).reload();
+      const result = await api.agents.ref(handle.agentId).reload();
+      return result?.agent ? agentView(result.agent) : null;
     },
     async send(handle, text, options) {
       await api.agents.ref(handle.agentId).send(text, options);

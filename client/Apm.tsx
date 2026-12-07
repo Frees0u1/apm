@@ -223,7 +223,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const lost = status.state.status === "error" && !status.data;
   const left = (
     <>
-      <WaitsOnYou repo={p.repo} data={box.data} status={status.data} a={a} onOpenReviews={p.onOpenReviews} />
+      <WaitsOnYou repo={p.repo} data={box.data} status={status.data} a={a} openAgent={p.openAgent} onOpenReviews={p.onOpenReviews} />
       <Runs data={runs.data?.runs ?? null} me={me} onOpen={setSheet} />
       <Promotions repo={p.repo} items={status.data?.panel?.promotions ?? null} />
     </>
@@ -506,7 +506,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
 }
 
 // Waits on you (9.3.1): the lead element. Every row has an icon, one sentence and its action.
-function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus | null; a: Act; onOpenReviews(): void }) {
+function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus | null; a: Act; openAgent?: (agentId: string) => void; onOpenReviews(): void }) {
   const { c, compact } = useUi();
   const decide = useRpc(decideRpc);
   const respond = useRpc(permissionRespond);
@@ -556,14 +556,13 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
     }
     if (it.kind === "decision") {
       const d = it.decision;
-      const target = d.ref?.pr ? { n: d.ref.pr, pr: true } : d.ref?.issue ? { n: d.ref.issue, pr: false } : null;
       return (
         <Row key={it.key} first={i === 0}>
           {head("CircleHelp", c.foreground, strong(d.question), `decision ${d.id} · ${ago(d.at, now)}`)}
           {actions(<>
             {d.options.map((o) => <Btn key={o.id} kind="secondary" label={`${o.id} · ${o.label}`} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy}
               onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />)}
-            {target ? <Btn kind="quiet" label="Open" a11y={`Open ${target.pr ? "PR" : "issue"} #${target.n}`} onPress={() => open(gh(p.repo, target.n, target.pr))} /> : null}
+            {d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
           </>)}
         </Row>
       );

@@ -178,8 +178,9 @@ test("tick: a dead worker is lost within one tick, retried within budget, then r
   assert.equal(open.length, 1);
   assert.equal(open[0].run, second);
   assert.match(open[0].question, /implementer for #12 \(run .*, attempt 2\) was lost/);
-  // The overseer answers: retry. The next tick applies it once.
-  decisions.decide(dir, open[0].id, "A", { by: "overseer:1" });
+  // The overseer resumes. The next tick applies it once.
+  assert.deepEqual(open[0].options, [{ id: "resume", label: "Resume" }, { id: "restart", label: "Restart" }]);
+  decisions.decide(dir, open[0].id, "resume", { by: "overseer:1" });
   advance(30_000);
   const t4 = await tick(engine);
   assert.equal(t4.started.length, 1);

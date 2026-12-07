@@ -87,7 +87,8 @@ export async function reconcile(engine, runs) {
       // A tick that died between create() and the `running` transition left the run without its agent's handle: adopt
       // the listed agent's, or collect, send and archive would have nothing to address.
       const adopt = agent?.handle?.agentId && !r.backend?.agentId ? { backend: { ...agent.handle, kind }, startIntent: null, ...(agent.handle.cwd && !r.cwd ? { cwd: agent.handle.cwd } : {}) } : null;
-      if (adopt) r = updateRun(engine.dir, r.run, adopt, now);
+      const providerSessionKey = !r.providerSessionKey && agent?.sessionKey ? { providerSessionKey: agent.sessionKey } : null;
+      if (adopt || providerSessionKey) r = updateRun(engine.dir, r.run, { ...adopt, ...providerSessionKey }, now);
       // Pending permission requests go through the broker first: what it approves or denies no longer holds the run.
       if (agent && !agent.archived && r.backend?.agentId) {
         const left = await brokerRequests(engine, r, agent, backend);
@@ -261,7 +262,7 @@ export async function stopClosedWork(engine, snap, runsList) {
 const retryDecision = (r, what) => ({
   key: `run:${r.run}:${r.state}`,
   question: `${r.role} for ${r.ref?.pr ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} (run ${r.run}, attempt ${r.attempt}) ${what}.`,
-  options: [{ id: "A", label: "retry" }, { id: "B", label: "ask the maintainer" }, { id: "C", label: "drop it" }],
+  options: [{ id: "resume", label: "Resume" }, { id: "restart", label: "Restart" }],
   ref: r.ref, run: r.run,
 });
 
@@ -306,13 +307,21 @@ export function route(engine, runs) {
       routed.push({ run: r.run, next: retry ? "retry" : "decision" });
     }
   }
-  // Answered decisions about runs: A retry, B a signal for the maintainer, C nothing.
+  // Resume keeps the prior agent/context when it is still recoverable; launch falls back to a fresh agent only when
+  // reuse is impossible. Restart deliberately skips that handoff. Neither answer changes GitHub labels or PR state.
   for (const d of answeredDecisions(engine.dir)) {
     const r = d.run ? runs.find((x) => x.run === d.run) : null;
-    const opt = d.answer.option;
-    if (r && opt === "A") jobs.push(jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id, continuation: true }));
-    if (opt === "B") sigs.push({ key: `decision:${d.id}`, kind: "decision", text: `${d.id} needs the maintainer: ${d.question}${d.answer.note ? ` (${d.answer.note})` : ""}`, ref: d.ref });
-    markApplied(engine.dir, d.id, opt === "A" ? "retry" : opt === "B" ? "maintainer" : "none", now);
+    const opt = d.answer.option.toLowerCase();
+    if (r && (opt === "resume" || opt === "restart")) {
+      const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id });
+      if (opt === "resume") jobs.push({ ...job, continuation: true });
+      else {
+        delete job.handoffFrom;
+        job.freshAgent = true;
+        jobs.push(job);
+      }
+    }
+    markApplied(engine.dir, d.id, opt === "resume" ? "resume" : opt === "restart" ? "restart" : "ignored", now);
   }
   return { routed, jobs, signals: sigs };
 }
@@ -345,11 +354,11 @@ export async function launch(engine, job, decision) {
   try {
     const built = await engine.launcher.build(job, decision, record);
     const policy = sessionPolicy(engine.config, decision, record.role);
-    const previous = reusableImplementer(engine, { ...record, sessionPolicy: policy }, built, backend);
+    const previous = job.freshAgent ? null : reusableImplementer(engine, { ...record, sessionPolicy: policy }, built, backend);
     const provenance = { sessionPolicy: policy, worktreeKey: built.worktreeKey ?? null };
     if (previous) {
       const bound = updateRun(engine.dir, record.run, {
-        ...provenance, backend: previous.backend, cwd: previous.cwd,
+        ...provenance, backend: previous.backend, cwd: previous.cwd, providerSessionKey: previous.providerSessionKey ?? null,
         session: { originRun: previous.session?.originRun ?? previous.run, previousRun: previous.run, messageId: messageId(record.run, "start"), job },
       }, now);
       return await dispatchContinuation(engine, bound, backend);
