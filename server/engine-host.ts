@@ -11,6 +11,8 @@ import { promisify } from "node:util";
 import { locateCli } from "./stats.ts";
 
 export type HostTick = { skipped?: string; errors: { step: string; error: string }[]; health?: { intervalSeconds?: number } | null };
+export type TickOptions = { snapshotMaxAgeSec?: number };
+export type NudgeOptions = { refreshGithub?: boolean };
 
 export type EngineHostDeps = {
   // The repositories selected in the board's settings (owner/name).
@@ -18,7 +20,9 @@ export type EngineHostDeps = {
   // The local checkout of a repository on this host, or null when there is none.
   checkoutOf(repo: string): Promise<string | null>;
   // One tick of the repository whose checkout this is (a fresh config each time, so a profile switch applies).
-  tick(checkout: string): Promise<HostTick>;
+  tick(checkout: string, opts?: TickOptions): Promise<HostTick>;
+  // When > 0 (e.g. live webhooks active), ticks reuse cached snapshot.json up to this age unless nudged with refreshGithub.
+  snapshotMaxAgeSec?: () => number;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
   now(): number;
@@ -31,11 +35,13 @@ export type EngineHostDeps = {
 export type RepoState = { repo: string; checkout: string | null; running: boolean; lastTick: number | null; error: string | null; nextAt: number | null };
 
 export const DEFAULT_INTERVAL_MS = 30_000;
+// While the GitHub webhook listener is up, ticks reuse the cached snapshot for up to 10 min unless a delivery nudges a refresh.
+export const LIVE_SNAPSHOT_MAX_AGE_SEC = 10 * 60;
 
 export function createEngineHost(deps: EngineHostDeps) {
   const nudgeMs = deps.nudgeMs ?? 2_000;
   const syncMs = deps.syncMs ?? 60_000;
-  const repos = new Map<string, RepoState & { timer: unknown; again: boolean }>();
+  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean }>();
   let syncTimer: unknown = null;
   let stopped = true;
 
@@ -55,11 +61,14 @@ export function createEngineHost(deps: EngineHostDeps) {
       return;
     }
     r.running = true;
+    const forceRefresh = r.refresh;
+    r.refresh = false;
     let interval = DEFAULT_INTERVAL_MS;
     try {
       r.checkout = await deps.checkoutOf(repo);
       if (!r.checkout) throw new Error(`no local checkout of ${repo} on this host`);
-      const res = await deps.tick(r.checkout);
+      const maxAge = forceRefresh ? 0 : Math.max(0, deps.snapshotMaxAgeSec?.() ?? 0);
+      const res = await deps.tick(r.checkout, maxAge > 0 ? { snapshotMaxAgeSec: maxAge } : {});
       interval = Math.max(5, res.health?.intervalSeconds || 30) * 1000;
       r.error = res.skipped ? null : res.errors.length ? res.errors.map((e) => `${e.step}: ${e.error}`).join("; ") : null;
       r.lastTick = deps.now();
@@ -92,7 +101,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     }
     for (const repo of list) {
       if (repos.has(repo)) continue;
-      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false };
+      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true };
       repos.set(repo, r);
       schedule(r, 0);
     }
@@ -111,10 +120,14 @@ export function createEngineHost(deps: EngineHostDeps) {
       for (const r of repos.values()) if (r.timer) deps.clearTimer(r.timer);
       repos.clear();
     },
-    // A hint that something changed (a turn ended, an agent closed, a permission request): tick soon, without waiting
-    // for the interval. A tick already running ticks again right after.
-    nudge() {
+    // A hint that something changed (a turn ended, an agent closed, a permission request, a webhook delivery): tick
+    // soon, without waiting for the interval. Pass `repo` to nudge only one repository, and `refreshGithub: true` when
+    // GitHub itself changed so the next tick bypasses the cached snapshot. A tick already running ticks again right after.
+    nudge(repo?: string, opts?: NudgeOptions) {
+      const target = repo?.toLowerCase() ?? null;
       for (const r of repos.values()) {
+        if (target && r.repo.toLowerCase() !== target) continue;
+        if (opts?.refreshGithub) r.refresh = true;
         if (r.running) r.again = true;
         else if (r.nextAt === null || r.nextAt - deps.now() > nudgeMs) schedule(r, nudgeMs);
       }
@@ -160,9 +173,13 @@ export async function runCli(checkout: string, args: string[], { cli: given = nu
 }
 
 // Runs the bundled CLI's tick in the checkout.
-export async function runEngineTick(checkout: string, given?: string | null): Promise<HostTick> {
+export async function runEngineTick(checkout: string, given?: string | null, opts?: TickOptions): Promise<HostTick> {
+  const args = ["engine", "tick", "--paseo", "--json"];
+  if (opts?.snapshotMaxAgeSec && opts.snapshotMaxAgeSec > 0) {
+    args.push("--snapshot-max-age", String(Math.round(opts.snapshotMaxAgeSec)));
+  }
   try {
-    const r = await runCli(checkout, ["engine", "tick", "--paseo", "--json"], { cli: given, timeout: TICK_TIMEOUT_MS });
+    const r = await runCli(checkout, args, { cli: given, timeout: TICK_TIMEOUT_MS });
     return parseTick(r.stdout, r.stderr);
   } catch (e) {
     const err = e as Error & { stdout?: string };
