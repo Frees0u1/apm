@@ -433,32 +433,51 @@ test("tick: a Working issue without a run takes no slot; it is adopted as a lost
   assert.equal(decisions.openDecisions(dir).length, 1);
 });
 
-test("closed work: a live verifier on a merged PR is stopped after the grace, a lander is left alone (live acceptance)", async () => {
+test("closed work: a live verifier and lander on a merged PR are stopped after the grace, releasing lock and workspace (live acceptance)", async () => {
   const { stopClosedWork } = await import("../workflow/lib/engine/tick.mjs");
+  const { activeLocks, takeLock } = await import("../workflow/lib/mergelock.mjs");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-gone-"));
   let clock = Date.parse("2026-12-06T14:44:00Z");
   const archived = [];
-  const engine = { dir, repo: "acme/widgets", config, now: () => clock, backends: { memory: { archive: async (h) => archived.push(h.agentId) } } };
-  const mk = (role, ref, agentId) => {
+  const archivedWorkspaces = [];
+  const engine = {
+    dir,
+    repo: "acme/widgets",
+    config,
+    now: () => clock,
+    backends: {
+      memory: {
+        archive: async (h) => archived.push(h.agentId),
+        archiveWorkspace: async (id) => archivedWorkspaces.push(id),
+      },
+    },
+  };
+  const mk = (role, ref, agentId, workspaceId = null) => {
     const r = runs.newRun({ repo: "acme/widgets", ...ref, role, phase: runs.ROLE_PHASE[role], startedBy: { kind: "engine" } }, clock);
     r.state = "running";
-    r.backend = { kind: "memory", agentId };
+    r.backend = { kind: "memory", agentId, ...(workspaceId ? { workspaceId } : {}) };
     runs.createRun(dir, r, clock);
     return r.run;
   };
-  const verifier = mk("verifier", { issue: 183, pr: 186 }, "v1");
-  const lander = mk("lander", { issue: 183, pr: 186 }, "l1");
-  const live = mk("implementer", { issue: 7, pr: null }, "i1");
+  const verifier = mk("verifier", { issue: 183, pr: 186 }, "v1", "ws-183");
+  const lander = mk("lander", { issue: 183, pr: 186 }, "l1", "ws-186");
+  const live = mk("implementer", { issue: 7, pr: null }, "i1", "ws-7");
+  takeLock(dir, { pr: 186, now: clock });
+  assert.equal(activeLocks(dir, clock).length, 1);
   const snap = (at) => ({ at: new Date(at).toISOString(), issues: [issue(7, ["Working"])], prs: [] });
   assert.deepEqual(await stopClosedWork(engine, snap(clock), runs.listRuns(dir)), []);
   assert.ok(runs.readRun(dir, verifier).goneAt);
+  assert.ok(runs.readRun(dir, lander).goneAt);
   clock += GONE_GRACE_MS;
   const out = await stopClosedWork(engine, snap(clock), runs.listRuns(dir));
-  assert.deepEqual(out.map((x) => x.run), [verifier]);
+  assert.deepEqual(out.map((x) => x.run), [verifier, lander]);
   assert.equal(runs.readRun(dir, verifier).state, "cancelled");
   assert.match(runs.readRun(dir, verifier).note, /PR #186 is not open/);
-  assert.deepEqual(archived, ["v1"]);
-  assert.equal(runs.readRun(dir, lander).state, "running");
+  assert.equal(runs.readRun(dir, lander).state, "cancelled");
+  assert.match(runs.readRun(dir, lander).note, /PR #186 is not open/);
+  assert.deepEqual(archived, ["v1", "l1"]);
+  assert.deepEqual(archivedWorkspaces, ["ws-183", "ws-186"]);
+  assert.deepEqual(activeLocks(dir, clock), []);
   assert.equal(runs.readRun(dir, live).state, "running");
 });
 
