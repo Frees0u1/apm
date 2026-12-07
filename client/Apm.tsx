@@ -332,6 +332,13 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   if (agentId && p.openAgent && h.state !== "overseer-missing") actions.push(<Btn key="open" kind="quiet" label="Open overseer" a11y="Open the overseer's conversation" onPress={() => p.openAgent!(agentId)} />);
   const failed = p.data.panel?.preflight?.failed ?? [];
   const host = p.data.panel?.health?.host;
+  const rl = p.data.panel?.health?.rateLimit;
+  const rlBackoff = p.data.panel?.health?.rateLimitBackoff;
+  const rlText = rlBackoff?.until && Date.parse(rlBackoff.until) > Date.now()
+    ? `GitHub rate limited until ${rlBackoff.until}`
+    : rl
+      ? `GitHub ${rl.remaining}/${rl.limit}${rl.identity ? ` (${rl.identity})` : ""}${rl.resetAt ? ` · resets ${new Date(rl.resetAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}`
+      : null;
   const keptCount = stoppedRuns.filter((r) => !dropped[r.run]).length;
   const runDrain = () => {
     const r = reason.trim() || undefined;
@@ -355,6 +362,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
               <Icon name={s.icon} size={18} color={c[s.color]} />
               <Text style={{ fontSize: 16, fontWeight: "600", color: c[s.color] }}>{s.word}</Text>
               {host && !compact ? <Text style={{ fontSize: 13, fontWeight: "500", color: c.foregroundMuted }}>· engine on {host}</Text> : null}
+              {rlText && !compact ? <Text style={{ fontSize: 13, fontWeight: "500", color: rlBackoff?.until && Date.parse(rlBackoff.until) > Date.now() ? c.statusDanger : c.foregroundMuted }}>· {rlText}</Text> : null}
             </View>
             <Text selectable style={{ fontSize: 13, color: c.foregroundMuted }}>{h.line}</Text>
           </View>

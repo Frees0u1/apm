@@ -23,7 +23,9 @@ All in the repository's state directory (`apm-flow state`). They belong to the r
 | `snapshot.json` | the last GitHub snapshot |
 | `usage.json` | the last usage report Paseo gave per provider: `{ v, at, providers: { <paseo id>: { status, fetchedAt, windows: [{ id, label, usedPct, resetsAt }], error } } }` (Quota, below) |
 | `overseer.json` | the overseer session's claim (`id`, `host`, `since`, `seen`, `paseoAgentId` inside Paseo) and the overseer agent the engine started (`agent: { kind, agentId, at }`) |
-| `engine.json` | health: `host`, `pid`, `lastTick`, `durationMs`, `error`, `runs` (count per state), `snapshotAt`, `intervalSeconds` |
+| `engine.json` | health: `host`, `pid`, `lastTick`, `durationMs`, `error`, `runs` (count per state), `snapshotAt`, `intervalSeconds`, `rateLimit` (`limit`, `remaining`, `resetAt`, `cost`, `identity`), and `rateLimitBackoff` (`attempts`, `until`, `at`) when rate-limited |
+
+- **GitHub identity & rate limits.** When `identity: app`, `apm-flow engine tick` reads GitHub (snapshots, checks, labels, comments) with the GitHub App's installation token, keeping the maintainer's personal login for maintainer-only actions (approving PRs, moving cards, replying to blockers). The snapshot query includes `rateLimit { limit remaining resetAt cost }` at zero extra cost and records it in `snapshot.json` and `engine.json`. On a GitHub rate-limit error, the tick records an exponential back-off (`rate limited until <until>`, 60 s up to 15 min) in `engine.json`, skips GitHub refreshes until `until`, and defers GitHub-dependent starts in `fill()` (and keeps any rate-limited start `starting` instead of recording `failed`). `apm-flow engine status` and the board's APM panel show the remaining GraphQL budget and reset time; `apm-flow doctor` warns below 500 points or while rate-limited. The board's list reads (`listIssues`, `listPrs`) reuse the engine's fresh `snapshot.json` instead of polling GitHub directly, and `approvePr` / `selfApprovePr` pre-checks use REST (`gh api repos/<repo>/pulls/<n>`) to stay off the GraphQL quota.
 
 ## Run record
 

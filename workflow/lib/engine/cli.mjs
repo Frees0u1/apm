@@ -25,7 +25,7 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
     publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends }),
     promoteGh: backend ? (publishGh ?? (() => botGh(config))) : null,
     github: refresh ? {
-      refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now }),
+      refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now, identity: config.identity === "app" ? "app" : "user" }),
     } : null,
     mergedFacts: gh ? ghMergedFacts(gh) : null,
     intervalSeconds: config.engine?.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS,
@@ -64,9 +64,21 @@ export function formatEngineStatus(dir, runs, now = Date.now()) {
   const h = readHealth(dir);
   const counts = {};
   for (const r of runs) counts[r.state] = (counts[r.state] || 0) + 1;
+  const rl = h?.rateLimit;
+  const backoff = h?.rateLimitBackoff;
+  const until = (iso) => {
+    const s = Math.max(0, Math.round((Date.parse(iso) - now) / 1000));
+    return s < 120 ? `${s}s` : `${Math.round(s / 60)}m`;
+  };
+  const ghLine = backoff?.until && Date.parse(backoff.until) > now
+    ? `GitHub       rate limited until ${backoff.until} (in ${until(backoff.until)})${rl?.identity ? ` (${rl.identity})` : ""}`
+    : rl
+      ? `GitHub       ${rl.remaining}/${rl.limit} GraphQL${rl.identity ? ` (${rl.identity})` : ""}${rl.resetAt ? ` · resets in ${until(rl.resetAt)}` : ""}`
+      : null;
   const lines = [
     h ? `Engine       last tick ${age(h.lastTick, now)} ago on ${h.host} (${h.durationMs} ms)${engineStale(h, now) ? " · stale: no tick for three intervals" : ""}${h.error ? ` · error: ${h.error}` : ""}` : "Engine       no tick yet (apm-flow engine tick)",
     `Snapshot     ${h?.snapshotAt ? `${age(h.snapshotAt, now)} old` : "none"}`,
+    ...(ghLine ? [ghLine] : []),
     `Runs         ${Object.keys(counts).length ? Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") : "none"}`,
     `Queue        ${readQueue(dir).length} job(s) waiting to start`,
     `Signals      ${pendingSignals(dir).length} pending`,

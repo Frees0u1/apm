@@ -38,6 +38,7 @@ import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/statu
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
 import { attentionRuns, cliEngine, formatDecisions, formatEngineStatus, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
 import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
@@ -1591,6 +1592,14 @@ async function main() {
           snapshotMaxAgeMs = sec * 1000;
         }
         const { config, gh } = ctx();
+        // Engine reads use the GitHub App's installation token when identity: app, keeping the maintainer's personal
+        // GraphQL quota for personal actions (approve, Move).
+        let readGh = gh;
+        if (config.identity === "app") {
+          try {
+            readGh = await botGh(config);
+          } catch {}
+        }
         const dir = stateDir(primaryRoot(config.root));
         // --paseo: start admitted work as Paseo agents over the engine's own daemon connection (the board's engine
         // host runs every tick this way); without it the tick starts nothing.
@@ -1605,7 +1614,7 @@ async function main() {
         }
         let r;
         try {
-          r = await engineTick(cliEngine(config, gh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null }));
+          r = await engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null }));
         } finally {
           await paseo?.close();
         }
