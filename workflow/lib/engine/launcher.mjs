@@ -177,7 +177,7 @@ export function codexOutputSchema(job, run) {
     next: { type: "string", enum: [...new Set(Object.values(routes).map((r) => r.next))] },
     needs: nullable("string"),
     summary: { type: "string" },
-    run: { type: "string", enum: [run] },
+    run: job.role === "implementer" ? { type: "string" } : { type: "string", enum: [run] },
     ...(job.role === "verifier" ? { head: nullable("string") } : {}),
   };
   return { type: "object", additionalProperties: false, required: Object.keys(properties), properties };

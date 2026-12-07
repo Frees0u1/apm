@@ -40,3 +40,15 @@ gh pr list -R Frees0u1/apm --state merged --limit 150 \
 ### Estimating your own throughput
 
 For a planning estimate, divide the cumulative agent time your account can sustain by the agent time spent per merged PR. Use implementation, review, verification and landing time, including rework. The README example uses six agent-hours and 45–90 minutes per PR, so it implies 4–8 small PRs before bottlenecks such as CI queues or approvals. It assumes the same effective budget for any provider and makes no claim about subscription entitlements. Compare [local usage statistics](overseer.md) with actual merges. Local coverage varies by provider and launch mode, so measure only the runs your setup records.
+
+## Session recovery
+
+An Antigravity worker that receives a recognized Individual or Third-party quota error enters **Waiting for quota** in the Runs panel. It keeps its original run, agent, workspace and target, and frees its execution slot. The engine stops asking it for a report and leaves its GitHub state and verdict alone. You can still open or cancel the run.
+
+The rejected quota pool enters a cooldown. The engine uses the reset time reported by Antigravity or a bounded retry delay. New work may use an available fallback. Existing work waits for its original pool, with one suspended worker probing that pool at a time. The first run to resume uses the same agent and continues its task. Dispatch pauses, provider pauses, holds and closed targets still apply.
+
+When an implementer returns to an issue, the engine checks the previous session's matching provider, model, reasoning effort, permission policy and worktree. An eligible session receives the new run's instructions in its existing conversation, with a new report and outbox. A new verification still uses its own agent. The overseer also keeps its conversation through transient status errors and quota waits, and briefs a replacement with the open decisions after the previous agent is confirmed unavailable.
+
+For Paseo delivery, the engine checks the active turn before treating idle as complete. A valid report is collected immediately. If both report sources are empty, the engine gives the timeline and outbox 30 seconds to catch up before asking again.
+
+The local event log records worker creation, reuse, quota suspension and resumption with their run identifiers. Use the Runs panel or `apm-flow engine status` to inspect the waiting runs, and `apm-flow quota` for the current quota gate.

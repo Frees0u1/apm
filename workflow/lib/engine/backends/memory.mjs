@@ -43,10 +43,14 @@ export function memoryBackend({ kind = "memory" } = {}) {
       const a = get(h);
       return a?.turns.at(-1) ?? null;
     },
-    send(h, text) {
+    hasMessage(h, id) {
+      return sent.some((message) => message.agentId === h.agentId && message.messageId === id);
+    },
+    send(h, text, { messageId } = {}) {
       const a = get(h);
       if (!a) throw new Error(`no agent ${h?.agentId ?? h}`);
-      sent.push({ agentId: a.handle.agentId, text });
+      if (messageId && sent.some((m) => m.agentId === a.handle.agentId && m.messageId === messageId)) return;
+      sent.push({ agentId: a.handle.agentId, text, ...(messageId ? { messageId } : {}) });
       a.status = "running";
     },
     archive(h) {

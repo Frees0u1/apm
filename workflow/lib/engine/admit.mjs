@@ -12,7 +12,7 @@ import { modeFor, rolePolicy } from "../policy.mjs";
 import { resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { toPaseo } from "./models.mjs";
-import { activeByRole, isActive, listRuns, refOf, ROLE_PHASE, RUN_ROLES } from "./runs.mjs";
+import { activeByRole, listRuns, ownsTarget, refOf, ROLE_PHASE, RUN_ROLES } from "./runs.mjs";
 
 // Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the implementer cap is
 // dispatch.maxImplementers and the other roles take these kit defaults.
@@ -59,7 +59,7 @@ export function admit(job, ctx) {
 
   // 2. One live run per role and target.
   const ref = refOf({ ref: { issue: job.issue ?? null, pr: job.pr ?? null } });
-  const dup = (ctx.activeRuns || []).find((r) => r.role === role && r.ref === ref);
+  const dup = (ctx.activeRuns || []).find((r) => r.role === role && r.ref === ref && r.run !== job.resumeRun);
   if (dup) reasons.push(`already running: ${ref} ${role}${dup.run ? ` (run ${dup.run})` : ""}`);
 
   // 3. Capacity per role.
@@ -85,7 +85,10 @@ export function admit(job, ctx) {
   // one, the first available in the role's list wins. --force ignores quota, never a pause.
   const allowed = roleProviders(config, role);
   const pauseOf = (t) => ctx.paused?.providers?.[t] ?? ctx.paused?.providers?.[parseTarget(t).provider] ?? null;
-  const statusOf = (t) => (force ? { available: true } : ctx.providerStatus?.(t, { role, land: role === "lander", startWork: role === "implementer" && job.phase !== "revise" && !job.pr }) ?? { available: true });
+  const statusOf = (t) => {
+    const status = ctx.providerStatus?.(t, { role, land: role === "lander", startWork: role === "implementer" && job.phase !== "revise" && !job.pr && !job.continuation });
+    return force && !status?.hard ? { available: true } : status ?? { available: true };
+  };
   let provider = null;
   if (job.provider) {
     if (!allowed.includes(job.provider) && !force) reasons.push(`provider policy: ${job.provider} is not among ${role}'s providers (${allowed.join(", ")})`);
@@ -164,7 +167,7 @@ export function runtimeGates(store, { issue = null } = {}) {
 // openIssues, providerStatus }.
 export function gatherAdmitContext(config, dir, { store = null, gh = null, job = {}, now = Date.now(), issue = undefined, openIssues = undefined, providerStatus = null } = {}) {
   const runs = listRuns(dir);
-  const activeRuns = runs.filter(isActive).map((r) => ({ role: r.role, ref: refOf(r), run: r.run }));
+  const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), run: r.run }));
   const active = activeByRole(runs);
   let iss = issue;
   if (iss === undefined && gh && job.issue) {

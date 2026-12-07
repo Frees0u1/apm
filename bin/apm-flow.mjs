@@ -53,7 +53,8 @@ import { appendEvent, readEvents } from "../workflow/lib/engine/store.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
-import { backlogBudget, formatQuota, readUsage, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
+import { backlogBudget, formatQuota, readUsage } from "../workflow/lib/engine/quota.mjs";
+import { recoveryProviderStatus } from "../workflow/lib/engine/recovery.mjs";
 import { checkpoint, overseerStart } from "../workflow/lib/engine/session.mjs";
 import { preflight as runPreflight } from "../workflow/lib/preflight.mjs";
 
@@ -1508,7 +1509,7 @@ async function main() {
       };
       const dir = stateDir(primaryRoot(config.root));
       // Quota from the engine's cached Paseo usage report, as the engine's own admission reads it.
-      const d = admit(job, gatherAdmitContext(config, dir, { store: configStore(config.root), gh, job, providerStatus: usageProviderStatus(config, readUsage(dir)) }));
+      const d = admit(job, gatherAdmitContext(config, dir, { store: configStore(config.root), gh, job, providerStatus: recoveryProviderStatus({ config, dir }) }));
       console.log(flag("--json") ? JSON.stringify(d, null, 2) : formatAdmit(d));
       return process.exit(d.ok ? 0 : 3);
     }
@@ -1791,12 +1792,12 @@ async function main() {
       // Read only: the engine caches Paseo's usage report and writes or clears quota pauses every tick.
       const dir = stateDir(primaryRoot(config.root));
       const usageReport = readUsage(dir);
-      const status = usageProviderStatus(config, usageReport);
+      const status = recoveryProviderStatus({ config, dir });
       const pauses = {};
       for (const e of configStore(config.root).runtime({ kind: "pause" })) if (e.provider) pauses[e.provider] ??= `${e.reason || "no reason"}${typeof e.until === "string" ? ` until ${e.until}` : ""}, by ${e.by}`;
       if (json) return console.log(JSON.stringify({ usage: usageReport, pauses, providers: Object.fromEntries(Object.keys(config.quota.providers || {}).concat(roleProviders(config, "implementer")).map((t) => [t, status(t)])) }, null, 2));
       console.log(usageReport ? `Paseo usage read ${usageReport.at}` : "no Paseo usage report yet: the engine writes it on every tick (open the APM board in Paseo)");
-      return console.log(formatQuota(config, usageReport, pauses).join("\n"));
+      return console.log(formatQuota(config, usageReport, pauses, Date.now(), status).join("\n"));
     }
     case "review": {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");

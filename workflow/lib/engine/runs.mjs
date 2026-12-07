@@ -7,6 +7,7 @@
 //   starting  the launcher called the backend
 //   running   the backend confirmed the run
 //   waiting   running, but blocked on a permission request or a question
+//   suspended quota rejected a turn; the same run and agent resume when the pool is available
 //   ended     the agent's turn completed; the report is being collected
 //   reported  a valid report was found (last message, then the outbox file)
 //   published the report is on GitHub and its labels are synced
@@ -16,20 +17,22 @@ import path from "node:path";
 import fs from "node:fs";
 import { appendEvent, fileKey, locked, newId, readJson, readRecords, RUNS, writeJson } from "./store.mjs";
 
-export const RUN_STATES = ["queued", "starting", "running", "waiting", "ended", "reported", "published", "recorded", "failed", "lost", "no_report", "cancelled"];
+export const RUN_STATES = ["queued", "starting", "running", "waiting", "suspended", "ended", "reported", "published", "recorded", "failed", "lost", "no_report", "cancelled"];
 export const ACTIVE_STATES = ["queued", "starting", "running", "waiting"];
 export const TERMINAL_STATES = ["recorded", "failed", "lost", "no_report", "cancelled"];
 // States whose report still has to reach routing (the engine collects, publishes and routes them).
-export const OPEN_STATES = ["ended", "reported", "published"];
+export const OPEN_STATES = ["suspended", "ended", "reported", "published"];
+export const ownsTarget = (r) => isActive(r) || r?.state === "suspended";
 
 // from -> allowed next states. Every state may be cancelled until terminal; lost is reachable from any live state.
 export const TRANSITIONS = {
   queued: ["starting", "failed", "cancelled"],
-  starting: ["running", "waiting", "ended", "failed", "lost", "cancelled"],
+  starting: ["running", "waiting", "ended", "suspended", "failed", "lost", "cancelled"],
   running: ["waiting", "ended", "lost", "cancelled"],
   waiting: ["running", "ended", "lost", "cancelled"],
   // ended -> running: the engine re-asked the agent for its report (send), which starts a new turn.
-  ended: ["reported", "no_report", "running", "cancelled"],
+  ended: ["reported", "no_report", "running", "suspended", "cancelled"],
+  suspended: ["starting", "running", "lost", "cancelled"],
   reported: ["published", "recorded", "cancelled"],
   published: ["recorded"],
   recorded: [],

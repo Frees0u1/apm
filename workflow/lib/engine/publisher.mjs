@@ -93,7 +93,9 @@ export function makePublisher({ config, gh, backends = {} }) {
       }
     }
     const backend = backends[run.backend?.kind];
-    if (backend && run.backend?.agentId && archiveAfterPublish(run.role, report.status)) {
+    if (backend && run.backend?.agentId && run.role === "implementer" && run.sessionPolicy && run.worktreeKey) {
+      removeOutbox(run);
+    } else if (backend && run.backend?.agentId && archiveAfterPublish(run.role, report.status)) {
       try {
         await backend.archive(run.backend);
         out.archived = true;

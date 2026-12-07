@@ -14,7 +14,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { extractReport, FENCE, reportText } from "../report.mjs";
 import { verifiedFor, COMPLETED } from "../verdict.mjs";
-import { ACTIVE_STATES, OPEN_STATES, transition } from "./runs.mjs";
+import { deliverMessage, messageId, quotaRejection, suspendRun } from "./recovery.mjs";
+import { ACTIVE_STATES, OPEN_STATES, transition, updateRun } from "./runs.mjs";
 
 export const OUTBOX = path.join(".apm", "outbox");
 export const outboxDir = (cwd, run) => path.join(cwd, OUTBOX, run);
@@ -32,7 +33,7 @@ export const reask = (run) =>
 // Whether a report found for a run belongs to it: its role, and its run id, issue and PR where the report names them.
 export function reportMatches(report, r) {
   if (!report || report.role !== r.role) return false;
-  if (report.run && report.run !== r.run) return false;
+  if ((r.session || report.run) && report.run !== r.run) return false;
   if (report.issue && r.ref?.issue && Number(report.issue) !== Number(r.ref.issue)) return false;
   if (report.pr && r.ref?.pr && Number(report.pr) !== Number(r.ref.pr)) return false;
   return true;
@@ -117,9 +118,12 @@ export async function collect(engine, runs) {
     // idle with that turn on the next tick, which would burn every re-ask at once. Up to the start grace; after it the
     // agent's silence counts as the answer.
     const asked = r.delivery?.askedAt;
-    if (asked && turn && turnKey(turn) === r.delivery?.failedTurn && now - Date.parse(asked) < (engine.startGraceMs ?? 120_000)) continue;
+    const dispatched = r.delivery?.dispatchedAt;
+    const stale = turn && dispatched && (turnKey(turn) === r.delivery?.previousTurn || Date.parse(turn.at) < Date.parse(dispatched));
+    if (stale && now - Date.parse(dispatched) < (engine.startGraceMs ?? 120_000)) continue;
+    if (asked && (!turn || turnKey(turn) === r.delivery?.failedTurn) && now - Date.parse(asked) < (engine.startGraceMs ?? 120_000)) continue;
     checked.push("last message");
-    let found = reportIn(turn?.text ?? null, r);
+    let found = reportIn(stale ? null : turn?.text ?? null, r);
     let source = "last-message";
     let at = turn?.at ?? null;
     if (!found.report) {
@@ -134,15 +138,27 @@ export async function collect(engine, runs) {
       } else if (box) why.push(`outbox: ${box.why}`);
     }
     if (found.report) {
-      transition(engine.dir, r.run, "reported", { result: found.report, delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
+      transition(engine.dir, r.run, "reported", { result: found.report, quotaProbe: null, delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
       out.push({ run: r.run, to: "reported", source });
       continue;
     }
+    const quota = !stale && (quotaRejection(r.provider, turn?.text, turn?.at, now, r.quotaRecoveries) ??
+      quotaRejection(r.provider, r.delivery?.backendError, r.delivery?.idleObservedAt, now, r.quotaRecoveries));
+    if (quota) {
+      suspendRun(engine, r, quota, turn);
+      out.push({ run: r.run, to: "suspended", pool: quota.pool });
+      continue;
+    }
+    const grace = engine.reportGraceMs ?? (backend.kind === "paseo" ? 30_000 : 0);
+    const idleSince = r.delivery?.idleObservedAt ?? r.times?.ended;
+    if (grace > 0 && idleSince && now - Date.parse(idleSince) < grace) continue;
     const asks = r.delivery?.asks ?? 0;
     const lastError = why.join("; ");
     if (asks < (engine.reasks ?? 2)) {
-      await backend.send(r.backend, reask(r.run));
-      transition(engine.dir, r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked, askedAt: new Date(now).toISOString(), failedTurn: turn ? turnKey(turn) : null } }, now);
+      const intent = r.delivery?.askIntent ?? { id: messageId(r.run, `report:${asks + 1}`), at: new Date(now).toISOString(), previousTurn: turn ? turnKey(turn) : null };
+      if (!r.delivery?.askIntent) updateRun(engine.dir, r.run, { delivery: { ...(r.delivery || {}), askIntent: intent } }, now);
+      await deliverMessage(backend, r.backend, reask(r.run), intent.id, Boolean(r.delivery?.askIntent));
+      transition(engine.dir, r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked, askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
       out.push({ run: r.run, to: "running", reask: asks + 1 });
     } else {
       transition(engine.dir, r.run, "no_report", { note: `no report: ${lastError}`, delivery: { ...(r.delivery || {}), checked, lastError } }, now);

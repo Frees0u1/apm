@@ -42,6 +42,8 @@ export function agentView(agent) {
     archived: Boolean(agent.archivedAt),
     modeId: agent.runtimeInfo?.modeId ?? agent.currentModeId ?? null,
     updatedAt: agent.updatedAt ?? null,
+    activeTurn: agent.activeTurn ?? null,
+    lastError: agent.lastError ?? null,
   };
 }
 
@@ -162,8 +164,8 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     // many agents the repository has had.
     async list({ labels = {}, runs = null } = {}) {
       if (!runs) return (await listAgents(labels)).map(agentView);
-      const lists = await Promise.all(runs.map((r) => listAgents({ ...labels, "apm.run": r.run })));
-      return lists.flat().map(agentView);
+      const lists = await Promise.all(runs.map((r) => listAgents({ ...labels, "apm.run": r.session?.originRun ?? r.run })));
+      return [...new Map(lists.flat().map((agent) => [agent.id, agent])).values()].map(agentView);
     },
     async status(handle) {
       const r = await api.agents.ref(handle.agentId).refresh();
@@ -173,8 +175,16 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
       const page = await api.agents.ref(handle.agentId).timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
       return finalTurn(page.entries ?? []);
     },
-    async send(handle, text) {
-      await api.agents.ref(handle.agentId).send(text);
+    async hasMessage(handle, id) {
+      const page = await api.agents.ref(handle.agentId).timeline.refetch({ direction: "tail", limit: 25, wholeTurns: true });
+      return (page.entries ?? []).some((entry) => entry.item?.type === "user_message" &&
+        [entry.item.clientMessageId, entry.item.messageId, entry.clientMessageId].includes(id));
+    },
+    async reload(handle) {
+      await api.agents.ref(handle.agentId).reload();
+    },
+    async send(handle, text, options) {
+      await api.agents.ref(handle.agentId).send(text, options);
     },
     async respondToPermission(handle, requestId, response) {
       await api.agents.ref(handle.agentId).respondToPermission({ requestId, response });

@@ -2,7 +2,7 @@
 // `resume`): cancel a live run, retry an ended one, stop all live runs on hard off, and requeue stopped runs on
 // resume. Both are recorded in events.jsonl with who asked. The engine applies a retry or resumed continuation at its
 // next tick: the job goes into the durable queue (tick.mjs), where admit() decides when it starts.
-import { ACTIVE_STATES, hasHandle, listRuns, readRun, transition, updateRun } from "./runs.mjs";
+import { ACTIVE_STATES, hasHandle, listRuns, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { appendEvent } from "./store.mjs";
 import { editQueue, enqueueJobs } from "./tick.mjs";
 
@@ -44,7 +44,7 @@ export function continuationJobFromStopped(s) {
 export async function cancelRun(engine, run, { by, backend = null, note: customNote = null }) {
   const r = readRun(engine.dir, run);
   if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
-  if (!ACTIVE_STATES.includes(r.state)) throw Object.assign(new Error(`run ${run} is ${r.state}; only a ${ACTIVE_STATES.join(", ")} run can be cancelled`), { code: "ENDED" });
+  if (!ownsTarget(r)) throw Object.assign(new Error(`run ${run} is ${r.state}; only a ${ACTIVE_STATES.join(", ")} run or a quota-suspended run can be cancelled`), { code: "ENDED" });
   let note = customNote || `cancelled by ${by}`;
   if (backend && hasHandle(r.backend)) {
     try {
@@ -64,7 +64,7 @@ export async function cancelRun(engine, run, { by, backend = null, note: customN
 // again. When `deferUnreachablePaseo` is true (CLI without a Paseo connection), live Paseo agents are left for the
 // engine's next tick so they are archived instead of left running.
 export async function stopRunsForHardOff(engine, pauseEntry, { backendFor = () => null, store = null, deferUnreachablePaseo = false } = {}) {
-  const live = listRuns(engine.dir).filter((r) => ACTIVE_STATES.includes(r.state));
+  const live = listRuns(engine.dir).filter(ownsTarget);
   const stopped = [];
   const deferred = [];
   const note = `stopped by ${pauseEntry.by}: hard off`;

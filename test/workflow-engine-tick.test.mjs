@@ -864,3 +864,100 @@ test("measured asking: waitMs on every resolution, a notification at askTimeout,
   assert.equal(rows[0].waitTotalMs, 6 * 60_000 + 61 * 60_000);
   void notified;
 });
+
+test("quota rejection on AGY suspends without publishing, releases capacity and resumes the same run and agent", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "claude"], roles: {} } };
+  let published = 0;
+  engine.publisher = async () => { published++; return { published: true }; };
+  const run = (await tick(engine)).started[0].run;
+  const original = runs.readRun(dir, run);
+  assert.equal(original.provider, "agy:gemini");
+  mem.finish(run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1m0s.", new Date(engine.now()).toISOString());
+  advance(30_000);
+  const held = await tick(engine);
+  assert.deepEqual(held.collected, [{ run, to: "suspended", pool: "agy:gemini" }]);
+  assert.deepEqual(runs.activeByRole(runs.listRuns(dir)), {});
+  assert.equal(mem.sent.length, 0);
+  assert.equal(published, 0);
+  assert.equal(decisions.openDecisions(dir).length, 0);
+  assert.equal((await tick(engine)).resumed.length, 0);
+
+  // Simulate the daemon accepting a recovery turn just before the RPC connection is lost.
+  advance(61_000);
+  const send = mem.send;
+  mem.send = (...args) => { send(...args); throw new Error("reply disconnected"); };
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "suspended");
+  mem.send = send;
+  const resumed = await tick(engine);
+  const active = runs.readRun(dir, run);
+  assert.deepEqual(resumed.resumed, [{ run, to: "running" }]);
+  assert.equal(active.backend.agentId, original.backend.agentId);
+  assert.equal(active.attempt, original.attempt);
+  assert.equal(mem.agents.size, 1);
+  assert.equal(mem.sent.length, 1);
+  assert.equal(published, 0);
+  mem.finish(run, report({ role: "implementer", run, issue: 12, pr: 55, status: "awaiting-approval", next: "verify" }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  assert.equal(published, 1);
+});
+
+test("idle report grace allows a late report without asking again", async (t) => {
+  const { mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.reportGraceMs = 30_000;
+  const run = (await tick(engine)).started[0].run;
+  mem.byRun(run).status = "idle";
+  assert.deepEqual((await tick(engine)).collected, []);
+  assert.equal(mem.sent.length, 0);
+  advance(10_000);
+  mem.finish(run, report({ role: "implementer", run, issue: 12, pr: 55, status: "awaiting-approval", next: "verify" }), new Date(engine.now()).toISOString());
+  const result = await tick(engine);
+  assert.equal(result.collected[0].to, "reported");
+  assert.equal(mem.sent.length, 0);
+});
+
+test("a revision reuses its implementer, rejects the previous turn, and reconciles a lost send receipt", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])], prs: [bare(55, 12)] });
+  const build = engine.launcher.build;
+  engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "review" }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
+  const send = mem.send;
+  mem.send = (...args) => { send(...args); throw new Error("reply disconnected"); };
+  const revision = (await tick(engine)).started[0].run;
+  assert.equal(runs.readRun(dir, revision).state, "starting");
+  assert.equal(mem.agents.size, 1);
+  mem.send = send;
+  await tick(engine);
+  assert.equal(runs.readRun(dir, revision).state, "running");
+  assert.equal(mem.sent.length, 1);
+  advance(1000);
+  mem.byRun(first).status = "idle";
+  assert.deepEqual((await tick(engine)).collected, []);
+  mem.finish(first, report({ role: "implementer", run: revision, issue: 12, pr: 55, status: "awaiting-approval", next: "verify" }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  assert.equal(runs.readRun(dir, revision).result.run, revision);
+});
+
+test("a provider rejection during Create waits and retries the original idempotency key", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  const start = mem.create;
+  const keys = [];
+  mem.create = (spec) => {
+    keys.push(spec.idempotencyKey);
+    if (keys.length === 1) throw new Error("⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
+    return start(spec);
+  };
+  const first = (await tick(engine)).started[0];
+  assert.equal(first.state, "suspended");
+  assert.equal((await tick(engine)).resumed.length, 0);
+  advance(60_000);
+  assert.deepEqual((await tick(engine)).resumed, [{ run: first.run, to: "running" }]);
+  assert.deepEqual(keys, [first.run, first.run]);
+  assert.equal(runs.listRuns(dir).length, 1);
+});

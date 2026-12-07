@@ -1,0 +1,203 @@
+// Recovery state is separate from a worker's report: infrastructure must never publish a verdict or Blocked label.
+import { createHash } from "node:crypto";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { parseTarget } from "../providers.mjs";
+import { admit, gatherAdmitContext } from "./admit.mjs";
+import { readUsage, usageProviderStatus } from "./quota.mjs";
+import { hasHandle, isActive, isTerminal, listRuns, transition, updateRun } from "./runs.mjs";
+import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
+
+const LIMIT = /^\s*(?:⚠\uFE0F?\s*)?(Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.)?\s*$/i;
+const MINUTE = 60_000;
+const MAX_RESET_MS = 24 * 60 * MINUTE;
+const FILE = "quota-rejections.json";
+
+export function quotaRejection(target, text, at, now, failures = 0) {
+  if (parseTarget(target ?? "").provider !== "agy") return null;
+  const match = LIMIT.exec(text ?? "");
+  if (!match) return null;
+  const pool = match[1].toLowerCase() === "individual" ? "agy:gemini" : "agy:claude-gpt";
+  const duration = (+match[2] || 0) * 60 * MINUTE + (+match[3] || 0) * MINUTE + (+match[4] || 0) * 1_000;
+  const observed = typeof at === "number" ? at : Date.parse(at);
+  const reset = duration && duration <= MAX_RESET_MS && Number.isFinite(observed) ? observed + duration : 0;
+  const retryAt = Math.max(now + MINUTE, reset || now + Math.min(30, 2 ** Math.min(failures, 5)) * MINUTE);
+  return { pool, retryAt, failures: failures + 1 };
+}
+
+export function recordQuotaRejection(dir, rejection, now) {
+  locked(dir, "quota-rejections.lock", () => {
+    const file = path.join(dir, FILE);
+    const rejections = readJson(file, {});
+    const current = rejections[rejection.pool];
+    if (!current || current.retryAt < rejection.retryAt) {
+      rejections[rejection.pool] = { retryAt: rejection.retryAt };
+      writeJson(file, rejections);
+      appendEvent(dir, { kind: "quota.rejected", pool: rejection.pool, retryAt: new Date(rejection.retryAt).toISOString() }, now);
+    }
+  });
+}
+
+export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now()) {
+  const usage = engine.providerStatus ?? usageProviderStatus(engine.config, readUsage(engine.dir), now);
+  const rejections = readJson(path.join(engine.dir, FILE), {});
+  const probes = listRuns(engine.dir).filter((run) =>
+    ((isActive(run) || run.state === "ended") && run.quotaProbe) ||
+    (run.state === "suspended" && run.suspension?.intent),
+  );
+  return (target, opts) => {
+    const pool = rejections[target] ?? (target === "agy"
+      ? Object.values(rejections).sort((a, b) => b.retryAt - a.retryAt)[0]
+      : null);
+    if (pool?.retryAt > now) return { available: false, hard: true, detail: `provider rejected quota, retry after ${new Date(pool.retryAt).toISOString()}` };
+    const probe = probes.find((run) => run.run !== opts?.resumeRun &&
+      [run.quotaProbe ?? run.suspension.pool, "agy"].includes(target));
+    if (probe) return { available: false, hard: true, detail: "waiting for the quota recovery probe" };
+    return usage(target, opts) ?? { available: true };
+  };
+}
+
+export function messageId(run, action) {
+  const hex = createHash("sha256").update(`apm:${run}:${action}`).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+export async function deliverMessage(backend, handle, text, id, reconcile) {
+  if (reconcile && await backend.hasMessage?.(handle, id)) return;
+  await backend.send(handle, text, { messageId: id, activeTurnBehavior: "queue" });
+}
+
+export function suspendRun(engine, run, rejection, turn) {
+  const now = engine.now();
+  recordQuotaRejection(engine.dir, rejection, now);
+  const next = transition(engine.dir, run.run, "suspended", {
+    note: `waiting for quota on ${rejection.pool}`,
+    suspension: { ...rejection, failedTurn: turn?.id ?? turn?.at ?? null, intent: null },
+  }, now);
+  appendEvent(engine.dir, { kind: "run.suspended", run: run.run, pool: rejection.pool }, now);
+  return next;
+}
+
+// Resume with the same backend handle. A persisted id lets the backend deduplicate a resend after a lost response.
+export async function resumeSuspended(engine, snap, resumeCreate) {
+  if (engine.dryRun) return [];
+  const out = [];
+  const now = engine.now();
+  for (const run of listRuns(engine.dir, { state: "suspended" })) {
+    const providerStatus = recoveryProviderStatus(engine, now);
+    const hold = run.suspension;
+    if (!hold || run.goneAt || now < hold.retryAt || !providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available) continue;
+    const backend = engine.backends?.[run.backend?.kind];
+    if (!backend) continue;
+    const job = { ...run.ref, role: run.role, phase: run.phase, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run };
+    const ctx = gatherAdmitContext(engine.config, engine.dir, {
+      store: engine.store, job, now,
+      issue: snap?.issues.find((i) => i.number === job.issue),
+      openIssues: snap ? new Set(snap.issues.map((i) => i.number)) : undefined,
+      providerStatus: (target, opts) => providerStatus(target, { ...opts, startWork: false, resumeRun: run.run }),
+    });
+    const decision = admit(job, ctx);
+    if (!decision.ok || (run.sessionPolicy && sessionPolicy(engine.config, decision, run.role) !== run.sessionPolicy)) continue;
+    if (!hasHandle(run.backend)) {
+      if (resumeCreate && run.startIntent && engine.launcher?.backend === backend.kind) {
+        const starting = transition(engine.dir, run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool }, now);
+        const created = await resumeCreate(starting, backend);
+        out.push({ run: run.run, to: created.state });
+      }
+      continue;
+    }
+    const agent = await backend.status(run.backend);
+    if (!agent || agent.archived || agent.status === "closed") {
+      transition(engine.dir, run.run, "lost", { note: "quota recovery: original agent no longer exists" }, now);
+      out.push({ run: run.run, to: "lost" });
+      continue;
+    }
+    const intent = hold.intent ?? { id: messageId(run.run, `quota:${hold.failures}`), at: new Date(now).toISOString() };
+    if (!hold.intent) {
+      if (agent.activeTurn || agent.status === "running" || agent.status === "initializing" || agent.pendingPermissions) continue;
+      if (agent.status === "error" && backend.reload) await backend.reload(run.backend);
+      updateRun(engine.dir, run.run, { suspension: { ...hold, intent } }, now);
+    }
+    await deliverMessage(backend, run.backend, `Resume APM run ${run.run} after a temporary provider quota error. Continue the original task in this workspace from the current state. Check Git and GitHub for completed side effects before repeating any actions. Finish with the original apm-report for this run.`, intent.id, Boolean(hold.intent));
+    transition(engine.dir, run.run, "running", {
+      note: null, suspension: null, quotaRecoveries: hold.failures, quotaProbe: hold.pool,
+      delivery: { ...(run.delivery ?? {}), previousTurn: hold.failedTurn, dispatchedAt: intent.at, idleObservedAt: null },
+      times: { started: new Date(now).toISOString(), ended: null },
+    }, now);
+    appendEvent(engine.dir, { kind: "run.resumed", run: run.run, pool: hold.pool }, now);
+    out.push({ run: run.run, to: "running" });
+  }
+  return out;
+}
+
+const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+export function sessionPolicy(config, decision, role) {
+  return digest({
+    provider: decision.provider, model: decision.paseo?.model ?? decision.model,
+    thinking: decision.paseo?.thinking ?? decision.thinking,
+    permission: decision.permission, rules: config.permissions?.rules?.[role] ?? null,
+  });
+}
+
+// Verifiers retain independent reviews. A compatible implementer can carry implementation context into revision.
+// Choose the most recent session for the target, so a late retry cannot rewind to an older conversation.
+export function previousImplementer(runs, repo, ref, current = null) {
+  const previous = runs.findLast((r) => r.run !== current && r.role === "implementer" && r.repo === repo &&
+    (ref.issue ? r.ref?.issue === ref.issue : r.ref?.pr === ref.pr));
+  if (!previous || !hasHandle(previous.backend) || previous.archived || ["lost", "cancelled"].includes(previous.state)) return null;
+  return isTerminal(previous) || (previous.state === "reported" && previous.routed) ? previous : null;
+}
+
+export function reusableImplementer(engine, record, built, backend) {
+  if (record.role !== "implementer" || !built.worktreeKey) return null;
+  const previous = previousImplementer(listRuns(engine.dir), record.repo, record.ref, record.run);
+  if (!previous || previous.backend.kind !== backend.kind ||
+      previous.sessionPolicy !== record.sessionPolicy || previous.worktreeKey !== built.worktreeKey ||
+      (previous.ref?.pr ?? previous.result?.pr) && record.ref.pr && (previous.ref?.pr ?? previous.result?.pr) !== record.ref.pr ||
+      !previous.cwd) return null;
+  // A Paseo workspace can be switched in its UI. Confirm it still has the issue's branch before sending.
+  if (backend.kind === "paseo") {
+    try {
+      const branch = execFileSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: previous.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      if (!record.ref.issue || branch !== `${engine.config.branchPrefix}${record.ref.issue}`) return null;
+    } catch {
+      return null;
+    }
+  }
+  return previous;
+}
+
+export async function dispatchContinuation(engine, run, backend) {
+  const now = engine.now();
+  const session = run.session;
+  const agent = await backend.status(run.backend);
+  if (!agent || agent.archived || agent.status === "closed") {
+    return transition(engine.dir, run.run, "lost", { note: "continuation: original agent no longer exists" }, now);
+  }
+  const available = recoveryProviderStatus(engine, now);
+  if (!available(run.provider, { startWork: false }).available) return run;
+  const ctx = gatherAdmitContext(engine.config, engine.dir, {
+    store: engine.store, job: session.job, now,
+    providerStatus: available,
+  });
+  if (isActive(run)) ctx.active[run.role]--;
+  const decision = admit({ ...session.job, provider: run.provider, model: run.model, effort: run.thinking, resumeRun: run.run }, ctx);
+  if (!decision.ok || sessionPolicy(engine.config, decision, run.role) !== run.sessionPolicy) return run;
+  const retry = Boolean(session.dispatchedAt);
+  if (!retry) {
+    if (agent.activeTurn || agent.status === "running" || agent.status === "initializing" || agent.pendingPermissions) return run;
+    const last = await backend.lastTurn(run.backend);
+    if (agent.status === "error" && backend.reload) await backend.reload(run.backend);
+    Object.assign(session, { previousTurn: last?.id ?? last?.at ?? null, dispatchedAt: new Date(now).toISOString() });
+    run = updateRun(engine.dir, run.run, { session }, now);
+  }
+  const built = await engine.launcher.build(session.job, decision, run);
+  await deliverMessage(backend, run.backend, `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${built.prompt}`, session.messageId, retry);
+  const next = transition(engine.dir, run.run, "running", {
+    session: { ...session, job: null },
+    delivery: { previousTurn: session.previousTurn, dispatchedAt: session.dispatchedAt },
+  }, now);
+  appendEvent(engine.dir, { kind: "run.reused", run: run.run, from: session.previousRun, role: run.role, provider: run.provider, model: run.model }, now);
+  return next;
+}
