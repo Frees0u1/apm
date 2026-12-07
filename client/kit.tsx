@@ -59,18 +59,19 @@ export function Sheet(p: { title: string; open: boolean; onOpenChange(open: bool
 }
 
 export function Btn(p: {
-  kind: "quiet" | "secondary" | "accent" | "primary"; label: ReactNode; a11y: string; onPress(): void;
+  kind: "quiet" | "secondary" | "accent" | "primary" | "warning"; label: ReactNode; a11y: string; onPress(): void;
   icon?: string; iconRight?: string; disabled?: boolean; full?: boolean; expanded?: boolean;
 }) {
   const { c, touch } = useUi();
-  const fg = p.kind === "accent" ? c.accentForeground : p.kind === "primary" ? c.surface0 : p.kind === "quiet" ? c.foregroundMuted : c.foreground;
+  const fg = p.kind === "accent" ? c.accentForeground : p.kind === "primary" ? c.surface0 : p.kind === "warning" ? c.statusWarning : p.kind === "quiet" ? c.foregroundMuted : c.foreground;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={p.a11y} aria-expanded={p.expanded} disabled={p.disabled} onPress={p.onPress}
       hitSlop={touch ? undefined : 2}
       style={(s) => ({
         minHeight: touch || p.full ? 44 : 32, paddingHorizontal: p.kind === "quiet" ? 8 : 12, borderRadius: 6, flexDirection: "row", alignItems: "center",
         justifyContent: "center", gap: 6, alignSelf: p.full ? "stretch" : undefined, opacity: p.disabled ? 0.5 : s.pressed ? 0.85 : 1,
-        backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || (s as PressState).hovered ? c.surface2 : "transparent",
+        borderWidth: p.kind === "warning" ? 1 : 0, borderColor: p.kind === "warning" ? c.statusWarning : "transparent",
+        backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || p.kind === "warning" || (s as PressState).hovered ? c.surface2 : "transparent",
       })}>
       {p.icon ? <Icon name={p.icon} size={14} color={fg} /> : null}
       <Text style={{ fontSize: 13, fontWeight: p.kind === "quiet" ? "500" : "600", color: fg }}>{p.label}</Text>
