@@ -41,8 +41,8 @@ Shared servers (for example, the same remote URL configured in multiple reposito
 | State | Meaning |
 |---|---|
 | `none` | Stdio server (`command`/`args`) — no login needed. |
-| `valid` | Provider probe confirms valid credentials (e.g. `claude mcp list` reports Connected, or `gcloud` confirms Google ADC for `agy`). |
-| `missing` | Login or credential is missing (unset env var in `headers` / `bearer_token_env_var` / `env_http_headers`, `claude mcp list` reports `! Needs authentication`, or missing Google ADC file). |
+| `valid` | Provider probe confirms valid credentials (e.g. `claude mcp list` reports Connected, `codex mcp list --json` reports authenticated, or `gcloud` confirms Google ADC for `agy`). |
+| `missing` | Login or credential is missing (unset env var in `headers` / `http_headers` / `bearer_token_env_var` / `env_http_headers`, empty authorization header, `claude mcp list` reports `! Needs authentication`, `codex mcp list --json` reports missing auth, or missing Google ADC file when probing is enabled). |
 | `expired` | Provider probe reports expired credentials (`token expired` / `invalid_grant`). |
 | `unknown` | Live auth state cannot be read without an agent or live connection (CodeBuddy in-session OAuth, Codex OAuth token in Keychain/credential store, `agy` non-Google remote servers, static headers whose env vars are set, or when `--no-probe` is used). |
 
