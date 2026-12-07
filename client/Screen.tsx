@@ -11,13 +11,13 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issueStage, keyOf, legacyConfig, listRepos, moveIssue, prSummary, repoName,
-  repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, unblockTarget, webhookStatus, whoami, type Issue, type Pr, type Settings, type StatsWindow,
+  acceptDesign, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, moveIssue, prSummary, repoName,
+  repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, unblockTarget, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
 import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type PressState, type Ui } from "./kit";
-import { ApmView, EngineChip, useCollapsed, type ApmTab } from "./Apm";
-import { AgentRow, AgentsProvider } from "./Agents";
+import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot, type ApmTab } from "./Apm";
+import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
 import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, stageOf } from "./format";
@@ -76,8 +76,10 @@ function useLegacyImport(state: ReturnType<typeof useSettings<typeof settingsSch
 const HighlightContext = createContext<string | null>(null);
 // The repositories in Settings order: one lane each on the boards (docs/design.md section 7).
 const ReposContext = createContext<string[]>([]);
-// Opens the APM panel on a repository: the lane's engine chip (docs/design.md 9.2).
-const OpenApmContext = createContext<(repo: string) => void>(() => {});
+// Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2, issue #191).
+const OpenApmContext = createContext<(repo: string, runId?: string) => void>(() => {});
+// Opens the Reviews view focused on a PR (expanding its summary) from a Tasks card's Review / Review design button.
+const FocusPrContext = createContext<{ key: string; nonce: number } | null>(null);
 
 export function ApmScreen({ theme, layout, params, navigation }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
@@ -104,10 +106,28 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // The Stats view's window and repository, kept across view switches (docs/design.md 8.2).
   const [statsWindow, setStatsWindow] = useState<StatsWindow>(DEFAULT_WINDOW);
   const [statsRepo, setStatsRepo] = useState("");
-  // The APM panel's repository and tab (docs/design.md 9), kept across view switches.
+  // The APM panel's repository, tab and optional run to open (docs/design.md 9, issue #191), kept across view switches.
   const [apmRepo, setApmRepo] = useState("");
   const [apmTab, setApmTab] = useState<ApmTab>("status");
-  const openApm = (repo: string) => { setApmRepo(repo); setApmTab("status"); setView("apm"); setSettingsOpen(false); };
+  const [apmRun, setApmRun] = useState<{ run: string; nonce: number } | null>(null);
+  const [focusPr, setFocusPr] = useState<{ key: string; nonce: number } | null>(null);
+  const openApm = (repo: string, runId?: string) => {
+    setApmRepo(repo);
+    setApmTab("status");
+    setApmRun((prev) => (runId ? { run: runId, nonce: (prev?.nonce ?? 0) + 1 } : null));
+    setView("apm");
+    setSettingsOpen(false);
+  };
+  const openReview = (pr: Pr | null) => {
+    setView("reviews");
+    setSettingsOpen(false);
+    if (pr) {
+      const k = keyOf(pr);
+      setPicked((p) => ({ ...p, reviews: pr.column }));
+      setHighlight(k);
+      setFocusPr((prev) => ({ key: k, nonce: (prev?.nonce ?? 0) + 1 }));
+    }
+  };
   // GitHub webhook deliveries (settings: Webhook): refetch only when the delivery version advances.
   const [live, setLive] = useState(false);
   const lastChangeVersion = useRef<number | null>(null);
@@ -176,11 +196,13 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
           <LiveContext.Provider value={live}>
           <ReposContext.Provider value={repos}>
           <OpenApmContext.Provider value={openApm}>
+          <FocusPrContext.Provider value={focusPr}>
           {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
-            : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} />
+            : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => setSettingsOpen(true)} />
-            : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} tab={apmTab} onTab={setApmTab} openAgent={openAgent} onOpenReviews={() => setView("reviews")} />
+            : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} tab={apmTab} onTab={setApmTab} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} onOpenReviews={() => setView("reviews")} />
             : <ReviewBoard picked={picked.reviews} onPick={pick} openAgent={openAgent} />}
+          </FocusPrContext.Provider>
           </OpenApmContext.Provider>
           </ReposContext.Provider>
           </LiveContext.Provider>
@@ -257,9 +279,55 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
 /* ---------- Tasks: columns are state labels; drag (web) or Move swaps the label ---------- */
 
 const NONE = "__none__";
+const ISSUE_START = ["apm", "issue-start"];
 
-function TaskBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void }) {
+// Per-repository engine snapshot for Tasks cards (Start now refusal reasons, Working run lookup, Blocked engine waits).
+// Shares the same cached `engine panel --json` read as EngineChip on the server (server/apm.ts).
+const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>(new Map());
+
+function RepoEngineSub({ repo, onUpdate }: { repo: string; onUpdate(repo: string, snap: RepoEngineSnapshot): void }) {
+  const snap = useRepoEngineSnapshot(repo);
+  useEffect(() => {
+    onUpdate(repo, snap);
+  }, [repo, snap.status, snap.inbox, snap.runs, snap.runtime, onUpdate]);
+  return null;
+}
+
+function RepoEnginesProvider({ repos, children }: { repos: string[]; children: ReactNode }) {
+  const [map, setMap] = useState<Map<string, RepoEngineSnapshot>>(() => new Map());
+  const repoKey = repos.map((r) => r.toLowerCase()).join("\0");
+  useEffect(() => {
+    const keep = new Set(repoKey ? repoKey.split("\0") : []);
+    setMap((prev) => {
+      let stale = false;
+      for (const k of prev.keys()) if (!keep.has(k)) { stale = true; break; }
+      if (!stale) return prev;
+      const next = new Map<string, RepoEngineSnapshot>();
+      for (const [k, v] of prev) if (keep.has(k)) next.set(k, v);
+      return next;
+    });
+  }, [repoKey]);
+  const onUpdate = useMemo(() => (repo: string, snap: RepoEngineSnapshot) => {
+    const k = repo.toLowerCase();
+    setMap((prev) => {
+      const cur = prev.get(k);
+      if (cur && cur.status === snap.status && cur.inbox === snap.inbox && cur.runs === snap.runs && cur.runtime === snap.runtime) return prev;
+      const next = new Map(prev);
+      next.set(k, snap);
+      return next;
+    });
+  }, []);
+  return (
+    <RepoEnginesContext.Provider value={map}>
+      {repos.map((r) => <RepoEngineSub key={r} repo={r} onUpdate={onUpdate} />)}
+      {children}
+    </RepoEnginesContext.Provider>
+  );
+}
+
+function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void; prs: Pr[]; onOpenReview(pr: Pr | null): void }) {
   const { c } = useUi();
+  const repos = useContext(ReposContext);
   const toast = useToast();
   const qc = useQueryClient();
   const key = ["apm", "issues"];
@@ -270,6 +338,7 @@ function TaskBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: s
   const statesOf = (i: { repo: string }) => q.data?.repoStates[i.repo] ?? states;
   const blocked = q.data?.blocked ?? null;
   const move = useRpc(moveIssue);
+  const start = useRpc(startWork);
   // A card moves only inside its own repository's lane, so the drag and the hovered cell carry the repository.
   const [drag, setDrag] = useState<{ key: string; repo: string; from: string | null; states: string[] } | null>(null);
   const [hover, setHover] = useState<string | null>(null); // `${repo}\0${state}`
@@ -301,6 +370,19 @@ function TaskBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: s
     filters: { mutationKey: ISSUE_MOVE, status: "pending" },
     select: (m) => keyOf(m.state.variables as MoveVars),
   });
+  const startMut = useMutation({
+    mutationKey: ISSUE_START,
+    mutationFn: (v: { repo: string; issue: number }) => start(v),
+    onSuccess: (r, v) => { toast.show(r.message || `Queued implementer for #${v.issue}`, { variant: "success" }); },
+    onError: (e, v) => { toast.error(`Couldn't start #${v.issue}. ${msg(e)}`); },
+  });
+  const starting = useMutationState({
+    filters: { mutationKey: ISSUE_START, status: "pending" },
+    select: (m) => {
+      const v = m.state.variables as { repo: string; issue: number };
+      return keyOf({ repo: v.repo, number: v.issue });
+    },
+  });
   // Columns in board order (shared/contracts.ts boardColumns), PendingDesign shown in Working.
   const cols = useMemo(() => {
     const each = Object.values(q.data?.repoStates ?? {});
@@ -326,6 +408,7 @@ function TaskBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: s
   };
 
   return (
+    <RepoEnginesProvider repos={repos}>
     <AgentsProvider items={q.data?.issues ?? NO_ISSUES} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick}
@@ -348,7 +431,10 @@ function TaskBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: s
           },
         }))}
         render={(i: Issue) => (
-          <IssueCard issue={i} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!!blocked && i.state === blocked} moving={moving.includes(keyOf(i))} onMove={() => setPicking(keyOf(i))} onOpenBlocked={() => setDetail(keyOf(i))}
+          <IssueCard issue={i} states={statesOf(i)} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!!blocked && i.state === blocked}
+            moving={moving.includes(keyOf(i))} starting={starting.includes(keyOf(i))} prs={prs} openAgent={openAgent}
+            onMove={() => setPicking(keyOf(i))} onReady={() => moveTo(keyOf(i), "PendingPick")} onStart={() => startMut.mutate({ repo: i.repo, issue: i.number })}
+            onOpenBlocked={() => setDetail(keyOf(i))} onOpenReview={onOpenReview}
             onDragStart={() => setDrag({ key: keyOf(i), repo: i.repo, from: i.state, states: statesOf(i) })} onDragEnd={() => { setDrag(null); setHover(null); }} />
         )}
       />
@@ -363,6 +449,7 @@ function TaskBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: s
       <BlockDialog target={blocking} onClose={() => setBlocking(null)}
         submit={(reason, needed) => mut.mutateAsync({ ...blocking!, to: blocked!, reason, needed, inDialog: true })} />
     </AgentsProvider>
+    </RepoEnginesProvider>
   );
 }
 const NO_ISSUES: Issue[] = [];
@@ -432,11 +519,56 @@ function Multiline({ label, initial, onChange, hideLabel, mono, minHeight = 88, 
   );
 }
 
-function IssueCard(p: { issue: Issue; stage: string | null; working: boolean; blocked: boolean; moving: boolean; onMove(): void; onOpenBlocked(): void; onDragStart(): void; onDragEnd(): void }) {
+function IssueCard(p: {
+  issue: Issue; states: string[]; stage: string | null; working: boolean; blocked: boolean; moving: boolean; starting: boolean;
+  prs: Pr[]; openAgent?: (agentId: string) => void;
+  onMove(): void; onReady(): void; onStart(): void; onOpenBlocked(): void; onOpenReview(pr: Pr | null): void; onDragStart(): void; onDragEnd(): void;
+}) {
   const { c, compact, reduceMotion, multi } = useUi();
-  const { issue } = p;
+  const { issue, stage } = p;
   const highlight = useContext(HighlightContext);
-  const { stage } = p;
+  const openApm = useContext(OpenApmContext);
+  const engine = useContext(RepoEnginesContext).get(issue.repo.toLowerCase()) ?? null;
+  const liveAgentId = useLiveAgentId(issue);
+  const action = issuePrimaryAction(issue, p.states, engine);
+  const disabledReason = action?.kind === "start" ? action.disabledReason : null;
+  const primaryDisabled = p.moving || p.starting || Boolean(disabledReason);
+  const primaryLabel = action ? (action.kind === "start" && p.starting ? "Starting…" : action.label) : null;
+  const primaryA11y = action
+    ? disabledReason
+      ? `${action.label} #${issue.number} disabled: ${disabledReason}`
+      : `${action.label} #${issue.number}`
+    : "";
+  const onPrimary = () => {
+    if (!action || primaryDisabled) return;
+    switch (action.kind) {
+      case "ready":
+        p.onReady();
+        return;
+      case "start":
+        p.onStart();
+        return;
+      case "open-agent": {
+        if (p.openAgent && liveAgentId) {
+          p.openAgent(liveAgentId);
+        } else {
+          const run = workingRunForIssue(engine?.runs ?? [], issue.number);
+          openApm(issue.repo, run?.run);
+        }
+        return;
+      }
+      case "review-design":
+        p.onOpenReview(linkedPrForIssue(p.prs, issue.repo, issue.number, true));
+        return;
+      case "review":
+        p.onOpenReview(linkedPrForIssue(p.prs, issue.repo, issue.number, false));
+        return;
+      case "answer":
+        if (action.target === "blocked") p.onOpenBlocked();
+        else openApm(issue.repo);
+        return;
+    }
+  };
   return (
     <Draggable id={keyOf(issue)} reduceMotion={reduceMotion} onStart={p.onDragStart} onEnd={p.onDragEnd}>
       <Card outlined={highlight === keyOf(issue)}>
@@ -446,7 +578,7 @@ function IssueCard(p: { issue: Issue; stage: string | null; working: boolean; bl
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, minHeight: 24 }}>
           {stage ? <StageChip label={stage} /> : null}
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number} · {age(issue.updatedAt)}</Meta>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 18 : 12, marginLeft: "auto" }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? 10 : 8, marginLeft: "auto" }}>
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
             {p.moving ? <Meta>Moving…</Meta> : (
               <Pressable accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
@@ -459,8 +591,23 @@ function IssueCard(p: { issue: Issue; stage: string | null; working: boolean; bl
                 <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
               </Pressable>
             )}
+            {action && primaryLabel ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={primaryA11y} accessibilityState={{ disabled: primaryDisabled }}
+                disabled={primaryDisabled} onPress={onPrimary} hitSlop={compact ? 6 : 4}
+                // @ts-expect-error react-native-web renders `title` as the hover tooltip
+                title={disabledReason ?? undefined}
+                style={(s) => ({
+                  height: compact ? 32 : 24, paddingHorizontal: compact ? 12 : 10, borderRadius: 6, flexDirection: "row", alignItems: "center", justifyContent: "center",
+                  backgroundColor: c.foreground, opacity: primaryDisabled ? 0.45 : s.pressed ? 0.85 : 1,
+                })}>
+                <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "600", color: c.surface0 }}>{primaryLabel}</Text>
+              </Pressable>
+            ) : null}
           </View>
         </View>
+        {disabledReason ? (
+          <Text numberOfLines={2} style={{ fontSize: 11, lineHeight: 15, color: c.foregroundMuted }}>{disabledReason}</Text>
+        ) : null}
       </Card>
     </Draggable>
   );
@@ -650,6 +797,11 @@ function PrCardBody({ pr }: { pr: Pr }) {
   const [confirmSha, setConfirmSha] = useState<string | null>(null);
   const canAct = pr.column === "review" && (design || !own || !!selfApprove);
   const confirming = canAct && confirmSha !== null;
+  const highlight = useContext(HighlightContext);
+  const focusPr = useContext(FocusPrContext);
+  useEffect(() => {
+    if (focusPr && focusPr.key === keyOf(pr)) setExpanded(true);
+  }, [focusPr?.nonce, focusPr?.key]);
   const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), enabled: expanded });
   const agents = usePrAgents(pr.repo, pr.number, expanded);
   const sha = sum.data?.headSha ?? pr.headSha;
@@ -682,7 +834,7 @@ function PrCardBody({ pr }: { pr: Pr }) {
   const verdict = pr.verdict && verdictShown(pr) ? VERDICTS[pr.verdict] : null;
 
   return (
-    <Card>
+    <Card outlined={highlight === keyOf(pr)}>
       <TitleLink title={pr.title} url={pr.url} label={`Open PR ${refOf(pr, multi)}`} />
       <Meta label={`${refOf(pr, multi)} by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>#{pr.number} · {pr.author} · {age(pr.updatedAt)}</Meta>
       {stage || verdict || pr.mine || pill || check ? (

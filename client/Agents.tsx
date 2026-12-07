@@ -72,6 +72,12 @@ function useCardAgents(item: AgentCardTarget, activeOnly: boolean): { list: Card
   }, [ctx, item, activeOnly]);
 }
 
+// The live Paseo agent id for a card (an agent with a live Paseo snapshot, preferring active/attention first), or null.
+export function useLiveAgentId(item: AgentCardTarget): string | null {
+  const { list } = useCardAgents(item, false);
+  return list.find((a) => a.open === "self")?.id ?? null;
+}
+
 /* ---------- The avatar ---------- */
 
 type Shape = { radius: (s: number) => Pick<ViewStyle, "borderTopLeftRadius" | "borderTopRightRadius" | "borderBottomLeftRadius" | "borderBottomRightRadius"> };
