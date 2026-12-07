@@ -1026,6 +1026,13 @@ async function main() {
         if (restartStopped && dropStopped) fail("--restart-stopped and --drop-stopped cannot both be set");
         if (provider && (restartStopped || dropStopped || dropRaw)) fail("--restart-stopped, --drop-stopped and --drop cannot be combined with --provider");
         const drop = dropRaw ? dropRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];
+        const matches = (e) => e.kind === "pause" && (all || (e.provider || null) === (provider || null));
+        const stopped = store.runtime({ kind: "pause" }).filter((e) => !e.provider && matches(e)).flatMap((e) => (Array.isArray(e.stopped) ? e.stopped : []));
+        let requeued = null;
+        if (stopped.length) {
+          const dir = stateDir(root);
+          requeued = requeueStoppedRuns(dir, stopped, { by, drop: dropStopped ? stopped.map((s) => s.run) : drop });
+        }
         let res;
         try {
           res = v2.resume(store, { provider, all, by });
@@ -1034,10 +1041,8 @@ async function main() {
           console.error(e.message);
           process.exit(1);
         }
-        const stopped = (res.removed || []).filter((e) => !e.provider).flatMap((e) => (Array.isArray(e.stopped) ? e.stopped : []));
-        if (stopped.length) {
-          const dir = stateDir(root);
-          const { queued, dropped } = requeueStoppedRuns(dir, stopped, { by, drop: dropStopped ? stopped.map((s) => s.run) : drop });
+        if (requeued) {
+          const { queued, dropped } = requeued;
           const parts = [res.out];
           if (queued.length) parts.push(`requeued ${queued.length} stopped ${queued.length === 1 ? "run" : "runs"} as continuation: ${queued.map((j) => `${j.role} ${j.pr ? `PR #${j.pr}` : `#${j.issue}`} (from ${j.cause})`).join(", ")}`);
           if (dropped.length) parts.push(`dropped ${dropped.length} stopped ${dropped.length === 1 ? "run" : "runs"}`);

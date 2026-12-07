@@ -68,6 +68,14 @@ export async function stopRunsForHardOff(engine, pauseEntry, { backendFor = () =
   const stopped = [];
   const deferred = [];
   const note = `stopped by ${pauseEntry.by}: hard off`;
+  const persistStopped = (snap) => {
+    if (!store) return;
+    store.updateRuntime(pauseEntry.id, (cur) => {
+      const prev = Array.isArray(cur.stopped) ? cur.stopped : [];
+      if (prev.some((x) => x.run === snap.run)) return cur;
+      return { ...cur, stopped: [...prev, snap] };
+    });
+  };
   for (const r of live) {
     const backend = backendFor(r) ?? null;
     if (deferUnreachablePaseo && !backend && r.backend?.kind === "paseo" && r.backend.agentId) {
@@ -76,17 +84,12 @@ export async function stopRunsForHardOff(engine, pauseEntry, { backendFor = () =
     }
     try {
       await cancelRun(engine, r.run, { by: pauseEntry.by, backend, note });
-      stopped.push(stoppedSnapshot(r));
+      const snap = stoppedSnapshot(r);
+      stopped.push(snap);
+      persistStopped(snap);
     } catch (e) {
       if (e?.code !== "ENDED") throw e;
     }
-  }
-  if (stopped.length && store) {
-    store.updateRuntime(pauseEntry.id, (cur) => {
-      const prev = Array.isArray(cur.stopped) ? cur.stopped : [];
-      const seen = new Set(prev.map((x) => x.run));
-      return { ...cur, stopped: [...prev, ...stopped.filter((x) => !seen.has(x.run))] };
-    });
   }
   return { stopped, deferred };
 }
@@ -106,8 +109,19 @@ export function requeueStoppedRuns(dir, stopped = [], { by, drop = [], now = Dat
   if (jobs.length) {
     const targetOf = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}`;
     const targets = new Set(jobs.map(targetOf));
-    editQueue(dir, (q) => q.filter((x) => !targets.has(targetOf(x.job))));
-    enqueueJobs(dir, jobs, now);
+    const preserved = new Set();
+    editQueue(dir, (q) => q.filter((x) => {
+      const t = targetOf(x.job);
+      if (!targets.has(t)) return true;
+      // Preserve an existing continuation or a hand-queued job with an explicit provider choice.
+      if (x.job.continuation || x.job.provider) {
+        preserved.add(t);
+        return true;
+      }
+      return false;
+    }));
+    const toEnqueue = jobs.filter((j) => !preserved.has(targetOf(j)));
+    if (toEnqueue.length) enqueueJobs(dir, toEnqueue, now);
   }
   if (stopped.length) appendEvent(dir, { kind: "engine.resume", by, requeued: kept.map((s) => s.run), dropped: dropped.map((s) => s.run) }, now);
   return { queued: jobs, dropped };

@@ -27,7 +27,7 @@ import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
-import { stopRunsForHardOff } from "./control.mjs";
+import { requeueStoppedRuns, stopRunsForHardOff } from "./control.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { recordLandings } from "./landing.mjs";
@@ -141,7 +141,16 @@ function activeDispatchPause(store) {
 
 // Hard off (`pause --now`): while a dispatch-wide hard-off pause is active, every still-live run is archived and
 // cancelled ("stopped by <who>: hard off") and recorded on the pause entry so `resume` can queue it again.
+// If an expired dispatch-wide pause had stopped runs (e.g. from `runtime extend`), requeue them before dropping it so
+// stopped work is never silently lost.
 export async function enforceHardOff(engine) {
+  if (typeof engine.store?.pruneRuntime === "function") {
+    const expired = engine.store.pruneRuntime();
+    const expiredStopped = expired
+      .filter((e) => e.kind === "pause" && !e.provider && Array.isArray(e.stopped) && e.stopped.length)
+      .flatMap((e) => e.stopped);
+    if (expiredStopped.length) requeueStoppedRuns(engine.dir, expiredStopped, { by: "engine", now: engine.now() });
+  }
   const pause = activeDispatchPause(engine.store);
   if (!pause?.hard) return [];
   const { stopped } = await stopRunsForHardOff(engine, pause, {

@@ -582,3 +582,42 @@ test("tick: hard off stops and archives live implementer and verifier within one
   assert.ok(continued.every((b) => b.job.continuation === true));
   assert.deepEqual(continued.map((b) => b.job.pr ?? b.job.issue).sort((a, b) => a - b), [10, 50]);
 });
+
+test("tick: hard-off stopped snapshots survive plain pause, expiry, and preserve hand-queued provider jobs (#199)", async (t) => {
+  const { dir, engine, advance } = setup(t, { issues: [issue(10, ["PendingPick"])] });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-hardoff-edge-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  engine.store = store;
+
+  // pause --now rejects --for / --until.
+  assert.throws(() => pauseCmd(store, { by: "alice", now: true, for: "1h" }), /cannot be combined with --for or --until/);
+
+  // Start implementer (#10), hard off, stop within one tick.
+  const t1 = await tick(engine);
+  assert.equal(t1.started.length, 1);
+  const p1 = pauseCmd(store, { by: "alice", now: true });
+  advance(30_000);
+  await tick(engine);
+  assert.equal(store.runtime({ kind: "pause" }).find((e) => e.id === p1.entry.id).stopped.length, 1);
+
+  // Plain pause after hard off preserves the stopped snapshots.
+  const p2 = pauseCmd(store, { by: "alice", reason: "switch to drain" });
+  assert.equal(p2.entry.drain, true);
+  assert.equal(p2.entry.stopped.length, 1);
+
+  // Hand-queued job with explicit provider is preserved by requeueStoppedRuns.
+  const customJob = { role: "implementer", issue: 10, pr: null, phase: "implement", attempt: 1, provider: "codex" };
+  enqueueJobs(dir, [customJob], engine.now());
+  requeueStoppedRuns(dir, p2.entry.stopped, { by: "alice", now: engine.now() });
+  const q = readQueue(dir);
+  assert.equal(q.length, 1);
+  assert.equal(q[0].job.provider, "codex");
+
+  // If a pause with stopped runs expires (e.g. via extendRuntime), the next tick requeues them before dropping it.
+  store.extendRuntime(p2.entry.id, new Date(engine.now() + 60_000).toISOString(), { by: "alice" });
+  advance(120_000);
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.errors, []);
+  assert.equal(store.runtime({ kind: "pause" }).length, 0);
+});

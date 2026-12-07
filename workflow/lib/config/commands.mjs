@@ -241,8 +241,9 @@ export function runtimeExtend(store, id, opts = {}) {
 
 export function pause(store, { provider, by, reason, now = false, ...opts } = {}) {
   if (now && provider) throw usage("pause --now stops the repository engine and cannot be combined with --provider");
+  if (now && (opts.for || opts.until)) throw usage("pause --now cannot be combined with --for or --until; resume explicitly so stopped runs are reviewed");
   const same = (e) => e.kind === "pause" && (e.provider || null) === (provider || null);
-  const prevStopped = now
+  const prevStopped = !provider
     ? store.runtime({ kind: "pause" }).filter(same).flatMap((e) => (Array.isArray(e.stopped) ? e.stopped : []))
     : [];
   const fields = {
@@ -251,7 +252,11 @@ export function pause(store, { provider, by, reason, now = false, ...opts } = {}
     until: until(opts, store.now()),
     reason,
     by,
-    ...(provider ? {} : now ? { drain: false, hard: true, stopped: prevStopped } : { drain: true }),
+    ...(provider
+      ? {}
+      : now
+        ? { drain: false, hard: true, stopped: prevStopped }
+        : { drain: true, ...(prevStopped.length ? { stopped: prevStopped } : {}) }),
   };
   const e = store.addRuntime(fields, { replace: same });
   const label = provider ? `${provider} paused` : now ? "dispatch stopped (hard off)" : "dispatch paused";

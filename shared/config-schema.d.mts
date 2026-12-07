@@ -74,6 +74,7 @@ export const POLICY_NAMES: string[];
 export const CAPABILITY_NAMES: string[];
 export const DEFAULT_DOMAINS: { name: string; paths: string[]; focus: string }[];
 export const SCHEMA: SchemaNode;
+export const STOPPED_RUN: SchemaNode;
 export const RUNTIME_ENTRY: SchemaNode;
 export const RUNTIME_REQUIRED: Record<string, string[]>;
 export const GRANT: SchemaNode;
