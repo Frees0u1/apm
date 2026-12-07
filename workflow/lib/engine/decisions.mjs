@@ -30,6 +30,7 @@ export function requestDecision(dir, req, now = Date.now()) {
     const seq = all.reduce((m, d) => Math.max(m, d.seq || 0), 0) + 1;
     const decision = {
       id: `d-${seq}`, seq, key: req.key, question: req.question.trim(), options, ref: req.ref ?? null, run: req.run ?? null,
+      notifyOverseer: req.notifyOverseer !== false,
       status: "open", at: new Date(now).toISOString(), answer: null,
     };
     fs.mkdirSync(path.join(dir, DECISIONS), { recursive: true });

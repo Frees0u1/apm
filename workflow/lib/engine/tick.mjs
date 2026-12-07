@@ -99,7 +99,11 @@ export async function reconcile(engine, runs) {
       if (!to || to === r.state) continue;
       const note = to === "lost" ? "backend gone, no end event" : to === "ended" && agent?.status === "error" ? "agent ended in error" : null;
       const patch = note ? { note } : {};
-      if (to === "ended") patch.delivery = { ...(r.delivery ?? {}), idleObservedAt: new Date(now).toISOString(), backendError: agent?.status === "error" ? agent.lastError ?? null : null };
+      if (to === "ended") patch.delivery = {
+        ...(r.delivery ?? {}), idleObservedAt: new Date(now).toISOString(),
+        backendError: agent?.status === "error" ? agent.lastError ?? null : null,
+        backendFailure: agent?.status === "error" ? agent.lastFailure ?? null : null,
+      };
       transition(engine.dir, r.run, to, patch, now);
       out.push({ run: r.run, from: r.state, to });
     }
@@ -313,12 +317,30 @@ export function route(engine, runs) {
     const r = d.run ? runs.find((x) => x.run === d.run) : null;
     const opt = d.answer.option.toLowerCase();
     if (r && (opt === "resume" || opt === "restart")) {
-      const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id });
-      if (opt === "resume") jobs.push({ ...job, continuation: true });
-      else {
-        delete job.handoffFrom;
-        job.freshAgent = true;
-        jobs.push(job);
+      if (d.key?.startsWith(`run:${r.run}:quota:`)) {
+        if (r.state !== "suspended" || !r.suspension) {
+          markApplied(engine.dir, d.id, "ignored-stale-quota-decision", now);
+          continue;
+        }
+        if (opt === "resume") {
+          updateRun(engine.dir, r.run, {
+            note: `quota resume requested by ${d.answer.by || "maintainer"}`,
+            suspension: { ...r.suspension, manualRequested: true },
+          }, now);
+        } else {
+          const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id, freshAgent: true });
+          delete job.handoffFrom;
+          transition(engine.dir, r.run, "cancelled", { note: `quota run restarted by ${d.answer.by || "maintainer"}` }, now);
+          jobs.push(job);
+        }
+      } else {
+        const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id });
+        if (opt === "resume") jobs.push({ ...job, continuation: true });
+        else {
+          delete job.handoffFrom;
+          job.freshAgent = true;
+          jobs.push(job);
+        }
       }
     }
     markApplied(engine.dir, d.id, opt === "resume" ? "resume" : opt === "restart" ? "restart" : "ignored", now);

@@ -6,19 +6,38 @@ import { parseTarget } from "../providers.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
 import { readUsage, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, isTerminal, listRuns, transition, updateRun } from "./runs.mjs";
+import { requestDecision } from "./decisions.mjs";
 import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
 
-const LIMIT = /^\s*(?:⚠\uFE0F?\s*)?(Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.)?\s*$/i;
+const AGY_LIMIT = /(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.)?/i;
+const EXPLICIT_QUOTA = [
+  /\b(?:insufficient_quota|exceeded_current_quota_error|billing_hard_limit_reached)\b/i,
+  /\bRESOURCE_EXHAUSTED\b[\s\S]{0,500}\bquota\b/i,
+  /\bquota\s+(?:has been\s+)?(?:exceeded|exhausted|reached)\b/i,
+  /\b(?:usage|session|weekly|monthly|daily|spend)\s+limit\s+(?:has been\s+)?(?:reached|exceeded|exhausted)\b/i,
+  /\b(?:you(?:'|’)ve hit|you have reached|you have exhausted)\s+(?:your\s+)?(?:(?:\d+[- ]hour|session|weekly|monthly|daily|usage|spend|opus|sonnet)\s+)?(?:quota|limit|usage limit)\b/i,
+  /\b(?:quota exceeded|usage limit reached for|you have exhausted your daily quota)\b/i,
+  /额度已用尽/,
+];
 const MINUTE = 60_000;
 const MAX_RESET_MS = 24 * 60 * MINUTE;
 const FILE = "quota-rejections.json";
 
-export function quotaRejection(target, text, at, now, failures = 0) {
-  if (parseTarget(target ?? "").provider !== "agy") return null;
-  const match = LIMIT.exec(text ?? "");
-  if (!match) return null;
-  const pool = match[1].toLowerCase() === "individual" ? "agy:gemini" : "agy:claude-gpt";
-  const duration = (+match[2] || 0) * 60 * MINUTE + (+match[3] || 0) * MINUTE + (+match[4] || 0) * 1_000;
+export function quotaRejection(target, signal, at, now, failures = 0) {
+  const provider = parseTarget(target ?? "").provider;
+  const raw = typeof signal === "string" ? signal : [signal?.error, signal?.diagnostic, signal?.message, signal?.code].filter(Boolean).join("\n");
+  const data = typeof signal === "object" && signal ? signal.data : null;
+  const details = typeof data === "string" ? data : signal?.diagnostic ?? raw;
+  const category = data?.category ?? signal?.category;
+  const structuredCategory = /["']?category["']?\s*[:=]\s*["']quota["']/i.test(raw);
+  const structuredQuota = String(category ?? "").toLowerCase() === "quota" ||
+    structuredCategory ||
+    /\b(?:insufficient_quota|exceeded_current_quota_error|billing_hard_limit_reached)\b/i.test(String(signal?.code ?? ""));
+  const diagnostic = `${raw}\n${typeof details === "string" ? details : JSON.stringify(details ?? {})}`;
+  const agy = provider === "agy" ? AGY_LIMIT.exec(diagnostic) : null;
+  if (!structuredQuota && !agy && !EXPLICIT_QUOTA.some((pattern) => pattern.test(diagnostic))) return null;
+  const pool = agy?.[0].startsWith("Individual") ? "agy:gemini" : agy?.[0].startsWith("Third-party") ? "agy:claude-gpt" : target || provider;
+  const duration = (+agy?.[1] || 0) * 60 * MINUTE + (+agy?.[2] || 0) * MINUTE + (+agy?.[3] || 0) * 1_000;
   const observed = typeof at === "number" ? at : Date.parse(at);
   const reset = duration && duration <= MAX_RESET_MS && Number.isFinite(observed) ? observed + duration : 0;
   const retryAt = Math.max(now + MINUTE, reset || now + Math.min(30, 2 ** Math.min(failures, 5)) * MINUTE);
@@ -81,11 +100,34 @@ export function suspendRun(engine, run, rejection, turn) {
   const now = engine.now();
   recordQuotaRejection(engine.dir, rejection, now);
   const next = transition(engine.dir, run.run, "suspended", {
-    note: `waiting for quota on ${rejection.pool} until ${new Date(rejection.retryAt).toISOString()}`,
+    note: `provider quota rejected on ${rejection.pool}; waiting for your decision`,
     suspension: { ...rejection, failedTurn: turn?.id ?? turn?.at ?? null, intent: null },
   }, now);
   appendEvent(engine.dir, { kind: "run.suspended", run: run.run, pool: rejection.pool }, now);
-  return next;
+  return ensureQuotaDecision(engine, next, now);
+}
+
+export function ensureQuotaDecision(engine, run, now = engine.now()) {
+  if (run.state !== "suspended" || !run.suspension || run.suspension.decisionId) return run;
+  const hold = run.suspension;
+  const choice = hold.choiceAttempts ?? 0;
+  const { decision } = requestDecision(engine.dir, {
+    key: `run:${run.run}:quota:${hold.failures}:choice:${choice}`,
+    question: `${run.role} for ${run.ref?.pr ? `PR #${run.ref.pr}` : `#${run.ref?.issue ?? run.run}`} was rejected because ${hold.pool} quota is exhausted.${hold.resumeUnavailable ? ` ${hold.resumeUnavailable}` : ""} Choose when and how to continue.`,
+    options: [{ id: "resume", label: "Resume this agent" }, { id: "restart", label: "Restart with a new agent" }],
+    notifyOverseer: false,
+    ref: run.ref, run: run.run,
+  }, now);
+  return updateRun(engine.dir, run.run, { suspension: { ...hold, decisionId: decision.id } }, now);
+}
+
+function requestQuotaChoiceAgain(engine, run, reason, now) {
+  const hold = run.suspension;
+  const next = updateRun(engine.dir, run.run, {
+    note: `cannot resume the original agent: ${reason}`,
+    suspension: { ...hold, manualRequested: false, decisionId: null, choiceAttempts: (hold.choiceAttempts ?? 0) + 1, resumeUnavailable: reason },
+  }, now);
+  return ensureQuotaDecision(engine, next, now);
 }
 
 // Resume with the same backend handle. A persisted id lets the backend deduplicate a resend after a lost response.
@@ -94,17 +136,26 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
   const out = [];
   const now = engine.now();
   for (const run of listRuns(engine.dir, { state: "suspended" })) {
+    if (!run.suspension?.manualRequested) {
+      ensureQuotaDecision(engine, run, now);
+      continue;
+    }
     const providerStatus = recoveryProviderStatus(engine, now);
     const hold = run.suspension;
-    if (!hold || run.goneAt || now < hold.retryAt || !providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available) continue;
+    if (!hold || run.goneAt || !providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available && !hold.manualRequested) continue;
     const backend = engine.backends?.[run.backend?.kind];
-    if (!backend) continue;
+    if (!backend) {
+      requestQuotaChoiceAgain(engine, run, "The original backend is unavailable.", now);
+      continue;
+    }
     const job = { ...run.ref, role: run.role, phase: run.phase, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run };
     const ctx = gatherAdmitContext(engine.config, engine.dir, {
       store: engine.store, job, now,
       issue: snap?.issues.find((i) => i.number === job.issue),
       openIssues: snap ? new Set(snap.issues.map((i) => i.number)) : undefined,
-      providerStatus: (target, opts) => providerStatus(target, { ...opts, startWork: false, resumeRun: run.run }),
+      providerStatus: (target, opts) => hold.manualRequested && parseTarget(target).provider === parseTarget(run.provider).provider
+        ? { available: true }
+        : providerStatus(target, { ...opts, startWork: false, resumeRun: run.run }),
     });
     const decision = admit(job, ctx);
     if (!decision.ok || (run.sessionPolicy && sessionPolicy(engine.config, decision, run.role) !== run.sessionPolicy)) continue;
@@ -113,18 +164,23 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
         const starting = transition(engine.dir, run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool }, now);
         const created = await resumeCreate(starting, backend);
         out.push({ run: run.run, to: created.state });
-      }
+      } else requestQuotaChoiceAgain(engine, run, "This run has no recoverable agent session.", now);
       continue;
     }
     const agent = await backend.status(run.backend);
     if (!agent || agent.archived || agent.status === "closed") {
-      transition(engine.dir, run.run, "lost", { note: "quota recovery: original agent no longer exists" }, now);
-      out.push({ run: run.run, to: "lost" });
+      requestQuotaChoiceAgain(engine, run, "The original agent is no longer available.", now);
+      out.push({ run: run.run, to: "suspended" });
       continue;
     }
     const intent = hold.intent ?? { id: messageId(run.run, `quota:${hold.failures}`), at: new Date(now).toISOString() };
     if (!hold.intent) {
-      if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) continue;
+      if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) {
+        if (agent.status === "error" || agent.archived || agent.status === "closed") {
+          requestQuotaChoiceAgain(engine, run, "The original agent cannot accept a resume message.", now);
+        }
+        continue;
+      }
       updateRun(engine.dir, run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
     } else if (run.providerSessionKey && agent.sessionKey !== run.providerSessionKey) {
       continue;
@@ -132,13 +188,9 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
     try {
       await deliverMessage(backend, run.backend, `Resume APM run ${run.run} after a temporary provider quota error. Continue the original task in this workspace from the current state. Check Git and GitHub for completed side effects before repeating any actions. Finish with the original apm-report for this run.`, intent.id, Boolean(hold.intent));
     } catch (error) {
-      const rejection = quotaRejection(run.provider, error?.message, now, now, hold.failures);
+      const rejection = quotaRejection(run.provider, error, now, now, hold.failures);
       if (!rejection) throw error;
-      recordQuotaRejection(engine.dir, rejection, now);
-      updateRun(engine.dir, run.run, {
-        note: `waiting for quota on ${rejection.pool} until ${new Date(rejection.retryAt).toISOString()}`,
-        suspension: { ...rejection, failedTurn: hold.failedTurn, intent: null },
-      }, now);
+      suspendRun(engine, run, rejection, { id: hold.failedTurn });
       out.push({ run: run.run, to: "suspended" });
       continue;
     }
@@ -220,7 +272,7 @@ export async function dispatchContinuation(engine, run, backend) {
   try {
     await deliverMessage(backend, run.backend, `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${built.prompt}`, session.messageId, retry);
   } catch (error) {
-    const rejection = quotaRejection(run.provider, error?.message, now, now, run.quotaRecoveries);
+    const rejection = quotaRejection(run.provider, error, now, now, run.quotaRecoveries);
     if (!rejection) throw error;
     return suspendRun(engine, run, rejection, { id: session.previousTurn });
   }

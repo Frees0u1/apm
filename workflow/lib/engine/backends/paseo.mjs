@@ -33,7 +33,7 @@ export async function connectEngine(opts = {}, load = (name) => import(name)) {
 }
 
 // An agent snapshot in the shape backend.list() returns.
-export function agentView(agent) {
+export function agentView(agent, lastFailure = undefined) {
   const sessionId = agent.persistence?.sessionId ?? agent.runtimeInfo?.sessionId;
   return {
     handle: { kind: PASEO_KIND, agentId: agent.id, workspaceId: agent.workspaceId ?? null, cwd: agent.cwd ?? null },
@@ -46,6 +46,7 @@ export function agentView(agent) {
     updatedAt: agent.updatedAt ?? null,
     activeTurn: agent.activeTurn ?? null,
     lastError: agent.lastError ?? null,
+    lastFailure: lastFailure === undefined ? (agent.lastError ? { error: agent.lastError } : null) : lastFailure,
     sessionKey: sessionId ? createHash("sha256").update(sessionId).digest("hex") : null,
   };
 }
@@ -76,6 +77,22 @@ const MODE_ALIASES = { opencode: { "accept-edits": "build" } };
 export function paseoBackend(api, { client = null, log = () => {} } = {}) {
   const models = new Map();
   const modes = new Map();
+  const failures = new Map();
+  const subscriptions = new Map();
+  const watch = (agentId) => {
+    if (subscriptions.has(agentId)) return;
+    const timeline = api.agents.ref(agentId).timeline;
+    if (typeof timeline?.subscribe !== "function") return;
+    subscriptions.set(agentId, timeline.subscribe(({ event }) => {
+      if (event?.type === "turn_failed") {
+        failures.set(agentId, { provider: event.provider, code: event.code ?? null, error: event.error, diagnostic: event.diagnostic ?? null, turnId: event.turnId ?? null });
+      } else if (event?.type === "turn_completed") failures.set(agentId, null);
+    }));
+  };
+  const view = (agent) => {
+    watch(agent.id);
+    return agentView(agent, failures.has(agent.id) ? failures.get(agent.id) : undefined);
+  };
   const cached = async (map, key, load) => {
     if (!map.has(key)) map.set(key, load().catch((e) => (map.delete(key), Promise.reject(e))));
     return map.get(key);
@@ -150,6 +167,7 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
       const handle = workspaceId
         ? await api.workspaces.ref(workspaceId).agents.create(options)
         : await api.agents.create({ ...options, cwd: spec.cwd, ...(spec.worktree ? { worktree: spec.worktree } : {}) });
+      watch(handle.id);
       // cwd: the agent's worktree, where the engine reads the outbox (delivery.mjs). The create reply usually carries
       // the snapshot; a handle without one is refreshed once.
       const cwd = handle.cwd ?? (await handle.refresh?.().catch(() => null))?.agent?.cwd ?? null;
@@ -166,13 +184,14 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     // With runs (the engine's reconcile), only those runs' agents, by their apm.run label: a few small lists however
     // many agents the repository has had.
     async list({ labels = {}, runs = null } = {}) {
-      if (!runs) return (await listAgents(labels)).map(agentView);
+      if (!runs) return (await listAgents(labels)).map(view);
       const lists = await Promise.all(runs.map((r) => listAgents({ ...labels, "apm.run": r.session?.originRun ?? r.run })));
-      return [...new Map(lists.flat().map((agent) => [agent.id, agent])).values()].map(agentView);
+      return [...new Map(lists.flat().map((agent) => [agent.id, agent])).values()].map(view);
     },
     async status(handle) {
+      watch(handle.agentId);
       const r = await api.agents.ref(handle.agentId).refresh();
-      return r?.agent ? agentView(r.agent) : null;
+      return r?.agent ? view(r.agent) : null;
     },
     async lastTurn(handle) {
       const page = await api.agents.ref(handle.agentId).timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
@@ -185,7 +204,7 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     },
     async reload(handle) {
       const result = await api.agents.ref(handle.agentId).reload();
-      return result?.agent ? agentView(result.agent) : null;
+      return result?.agent ? view(result.agent) : null;
     },
     async send(handle, text, options) {
       await api.agents.ref(handle.agentId).send(text, options);
@@ -195,6 +214,9 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     },
     async archive(handle) {
       await api.agents.ref(handle.agentId).archive();
+      subscriptions.get(handle.agentId)?.();
+      subscriptions.delete(handle.agentId);
+      failures.delete(handle.agentId);
     },
     // Builds a text/plain handoff attachment from an earlier agent's conversation via Paseo's fork context RPC, or
     // returns null when unavailable (older daemon, no client, or missing agent). Never blocks launching a replacement.

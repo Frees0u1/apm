@@ -200,7 +200,7 @@ export async function answerOverseerPermission(engine, requestId, answer, { by, 
 
 // Deliver open decisions to the existing overseer. A provider wait keeps the same owner and pending decisions.
 export async function briefOverseer(engine) {
-  const open = openDecisions(engine.dir);
+  const open = openDecisions(engine.dir).filter((decision) => decision.notifyOverseer !== false);
   if (!open.length) return null;
   const backend = engine.backends?.[engine.launcher?.backend];
   if (!backend) return null;
@@ -213,8 +213,8 @@ export async function briefOverseer(engine) {
   let quota = priorQuota;
   if (parseTarget(currentProvider).provider === "agy" && !busy(found.view)) {
     const turn = await backend.lastTurn(found.handle);
-    const turnKey = turn?.id ?? turn?.at ?? null;
-    const rejected = turnKey && turnKey !== priorQuota?.turn && (quotaRejection(currentProvider, turn.text, turn.at, now, priorQuota?.failures) ?? quotaRejection(currentProvider, found.view.lastError, found.view.updatedAt, now, priorQuota?.failures));
+    const turnKey = turn?.id ?? turn?.at ?? found.view.lastFailure?.turnId ?? found.view.updatedAt ?? null;
+    const rejected = turnKey && turnKey !== priorQuota?.turn && (quotaRejection(currentProvider, found.view.lastFailure, found.view.updatedAt, now, priorQuota?.failures) ?? quotaRejection(currentProvider, found.view.lastError, found.view.updatedAt, now, priorQuota?.failures) ?? quotaRejection(currentProvider, turn?.text, turn?.at, now, priorQuota?.failures));
     if (rejected) {
       recordQuotaRejection(engine.dir, rejected, now);
       quota = { ...rejected, turn: turnKey, agentId: found.handle.agentId, observedAt: new Date(now).toISOString() };

@@ -43,9 +43,9 @@ For a planning estimate, divide the cumulative agent time your account can susta
 
 ## Session recovery
 
-An Antigravity worker that receives a recognized Individual or Third-party quota error enters **Waiting for quota** in the Runs panel. It keeps its original run, agent, workspace and target, and frees its execution slot. The engine stops asking it for a report and leaves its GitHub state and verdict alone. You can still open or cancel the run.
+When a provider reports an explicit quota failure, the run enters **Waiting for quota** in the Runs panel. It keeps its original run, agent, workspace and target, frees its execution slot, and leaves its GitHub state and verdict alone. The panel offers **Resume** (one user-authorized attempt in the same agent) and **Restart** (a new run and agent). The engine never retries merely because the estimated reset time passed; if Resume is still rejected or the original agent is gone, it asks again. You can also open or cancel the suspended run.
 
-The rejected quota pool enters a cooldown. The engine uses the reset time reported by Antigravity or a bounded retry delay. New work may use an available fallback. Existing work waits for its original pool, with one suspended worker probing that pool at a time. The first run to resume uses the same agent and continues its task. Dispatch pauses, provider pauses, holds and closed targets still apply.
+Paseo's structured `turn_failed` signal (`provider`, `code` and `diagnostic`) is checked first. On daemon restart, the persisted `lastError` and known explicit provider messages are used as fallback. Generic throttling and network errors do not count as quota exhaustion. The rejected pool enters a cooldown for new work; an explicit Resume can attempt that same pool despite the cooldown. Dispatch pauses, holds and closed targets still apply.
 
 When an implementer returns to an issue, the engine checks the previous session's matching provider, model, reasoning effort, permission policy and worktree. An eligible session receives the new run's instructions in its existing conversation, with a new report and outbox. A new verification still uses its own agent. The overseer also keeps its conversation through transient status errors and quota waits, and briefs a replacement with the open decisions after the previous agent is confirmed unavailable.
 

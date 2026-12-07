@@ -142,8 +142,9 @@ export async function collect(engine, runs) {
       out.push({ run: r.run, to: "reported", source });
       continue;
     }
-    const quota = !stale && (quotaRejection(r.provider, turn?.text, turn?.at, now, r.quotaRecoveries) ??
-      quotaRejection(r.provider, r.delivery?.backendError, r.delivery?.idleObservedAt, now, r.quotaRecoveries));
+    const quota = !stale && (quotaRejection(r.provider, r.delivery?.backendFailure, r.delivery?.idleObservedAt, now, r.quotaRecoveries) ??
+      quotaRejection(r.provider, r.delivery?.backendError, r.delivery?.idleObservedAt, now, r.quotaRecoveries) ??
+      quotaRejection(r.provider, turn?.text, turn?.at, now, r.quotaRecoveries));
     if (quota) {
       suspendRun(engine, r, quota, turn);
       out.push({ run: r.run, to: "suspended", pool: quota.pool });
@@ -160,7 +161,7 @@ export async function collect(engine, runs) {
       try {
         await deliverMessage(backend, r.backend, reask(r.run), intent.id, Boolean(r.delivery?.askIntent));
       } catch (error) {
-        const rejection = quotaRejection(r.provider, error?.message, now, now, r.quotaRecoveries);
+        const rejection = quotaRejection(r.provider, error, now, now, r.quotaRecoveries);
         if (!rejection) throw error;
         suspendRun(engine, r, rejection, turn);
         out.push({ run: r.run, to: "suspended", pool: rejection.pool });

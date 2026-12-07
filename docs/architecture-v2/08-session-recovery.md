@@ -8,7 +8,13 @@
 
 当前 reconcile 会把 idle 或 error 送入报告收取。缺报告会追问，耗尽追问后会自动重试或开决策；launch 每次创建 agent，只复用 workspace。发布器还会把部分角色的 `failed` 报告映射为 issue Blocked。Overseer 的单 agent 查询异常会被吞掉，连续查询失去观测时可能建立替代会话。PR 的人工处理状态可以来自 agent 的阶段评论、标签、verifier verdict 或看板决策，修复必须覆盖这些入口。
 
-本方案覆盖所有引擎角色和 Paseo provider。AGY 先有针对性的错误适配和验收样本，其他 provider 走同一个恢复协议。
+本方案覆盖所有引擎角色和 Paseo provider。
+
+### 本 PR 已落地的 quota 行为
+
+Paseo SDK 0.18.2 提供 `turn_failed` 事件，其中有 `provider`、`code`、`error` 和 `diagnostic`。Backend 订阅此事件，在成功 turn 到来前保留最后一次失败信号；daemon 重启后，使用 Paseo agent 快照中的 `lastError` 作为来源，再匹配明确的 provider 错误文案。识别器覆盖 AGY Individual/Third-party、Claude 使用限额、Codex usage limit、CodeBuddy `category: quota` 和明确的通用 quota 错误；单独的 429、限流或网络错误不会触发额度暂停。
+
+被确认的 quota 拒绝会保留原 run 和 agent，并在 Kanban 提供 **Resume** / **Restart**。引擎不会在 reset 估时后自行重试，也不会启动 overseer 来代替用户决策。Resume 是一次显式授权的原会话尝试；仍被拒绝时重新请求决定。Restart 才创建新 run 和 agent。两者都不修改 GitHub 标签、PR 状态或 verdict。
 
 ## 1. 会话、run 与 turn
 
