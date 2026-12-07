@@ -149,6 +149,22 @@ export const apmView = defineSettings({ id: "apm-view", scope: "host", version: 
 
 const repoIn = z.object({ repo: z.string() });
 const ok = z.object({ ok: z.literal(true), message: z.string() });
+export const startWorkResultSchema = z.union([
+  z.object({
+    ok: z.literal(true),
+    alreadyRunning: z.literal(true),
+    message: z.string(),
+    run: z.string().nullable(),
+    state: z.string().nullable(),
+    agentId: z.string().nullable(),
+  }),
+  z.object({
+    ok: z.literal(true),
+    alreadyRunning: z.literal(false).optional(),
+    message: z.string(),
+  }),
+]);
+export type StartWorkResult = z.infer<typeof startWorkResultSchema>;
 // Reads: one subscription per part, each pushed again after a write and every few seconds while the panel is open.
 export const engineStatus = defineSubscription({ name: "apm.engine.status", input: repoIn, event: engineStatusSchema });
 export const inbox = defineSubscription({ name: "apm.inbox", input: repoIn, event: inboxSchema });
@@ -178,8 +194,9 @@ export const providerPause = defineRpc({
   output: ok,
 });
 export const engineTickNow = defineRpc({ name: "apm.engine.tick", input: repoIn, output: ok });
-// "Start now" on a PendingPick card (issue #191): checks admission and queues the implementer ahead of other ready work.
-export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.extend({ issue: z.number().int().positive() }), output: ok });
+// "Start now" on a PendingPick card (issue #191, #228): checks admission and queues the implementer ahead of other ready
+// work, or returns alreadyRunning with the live run's metadata when the same implementer run is already active.
+export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.extend({ issue: z.number().int().positive() }), output: startWorkResultSchema });
 // "Start overseer": ticks the engine, which creates the overseer agent while a decision is open.
 export const overseerStart = defineRpc({ name: "apm.overseer.start", input: repoIn, output: ok });
 export const runtimeRelease = defineRpc({ name: "apm.runtime.release", input: repoIn.extend({ id: z.string() }), output: ok });

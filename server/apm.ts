@@ -7,6 +7,7 @@
 // Every write checks the repository is selected in board settings, validates config values with the shared schema,
 // and passes the maintainer's gh login as --by, so the CLI records it in events.jsonl. Dependencies are injected so
 // test/apm-panel.test.ts drives it with fakes.
+import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { changeErrors, configViewSchema, panelSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
@@ -67,7 +68,7 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
     overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
     openDecisions: p?.decisions.length ?? 0,
-    counts: { runs: (p?.runs ?? []).filter((x) => ["queued", "starting", "running", "waiting"].includes(x.state)).length, waits: p ? inboxCount(p) : 0 },
+    counts: { runs: (p?.runs ?? []).filter((x) => (LIVE_RUN_STATES as readonly string[]).includes(x.state)).length, waits: p ? inboxCount(p) : 0 },
   };
   return status;
 }
@@ -209,15 +210,54 @@ export function createApm(deps: ApmDeps) {
       return write(repo, ["override", "add", key, JSON.stringify(value), "--for", forWhat, "--reason", reason]);
     },
     revoke: (repo: string, id: string) => write(repo, ["permissions", "revoke", id]),
-    // "Start now" on a PendingPick card (issue #191): check admission first so a refusal returns the exact
+    // "Start now" on a PendingPick card (issue #191, #228): check admission first so a refusal returns the exact
     // `apm-flow admit` reasons without queueing, then queue `apm-flow start implementer <n>` and nudge the engine.
+    // When `admit` refuses solely because the same implementer run is already active, return the live run's metadata
+    // instead of throwing so the board can offer to open its conversation.
     async startWork(repo: string, issue: number) {
       await deps.checkRepo(repo);
       const checkout = await deps.checkoutOf(repo);
       if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
       const admitted = (await cliJson(deps, checkout, ["admit", "--role", "implementer", "--issue", String(issue), "--json"])) as { ok?: boolean; reasons?: string[] };
       if (!admitted?.ok) {
-        const why = Array.isArray(admitted?.reasons) && admitted.reasons.length ? admitted.reasons.join("; ") : "The engine refused to start this issue.";
+        const reasons = Array.isArray(admitted?.reasons) ? admitted.reasons : [];
+        if (reasons.length === 1 && /^already running:/i.test(reasons[0])) {
+          const parsedRunId = reasons[0].match(/\(run ([^)]+)\)\s*$/)?.[1] ?? null;
+          reads.delete(repo);
+          const panelRead = await read(repo, true);
+          const panelRuns = panelRead.panel?.runs ?? [];
+          const hit =
+            (parsedRunId ? panelRuns.find((r) => r.run === parsedRunId) : undefined) ??
+            panelRuns.find((r) => r.role === "implementer" && r.ref?.issue === issue && (LIVE_RUN_STATES as readonly string[]).includes(r.state));
+          let runId: string | null = hit?.run ?? parsedRunId;
+          let state: string | null = hit?.state ?? null;
+          let agentId: string | null = hit?.agentId ?? null;
+          if (!hit && parsedRunId) {
+            try {
+              const detail = (await cliJson(deps, checkout, ["engine", "run", parsedRunId, "--json"])) as {
+                run?: { run?: string; state?: string; backend?: { agentId?: string | null } | null };
+              };
+              if (detail?.run) {
+                runId = detail.run.run ?? runId;
+                state = detail.run.state ?? state;
+                agentId = detail.run.backend?.agentId ?? agentId;
+              }
+            } catch {
+              // Run detail unavailable; fall back to parsedRunId with null state/agentId.
+            }
+          }
+          changed(repo);
+          deps.nudge(repo);
+          return {
+            ok: true as const,
+            alreadyRunning: true as const,
+            message: `Implementer for #${issue} is already ${state ?? "running"}${runId ? ` (run ${runId})` : ""}.`,
+            run: runId,
+            state,
+            agentId,
+          };
+        }
+        const why = reasons.length ? reasons.join("; ") : "The engine refused to start this issue.";
         throw new Error(why);
       }
       return writeIn(repo, checkout, ["start", "implementer", String(issue)]);
