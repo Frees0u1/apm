@@ -37,6 +37,7 @@ apm-flow profile diff claude-only repo:frugal
 apm-flow override add dispatch.maxImplementers 1 --for 2h --reason "land one at a time"
 apm-flow config explain dispatch.maxImplementers   # kit -> repo -> profile -> runtime, the winner marked
 apm-flow config --sources                   # every value with the layer it came from
+apm-flow pause --no-new --reason "wind down" # no new issues from PendingPick/Backlog; in-flight PRs finish revise, verify and land
 apm-flow pause --reason "away" --for 3h     # graceful off (drain): live runs finish and report; nothing new starts
 apm-flow pause --now --reason "release"     # hard off: cancel and archive live runs now, keeping worktrees and queue
 apm-flow resume                             # turn back on; add --drop-stopped or --drop <run,...> to skip stopped runs

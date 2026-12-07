@@ -1320,3 +1320,61 @@ test("tick: failing gh keeps exit code and redacted stderr without repeating que
   assert.match(statusOut, /HTTP 502/);
   assert.match(statusOut, /exit 1/);
 });
+
+test("pause --no-new blocks new issues and Backlog promotion while allowing revise, verifier, lander and continuations (#219)", async (t) => {
+  const { admit, runtimeGates } = await import("../workflow/lib/engine/admit.mjs");
+  const { pause } = await import("../workflow/lib/config/commands.mjs");
+  const { dir, mem, engine, advance } = setup(t, {
+    issues: [
+      issue(10, ["PendingPick", "Size:S"]),
+      issue(11, ["Backlog", "Size:S"]),
+      issue(12, ["Working", "Size:S"]),
+    ],
+    prs: [
+      { number: 50, headRefName: "agent/issue-12", state: "OPEN", isDraft: false, labels: [{ name: "PendingReview" }] },
+    ],
+  });
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: dir, XDG_STATE_HOME: dir, HOME: "/nonexistent" }, now: engine.now });
+  // Mutually exclusive flag guards.
+  assert.throws(() => pause(store, { by: "alice", now: true, noNew: true }), /cannot both be set/);
+  assert.throws(() => pause(store, { by: "alice", provider: "claude", noNew: true }), /cannot be combined with --provider/);
+
+  const res = pause(store, { by: "alice", noNew: true, reason: "wind down" });
+  assert.equal(res.entry.noNew, true);
+  assert.equal(res.entry.drain, false);
+  assert.match(res.out, /no new work.*finishing in-flight/);
+
+  const gates = runtimeGates(store);
+  assert.equal(gates.paused.all, null);
+  assert.match(gates.paused.noNew, /wind down, by alice/);
+
+  // Direct admission checks: new implementer/planner blocked; revise, verifier, lander, continuation allowed.
+  const baseCtx = { config: engine.config, now: engine.now(), activeRuns: [], active: {}, ...gates, issue: null, openIssues: new Set([10, 11, 12]), providerStatus: null };
+  assert.equal(admit({ role: "implementer", issue: 10, phase: "implement" }, baseCtx).ok, false);
+  assert.match(admit({ role: "implementer", issue: 10, phase: "implement" }, baseCtx).reasons[0], /^paused \(no new work\):/);
+  assert.equal(admit({ role: "planner", issue: 10, phase: "plan" }, baseCtx).ok, false);
+  assert.equal(admit({ role: "implementer", issue: 12, pr: 50, phase: "revise" }, baseCtx).ok, true);
+  assert.equal(admit({ role: "implementer", issue: 12, phase: "implement", continuation: true }, baseCtx).ok, true);
+  assert.equal(admit({ role: "verifier", issue: 12, pr: 50 }, baseCtx).ok, true);
+  assert.equal(admit({ role: "lander", issue: 12, pr: 50 }, baseCtx).ok, true);
+
+  // Tick with store + queued verifier and lander: new PendingPick #10 and Backlog #11 do not start/promote,
+  // while queued in-flight verifier and lander start normally.
+  const promoted = [];
+  const eng = {
+    ...engine,
+    store,
+    promoteGh: { promote: (n) => promoted.push(n) },
+  };
+  enqueueJobs(dir, [
+    { role: "verifier", issue: 12, pr: 50 },
+    { role: "lander", issue: 12, pr: 50 },
+  ], engine.now());
+  advance(1000);
+  const t1 = await tick(eng);
+  assert.deepEqual(t1.started.map((s) => `${s.job.role}:${s.job.pr ?? s.job.issue}`).sort(), ["lander:50", "verifier:50"]);
+  assert.equal(t1.started.some((s) => s.job.issue === 10), false, "new PendingPick issue #10 must not start");
+  assert.deepEqual(t1.promoted, [], "Backlog promotion must be blocked under --no-new");
+  assert.deepEqual(promoted, []);
+  void mem;
+});

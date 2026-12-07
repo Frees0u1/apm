@@ -286,4 +286,6 @@ test("overseer: brief includes engine draining/off notice and forbids self-resum
   assert.match(draining, /Engine state: draining \(2 runs left, by alice: release\)\. Never resume the engine yourself/);
   const hard = overseerBrief({ repo: "acme/widgets", pause: { id: "p2", at: "2026-12-06T12:00:00Z", by: "alice", reason: "freeze", hard: true }, liveRuns: 0 });
   assert.match(hard, /Engine state: off \(hard off since 2026-12-06T12:00:00Z by alice: freeze\)\. Never resume the engine yourself/);
+  const noNew = overseerBrief({ repo: "acme/widgets", pause: { id: "p3", at: "2026-12-06T12:00:00Z", by: "alice", reason: "wind down", noNew: true }, liveRuns: 1 });
+  assert.match(noNew, /Engine state: no new work \(finishing in-flight, 1 run active, by alice: wind down\)\. Never resume the engine yourself/);
 });

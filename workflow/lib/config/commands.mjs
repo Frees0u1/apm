@@ -241,8 +241,10 @@ export function runtimeExtend(store, id, opts = {}) {
   return { out: describeEntry(e) };
 }
 
-export function pause(store, { provider, by, reason, now = false, ...opts } = {}) {
+export function pause(store, { provider, by, reason, now = false, noNew = false, ...opts } = {}) {
+  if (now && noNew) throw usage("pause --now and --no-new cannot both be set");
   if (now && provider) throw usage("pause --now stops the repository engine and cannot be combined with --provider");
+  if (noNew && provider) throw usage("pause --no-new applies to the repository engine and cannot be combined with --provider");
   if (now && (opts.for || opts.until)) throw usage("pause --now cannot be combined with --for or --until; resume explicitly so stopped runs are reviewed");
   const same = (e) => e.kind === "pause" && (e.provider || null) === (provider || null);
   const prevStopped = !provider
@@ -258,11 +260,13 @@ export function pause(store, { provider, by, reason, now = false, ...opts } = {}
       ? {}
       : now
         ? { drain: false, hard: true, stopped: prevStopped }
-        : { drain: true, ...(prevStopped.length ? { stopped: prevStopped } : {}) }),
+        : noNew
+          ? { drain: false, noNew: true, ...(prevStopped.length ? { stopped: prevStopped } : {}) }
+          : { drain: true, ...(prevStopped.length ? { stopped: prevStopped } : {}) }),
   };
   const e = store.addRuntime(fields, { replace: same });
-  const label = provider ? `${provider} paused` : now ? "dispatch stopped (hard off)" : "dispatch paused";
-  const tail = !provider && !now ? " (draining)" : "";
+  const label = provider ? `${provider} paused` : now ? "dispatch stopped (hard off)" : noNew ? "dispatch paused (no new work)" : "dispatch paused";
+  const tail = !provider && !now ? (noNew ? " (finishing in-flight)" : " (draining)") : "";
   return { entry: e, out: `${label} (${e.id})${e.until ? ` until ${e.until}` : " until apm-flow resume"}${tail}` };
 }
 

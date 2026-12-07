@@ -390,6 +390,7 @@ export const RUNTIME_ENTRY = obj({
   value: any(),
   provider: str(),
   drain: bool(),
+  noNew: bool(),
   hard: bool(),
   stopped: list(STOPPED_RUN),
   issue: int({ min: 1 }),

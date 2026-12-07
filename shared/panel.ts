@@ -20,7 +20,7 @@ export type StoppedRun = z.infer<typeof stoppedRunSchema>;
 export const runtimeEntrySchema = z.object({
   id: z.string(), kind: z.enum(["override", "pause", "hold", "defer", "rule", "unattended-allow"]), at: z.string(), by: z.string(),
   reason: z.string().optional(), until: untilSchema, scope: z.unknown().optional(), key: z.string().optional(), value: z.unknown().optional(),
-  provider: z.string().optional(), drain: z.boolean().optional(), hard: z.boolean().optional(), stopped: z.array(stoppedRunSchema).optional(),
+  provider: z.string().optional(), drain: z.boolean().optional(), noNew: z.boolean().optional(), hard: z.boolean().optional(), stopped: z.array(stoppedRunSchema).optional(),
   issue: z.number().optional(), pr: z.number().optional(), text: z.string().optional(), expired: z.boolean().optional(),
   role: z.string().optional(), run: z.string().optional(),
 });
@@ -125,10 +125,11 @@ export type ConfigView = z.infer<typeof configViewSchema>;
 
 /* ---------- The engine header (06 section 6.3) ---------- */
 
-export const ENGINE_STATES = ["running", "draining", "paused", "quota", "stopped", "error", "overseer-missing", "unset"] as const;
+export const ENGINE_STATES = ["running", "no-new", "draining", "paused", "quota", "stopped", "error", "overseer-missing", "unset"] as const;
 export type EngineState = (typeof ENGINE_STATES)[number];
 export const ENGINE: Record<EngineState, { icon: string; word: string; color: "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted" }> = {
   running: { icon: "Activity", word: "Running", color: "statusSuccess" },
+  "no-new": { icon: "CirclePause", word: "No new work", color: "statusWarning" },
   draining: { icon: "CirclePause", word: "Draining", color: "statusWarning" },
   paused: { icon: "CirclePause", word: "Paused", color: "statusWarning" },
   quota: { icon: "CirclePause", word: "Paused (quota)", color: "statusWarning" },
@@ -172,6 +173,10 @@ export function engineHeader(s: EngineStatus, now: number): { state: EngineState
   if (all) {
     const reason = all.reason ? ` · ${all.reason}` : "";
     const until = typeof all.until === "string" ? ` · ${untilText(all.until, now)}` : "";
+    if (all.noNew) {
+      const active = s.counts.runs > 0 ? `${s.counts.runs} ${s.counts.runs === 1 ? "run" : "runs"} active · ` : "";
+      return { state: "no-new", line: `no new work: finishing in-flight · ${active}by ${all.by}${until}${reason}` };
+    }
     if (!all.hard && s.counts.runs > 0) {
       return { state: "draining", line: `draining: ${s.counts.runs} ${s.counts.runs === 1 ? "run" : "runs"} left · by ${all.by}${until}${reason}` };
     }

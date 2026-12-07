@@ -714,7 +714,7 @@ export async function promoteBacklog(engine, snap, filled = null) {
   if (!engine.promoteGh && !engine.gh) return [];
   const now = engine.now();
   const gates = runtimeGates(engine.store ?? null);
-  if (gates.paused.all) return [];
+  if (gates.paused.all || gates.paused.noNew) return [];
 
   const runs = listRuns(engine.dir);
   const cap = capacityFor(engine.config, "implementer");

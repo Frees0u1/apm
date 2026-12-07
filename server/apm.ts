@@ -194,9 +194,9 @@ export function createApm(deps: ApmDeps) {
     permission: (repo: string, run: string, request: string, answer: "deny" | "once" | "always") => write(repo, ["engine", "permission", run, request, answer]),
     retry: (repo: string, run: string) => write(repo, ["engine", "retry", run]),
     cancel: (repo: string, run: string) => write(repo, ["engine", "cancel", run]),
-    pause: (repo: string, { provider, pause, now, reason, restartStopped, dropRuns }: { provider?: string; pause: boolean; now?: boolean; reason?: string; restartStopped?: boolean; dropRuns?: string[] }) => {
+    pause: (repo: string, { provider, pause, now, noNew, reason, restartStopped, dropRuns }: { provider?: string; pause: boolean; now?: boolean; noNew?: boolean; reason?: string; restartStopped?: boolean; dropRuns?: string[] }) => {
       if (pause) {
-        return write(repo, ["pause", ...(provider ? ["--provider", provider] : []), ...(now ? ["--now"] : []), "--reason", reason || (now ? "stopped from the board" : "paused from the board")]);
+        return write(repo, ["pause", ...(provider ? ["--provider", provider] : []), ...(now ? ["--now"] : []), ...(noNew ? ["--no-new"] : []), "--reason", reason || (now ? "stopped from the board" : noNew ? "finishing in-flight from the board" : "paused from the board")]);
       }
       return write(repo, [
         "resume",
