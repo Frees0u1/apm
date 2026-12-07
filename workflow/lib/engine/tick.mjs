@@ -33,7 +33,7 @@ import { requeueStoppedRuns, stopRunsForHardOff } from "./control.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { recordLandings } from "./landing.mjs";
-import { briefOverseer } from "./overseer.mjs";
+import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { brokerRequests } from "./permissions.mjs";
 import { backlogBudget, readUsage, refreshQuota, usageProviderStatus } from "./quota.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, readRun, transition, updateRun } from "./runs.mjs";
@@ -79,6 +79,30 @@ export async function reconcile(engine, runs) {
       const note = to === "lost" ? "backend gone, no end event" : to === "ended" && agent?.status === "error" ? "agent ended in error" : null;
       transition(engine.dir, r.run, to, note ? { note } : {}, now);
       out.push({ run: r.run, from: r.state, to });
+    }
+  }
+  return out;
+}
+
+// The permission requests of every live run and of the overseer, answered from local state alone: no GitHub call, no
+// routing, no admission (design 7.3). `engine broker` runs it when a request arrives, and each tick runs it first, so a
+// slow GitHub never holds a tool call. Returns { runs, pending } (requests still waiting for the maintainer).
+export async function brokerPass(engine, { agent = null } = {}) {
+  const now = engine.now();
+  const out = { runs: 0, pending: 0 };
+  for (const [kind, backend] of Object.entries(engine.backends || {})) {
+    const mine = listRuns(engine.dir).filter((r) => r.backend?.kind === kind && r.backend?.agentId && LIVE.includes(r.state) && (!agent || r.backend.agentId === agent));
+    const listed = mine.length || !agent ? await backend.list({ labels: { "apm.repo": engine.repo }, runs: mine }) : [];
+    const byRun = new Map(listed.map((a) => [a.labels?.["apm.run"], a]));
+    for (const r of mine) {
+      const a = byRun.get(r.run);
+      if (!a || a.archived) continue;
+      out.runs++;
+      out.pending += await brokerRequests(engine, r, a, backend);
+    }
+    if (!agent || listed.some((a) => a.labels?.["apm.role"] === "overseer" && a.handle?.agentId === agent)) {
+      const found = await findOverseer(engine, backend, now);
+      if (found && (!agent || found.handle.agentId === agent)) out.pending += await brokerOverseer(engine, found, backend);
     }
   }
   return out;
@@ -561,6 +585,8 @@ async function tickOnce(engine) {
     }
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
+  // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.
+  result.brokered = await step("broker", () => brokerPass(engine), null);
   // 1. Snapshot.
   const snap = await step("snapshot", () => (engine.github ? engine.github.refresh() : readSnapshot(engine.dir)), null);
   result.snapshot = snap ? { at: snap.at, issues: snap.issues.length, prs: snap.prs.length } : null;

@@ -100,6 +100,10 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
       .filter(([, v]) => v === "pending")
       .map(([request]) => ({ run: r.run, request, role: r.role, provider: r.provider, model: r.model, ref: r.ref, agentId: r.backend?.agentId ?? null, ...(r.asks?.[request] ?? { subject: null, rule: null, pattern: null, at: r.times?.updated ?? null }) })));
 
+  // What the engine's overseer asked and the maintainer has not answered (overseer.json permissions.asks).
+  const overseerAsks = Object.entries(lock?.permissions?.asks || {}).filter(([id]) => lock.permissions.seen?.[id] === "pending");
+  for (const [request, ask] of overseerAsks) permissions.push({ run: "overseer", request, role: "overseer", provider: lock.agent?.provider ?? null, model: null, ref: null, agentId: lock.permissions.agentId ?? null, ...ask });
+
   const noVerdict = pendingReviewJobs({ config, gh: null }, snap, runs, queued.map((q) => q.job)).map((j) => {
     const pr = snap?.prs?.find((p) => p.number === j.pr);
     return { pr: j.pr, issue: j.issue ?? null, title: pr?.title ?? null, since: pr?.updated_at ?? null };

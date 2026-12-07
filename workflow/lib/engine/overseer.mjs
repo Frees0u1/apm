@@ -11,7 +11,8 @@
 // and the `apm-flow decide` line to answer it. It is sent while the agent is idle (a busy agent gets it on a later
 // tick), and each open decision is sent once to each agent: one briefed to an agent that is gone goes to its
 // replacement. The answer is applied by the engine's route step (tick.mjs).
-import { decide } from "../broker.mjs";
+import os from "node:os";
+import { decide, patternFor } from "../broker.mjs";
 import { activeOverseer, editOverseer, readOverseer } from "../overseer.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
@@ -19,6 +20,7 @@ import { runtimeGates } from "./admit.mjs";
 import { describeDecision, markBriefed, openDecisions } from "./decisions.mjs";
 import { NO_ISSUE_KEY, workspaceTitle } from "./backend.mjs";
 import { toPaseo } from "./models.mjs";
+import { kitReadPaths } from "../skills.mjs";
 import { profileProviders, readUsage, usageProviderStatus } from "./quota.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
@@ -106,7 +108,7 @@ export function overseerPrompt({ repo, root, rules, decisions, pause = null, liv
 }
 
 // The agent to brief: { handle, view, isClaim } or null.
-async function findOverseer(engine, backend, now) {
+export async function findOverseer(engine, backend, now) {
   const lock = readOverseer(engine.dir);
   const claim = activeOverseer(engine.dir, now);
   const handles = [
@@ -139,12 +141,18 @@ export async function brokerOverseer(engine, found, backend) {
   const seen = lock?.permissions?.agentId === agentId ? { ...lock.permissions.seen } : {};
   const provider = engine.config.overseer?.provider || overseerChoice(engine.config).provider;
   const grants = engine.store ? engine.store.grants() : [];
+  const asks = {};
   let left = 0;
   for (const q of requests) {
-    if (seen[q.id] === "pending") left++;
-    if (seen[q.id]) continue;
-    const d = decide({ run: { role: "overseer", provider }, policy: rolePolicy(engine.config, "overseer"), grants, request: q, ctx: { commands: engine.config.commands, state: engine.dir, repo: engine.config.root, worktree: null } });
-    appendEvent(engine.dir, { kind: "permission", run: null, agentId, request: q.id, decision: d.decision, rule: d.rule, subject: d.subject }, now);
+    // A request left pending is decided again on every pass: a grant added since, or a newer rule, may settle it.
+    if (seen[q.id] && seen[q.id] !== "pending") continue;
+    const again = seen[q.id] === "pending";
+    const d = decide({ run: { role: "overseer", provider }, policy: rolePolicy(engine.config, "overseer"), grants, request: q, ctx: { commands: engine.config.commands, rules: engine.config.permissions?.rules?.overseer, state: engine.dir, repo: engine.config.root, worktree: null, home: os.homedir(), kit: provider ? kitReadPaths(engine.config, provider) : [] } });
+    if (!again || d.response) appendEvent(engine.dir, { kind: "permission", run: null, role: "overseer", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, subject: d.subject, ...(again ? { again: true } : {}) }, now);
+    if (again && !d.response) {
+      left++;
+      continue;
+    }
     if (d.response) {
       try {
         await backend.respondToPermission(found.handle, q.id, d.response);
@@ -155,11 +163,32 @@ export async function brokerOverseer(engine, found, backend) {
     } else {
       seen[q.id] = "pending";
       left++;
+      asks[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q), at: new Date(now).toISOString() };
       enqueue(engine.dir, { key: `permission:overseer:${String(q.id).replace(/[^\w#@.:+-]/g, "_")}`.slice(0, 200), kind: "permission", text: `the overseer asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
     }
   }
-  editOverseer(engine.dir, (cur) => ({ ...(cur || {}), permissions: { agentId, seen } }), now);
+  editOverseer(engine.dir, (cur) => ({ ...(cur || {}), permissions: { agentId, seen, asks: { ...(lock?.permissions?.agentId === agentId ? lock.permissions.asks : {}), ...asks } } }), now);
   return left;
+}
+
+// The maintainer's answer to a request the overseer left pending (`engine permission overseer <request> deny|once|always`,
+// or the board): the response goes to the overseer's agent, the request is marked settled in overseer.json, and
+// "always" writes a grant for the overseer role.
+export async function answerOverseerPermission(engine, requestId, answer, { by, backend }) {
+  if (!["deny", "once", "always"].includes(answer)) throw new Error("answer is one of deny, once, always");
+  const lock = readOverseer(engine.dir);
+  const perms = lock?.permissions;
+  if (perms?.seen?.[requestId] !== "pending") throw Object.assign(new Error(`the overseer has no pending request ${requestId}`), { code: "NOT_PENDING" });
+  const ask = perms.asks?.[requestId] ?? null;
+  const grant = answer === "always" && engine.store ? engine.store.addGrant({ role: "overseer", pattern: ask?.pattern || requestId, by, reason: "always allowed from the overseer's request" }) : null;
+  const response = answer === "deny" ? { behavior: "deny", message: `The maintainer (${by}) denied this. Say so instead of working around it.` } : { behavior: "allow" };
+  await backend.respondToPermission({ kind: backend.kind, agentId: perms.agentId }, requestId, response);
+  editOverseer(engine.dir, (cur) => {
+    const { [requestId]: _gone, ...asks } = cur.permissions?.asks || {};
+    return { ...cur, permissions: { ...cur.permissions, seen: { ...cur.permissions.seen, [requestId]: answer === "deny" ? "deny" : "approve" }, asks } };
+  }, engine.now());
+  appendEvent(engine.dir, { kind: "permission.answer", run: null, role: "overseer", request: requestId, answer, by, subject: ask?.subject ?? null, ...(grant ? { grant: grant.id } : {}) }, engine.now());
+  return { request: requestId, answer, grant };
 }
 
 // One pass: resolve the overseer agent, then send it every open decision it has not been sent (a decision briefed to

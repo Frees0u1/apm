@@ -175,3 +175,29 @@ test("engine host: runEngineTick runs the CLI's tick with --paseo --json in the 
   assert.equal(r.health?.intervalSeconds, 45);
   assert.equal(r.errors[0].error, `engine tick --paseo --json in ${fs.realpathSync(dir)}`);
 });
+
+test("engine host: permission requests coalesce into one broker pass within 50 ms; none during a pass is lost", async () => {
+  const clock = fakeClock();
+  const passes: string[] = [];
+  let release: () => void = () => {};
+  const host = createEngineHost({
+    repos: async () => ["acme/a"], checkoutOf: async () => "/src/acme/a",
+    tick: async () => ({ errors: [] }),
+    broker: async (c) => { passes.push(c); await new Promise<void>((r) => (release = r)); },
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now, log: () => {}, nudgeMs: 2_000, syncMs: 60_000,
+  });
+  await host.start();
+  await clock.advance(1);
+  host.brokerNow("acme/a");
+  host.brokerNow("acme/a");
+  await clock.advance(49);
+  assert.equal(passes.length, 0);
+  await clock.advance(2);
+  assert.equal(passes.length, 1);
+  host.brokerNow("acme/a"); // arrives during the pass
+  release();
+  await clock.advance(60);
+  assert.equal(passes.length, 2);
+  release();
+  host.stop();
+});

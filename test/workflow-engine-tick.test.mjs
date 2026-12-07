@@ -17,7 +17,7 @@ import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { attentionRuns } from "../workflow/lib/engine/cli.mjs";
 import { lostRunsFromLedger } from "../workflow/lib/config/migrate.mjs";
-import { acquireLease, engineStale, enqueueJobs, GONE_GRACE_MS, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick } from "../workflow/lib/engine/tick.mjs";
+import { acquireLease, engineStale, enqueueJobs, GONE_GRACE_MS, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick, brokerPass } from "../workflow/lib/engine/tick.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -781,4 +781,27 @@ test("tick: Backlog promotion respects PendingPick capacity, quota, pause/drain,
     const t2 = await tick(engine);
     assert.deepEqual(t2.promoted, []);
   }
+});
+
+test("broker pass: requests are answered from local state with no GitHub call, and a tick brokers before its snapshot (design 7.3)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const run = (await tick(engine)).started[0].run;
+  const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
+  mem.ask(run, bash("p1", "npm test"));
+  mem.ask(run, bash("p2", "npm view left-pad version"));
+  let refreshed = 0;
+  const local = { ...engine, github: { refresh: () => (refreshed++, null) } };
+  const r = await brokerPass(local);
+  assert.deepEqual(r, { runs: 1, pending: 1 });
+  assert.equal(refreshed, 0);
+  assert.deepEqual(mem.sent.filter((s) => s.permission).map((s) => [s.permission, s.response.behavior]), [["p1", "allow"]]);
+  // A tick runs the broker first: a request that arrived is answered even when GitHub then fails.
+  mem.ask(run, bash("p3", "git status"));
+  advance(30_000);
+  const order = [];
+  const failing = { ...engine, github: { refresh: () => (order.push(mem.sent.filter((s) => s.permission).length), Promise.reject(new Error("GitHub is down"))) } };
+  const res = await tick(failing);
+  assert.equal(order[0], 2, "p3 was answered before the snapshot");
+  assert.ok(res.errors.some((e) => e.step === "snapshot"));
+  assert.equal(runs.readRun(dir, run).state, "waiting");
 });

@@ -19,7 +19,7 @@ import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
 import { remoteRepo } from "./server/logic";
 import { createStats, primaryOf, readRepoRegistry, runBundled } from "./server/stats";
-import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, runCli, runEngineTick } from "./server/engine-host";
+import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, type Part } from "./server/apm";
 import { connectBoard } from "./server/paseo-connection";
 import { createWebhook } from "./server/webhook";
@@ -111,6 +111,7 @@ export default function contribute(server: PluginServerContext) {
     repos: async () => (await readSettings()).repos,
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
     tick: (checkout, opts) => runEngineTick(checkout, null, opts),
+    broker: (checkout) => runEngineBroker(checkout, null),
     snapshotMaxAgeSec: () => (webhookLive() ? LIVE_SNAPSHOT_MAX_AGE_SEC : 0),
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
@@ -187,8 +188,10 @@ export default function contribute(server: PluginServerContext) {
   const stopClose = server.addHook("agent.close.after", async ({ agent }) => {
     if (isRun(agent)) engines.nudge(runRepo(agent));
   });
+  // A permission request is answered by the fast-path broker (local state only, ~50 ms), not by the next tick.
   const stopPermission = server.addHook("agent.permission.before", async ({ agent }) => {
-    if (isRun(agent)) engines.nudge(runRepo(agent));
+    const repo = runRepo(agent);
+    if (repo && (isRun(agent) || agent.metadata?.["apm.role"] === "overseer")) engines.brokerNow(repo);
   });
   server.handle(submitRequest, ({ repo, cwd, text, requestId, images }, { paseo }) => intake.submit(paseo, { repo, cwd, text, requestId, images }));
   server.handle(confirmRequest, ({ requestId }, { paseo }) => intake.confirm(paseo, requestId));

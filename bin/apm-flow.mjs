@@ -41,7 +41,8 @@ import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
 import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
-import { tick as engineTick } from "../workflow/lib/engine/tick.mjs";
+import { answerOverseerPermission } from "../workflow/lib/engine/overseer.mjs";
+import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
 import { cancelRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
@@ -354,6 +355,7 @@ const FLAGS = {
   decide: { "--note": true, "--by": true },
   "decide list": { "--all": false, "--json": false },
   engine: { "--json": false },
+  "engine broker": { "--paseo": false, "--agent": true, "--json": false },
   "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false },
   "engine status": { "--json": false },
   "engine runs": { "--all": false, "--json": false },
@@ -1487,7 +1489,29 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--json] | run <id> [--json] | signals [--all] [--json] | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | permission <run> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--json] | run <id> [--json] | signals [--all] [--json] | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | permission <run|overseer> <request> deny|once|always [--by <who>]";
+      if (sub === "broker") {
+        // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
+        if (!flag("--paseo")) fail("engine broker --paseo [--agent <id>] [--json]");
+        const { config } = ctx();
+        const dir = stateDir(primaryRoot(config.root));
+        let paseo;
+        try {
+          paseo = await connectEngine();
+        } catch (e) {
+          console.error(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
+          return process.exit(1);
+        }
+        try {
+          const engine = cliEngine(config, null, dir, { store: configStore(config.root), refresh: false, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) });
+          const r = await brokerPass(engine, { agent: option("--agent", null) });
+          if (flag("--json")) console.log(JSON.stringify(r));
+          else console.log(`broker: ${r.runs} ${r.runs === 1 ? "run" : "runs"} checked, ${r.pending} waiting for you`);
+        } finally {
+          await paseo.close();
+        }
+        return process.exit(0);
+      }
       if (sub === "tick") {
         const rawMaxAge = option("--snapshot-max-age");
         let snapshotMaxAgeMs = 0;
@@ -1567,6 +1591,24 @@ async function main() {
         const by = byLogin(root);
         const [id, request, answer] = positional(2);
         if (!id || (sub === "permission" && (!request || !answer))) fail(usageLine);
+        if (sub === "permission" && id === "overseer") {
+          let paseo;
+          try {
+            paseo = await connectEngine();
+          } catch (e) {
+            fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
+          }
+          try {
+            const engine = { dir, config: loadConfig(root), store: configStore(root), now: () => Date.now() };
+            const res = await answerOverseerPermission(engine, request, answer, { by, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) });
+            return console.log(`${res.answer === "deny" ? "denied" : "allowed"} request ${request} of the overseer${res.grant ? `; grant ${res.grant.id} (overseer: ${res.grant.pattern}) applies under every profile` : ""}`);
+          } catch (e) {
+            if (e.code === "NOT_PENDING") fail(e.message);
+            throw e;
+          } finally {
+            await paseo?.close();
+          }
+        }
         const r = readRun(dir, id);
         if (!r) fail(`no run ${id}`);
         let paseo = null;
