@@ -120,7 +120,7 @@ A `/approve` older than the head commit is stale. It is ignored, and a new `/app
 
 An approval covers the commit it was given on: an Approve review the commit GitHub records for it, a `/approve` the head commit it is newer than. An Approve review on an older commit than the head is stale like an old `/approve`: neither approval nor feedback. Its text is not acted on either, since approval text is mostly assent; a change request on a moved head is a comment or a Request changes review. A review GitHub reports without a commit counts as stale. Code: `userSignal` in [`protocol.mjs`](../lib/protocol.mjs), and the board's Pending merge column.
 
-Only two changes keep an approval, and only the lander makes them, right before merging ([landing.md](landing.md)):
+Only two changes keep an approval, and only the lander makes them, right before merging ([landing.md](landing.md)); what an approval authorizes is [landing.md section 4](landing.md):
 
 - rebasing the approved commits onto the default branch;
 - resolving the conflicts of that rebase without changing behavior: both sides' changes kept, nothing else edited.

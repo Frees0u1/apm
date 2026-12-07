@@ -31,4 +31,15 @@ These rules allow a shell call only when every command in it is allowed, so agen
 
 Agents act as your `gh` login by default. **Give them a bot identity**: with `identity: app` they write as your own GitHub App, so their work is told apart from yours ([Bot identity](bot-identity.md), [config.md](../workflow/spec/config.md)).
 
-A design draft for the next step — permissions declared in config and enforced by tooling (POSIX command parser and full tool normalizer, four-tier evaluation with hard invariants, worktree settings delivery and fast-path brokering, `pr-assets push` and `.apm/tmp/`, broker-managed `unattended-allow`, `permissions explain` and `replay`, measured asking, reviewable grants) — is in [architecture-v2/07-permissions-design.md](architecture-v2/07-permissions-design.md) (issue #206).
+## Rules, invariants and tooling
+
+The broker reads a command the way the shell does and judges each part of a joined line, so `npm run typecheck 2>&1 | tail -5` needs no approval while `git log | sh` still waits. Above the capability policies sit ordered **rules** per role (`permissions.rules.<role>` in a profile or `.github/apm.example.yml`, each `{ match, decision: allow | ask | deny }`, first match wins, yours before the kit's) and a few **hard invariants** nothing overrides, not a grant, a rule, `unattended-allow` or native `full-access`: no push to the default branch, only the lander merges, no credentials or `.git/hooks`, and workers never call Paseo's control tools. [The spec](../workflow/spec/permissions.md#4-the-permission-broker) has the full model.
+
+- `apm-flow permissions explain <role> '<command>'` (or `--tool <name> --input <json>`) shows what the broker would do, which tier and rule decided, how the command parsed and which capability it needs. `apm-flow permissions replay [--since <time>]` runs the requests that waited for you through today's rules and grants.
+- `apm-flow doctor` warns with `rules.gaps` when a command the workflow tells a role to run would wait, and with `provider.confine` for a native `full-access` run or an `unattended-allow` in force.
+- To stop being asked for a routine command, add a rule rather than a grant: `{ match: "command npm view *", decision: allow }` under `permissions.rules.implementer`. "Always allow" still records a grant, now scoped to the repository, optionally expiring (`apm-flow permissions grant ... --for 7d`), and shown in `apm-flow config --sources`.
+- To let a run proceed unattended without lifting the limits, `apm-flow runtime allow --run <id> --for 2h --reason "overnight"`; the provider keeps asking and the broker answers.
+- `permissions.askTimeout` (default `5m`) notifies you once when a request has waited that long; `permissions.askTimeoutFatal` (default `60m`) ends the stalled run so it does not hold its slot. `apm-flow stats` reports asks per merged PR for each profile.
+- Agents write screenshots under the worktree's `.apm/tmp/` and publish them with `apm-flow pr-assets push <pr> <file...>`.
+
+The design this implements is [docs/architecture-v2/07-permissions-design.md](architecture-v2/07-permissions-design.md).
