@@ -215,6 +215,8 @@ test("broker: an agent may read the APM kit it follows, and nothing else outside
   const kit = kitReadPaths({ providers: {} }, "codebuddy");
   assert.ok(kit.includes(PACKAGE_ROOT));
   assert.ok(kit.includes(`${home}/.codebuddy/skills`));
+  assert.ok(!kit.includes(`${home}/.agents/skills`));
+  for (const p of ["agy", "agy:gemini"]) assert.ok(kitReadPaths({ providers: {} }, p).includes(`${home}/.agents/skills`), p);
   const ctx = { worktree: "/w/apm/.worktrees/issue-1", repo: "/w/apm", kit };
   const read = (file) => decide({ run: { role: "implementer", provider: "codebuddy" }, policy: { policy: "implement", caps: ["read"] }, request: { name: "execute", kind: "tool", detail: { type: "read", filePath: file } }, ctx }).decision;
   assert.equal(read(`${home}/.codebuddy/skills/apm-polish-pr/SKILL.md`), "approve");
