@@ -20,7 +20,7 @@ import { ApmView, EngineChip, useCollapsed, type ApmTab } from "./Apm";
 import { AgentRow, AgentsProvider } from "./Agents";
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
-import { age, enterChoice, firstLine, matchesRepo, neededPreview, stageOf } from "./format";
+import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, stageOf } from "./format";
 import { ApmBrandMark, ApmLockup } from "./brand";
 import { boardFamilies, cachedTone, columnFamily, stateFamily, type Family, type Tone } from "./tint";
 
@@ -643,10 +643,13 @@ function PrCardBody({ pr }: { pr: Pr }) {
   const own = pr.mine;
   const design = pr.draft;
   const [expanded, setExpanded] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [confirmSha, setConfirmSha] = useState<string | null>(null);
+  const canAct = pr.column === "review" && (design || !own || !!selfApprove);
+  const confirming = canAct && confirmSha !== null;
   const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), enabled: expanded });
   const agents = usePrAgents(pr.repo, pr.number, expanded);
   const sha = sum.data?.headSha ?? pr.headSha;
+  const activeSha = confirmSha ?? sha;
   // The action and commit are fixed when confirmed, so Retry repeats exactly that: after the refetch an accepted
   // design is no longer a draft, and Retry must not turn into Approve.
   type Act = { kind: "accept" | "own" | "approve"; headSha: string };
@@ -654,17 +657,16 @@ function PrCardBody({ pr }: { pr: Pr }) {
     mutationFn: ({ kind, headSha }: Act) => ({ accept, own: approveOwn, approve })[kind]({ repo: pr.repo, number: pr.number, headSha }),
     onSuccess: (_, { kind }) => toast.show(kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`, { variant: "success" }),
     onError: (e) => { if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] }); },
-    onSettled: () => { setConfirming(false); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
+    onSettled: () => { setConfirmSha(null); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
   });
+  const confirm = approvalConfirmation(pr, activeSha);
   useEffect(() => {
-    if (!confirming || mut.isPending) return;
-    const t = setTimeout(() => setConfirming(false), 5000);
+    if (!confirming || confirm.warning || mut.isPending) return;
+    const t = setTimeout(() => setConfirmSha(null), 5000);
     return () => clearTimeout(t);
-  }, [confirming, mut.isPending]);
-  const canAct = pr.column === "review" && (design || !own || !!selfApprove);
+  }, [confirming, confirm.warning, mut.isPending]);
   const check = CHECKS[pr.checks];
   const stale = mut.error && isStale(mut.error);
-  const sha7 = sha.slice(0, 7);
   const stage = stageOf(pr);
   const verb = design ? "Accept" : "Approve";
   // The state pill is left out where the column already says it: PendingReview or PendingDesign in To review, and
@@ -709,19 +711,32 @@ function PrCardBody({ pr }: { pr: Pr }) {
         </Text>
       ) : null}
       {mut.error && mut.variables ? <InlineError text={stale ? (mut.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(mut.error)} onRetry={stale ? undefined : () => mut.mutate(mut.variables!)} /> : null}
+      {confirming && confirm.warning ? (
+        <View accessibilityRole="alert" style={{ backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
+            <Text style={{ flex: 1, fontSize: 12, fontWeight: "600", color: c.statusWarning }}>{confirm.notice}</Text>
+          </View>
+          <Text style={{ fontSize: 12, color: c.foregroundMuted }}>
+            {confirm.comment ? <>Comments <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.comment}</Text> on commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>
+              : <>Commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>}
+          </Text>
+        </View>
+      ) : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <AgentRow item={pr} refText={refOf(pr, multi)} />
         <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 8, marginLeft: "auto" }}>
-          {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirming(false)} />
+          {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
             : <Btn kind="quiet" label="Summary" a11y={`Summary of PR #${pr.number}`} iconRight={expanded ? "ChevronUp" : "ChevronDown"} expanded={expanded} onPress={() => setExpanded(!expanded)} />}
           {canAct ? (
-            <Btn kind={confirming || mut.isPending ? "accent" : own ? "primary" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
-              a11y={design ? (confirming ? `Accept design PR #${pr.number} at commit ${sha7}` : `Accept design PR #${pr.number}`)
-                : confirming ? (own ? `Comment ${selfApprove} on your PR #${pr.number} at commit ${sha7}` : `Approve PR #${pr.number} at commit ${sha7}`) : `Approve PR #${pr.number}`}
+            <Btn kind={confirming || mut.isPending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
+              a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
               label={mut.isPending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[mut.variables!.kind]
-                : confirming ? (own && !design ? <>Comment <Text style={{ fontFamily: MONO }}>{selfApprove}</Text></> : <>{verb} <Text style={{ fontFamily: MONO }}>{sha7}</Text></>)
+                : confirming ? (confirm.warning ? confirm.confirmLabel
+                  : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
+                  : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
                 : verb}
-              onPress={() => { if (confirming) mut.mutate({ kind: design ? "accept" : own ? "own" : "approve", headSha: sha }); else { mut.reset(); setConfirming(true); } }} />
+              onPress={() => { if (confirmSha !== null) mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); else { mut.reset(); setConfirmSha(sha); } }} />
           ) : null}
         </View>
       </View>

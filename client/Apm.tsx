@@ -8,7 +8,7 @@ import { Pressable, Text, View } from "react-native";
 import {
   ago, apmView, canCancel, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
   overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
-  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, type EngineStatus, type Inbox, type InboxItem, type ProviderBlock, type RunFilter, type RunRow, type RuntimeEntry,
+  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, type EngineStatus, type Inbox, type InboxItem, type Promotion, type ProviderBlock, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { ApmSettingsTab } from "./ApmSettings";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, type PressState } from "./kit";
@@ -202,6 +202,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
     <>
       <WaitsOnYou repo={p.repo} data={box.data} status={status.data} a={a} onOpenReviews={p.onOpenReviews} />
       <Runs data={runs.data?.runs ?? null} me={me} onOpen={setSheet} />
+      <Promotions repo={p.repo} items={status.data?.panel?.promotions ?? null} />
     </>
   );
   const right = (
@@ -731,6 +732,34 @@ function Runtime({ repo, entries, error, a }: { repo: string; entries: RuntimeEn
           ))}
         </Group>
       )}
+    </View>
+  );
+}
+
+// Recent Backlog promotions (24 h): shows why the engine started Backlog work (rank inputs and quota note).
+function Promotions({ repo, items }: { repo: string; items: Promotion[] | null }) {
+  const { c } = useUi();
+  if (!items?.length) return null;
+  const now = Date.now();
+  return (
+    <View style={{ gap: 8 }}>
+      <Title text="Promoted from Backlog" count={items.length} />
+      <Group>
+        {items.map((p, i) => {
+          const meta = [p.why, p.quota].filter(Boolean).join(" · ");
+          const a11y = `${p.title ? `#${p.issue} ${p.title}` : `#${p.issue}`}${p.why ? `, ${p.why}` : ""}. Open on GitHub`;
+          return (
+            <Row key={`${p.issue}-${p.at}`} first={i === 0} label={a11y} onPress={() => open(gh(repo, p.issue, false))}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>#{p.issue}</Text>
+                {p.title ? <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, color: c.foreground }}>{p.title}</Text> : <View style={{ flex: 1 }} />}
+                <Text style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(p.at, now)}</Text>
+              </View>
+              {meta ? <Meta text={meta} /> : null}
+            </Row>
+          );
+        })}
+      </Group>
     </View>
   );
 }

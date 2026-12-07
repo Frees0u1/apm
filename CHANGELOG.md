@@ -7,6 +7,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 
 - Board: optional GitHub webhook listener (Board settings, **Webhook**; off by default). The plugin listens on a configurable address, port and path on the Paseo host and verifies each delivery's `X-Hub-Signature-256`; a delivery for a board repository refetches the issue and PR lists and ticks the engines early, and polling slows to 10 minutes while the listener is up. Reach it through a reverse proxy or tunnel you run, e.g. a NAS proxy over Tailscale ([docs/board.md](docs/board.md)).
+- Engine Backlog promotion: after `fill`, when no ready `PendingPick` work remains for the free implementer capacity, dispatch is not paused or drained, `dispatch.backlog.enabled` is true, and an unpaused implementer provider is below `dispatch.backlog.quotaPercent` (and `quota.startWorkPercent` when set), the engine promotes up to `dispatch.backlog.maxPerRun` (else the free capacity) eligible `Backlog` issues to `PendingPick` with the `apm:promoted` comment and a `backlog.promote` event in `events.jsonl`. Recent promotions (24 h) show in `apm-flow status` and the board's APM Status panel (#204).
 - Engine Paseo handoff (`forkContext`): when a worker run is retried (automatically, via decision `A`, or via `apm-flow engine retry`) or an engine-owned overseer switches away from a paused or over-quota provider to the next available provider in the active profile, the engine calls Paseo's `buildAgentForkContext` and attaches the prior agent's conversation context to the replacement agent (recording `run.handoff` / `overseer.handoff` events).
 
 ### Fixed
@@ -16,6 +17,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Changed
 
 - Profile templates (`balanced`, `claude-only`, `codebuddy-only`, `frugal`) are now served directly from the APM kit (`workflow/templates/profiles/`) in every repository instead of being copied into each repository's `.github/apm/profiles/` by `apm-flow init`. Repositories may still optionally override or add templates under `.github/apm/profiles/`.
+- Board Reviews: clicking **Approve** on a code PR with **No verdict** now shows a warning-styled confirmation ("No verifier verdict for this commit", the pinned short commit SHA, **Cancel**, and **Approve anyway**; identifying the configured self-approval comment on your own PRs) before sending any GitHub write. **Verification passed** PRs, repositories with verdicts disabled, and draft design **Accept** actions keep the standard green confirmation (#135).
 - Paseo agents started by the engine are named by role (`Implementer`, `Implementer · revise`, `Verifier`, `Lander`, `Overseer · <owner/name>`), and their workspace is named after the issue (`#183 <issue title>`, set again on every run, so a renamed issue renames it). Runs that belong to no issue share a workspace named `No issue`. When a PR's merge is recorded, the issue's agents are archived and then its workspace. The name `[apm:<role> #n] <title>` is gone; the `apm.*` labels carry the facts (#194).
 
 ## [0.7.1] - 2026-12-06

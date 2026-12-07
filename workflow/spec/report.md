@@ -47,7 +47,7 @@ The verifier writes nothing to GitHub, so the workflow labels its verdict. After
 
 The same sync runs in `apm-flow pr-label` (every implementer and revise ends with it after pushing). So a push clears a verdict for an older head, and a report for an older head that arrives late never sets one. Only labels listed with group `verdict` are set (labels.md); a closed PR is left as it is. `apm-flow verdict` with no PR re-syncs every open PR that carries a verdict label, for a push made outside the workflow.
 
-The board trusts the label as it finds it: anyone who can label PRs can set one by hand. Only the workflow should; `apm-flow verdict <pr>` puts it back from the reports.
+The board trusts the label as it finds it: anyone who can label PRs can set one by hand. Only the workflow should; `apm-flow verdict <pr>` puts it back from the reports. When verdicts are enabled and a code PR in `To review` carries neither verdict label, the board warns before approving ("No verifier verdict for this commit") and requires an explicit **Approve anyway** confirmation pinned to the head commit (including for configured self-approval comments); PRs with `Verdict:Pass`, repositories with verdicts off, and draft design **Accept** actions keep the standard confirmation.
 
 ## Reading a report
 
