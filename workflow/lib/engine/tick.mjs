@@ -22,6 +22,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { activeLocks, releaseLock } from "../mergelock.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, issueFromBranch, marker, pickIssue, STATES } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
@@ -242,15 +243,17 @@ export async function enforceHardOff(engine) {
 }
 
 // A live run whose work closed under it (its PR merged or closed, its issue closed) is stopped: it can no longer
-// deliver anything, and a verifier on a merged PR or an implementer on a closed issue only spends quota. Landers end by
-// themselves (they close the work). The snapshot must show it gone for GONE_GRACE_MS (`goneAt` on the run), so a
-// snapshot that lags behind a new PR cannot stop a fresh run. The agent is archived and the run becomes `cancelled`.
+// deliver anything, and a verifier on a merged PR, an implementer on a closed issue, or a lander whose PR already
+// merged/closed only spends quota or holds its slot/worktree. The snapshot must show it gone for GONE_GRACE_MS
+// (`goneAt` on the run), so a snapshot that lags behind a new PR cannot stop a fresh run (and a normal lander has
+// time to finish cleanup and report). The agent and workspace are archived, any merge lock is released, and the run
+// becomes `cancelled`.
 export async function stopClosedWork(engine, snap, runsList) {
   if (!snap) return [];
   const now = engine.now();
   const at = Date.parse(snap.at) || now;
   const out = [];
-  for (const r of runsList.filter((x) => ownsTarget(x) && (x.role !== "lander" || x.state === "suspended") && (x.ref?.issue || x.ref?.pr))) {
+  for (const r of runsList.filter((x) => ownsTarget(x) && (x.ref?.issue || x.ref?.pr))) {
     const { gone } = openTarget({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null }, snap, engine.config);
     if (!gone) {
       if (r.goneAt) updateRun(engine.dir, r.run, { goneAt: null }, now);
@@ -268,6 +271,25 @@ export async function stopClosedWork(engine, snap, runsList) {
         await backend.archive(r.backend);
       } catch (e) {
         note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
+      }
+      if (r.backend?.workspaceId && typeof backend.archiveWorkspace === "function") {
+        const shared = listRuns(engine.dir).some((x) => ownsTarget(x) && x.run !== r.run && x.backend?.workspaceId === r.backend.workspaceId);
+        if (!shared) {
+          try {
+            await backend.archiveWorkspace(r.backend.workspaceId);
+          } catch {
+            // only leaves the workspace listed
+          }
+        }
+      }
+    }
+    if (r.role === "lander" && r.ref?.pr) {
+      try {
+        for (const lock of activeLocks(engine.dir, now)) {
+          if (lock.pr === r.ref.pr) releaseLock(engine.dir, r.ref.pr, lock.base);
+        }
+      } catch (e) {
+        note += ` (releasing merge lock failed: ${String(e?.message || e).split("\n")[0]})`;
       }
     }
     transition(engine.dir, r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
