@@ -29,6 +29,7 @@ import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, capacityFor, gatherAdmitContext, runtimeGates } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
+import { requeueStoppedRuns, stopRunsForHardOff } from "./control.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { recordLandings } from "./landing.mjs";
@@ -128,6 +129,37 @@ export function adoptOrphans(engine, snap, runsList) {
     out.push({ run: record.run, issue: i.number, pr });
   }
   return out;
+}
+
+// Active dispatch-wide pause entry (no provider), or null.
+function activeDispatchPause(store) {
+  if (!store) return null;
+  try {
+    return store.runtime({ kind: "pause" }).find((e) => !e.provider) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Hard off (`pause --now`): while a dispatch-wide hard-off pause is active, every still-live run is archived and
+// cancelled ("stopped by <who>: hard off") and recorded on the pause entry so `resume` can queue it again.
+// If an expired dispatch-wide pause had stopped runs (e.g. from `runtime extend`), requeue them before dropping it so
+// stopped work is never silently lost.
+export async function enforceHardOff(engine) {
+  if (typeof engine.store?.pruneRuntime === "function") {
+    const expired = engine.store.pruneRuntime();
+    const expiredStopped = expired
+      .filter((e) => e.kind === "pause" && !e.provider && Array.isArray(e.stopped) && e.stopped.length)
+      .flatMap((e) => e.stopped);
+    if (expiredStopped.length) requeueStoppedRuns(engine.dir, expiredStopped, { by: "engine", now: engine.now() });
+  }
+  const pause = activeDispatchPause(engine.store);
+  if (!pause?.hard) return [];
+  const { stopped } = await stopRunsForHardOff(engine, pause, {
+    backendFor: (r) => engine.backends?.[r.backend?.kind] ?? null,
+    store: engine.store,
+  });
+  return stopped;
 }
 
 // A live run whose work closed under it (its PR merged or closed, its issue closed) is stopped: it can no longer
@@ -534,6 +566,7 @@ async function tickOnce(engine) {
   result.snapshot = snap ? { at: snap.at, issues: snap.issues.length, prs: snap.prs.length } : null;
   // 2. Reconcile and collect.
   result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engine.dir)), []);
+  result.hardStopped = await step("hard-off", () => enforceHardOff(engine), []);
   result.timedOut = await step("verifier-timeout", () => verifierTimeouts(engine, listRuns(engine.dir)), []);
   result.collected = await step("collect", () => collect(engine, listRuns(engine.dir)), []);
   result.published = await step("publish", () => publish(engine, listRuns(engine.dir)), []);
@@ -561,9 +594,22 @@ async function tickOnce(engine) {
   result.dropped = filled.dropped ?? [];
   // 4b. Backlog promotion: promote eligible Backlog issues when PendingPick leaves free implementer capacity and quota.
   result.promoted = await step("backlog", () => promoteBacklog(engine, snap, filled), []);
-  // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), GitHub signals.
+  // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), dispatch pause notice, GitHub signals.
+  const pauseEntry = activeDispatchPause(engine.store);
+  const liveCount = listRuns(engine.dir).filter((r) => ACTIVE_STATES.includes(r.state)).length;
+  const pauseSignals = pauseEntry ? [{
+    key: `engine:pause:${pauseEntry.id}`,
+    kind: "engine",
+    text: pauseEntry.hard
+      ? `engine is off (hard off by ${pauseEntry.by}${pauseEntry.reason ? `: ${pauseEntry.reason}` : ""}); never resume without the maintainer`
+      : liveCount > 0
+        ? `engine is draining (${liveCount} ${liveCount === 1 ? "run" : "runs"} left, by ${pauseEntry.by}${pauseEntry.reason ? `: ${pauseEntry.reason}` : ""}); never resume without the maintainer`
+        : `engine is off (since ${pauseEntry.at} by ${pauseEntry.by}${pauseEntry.reason ? `: ${pauseEntry.reason}` : ""}); never resume without the maintainer`,
+    ref: null,
+  }] : [];
   const sigs = [
     ...routed.signals,
+    ...pauseSignals,
     ...result.published.filter((p) => p.error && p.failures >= PUBLISH_SIGNAL_AFTER).map((p) => ({ key: `run:${p.run}:publish-failing`, kind: "run", text: `${p.role} report of run ${p.run} could not be published (${p.failures} tries): ${p.error}`, ref: p.ref ?? null })),
     ...filled.admitted.map((a) => ({ key: readyKey(a.job), kind: "ready", text: `${a.job.role} for ${a.job.issue ? `#${a.job.issue}` : `PR #${a.job.pr}`} can start on ${a.decision.provider} (a slot is free)`, ref: { issue: a.job.issue ?? null, pr: a.job.pr ?? null } })),
     ...(await step("github-signals", () => githubSignals(engine, snap), [])),

@@ -180,8 +180,17 @@ export function createApm(deps: ApmDeps) {
     permission: (repo: string, run: string, request: string, answer: "deny" | "once" | "always") => write(repo, ["engine", "permission", run, request, answer]),
     retry: (repo: string, run: string) => write(repo, ["engine", "retry", run]),
     cancel: (repo: string, run: string) => write(repo, ["engine", "cancel", run]),
-    pause: (repo: string, { provider, pause, reason }: { provider?: string; pause: boolean; reason?: string }) =>
-      write(repo, [pause ? "pause" : "resume", ...(provider ? ["--provider", provider] : []), ...(pause ? ["--reason", reason || "paused from the board"] : [])]),
+    pause: (repo: string, { provider, pause, now, reason, restartStopped, dropRuns }: { provider?: string; pause: boolean; now?: boolean; reason?: string; restartStopped?: boolean; dropRuns?: string[] }) => {
+      if (pause) {
+        return write(repo, ["pause", ...(provider ? ["--provider", provider] : []), ...(now ? ["--now"] : []), "--reason", reason || (now ? "stopped from the board" : "paused from the board")]);
+      }
+      return write(repo, [
+        "resume",
+        ...(provider ? ["--provider", provider] : []),
+        ...(restartStopped === false ? ["--drop-stopped"] : restartStopped === true ? ["--restart-stopped"] : []),
+        ...(restartStopped !== false && dropRuns?.length ? ["--drop", dropRuns.join(",")] : []),
+      ]);
+    },
     release: (repo: string, id: string) => write(repo, ["runtime", "rm", id]),
     extend: (repo: string, id: string, forWhat: string) => write(repo, ["runtime", "extend", id, "--for", forWhat]),
     use: (repo: string, name: string) => write(repo, ["profile", "use", name]),

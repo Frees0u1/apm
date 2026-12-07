@@ -42,7 +42,7 @@ import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflo
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
 import { tick as engineTick } from "../workflow/lib/engine/tick.mjs";
-import { cancelRun, retryRun } from "../workflow/lib/engine/control.mjs";
+import { cancelRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
 import { appendEvent, readEvents } from "../workflow/lib/engine/store.mjs";
@@ -86,10 +86,13 @@ Setup
   override add <key> <value> [--for <dur>|--until <time>] --reason <text>
                                             change a run-policy value for a while (runtime layer)
   override ls [--json] | rm <id>            list or remove overrides
-  pause [--provider <p>] [--for <dur>|--until <time>] [--reason <text>]
-                                            pause dispatch, or one provider (the engine's admit refuses it and
-                                            falls back); a provider cooldown is a provider pause with an end
-  resume [--provider <p>] [--all]           remove the pause
+  pause [--now] [--provider <p>] [--for <dur>|--until <time>] [--reason <text>]
+                                            graceful off (drain: live runs finish and report, nothing new starts);
+                                            --now is hard off (cancel and archive live runs, keeping worktrees and
+                                            queue); --provider pauses one provider (admit refuses it and falls back)
+  resume [--provider <p>] [--all] [--restart-stopped | --drop-stopped] [--drop <run,...>]
+                                            lift the off state or provider pause; after a hard off, stopped runs are
+                                            requeued as continuations unless --drop-stopped (or --drop) is passed
   defer <issue> --reason <text> [--for <dur>|--until <time>|--until-label <glob>]
                                             keep an issue out of the pool, with a reason; --until-label clears
                                             itself once the issue has a matching label
@@ -320,8 +323,8 @@ const FLAGS = {
   "profile save": { "--force": false, "--by": true },
   "profile edit": { "--changes": true, "--by": true },
   override: { "--for": true, "--until": true, "--reason": true, "--by": true, "--json": false },
-  pause: { "--provider": true, "--for": true, "--until": true, "--reason": true, "--by": true },
-  resume: { "--provider": true, "--all": false, "--by": true },
+  pause: { "--now": false, "--provider": true, "--for": true, "--until": true, "--reason": true, "--by": true },
+  resume: { "--provider": true, "--all": false, "--restart-stopped": false, "--drop-stopped": false, "--drop": true, "--by": true },
   defer: { "--reason": true, "--for": true, "--until": true, "--until-label": true, "--by": true },
   undefer: { "--by": true },
   rules: { "--for": true, "--until": true, "--scope": true, "--reason": true, "--by": true, "--json": false },
@@ -1014,11 +1017,77 @@ async function main() {
       const { store, root } = v2ctx();
       if (sub && !sub.startsWith("-")) fail(usage(cmd));
       const provider = option("--provider");
+      const by = byLogin(root);
       if (cmd === "resume") {
         const all = flag("--all");
-        return emit(cmd, () => v2.resume(store, { provider, all, by: byLogin(root) }));
+        const restartStopped = flag("--restart-stopped");
+        const dropStopped = flag("--drop-stopped");
+        const dropRaw = option("--drop", "");
+        if (restartStopped && dropStopped) fail("--restart-stopped and --drop-stopped cannot both be set");
+        if (provider && (restartStopped || dropStopped || dropRaw)) fail("--restart-stopped, --drop-stopped and --drop cannot be combined with --provider");
+        const drop = dropRaw ? dropRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];
+        const matches = (e) => e.kind === "pause" && (all || (e.provider || null) === (provider || null));
+        const stopped = store.runtime({ kind: "pause" }).filter((e) => !e.provider && matches(e)).flatMap((e) => (Array.isArray(e.stopped) ? e.stopped : []));
+        let requeued = null;
+        if (stopped.length) {
+          const dir = stateDir(root);
+          requeued = requeueStoppedRuns(dir, stopped, { by, drop: dropStopped ? stopped.map((s) => s.run) : drop });
+        }
+        let res;
+        try {
+          res = v2.resume(store, { provider, all, by });
+        } catch (e) {
+          if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${usage(cmd)}`);
+          console.error(e.message);
+          process.exit(1);
+        }
+        if (requeued) {
+          const { queued, dropped } = requeued;
+          const parts = [res.out];
+          if (queued.length) parts.push(`requeued ${queued.length} stopped ${queued.length === 1 ? "run" : "runs"} as continuation: ${queued.map((j) => `${j.role} ${j.pr ? `PR #${j.pr}` : `#${j.issue}`} (from ${j.cause})`).join(", ")}`);
+          if (dropped.length) parts.push(`dropped ${dropped.length} stopped ${dropped.length === 1 ? "run" : "runs"}`);
+          console.log(parts.join("\n"));
+          return;
+        }
+        console.log(res.out);
+        return;
       }
-      return emit(cmd, () => v2.pause(store, { provider, ...timing(), reason: option("--reason"), by: byLogin(root) }));
+      const now = flag("--now");
+      let res;
+      try {
+        res = v2.pause(store, { provider, ...timing(), reason: option("--reason"), by, now });
+      } catch (e) {
+        if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${usage(cmd)}`);
+        console.error(e.message);
+        process.exit(1);
+      }
+      if (!now) {
+        console.log(res.out);
+        return;
+      }
+      const dir = stateDir(root);
+      const live = listEngineRuns(dir).filter((r) => ACTIVE_STATES.includes(r.state));
+      let paseo = null;
+      if (live.some((r) => r.backend?.kind === "paseo" && r.backend.agentId)) {
+        try {
+          paseo = await connectEngine();
+        } catch {}
+      }
+      const backend = paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null;
+      try {
+        const { stopped, deferred } = await stopRunsForHardOff(
+          { dir, now: () => Date.now() },
+          res.entry,
+          { backendFor: (r) => (r.backend?.kind === "paseo" ? backend : null), store, deferUnreachablePaseo: true },
+        );
+        const lines = [res.out];
+        if (stopped.length) lines.push(`stopped ${stopped.length} live ${stopped.length === 1 ? "run" : "runs"}: ${stopped.map((s) => `${s.run} (${s.role} ${s.pr ? `PR #${s.pr}` : `#${s.issue}`})`).join(", ")}`);
+        if (deferred.length) lines.push(`${deferred.length} live Paseo ${deferred.length === 1 ? "run" : "runs"} will be stopped on the next engine tick (Paseo daemon unreachable from CLI)`);
+        console.log(lines.join("\n"));
+      } finally {
+        await paseo?.close();
+      }
+      return;
     }
 
     case "defer":
@@ -1297,18 +1366,46 @@ async function main() {
       const runs = listEngineRuns(dir);
       const live = runs.filter((r) => ACTIVE_STATES.includes(r.state));
       const attention = attentionRuns(runs);
-      const gates = runtimeGates(configStore(config.root));
-      const pauses = [...(gates.paused.all ? [`dispatch: ${gates.paused.all}`] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
+      const store = configStore(config.root);
+      const gates = runtimeGates(store);
+      let dispatchPause = null;
+      try {
+        dispatchPause = store.runtime({ kind: "pause" }).find((e) => !e.provider) ?? null;
+      } catch {}
+      const off = dispatchPause
+        ? {
+            state: !dispatchPause.hard && live.length > 0 ? "draining" : "off",
+            since: dispatchPause.at,
+            by: dispatchPause.by,
+            reason: dispatchPause.reason ?? null,
+            hard: Boolean(dispatchPause.hard),
+            until: dispatchPause.until ?? null,
+            drainingRuns: !dispatchPause.hard ? live.length : 0,
+            stopped: Array.isArray(dispatchPause.stopped) ? dispatchPause.stopped : [],
+          }
+        : { state: "on", stopped: [] };
+      const dispatchLine = dispatchPause
+        ? off.state === "draining"
+          ? `dispatch: draining (${live.length} ${live.length === 1 ? "run" : "runs"} left, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
+          : `dispatch: off since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.hard ? " (hard off)" : ""}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""}`
+        : gates.paused.all
+          ? `dispatch: ${gates.paused.all}`
+          : null;
+      const pauses = [...(dispatchLine ? [dispatchLine] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
       const openDecisions = engineDecisions.openDecisions(dir);
       const promotions = recentPromotions(dir);
       const liveText = live.length ? `\n\nRuns:\n${live.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
       const runsText = attention.length ? `\n\nRuns needing attention:\n${attention.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
       const pausedText = pauses.length ? `\n\nPaused:\n${pauses.map((p) => `  ${p}`).join("\n")}` : "";
+      const stoppedRuns = off.stopped || [];
+      const stoppedText = stoppedRuns.length
+        ? `\n\nStopped by hard off (requeued on resume):\n${stoppedRuns.map((s) => `  ${s.run}  ${s.role}${s.phase ? ` (${s.phase})` : ""}  ${s.pr ? `PR #${s.pr}` : `#${s.issue}`}`).join("\n")}`
+        : "";
       const heldText = gates.held.length ? `\n\nHeld:\n${gates.held.map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`}: ${h.reason}`).join("\n")}` : "";
       const decisionsText = openDecisions.length ? `\n\nOpen decisions:\n${openDecisions.map((d) => `  ${engineDecisions.describeDecision(d)}`).join("\n")}` : "";
       const promotedText = promotions.length ? `\n\nPromoted from Backlog (24 h):\n${promotions.map((p) => `  ${formatPromotion(p)}`).join("\n")}` : "";
       const snapText = snap ? `\nSnapshot     ${Math.round(snapshotAge(snap) / 1000)}s old (apm-flow engine tick refreshes it)` : "";
-      console.log(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, paused: gates.paused, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${liveText}${runsText}${pausedText}${heldText}${decisionsText}${promotedText}`);
+      console.log(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, off, paused: gates.paused, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${liveText}${runsText}${pausedText}${stoppedText}${heldText}${decisionsText}${promotedText}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
