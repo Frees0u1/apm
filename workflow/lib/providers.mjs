@@ -250,7 +250,7 @@ export function expandCommand(template, vars) {
 }
 
 // Flags that turn off a provider's permission checks or sandbox. Agents run on issue and PR text, so these are opt-in.
-export const UNSANDBOXED_FLAGS = ["--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox"];
+export const UNSANDBOXED_FLAGS = ["--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox", "--yolo", "--auto"];
 export const isUnsandboxed = (command = []) => command.some((a) => UNSANDBOXED_FLAGS.includes(a));
 
 const allowFrom = (read, file) => {

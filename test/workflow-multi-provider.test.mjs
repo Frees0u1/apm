@@ -264,6 +264,7 @@ test("opencode and gemini are built-in adapters with the paths and flags their C
   assert.equal(mode("plan"), "plan");
   assert.equal(gm.review.command[gm.review.command.indexOf("--approval-mode") + 1], "plan");
   assert.equal(effortForRole(gm, "reviewer"), "", "Gemini CLI takes no effort");
+  assert.ok(isUnsandboxed(["gemini", "--yolo"]) && isUnsandboxed(["opencode", "run", "--auto"]), "the opt-in bypass flags are flagged");
 
   const base = parseConfig(baseYaml).config;
   for (const name of ["opencode", "gemini"]) assert.deepEqual(validateConfig(overlay(base, { dispatch: { provider: name, providers: [name], roles: { verifier: [name] } } })).errors, [], name);
