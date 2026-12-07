@@ -215,7 +215,7 @@ export function unitsOf(req, ctx) {
   const dirs = { worktree: ctx.worktree, scratch: ctx.worktree ? path.join(ctx.worktree, ".apm") : null };
   if (req.kind === "command") {
     const tree = parseCommand(req.command);
-    if (!tree) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true }];
+    if (!tree) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true, unparsed: true }];
     return simples(tree).map((part) => {
       const bad = unsafePart(part, ctx);
       const git = bad ? null : stripGitGlobals(part.words);

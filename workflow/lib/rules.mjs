@@ -30,6 +30,11 @@ function runs(words, depth = 0) {
   let w = words;
   while (["env", "command", "nohup", "time", "exec"].includes(w[0])) w = w.slice(1).filter((x, i, a) => !(/^-/.test(x) && i === 0) && !/^[A-Za-z_]\w*=/.test(x) || a.slice(0, i).some((y) => !/^(-|[A-Za-z_]\w*=)/.test(y)));
   if (w[0] === "gh") w = ["gh", ...w.slice(1).filter((x, i, a) => !(/^(-R.*|--repo(=.*)?)$/.test(x) || /^(-R|--repo)$/.test(a[i - 1] || "")))];
+  if (w[0] === "git") {
+    let i = 1; // git's global options (`-c k=v`, `-C dir`, `--no-pager`) come before the subcommand
+    while (w[i]?.startsWith("-")) i += /^-[cC]$|^--(git-dir|work-tree|namespace)$/.test(w[i]) ? 2 : 1;
+    w = ["git", ...w.slice(i)];
+  }
   const out = [w];
   const c = /^(sh|bash|zsh)$/.test(w[0] || "") ? w.indexOf("-c") : -1;
   if (c > 0 && w[c + 1] && depth < 3) for (const s of simples(parseCommand(w[c + 1]))) out.push(...runs(s.words, depth + 1));
@@ -56,9 +61,9 @@ export function invariant(unit, role, ctx = {}) {
   const text = tidy([unit.cmd, unit.path, ...(unit.paths || [])].filter(Boolean).join(" "));
   if (CREDENTIALS.test(text) || text.split(/\s+/).some(globsGuarded)) return "credentials";
   if (unit.kind === "command") {
-    // A line the parser could not read, or one led by a wrapper or a shell (`env -u X git push`, `bash -lc '...'`, a
+    // A line the parser could not read (not one that merely has `$(...)` or a redirect: its words are real), or one led by a wrapper or a shell (`env -u X git push`, `bash -lc '...'`, a
     // subshell), is scanned as text: better a deny than a push or a merge slipping through unread.
-    if (unit.unsafe || /^(env|command|nohup|time|exec|sh|bash|zsh|eval|xargs|sudo|\(|`)/.test(unit.words[0] || "")) {
+    if (unit.unparsed || /^(env|command|nohup|time|exec|sh|bash|zsh|eval|xargs|sudo|\(|`)/.test(unit.words[0] || "")) {
       const def = [...DEFAULT_BRANCHES, ctx.defaultBranch].filter(Boolean).map((b) => b.replace(/[.+*?^${}()|[\]\\]/g, "\\$&")).join("|");
       const t = unit.cmd || unit.words.join(" ");
       if (/\bgit\b[^\n]*\bpush\b/.test(t) && (/--mirror|--all\b/.test(t) || new RegExp(`(?:^|[\\s:+'"]|heads/)(?:${def})(?=$|[\\s'")])`).test(t))) return "push-default-branch";

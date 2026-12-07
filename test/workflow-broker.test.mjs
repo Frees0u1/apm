@@ -428,3 +428,7 @@ test("round-two fixes: &> writes a file, the repo's own default branch, unreadab
   assert.equal(ask("implementer", bash("bash -lc 'npm test'")).decision, "pending");
   for (const file of ["/r/.worktrees/issue-1/.claude/settings.local.json", "/r/.worktrees/issue-1/.codebuddy/settings.local.json"]) assert.equal(ask("implementer", edit(file)).rule, "invariant:credentials", file);
 });
+
+test("Tier 0 text scan is for unreadable and wrapped lines only: a PR body that mentions a merge is not a merge", () => {
+  for (const cmd of ['gh pr create --title x --body "lander-only: gh pr merge. never git push origin main $(date)"', 'echo "run gh pr merge later" > .apm/tmp/note.txt', 'git commit -m "$(echo fix) push main"']) assert.notEqual(ask("implementer", bash(cmd)).decision, "deny", cmd);
+});
