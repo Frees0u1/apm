@@ -54,9 +54,10 @@ const LIVE = ["starting", "running", "waiting"];
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
 const handoffOf = (r) => (r.backend?.agentId ? { kind: r.backend.kind, agentId: r.backend.agentId, run: r.run } : null);
+const escalatedFields = (r) => (r.escalated ? { escalated: true, ...(r.provider ? { provider: r.provider } : {}), ...(r.model ? { model: r.model } : {}), effort: r.thinking ?? null } : {});
 const jobOf = (r, extra = {}) => ({
   role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase,
-  ...(r.escalated ? { escalated: true } : {}),
+  ...escalatedFields(r),
   ...(handoffOf(r) ? { handoffFrom: handoffOf(r) } : {}),
   ...extra,
 });
@@ -320,7 +321,7 @@ export function latestImplementerRun(runs, { issue = null, pr = null } = {}) {
       (x.provider || x.model) &&
       ((issue != null && x.ref?.issue === issue) || (pr != null && (x.ref?.pr === pr || x.result?.pr === pr))),
   );
-  return matched.sort((a, b) => String(a.times?.admitted).localeCompare(String(b.times?.admitted)) || a.run.localeCompare(b.run)).at(-1) ?? null;
+  return matched.sort((a, b) => String(a.times?.admitted || "").localeCompare(String(b.times?.admitted || "")) || a.run.localeCompare(b.run)).at(-1) ?? null;
 }
 
 // Provider, model and effort for an escalated lander: the PR/issue's latest implementer run when its provider is still
@@ -380,8 +381,9 @@ export function route(engine, runs, snap = null) {
       if (rt.next === "verify" && r.ref?.pr) jobs.push({ role: "verifier", issue: r.ref.issue, pr: r.ref.pr, cause: r.run });
       else if (rt.next === "verify" && res.pr) jobs.push({ role: "verifier", issue: r.ref?.issue ?? res.issue, pr: res.pr, cause: r.run });
       else if (rt.next === "implementer" && (r.ref?.pr || res.pr)) jobs.push({ role: "implementer", phase: "revise", issue: r.ref?.issue ?? res.issue, pr: r.ref?.pr ?? res.pr, cause: r.run });
-      else if (rt.next === "escalate" && (r.ref?.pr || res.pr)) {
-        if (r.escalated) {
+      else if (rt.next === "escalate") {
+        const pr = r.ref?.pr ?? res.pr ?? null;
+        if (r.escalated || !pr) {
           requestDecision(engine.dir, escalateDecision(r, res.summary || ""), now);
           next = "decision";
         } else {
@@ -389,7 +391,7 @@ export function route(engine, runs, snap = null) {
           jobs.push({
             role: "lander",
             issue: r.ref?.issue ?? res.issue ?? null,
-            pr: r.ref?.pr ?? res.pr,
+            pr,
             attempt: (r.attempt ?? 1) + 1,
             cause: r.run,
             escalated: true,
