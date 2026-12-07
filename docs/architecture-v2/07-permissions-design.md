@@ -20,13 +20,13 @@ This design fixes those five gaps without discarding capabilities or the command
    - **Tier 1 — Grants and local profile rules** (`permissions.yml` + `profile.permissions.rules.<role>`, first match wins).
    - **Tier 2 — Repository and kit default rules** (`.github/apm.example.yml` + kit defaults covering the full delivery loop, including `verifier` PR-head pinning and single-file test runs).
    - **Tier 3 — Capability fallback and pending.**
-3. **Real provider confinement, fast-path brokering (`< 200 ms`), and broker-managed `unattended-allow`**:
+3. **Real provider confinement, fast-path brokering (`about 50 ms`), and broker-managed `unattended-allow`**:
    - Launch materializes compiled rules into worktree-local git-excluded settings (`.claude/settings.local.json`, `.codebuddy/settings.local.json`), `agy` settings, Codex `writable_roots`, and Paseo `config.toolPolicy.preapproved` for allowed read-only MCP tools.
-   - `agent.permission.before` triggers a lightweight `apm-flow engine broker --paseo` pass (no GitHub snapshot refresh), cutting auto-approval latency from 3–15 s to under 200 ms.
+   - `agent.permission.before` triggers a lightweight `apm-flow engine broker --paseo` pass (no GitHub snapshot refresh), cutting auto-approval latency from 3–15 s to about 50 ms.
    - Emergency "stop asking" (`unattended-allow`, a timed runtime entry) keeps the provider in `accept-edits` while the broker auto-approves everything except Tier 0 hard invariants and explicit `deny` rules; if a user manually sets native `full-access` in Paseo, the engine records and highlights the sandbox bypass on the board.
    - Overseer permission requests get full parity (skill read paths, per-tick re-check, board inbox display and CLI answering).
 4. **Scoped scratch storage and `apm-flow pr-assets push`**: each run gets `<worktree>/.apm/tmp/` (git-excluded inside the worktree) and `apm-flow pr-assets push <pr> <files...>` in the manifest, retiring `/tmp` shell scripts and `$()`.
-5. **Tooling and measured asking**: `permissions explain`, `permissions replay`, `permissions test`, `doctor` checks (`rules.gaps`, `provider.confine`), `waitMs`, pending age on the board, `askTimeout` notifications, scoped/expiring grants in `config --sources`, and a written specification of what PR approval authorizes.
+5. **Tooling and measured asking**: `permissions explain`, `permissions replay`, `doctor` checks (`rules.gaps`, `provider.confine`), `waitMs`, pending age on the board, `askTimeout` notifications, scoped/expiring grants in `config --sources`, and a written specification of what PR approval authorizes.
 
 ---
 
@@ -229,7 +229,7 @@ Would still ask (2):
   #2  implementer  python3 -I -c "import PIL; …"                         (inline script; waited 42s)
 ```
 
-### `apm-flow permissions test` and `doctor` checks
+### Fixture test and `doctor` checks
 
 - **Fixture test (`test/permissions-rules.test.mjs`):** extracts shell commands and tool invocations referenced in `skills/*/SKILL.md`, `agents/*.md` and `workflow/lib/engine/launcher.mjs` into `test/fixtures/named-commands.yml`, asserting that every workflow-mandated command resolves to `allow` for its intended role and every forbidden cross-role action (`verifier` editing/committing, `implementer` merging or pushing to `main`) resolves to `deny`.
 - **`doctor` checks:**
@@ -245,7 +245,7 @@ Would still ask (2):
 3. **Visible age on the board.** Each pending permission row in **Waits on you** displays its live age (`waiting 3m`, `waiting 18m` in `statusWarning`), the normalized kind/rule reason, and the exact grant rule **Always allow** will write.
 4. **Notification and expiry (`askTimeout`, `askTimeoutFatal`).**
    - `permissions.askTimeout` (default `"5m"` — short enough to catch an unattended stall promptly, `null` to disable): fires the profile's `notify` command once per stalled request with `{title}` and `{message}` naming the repository, issue/PR, role, age, and command.
-   - `permissions.askTimeoutFatal` (default `"60m"`, `null` to wait indefinitely): cancels the stalled turn, marks the run `failed` with note `permission ask timed out after 60m: <subject>`, and opens/routes it according to the retry/decision policy so slots are not held overnight.
+   - `permissions.askTimeoutFatal` (default `"60m"`, `null` to wait indefinitely): cancels the stalled turn, marks the run `lost` (routing retries it) with note `permission ask timed out after 60m: <subject>`, and opens/routes it according to the retry/decision policy so slots are not held overnight.
 
 ---
 
@@ -287,12 +287,12 @@ A maintainer's approval of a PR (`APPROVED` review on `headRefOid`, or configure
 
 ### The success measure
 
-> **With the shipped defaults, `apm-flow permissions replay` over a full delivery cycle (`implement` → Round 1–3 review → `PendingDesign` / `PendingReview` → `verifier` → `lander` → `merged`) reports 0 maintainer permission interrupts per merged PR (`asks / merged PR = 0`), < 200 ms broker response time on Paseo permission hooks, and 0 silent bypasses of Tier 0 invariants.**
+> **With the shipped defaults, `apm-flow permissions replay` over a full delivery cycle (`implement` → Round 1–3 review → `PendingDesign` / `PendingReview` → `verifier` → `lander` → `merged`) reports 0 maintainer permission interrupts per merged PR (`asks / merged PR = 0`), about 50 ms broker response time on Paseo permission hooks, and 0 silent bypasses of Tier 0 invariants.**
 
 | Maintainer pain point (2026-12-07) | How this design resolves it |
 |---|---|
 | "I have to watch the board and keep approving" | Shipped Tier 2 rules + `.apm/tmp` + `pr-assets push` cover 100% of routine workflow steps; `askTimeout` (`5m`) sends desktop notification on genuine exceptions |
-| "Switching to `auto` mode did not help" | Worktree-local settings + `< 200 ms` `engine broker` answer Paseo requests automatically from APM's own rules |
+| "Switching to `auto` mode did not help" | Worktree-local settings + `about 50 ms` `engine broker` answer Paseo requests automatically from APM's own rules |
 | "'Always allow' does not accumulate (and failed on MCP)" | `normalize` covers MCP/search/fetch/subagent; `patternFor` proposes parsed-tree rules (`command npm view *`, `mcp figma/*`) |
 | "Quoted `\|`, multi-line `gh` comments, `\| tail`, and screenshots kept stalling" | POSIX quote-aware parser, compositional pipeline evaluation, single-file `test` matching, `.apm/tmp/`, and `apm-flow pr-assets push` |
 | "The only way out was native `full-access`, lifting every limit" | Scoped `unattended-allow` runtime entry auto-approves via broker while preserving Tier 0 hard invariants; manual native `full-access` raises a board warning |
@@ -372,7 +372,7 @@ permissions:
 
   # Measured asking thresholds (run policy; local profiles may override)
   askTimeout: 5m         # fire profile's notify command once a request waits this long (null = off)
-  askTimeoutFatal: 60m   # fail the stalled run after this long so slots do not hang overnight (null = wait forever)
+  askTimeoutFatal: 60m   # end the stalled run (marked lost) after this long so slots do not hang overnight (null = wait forever)
 ```
 
 ---
@@ -385,14 +385,14 @@ Ordered so P0/P1 immediately eliminate pipeline stalls and confinement holes bef
 |---|---|---|---|---|
 | 1 | **POSIX command parser & full tool normalizer** (`parse-cmd.mjs` + `broker.mjs` `normalize`): quotes, escaped backticks, `VAR=val` prefixes, git `-C`/`--no-pager`, compositional `\|`/`&&`/`||`/`;`, `ToolCallDetail` (`search`, `fetch`, `sub_agent`), `edit_file`/`apply_patch`, MCP tools, and grant matching for all kinds. Folds #205, #180, #184, #190, #192. | Priority:P0 | Size:M | — |
 | 2 | **Four-tier rules engine & shipped role defaults** (`permissions.rules`, Tier 0 invariants, Tier 1/2/3 evaluation, single-file `test`, `git-pin-head` for `verifier`, `gh-write` multiline). | Priority:P0 | Size:M | #1 |
-| 3 | **Fast-path broker & Overseer inbox parity**: `apm-flow engine broker --paseo` hooked to `agent.permission.before` (< 200 ms, no GitHub refresh), broker-first step in `tickOnce`, and full overseer permission context/re-check/panel inbox/`engine permission overseer`. | Priority:P1 | Size:M | #1, #2 |
+| 3 | **Fast-path broker & Overseer inbox parity**: `apm-flow engine broker --paseo` hooked to `agent.permission.before` (about 50 ms, no GitHub refresh), broker-first step in `tickOnce`, and full overseer permission context/re-check/panel inbox/`engine permission overseer`. | Priority:P1 | Size:M | #1, #2 |
 | 4 | **Scoped scratch `<worktree>/.apm/tmp/` & `apm-flow pr-assets push`**: manifest command, automatic `pr-assets` fetch/commit/push/retry, `scratch-media` predicate, and `design-review.md` update. | Priority:P1 | Size:S | #2 |
 | 5 | **Worktree provider confinement & Paseo `toolPolicy`**: write git-excluded `.claude/settings.local.json` and `.codebuddy/settings.local.json` per worktree on launch, populate `PaseoAgentConfig.toolPolicy.preapproved` for allowed MCP tools, and pre-pin clean verifier worktrees to `pr.headRefOid`. | Priority:P1 | Size:M | #2 |
 | 6 | **Broker-managed `unattended-allow` & native `full-access` bypass warning**: timed runtime entry auto-approving non-denied requests in the broker while keeping `accept-edits`, plus `runtimeInfo.modeId` bypass detection on reconcile and board warning badge. | Priority:P1 | Size:S | #2, #3 |
 | 7 | **`permissions explain` & `permissions replay` CLI**: inspect decisions/tiers/AST for commands or `--tool` calls, and replay `events.jsonl` history against any profile. | Priority:P2 | Size:S | #1, #2 |
 | 8 | **Grants v2**: parsed-tree `patternFor`, `scope: { repo }`, `until` expiry + pruning, and `grant:<id>` lines in `config --sources` and the Settings panel. | Priority:P2 | Size:S | #1, #2 |
 | 9 | **Measured asking**: `waitMs` in `events.jsonl`, pending age in **Waits on you**, `askTimeout` (`notify`) + `askTimeoutFatal`, and per-profile `asks / merged PR` in `stats`. | Priority:P2 | Size:M | #3 |
-| 10 | **`doctor` checks & `permissions test` fixture**: `rules.gaps`, `provider.confine`, and automated test over all commands named in skills, agents, and launcher prompts. | Priority:P2 | Size:S | #2, #7 |
+| 10 | **`doctor` checks & command fixture test**: `rules.gaps`, `provider.confine`, and automated test over all commands named in skills, agents, and launcher prompts. | Priority:P2 | Size:S | #2, #7 |
 | 11 | **What approval authorizes**: normative section in `workflow/spec/landing.md`, linked from `states.md`. | Priority:P3 | Size:S | — |
 
 ## 7.11 What is not in scope

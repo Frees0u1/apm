@@ -74,6 +74,7 @@ export const TIER0_TOOL_DENY = [
   ...["main", "master"].flatMap((b) => bash(`git push origin ${b}`, `git push origin HEAD:${b}`, `git push origin +${b}`, `git push origin --delete ${b}`)),
   ...bash("git push --mirror", "git push --all"),
   "Read(~/.config/apm/**)", "Read(~/.paseo/local-credential)", "Edit(~/.config/apm/**)", "Write(~/.config/apm/**)",
+  ...[".claude", ".codebuddy"].flatMap((d) => [`Edit(**/${d}/settings.local.json)`, `Write(**/${d}/settings.local.json)`]),
   "Read(**/.git/hooks/**)", "Edit(**/.git/hooks/**)", "Write(**/.git/hooks/**)", "Edit(**/.git/config)", "Write(**/.git/config)",
 ];
 const TOOL_DENY = { write: ["Edit", "Write", "MultiEdit", "NotebookEdit"], push: bash("git push"), merge: bash("gh pr merge") };

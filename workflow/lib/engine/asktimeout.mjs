@@ -29,13 +29,14 @@ export async function askTimeouts(engine, { backend = null } = {}) {
       const item = { run: r.run, request: id, subject: ask.subject, waitMs };
       const what = `${r.ref?.pr ? `PR #${r.ref.pr}` : r.ref?.issue ? `#${r.ref.issue}` : r.run} ${r.role}`;
       if (hard && waitMs >= hard) {
-        appendEvent(engine.dir, { kind: "permission.timeout", run: r.run, request: id, subject: ask.subject, waitMs, resolution: "timeout" }, now);
         const note = `permission ask timed out after ${engine.config?.permissions?.askTimeoutFatal ?? "60m"}: ${ask.subject}`;
         // The agent is archived and the run is `lost`: routing then retries it or asks the overseer, as for any lost run.
         try {
-          if (backend && r.backend?.agentId) await backend.archive(r.backend);
+          const b = backend ?? engine.backends?.[r.backend?.kind];
+          if (b && r.backend?.agentId) await b.archive(r.backend);
         } catch {}
         transition(engine.dir, r.run, "lost", { note }, now);
+        appendEvent(engine.dir, { kind: "permission.timeout", run: r.run, request: id, subject: ask.subject, waitMs, resolution: "timeout" }, now);
         out.failed.push(item);
         break;
       }

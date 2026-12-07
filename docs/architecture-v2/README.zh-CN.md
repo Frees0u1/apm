@@ -23,7 +23,7 @@
 4. [配置与运行状态](04-config-and-runtime-state.md)：现状调研、仓库事实与运行策略的区分、分层与多套配置方案、运行时条目、看板 Control 页、迁移。
 5. [实施计划](05-delivery-plan.md)：一条集成分支、各工作流、验收场景、待讨论问题。
 6. [状态面板设计](06-status-panel-design.md)：看板上的 APM 面板，分"状态"和"设置"两个 tab。
-7. [权限：配置声明、工具强制](07-permissions-design.md)：POSIX 命令解析器与全量工具归一化（Shell、文件、搜索、网络、子 Agent、MCP）、四层求值模型（硬不变量、个人授权与方案规则、仓库与内置默认规则、能力兜底）、工作树级配置下发与 `< 200 ms` 快速代理审批、`pr-assets push` 与 `.apm/tmp/` 受控临时目录、Broker 托管应急放行（`unattended-allow`）、工具链（`explain`、`replay`）、可度量的询问与可审查授权。对应 issue [#206](https://github.com/Frees0u1/apm/issues/206)。
+7. [权限：配置声明、工具强制](07-permissions-design.md)：POSIX 命令解析器与全量工具归一化（Shell、文件、搜索、网络、子 Agent、MCP）、四层求值模型（硬不变量、个人授权与方案规则、仓库与内置默认规则、能力兜底）、工作树级配置下发与 约 50 ms 快速代理审批、`pr-assets push` 与 `.apm/tmp/` 受控临时目录、Broker 托管应急放行（`unattended-allow`）、工具链（`explain`、`replay`）、可度量的询问与可审查授权。对应 issue [#206](https://github.com/Frees0u1/apm/issues/206)。
 
 ## 方案概要
 

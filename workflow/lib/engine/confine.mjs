@@ -10,8 +10,8 @@ import { compile } from "../policy.mjs";
 // provider -> the settings file in the worktree.
 export const LOCAL_SETTINGS = { claude: ".claude/settings.local.json", codebuddy: ".codebuddy/settings.local.json" };
 
-// Writes the compiled settings for run `r`, merged over a file already there (its other keys and its own rules stay;
-// ours are added, never removed). Returns { file, problems } or null when the provider has no such file or the policy
+// Writes the compiled settings for run `r` over a file already there (its other keys stay; its allow and deny lists are
+// replaced, so a worktree reused by another role never keeps the previous role's rules). Returns { file, problems } or null when the provider has no such file or the policy
 // does not compile. Never throws: a worktree that cannot be written costs only the first layer.
 export function confineWorktree(config, r, cwd) {
   const rel = LOCAL_SETTINGS[r.provider];
@@ -24,9 +24,7 @@ export function confineWorktree(config, r, cwd) {
     try {
       cur = JSON.parse(fs.readFileSync(file, "utf8"));
     } catch {}
-    const merge = (a = [], b = []) => [...new Set([...a, ...b])];
-    const perms = cur.permissions || {};
-    const next = { ...cur, permissions: { ...perms, allow: merge(perms.allow, out.settings.permissions.allow), deny: merge(perms.deny, out.settings.permissions.deny) } };
+    const next = { ...cur, permissions: { ...cur.permissions, allow: out.settings.permissions.allow, deny: out.settings.permissions.deny } };
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
     return { file, problems: out.problems };

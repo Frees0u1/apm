@@ -16,7 +16,7 @@ Running the delivery loop in December 2026 produced a stream of failures: the ov
 4. [Config and runtime state](04-config-and-runtime-state.md): research of today's config, repository facts vs run policy, layers and profiles, runtime entries, the board's Control page, migration.
 5. [Delivery plan](05-delivery-plan.md): one integration branch, workstreams, acceptance scenarios, open questions.
 6. [Status panel design](06-status-panel-design.md): the board's APM panel with a Status tab and a Settings tab.
-7. [Permissions: declared in config, enforced by tooling](07-permissions-design.md): POSIX-aware command parser and full tool normalizer (shell, file, search, fetch, subagent, MCP), four-tier evaluation (hard invariants, grants and profile rules, repository and kit defaults, capability fallback), worktree settings delivery and `< 200 ms` fast-path brokering, `pr-assets push` and `.apm/tmp/`, broker-managed `unattended-allow`, tooling (`explain`, `replay`), measured asking, and reviewable grants. Tracks issue [#206](https://github.com/Frees0u1/apm/issues/206).
+7. [Permissions: declared in config, enforced by tooling](07-permissions-design.md): POSIX-aware command parser and full tool normalizer (shell, file, search, fetch, subagent, MCP), four-tier evaluation (hard invariants, grants and profile rules, repository and kit defaults, capability fallback), worktree settings delivery and `about 50 ms` fast-path brokering, `pr-assets push` and `.apm/tmp/`, broker-managed `unattended-allow`, tooling (`explain`, `replay`), measured asking, and reviewable grants. Tracks issue [#206](https://github.com/Frees0u1/apm/issues/206).
 
 ## The proposal in one page
 

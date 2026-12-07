@@ -5,6 +5,7 @@
 //            manifest does not give the role), with the rule's name
 //   pending  anything else: left for the maintainer to allow once or always
 // The engine's hook (engine/permissions.mjs) applies it; nothing here reads files or talks to Paseo.
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
@@ -241,7 +242,19 @@ export function unitsOf(req, ctx) {
 // { decision, rule, cap, grant, subject, response } where response is the Paseo answer for approve and deny (null for
 // pending). Tiers (design 7.1): invariants, grants, configured rules, kit rules, then the manifest and capabilities.
 
-export function decide({ run, policy, grants = [], request, ctx = {} }) {
+const defaultBranches = new Map();
+// The repository's default branch (origin/HEAD), read once per checkout; null when it cannot be told.
+function defaultBranchOf(repo) {
+  if (!repo) return null;
+  if (!defaultBranches.has(repo)) {
+    const r = spawnSync("git", ["-C", repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { encoding: "utf8" });
+    defaultBranches.set(repo, r.status === 0 ? r.stdout.trim().replace(/^origin\//, "") || null : null);
+  }
+  return defaultBranches.get(repo);
+}
+
+export function decide({ run, policy, grants = [], request, ctx: given = {} }) {
+  const ctx = given.defaultBranch ? given : { ...given, defaultBranch: defaultBranchOf(given.repo) };
   const req = normalize(request);
   const out = (decision, rule, extra = {}) => ({
     decision, rule, subject: req.subject, cap: null, grant: null, tier: 3, ...extra,

@@ -71,7 +71,7 @@ export async function brokerRequests(engine, r, agent, backend) {
   const asked = {};
   let left = 0;
   for (const q of requests) {
-    const prior = r.permissions?.[q.id];
+    const prior = (readRun(engine.dir, r.run) ?? r).permissions?.[q.id];
     if (prior === "pending") {
       // Decided again every tick: a grant added since, or a newer broker, may settle it without the maintainer.
       const again = decideFor(engine, r, q, { worktree: r.cwd ?? null, repo: engine.config?.root ?? null });

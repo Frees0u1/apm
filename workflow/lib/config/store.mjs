@@ -373,7 +373,7 @@ export class ConfigStore {
     const all = Array.isArray(raw.grants) ? raw.grants : [];
     if (includeExpired) return all;
     const now = this.now();
-    return all.filter((g) => (!g.until || Date.parse(g.until) > now) && (!g.scope?.repo || !this.slug || g.scope.repo.toLowerCase() === this.slug.toLowerCase()));
+    return all.filter((g) => (!g.until || Date.parse(g.until) > now) && (!g.scope?.repo || (!!this.slug && g.scope.repo.toLowerCase() === this.slug.toLowerCase())));
   }
   // Drops the grants past `until` from the file, as runtime entries are pruned. Returns them.
   pruneGrants() {

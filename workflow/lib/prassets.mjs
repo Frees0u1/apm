@@ -24,6 +24,7 @@ export function pushPrAssets({ cwd, pr, files, agent = "apm", attempts = 3, log 
   const slug = slugOfUrl(url);
   if (!slug) throw new Error(`cannot read owner/name from origin ${url}`);
   const names = sources.map((f) => path.basename(f));
+  if (new Set(names).size !== names.length) throw new Error("two files share a name; rename one so neither overwrites the other");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-pr-assets-"));
   try {
     let last = "";
@@ -34,7 +35,12 @@ export function pushPrAssets({ cwd, pr, files, agent = "apm", attempts = 3, log 
       // The first push creates the branch: a failed fetch is carried on from an empty history.
       const fetched = git(dir, ["fetch", "-q", url, "pr-assets"]);
       if (fetched.status === 0) git(dir, ["checkout", "-q", "FETCH_HEAD"]);
-      else git(dir, ["checkout", "-q", "--orphan", "pr-assets"]);
+      else if (/couldn't find remote ref/i.test(fetched.stderr)) git(dir, ["checkout", "-q", "--orphan", "pr-assets"]);
+      else {
+        last = fetched.stderr.trim().split("\n").at(-1);
+        log(`fetch attempt ${i} of ${attempts} failed: ${last}`);
+        continue;
+      }
       fs.mkdirSync(path.join(dir, `pr-${pr}`), { recursive: true });
       sources.forEach((f, k) => fs.copyFileSync(f, path.join(dir, `pr-${pr}`, names[k])));
       git(dir, ["add", "-A"]);

@@ -53,6 +53,9 @@ function lex(src) {
       if (/^\d+$/.test(word ?? "") || word === "&") { op = word + op; word = null; } else push();
       while (/\d/.test(src[i + 1] || "") && op.endsWith("&")) op += src[++i];
       tokens.push({ op });
+    } else if (c === "&" && src[i + 1] === ">") {
+      push();
+      word = "&"; // the `>` branch joins it: `&>file` and `&>>file` write a file
     } else {
       const op = OPS.find((o) => src.startsWith(o, i));
       if (op) {

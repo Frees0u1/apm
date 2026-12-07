@@ -340,7 +340,8 @@ test("confine: a run's compiled policy lands in its worktree as the provider's l
   const r = confineWorktree({ commands: { test: "npm test" } }, { role: "implementer", provider: "claude" }, dir);
   const s = JSON.parse(fs.readFileSync(r.file, "utf8"));
   assert.equal(s.theme, "x");
-  assert.ok(s.permissions.allow.includes("Bash(ls:*)") && s.permissions.allow.includes("Bash(npm test:*)"));
+  // Other keys stay; the allow list is the role's own, so a rule left by a previous run does not survive.
+  assert.ok(s.permissions.allow.includes("Bash(npm test:*)") && !s.permissions.allow.includes("Bash(ls:*)"));
   // Tier 0 and the role's missing capabilities are deny rules of the provider itself.
   for (const rule of ["Bash(git push origin main:*)", "Bash(git push --mirror:*)", "Bash(gh pr merge:*)", "Read(~/.config/apm/**)"]) assert.ok(s.permissions.deny.includes(rule), rule);
   assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }), "");
@@ -414,4 +415,16 @@ test("Tier 0 sees through path spelling and wrappers: //, globs, env/command/sh 
   assert.equal(ask("implementer", bash("gh -R o/r pr merge 5")).rule, "invariant:merge-lander-only");
   assert.equal(ask("implementer", bash("ls src/*.mjs")).decision, "approve");
   assert.equal(ask("implementer", bash("env git push origin HEAD")).decision !== "deny", true);
+});
+
+test("round-two fixes: &> writes a file, the repo's own default branch, unreadable lines, the provider settings file", () => {
+  assert.notEqual(ask("implementer", bash("cat n.txt &>~/.zshrc")).decision, "approve");
+  assert.notEqual(ask("implementer", bash("cat n.txt &>>../x")).decision, "approve");
+  const onDevelop = (cmd) => decide({ run: { role: "implementer", provider: "codebuddy" }, policy: rolePolicy({}, "implementer"), grants: [], request: bash(cmd), ctx: { ...ctx, defaultBranch: "develop" } });
+  assert.equal(onDevelop("git push origin HEAD:develop").rule, "invariant:push-default-branch");
+  assert.equal(onDevelop("git push origin HEAD").decision, "approve");
+  // Lines the parser cannot or does not unwrap are denied by Tier 0, so unattended-allow never reaches them.
+  for (const cmd of ["(git push origin main)", "env -u X git push origin main", "gh --repo=o/r pr merge 5", "bash -lc 'git push origin main'", "git -c core.x=1 push origin main"]) assert.equal(ask("implementer", bash(cmd)).decision, "deny", cmd);
+  assert.equal(ask("implementer", bash("bash -lc 'npm test'")).decision, "pending");
+  for (const file of ["/r/.worktrees/issue-1/.claude/settings.local.json", "/r/.worktrees/issue-1/.codebuddy/settings.local.json"]) assert.equal(ask("implementer", edit(file)).rule, "invariant:credentials", file);
 });

@@ -180,9 +180,9 @@ export async function answerOverseerPermission(engine, requestId, answer, { by, 
   const perms = lock?.permissions;
   if (perms?.seen?.[requestId] !== "pending") throw Object.assign(new Error(`the overseer has no pending request ${requestId}`), { code: "NOT_PENDING" });
   const ask = perms.asks?.[requestId] ?? null;
-  const grant = answer === "always" && engine.store ? engine.store.addGrant({ role: "overseer", pattern: ask?.pattern || requestId, by, reason: "always allowed from the overseer's request" }) : null;
   const response = answer === "deny" ? { behavior: "deny", message: `The maintainer (${by}) denied this. Say so instead of working around it.` } : { behavior: "allow" };
   await backend.respondToPermission({ kind: backend.kind, agentId: perms.agentId }, requestId, response);
+  const grant = answer === "always" && engine.store ? engine.store.addGrant({ role: "overseer", pattern: ask?.pattern || requestId, by, reason: "always allowed from the overseer's request" }) : null;
   editOverseer(engine.dir, (cur) => {
     const { [requestId]: _gone, ...asks } = cur.permissions?.asks || {};
     return { ...cur, permissions: { ...cur.permissions, seen: { ...cur.permissions.seen, [requestId]: answer === "deny" ? "deny" : "approve" }, asks } };

@@ -607,7 +607,7 @@ async function tickOnce(engine) {
   await step("grants-prune", () => engine.store?.pruneGrants?.() ?? [], []);
   // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.
   result.brokered = await step("broker", () => brokerPass(engine), null);
-  result.asked = await step("ask-timeout", () => askTimeouts(engine, { backend: Object.values(engine.backends || {})[0] ?? null }), null);
+  result.asked = await step("ask-timeout", () => askTimeouts(engine), null);
   // 1. Snapshot.
   const snap = await step("snapshot", () => (engine.github ? engine.github.refresh() : readSnapshot(engine.dir)), null);
   result.snapshot = snap ? { at: snap.at, issues: snap.issues.length, prs: snap.prs.length } : null;
