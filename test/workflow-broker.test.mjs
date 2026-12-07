@@ -259,6 +259,7 @@ test("broker: every Paseo tool kind normalizes, and grants match them all (desig
   assert.equal(normalize({ name: "WebFetch", kind: "tool", input: { url: "https://x.dev" } }).kind, "fetch");
   assert.equal(normalize({ name: "Task", kind: "tool", input: { subagent_type: "Explore" } }).kind, "sub_agent");
   assert.deepEqual(normalize({ name: "mcp__figma__whoami", kind: "tool", input: {} }), { kind: "mcp", server: "figma", tool: "whoami", input: {}, subject: "mcp figma/whoami" });
+  assert.deepEqual(normalize({ name: "mcp_agy-fast_fast_batch_search", kind: "tool", input: {} }), { kind: "mcp", server: "agy-fast", tool: "fast_batch_search", input: {}, subject: "mcp agy-fast/fast_batch_search" });
   const grants = [{ id: "g1", role: "*", pattern: "mcp figma/*", by: "a", at: "T" }, { id: "g2", role: "*", pattern: "WebFetch https://x.dev", by: "a", at: "T" }];
   assert.equal(ask("planner", { id: "m", name: "mcp__figma__whoami", kind: "tool", input: {} }, grants).rule, "grant:g1");
   assert.equal(ask("planner", { id: "w", name: "WebFetch", kind: "tool", input: { url: "https://x.dev" } }, grants).rule, "grant:g2");
@@ -355,7 +356,7 @@ test("confine: a run's compiled policy lands in its worktree as the provider's l
 
 test("rules: only exact allowed MCP tools are preapproved in Paseo's tool policy", async () => {
   const { preapprovedTools } = await import("../workflow/lib/rules.mjs");
-  assert.deepEqual(preapprovedTools([{ match: "mcp figma/whoami", decision: "allow" }, { match: "mcp figma/*", decision: "allow" }, { match: "mcp paseo/x", decision: "deny" }, { match: "test", decision: "allow" }]), ["mcp__figma__whoami"]);
+  assert.deepEqual(preapprovedTools([{ match: "mcp figma/whoami", decision: "allow" }, { match: "mcp figma/whoami", decision: "allow" }, { match: "mcp figma/*", decision: "allow" }, { match: "mcp paseo/x", decision: "deny" }, { match: "test", decision: "allow" }]), [{ kind: "mcp", server: "figma", tool: "whoami" }]);
   assert.deepEqual(preapprovedTools(undefined), []);
 });
 

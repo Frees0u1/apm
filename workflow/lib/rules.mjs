@@ -119,10 +119,21 @@ export const firstRule = (rules, unit) => {
   return null;
 };
 
-// The MCP tools a role's `allow mcp <server>/<tool>` rules name outright (no wildcard), as Paseo's tool policy lists
-// them: the provider then never asks about them (design 7.3). Wildcard rules stay with the broker.
-export const preapprovedTools = (rules) =>
-  [...new Set((rules || []).flatMap((r) => (r.decision === "allow" && /^mcp ([^/*\s]+)\/([^*\s]+)$/.test(r.match) ? [r.match.replace(/^mcp ([^/]+)\/(.+)$/, "mcp__$1__$2")] : [])))];
+// The MCP tools a role's `allow mcp <server>/<tool>` rules name outright (no wildcard), as Paseo's toolPolicy.preapproved
+// schema expects (`{ kind: "mcp", server, tool }`): the provider then never asks about them (design 7.3). Wildcard rules stay with the broker.
+export const preapprovedTools = (rules) => {
+  const seen = new Set();
+  const out = [];
+  for (const r of rules || []) {
+    const m = r?.decision === "allow" && /^mcp ([^/*\s]+)\/([^*\s]+)$/.exec(r.match);
+    if (!m) continue;
+    const key = `${m[1]}/${m[2]}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ kind: "mcp", server: m[1], tool: m[2] });
+  }
+  return out;
+};
 
 const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
 const deny = (...m) => m.map((match) => ({ match, decision: "deny" }));
