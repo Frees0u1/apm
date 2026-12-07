@@ -79,9 +79,9 @@ async function repoIssues(repo: string, config: Workflow): Promise<Issue[]> {
       i.unblockTo = unblockTarget(config);
       if (s?.complete) {
         i.context = bodyExcerpt(s.body);
-        const comments = s.items.map((c) => ({ body: c.body, author: { login: c.login }, createdAt: c.at, url: c.url || i.url }));
+        const comments = s.items.map((c) => ({ body: c.body, author: c.login ? { login: c.login } : null, createdAt: c.at, url: c.url || i.url }));
         const hit = blockerOf(comments, marker);
-        i.blocker = hit && { body: hit.body, author: hit.author?.login ?? "ghost", createdAt: hit.createdAt, url: hit.url };
+        i.blocker = hit && { body: hit.body, author: hit.author?.login || "ghost", createdAt: hit.createdAt, url: hit.url };
         return;
       }
       type Comment = { body: string; author: { login: string } | null; createdAt: string; url: string };

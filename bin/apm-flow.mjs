@@ -1595,10 +1595,14 @@ async function main() {
         // Engine reads use the GitHub App's installation token when identity: app, keeping the maintainer's personal
         // GraphQL quota for personal actions (approve, Move).
         let readGh = gh;
+        let readIdentity = "user";
         if (config.identity === "app") {
           try {
             readGh = await botGh(config);
-          } catch {}
+            readIdentity = "app";
+          } catch (e) {
+            console.error(`warning: could not mint GitHub App token for engine reads (${String(e?.message || e).split("\n")[0]}); falling back to user gh`);
+          }
         }
         const dir = stateDir(primaryRoot(config.root));
         // --paseo: start admitted work as Paseo agents over the engine's own daemon connection (the board's engine
@@ -1614,7 +1618,7 @@ async function main() {
         }
         let r;
         try {
-          r = await engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null }));
+          r = await engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null }));
         } finally {
           await paseo?.close();
         }

@@ -938,16 +938,18 @@ async function tickOnce(engine) {
   // Every PendingReview PR has a verdict for its head or a live verifier; otherwise a verifier job (admit decides).
   const review = await step("pending-review", () => pendingReviewJobs(engine, snap, listRuns(engine.dir), [...readQueue(engine.dir).map((q) => q.job), ...routed.jobs]), []);
   result.reviewJobs = review.map((j) => j.pr);
-  // 4. Fill (skipped while GitHub is rate-limited so starts that need GitHub wait instead of failing).
+  // 4. Fill (when GitHub is rate-limited, still persist routed/signalled jobs to queue.json so none are lost,
+  //    but start nothing until the backoff expires).
+  const incomingJobs = [...routed.jobs, ...signalled, ...review];
   const filled = rateLimited
-    ? { started: [], admitted: [], refused: [] }
-    : await step("fill", () => fill(engine, [...routed.jobs, ...signalled, ...review], snap), { started: [], admitted: [], refused: [] });
+    ? (await step("fill", () => { if (incomingJobs.length) enqueueJobs(engine.dir, incomingJobs, engine.now()); }, null), { started: [], admitted: [], refused: [] })
+    : await step("fill", () => fill(engine, incomingJobs, snap), { started: [], admitted: [], refused: [] });
   result.started = filled.started;
   result.admitted = filled.admitted.map((a) => ({ job: a.job, provider: a.decision.provider }));
   result.refused = filled.refused;
   result.dropped = filled.dropped ?? [];
   // 4b. Backlog promotion: promote eligible Backlog issues when PendingPick leaves free implementer capacity and quota.
-  result.promoted = await step("backlog", () => promoteBacklog(engine, snap, filled), []);
+  result.promoted = rateLimited ? [] : await step("backlog", () => promoteBacklog(engine, snap, filled), []);
   // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), dispatch pause notice, GitHub signals.
   const pauseEntry = activeDispatchPause(engine.store);
   const liveCount = listRuns(engine.dir).filter((r) => ACTIVE_STATES.includes(r.state)).length;

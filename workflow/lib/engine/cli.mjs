@@ -15,9 +15,10 @@ import { DEFAULT_INTERVAL_SECONDS, engineStale, readHealth, readQueue } from "./
 // it. The publisher posts reports with the bot identity (botGh, or `publishGh` when given) and archives agents on the
 // backend. The runtime layer comes from store; the snapshot is refreshed from GitHub unless refresh is false or
 // snapshotMaxAgeMs > 0 and the cached snapshot.json is still within that age.
-export function cliEngine(config, gh, dir, { store = null, refresh = true, snapshotMaxAgeMs = 0, now = () => Date.now(), backend = null, launcherDeps = {}, publishGh = null } = {}) {
+export function cliEngine(config, gh, dir, { store = null, refresh = true, snapshotMaxAgeMs = 0, readIdentity = null, now = () => Date.now(), backend = null, launcherDeps = {}, publishGh = null } = {}) {
   const backends = backend ? { [backend.kind]: backend } : {};
   const repo = repoSlug(config.root);
+  const identity = readIdentity ?? (config.identity === "app" ? "app" : "user");
   return {
     dir, config, store, repo, now, gh,
     backends,
@@ -25,7 +26,7 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
     publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends }),
     promoteGh: backend ? (publishGh ?? (() => botGh(config))) : null,
     github: refresh ? {
-      refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now, identity: config.identity === "app" ? "app" : "user" }),
+      refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now, identity }),
     } : null,
     mergedFacts: gh ? ghMergedFacts(gh) : null,
     intervalSeconds: config.engine?.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS,
