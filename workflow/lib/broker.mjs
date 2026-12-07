@@ -8,13 +8,20 @@
 import path from "node:path";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
+import { SAFE_ENV, fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
 
-const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit", "write_file"];
-const READ_TOOLS = ["Read", "Grep", "Glob", "LS", "read_file"];
+const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit", "write_file", "edit_file", "apply_patch"];
+const READ_TOOLS = ["Read", "Grep", "Glob", "LS", "read_file", "view_file", "list_dir", "grep_search", "find_by_name"];
+const FETCH_TOOLS = ["WebFetch", "WebSearch", "search_web", "read_url_content"];
+const SUBAGENT_TOOLS = ["Agent", "Task", "invoke_subagent"];
 const SHELL_TOOLS = ["Bash", "Shell", "shell", "command", "run_shell_command", "exec_command"];
-// Shell syntax that joins or hides commands: such a line is never classified by its first command.
-const COMPOSED = /&&|\|\||[;|`<>\n]|\$\(/;
+// Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
+// joins or hides commands.
+const isPlain = (cmd) => {
+  const t = parseCommand(cmd);
+  return !!t && t.kind === "simple" && !t.hasSubstitution && !t.redirects.length;
+};
 
 // Commands by capability, matched on the whole command line (first words). `find` is not here: -delete and -exec make
 // it a write or an execution.
@@ -39,15 +46,8 @@ const CLASSIFIERS = [
   [/^npm (test|run (test|typecheck|lint|check|build)(:[\w-]+)?)(\s|$)/, "test"],
   [/^(cat|head|tail|wc|ls|pwd|grep|rg|stat|file|diff|sort|cut|tr|echo|basename|dirname|which|true)\b/, "read"],
 ];
-// A line that joins commands is classified when every part is a read (read or gh-read) and nothing in it hides a
-// command or writes a file: no command substitution, no input redirection, and output redirected only to /dev/null
-// (`2>/dev/null`, `>/dev/null`, `&>/dev/null`, `2>&1`). `git log | head`, `ls x 2>/dev/null`, `git status && git log`
-// are reads; `git log | sh`, `cat x > y` and `git status && gh pr merge 5` are not.
-const HIDDEN = /[`<\n]|\$\(/;
-const NULL_REDIRECT = /\s*(?:&|\d)?>>?\s*\/dev\/null\b|\s*\d?>&\d\b/g;
-const PART_SPLIT = /\s*(?:&&|\|\||;|\|)\s*/;
-const READ_CAPS = ["read", "gh-read"];
-
+// A line that joins commands (`&&`, `||`, `;`, `|`), hides one (`$(..)`, backticks) or writes a file is judged part by
+// part (parse-cmd.mjs); quotes protect an operator, so `rg "a|b"` is one command.
 // `gh api` is a read only without a method other than GET and without fields or input (also written attached:
 // `-fbody=x`, `-Fx=@file`).
 const ghApiCap = (cmd) => (/\s(-X|--method)\s*(?!GET\b)\S+|\s(-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(cmd) ? "gh-write" : "gh-read");
@@ -90,8 +90,9 @@ const readable = (p, ctx) => {
 };
 // The arguments of a read command that may be paths: every word but the command itself, quotes removed; an option
 // that carries a value (`--file=x`, `-f/etc/x`) contributes that value.
+const TEXT_ONLY = /^(echo|printf|true|which|basename|dirname)\b/;
 const pathWords = (cmd) =>
-  cmd
+  TEXT_ONLY.test(cmd) ? [] : cmd
     .split(/\s+/)
     .slice(1)
     .map((w) => w.replace(/["']/g, ""))
@@ -116,6 +117,10 @@ export function normalize(request = {}) {
   const file = input.file_path ?? input.path ?? input.notebook_path ?? null;
   if (EDIT_TOOLS.includes(tool)) return { kind: "edit", path: file, subject: `${tool} ${file ?? ""}`.trim() };
   if (READ_TOOLS.includes(tool)) return { kind: "read", path: file, subject: `${tool} ${file ?? input.pattern ?? ""}`.trim() };
+  if (FETCH_TOOLS.includes(tool)) return { kind: "fetch", url: input.url ?? null, query: input.query ?? null, subject: `${tool} ${input.url ?? input.query ?? ""}`.trim() };
+  if (SUBAGENT_TOOLS.includes(tool)) return { kind: "sub_agent", subAgentType: input.subagent_type ?? input.type ?? null, subject: `${tool} ${input.subagent_type ?? input.description ?? ""}`.trim() };
+  const mcp = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(tool) || /^mcp_([a-z0-9]+)_(.+)$/i.exec(tool);
+  if (mcp) return { kind: "mcp", server: mcp[1], tool: mcp[2], input, subject: `mcp ${mcp[1]}/${mcp[2]}` };
   return { kind: "other", subject: `${tool}${request.title ? `: ${request.title}` : ""}` };
 }
 
@@ -131,18 +136,27 @@ export function classify(req, ctx = {}) {
     return null;
   }
   if (req.kind !== "command") return null;
-  const cmd = req.command;
-  // Brace expansion turns one word into several (`{.a,-XPOST}`, `{x,/etc/passwd}`): never classified.
-  if (/\{[^}\s]*,[^}\s]*\}/.test(cmd)) return null;
-  if (COMPOSED.test(cmd)) {
-    if (HIDDEN.test(cmd)) return null;
-    const line = cmd.replace(NULL_REDIRECT, "").trim();
-    if (/>/.test(line)) return null;
-    const parts = line.split(PART_SPLIT).filter(Boolean);
-    if (!parts.length || parts.some((p) => COMPOSED.test(p))) return null;
-    const caps = parts.map((p) => classify({ kind: "command", command: p }, ctx)?.cap);
-    return caps.every((c) => READ_CAPS.includes(c)) ? { cap: caps.includes("gh-read") ? "gh-read" : "read", caps } : null;
+  const tree = parseCommand(req.command);
+  if (!tree) return null;
+  if (tree.kind !== "simple") {
+    // Every part is judged as its own command; the line is as strict as its strictest part (decide combines them).
+    return { parts: simples(tree).map((p) => classifyPart(p, ctx) || { unknown: true }) };
   }
+  return classifyPart(tree, ctx);
+}
+
+// One simple command of a parsed line: its words as the shell would run them, without the environment variables that
+// change nothing, with git's safe global options removed. null when anything about it hides or writes.
+function classifyPart(part, ctx) {
+  if (part.hasSubstitution || part.hasBrace) return null;
+  if (part.env.some((e) => !SAFE_ENV.test(e.name) || /[`$]/.test(e.value))) return null;
+  if (fileWrites(part).length || fileReads(part).some((r) => !readable(r.target, ctx))) return null;
+  const git = stripGitGlobals(part.words);
+  if (!git || (git.dir && !readable(git.dir, ctx))) return null;
+  return classifyWords(git.words.join(" "), ctx);
+}
+
+function classifyWords(cmd, ctx) {
   const apm = apmFlowCommand(cmd);
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
   for (const key of ["test", "setup"]) {
@@ -164,7 +178,7 @@ export function classify(req, ctx = {}) {
 // exactly that command line.
 export const covers = (grant, { role, provider }, req) => {
   if (grant.provider && provider && grant.provider !== provider) return false;
-  if (req.kind === "command" && COMPOSED.test(req.command)) return (grant.role === "*" || grant.role === role) && grant.pattern === req.command;
+  if (req.kind === "command" && !isPlain(req.command)) return (grant.role === "*" || grant.role === role) && grant.pattern === req.command;
   return grantCovers(grant, role, req.subject);
 };
 
@@ -187,15 +201,28 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   if (grant) return out("approve", `grant:${grant.id}`, { grant: grant.id });
   const c = classify(req, ctx);
   if (!c) return out("pending", "unknown");
+  if (c.parts) {
+    // The strictest part decides: a deny beats a wait, a wait beats an approval.
+    const ds = c.parts.map((part) => judge(part, run, policy));
+    const worst = ds.find((d) => d.decision === "deny") || ds.find((d) => d.decision === "pending");
+    return worst ? out(worst.decision, worst.rule, { cap: worst.cap }) : out("approve", ds.map((d) => d.rule).join(" + "));
+  }
+  const d = judge(c, run, policy);
+  return out(d.decision, d.rule, { cap: d.cap });
+}
+
+// One classified command against the role: { decision, rule, cap }.
+function judge(c, run, policy) {
+  const out = (decision, rule, cap = null) => ({ decision, rule, cap });
+  if (c.unknown) return out("pending", "unknown");
   if ("apm" in c) {
     if (!c.apm) return out("pending", "unknown");
     if (allows(c.apm, run.role)) return out("approve", `manifest:${c.apm.key}`);
     return out("deny", `manifest:${c.apm.key}`);
   }
-  if (c.caps && !c.caps.every((x) => policy.caps.includes(x))) return out("pending", `policy:${policy.policy}/no-${c.caps.find((x) => !policy.caps.includes(x))}`, { cap: c.cap });
-  if (policy.caps.includes(c.cap)) return out("approve", `policy:${policy.policy}/${c.cap}`, { cap: c.cap });
-  if (FORBIDDEN_UNLESS_GRANTED.includes(c.cap)) return out("deny", `policy:${policy.policy}/no-${c.cap}`, { cap: c.cap });
-  return out("pending", `policy:${policy.policy}/no-${c.cap}`, { cap: c.cap });
+  if (policy.caps.includes(c.cap)) return out("approve", `policy:${policy.policy}/${c.cap}`, c.cap);
+  if (FORBIDDEN_UNLESS_GRANTED.includes(c.cap)) return out("deny", `policy:${policy.policy}/no-${c.cap}`, c.cap);
+  return out("pending", `policy:${policy.policy}/no-${c.cap}`, c.cap);
 }
 
 // The grant pattern "Always allow" proposes for a request: the command's first two words and a wildcard (`npm view *`)
@@ -205,7 +232,7 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
 export function patternFor(request) {
   const req = normalize(request);
   if (req.kind !== "command") return req.subject;
-  if (COMPOSED.test(req.command)) return req.command;
+  if (!isPlain(req.command)) return req.command;
   const words = req.command.split(/\s+/);
   if (words.length <= 2 || !/^[a-z][\w-]*$/.test(words[1]) || apmFlowCommand(req.command) || CLASSIFIERS.some(([re]) => re.test(req.command))) return req.command;
   return `${words.slice(0, 2).join(" ")} *`;

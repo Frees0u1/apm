@@ -39,7 +39,8 @@ test("broker: inside the policy approves, clearly forbidden denies with the rule
   assert.equal(ask("verifier", bash("gh api repos/{owner}/{repo}/pulls/5")).decision, "approve");
   assert.equal(ask("verifier", bash("gh api -X POST repos/{owner}/{repo}/issues/5/comments -f body=x")).decision, "deny");
   // Joined or hidden commands are never classified by their first command.
-  assert.equal(ask("lander", bash("git status && gh pr merge 5")).decision, "pending");
+  assert.equal(ask("implementer", bash("git status && gh pr merge 5")).decision, "deny");
+  assert.equal(ask("lander", bash("git status && gh pr merge 5")).decision, "approve");
   assert.equal(ask("verifier", bash("git log | sh")).decision, "pending");
   // Questions and plan approvals are always left for the maintainer.
   assert.equal(ask("lander", { id: "q", name: "AskUserQuestion", kind: "question", title: "Which?" }).decision, "pending");
@@ -195,9 +196,8 @@ test("broker: basic read lines an implementer runs are approved without the main
   for (const cmd of reads) assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
   assert.equal(ask("verifier", bash("git log --oneline | head -5")).decision, "approve");
   const not = [
-    "git log | sh", "cat x > y", "ls 2>/dev/null > out", "git status && gh pr merge 5", "git status; rm -rf x",
+    "git log | sh", "cat x > y", "ls 2>/dev/null > out", "git status && gh pr merge 5", "git status; rm -rf x", "git status && gh pr merge 5",
     "cat $(echo /etc/passwd)", "cat < /etc/passwd", "cat {a,/etc/passwd}", "ls /etc 2>/dev/null", "sort -o x y",
-    "git status && gh pr create --fill",
   ];
   for (const cmd of not) assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
 });
@@ -226,4 +226,32 @@ test("broker: ~ is the home directory, and the repository's checks are tests (li
   for (const cmd of ["npm run typecheck", "npm test", "npm run lint:skills", "npm run build"]) assert.equal(d("lander", cmd), "approve", cmd);
   for (const cmd of ["npm run release", "npm run deploy", "npm publish"]) assert.notEqual(d("lander", cmd), "approve", cmd);
   assert.equal(d("planner", "npm run typecheck"), "pending");
+});
+
+test("broker: a POSIX-aware parser judges each part of a line; quotes protect operators (design 7.2)", () => {
+  assert.equal(ask("lander", bash('apm-flow merge-lock acquire --pr 207; echo "exit=$?"')).decision, "approve");
+  const ok = ["npm run typecheck 2>&1 | tail -5", 'rg "a|b" src/', "GIT_EDITOR=true git rebase --continue",
+    "git -C /r/.worktrees/issue-1 status", "git --no-pager log -1", "gh pr comment 5 --body 'see `/approve` | x; $y'", "gh pr view 5 --json body | head -3 && git status"];
+  for (const cmd of ok) assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  const no = ["git log | sh", "NODE_OPTIONS=--require=x npm test", "LD_PRELOAD=x git status", "git -c core.fsmonitor=x status", "git -C /etc status", "echo $(id)", "echo 'x", "(ls)", "cat {a,/etc/passwd}", "cat <<EOF\n$(id)\nEOF"];
+  for (const cmd of no) assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  // Strictest part wins: a deny beats a wait.
+  assert.equal(ask("implementer", bash("npm view x; gh pr merge 5")).decision, "deny");
+  assert.equal(ask("implementer", bash("git status; npm view x")).decision, "pending");
+  // A quoted operator is one command, so a glob grant still covers it; a real chain still needs an exact grant.
+  const g = [{ id: "g", role: "*", pattern: "npm view *", by: "a", at: "T" }];
+  assert.equal(ask("implementer", bash('npm view "a|b"'), g).rule, "grant:g");
+  assert.equal(ask("implementer", bash("npm view a | sh"), g).decision, "pending");
+});
+
+test("broker: every Paseo tool kind normalizes, and grants match them all (design 7.2)", () => {
+  assert.deepEqual(normalize({ name: "edit_file", kind: "tool", input: { path: "/r/x" } }), { kind: "edit", path: "/r/x", subject: "edit_file /r/x" });
+  assert.equal(normalize({ name: "view_file", kind: "tool", input: { path: "/r/x" } }).kind, "read");
+  assert.equal(normalize({ name: "WebFetch", kind: "tool", input: { url: "https://x.dev" } }).kind, "fetch");
+  assert.equal(normalize({ name: "Task", kind: "tool", input: { subagent_type: "Explore" } }).kind, "sub_agent");
+  assert.deepEqual(normalize({ name: "mcp__figma__whoami", kind: "tool", input: {} }), { kind: "mcp", server: "figma", tool: "whoami", input: {}, subject: "mcp figma/whoami" });
+  const grants = [{ id: "g1", role: "*", pattern: "mcp figma/*", by: "a", at: "T" }, { id: "g2", role: "*", pattern: "WebFetch https://x.dev", by: "a", at: "T" }];
+  assert.equal(ask("planner", { id: "m", name: "mcp__figma__whoami", kind: "tool", input: {} }, grants).rule, "grant:g1");
+  assert.equal(ask("planner", { id: "w", name: "WebFetch", kind: "tool", input: { url: "https://x.dev" } }, grants).rule, "grant:g2");
+  assert.equal(ask("planner", { id: "w", name: "WebFetch", kind: "tool", input: { url: "https://y.dev" } }, grants).decision, "pending");
 });
