@@ -58,6 +58,21 @@ test("routing: the spec carries the exact table from code", () => {
   assert.equal(ROUTES.implementer["awaiting-approval"].next, "verify");
   // A lander that changed the PR after approval sends it back through verification and approval.
   assert.equal(ROUTES.lander["awaiting-approval"].next, "verify");
+  // A light-tier lander hitting >5 conflicted files escalates to the implementer's model.
+  assert.equal(ROUTES.lander.escalate.next, "escalate");
+  assert.ok(NEXTS.includes("escalate"));
+});
+
+test("report: lander escalate envelope validation", () => {
+  const esc = { v: 1, role: "lander", issue: 12, pr: 34, status: "escalate", next: "escalate", needs: null, summary: "7 conflicted files on rebase" };
+  const ok = extractReport(msg(esc));
+  assert.deepEqual(ok.errors, []);
+  assert.equal(formatLine(ok.report), "#12 lander escalate -> escalate");
+  assert.equal(routeOf(ok.report).next, "escalate");
+  // needs must be null, next must be escalate, and non-lander roles reject escalate.
+  assert.match(extractReport(msg({ ...esc, needs: "too many conflicts" })).errors.join("; "), /needs is the maintainer question/);
+  assert.match(extractReport(msg({ ...esc, next: "maintainer" })).errors.join("; "), /next for lander escalate must be escalate/);
+  assert.match(extractReport(msg({ ...esc, role: "implementer" })).errors.join("; "), /status for implementer must be one of/);
 });
 
 test("report comment: marker first, message after", () => {

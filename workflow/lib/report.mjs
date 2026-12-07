@@ -30,6 +30,7 @@ export const ROUTES = {
   lander: {
     done: { next: "none", action: "The engine records the `merged` event and archives the issue's agents; the issue is done." },
     "awaiting-approval": { next: "verify", action: "The lander changed the PR after approval, so the approval no longer counts: the engine starts the verifier again and the maintainer approves anew." },
+    escalate: { next: "escalate", action: "The light-tier lander hit a large rebase conflict (>5 files): the engine queues an escalated lander on the implementer's model, or opens a decision request if already escalated." },
     "needs-user": MAINTAINER("landing needs approval or a decision"),
     failed: RETRY,
   },

@@ -54,7 +54,13 @@ const LIVE = ["starting", "running", "waiting"];
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
 const handoffOf = (r) => (r.backend?.agentId ? { kind: r.backend.kind, agentId: r.backend.agentId, run: r.run } : null);
-const jobOf = (r, extra = {}) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, ...(handoffOf(r) ? { handoffFrom: handoffOf(r) } : {}), ...extra });
+export const escalatedFields = (r) => (r.escalated ? { escalated: true, ...(r.provider ? { provider: r.provider } : {}), ...(r.model ? { model: r.model } : {}), effort: r.thinking ?? null } : {});
+const jobOf = (r, extra = {}) => ({
+  role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase,
+  ...escalatedFields(r),
+  ...(handoffOf(r) ? { handoffFrom: handoffOf(r) } : {}),
+  ...extra,
+});
 
 // 2. Reconcile: list every backend's agents by label and compare with the registry. Events are hints only (spike S1).
 export async function reconcile(engine, runs) {
@@ -300,6 +306,41 @@ const retryDecision = (r, what) => ({
   ref: r.ref, run: r.run,
 });
 
+const escalateDecision = (r, summary) => ({
+  key: `run:${r.run}:escalate`,
+  question: `escalated lander for ${r.ref?.pr ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} (run ${r.run}, attempt ${r.attempt}) reported escalate again${summary ? `: ${summary}` : ""}.`,
+  options: [{ id: "A", label: "retry" }, { id: "B", label: "ask the maintainer" }, { id: "C", label: "drop it" }],
+  ref: r.ref, run: r.run,
+});
+
+// The newest implementer run for a PR or issue that recorded a provider or model (ignores placeholder orphan runs).
+export function latestImplementerRun(runs, { issue = null, pr = null } = {}) {
+  const matched = runs.filter(
+    (x) =>
+      x.role === "implementer" &&
+      (x.provider || x.model) &&
+      ((issue != null && x.ref?.issue === issue) || (pr != null && (x.ref?.pr === pr || x.result?.pr === pr))),
+  );
+  return matched.sort((a, b) => String(a.times?.admitted || "").localeCompare(String(b.times?.admitted || "")) || a.run.localeCompare(b.run)).at(-1) ?? null;
+}
+
+// Provider, model and effort for an escalated lander: the PR/issue's latest implementer run when its provider is still
+// allowed; otherwise empty so admit() picks the first available implementer provider and resolves modelChoice.
+export function escalatedLanderTarget(engine, runs, run) {
+  const issue = run.ref?.issue ?? run.result?.issue ?? null;
+  const pr = run.ref?.pr ?? run.result?.pr ?? null;
+  const allowed = new Set([...roleProviders(engine.config, "implementer"), ...roleProviders(engine.config, "lander")]);
+  const impl = latestImplementerRun(runs, { issue, pr });
+  if (impl?.provider && allowed.has(impl.provider)) {
+    return {
+      provider: impl.provider,
+      ...(impl.model ? { model: impl.model } : {}),
+      effort: impl.thinking ?? null,
+    };
+  }
+  return {};
+}
+
 // 3. Route: apply the routing table to reported results; lost, no_report and failed runs are retried within the budget
 // or raise a decision request. Each run is routed once (`routed`). Returns { routed, jobs, signals }.
 export function route(engine, runs) {
@@ -320,16 +361,34 @@ export function route(engine, runs) {
       const rt = routeOf(res);
       if (!rt) continue;
       sigs.push({ key: `run:${r.run}:${res.status}`, kind: "run", text: `${formatLine(res)} (run ${r.run})`, ref: r.ref });
+      let next = rt.next;
       if (rt.next === "verify" && r.ref?.pr) jobs.push({ role: "verifier", issue: r.ref.issue, pr: r.ref.pr, cause: r.run });
       else if (rt.next === "verify" && res.pr) jobs.push({ role: "verifier", issue: r.ref?.issue ?? res.issue, pr: res.pr, cause: r.run });
       else if (rt.next === "implementer" && (r.ref?.pr || res.pr)) jobs.push({ role: "implementer", phase: "revise", issue: r.ref?.issue ?? res.issue, pr: r.ref?.pr ?? res.pr, cause: r.run });
-      else if (rt.next === "retry") {
+      else if (rt.next === "escalate") {
+        const pr = r.ref?.pr ?? res.pr ?? null;
+        if (r.escalated || !pr) {
+          requestDecision(engine.dir, escalateDecision(r, res.summary || ""), now);
+          next = "decision";
+        } else {
+          const target = escalatedLanderTarget(engine, runs, r);
+          jobs.push({
+            role: "lander",
+            issue: r.ref?.issue ?? res.issue ?? null,
+            pr,
+            attempt: (r.attempt ?? 1) + 1,
+            cause: r.run,
+            escalated: true,
+            ...target,
+          });
+        }
+      } else if (rt.next === "retry") {
         if ((r.attempt ?? 1) <= budget) jobs.push(jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: r.run, continuation: true }));
         else requestDecision(engine.dir, retryDecision(r, `reported failed again: ${res.summary || "no summary"}`), now);
       }
-      if (r.state === "published") transition(engine.dir, r.run, "recorded", { routed: { at: new Date(now).toISOString(), next: rt.next } }, now);
-      else updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next: rt.next } }, now);
-      routed.push({ run: r.run, next: rt.next });
+      if (r.state === "published") transition(engine.dir, r.run, "recorded", { routed: { at: new Date(now).toISOString(), next } }, now);
+      else updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next } }, now);
+      routed.push({ run: r.run, next });
     } else if (["lost", "no_report", "failed"].includes(r.state)) {
       const what = r.state === "lost" ? "was lost (its agent is gone and no end was seen)" : r.state === "failed" ? `failed to start (${r.note || "no detail"})` : `ended without a report (${r.note || "checked the last turn"})`;
       sigs.push({ key: `run:${r.run}:${r.state}`, kind: "run", text: `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} ${r.role} ${r.state} (run ${r.run})`, ref: r.ref });
@@ -404,6 +463,7 @@ export async function launch(engine, job, decision, snap = null) {
   const backend = engine.backends[engine.launcher.backend];
   let record = newRun({
     repo: engine.repo, issue: job.issue, pr: job.pr, role: job.role, phase: decision.job.phase, attempt: job.attempt ?? 1,
+    ...(job.escalated ? { escalated: true } : {}),
     provider: decision.provider, model: decision.model, thinking: decision.thinking, permission: decision.permission, profile: engine.store?.active?.() ?? null,
     startedBy: { kind: "engine", cause: job.cause ?? null }, backend: { kind: backend.kind },
   }, now);

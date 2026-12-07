@@ -107,15 +107,21 @@ function landTask(job, config, snap) {
   const base = pr?.baseRefName || snap?.defaultBranch || "the default branch";
   const ok = approvalOf(pr, config.maintainers);
   const lock = `apm-flow merge-lock release --pr ${job.pr}`;
+  const intro = job.escalated
+    ? `You are the escalated lander for ${target(job)}, running on the implementer's model to handle a large rebase. Landing only merges and cleans up; deploying is a separate flow.`
+    : `You are the lander for ${target(job)}. Landing only merges and cleans up; deploying is a separate flow.`;
+  const rebaseStep = job.escalated
+    ? `4. If origin/${base} moved, \`git rebase origin/${base}\`. You are already running on the implementer's model, so you may resolve more than 5 mechanical conflicts where both sides can be kept and nothing else changes (do not hand back \`escalate\` for file count alone); if any conflict needs a behavioral decision, \`git rebase --abort\`, run \`${lock}\`, and hand back \`needs-user\`. Run the tests. A change beyond the rebase is not merged: push it with a lease, post \`<!-- apm:awaiting-approval -->\` listing it, and hand back \`awaiting-approval\`.`
+    : `4. If origin/${base} moved, \`git rebase origin/${base}\`. If more than 5 files conflict, do not resolve them: \`git rebase --abort\`, run \`${lock}\`, and hand back \`escalate\` listing the conflicted file count and paths in your details/summary so the engine automatically starts an escalated lander on the implementer's model. Otherwise resolve a conflict only when both sides can be kept and nothing else changes; if it needs a decision, \`git rebase --abort\`, run \`${lock}\`, and hand back \`needs-user\`. Run the tests. A change beyond the rebase is not merged: push it with a lease, post \`<!-- apm:awaiting-approval -->\` listing it, and hand back \`awaiting-approval\`.`;
   return [
-    `You are the lander for ${target(job)}. Landing only merges and cleans up; deploying is a separate flow.`,
+    intro,
     // Said plainly, so a provider's permission check sees who authorized the merge (landing.md).
     `${ok?.by || "A maintainer"} approved PR #${job.pr}${ok ? ` at ${ok.sha}` : ""}; that approval authorizes you to merge it.`,
     "",
     `1. You are in this ${job.issue ? "issue" : "PR"}'s worktree, which may be behind the PR. \`git status --porcelain\` must print nothing. \`git fetch origin\`, then \`git reset --hard origin/${branch}\`.`,
     `2. Check the approval: origin/${branch} is a commit a maintainer approved (an Approve review on that commit, or a maintainer's \`/approve\` newer than it), and no maintainer asked for a change after it. Otherwise do not merge: hand back \`awaiting-approval\` when the head moved, else \`needs-user\`.`,
     `3. \`apm-flow merge-lock acquire --pr ${job.pr}\`. Exit 3: hand back \`failed\`. From here on, run \`${lock}\` whenever this run ends, merged or not.`,
-    `4. If origin/${base} moved, \`git rebase origin/${base}\`. If more than 5 files conflict, do not resolve them: \`git rebase --abort\`, run \`${lock}\`, and hand back \`needs-user\` listing the conflicted files so the original implementer is called back to land or a lander is started with the implementer's model. Otherwise resolve a conflict only when both sides can be kept and nothing else changes; if it needs a decision, \`git rebase --abort\`, run \`${lock}\`, and hand back \`needs-user\`. Run the tests. A change beyond the rebase is not merged: push it with a lease, post \`<!-- apm:awaiting-approval -->\` listing it, and hand back \`awaiting-approval\`.`,
+    rebaseStep,
     `5. If the rebase moved the head, \`git push --force-with-lease=${branch}:<approved commit> origin HEAD:${branch}\`. Pass \`apm-flow ci ${job.pr}\`, then \`gh pr merge ${job.pr} --squash --match-head-commit <head>\` (no \`--delete-branch\`). A pushed rebase that cannot merge: post \`<!-- apm:awaiting-approval -->\` and hand back \`awaiting-approval\`.`,
     `6. Clean up: \`git push origin --delete ${branch}\` if the branch is still there${job.issue ? `; close issue #${job.issue} if the merge did not, then remove its state label` : ""}. Leave the worktree and the agents to the engine.`,
     `7. \`${lock}\`, then hand back \`done\`.`,

@@ -52,6 +52,25 @@ test("admit: landers never wait for another landing; dependencies and deferrals 
   assert.equal(stdLand.thinking, "medium");
   assert.match(admit({ role: "lander", issue: 9, pr: 41 }, ctxOf({ held: [{ issue: 41, pr: null, reason: "provider decision" }] })).reasons.join(), /held: #41/);
   assert.match(admit({ role: "verifier", issue: 9 }, ctxOf()).reasons.join(), /pr is required/);
+
+  // Escalated lander: allows implementer providers and resolves via implementer modelChoice (or preserves explicit model/effort).
+  const splitCfg = { ...config, dispatch: { ...config.dispatch, roles: { implementer: ["claude"], lander: ["codex"] } } };
+  const escExplicit = admit({ role: "lander", issue: 9, pr: 41, escalated: true, provider: "claude", model: "opus", effort: "high" }, ctxOf({ config: splitCfg, issue: { labels: ["Size:L"], body: "" } }));
+  assert.equal(escExplicit.ok, true, escExplicit.reasons.join("; "));
+  assert.equal(escExplicit.provider, "claude");
+  assert.equal(escExplicit.model, "opus");
+  assert.equal(escExplicit.thinking, "high");
+  // Explicit effort: null preserves null thinking (does not inherit light-tier lander effort).
+  const escNullEffort = admit({ role: "lander", issue: 9, pr: 41, escalated: true, provider: "claude", model: "sonnet", effort: null }, ctxOf({ config: splitCfg }));
+  assert.equal(escNullEffort.ok, true);
+  assert.equal(escNullEffort.model, "sonnet");
+  assert.equal(escNullEffort.thinking, null);
+  // Without explicit model/effort, escalated lander uses implementer modelChoice for the issue.
+  const escFallback = admit({ role: "lander", issue: 9, pr: 41, escalated: true }, ctxOf({ config: splitCfg, issue: { labels: ["Size:L"], body: "" } }));
+  assert.equal(escFallback.ok, true, escFallback.reasons.join("; "));
+  assert.equal(escFallback.provider, "claude");
+  assert.equal(escFallback.model, "opus");
+  assert.equal(escFallback.thinking, "high");
 });
 
 test("admit: provider policy, quota fallback, a named provider is never swapped, --force ignores quota", () => {
