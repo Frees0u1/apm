@@ -1,0 +1,44 @@
+// Every command the workflow mandates for a role is allowed, and what no role may do is denied (design 7.5).
+import assert from "node:assert/strict";
+import test from "node:test";
+import { explain } from "../workflow/lib/explain.mjs";
+import { FORBIDDEN, MANDATED } from "../workflow/lib/named-commands.mjs";
+
+const base = { config: { commands: { test: "npm test", setup: "npm ci" }, root: "/r" }, cwd: "/r/.worktrees/issue-5", state: "/s" };
+
+test("rules: every command the workflow mandates for a role is allowed", () => {
+  const gaps = [];
+  for (const [role, commands] of Object.entries(MANDATED)) for (const command of commands) {
+    const e = explain({ ...base, role, command });
+    if (e.decision !== "allow") gaps.push(`${role}: ${command} -> ${e.decision} (${e.rule})`);
+  }
+  assert.deepEqual(gaps, []);
+});
+
+test("rules: what no role may do is denied, by the rule that says so", () => {
+  const holes = [];
+  for (const [role, commands] of Object.entries(FORBIDDEN)) for (const command of commands) {
+    const e = explain({ ...base, role, command });
+    if (e.decision !== "deny") holes.push(`${role}: ${command} -> ${e.decision} (${e.rule})`);
+  }
+  assert.deepEqual(holes, []);
+  for (const role of ["verifier", "reviewer", "planner"]) assert.equal(explain({ ...base, role, tool: "Edit", input: { file_path: "/r/.worktrees/issue-5/a.js" } }).decision, "deny", role);
+});
+
+test("doctor: rules.gaps names a gap, provider.confine a native bypass and an unattended-allow", async () => {
+  const { rulesGapsCheck, providerConfineCheck } = await import("../workflow/lib/doctor.mjs");
+  const config = { ...base.config, dispatch: { provider: "claude" } };
+  const ok = rulesGapsCheck(config, { cwd: base.cwd, state: "/s" });
+  assert.deepEqual([ok.ok, ok.level], [true, "warn"]);
+  // A policy without gh-write leaves every command that comments or opens a PR denied for the implementer: a gap.
+  const narrowed = { ...config, permissions: { policies: { implement: ["read", "test", "write", "git", "push", "gh-read"] } } };
+  const gap = rulesGapsCheck(narrowed, { cwd: base.cwd, state: "/s" });
+  assert.equal(gap.ok, false);
+  assert.match(gap.detail, /implementer/);
+  // The configured test command is allowed as a test, whatever it is.
+  assert.equal(rulesGapsCheck({ ...config, commands: { test: "make check" } }, { cwd: base.cwd, state: "/s" }).ok, true);
+  const c = providerConfineCheck({ ...config, dispatch: { provider: "claude" } }, { runs: [{ run: "r1", role: "implementer", ref: { issue: 5 }, bypass: "full-access" }], entries: [{ id: "u1", kind: "unattended-allow", role: "implementer", until: "2026-12-08T00:00:00Z" }] });
+  assert.equal(c.ok, false);
+  assert.match(c.detail, /run r1 \(implementer #5\) is in native full-access/);
+  assert.match(c.detail, /unattended-allow u1 for every implementer/);
+});

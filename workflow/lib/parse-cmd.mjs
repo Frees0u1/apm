@@ -1,0 +1,188 @@
+// A small, dependency-free POSIX shell lexer for the permission broker (docs/architecture-v2/07-permissions-design.md
+// section 7.2). It turns a command line into a tree the broker judges part by part:
+//   { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, hasHeredoc }
+//   { kind: "pipeline" | "list", ops, parts }       `|` joins a pipeline; `&&`, `||`, `;`, a newline or `&` a list
+// Single quotes are literal; in double quotes only an unescaped `$(` or backtick substitutes; an unquoted `{a,b}` is a
+// brace expansion. Anything the lexer cannot read (an unterminated quote, a subshell) answers `null`: the broker then
+// leaves the line pending instead of guessing.
+
+const OPS = ["&&", "||", "|&", "|", ";", "&", "\n"];
+const REDIRECT = /^(\d*|&)(>>?|<)(&\d+|)$/;
+
+// Split a line into words and operators. A word keeps what the shell would pass: quotes removed, escapes resolved.
+function lex(src) {
+  const tokens = [];
+  let word = null;
+  const flags = { sub: false, brace: false };
+  const push = () => {
+    if (word !== null) tokens.push({ word, ...flags });
+    word = null;
+    flags.sub = flags.brace = false;
+  };
+  const add = (s) => (word = (word ?? "") + s);
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === "'") {
+      const end = src.indexOf("'", i + 1);
+      if (end < 0) return null;
+      add(src.slice(i + 1, end));
+      i = end;
+    } else if (c === '"') {
+      add("");
+      for (i++; i < src.length && src[i] !== '"'; i++) {
+        if (src[i] === "\\" && i + 1 < src.length && '"\\$`\n'.includes(src[i + 1])) add(src[++i] === "\n" ? "" : src[i]);
+        else if (src[i] === "`" || (src[i] === "$" && src[i + 1] === "(")) { flags.sub = true; add(src[i]); }
+        else add(src[i]);
+      }
+      if (src[i] !== '"') return null;
+    } else if (c === "\\") {
+      if (i + 1 >= src.length) return null;
+      if (src[i + 1] !== "\n") add(src[i + 1]);
+      i++;
+    } else if (c === "`" || (c === "$" && src[i + 1] === "(")) {
+      flags.sub = true;
+      add(c);
+    } else if (c === " " || c === "\t") {
+      push();
+    } else if (c === "(" || c === ")") {
+      return null;
+    } else if (c === ">" || c === "<") {
+      // A redirection: an fd number or `&` just before it belongs to it; `>&2`, `2>&1` and `<<` stay one token.
+      let op = c;
+      while (src[i + 1] === c || (src[i + 1] === "&" && op.length === 1 && c === ">")) op += src[++i];
+      if (/^\d+$/.test(word ?? "") || word === "&") { op = word + op; word = null; } else push();
+      while (/\d/.test(src[i + 1] || "") && op.endsWith("&")) op += src[++i];
+      tokens.push({ op });
+    } else if (c === "&" && src[i + 1] === ">") {
+      push();
+      word = "&"; // the `>` branch joins it: `&>file` and `&>>file` write a file
+    } else {
+      const op = OPS.find((o) => src.startsWith(o, i));
+      if (op) {
+        push();
+        tokens.push({ op });
+        i += op.length - 1;
+      } else {
+        if (c === "{" ) flags.brace ||= /^\{[^}\s]*,[^}\s]*\}/.test(src.slice(i));
+        add(c);
+      }
+    }
+  }
+  push();
+  return tokens;
+}
+
+const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+// Words and redirections of one simple command, or null for an empty or unreadable one.
+function simple(tokens) {
+  const env = [];
+  const words = [];
+  const redirects = [];
+  let hasSubstitution = false;
+  let hasBrace = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.op) {
+      if (!REDIRECT.test(t.op) && t.op !== "<<" && t.op !== "<<<" && !/^\d*<<-?$/.test(t.op)) return null;
+      const target = tokens[i + 1];
+      if (/&\d+$/.test(t.op)) { redirects.push({ op: t.op, target: null }); continue; }
+      if (!target || target.op) return null;
+      redirects.push({ op: t.op, target: target.word });
+      hasSubstitution ||= target.sub;
+      i++;
+      continue;
+    }
+    hasSubstitution ||= t.sub;
+    if (!words.length && ASSIGN.test(t.word)) {
+      const eq = t.word.indexOf("=");
+      env.push({ name: t.word.slice(0, eq), value: t.word.slice(eq + 1) });
+      continue;
+    }
+    // Brace expansion matters only for a word the shell would expand: it was flagged as unquoted by the lexer.
+    hasBrace ||= t.brace;
+    words.push(t.word);
+  }
+  if (!words.length) return env.length ? { kind: "simple", words, env, redirects, hasSubstitution, hasBrace } : null;
+  return { kind: "simple", words, env, redirects, hasSubstitution, hasBrace };
+}
+
+// Heredoc bodies are stdin text: cut them out before lexing, noting whether the delimiter was quoted (literal body).
+function cutHeredocs(src) {
+  const bodies = [];
+  const lines = src.split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = /<<-?\s*(['"]?)([A-Za-z_][\w-]*)\1/.exec(lines[i]);
+    out.push(m ? lines[i].replace(m[0], "<<HEREDOC") : lines[i]);
+    if (!m) continue;
+    const body = [];
+    let j = i + 1;
+    while (j < lines.length && lines[j].trim() !== m[2]) body.push(lines[j++]);
+    if (j >= lines.length) return null;
+    bodies.push({ quoted: m[1] !== "", text: body.join("\n") });
+    i = j;
+  }
+  return { src: out.join("\n"), bodies };
+}
+
+export function parseCommand(src) {
+  const cut = cutHeredocs(String(src));
+  if (!cut) return null;
+  const tokens = lex(cut.src.replace(/<<HEREDOC/g, "<< HEREDOC"));
+  if (!tokens) return null;
+  const parts = [];
+  const ops = [];
+  let cur = [];
+  const flush = () => {
+    const s = simple(cur);
+    cur = [];
+    return s;
+  };
+  for (const t of tokens) {
+    if (t.op && OPS.includes(t.op)) {
+      const s = flush();
+      if (!s) { if (t.op === "\n" || t.op === ";") continue; return null; }
+      parts.push(s);
+      ops.push(t.op);
+    } else cur.push(t);
+  }
+  const last = flush();
+  if (last) parts.push(last);
+  else if (ops.length && ops.at(-1) !== "&" && ops.at(-1) !== ";" && ops.at(-1) !== "\n") return null;
+  if (!parts.length) return null;
+  const heredocSub = cut.bodies.some((b) => !b.quoted && /`|\$\(/.test(b.text));
+  for (const p of parts) if (heredocSub) p.hasSubstitution = true;
+  const list = ops.slice(0, parts.length - 1);
+  const kind = parts.length === 1 ? "simple" : list.every((o) => o === "|" || o === "|&") ? "pipeline" : "list";
+  return kind === "simple" ? parts[0] : { kind, ops: list, parts };
+}
+
+// The simple commands of a tree, in order.
+export const simples = (tree) => (!tree ? [] : tree.kind === "simple" ? [tree] : tree.parts.flatMap(simples));
+
+// A redirection that writes to a file other than /dev/null (an fd duplicate such as 2>&1 writes nothing).
+export const fileWrites = (s) => s.redirects.filter((r) => r.target != null && />/.test(r.op) && r.target !== "/dev/null");
+export const fileReads = (s) => s.redirects.filter((r) => r.target != null && r.op === "<");
+
+// The words of a simple command with git's safe global options removed (`git -C dir status`, `git --no-pager log`),
+// so `git log` is recognised however it is written. `-c k=v` stays refused: it can run a program. Returns
+// { words, dir } or null for a refused option.
+export function stripGitGlobals(words) {
+  if (words[0] !== "git") return { words, dir: null };
+  let dir = null;
+  const rest = [];
+  let i = 1;
+  for (; i < words.length; i++) {
+    const w = words[i];
+    if (w === "--no-pager" || w === "--no-optional-locks" || w === "-P") continue;
+    if (w === "-C" && words[i + 1] != null) { dir = words[++i]; continue; }
+    if (w === "-c") return null;
+    break;
+  }
+  rest.push("git", ...words.slice(i));
+  return { words: rest, dir };
+}
+
+// Variables a command may carry in front of it: they change nothing the broker must see.
+export const SAFE_ENV = /^(GIT_EDITOR|GIT_SEQUENCE_EDITOR|EDITOR|VISUAL|CI|NO_COLOR|FORCE_COLOR|TERM|TZ|LANG|LC_[A-Z]+)$/;

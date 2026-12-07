@@ -17,7 +17,7 @@ import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { attentionRuns } from "../workflow/lib/engine/cli.mjs";
 import { lostRunsFromLedger } from "../workflow/lib/config/migrate.mjs";
-import { acquireLease, engineStale, enqueueJobs, GONE_GRACE_MS, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick } from "../workflow/lib/engine/tick.mjs";
+import { acquireLease, engineStale, enqueueJobs, GONE_GRACE_MS, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick, brokerPass } from "../workflow/lib/engine/tick.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -781,4 +781,86 @@ test("tick: Backlog promotion respects PendingPick capacity, quota, pause/drain,
     const t2 = await tick(engine);
     assert.deepEqual(t2.promoted, []);
   }
+});
+
+test("broker pass: requests are answered from local state with no GitHub call, and a tick brokers before its snapshot (design 7.3)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const run = (await tick(engine)).started[0].run;
+  const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
+  mem.ask(run, bash("p1", "npm test"));
+  mem.ask(run, bash("p2", "npm view left-pad version"));
+  let refreshed = 0;
+  const local = { ...engine, github: { refresh: () => (refreshed++, null) } };
+  const r = await brokerPass(local);
+  assert.deepEqual(r, { runs: 1, pending: 1 });
+  assert.equal(refreshed, 0);
+  assert.deepEqual(mem.sent.filter((s) => s.permission).map((s) => [s.permission, s.response.behavior]), [["p1", "allow"]]);
+  // A tick runs the broker first: a request that arrived is answered even when GitHub then fails.
+  mem.ask(run, bash("p3", "git status"));
+  advance(30_000);
+  const order = [];
+  const failing = { ...engine, github: { refresh: () => (order.push(mem.sent.filter((s) => s.permission).length), Promise.reject(new Error("GitHub is down"))) } };
+  const res = await tick(failing);
+  assert.equal(order[0], 2, "p3 was answered before the snapshot");
+  assert.ok(res.errors.some((e) => e.step === "snapshot"));
+  assert.equal(runs.readRun(dir, run).state, "waiting");
+});
+
+test("unattended-allow settles what would wait, never a deny; a hand-switched full-access mode is flagged (design 7.4)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: dir, XDG_STATE_HOME: dir, HOME: "/nonexistent" }, now: engine.now });
+  const run = (await tick(engine)).started[0].run;
+  const eng = { ...engine, store };
+  const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
+  mem.ask(run, bash("p1", "npm view react version"));
+  await brokerPass(eng);
+  assert.equal(mem.sent.filter((s) => s.permission).length, 0, "pending without the entry");
+  store.addRuntime({ kind: "unattended-allow", run, until: new Date(Date.parse("2026-12-06T11:00:00Z")).toISOString(), reason: "overnight", by: "alice" });
+  mem.ask(run, bash("p2", "git push origin main"));
+  mem.ask(run, bash("p3", "npm view left-pad version"));
+  advance(1000);
+  await brokerPass(eng);
+  const answers = Object.fromEntries(mem.sent.filter((s) => s.permission).map((s) => [s.permission, s.response.behavior]));
+  assert.deepEqual(answers, { p1: "allow", p2: "deny", p3: "allow" }, "the pending request is re-decided; Tier 0 still denies");
+  // A hand-switched native bypass mode is recorded on the run, and cleared when it is switched back.
+  mem.byRun(run).modeId = "full-access";
+  await brokerPass(eng);
+  assert.equal(runs.readRun(dir, run).bypass, "full-access");
+  assert.ok(readEvents(dir, { kind: "permission.bypass_detected" }).length === 1);
+  mem.byRun(run).modeId = "accept-edits";
+  await brokerPass(eng);
+  assert.equal(runs.readRun(dir, run).bypass, null);
+});
+
+test("measured asking: waitMs on every resolution, a notification at askTimeout, a lost run at askTimeoutFatal, asks per merged PR (design 7.6)", async (t) => {
+  const { askTimeouts, askStats } = await import("../workflow/lib/engine/asktimeout.mjs");
+  const notified = [];
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const eng = { ...engine, config: { ...config, notify: ["notify-send", "{title}", "{message}"], permissions: { askTimeout: "5m", askTimeoutFatal: "60m" } } };
+  const run = (await tick(eng)).started[0].run;
+  const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
+  mem.ask(run, bash("p1", "npm view left-pad version"));
+  await brokerPass(eng);
+  assert.deepEqual(await askTimeouts(eng, { backend: mem }), { notified: [], failed: [] });
+  advance(6 * 60_000);
+  const soft = await askTimeouts(eng, { backend: mem });
+  assert.deepEqual(soft.notified.map((n) => [n.request, n.waitMs]), [["p1", 6 * 60_000]]);
+  assert.deepEqual((await askTimeouts(eng, { backend: mem })).notified, [], "notified once");
+  assert.ok(readEvents(dir, { kind: "permission.notify" }).length === 1);
+  // The maintainer answers in Paseo: the resolution carries how long the request waited.
+  mem.answer(run, "p1");
+  await brokerPass(eng);
+  assert.deepEqual(readEvents(dir, { kind: "permission.resolved" }).map((e) => [e.resolution, e.waitMs]), [["paseo", 6 * 60_000]]);
+  // A request nobody answers for an hour ends the run as lost, with the subject in its note.
+  mem.ask(run, bash("p2", "npm view react version"));
+  await brokerPass(eng);
+  advance(61 * 60_000);
+  const hard = await askTimeouts(eng, { backend: mem });
+  assert.equal(hard.failed.length, 1);
+  assert.equal(runs.readRun(dir, run).state, "lost");
+  assert.match(runs.readRun(dir, run).note, /permission ask timed out after 60m: npm view react version/);
+  const rows = askStats(dir);
+  assert.equal(rows[0].asks, 2);
+  assert.equal(rows[0].waitTotalMs, 6 * 60_000 + 61 * 60_000);
+  void notified;
 });

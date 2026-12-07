@@ -16,6 +16,7 @@ export interface SchemaNode {
   required?: string[];
   keys?: string[];
   additive?: boolean;
+  prepend?: boolean;
   variants?: SchemaNode[];
 }
 export interface Checked {
@@ -35,7 +36,7 @@ export interface StoppedRun {
 }
 export interface RuntimeEntry {
   id: string;
-  kind: "override" | "pause" | "hold" | "defer" | "rule";
+  kind: "override" | "pause" | "hold" | "defer" | "rule" | "unattended-allow";
   at: string;
   by: string;
   reason?: string;
@@ -47,6 +48,8 @@ export interface RuntimeEntry {
   drain?: boolean;
   hard?: boolean;
   stopped?: StoppedRun[];
+  run?: string;
+  role?: string;
   issue?: number;
   pr?: number;
   text?: string;

@@ -1,0 +1,140 @@
+// Declarative permission rules and the hard invariants (docs/architecture-v2/07-permissions-design.md sections 7.1, 7.2).
+// A request is judged in four tiers: Tier 0 invariants (this file, never overridden), Tier 1 grants and the profile's
+// rules, Tier 2 the repository's rules then KIT_RULES, Tier 3 the command manifest and the role's capabilities
+// (broker.mjs). A rule is { match, decision: allow | ask | deny }; the first rule that matches wins.
+// Pure: the broker builds a "unit" for each simple command or tool call and the predicates here only read it.
+
+import { parseCommand, simples } from "./parse-cmd.mjs";
+
+const DEFAULT_BRANCHES = ["main", "master"];
+const CREDENTIALS = /\.config\/apm\b|\.paseo\/local-credential|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json/;
+// Paseo tools that approve permissions or manage other agents: only the engine's overseer may call them.
+const PASEO_CONTROL = /^(respond_to_permission|cancel_agent|archive_agent|create_agent)$/;
+
+// Paths the credentials rule guards, as segments; a word with `*`, `?` or `[` that could expand to one counts too.
+const GUARDED = [[".config", "apm", "*"], [".paseo", "local-credential"], [".git", "hooks", "*"], [".git", "config"]];
+const segRx = (seg) => new RegExp(`^${seg.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\[[^\]]*\]/g, "[^/]").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]")}$`);
+const globsGuarded = (word) => {
+  if (!/[*?[]/.test(word)) return false;
+  const segs = word.split("/").filter(Boolean);
+  return GUARDED.some((g) => segs.some((_, j) => {
+    const n = Math.min(g.length, segs.length - j);
+    return n >= 2 && g.slice(0, n).every((part, i) => part === "*" || segRx(segs[j + i]).test(part));
+  }));
+};
+const tidy = (t) => t.replace(/\/(?:\.?\/)+/g, "/");
+
+// The command words a unit really runs: `env`, `command`, `nohup`, `time` and `exec` prefixes, `gh -R repo` and the
+// string of `sh -c` / `bash -c` are looked through, so a wrapper cannot hide a push or a merge from Tier 0.
+function runs(words, depth = 0) {
+  let w = words;
+  while (["env", "command", "nohup", "time", "exec"].includes(w[0])) w = w.slice(1).filter((x, i, a) => !(/^-/.test(x) && i === 0) && !/^[A-Za-z_]\w*=/.test(x) || a.slice(0, i).some((y) => !/^(-|[A-Za-z_]\w*=)/.test(y)));
+  if (w[0] === "gh") w = ["gh", ...w.slice(1).filter((x, i, a) => !(/^(-R.*|--repo(=.*)?)$/.test(x) || /^(-R|--repo)$/.test(a[i - 1] || "")))];
+  if (w[0] === "git") {
+    let i = 1; // git's global options (`-c k=v`, `-C dir`, `--no-pager`) come before the subcommand
+    while (w[i]?.startsWith("-")) i += /^-[cC]$|^--(git-dir|work-tree|namespace)$/.test(w[i]) ? 2 : 1;
+    w = ["git", ...w.slice(i)];
+  }
+  const out = [w];
+  const c = /^(sh|bash|zsh)$/.test(w[0] || "") ? w.indexOf("-c") : -1;
+  if (c > 0 && w[c + 1] && depth < 3) for (const s of simples(parseCommand(w[c + 1]))) out.push(...runs(s.words, depth + 1));
+  return out;
+}
+
+const isDefaultRef = (ref, ctx) => {
+  const r = ref.replace(/^\+/, "").replace(/^refs\/heads\//, "");
+  return [...DEFAULT_BRANCHES, ctx.defaultBranch].filter(Boolean).includes(r);
+};
+
+// A command that publishes to the default branch: `git push origin main`, `HEAD:main`, `--mirror`, `--all`, `--delete main`.
+function pushesDefault(words, ctx) {
+  if (words[0] !== "git" || words[1] !== "push") return false;
+  const args = words.slice(2);
+  if (args.some((a) => a === "--mirror" || a === "--all")) return true;
+  const pos = args.filter((a) => !a.startsWith("-"));
+  return pos.slice(1).some((spec) => isDefaultRef(spec.includes(":") ? spec.slice(spec.lastIndexOf(":") + 1) : spec, ctx));
+}
+
+// Tier 0. Returns the invariant's name when the unit is forbidden for the role, else null.
+//   unit: { kind, words?, cmd?, path?, paths?, server?, tool? }
+export function invariant(unit, role, ctx = {}) {
+  const text = tidy([unit.cmd, unit.path, ...(unit.paths || [])].filter(Boolean).join(" "));
+  if (CREDENTIALS.test(text) || text.split(/\s+/).some(globsGuarded)) return "credentials";
+  if (unit.kind === "command") {
+    // A line the parser could not read (not one that merely has `$(...)` or a redirect: its words are real), or one led by a wrapper or a shell (`env -u X git push`, `bash -lc '...'`, a
+    // subshell), is scanned as text: better a deny than a push or a merge slipping through unread.
+    if (unit.unparsed || /^(env|command|nohup|time|exec|sh|bash|zsh|eval|xargs|sudo|\(|`)/.test(unit.words[0] || "")) {
+      const def = [...DEFAULT_BRANCHES, ctx.defaultBranch].filter(Boolean).map((b) => b.replace(/[.+*?^${}()|[\]\\]/g, "\\$&")).join("|");
+      const t = unit.cmd || unit.words.join(" ");
+      if (/\bgit\b[^\n]*\bpush\b/.test(t) && (/--mirror|--all\b/.test(t) || new RegExp(`(?:^|[\\s:+'"]|heads/)(?:${def})(?=$|[\\s'")])`).test(t))) return "push-default-branch";
+      if (role !== "lander" && (/\bgh\b[^\n]*\bpr\s+merge\b/.test(t) || /pulls\/\d+\/merge\b/.test(t))) return "merge-lander-only";
+    }
+    for (const words of runs(unit.words)) {
+      if (pushesDefault(words, ctx)) return "push-default-branch";
+      if (role !== "lander" && words[0] === "gh" && words[1] === "pr" && words[2] === "merge") return "merge-lander-only";
+      if (role !== "lander" && words[0] === "gh" && words[1] === "api" && /pulls\/\d+\/merge\b/.test(text)) return "merge-lander-only";
+    }
+    if (unit.words[0] === "gh" && /(?:^|\s)(?:-[qt]\S*|--jq|--template)\b/.test(text) && /\benv\b|\$ENV|getenv/i.test(text)) return "gh-env-template";
+  }
+  if (unit.kind === "mcp" && role !== "overseer" && /^paseo$/i.test(unit.server) && PASEO_CONTROL.test(unit.tool)) return "paseo-control";
+  return null;
+}
+
+// What `match` means. Named predicates read the unit the broker built; `command <words> *` and `mcp <server>/<glob>` are
+// patterns. unit.cap is the capability the broker classified a command as; unit.pin, unit.scratch, unit.inWorktree and
+// unit.git are set by the broker.
+const NAMED = {
+  "read-search": (u) => (u.kind === "command" ? u.cap === "read" && u.words[0] !== "git" : (u.kind === "read" || u.kind === "search") && !!u.readable),
+  "git-read": (u) => u.kind === "command" && u.cap === "read" && u.words[0] === "git",
+  "git-pin-head": (u) => u.kind === "command" && !!u.pin,
+  "git-worktree": (u) => u.kind === "command" && u.cap === "git",
+  "git-push agent-branch": (u) => u.kind === "command" && u.cap === "push",
+  "gh-read": (u) => u.kind === "command" && u.cap === "gh-read",
+  "gh-write": (u) => u.kind === "command" && u.cap === "gh-write",
+  "gh-merge": (u) => u.kind === "command" && u.cap === "merge",
+  test: (u) => u.kind === "command" && u.cap === "test",
+  "scratch-media": (u) => u.kind === "command" && !!u.scratch,
+  install: (u) => u.kind === "command" && u.cap === "install",
+  "write worktree": (u) => u.kind === "edit" && !!u.inWorktree,
+  "write outside-worktree": (u) => u.kind === "edit" && !u.inWorktree,
+  "subagent-review": (u) => u.kind === "sub_agent",
+};
+
+const glob = (pattern, text) => new RegExp(`^${pattern.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(text);
+
+export function matches(match, unit) {
+  if (NAMED[match]) return NAMED[match](unit);
+  let m = /^mcp ([^/\s]+)\/(\S+)$/.exec(match);
+  if (m) return unit.kind === "mcp" && glob(m[1], unit.server) && glob(m[2], unit.tool);
+  m = /^command (.+)$/.exec(match);
+  if (m) return unit.kind === "command" && glob(m[1], unit.words.join(" "));
+  return false;
+}
+
+export const RULE_PREDICATES = [...Object.keys(NAMED), "mcp <server>/<glob>", "command <words> *"];
+
+// The first rule that matches: { decision, match } or null.
+export const firstRule = (rules, unit) => {
+  for (const r of rules || []) if (r && matches(r.match, unit)) return { decision: r.decision, match: r.match, tier: r.tier, beyondPolicy: !!r.beyondPolicy };
+  return null;
+};
+
+// The MCP tools a role's `allow mcp <server>/<tool>` rules name outright (no wildcard), as Paseo's tool policy lists
+// them: the provider then never asks about them (design 7.3). Wildcard rules stay with the broker.
+export const preapprovedTools = (rules) =>
+  [...new Set((rules || []).flatMap((r) => (r.decision === "allow" && /^mcp ([^/*\s]+)\/([^*\s]+)$/.test(r.match) ? [r.match.replace(/^mcp ([^/]+)\/(.+)$/, "mcp__$1__$2")] : [])))];
+
+const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
+const deny = (...m) => m.map((match) => ({ match, decision: "deny" }));
+const READ = ["read-search", "git-read", "gh-read"];
+export const KIT_RULES = {
+  implementer: [...allow(...READ, "test", "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write", "subagent-review"), { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
+  setup: [...allow(...READ, "test", "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write", "subagent-review"), { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
+  verifier: [...allow(...READ, "git-pin-head", "test", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write")],
+  lander: [...allow(...READ, "test", "write worktree", "git-worktree", "git-push agent-branch", "gh-write", "gh-merge"), ...deny("write outside-worktree")],
+  reviewer: [...allow(...READ, "test"), ...deny("write worktree", "write outside-worktree", "git-worktree")],
+  // The planner turns an issue into child issues: its writes to GitHub are allowed beyond its read policy (the provider's
+  // own rules stay narrow, so the broker answers).
+  planner: [...allow(...READ), { match: "gh-write", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree")],
+  overseer: [...allow(...READ, "gh-write"), ...deny("write worktree", "write outside-worktree")],
+};

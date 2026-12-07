@@ -58,6 +58,7 @@ export function describeEntry(e) {
     : e.kind === "defer" ? `#${e.issue} deferred`
     : e.kind === "hold" ? `${e.pr ? `PR #${e.pr}` : `#${e.issue}`} held`
     : e.kind === "rule" ? `rule: ${e.text}`
+    : e.kind === "unattended-allow" ? `unattended-allow for ${e.run ? `run ${e.run}` : `every ${e.role}`} (the broker approves what is not denied)`
     : e.kind;
   return `${e.id}  ${what}${until}  (${e.by}${e.reason ? `: ${e.reason}` : ""})`;
 }

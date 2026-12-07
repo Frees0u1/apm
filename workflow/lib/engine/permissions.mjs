@@ -7,6 +7,7 @@
 // alwaysAllow(), which writes a grant into permissions.yml (applied under every profile).
 import { decide, normalize, patternFor } from "../broker.mjs";
 import os from "node:os";
+import { waitMsOf } from "./asktimeout.mjs";
 import { rolePolicy } from "../policy.mjs";
 import { kitReadPaths } from "../skills.mjs";
 import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
@@ -20,6 +21,9 @@ export function runFor(dir, { run = null, agentId = null } = {}) {
   return null;
 }
 
+// Whether an active unattended-allow runtime entry covers the run (by run id or by role).
+const unattendedFor = (engine, r) => (engine.store?.runtime?.({ kind: "unattended-allow" }) ?? []).some((e) => (e.run ? e.run === r.run : e.role === r.role));
+
 const label = (r) => `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : r.ref?.issue ? `#${r.ref.issue}` : r.role} ${r.role}`;
 
 // engine: { dir, config, store?, now() }; target: { run } or { agentId }; request: the Paseo AgentPermissionRequest;
@@ -29,7 +33,7 @@ const label = (r) => `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}
 // Returns the broker's decision ({ decision, rule, response, ... }); an unknown run is pending ("not an APM run").
 // The broker's decision for run r, with no side effects.
 const decideFor = (engine, r, request, ctx) =>
-  decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: engine.store ? engine.store.grants() : [], request, ctx: { commands: engine.config?.commands, state: engine.dir, home: os.homedir(), kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], ...ctx } });
+  decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: engine.store ? engine.store.grants() : [], request, ctx: { unattended: unattendedFor(engine, r), commands: engine.config?.commands, rules: engine.config?.permissions?.rules?.[r.role], state: engine.dir, home: os.homedir(), kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], ...ctx } });
 
 export function onPermission(engine, target, request, ctx = {}) {
   const now = engine.now ? engine.now() : Date.now();
@@ -67,7 +71,7 @@ export async function brokerRequests(engine, r, agent, backend) {
   const asked = {};
   let left = 0;
   for (const q of requests) {
-    const prior = r.permissions?.[q.id];
+    const prior = (readRun(engine.dir, r.run) ?? r).permissions?.[q.id];
     if (prior === "pending") {
       // Decided again every tick: a grant added since, or a newer broker, may settle it without the maintainer.
       const again = decideFor(engine, r, q, { worktree: r.cwd ?? null, repo: engine.config?.root ?? null });
@@ -75,7 +79,7 @@ export async function brokerRequests(engine, r, agent, backend) {
         try {
           await backend.respondToPermission(r.backend, q.id, again.response);
           decided[q.id] = again.decision;
-          appendEvent(engine.dir, { kind: "permission", run: r.run, request: q.id, decision: again.decision, rule: again.rule, subject: again.subject, again: true }, engine.now());
+          appendEvent(engine.dir, { kind: "permission", run: r.run, request: q.id, decision: again.decision, rule: again.rule, subject: again.subject, again: true, waitMs: waitMsOf(r.asks?.[q.id], engine.now()), resolution: "broker" }, engine.now());
           continue;
         } catch {}
       }
@@ -100,6 +104,8 @@ export async function brokerRequests(engine, r, agent, backend) {
   }
   // Without a request list (a backend that only counts them) nothing is known to be gone.
   const gone = (perms) => (listed ? Object.keys(perms || {}).filter((id) => perms[id] === "pending" && !ids.has(id)) : []);
+  // A pending request the agent no longer lists was answered in Paseo itself (or its turn was cancelled).
+  for (const id of gone(r.permissions)) appendEvent(engine.dir, { kind: "permission.resolved", run: r.run, request: id, subject: r.asks?.[id]?.subject ?? null, waitMs: waitMsOf(r.asks?.[id], engine.now()), resolution: "paseo" }, engine.now());
   if (Object.keys(decided).length || gone(r.permissions).length) {
     updateRun(engine.dir, r.run, (cur) => {
       const permissions = { ...(cur.permissions || {}) };
@@ -139,6 +145,6 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
     const { [requestId]: _answered, ...asks } = cur.asks || {};
     return { permissions: { ...(cur.permissions || {}), [requestId]: answer === "deny" ? "deny" : "approve" }, asks };
   }, engine.now());
-  appendEvent(engine.dir, { kind: "permission.answer", run, request: requestId, answer, by, subject: ask?.subject ?? null, ...(grant ? { grant: grant.id } : {}) }, engine.now());
+  appendEvent(engine.dir, { kind: "permission.answer", run, request: requestId, answer, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: `maintainer:${answer}`, ...(grant ? { grant: grant.id } : {}) }, engine.now());
   return { run, request: requestId, answer, grant };
 }

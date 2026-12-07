@@ -23,23 +23,24 @@ test("broker: inside the policy approves, clearly forbidden denies with the rule
   assert.equal(view.decision, "pending");
   assert.equal(view.response, null);
   assert.equal(ask("implementer", bash("git push origin HEAD:agent/issue-1")).decision, "approve");
-  assert.equal(ask("implementer", bash("npm test -- --grep x")).rule, "policy:implement/test");
+  assert.equal(ask("implementer", bash("npm test -- --grep x")).rule, "rule:test");
   // A verifier editing files, an implementer merging: denied, with the rule and a deny response for Paseo.
   const v = ask("verifier", edit("/r/.worktrees/issue-1/a.js"));
-  assert.deepEqual([v.decision, v.rule], ["deny", "policy:review/no-write"]);
+  assert.deepEqual([v.decision, v.rule], ["deny", "rule:write worktree"]);
   assert.equal(v.response.behavior, "deny");
-  assert.match(v.response.message, /rule policy:review\/no-write/);
+  assert.match(v.response.message, /rule rule:write worktree/);
   assert.deepEqual([ask("implementer", bash("gh pr merge 5 --squash")).decision, ask("lander", bash("gh pr merge 5 --squash")).decision], ["deny", "approve"]);
-  // An edit outside the worktree but inside the primary checkout needs `primary`, which no kit policy has.
-  assert.deepEqual([ask("implementer", edit("/r/README.md")).decision, ask("implementer", edit("/r/README.md")).rule], ["deny", "policy:implement/no-primary"]);
-  assert.equal(ask("implementer", edit("/etc/hosts")).decision, "pending");
+  // An edit outside the worktree (the primary checkout, /etc) is denied by the kit rule.
+  assert.deepEqual([ask("implementer", edit("/r/README.md")).decision, ask("implementer", edit("/r/README.md")).rule], ["deny", "rule:write outside-worktree"]);
+  assert.equal(ask("implementer", edit("/etc/hosts")).decision, "deny");
   // A capability outside the policy that is not clearly forbidden (a global install) is the maintainer's call.
   assert.equal(ask("implementer", bash("npm install -g left-pad")).decision, "pending");
   // gh api reads are gh-read; with a method or fields they write.
   assert.equal(ask("verifier", bash("gh api repos/{owner}/{repo}/pulls/5")).decision, "approve");
   assert.equal(ask("verifier", bash("gh api -X POST repos/{owner}/{repo}/issues/5/comments -f body=x")).decision, "deny");
   // Joined or hidden commands are never classified by their first command.
-  assert.equal(ask("lander", bash("git status && gh pr merge 5")).decision, "pending");
+  assert.equal(ask("implementer", bash("git status && gh pr merge 5")).decision, "deny");
+  assert.equal(ask("lander", bash("git status && gh pr merge 5")).decision, "approve");
   assert.equal(ask("verifier", bash("git log | sh")).decision, "pending");
   // Questions and plan approvals are always left for the maintainer.
   assert.equal(ask("lander", { id: "q", name: "AskUserQuestion", kind: "question", title: "Which?" }).decision, "pending");
@@ -64,9 +65,12 @@ test("broker: a grant approves what it covers, for its role (or *) and provider;
   const d = ask("implementer", bash("npm view puppeteer version"), grants);
   assert.deepEqual([d.decision, d.rule, d.grant], ["approve", "grant:grant-1", "grant-1"]);
   assert.equal(ask("verifier", bash("npm view puppeteer version"), grants).decision, "pending");
-  // grant-2 is for claude runs only; this run is CodeBuddy.
-  assert.equal(ask("implementer", bash("gh pr merge 5"), grants).decision, "deny");
-  assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants, request: bash("gh pr merge 5"), ctx }).decision, "approve");
+  // Merging is a Tier 0 invariant: no grant gives it to a role but the lander, whatever the provider.
+  assert.equal(ask("implementer", bash("gh pr merge 5"), grants).rule, "invariant:merge-lander-only");
+  assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants, request: bash("gh pr merge 5"), ctx }).decision, "deny");
+  const g3 = [{ id: "grant-3", role: "*", pattern: "npm publish *", by: "alice", at: "T", provider: "claude" }];
+  assert.equal(ask("implementer", bash("npm publish x"), g3).decision, "pending");
+  assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants: g3, request: bash("npm publish x"), ctx }).decision, "approve");
 });
 
 test("broker: the pattern Always allow records, and how requests are read", () => {
@@ -120,14 +124,17 @@ test("broker: read means the worktree, the repository and the APM state, nothing
   const askc = (role, request) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request, ctx: sctx });
   // Reading tools: inside approves, outside (App keys, the Paseo credential) waits for the maintainer.
   for (const f of ["/r/.worktrees/issue-1/a.js", "src/a.js", "/r/README.md", "/s/apm/acme/runs/x.json"]) assert.equal(askc("verifier", read(f)).decision, "approve", f);
-  for (const f of ["/home/u/.config/apm/app.pem", "/home/u/.paseo/local-credential", "../../../etc/passwd"]) assert.equal(askc("verifier", read(f)).decision, "pending", f);
+  // Credentials are a Tier 0 invariant (denied); any other outside path waits for the maintainer.
+  for (const f of ["/home/u/.config/apm/app.pem", "/home/u/.paseo/local-credential"]) assert.equal(askc("verifier", read(f)).decision, "deny", f);
+  assert.equal(askc("verifier", read("../../../etc/passwd")).decision, "pending");
   assert.equal(askc("planner", { id: "g", name: "Grep", kind: "tool", input: { pattern: "x" } }).decision, "approve");
-  assert.equal(askc("planner", { id: "g", name: "Grep", kind: "tool", input: { pattern: "x", path: "/home/u/.config/apm" } }).decision, "pending");
+  assert.equal(askc("planner", { id: "g", name: "Grep", kind: "tool", input: { pattern: "x", path: "/home/u/.config/apm" } }).decision, "deny");
   // Shell reads: every path argument must be inside; shell expansion never is.
   assert.equal(askc("verifier", bash("cat src/a.js")).decision, "approve");
   assert.equal(askc("verifier", bash('grep -rn "foo" /r/workflow')).decision, "approve");
   assert.equal(askc("verifier", bash("git diff HEAD~1 -- src")).decision, "approve");
-  for (const cmd of ["cat ~/.paseo/local-credential", "cat /home/u/.config/apm/app.pem", 'cat "$HOME/.ssh/id_rsa"', "grep -f/etc/passwd x", "grep --file=/etc/passwd x", "head ../../../etc/hosts"]) {
+  for (const cmd of ["cat ~/.paseo/local-credential", "cat /home/u/.config/apm/app.pem"]) assert.equal(askc("verifier", bash(cmd)).decision, "deny", cmd);
+  for (const cmd of ['cat "$HOME/.ssh/id_rsa"', "grep -f/etc/passwd x", "grep --file=/etc/passwd x", "head ../../../etc/hosts"]) {
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
   // Read commands that write or run something are not reads.
@@ -135,7 +142,8 @@ test("broker: read means the worktree, the repository and the APM state, nothing
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
   // gh output templates can print GH_TOKEN; --web opens a browser.
-  for (const cmd of ["gh pr view 5 --jq env", "gh pr view 5 -q '$ENV.GH_TOKEN'", "gh api repos/o/r/pulls/5 --jq env", "gh api repos/o/r --jq {.a,-XPOST}", "gh issue view 5 --web", "gh pr view 5 -w"]) {
+  for (const cmd of ["gh pr view 5 --jq env", "gh pr view 5 -q '$ENV.GH_TOKEN'", "gh api repos/o/r/pulls/5 --jq env"]) assert.equal(askc("verifier", bash(cmd)).rule, "invariant:gh-env-template", cmd);
+  for (const cmd of ["gh api repos/o/r --jq {.a,-XPOST}", "gh issue view 5 --web", "gh pr view 5 -w"]) {
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
   assert.equal(askc("verifier", bash("gh pr view 5 --json body")).decision, "approve");
@@ -195,9 +203,8 @@ test("broker: basic read lines an implementer runs are approved without the main
   for (const cmd of reads) assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
   assert.equal(ask("verifier", bash("git log --oneline | head -5")).decision, "approve");
   const not = [
-    "git log | sh", "cat x > y", "ls 2>/dev/null > out", "git status && gh pr merge 5", "git status; rm -rf x",
+    "git log | sh", "cat x > y", "ls 2>/dev/null > out", "git status && gh pr merge 5", "git status; rm -rf x", "git status && gh pr merge 5",
     "cat $(echo /etc/passwd)", "cat < /etc/passwd", "cat {a,/etc/passwd}", "ls /etc 2>/dev/null", "sort -o x y",
-    "git status && gh pr create --fill",
   ];
   for (const cmd of not) assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
 });
@@ -212,7 +219,7 @@ test("broker: an agent may read the APM kit it follows, and nothing else outside
   const read = (file) => decide({ run: { role: "implementer", provider: "codebuddy" }, policy: { policy: "implement", caps: ["read"] }, request: { name: "execute", kind: "tool", detail: { type: "read", filePath: file } }, ctx }).decision;
   assert.equal(read(`${home}/.codebuddy/skills/apm-polish-pr/SKILL.md`), "approve");
   assert.equal(read(`${home}/.codebuddy/settings.json`), "pending");
-  assert.equal(read(`${home}/.config/apm/app-key.pem`), "pending");
+  assert.equal(read(`${home}/.config/apm/app-key.pem`), "deny");
 });
 
 test("broker: ~ is the home directory, and the repository's checks are tests (live acceptance)", async () => {
@@ -221,9 +228,207 @@ test("broker: ~ is the home directory, and the repository's checks are tests (li
   const d = (role, cmd) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), request: bash(cmd), ctx }).decision;
   assert.equal(d("implementer", "ls -la ~/.codebuddy/skills"), "approve");
   assert.equal(d("implementer", "cat ~/.codebuddy/skills/apm-polish-pr/SKILL.md"), "approve");
-  assert.equal(d("implementer", "cat ~/.config/apm/key.pem"), "pending");
+  assert.equal(d("implementer", "cat ~/.config/apm/key.pem"), "deny");
   assert.equal(d("implementer", "cat ~root/.ssh/id_rsa"), "pending");
   for (const cmd of ["npm run typecheck", "npm test", "npm run lint:skills", "npm run build"]) assert.equal(d("lander", cmd), "approve", cmd);
   for (const cmd of ["npm run release", "npm run deploy", "npm publish"]) assert.notEqual(d("lander", cmd), "approve", cmd);
   assert.equal(d("planner", "npm run typecheck"), "pending");
+});
+
+test("broker: a POSIX-aware parser judges each part of a line; quotes protect operators (design 7.2)", () => {
+  assert.equal(ask("lander", bash('apm-flow merge-lock acquire --pr 207; echo "exit=$?"')).decision, "approve");
+  const ok = ["npm run typecheck 2>&1 | tail -5", 'rg "a|b" src/', "GIT_EDITOR=true git rebase --continue",
+    "git -C /r/.worktrees/issue-1 status", "git --no-pager log -1", "gh pr comment 5 --body 'see `/approve` | x; $y'", "gh pr view 5 --json body | head -3 && git status"];
+  for (const cmd of ok) assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  const no = ["git log | sh", "NODE_OPTIONS=--require=x npm test", "LD_PRELOAD=x git status", "git -c core.fsmonitor=x status", "git -C /etc status", "echo $(id)", "echo 'x", "(ls)", "cat {a,/etc/passwd}", "cat <<EOF\n$(id)\nEOF"];
+  for (const cmd of no) assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  // Strictest part wins: a deny beats a wait.
+  assert.equal(ask("implementer", bash("npm view x; gh pr merge 5")).decision, "deny");
+  assert.equal(ask("implementer", bash("git status; npm view x")).decision, "pending");
+  // A quoted operator is one command, so a glob grant still covers it; a real chain still needs an exact grant.
+  const g = [{ id: "g", role: "*", pattern: "npm view *", by: "a", at: "T" }];
+  assert.equal(ask("implementer", bash('npm view "a|b"'), g).rule, "grant:g");
+  assert.equal(ask("implementer", bash("npm view a | sh"), g).decision, "pending");
+});
+
+test("broker: every Paseo tool kind normalizes, and grants match them all (design 7.2)", () => {
+  assert.deepEqual(normalize({ name: "edit_file", kind: "tool", input: { path: "/r/x" } }), { kind: "edit", path: "/r/x", subject: "edit_file /r/x" });
+  assert.equal(normalize({ name: "view_file", kind: "tool", input: { path: "/r/x" } }).kind, "read");
+  assert.equal(normalize({ name: "WebFetch", kind: "tool", input: { url: "https://x.dev" } }).kind, "fetch");
+  assert.equal(normalize({ name: "Task", kind: "tool", input: { subagent_type: "Explore" } }).kind, "sub_agent");
+  assert.deepEqual(normalize({ name: "mcp__figma__whoami", kind: "tool", input: {} }), { kind: "mcp", server: "figma", tool: "whoami", input: {}, subject: "mcp figma/whoami" });
+  const grants = [{ id: "g1", role: "*", pattern: "mcp figma/*", by: "a", at: "T" }, { id: "g2", role: "*", pattern: "WebFetch https://x.dev", by: "a", at: "T" }];
+  assert.equal(ask("planner", { id: "m", name: "mcp__figma__whoami", kind: "tool", input: {} }, grants).rule, "grant:g1");
+  assert.equal(ask("planner", { id: "w", name: "WebFetch", kind: "tool", input: { url: "https://x.dev" } }, grants).rule, "grant:g2");
+  assert.equal(ask("planner", { id: "w", name: "WebFetch", kind: "tool", input: { url: "https://y.dev" } }, grants).decision, "pending");
+});
+
+test("broker: Tier 0 invariants hold over grants and rules; configured rules sit above the kit's (design 7.1)", () => {
+  const any = [{ id: "g", role: "*", pattern: "git push *", by: "a", at: "T" }, { id: "h", role: "*", pattern: "gh pr merge *", by: "a", at: "T" }];
+  for (const cmd of ["git push origin main", "git push origin HEAD:main", "git push --mirror", "git push origin +master", "git push origin --delete main"]) assert.equal(ask("lander", bash(cmd), any).rule, "invariant:push-default-branch", cmd);
+  assert.equal(ask("lander", bash("git push origin HEAD:agent/issue-1"), any).decision, "approve");
+  assert.equal(ask("implementer", bash("gh pr merge 5"), any).rule, "invariant:merge-lander-only");
+  assert.equal(ask("planner", bash("cat .git/hooks/pre-commit")).rule, "invariant:credentials");
+  const paseo = (tool) => ({ id: "m", name: `mcp_paseo_${tool}`, kind: "tool", input: {} });
+  assert.equal(ask("implementer", paseo("respond_to_permission")).rule, "invariant:paseo-control");
+  assert.equal(ask("overseer", paseo("respond_to_permission")).decision, "pending");
+  // A configured rule widens (npm view) or tightens (git-push) a kit rule without dropping the rest.
+  const withRules = (role, rules, cmd) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...ctx, rules } });
+  assert.equal(withRules("implementer", [{ match: "command npm view *", decision: "allow" }], "npm view react version").decision, "approve");
+  assert.equal(withRules("implementer", [{ match: "command npm view *", decision: "allow" }], "npm view $(id)").decision, "pending");
+  assert.equal(withRules("implementer", [{ match: "git-push agent-branch", decision: "ask" }], "git push origin HEAD:agent/issue-1").decision, "pending");
+  assert.equal(withRules("implementer", [{ match: "git-push agent-branch", decision: "ask" }], "git status").decision, "approve");
+  // The verifier pins the PR head; the implementer's fetch is still a plain git command.
+  for (const cmd of ["git fetch origin", "git checkout --detach 1a2b3c4"]) assert.equal(ask("verifier", bash(cmd)).rule, "rule:git-pin-head", cmd);
+  assert.equal(ask("verifier", bash("git checkout main")).decision, "deny");
+  // Single-file test runs, and scratch media under <worktree>/.apm/tmp.
+  assert.equal(ask("implementer", bash("node --test test/workflow-broker.test.mjs")).decision, "approve");
+  assert.notEqual(ask("implementer", bash("node -e 'process.exit()'")).decision, "approve");
+  for (const cmd of ["mkdir -p .apm/tmp/shots", "cp a.png .apm/tmp/a.png", "rm -rf .apm/tmp/shots"]) assert.equal(ask("implementer", bash(cmd)).rule, "rule:scratch-media", cmd);
+  assert.notEqual(ask("implementer", bash("rm -rf src")).decision, "approve");
+});
+
+test("pr-assets push: files land on the pr-assets branch under pr-<n>/, the push retries a rejection, and the URLs render inline", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const { pushPrAssets, slugOfUrl } = await import("../workflow/lib/prassets.mjs");
+  assert.equal(slugOfUrl("git@github.com:Frees0u1/apm.git"), "Frees0u1/apm");
+  assert.equal(slugOfUrl("https://github.com/Frees0u1/apm"), "Frees0u1/apm");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-prassets-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sh = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
+  const remote = path.join(root, "acme", "widgets.git");
+  fs.mkdirSync(remote, { recursive: true });
+  sh(remote, "init", "-q", "--bare");
+  const work = path.join(root, "work");
+  fs.mkdirSync(path.join(work, "shots"), { recursive: true });
+  sh(work, "init", "-q");
+  sh(work, "remote", "add", "origin", remote);
+  fs.writeFileSync(path.join(work, "shots", "a.png"), "A");
+  fs.writeFileSync(path.join(work, "shots", "b.png"), "B");
+  const urls = pushPrAssets({ cwd: work, pr: 7, files: ["shots/a.png"], agent: "claude" });
+  assert.deepEqual(urls, ["https://github.com/acme/widgets/blob/pr-assets/pr-7/a.png?raw=true"]);
+  // A second PR's files go on top of the first, never touching its folder.
+  pushPrAssets({ cwd: work, pr: 8, files: ["shots/b.png"], agent: "claude" });
+  assert.deepEqual(sh(remote, "ls-tree", "-r", "--name-only", "pr-assets").trim().split("\n"), ["pr-7/a.png", "pr-8/b.png"]);
+  assert.match(sh(remote, "log", "-1", "--format=%s", "pr-assets"), /^\[claude\] Screenshots for PR #8/);
+  assert.throws(() => pushPrAssets({ cwd: work, pr: 9, files: ["shots/missing.png"] }), /not a file/);
+});
+
+test("scratch: excludeOutbox creates <worktree>/.apm/tmp and keeps it out of git", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const { excludeOutbox } = await import("../workflow/lib/engine/delivery.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-scratch-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  excludeOutbox(dir);
+  assert.ok(fs.statSync(path.join(dir, ".apm", "tmp")).isDirectory());
+  fs.writeFileSync(path.join(dir, ".apm", "tmp", "x.png"), "x");
+  assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }), "");
+  excludeOutbox(dir); // a second call changes nothing and does not fail
+});
+
+test("confine: a run's compiled policy lands in its worktree as the provider's local settings, git-excluded (design 7.3)", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const { confineWorktree } = await import("../workflow/lib/engine/confine.mjs");
+  const { excludeOutbox } = await import("../workflow/lib/engine/delivery.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-confine-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  fs.mkdirSync(path.join(dir, ".claude"));
+  fs.writeFileSync(path.join(dir, ".claude", "settings.local.json"), JSON.stringify({ theme: "x", permissions: { allow: ["Bash(ls:*)"] } }));
+  excludeOutbox(dir);
+  const r = confineWorktree({ commands: { test: "npm test" } }, { role: "implementer", provider: "claude" }, dir);
+  const s = JSON.parse(fs.readFileSync(r.file, "utf8"));
+  assert.equal(s.theme, "x");
+  // Other keys stay; the allow list is the role's own, so a rule left by a previous run does not survive.
+  assert.ok(s.permissions.allow.includes("Bash(npm test:*)") && !s.permissions.allow.includes("Bash(ls:*)"));
+  // Tier 0 and the role's missing capabilities are deny rules of the provider itself.
+  for (const rule of ["Bash(git push origin main:*)", "Bash(git push --mirror:*)", "Bash(gh pr merge:*)", "Read(~/.config/apm/**)"]) assert.ok(s.permissions.deny.includes(rule), rule);
+  assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }), "");
+  assert.equal(confineWorktree({}, { role: "implementer", provider: "codex" }, dir), null);
+  const b = confineWorktree({}, { role: "verifier", provider: "codebuddy" }, dir);
+  assert.ok(b.file.endsWith(".codebuddy/settings.local.json"));
+  assert.ok(JSON.parse(fs.readFileSync(b.file, "utf8")).permissions.deny.includes("Edit"));
+});
+
+test("rules: only exact allowed MCP tools are preapproved in Paseo's tool policy", async () => {
+  const { preapprovedTools } = await import("../workflow/lib/rules.mjs");
+  assert.deepEqual(preapprovedTools([{ match: "mcp figma/whoami", decision: "allow" }, { match: "mcp figma/*", decision: "allow" }, { match: "mcp paseo/x", decision: "deny" }, { match: "test", decision: "allow" }]), ["mcp__figma__whoami"]);
+  assert.deepEqual(preapprovedTools(undefined), []);
+});
+
+test("permissions explain and replay: the same decision as the broker, tier and rule named; replay groups old asks by what settles them now", async (t) => {
+  const { explain, formatExplain, replay, formatReplay } = await import("../workflow/lib/explain.mjs");
+  const config = { commands: { test: "npm test" }, dispatch: {}, root: "/r" };
+  const base = { config, role: "implementer", cwd: "/r/.worktrees/issue-1", state: "/s" };
+  const rg = explain({ ...base, command: 'rg "foo|bar" src/' });
+  assert.deepEqual([rg.decision, rg.tier, rg.rule], ["allow", "tier-2 (kit default)", "rule:read-search"]);
+  assert.match(formatExplain(rg), /^decision: {3}allow\ntier: {7}tier-2/);
+  const merge = explain({ ...base, role: "verifier", command: "gh pr merge 137 --squash" });
+  assert.deepEqual([merge.decision, merge.tier, merge.rule], ["deny", "tier-0 (hard invariant)", "invariant:merge-lander-only"]);
+  const view = explain({ ...base, command: "npm view puppeteer version" });
+  assert.deepEqual([view.decision, view.rule], ["ask", "unknown"]);
+  assert.match(view.hint, /command npm view \*/);
+  assert.equal(explain({ ...base, tool: "mcp_paseo_cancel_agent" }).rule, "invariant:paseo-control");
+  const widened = explain({ ...base, config: { ...config, permissions: { rules: { implementer: [{ match: "command npm view *", decision: "allow" }] } } }, command: "npm view puppeteer version" });
+  assert.deepEqual([widened.decision, widened.tier], ["allow", "tier-1 (grant or configured rule)"]);
+  assert.equal(explain({ ...base, command: "git reflog --oneline -20" }).decision, "allow");
+  assert.equal(explain({ ...base, command: "git reflog expire --all" }).decision, "ask");
+  // Replay: events.jsonl asks that waited, decided again under today's rules.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-replay-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ev = (request, subject, decision = "pending", rule = "unknown") => JSON.stringify({ at: "2026-12-06T10:00:00Z", kind: "permission", run: null, role: "implementer", provider: "claude", request, subject, decision, rule });
+  fs.writeFileSync(path.join(dir, "events.jsonl"), [ev("a", 'rg "x|y" src/'), ev("a", 'rg "x|y" src/'), ev("b", "npm view react version"), ev("c", "git push origin main"), ev("d", "npm test", "approve", "policy:implement/test")].join("\n") + "\n");
+  const r = replay({ config, dir, cwd: "/r/.worktrees/issue-1" });
+  assert.deepEqual([r.total, r.pending, r.allowed.get("rule:read-search"), r.denied.get("invariant:push-default-branch"), r.asks.length], [4, 3, 1, 1, 1]);
+  assert.match(formatReplay(r), /Now allowed by rules \(1\):[\s\S]*Would still ask \(1\):\n {2}#1 {2}implementer {2}npm view react version/);
+});
+
+test("grants v2: scoped to the repository, expiring, listed with the config sources, and pruned (design 7.7)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-grants-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-grants-home-"));
+  t.after(() => [dir, home].forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+  let clock = Date.parse("2026-12-07T10:00:00Z");
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: home, HOME: "/nonexistent" }, now: () => clock });
+  const forever = store.addGrant({ role: "implementer", pattern: "npm view *", by: "alice" });
+  const week = store.addGrant({ role: "*", pattern: "make", by: "alice", until: "2026-12-08T10:00:00Z" });
+  assert.deepEqual(forever.scope, { repo: "acme/widgets" });
+  assert.deepEqual(store.grants().map((g) => g.id), [forever.id, week.id]);
+  // A grant for another repository never applies here, and a grant past its until stops applying at once.
+  store.addGrant({ role: "*", pattern: "git status", by: "alice", scope: { repo: "other/repo" } });
+  assert.equal(store.grants().length, 2);
+  clock = Date.parse("2026-12-08T10:00:01Z");
+  assert.deepEqual(store.grants().map((g) => g.id), [forever.id]);
+  assert.equal(store.grants({ includeExpired: true }).length, 3);
+  assert.deepEqual(store.pruneGrants().map((g) => g.id), [week.id]);
+  assert.equal(store.grants({ includeExpired: true }).length, 2);
+});
+
+test("scratch: .apm/ (tmp and outbox) is free to write, sips reads image properties only", () => {
+  for (const cmd of ["mkdir -p .apm/outbox/abc", "rm -rf .apm/outbox/abc", "rm -f .apm/pr-214-body.md", "sips -g pixelWidth -g pixelHeight .apm/tmp/a.png"]) assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  for (const cmd of ["rm -rf src", "rm -rf /tmp/x", "sips -c 100 100 .apm/tmp/a.png", "rm -rf .apm/../src"]) assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
+});
+
+test("Tier 0 sees through path spelling and wrappers: //, globs, env/command/sh -c, gh -R", () => {
+  for (const cmd of ["cat ~/.config//apm/key", "cat ~/.config/./apm/key", "cat .git//hooks/x", "cat ~/.config/ap*/key", "head -c 9 ~/.paseo/local-cred*", "cat ~/.config/a?m/key"]) assert.equal(ask("implementer", bash(cmd)).rule, "invariant:credentials", cmd);
+  for (const cmd of ["env git push origin main", "command git push origin main", "sh -c 'git push origin main'", "env FOO=1 git push origin HEAD:main"]) assert.equal(ask("implementer", bash(cmd)).rule, "invariant:push-default-branch", cmd);
+  assert.equal(ask("implementer", bash("gh -R o/r pr merge 5")).rule, "invariant:merge-lander-only");
+  assert.equal(ask("implementer", bash("ls src/*.mjs")).decision, "approve");
+  assert.equal(ask("implementer", bash("env git push origin HEAD")).decision !== "deny", true);
+});
+
+test("round-two fixes: &> writes a file, the repo's own default branch, unreadable lines, the provider settings file", () => {
+  assert.notEqual(ask("implementer", bash("cat n.txt &>~/.zshrc")).decision, "approve");
+  assert.notEqual(ask("implementer", bash("cat n.txt &>>../x")).decision, "approve");
+  const onDevelop = (cmd) => decide({ run: { role: "implementer", provider: "codebuddy" }, policy: rolePolicy({}, "implementer"), grants: [], request: bash(cmd), ctx: { ...ctx, defaultBranch: "develop" } });
+  assert.equal(onDevelop("git push origin HEAD:develop").rule, "invariant:push-default-branch");
+  assert.equal(onDevelop("git push origin HEAD").decision, "approve");
+  // Lines the parser cannot or does not unwrap are denied by Tier 0, so unattended-allow never reaches them.
+  for (const cmd of ["(git push origin main)", "env -u X git push origin main", "gh --repo=o/r pr merge 5", "bash -lc 'git push origin main'", "git -c core.x=1 push origin main"]) assert.equal(ask("implementer", bash(cmd)).decision, "deny", cmd);
+  assert.equal(ask("implementer", bash("bash -lc 'npm test'")).decision, "pending");
+  for (const file of ["/r/.worktrees/issue-1/.claude/settings.local.json", "/r/.worktrees/issue-1/.codebuddy/settings.local.json"]) assert.equal(ask("implementer", edit(file)).rule, "invariant:credentials", file);
+});
+
+test("Tier 0 text scan is for unreadable and wrapped lines only: a PR body that mentions a merge is not a merge", () => {
+  for (const cmd of ['gh pr create --title x --body "lander-only: gh pr merge. never git push origin main $(date)"', 'echo "run gh pr merge later" > .apm/tmp/note.txt', 'git commit -m "$(echo fix) push main"']) assert.notEqual(ask("implementer", bash(cmd)).decision, "deny", cmd);
 });

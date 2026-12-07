@@ -40,6 +40,7 @@ export function agentView(agent) {
     pendingPermissions: Array.isArray(agent.pendingPermissions) ? agent.pendingPermissions.length : 0,
     requests: Array.isArray(agent.pendingPermissions) ? agent.pendingPermissions : [],
     archived: Boolean(agent.archivedAt),
+    modeId: agent.runtimeInfo?.modeId ?? agent.currentModeId ?? null,
     updatedAt: agent.updatedAt ?? null,
   };
 }
@@ -126,7 +127,7 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
       const labels = { ...spec.labels, ...(spec.worktreeKey ? { "apm.worktree": spec.worktreeKey } : {}) };
       const options = {
         idempotencyKey: spec.idempotencyKey,
-        config: { provider: `${spec.provider}/${model}`, ...(modeId ? { modeId } : {}), ...(spec.thinking ? { thinkingOptionId: spec.thinking } : {}) },
+        config: { provider: `${spec.provider}/${model}`, ...(modeId ? { modeId } : {}), ...(spec.preapproved?.length ? { toolPolicy: { preapproved: spec.preapproved } } : {}), ...(spec.thinking ? { thinkingOptionId: spec.thinking } : {}) },
         prompt: spec.prompt,
         ...(spec.attachments?.length ? { attachments: spec.attachments } : {}),
         title: spec.title,

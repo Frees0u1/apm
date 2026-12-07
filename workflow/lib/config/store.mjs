@@ -365,13 +365,25 @@ export class ConfigStore {
   }
 
   // --- permission grants
-  grants() {
+  // The grants in force: for this repository (a grant with `scope.repo` names another one) and not past `until`.
+  // includeExpired: every grant in the file.
+  grants({ includeExpired = false } = {}) {
     if (!fs.existsSync(this.permissionsFile)) return [];
     const raw = parseYamlFile(this.permissionsFile, "permissions.yml");
-    return Array.isArray(raw.grants) ? raw.grants : [];
+    const all = Array.isArray(raw.grants) ? raw.grants : [];
+    if (includeExpired) return all;
+    const now = this.now();
+    return all.filter((g) => (!g.until || Date.parse(g.until) > now) && (!g.scope?.repo || (!!this.slug && g.scope.repo.toLowerCase() === this.slug.toLowerCase())));
   }
-  addGrant({ role, pattern, by, reason, provider }) {
-    const grant = { id: `grant-${crypto.randomBytes(3).toString("hex")}`, role, pattern, by, at: new Date(this.now()).toISOString(), ...(reason ? { reason } : {}), ...(provider ? { provider } : {}) };
+  // Drops the grants past `until` from the file, as runtime entries are pruned. Returns them.
+  pruneGrants() {
+    const now = this.now();
+    const gone = this.grants({ includeExpired: true }).filter((g) => g.until && Date.parse(g.until) <= now);
+    for (const g of gone) this.revokeGrant(g.id, { by: "expiry" });
+    return gone;
+  }
+  addGrant({ role, pattern, by, reason, provider, until, scope }) {
+    const grant = { id: `grant-${crypto.randomBytes(3).toString("hex")}`, role, pattern, by, at: new Date(this.now()).toISOString(), ...(reason ? { reason } : {}), ...(provider ? { provider } : {}), ...(until ? { until } : {}), ...(scope ? { scope } : this.slug ? { scope: { repo: this.slug } } : {}) };
     const { errors } = validateValue(grant, GRANT, ["grant"]);
     for (const k of ["role", "pattern", "by"]) if (!grant[k]) errors.push(`grant.${k}: required`);
     if (errors.length) throw new Error(`not granted:\n- ${errors.join("\n- ")}`);

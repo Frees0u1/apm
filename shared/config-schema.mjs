@@ -6,7 +6,8 @@
 //   repo    a repository fact: the same for everyone, set in .github/apm.example.yml; an error in a profile;
 //   policy  run policy: chosen per machine in a local profile; the repository config may recommend a value;
 //   any     either (e.g. designSkills, which a repository recommends and a maintainer may change).
-// Lists replace on merge unless the node is marked `additive` (then the layers' items are concatenated, deduplicated).
+// Lists replace on merge unless the node is marked `additive` (then the layers' items are concatenated, deduplicated)
+// or `prepend` (the later layer's items come first, for ordered rules where the first match wins).
 
 export const LAYERS = ["kit", "repo", "profile", "runtime"];
 export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy"];
@@ -16,8 +17,10 @@ export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
 export const SCHEDULE_JOBS = ["report", "audit"];
 export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "verdict", "area", "custom"];
-export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule"];
+export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule", "unattended-allow"];
 // Permission policies and capabilities (03 section 3.6; the kit's lists and the compiler: workflow/lib/policy.mjs).
+export const RULE_DECISIONS = ["allow", "ask", "deny"];
+export const RULE_ROLES = ["implementer", "setup", "verifier", "lander", "reviewer", "planner", "overseer"];
 export const POLICY_NAMES = ["read", "review", "implement", "land", "overseer"];
 export const CAPABILITY_NAMES = ["read", "test", "write", "git", "push", "gh-read", "gh-write", "merge", "state", "primary", "install", "paseo-plugin", "admin"];
 
@@ -116,7 +119,11 @@ export const SCHEMA = obj({
   verifier: obj({ timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }) }, { scope: "policy" }),
   overseer: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS) }, { scope: "policy" }),
   permissions: obj(
-    { policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }) },
+    {
+      rules: map(list(obj({ match: str({ min: 1 }), decision: oneOf(RULE_DECISIONS) }, { required: ["match", "decision"] }), { prepend: true }), { keys: RULE_ROLES, default: {}, doc: "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (docs/architecture-v2/07-permissions-design.md)" }),
+      askTimeout: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "5m", doc: "notify once when a permission request has waited this long for the maintainer (30s, 5m, 1h; null = never)" }),
+      askTimeoutFatal: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "60m", doc: "fail a run whose permission request waited this long, so a stalled run does not hold its slot overnight (null = wait for ever)" }),
+      policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }) },
     { scope: "policy" },
   ),
   labels: list(
@@ -386,16 +393,19 @@ export const RUNTIME_ENTRY = obj({
   issue: int({ min: 1 }),
   pr: int({ min: 1 }),
   text: str(),
+  run: str({ min: 1 }),
+  role: str({ min: 1 }),
 });
 
 // Per-kind required fields, beyond id, kind, at and by.
-export const RUNTIME_REQUIRED = { override: ["key", "value"], pause: [], hold: [], defer: ["issue"], rule: ["text"] };
+export const RUNTIME_REQUIRED = { override: ["key", "value"], pause: [], hold: [], defer: ["issue"], rule: ["text"], "unattended-allow": ["until", "reason"] };
 
 export function validateRuntimeEntry(e) {
   const { errors } = validateValue(e, RUNTIME_ENTRY, ["runtime"]);
   if (!isObj(e)) return errors.length ? errors : ["runtime: an entry must be a mapping"];
   for (const k of ["id", "kind", "at", "by"]) if (e[k] === undefined) errors.push(`runtime.${k}: required`);
   for (const k of RUNTIME_REQUIRED[e.kind] || []) if (e[k] === undefined) errors.push(`runtime ${e.kind}: ${k} is required`);
+  if (e.kind === "unattended-allow" && e.run === undefined && e.role === undefined) errors.push("runtime unattended-allow: run or role is required");
   if (e.kind === "hold" && e.issue === undefined && e.pr === undefined) errors.push("runtime hold: issue or pr is required");
   if (typeof e.until === "string" && Number.isNaN(Date.parse(e.until))) errors.push(`runtime.until: "${e.until}" is not a time`);
   if (e.kind === "override" && typeof e.key === "string") {
@@ -408,4 +418,4 @@ export function validateRuntimeEntry(e) {
 }
 
 // Permission grants (03 3.6, 04 4.3): "always allow" answers, applied under every profile.
-export const GRANT = obj({ id: str({ min: 1 }), role: str({ min: 1 }), pattern: str({ min: 1 }), by: str({ min: 1 }), at: str({ min: 1 }), reason: str(), provider: str() });
+export const GRANT = obj({ id: str({ min: 1 }), role: str({ min: 1 }), pattern: str({ min: 1 }), by: str({ min: 1 }), at: str({ min: 1 }), reason: str(), provider: str(), scope: obj({ repo: str({ min: 1 }) }), until: str({ min: 1 }) });
