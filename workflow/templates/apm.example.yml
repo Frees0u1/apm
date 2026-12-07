@@ -117,24 +117,24 @@ review:
 # them only on a machine and repository you trust, never with secrets the agent can reach. Without them, allow the
 # tools headless runs need in each provider's own settings (docs/headless-permissions.md).
 # Model tiers (suggested): name a few models once, then say per label (implementers) and per role (verifier,
-# reviewer, planner, setup) how much model a job needs; any value may also be a model id. `apm-flow model <issue|role>`
-# prints the model an agent starts with; an implementer called back to revise or land keeps its own. Built in for
-# claude: these tiers, models {S: standard, M: [deep, standard], L: deep, Design: deep, default: M}, efforts
-# {M: medium, ...}, roles {verifier: standard}. Size picks the model list, efforts the depth: unsized work runs as M
-# (default: M names that entry), and doctor warns when models.default is deeper than M. Tiers are usually a personal
-# choice: copy what you want into your .github/apm.yml.
+# reviewer, planner, lander, setup) how much model a job needs; any value may also be a model id. `apm-flow model <issue|role>`
+# prints the model an agent starts with; an implementer revising a PR uses the issue's model, while a lander uses
+# roles.lander. Built in for claude: these tiers, models {S: standard, M: [standard, deep], L: deep, Design: deep,
+# default: M}, efforts {M: medium, ...}, roles {verifier: standard, lander: standard}. Size picks the implementer model
+# list, efforts the depth: unsized work runs as M (default: M names that entry), and doctor warns when models.default
+# is deeper than M. Tiers are usually a personal choice: copy what you want into your local profile.
 providers: {}
 #  claude:
 #    tiers: {light: haiku, standard: sonnet, deep: opus}
-#    models: {S: standard, M: deep, Explore: standard, Design: deep, default: M}
-#    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
+#    models: {S: standard, M: standard, Explore: standard, Design: deep, default: M}
+#    roles: {verifier: standard, reviewer: standard, planner: deep, lander: standard, setup: light}
 #    efforts: {light: low, standard: medium, deep: high, M: medium, default: medium}
 #    review: {skill: code-review, command: [claude, -p, "--model={model}", "--effort={effort}", "Review {base}...{head}, files {files}, focus {focus}"]}
 #    command: [claude, -p, "{prompt}", "--model={model}", "--effort={effort}", --dangerously-skip-permissions]
 #  agy:
 #    tiers: {light: gemini-4-carbon-low, standard: gemini-4-neon-medium, deep: gemini-4-neon-high}
 #    models: {S: [standard], M: [standard, deep], L: [gemini-4-neon-xhigh, deep], Explore: standard, Design: deep, default: M}
-#    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
+#    roles: {verifier: standard, reviewer: standard, planner: deep, lander: standard, setup: light}
 #  codex:            # list a provider here to make it a reviewer too; tiers name the model ids your account offers
 #    tiers: {standard: <a model id>, deep: <a larger model id>}   # replace both with real model ids
 #    models: {S: standard, M: deep, default: M}

@@ -40,7 +40,16 @@ test("admit: every gate that refuses is listed, not just the first", () => {
 });
 
 test("admit: landers never wait for another landing; dependencies and deferrals do not apply to them; a hold on the PR does", () => {
-  assert.equal(admit({ role: "lander", issue: 9, pr: 41 }, ctxOf({ active: { lander: 0 }, deferred: new Map([[9, "x"]]) })).ok, true);
+  const land = admit({ role: "lander", issue: 9, pr: 41 }, ctxOf({ active: { lander: 0 }, deferred: new Map([[9, "x"]]), issue: { labels: ["Size:L"], body: "" } }));
+  assert.equal(land.ok, true);
+  // Lander resolves its model by role (roles.lander = standard -> sonnet), independent of the issue's Size:L label.
+  assert.equal(land.model, "sonnet");
+  assert.equal(land.thinking, "medium");
+  // Custom providers.<name>.roles.lander overrides the built-in default.
+  const lightLand = admit({ role: "lander", pr: 41 }, ctxOf({ config: { ...config, providers: { claude: { roles: { lander: "light" } } } } }));
+  assert.equal(lightLand.ok, true);
+  assert.equal(lightLand.model, "haiku");
+  assert.equal(lightLand.thinking, "low");
   assert.match(admit({ role: "lander", issue: 9, pr: 41 }, ctxOf({ held: [{ issue: 41, pr: null, reason: "provider decision" }] })).reasons.join(), /held: #41/);
   assert.match(admit({ role: "verifier", issue: 9 }, ctxOf()).reasons.join(), /pr is required/);
 });

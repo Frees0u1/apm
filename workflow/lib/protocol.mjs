@@ -125,9 +125,8 @@ export function backlogCandidates(issues, { open, skip = new Set(), linked = new
     });
 }
 
-// Agents other than implementers get their model by role. The lander is the implementer called back, so it keeps the
-// implementer's model (a fresh land or revise run uses the issue's model, as the implementer did).
-export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
+// Agents other than implementers get their model by role (revisers are implementers, so they still use the issue's model).
+export const MODEL_ROLES = ["verifier", "reviewer", "planner", "lander", "setup"];
 export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "lander", "setup"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];

@@ -117,7 +117,7 @@ Setup
   repos [list] [--json] [--scan <dir>]...   list APM repositories on this machine from the registry and optional scan roots
   model [<issue>|<role>] [--provider <name>] [--effort <level>] [--json]
                                             the model to start an agent with: for an issue (its implementer) or
-                                            a role (verifier, reviewer, planner, setup); "(default)" when none.
+                                            a role (verifier, reviewer, planner, lander, setup); "(default)" when none.
                                             Without an argument, the tiers, efforts, permissionMode and roles.
                                             --json includes the resolved effort and permissionMode
   doctor [--json] [--offline]               check every requirement, including the engine's preflight (Paseo version,
@@ -1177,8 +1177,8 @@ async function main() {
     }
 
     case "model": {
-      // The model to start an agent with: by an issue's labels (an implementer, and the same model when it is called
-      // back to revise or land), or by role. Printed as a model id; "" means the provider's or agent's own default.
+      // The model to start an agent with: by an issue's labels (an implementer, including revise runs), or by role
+      // (verifier, reviewer, planner, lander, setup). Printed as a model id; "" means the provider's or agent's own default.
       const config = loadRepoConfig();
       const json = flag("--json");
       const effortOver = option("--effort", "");
