@@ -27,7 +27,12 @@ const isPlain = (cmd) => {
 // Commands by capability, matched on the whole command line (first words). `find` is not here: -delete and -exec make
 // it a write or an execution.
 const CLASSIFIERS = [
-  [/^git (status|diff|log|show|rev-parse|merge-base|ls-files|ls-remote|diff-tree|blame|describe|cat-file|grep|rev-list|for-each-ref|name-rev|shortlog)\b/, "read"],
+  [/^git (status|diff|log|show|rev-parse|merge-base|ls-files|ls-tree|ls-remote|diff-tree|blame|describe|cat-file|grep|rev-list|for-each-ref|name-rev|shortlog)\b/, "read"],
+  // reflog reads unless it expires or deletes; branch, tag and worktree only in their listing forms.
+  [/^git reflog( (show|--date=\S+|--oneline|-\d+|-n \d+|HEAD|\S+\/\S+))*$/, "read"],
+  [/^git branch( (-a|-r|-v|-vv|--list|--show-current|--all|--remotes|--verbose|--contains \S+|--merged( \S+)?))*$/, "read"],
+  [/^git tag( (-l|--list|-n\d*|--sort=\S+|\S+\*))*$/, "read"],
+  [/^git worktree list\b/, "read"],
   // Read forms only: `git remote add|remove|set-url` and a `git config` that sets a value stay unclassified.
   [/^git remote( -v| --verbose| show\b| get-url\b|$)/, "read"],
   [/^git config (--get|--get-all|--get-regexp|--list|-l)\b/, "read"],
@@ -203,7 +208,7 @@ const actionFor = (request, behavior) => {
 
 // The units a request is judged as: one per simple command of a shell line, else the request itself. A unit carries
 // what the rules and the invariants read (rules.mjs) and `c`, the broker's own classification (null: not known).
-function unitsOf(req, ctx) {
+export function unitsOf(req, ctx) {
   const dirs = { worktree: ctx.worktree, scratch: ctx.worktree ? path.join(ctx.worktree, ".apm", "tmp") : null };
   if (req.kind === "command") {
     const tree = parseCommand(req.command);
@@ -236,29 +241,29 @@ function unitsOf(req, ctx) {
 export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const req = normalize(request);
   const out = (decision, rule, extra = {}) => ({
-    decision, rule, subject: req.subject, cap: null, grant: null, ...extra,
+    decision, rule, subject: req.subject, cap: null, grant: null, tier: 3, ...extra,
     response: decision === "approve" ? { behavior: "allow", ...actionFor(request, "allow") } : decision === "deny" ? { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). Say so in your report instead of working around it.` } : null,
   });
   const units = unitsOf(req, ctx);
   // Tier 0: nothing overrides these, not a grant, a profile or an unattended run.
   for (const u of units) {
     const inv = invariant(u, run.role, ctx);
-    if (inv) return out("deny", `invariant:${inv}`);
+    if (inv) return out("deny", `invariant:${inv}`, { tier: 0 });
   }
   const grant = req.kind === "other" ? null : grants.find((g) => covers(g, run, req));
-  if (grant) return out("approve", `grant:${grant.id}`, { grant: grant.id });
-  const rules = [...(ctx.rules || []), ...(KIT_RULES[run.role] || [])];
+  if (grant) return out("approve", `grant:${grant.id}`, { grant: grant.id, tier: 1 });
+  const rules = [...(ctx.rules || []).map((r) => ({ ...r, tier: 1 })), ...(KIT_RULES[run.role] || []).map((r) => ({ ...r, tier: 2 }))];
   const ds = units.map((u) => {
     const r = u.unsafe ? null : firstRule(rules, u);
-    if (r) return { decision: r.decision === "ask" ? "pending" : r.decision === "allow" ? "approve" : "deny", rule: `rule:${r.match}`, cap: u.cap || null };
-    return judge(u.c, run, policy);
+    if (r) return { decision: r.decision === "ask" ? "pending" : r.decision === "allow" ? "approve" : "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier };
+    return { ...judge(u.c, run, policy), tier: 3 };
   });
   // The strictest part decides: a deny beats a wait, a wait beats an approval.
   const worst = ds.find((d) => d.decision === "deny") || ds.find((d) => d.decision === "pending");
   // An unattended-allow entry settles what would wait for the maintainer; a deny (Tier 0, a rule, a manifest) never yields.
-  if (worst?.decision === "pending" && ctx.unattended) return out("approve", "unattended-allow", { cap: worst.cap });
-  if (worst) return out(worst.decision, worst.rule, { cap: worst.cap });
-  return out("approve", ds.map((d) => d.rule).join(" + "), { cap: ds[0].cap });
+  if (worst?.decision === "pending" && ctx.unattended) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
+  if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier });
+  return out("approve", [...new Set(ds.map((d) => d.rule))].join(" + "), { cap: ds[0].cap, tier: Math.max(...ds.map((d) => d.tier)) });
 }
 
 // Tier 3: one classified unit against the manifest and the role's capabilities: { decision, rule, cap }.

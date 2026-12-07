@@ -33,7 +33,7 @@ export const MANIFEST = {
   migrate: admin,
   model: read,
   doctor: e(["read", "gh-read"], ALL),
-  permissions: e(["read"], ALL, { init: admin, grant: admin, revoke: admin, run: admin }),
+  permissions: e(["read"], ALL, { init: admin, grant: admin, revoke: admin, run: admin, explain: read, replay: read }),
   skills: e(["admin"], NONE, { list: read }),
   labels: e(["admin", "gh-write"], NONE, { check: e(["read", "gh-read"], ALL) }),
   schedule: admin,

@@ -355,3 +355,30 @@ test("rules: only exact allowed MCP tools are preapproved in Paseo's tool policy
   assert.deepEqual(preapprovedTools([{ match: "mcp figma/whoami", decision: "allow" }, { match: "mcp figma/*", decision: "allow" }, { match: "mcp paseo/x", decision: "deny" }, { match: "test", decision: "allow" }]), ["mcp__figma__whoami"]);
   assert.deepEqual(preapprovedTools(undefined), []);
 });
+
+test("permissions explain and replay: the same decision as the broker, tier and rule named; replay groups old asks by what settles them now", async (t) => {
+  const { explain, formatExplain, replay, formatReplay } = await import("../workflow/lib/explain.mjs");
+  const config = { commands: { test: "npm test" }, dispatch: {}, root: "/r" };
+  const base = { config, role: "implementer", cwd: "/r/.worktrees/issue-1", state: "/s" };
+  const rg = explain({ ...base, command: 'rg "foo|bar" src/' });
+  assert.deepEqual([rg.decision, rg.tier, rg.rule], ["allow", "tier-2 (kit default)", "rule:read-search"]);
+  assert.match(formatExplain(rg), /^decision: {3}allow\ntier: {7}tier-2/);
+  const merge = explain({ ...base, role: "verifier", command: "gh pr merge 137 --squash" });
+  assert.deepEqual([merge.decision, merge.tier, merge.rule], ["deny", "tier-0 (hard invariant)", "invariant:merge-lander-only"]);
+  const view = explain({ ...base, command: "npm view puppeteer version" });
+  assert.deepEqual([view.decision, view.rule], ["ask", "unknown"]);
+  assert.match(view.hint, /command npm view \*/);
+  assert.equal(explain({ ...base, tool: "mcp_paseo_cancel_agent" }).rule, "invariant:paseo-control");
+  const widened = explain({ ...base, config: { ...config, permissions: { rules: { implementer: [{ match: "command npm view *", decision: "allow" }] } } }, command: "npm view puppeteer version" });
+  assert.deepEqual([widened.decision, widened.tier], ["allow", "tier-1 (grant or configured rule)"]);
+  assert.equal(explain({ ...base, command: "git reflog --oneline -20" }).decision, "allow");
+  assert.equal(explain({ ...base, command: "git reflog expire --all" }).decision, "ask");
+  // Replay: events.jsonl asks that waited, decided again under today's rules.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-replay-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ev = (request, subject, decision = "pending", rule = "unknown") => JSON.stringify({ at: "2026-12-06T10:00:00Z", kind: "permission", run: null, role: "implementer", provider: "claude", request, subject, decision, rule });
+  fs.writeFileSync(path.join(dir, "events.jsonl"), [ev("a", 'rg "x|y" src/'), ev("a", 'rg "x|y" src/'), ev("b", "npm view react version"), ev("c", "git push origin main"), ev("d", "npm test", "approve", "policy:implement/test")].join("\n") + "\n");
+  const r = replay({ config, dir, cwd: "/r/.worktrees/issue-1" });
+  assert.deepEqual([r.total, r.pending, r.allowed.get("rule:read-search"), r.denied.get("invariant:push-default-branch"), r.asks.length], [4, 3, 1, 1, 1]);
+  assert.match(formatReplay(r), /Now allowed by rules \(1\):[\s\S]*Would still ask \(1\):\n {2}#1 {2}implementer {2}npm view react version/);
+});

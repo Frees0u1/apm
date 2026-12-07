@@ -73,7 +73,7 @@ export const RULE_PREDICATES = [...Object.keys(NAMED), "mcp <server>/<glob>", "c
 
 // The first rule that matches: { decision, match } or null.
 export const firstRule = (rules, unit) => {
-  for (const r of rules || []) if (r && matches(r.match, unit)) return { decision: r.decision, match: r.match };
+  for (const r of rules || []) if (r && matches(r.match, unit)) return { decision: r.decision, match: r.match, tier: r.tier };
   return null;
 };
 

@@ -42,6 +42,7 @@ import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflo
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
 import { answerOverseerPermission } from "../workflow/lib/engine/overseer.mjs";
+import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
 import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
 import { cancelRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
@@ -129,6 +130,12 @@ Setup
                                             a role's permission policy (read, review, implement, land, overseer)
                                             compiled for a provider: its capabilities, mode and the settings or
                                             sandbox arguments; without <role>, one line per role. Exit 1 on a problem
+  permissions explain <role> '<command>' | <role> --tool <name> [--input <json>] [--provider <name>] [--cwd <dir>] [--json]
+                                            what the broker would do with a request, without running it: the
+                                            decision, the tier and rule behind it, how it parses and which capability
+  permissions replay [--since <time>] [--cwd <dir>] [--json]
+                                            the requests that waited for you (events.jsonl) again under today's rules
+                                            and grants: what is now allowed, denied, or would still ask
   permissions ls [--json]                   permission grants ("always allow"), applied under every profile
   permissions grant --role <role|*> --pattern <glob> [--reason <text>]
                                             record a grant
@@ -342,6 +349,8 @@ const FLAGS = {
   "runtime allow": { "--run": true, "--role": true, "--for": true, "--until": true, "--reason": true },
   "runtime extend": { "--for": true, "--until": true, "--by": true },
   "permissions ls": { "--json": false },
+  "permissions explain": { "--tool": true, "--input": true, "--provider": true, "--cwd": true, "--json": false },
+  "permissions replay": { "--since": true, "--cwd": true, "--json": false },
   "permissions grant": { "--role": true, "--pattern": true, "--reason": true, "--provider": true, "--by": true },
   "permissions revoke": { "--by": true },
   migrate: { "--apply": false, "--force": false, "--name": true, "--json": false, "--by": true },
@@ -953,6 +962,30 @@ async function main() {
           if (role) console.log(c.args ? `  args: ${c.args.join(" ")}` : JSON.stringify(c.settings, null, 2));
         }
         return process.exit(out.some((c) => c.problems.length) ? 1 : 0);
+      }
+      if (sub === "explain" || sub === "replay") {
+        // What the broker does with a request, and with the requests it saw before (design 7.5).
+        const root = repoRoot();
+        const config = loadConfig(root);
+        const store = configStore(root);
+        const dir = stateDir(primaryRoot(root));
+        if (sub === "replay") {
+          const since = option("--since", null);
+          const r = permExplain.replay({ config, grants: store.grants(), dir, since, cwd: path.resolve(option("--cwd", root)) });
+          if (flag("--json")) return console.log(JSON.stringify({ ...r, allowed: [...r.allowed], denied: [...r.denied], granted: [...r.granted] }, null, 2));
+          return console.log(permExplain.formatReplay(r, { profile: store.active() ?? "default", since }));
+        }
+        const [role, command] = positional(2);
+        const tool = option("--tool", null);
+        if (!role || !policy.POLICY_ROLES.includes(role) || (command == null) === (tool == null)) fail(`permissions explain <role> '<command>' | <role> --tool <name> [--input <json>] [--provider <name>] [--cwd <dir>] [--json]  (roles: ${policy.POLICY_ROLES.join(", ")})`);
+        let input = {};
+        try {
+          input = JSON.parse(option("--input", "{}"));
+        } catch {
+          fail("--input must be JSON");
+        }
+        const e = permExplain.explain({ config, grants: store.grants(), role, provider: parseTarget(option("--provider", config.dispatch.provider)).provider, command, tool, input, cwd: path.resolve(option("--cwd", root)), state: dir });
+        return console.log(flag("--json") ? JSON.stringify(e, null, 2) : permExplain.formatExplain(e));
       }
       if (["ls", "list", "grant", "revoke"].includes(sub)) {
         const { store, root } = v2ctx();
