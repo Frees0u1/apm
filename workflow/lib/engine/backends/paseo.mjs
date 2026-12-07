@@ -91,7 +91,11 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     }));
   };
   const view = (agent) => {
-    watch(agent.id);
+    if (agent.archivedAt) {
+      subscriptions.get(agent.id)?.();
+      subscriptions.delete(agent.id);
+      failures.delete(agent.id);
+    } else watch(agent.id);
     return agentView(agent, failures.has(agent.id) ? failures.get(agent.id) : undefined);
   };
   const viewWithHistoricalFailure = async (agent) => {

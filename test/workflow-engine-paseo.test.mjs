@@ -159,6 +159,7 @@ test("paseo: list by label (archived included), status, last turn, send, permiss
   const b = paseoBackend(api);
   const listed = await b.list({ labels: { "apm.repo": "acme/widgets" } });
   assert.deepEqual(listed.map((a) => [a.handle.agentId, a.status, a.pendingPermissions, a.archived]), [["a1", "running", 1, false], ["a2", "closed", 0, true]]);
+  assert.equal(api.timelineHandlers.has("a2"), false, "archived history does not keep live timeline subscriptions");
   assert.deepEqual(api.calls.find((c) => c[0] === "list")[1].filter, { labels: { "apm.repo": "acme/widgets" }, includeArchived: true, includeBackground: true });
   assert.equal((await b.status({ agentId: "a1" })).pendingPermissions, 1);
   assert.equal(await b.status({ agentId: "nope" }), null);
