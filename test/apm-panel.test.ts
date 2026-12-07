@@ -5,7 +5,7 @@ import test from "node:test";
 import { createApm, partOf, type ApmDeps } from "../server/apm.ts";
 import { configExplain, profileDiff, startWork } from "../shared/contracts.ts";
 import {
-  canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, providerWord, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
+  canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
   type EngineStatus, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
@@ -364,4 +364,24 @@ test("apm server: startWork returns alreadyRunning metadata when admit refuses s
     /already running: #191 implementer \(run r9\); paused: maintenance/,
   );
   assert.equal(fMixed.nudges(), 0);
+});
+
+test("runtimeEntrySchema and runtimeWhat support unattended-allow, and ZodError formats cleanly", async () => {
+  const byRole = { id: "u1", kind: "unattended-allow" as const, at: iso(0), by: "alice", role: "implementer", until: iso(-3600_000), reason: "overnight" };
+  const byRun = { id: "u2", kind: "unattended-allow" as const, at: iso(0), by: "alice", run: "abc123", until: iso(-3600_000), reason: "overnight" };
+  const p = panelSchema.parse(panel({ runtime: [byRole, byRun] }));
+  assert.equal(p.runtime.length, 2);
+  assert.equal(runtimeWhat(p.runtime[0]), "unattended-allow · implementer");
+  assert.equal(runtimeWhat(p.runtime[1]), "unattended-allow · run abc123");
+  const feed = runtimeFeedSchema.parse({ repo: "acme/widgets", entries: [byRole, byRun], error: null });
+  assert.equal(feed.entries.length, 2);
+
+  const f = fakes();
+  f.outputs["engine panel --json"] = { invalid: true };
+  const apm = createApm(f.deps);
+  const pushed: EngineStatus[] = [];
+  const ctl = new AbortController();
+  await apm.watch("acme/widgets", "status", (e) => void pushed.push(e as EngineStatus), ctl.signal);
+  ctl.abort();
+  assert.match(pushed[0].error ?? "", /^Invalid data \(/);
 });

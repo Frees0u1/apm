@@ -18,10 +18,11 @@ export const stoppedRunSchema = z.object({
 export type StoppedRun = z.infer<typeof stoppedRunSchema>;
 
 export const runtimeEntrySchema = z.object({
-  id: z.string(), kind: z.enum(["override", "pause", "hold", "defer", "rule"]), at: z.string(), by: z.string(),
+  id: z.string(), kind: z.enum(["override", "pause", "hold", "defer", "rule", "unattended-allow"]), at: z.string(), by: z.string(),
   reason: z.string().optional(), until: untilSchema, scope: z.unknown().optional(), key: z.string().optional(), value: z.unknown().optional(),
   provider: z.string().optional(), drain: z.boolean().optional(), hard: z.boolean().optional(), stopped: z.array(stoppedRunSchema).optional(),
   issue: z.number().optional(), pr: z.number().optional(), text: z.string().optional(), expired: z.boolean().optional(),
+  role: z.string().optional(), run: z.string().optional(),
 });
 export type RuntimeEntry = z.infer<typeof runtimeEntrySchema>;
 
@@ -374,6 +375,7 @@ export function runtimeWhat(e: RuntimeEntry): string {
     case "defer": return `#${e.issue}`;
     case "hold": return e.pr ? `PR #${e.pr}` : `#${e.issue}`;
     case "rule": return e.text ?? "";
+    case "unattended-allow": return e.run ? `unattended-allow · run ${e.run}` : e.role ? `unattended-allow · ${e.role}` : "unattended-allow";
   }
 }
 // The row's action word: rules are marked done, deferrals undone, the rest released.

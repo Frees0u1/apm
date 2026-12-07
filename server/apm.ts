@@ -35,7 +35,17 @@ export type Part = "status" | "inbox" | "runs" | "runtime";
 export const READ_TTL_MS = 3_000;
 export const PUSH_MS = 10_000;
 
-const firstLine = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0];
+import { ZodError } from "zod";
+
+const firstLine = (e: unknown) => {
+  if (e instanceof ZodError && e.issues.length > 0) {
+    const first = e.issues[0];
+    const path = first.path.length > 0 ? `${first.path.join(".")}: ` : "";
+    const more = e.issues.length > 1 ? ` (+${e.issues.length - 1} more)` : "";
+    return `Invalid data (${path}${first.message}${more})`;
+  }
+  return String((e as Error)?.message ?? e).split("\n")[0];
+};
 
 // JSON from the CLI, also when it exits 1 after printing it (config --sources with an invalid layer).
 async function cliJson(deps: ApmDeps, checkout: string, args: string[]): Promise<unknown> {
