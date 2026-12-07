@@ -123,6 +123,16 @@ export const settingsSchema = z.object({
   // Agent statistics (docs/design.md 8.6): a checkout path per repository ("owner/name") that wins over the one found
   // from Paseo's workspaces. Not `stats`, which in a repository's config names stats.prices.
   statsCheckouts: z.record(z.string(), z.string()).default({}),
+  // GitHub webhooks (docs/board.md "Live updates"): a listener on this host that GitHub reaches through a reverse
+  // proxy or tunnel you run. Off by default; the board then only polls. host 127.0.0.1 accepts local connections only;
+  // use the Tailscale address or 0.0.0.0 when a proxy on another machine forwards to this one.
+  webhook: z.object({
+    enabled: z.boolean().default(false),
+    host: z.string().trim().min(1, "Enter an address to listen on").default("127.0.0.1"),
+    port: z.number().int("Use a whole number").min(1, "Use a port from 1 to 65535").max(65535, "Use a port from 1 to 65535").default(8787),
+    path: z.string().trim().regex(/^\/\S*$/, "Start the path with /").default("/apm/webhook"),
+    secret: z.string().trim().default(""),
+  }).refine((w) => !w.enabled || w.secret.length > 0, { path: ["secret"], message: "Set a secret: GitHub signs each delivery with it" }).prefault({}),
 });
 export type Settings = z.infer<typeof settingsSchema>;
 // The one-time import: the old file's repos and gh account fill empty settings; either way it is never read again.
@@ -439,5 +449,10 @@ export const repoFormats = defineRpc({
 });
 // Live list of requests; each event is the whole list. The server also reconciles when a subscriber arrives.
 export const requestsFeed = defineSubscription({ name: "apm.requests", input: z.object({}), event: z.object({ requests: z.array(requestRowSchema) }) });
+// GitHub webhook deliveries (server/webhook.ts). One event on subscribing (version 0) and one per delivery that touches
+// a board repository; the board refetches its lists then. live: the listener is up, so polling can slow down.
+export const boardChanges = defineSubscription({ name: "apm.board.changes", input: z.object({}), event: z.object({ version: z.number(), live: z.boolean() }) });
+// What the settings panel shows under the webhook fields: whether the listener is up and when GitHub last reached it.
+export const webhookStatus = defineRpc({ name: "apm.webhook.status", input: z.object({}), output: z.object({ listening: z.boolean(), address: z.string().nullable(), error: z.string().nullable(), lastDelivery: z.number().nullable() }) });
 // Refreshes the Requests list and syncs submitted issues' type, GitHub status and APM state from GitHub.
-export const refreshRequests = defineRpc({ name: "apm.requests.refresh", input: z.object({}), output: z.object({ ok: z.literal(true) }) });
+export const refreshRequests =defineRpc({ name: "apm.requests.refresh", input: z.object({}), output: z.object({ ok: z.literal(true) }) });

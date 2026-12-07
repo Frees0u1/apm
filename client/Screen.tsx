@@ -1,5 +1,5 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { useRpc, useSettings } from "@getpaseo/plugin/client";
+import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import {
   FlatList, Icon, Loading, Markdown, ScrollView, SettingsCard, SettingsInput, SettingsRow, SettingsSection,
   TextInput, useToast,
@@ -11,8 +11,8 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, apmSettings, approvePr, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issueStage, keyOf, legacyConfig, listRepos, moveIssue, prSummary, repoName,
-  repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, unblockTarget, whoami, type Issue, type Pr, type Settings, type StatsWindow,
+  acceptDesign, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issueStage, keyOf, legacyConfig, listRepos, moveIssue, prSummary, repoName,
+  repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, unblockTarget, webhookStatus, whoami, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
 import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type PressState, type Ui } from "./kit";
@@ -29,6 +29,10 @@ type BoardView = "tasks" | "reviews" | "stats" | "apm";
 type ConfigData = { settings: Settings; user: string | null; error: string | null; save(next: Settings): Promise<void> };
 
 const REFRESH_MS = 60_000;
+// While the webhook listener is up the lists are refetched on each delivery; polling only catches a missed one.
+const LIVE_REFRESH_MS = 10 * 60_000;
+const LiveContext = createContext(false);
+const useRefreshMs = () => (useContext(LiveContext) ? LIVE_REFRESH_MS : REFRESH_MS);
 
 function useReduceMotion() {
   const [on, setOn] = useState(false);
@@ -42,11 +46,13 @@ function useReduceMotion() {
 
 function useIssues() {
   const list = useRpc(boardIssues);
-  return useQuery({ queryKey: ["apm", "issues"], queryFn: () => list({}), refetchInterval: REFRESH_MS });
+  const ms = useRefreshMs();
+  return useQuery({ queryKey: ["apm", "issues"], queryFn: () => list({}), refetchInterval: ms });
 }
-function usePrs(enabled = true) {
+function usePrs(enabled = true, ms?: number) {
   const list = useRpc(boardPrs);
-  return useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: REFRESH_MS, enabled });
+  const every = useRefreshMs();
+  return useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms ?? every, enabled });
 }
 
 // One-time import of the pre-0.2.0 settings file. Runs once per host; legacyImported stops it for good.
@@ -102,7 +108,13 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [apmRepo, setApmRepo] = useState("");
   const [apmTab, setApmTab] = useState<ApmTab>("status");
   const openApm = (repo: string) => { setApmRepo(repo); setApmTab("status"); setView("apm"); setSettingsOpen(false); };
-  const prs = usePrs(configured);
+  // GitHub webhook deliveries (settings: Webhook): refetch what a delivery may have changed.
+  const [live, setLive] = useState(false);
+  useSubscription(boardChanges, {}, (event) => {
+    setLive(event.live);
+    if (event.version > 0) for (const k of ["issues", "prs", "summary"]) void qc.invalidateQueries({ queryKey: ["apm", k] });
+  });
+  const prs = usePrs(configured, live ? LIVE_REFRESH_MS : REFRESH_MS);
   // To review cards you can act on: any design review, and code reviews except your own PRs in a repository that
   // does not approve them with a comment.
   const toReview = prs.data?.prs.filter((p) => p.column === "review" && (p.draft || !p.mine || !!p.selfApprove)).length ?? 0;
@@ -157,6 +169,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         <Toolbar view={settingsOpen ? null : view} repos={repos} toReview={toReview} settings={settingsOpen}
           onView={(v) => { setView(v); setSettingsOpen(false); }} onSettings={() => setSettingsOpen(!settingsOpen)} />
         <HighlightContext.Provider value={highlight}>
+          <LiveContext.Provider value={live}>
           <ReposContext.Provider value={repos}>
           <OpenApmContext.Provider value={openApm}>
           {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
@@ -166,6 +179,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             : <ReviewBoard picked={picked.reviews} onPick={pick} openAgent={openAgent} />}
           </OpenApmContext.Provider>
           </ReposContext.Provider>
+          </LiveContext.Provider>
         </HighlightContext.Provider>
         {ui.compact && !settingsOpen ? <RequestFab /> : null}
       </RequestsProvider>
@@ -848,7 +862,7 @@ function Identity({ user }: { user: string }) {
   );
 }
 
-const FIELDS = ["repos", "ghUser", "ghPath"] as const;
+const FIELDS = ["repos", "ghUser", "ghPath", "webhook"] as const;
 const CHECKOUT_ERROR = "Check the checkout paths under Agent statistics";
 type Field = (typeof FIELDS)[number];
 
@@ -861,6 +875,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
   const form = useRef({ ghUser: data.settings.ghUser, ghPath: data.settings.ghPath });
   const [repos, setRepos] = useState(data.settings.repos);
   const [requests, setRequests] = useState(data.settings.requests);
+  const [webhook, setWebhook] = useState(data.settings.webhook);
   const [checkouts, setCheckouts] = useState(data.settings.statsCheckouts);
   const [checkoutErrors, setCheckoutErrors] = useState<Record<string, string>>({});
   const checkPaths = useRpc(checkCheckouts);
@@ -885,7 +900,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
     onError: (e) => setErrors(msg(e).includes("Repository not found") ? { repos: msg(e) } : { other: msg(e) }),
   });
   const submit = () => {
-    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ...form.current, requests, statsCheckouts: cleanCheckouts(checkouts, repos) });
+    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ...form.current, requests, webhook, statsCheckouts: cleanCheckouts(checkouts, repos) });
     if (!parsed.success) {
       const next: typeof errors = {};
       for (const i of parsed.error.issues) next[FIELDS.find((f) => f === i.path[0]) ?? "other"] ??= i.message;
@@ -921,6 +936,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
           </SettingsCard>
         </SettingsSection>
         <RequestSettings value={requests} onChange={setRequests} />
+        <WebhookSettings value={webhook} error={errors.webhook} onChange={setWebhook} />
         <StatsSettings repos={repos} value={checkouts} errors={checkoutErrors} onChange={(v) => { setCheckouts(v); setCheckoutErrors({}); }} />
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
@@ -932,6 +948,32 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
         <Workflows />
       </View>
     </ScrollView>
+  );
+}
+
+// GitHub webhooks: where the listener on this host binds, the signing secret, and whether GitHub has reached it.
+function WebhookSettings({ value, error, onChange }: { value: Settings["webhook"]; error?: string; onChange(v: Settings["webhook"]): void }) {
+  const { c } = useUi();
+  const read = useRpc(webhookStatus);
+  const q = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 5_000 });
+  const s = q.data;
+  const fresh = (patch: Partial<Settings["webhook"]>) => onChange({ ...value, ...patch });
+  const state = !s ? "…" : s.error ? s.error : s.listening ? `Listening on ${s.address}${s.lastDelivery ? ` · last delivery ${age(new Date(s.lastDelivery).toISOString())} ago` : " · no delivery yet"}` : "Not listening";
+  return (
+    <SettingsSection title="Webhook">
+      <SettingsCard>
+        <SettingsRow label="Live updates" hint="Listens on this host for GitHub webhooks, so the boards refresh at once instead of every minute. Point GitHub (or your reverse proxy) at the address below; polling stays as a fallback. Saved settings apply within seconds.">
+          <Btn kind={value.enabled ? "accent" : "secondary"} label={value.enabled ? "On" : "Off"} a11y="Toggle the webhook listener" onPress={() => fresh({ enabled: !value.enabled })} />
+        </SettingsRow>
+        <SettingsInput label="Listen address" initialValue={value.host} placeholder="127.0.0.1" hint="127.0.0.1 accepts this machine only. Use this machine's Tailscale address or 0.0.0.0 when a proxy on another machine forwards here."
+          onChangeText={(v) => fresh({ host: v })} />
+        <SettingsInput label="Port" initialValue={String(value.port)} placeholder="8787" onChangeText={(v) => fresh({ port: Number(v) || 0 })} />
+        <SettingsInput label="Path" initialValue={value.path} placeholder="/apm/webhook" onChangeText={(v) => fresh({ path: v })} />
+        <SettingsInput label="Secret" initialValue={value.secret} error={error} placeholder="The same secret you give GitHub" hint="Stored in Paseo's settings on this host. Every delivery must be signed with it."
+          onChangeText={(v) => fresh({ secret: v })} />
+        <SettingsRow label="Status"><Text style={{ flexShrink: 1, fontSize: 13, color: s?.error ? c.statusDanger : c.foregroundMuted }}>{state}</Text></SettingsRow>
+      </SettingsCard>
+    </SettingsSection>
   );
 }
 

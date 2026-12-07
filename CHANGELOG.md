@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- Board: optional GitHub webhook listener (Board settings, **Webhook**; off by default). The plugin listens on a configurable address, port and path on the Paseo host and verifies each delivery's `X-Hub-Signature-256`; a delivery for a board repository refetches the issue and PR lists and ticks the engines early, and polling slows to 10 minutes while the listener is up. Reach it through a reverse proxy or tunnel you run, e.g. a NAS proxy over Tailscale ([docs/board.md](docs/board.md)).
 - Engine Paseo handoff (`forkContext`): when a worker run is retried (automatically, via decision `A`, or via `apm-flow engine retry`) or an engine-owned overseer switches away from a paused or over-quota provider to the next available provider in the active profile, the engine calls Paseo's `buildAgentForkContext` and attaches the prior agent's conversation context to the replacement agent (recording `run.handoff` / `overseer.handoff` events).
 
 ### Fixed
