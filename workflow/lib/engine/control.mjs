@@ -105,10 +105,11 @@ export function requeueStoppedRuns(dir, stopped = [], { by, drop = [], now = Dat
     if (dropSet.has(s.run)) dropped.push(s);
     else kept.push(s);
   }
-  const jobs = kept.map(continuationJobFromStopped);
-  if (jobs.length) {
+  const pairs = kept.map((s) => ({ run: s.run, job: continuationJobFromStopped(s) }));
+  let queuedPairs = [];
+  if (pairs.length) {
     const targetOf = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}`;
-    const targets = new Set(jobs.map(targetOf));
+    const targets = new Set(pairs.map((p) => targetOf(p.job)));
     const preserved = new Set();
     editQueue(dir, (q) => q.filter((x) => {
       const t = targetOf(x.job);
@@ -120,11 +121,12 @@ export function requeueStoppedRuns(dir, stopped = [], { by, drop = [], now = Dat
       }
       return false;
     }));
-    const toEnqueue = jobs.filter((j) => !preserved.has(targetOf(j)));
-    if (toEnqueue.length) enqueueJobs(dir, toEnqueue, now);
+    queuedPairs = pairs.filter((p) => !preserved.has(targetOf(p.job)));
+    if (queuedPairs.length) enqueueJobs(dir, queuedPairs.map((p) => p.job), now);
   }
-  if (stopped.length) appendEvent(dir, { kind: "engine.resume", by, requeued: kept.map((s) => s.run), dropped: dropped.map((s) => s.run) }, now);
-  return { queued: jobs, dropped };
+  const queued = queuedPairs.map((p) => p.job);
+  if (stopped.length) appendEvent(dir, { kind: "engine.resume", by, requeued: queuedPairs.map((p) => p.run), dropped: dropped.map((s) => s.run) }, now);
+  return { queued, dropped };
 }
 
 // Queues the next attempt of a run that ended without a routable result. Returns the queued job.

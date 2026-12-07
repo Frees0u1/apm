@@ -14,7 +14,8 @@ import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { USAGE, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
 import { answerPermission, brokerRequests } from "../workflow/lib/engine/permissions.mjs";
 import { createRun, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
-import { readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
+import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { readQueue } from "../workflow/lib/engine/tick.mjs";
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
@@ -231,4 +232,22 @@ test("permissions: a pending request is decided again each tick; a grant added s
   assert.equal(readRun(dir, r.run).permissions["req-9"], "approve");
   assert.equal(readRun(dir, r.run).asks?.["req-9"], undefined);
   assert.equal(panelState({ config, dir, store, now: T0 }).permissions.length, 0);
+});
+
+test("panel: recent Backlog promotions appear in panelState and formatPromotion (24 h window)", (t) => {
+  const { dir, store, config } = setup(t);
+  appendEvent(dir, { kind: "backlog.promote", issue: 100, title: "Old", why: "Priority:P2", quota: "claude: guard off", by: "engine" }, T0 - 25 * 3600_000);
+  appendEvent(dir, { kind: "backlog.promote", issue: 152, title: "Add export", why: "Priority:P1, Bug, Size:S", quota: "claude: 5h 42%, below 70% for Backlog work", by: "engine" }, T0 - 60_000);
+  const p = panelState({ config, dir, store, now: T0 });
+  assert.equal(p.promotions.length, 1);
+  assert.deepEqual(p.promotions[0], {
+    at: new Date(T0 - 60_000).toISOString(),
+    issue: 152,
+    title: "Add export",
+    why: "Priority:P1, Bug, Size:S",
+    quota: "claude: 5h 42%, below 70% for Backlog work",
+  });
+  const recent = recentPromotions(dir, T0);
+  assert.equal(recent.length, 1);
+  assert.match(formatPromotion(recent[0], T0), /#152 Add export · Priority:P1, Bug, Size:S · claude: 5h 42%/);
 });

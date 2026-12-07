@@ -15,7 +15,7 @@ All in the repository's state directory (`apm-flow state`). They belong to the r
 | File | Content |
 |---|---|
 | `runs/<run>.json` | one record per run, written atomically under a per-run mutex |
-| `events.jsonl` | append-only log: run transitions (`kind: run`), field updates (`run.update`), signals, acks, decisions and answers. Past 8 MiB it becomes `events.1.jsonl` (one previous generation kept) and a new log starts |
+| `events.jsonl` | append-only log: run transitions (`kind: run`), field updates (`run.update`), Backlog promotions (`backlog.promote`), signals, acks, decisions and answers. Past 8 MiB it becomes `events.1.jsonl` (one previous generation kept) and a new log starts |
 | `signals/<key>.json` | the durable signal queue |
 | `decisions/<id>.json` | decision requests and their answers |
 | `queue.json` | jobs routing made that could not start yet (capacity, quota, a hold), or that were admitted without a launcher and wait for a run; retried every tick |
@@ -137,9 +137,10 @@ Model and thinking come from the issue's labels for implementers and landers, an
    - Without a launcher (`engine tick` without `--paseo`), an admitted job becomes a `ready` signal. A queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses no work.
    - A job refused because the same run is live leaves the queue; any other refusal keeps it queued with its reasons.
    - A retry (a continuation of a `lost`, `failed` or `no_report` run, or a decision's retry), and any other job queued before the current snapshot was taken (a lander queued on a PR's approval, a verifier), is first checked against the snapshot: a lander or verifier retry that names only its issue (a migrated v1 lander) takes the issue's open PR from its branch. A job whose issue or PR is not open waits; once a snapshot taken 2 minutes or more after it was queued still does not show it, it leaves the queue (`dropped` in the tick's result). Closed work is never started again.
-7. **Signals.** Queue run outcomes, ready work and the GitHub signals the snapshot shows; prune what is gone.
-8. **Overseer.** Brief the overseer agent on every open decision it has not been sent (below, "Overseer").
-9. **Health.** Write `engine.json`. The engine is stale when its last tick is older than three intervals (default interval 30 s).
+7. **Backlog promotion.** After fill, when a launcher is attached, `dispatch.backlog.enabled` is true, dispatch is not paused or drained, free implementer capacity remains after ready `PendingPick` work (a `PendingPick` issue waiting on an open dependency, held or deferred does not keep Backlog out), and some unpaused implementer provider is below `dispatch.backlog.quotaPercent` (and `quota.startWorkPercent` when set; unknown usage or the guard off means the cap only): promote up to `dispatch.backlog.maxPerRun` (else the free capacity) eligible `Backlog` issues (`backlogCandidates`, excluding largest-size `plan` issues, held, deferred, dependent or PR-linked issues, and issues already promoted against this snapshot) to `PendingPick` with the `<!-- apm:promoted -->` comment using the bot identity, and append a `backlog.promote` event (`issue`, `title`, `why`, `quota`, `by: "engine"`) to `events.jsonl`. The next tick starts them through `admit()`. Recent promotions (24 h) show in `apm-flow status` and `engine panel`.
+8. **Signals.** Queue run outcomes, ready work and the GitHub signals the snapshot shows; prune what is gone.
+9. **Overseer.** Brief the overseer agent on every open decision it has not been sent (below, "Overseer").
+10. **Health.** Write `engine.json`. The engine is stale when its last tick is older than three intervals (default interval 30 s).
 
 ## Delivery
 
@@ -265,14 +266,14 @@ One GraphQL query per page reads every open issue and PR: labels, issue type, th
 | `apm-flow overseer start [--force]`, `overseer checkpoint`, `overseer claim --id <id>`, `overseer release <id>` | an overseer session (above) |
 | `apm-flow rules add <text> [--for <dur>] [--scope <text>]`, `rules ls`, `rules done <id>` | the maintainer's standing instructions |
 | `apm-flow quota [--json]` | usage and pauses per provider |
-| `apm-flow engine panel [--json]` | everything the board's APM panel shows, in one read: health and staleness, overseer, cached preflight failures, profile and overrides, runtime entries (expired ones for 10 minutes), open decisions, pending permission requests, PRs with no verdict, PRs with a verdict waiting for approval, recent runs (active, needing attention, or updated within 24 h), capacity per role, providers (allowed, running, pause, the usage Paseo reported in `usage.json`, and `status`: the quota gate admission applies on it, `{ available, kind, detail, pausePercent, resetsAt }`), queue and signals |
+| `apm-flow engine panel [--json]` | everything the board's APM panel shows, in one read: health and staleness, overseer, cached preflight failures, profile and overrides, runtime entries (expired ones for 10 minutes), open decisions, pending permission requests, PRs with no verdict, PRs with a verdict waiting for approval, recent runs (active, needing attention, or updated within 24 h), capacity per role, providers (allowed, running, pause, the usage Paseo reported in `usage.json`, and `status`: the quota gate admission applies on it, `{ available, kind, detail, pausePercent, resetsAt }`), queue, signals and recent Backlog promotions (24 h) |
 | `apm-flow engine run <id> [--json]` | one run and its events |
 | `apm-flow engine cancel <run> [--by <who>]` | for a `queued`, `starting`, `running` or `waiting` run: archives its agent and marks it `cancelled` (routed, so nothing retries it); an ended run is left to deliver its report; event `run.cancel` |
 | `apm-flow engine retry <run> [--by <who>]` | queues the run's job again, attempt + 1, for a `failed`, `lost`, `no_report` or `cancelled` run; event `run.retry` |
 | `apm-flow engine permission <run> <request> deny\|once\|always [--by <who>]` | the maintainer's answer to a pending permission request (below) |
 | `apm-flow pause [--now] [--provider <p>] [--for <dur>\|--until <time>] [--reason <text>]` | graceful off (`drain: true`: live runs finish and report, fill starts nothing), hard off (`--now`: cancels and archives live runs, records them in `stopped`), or per-provider pause (`--provider`); the overseer is told via signal/brief and never resumes by itself |
 | `apm-flow resume [--provider <p>] [--all] [--restart-stopped \| --drop-stopped] [--drop <run,...>]` | lifts the off state or provider pause; after a hard off, requeues stopped runs as continuations (`continuation: true`) unless `--drop-stopped` (or `--drop`) is passed |
-| `apm-flow status [--json]` | the summary, plus the registry's live runs, runs needing attention, off/draining state (and runs stopped by a hard off), pauses and holds from the runtime layer, and open decisions |
+| `apm-flow status [--json]` | the summary, plus the registry's live runs, runs needing attention, off/draining state (and runs stopped by a hard off), pauses and holds from the runtime layer, open decisions, and recent Backlog promotions (24 h) |
 
 ## Left for later
 

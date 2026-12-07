@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  acceptDesign, agentStats, apmSettings, apmView, approvePr, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
+  acceptDesign, agentStats, apmSettings, apmView, approvePr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, undoRequest, whoami,
   configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, runGet, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease,
+  profileUse, providerPause, runCancel, runGet, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -22,6 +22,7 @@ import { createStats, primaryOf, readRepoRegistry, runBundled } from "./server/s
 import { createEngineHost, runCli, runEngineTick } from "./server/engine-host";
 import { createApm, type Part } from "./server/apm";
 import { connectBoard } from "./server/paseo-connection";
+import { createWebhook } from "./server/webhook";
 
 const run = promisify(execFile);
 const cache = join(homedir(), ".cache", "apm");
@@ -58,7 +59,8 @@ async function titleBatch(repo: string, numbers: number[]): Promise<Record<numbe
 }
 
 export default function contribute(server: PluginServerContext) {
-  useStore(server.registerSettings(apmSettings));
+  const settingsStore = server.registerSettings(apmSettings);
+  useStore(settingsStore);
   // Board view choices (collapsed lanes), stored apart from the settings the Settings form edits.
   server.registerSettings(apmView);
   // Agent statistics (docs/design.md section 8).
@@ -114,6 +116,23 @@ export default function contribute(server: PluginServerContext) {
     log: (m) => console.warn(m),
   });
   void engines.start();
+  // GitHub webhooks: a delivery for a board repository nudges the engines and tells every open board to refetch.
+  const watchers = new Set<(event: { version: number; live: boolean }) => void>();
+  let version = 0;
+  const webhook = createWebhook({
+    settings: readSettings,
+    onChange: () => {
+      version++;
+      engines.nudge();
+      for (const fn of watchers) fn({ version, live: true });
+    },
+    now: Date.now,
+    log: (m) => console.warn(m),
+  });
+  void webhook.apply();
+  const stopSettings = settingsStore.subscribe(() => void webhook.apply().then(() => {
+    for (const fn of watchers) fn({ version, live: webhook.status().listening });
+  }));
   // The APM status panel (docs/architecture-v2/06): reads and writes through the bundled apm-flow in the checkout.
   const apm = createApm({
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
@@ -194,6 +213,13 @@ export default function contribute(server: PluginServerContext) {
   server.handle(requestsFeed, (_input, { push, signal, paseo }) => {
     intake.subscribe(paseo, (requests) => void push({ requests }).catch(() => {}), signal);
   });
+  server.handle(boardChanges, (_input, { push, signal }) => {
+    const send = (event: { version: number; live: boolean }) => void push(event).catch(() => {});
+    watchers.add(send);
+    signal.addEventListener("abort", () => watchers.delete(send), { once: true });
+    send({ version, live: webhook.status().listening });
+  });
+  server.handle(webhookStatus, () => webhook.status());
   server.handle(refreshRequests, async (_input, { paseo }) => {
     await intake.refresh(paseo);
     return { ok: true as const };
@@ -256,6 +282,8 @@ export default function contribute(server: PluginServerContext) {
     stopClose();
     stopPermission();
     engines.stop();
+    stopSettings();
+    void webhook.stop();
     void connection?.then((c) => c.close(), () => {});
   };
 }

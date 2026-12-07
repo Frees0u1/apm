@@ -621,3 +621,164 @@ test("tick: hard-off stopped snapshots survive plain pause, expiry, and preserve
   assert.deepEqual(t2.errors, []);
   assert.equal(store.runtime({ kind: "pause" }).length, 0);
 });
+
+test("tick: Backlog promotion promotes best eligible issue when PendingPick is empty, records event, and starts it next tick", async (t) => {
+  const bIssue = (number, labels, { type = "Bug", body = "", login = "alice" } = {}) => ({
+    number, title: `Issue ${number}`, body, labels: labels.map((name) => ({ name })),
+    type: type ? { name: type } : null, user: { login, type: "User" }, items: [], complete: true,
+  });
+  // Live-check scenario (#152 and #154): #154 depends on #152; #155 is Size:L (planner, skipped); #156 is lower priority.
+  const issues = [
+    bIssue(154, ["Backlog", "Priority:P0", "Size:S"], { body: "Depends on #152" }),
+    bIssue(152, ["Backlog", "Priority:P1", "Size:S"]),
+    bIssue(155, ["Backlog", "Priority:P0", "Size:L"]),
+    bIssue(156, ["Backlog", "Priority:P2", "Size:S"]),
+  ];
+  const { dir, mem, engine, advance, snapshot } = setup(t, { issues });
+  engine.config = { ...config, dispatch: { ...config.dispatch, maxImplementers: 2, backlog: { ...config.dispatch.backlog, maxPerRun: 1 } } };
+  const calls = [];
+  engine.gh = {
+    setState: (n, _states, to) => {
+      calls.push(["state", n, to]);
+      const target = snapshot.issues.find((x) => x.number === n);
+      if (target) target.labels = [...target.labels.filter((l) => l.name !== "Backlog"), { name: to }];
+    },
+    comment: (n, body) => calls.push(["comment", n, body]),
+    labeler: () => null,
+  };
+
+  // Tick 1: PendingPick empty, maxPerRun: 1 -> promotes #152 only (#154 depends on #152, #155 is Size:L).
+  const t1 = await tick(engine);
+  assert.deepEqual(t1.promoted.map((p) => p.issue), [152]);
+  assert.deepEqual(calls, [
+    ["state", 152, "PendingPick"],
+    ["comment", 152, "<!-- apm:promoted -->\n[apm] Picked from Backlog with capacity free; rank inputs: Priority:P1, Bug, Size:S."],
+  ]);
+  const ev = readEvents(dir, { kind: "backlog.promote" });
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].issue, 152);
+  assert.equal(ev[0].why, "Priority:P1, Bug, Size:S");
+  assert.match(ev[0].quota, /below 70%/);
+
+  // Tick 2: #152 is now PendingPick -> fill starts #152; 1 slot still free, so #156 is promoted (#154 still waits on #152).
+  advance(30_000);
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.started.map((s) => s.job.issue), [152]);
+  assert.deepEqual(t2.promoted.map((p) => p.issue), [156]);
+
+  // Tick 3: #152 finishes and closes, #156 starts -> 1 slot free, #154's dependency is closed -> #154 is promoted!
+  const r152 = t2.started[0].run;
+  mem.finish(r152, report({ role: "implementer", issue: 152, pr: 200, status: "awaiting-approval", next: "verify" }));
+  snapshot.issues = snapshot.issues.filter((i) => i.number !== 152);
+  advance(30_000);
+  const t3 = await tick(engine);
+  assert.deepEqual(t3.started.filter((s) => s.job.role === "implementer").map((s) => s.job.issue), [156]);
+  assert.deepEqual(t3.promoted.map((p) => p.issue), [154]);
+});
+
+test("tick: Backlog promotion respects PendingPick capacity, quota, pause/drain, hold, defer, disabled, and stale snapshot", async (t) => {
+  const bIssue = (number, labels, { type = "Bug", body = "", login = "alice" } = {}) => ({
+    number, title: `Issue ${number}`, body, labels: labels.map((name) => ({ name })),
+    type: type ? { name: type } : null, user: { login, type: "User" }, items: [], complete: true,
+  });
+  const makeCase = (t, { issues, prs = [], cfg = {}, usagePct = null, storeSetup = null, refresh = true } = {}) => {
+    const { dir, mem, engine, advance, snapshot } = setup(t, { issues, prs });
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-bl-home-"));
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+    engine.store = store;
+    engine.config = {
+      ...config,
+      dispatch: { ...config.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 1, ...cfg.dispatch },
+      quota: { ...config.quota, ...cfg.quota },
+    };
+    if (!refresh) engine.github = null;
+    if (usagePct != null) {
+      mem.setUsage({ fetchedAt: new Date(engine.now()).toISOString(), providers: [{ providerId: "claude", status: "available", windows: [{ id: "5h", label: "5h", usedPct: usagePct, resetsAt: new Date(engine.now() + 3600_000).toISOString() }] }] });
+    }
+    if (storeSetup) storeSetup(store);
+    const calls = [];
+    engine.gh = { setState: (n, _s, to) => calls.push(["state", n, to]), comment: (n, b) => calls.push(["comment", n, b]), labeler: () => null };
+    return { dir, mem, engine, advance, snapshot, calls };
+  };
+
+  // 1. Ready PendingPick takes the capacity -> Backlog not promoted.
+  {
+    const { engine, calls } = makeCase(t, { issues: [bIssue(1, ["PendingPick"]), bIssue(2, ["Backlog", "Size:S"])] });
+    const res = await tick(engine);
+    assert.deepEqual(res.started.map((s) => s.job.issue), [1]);
+    assert.deepEqual(res.promoted, []);
+    assert.deepEqual(calls, []);
+  }
+
+  // 2. Dependent PendingPick does NOT block Backlog promotion.
+  {
+    const { engine } = makeCase(t, { issues: [bIssue(1, ["PendingPick"], { body: "Depends on #9" }), bIssue(9, ["Working"]), bIssue(2, ["Backlog", "Size:S"])] });
+    const res = await tick(engine);
+    assert.deepEqual(res.promoted.map((p) => p.issue), [2]);
+  }
+
+  // 3. Over dispatch.backlog.quotaPercent -> not promoted.
+  {
+    const { engine } = makeCase(t, { issues: [bIssue(2, ["Backlog", "Size:S"])], cfg: { quota: { enabled: true, pausePercent: 90 } }, usagePct: 75 });
+    const res = await tick(engine);
+    assert.deepEqual(res.promoted, []);
+  }
+
+  // 4. Over quota.startWorkPercent (when lower than backlog.quotaPercent) -> not promoted.
+  {
+    const { engine } = makeCase(t, { issues: [bIssue(2, ["Backlog", "Size:S"])], cfg: { quota: { enabled: true, pausePercent: 90, startWorkPercent: 50 } }, usagePct: 55 });
+    const res = await tick(engine);
+    assert.deepEqual(res.promoted, []);
+  }
+
+  // 5. Dispatch-wide pause (including drain) -> not promoted.
+  {
+    const { engine } = makeCase(t, {
+      issues: [bIssue(2, ["Backlog", "Size:S"])],
+      storeSetup: (s) => s.addRuntime({ kind: "pause", reason: "draining", by: "alice" }),
+    });
+    const res = await tick(engine);
+    assert.deepEqual(res.promoted, []);
+  }
+
+  // 6. Held or deferred issue -> skipped, next eligible issue promoted instead.
+  {
+    const { engine } = makeCase(t, {
+      issues: [bIssue(2, ["Backlog", "Priority:P0", "Size:S"]), bIssue(3, ["Backlog", "Priority:P1", "Size:S"]), bIssue(4, ["Backlog", "Priority:P2", "Size:S"])],
+      storeSetup: (s) => {
+        s.addRuntime({ kind: "hold", issue: 2, reason: "wait", by: "alice" });
+        s.addRuntime({ kind: "defer", issue: 3, reason: "later", by: "alice" });
+      },
+    });
+    const res = await tick(engine);
+    assert.deepEqual(res.promoted.map((p) => p.issue), [4]);
+  }
+
+  // 7. Issue with an open PR -> skipped.
+  {
+    const { engine } = makeCase(t, { issues: [bIssue(2, ["Backlog", "Size:S"])], prs: [bare(20, 2)] });
+    const res = await tick(engine);
+    assert.deepEqual(res.promoted, []);
+  }
+
+  // 8. Disabled via dispatch.backlog.enabled: false -> not promoted.
+  {
+    const { engine } = makeCase(t, {
+      issues: [bIssue(2, ["Backlog", "Size:S"])],
+      cfg: { dispatch: { backlog: { ...config.dispatch.backlog, enabled: false } } },
+    });
+    const res = await tick(engine);
+    assert.deepEqual(res.promoted, []);
+  }
+
+  // 9. Stale snapshot (no refresh) does not promote the same issue twice.
+  {
+    const { engine, advance } = makeCase(t, { issues: [bIssue(2, ["Backlog", "Size:S"])], refresh: false });
+    const t1 = await tick(engine);
+    assert.deepEqual(t1.promoted.map((p) => p.issue), [2]);
+    advance(30_000);
+    const t2 = await tick(engine);
+    assert.deepEqual(t2.promoted, []);
+  }
+});
