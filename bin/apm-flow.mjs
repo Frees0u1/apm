@@ -137,7 +137,7 @@ Setup
                                             the requests that waited for you (events.jsonl) again under today's rules
                                             and grants: what is now allowed, denied, or would still ask
   permissions ls [--json]                   permission grants ("always allow"), applied under every profile
-  permissions grant --role <role|*> --pattern <glob> [--reason <text>]
+  permissions grant --role <role|*> --pattern <glob> [--for <dur>|--until <time>] [--reason <text>]
                                             record a grant
   permissions revoke <id>                   remove a grant
   permissions run <claude|codex> -- <native arguments...>
@@ -351,7 +351,7 @@ const FLAGS = {
   "permissions ls": { "--json": false },
   "permissions explain": { "--tool": true, "--input": true, "--provider": true, "--cwd": true, "--json": false },
   "permissions replay": { "--since": true, "--cwd": true, "--json": false },
-  "permissions grant": { "--role": true, "--pattern": true, "--reason": true, "--provider": true, "--by": true },
+  "permissions grant": { "--role": true, "--pattern": true, "--reason": true, "--for": true, "--until": true, "--provider": true, "--by": true },
   "permissions revoke": { "--by": true },
   migrate: { "--apply": false, "--force": false, "--name": true, "--json": false, "--by": true },
   repos: { "--json": false, "--scan": true },
@@ -992,7 +992,7 @@ async function main() {
         if (sub === "ls" || sub === "list") return emit(cmd, () => v2.grantsList(store, { json: flag("--json") }));
         const by = byLogin(root);
         if (sub === "revoke") return emit(cmd, () => v2.grantRevoke(store, argv[2], { by }));
-        return emit(cmd, () => v2.grantAdd(store, { role: option("--role"), pattern: option("--pattern"), reason: option("--reason"), provider: option("--provider"), by }));
+        return emit(cmd, () => v2.grantAdd(store, { role: option("--role"), pattern: option("--pattern"), reason: option("--reason"), provider: option("--provider"), by, for: option("--for"), until: option("--until") }));
       }
       const example = sub === "init" && flag("--example");
       const args = sub === "init" ? argv.slice(2) : rest;
@@ -1155,7 +1155,7 @@ async function main() {
 
     case "runtime": {
       const { store, root } = v2ctx();
-      if (sub === "prune") return emit(cmd, () => ({ out: `${store.pruneRuntime().length} expired entr(ies) dropped` }));
+      if (sub === "prune") return emit(cmd, () => ({ out: `${store.pruneRuntime().length} expired entr(ies) and ${store.pruneGrants().length} expired grant(s) dropped` }));
       if (sub === "rm") return emit(cmd, () => v2.runtimeRemove(store, argv[2], { by: byLogin(root) }));
       if (sub === "allow") return emit(cmd, () => v2.unattendedAllow(store, { ...timing(), run: option("--run"), role: option("--role"), reason: option("--reason"), by: byLogin(root) }));
       if (sub === "extend") return emit(cmd, () => v2.runtimeExtend(store, argv[2], { ...timing(), by: byLogin(root) }));

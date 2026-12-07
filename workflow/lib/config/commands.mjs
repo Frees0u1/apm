@@ -44,6 +44,8 @@ export function configSources(store, { json = false, primary } = {}) {
   const width = Math.min(48, Math.max(...rows.map(([k]) => k.length)));
   const lines = [`# profile: ${r.profile ? r.profile.name : "none (apm-flow migrate, or apm-flow profile new <name> and profile use <name>)"}; revision ${r.revision}`];
   for (const [k, c] of rows) lines.push(`${k.padEnd(width)}  ${show(getIn(r.config, k)).slice(0, 80).padEnd(40)}  ${badge(c.at(-1))}`);
+  // Grants sit above the kit's and the repository's rules in the broker (Tier 1): listed so they are reviewed like config.
+  for (const g of store.grants()) lines.push(`${`grant:${g.id}`.padEnd(width)}  ${`${g.role}: ${g.pattern}`.slice(0, 40).padEnd(40)}  grant (${g.by}${g.until ? `, until ${g.until}` : ""})`);
   for (const w of r.warnings) lines.push(`warning: ${w}`);
   for (const e of r.errors) lines.push(`error: ${e}`);
   return { out: lines.join("\n"), exit: r.errors.length ? 1 : 0 };
@@ -320,13 +322,16 @@ export function unattendedAllow(store, opts = {}) {
 export function grantsList(store, { json = false } = {}) {
   const grants = store.grants();
   if (json) return { json: grants };
-  return { out: grants.length ? grants.map((g) => `${g.id}  ${g.role}: ${g.pattern}  (${g.by}, ${g.at}${g.reason ? `: ${g.reason}` : ""})`).join("\n") : "no permission grants" };
+  return { out: grants.length ? grants.map(describeGrant).join("\n") : "no permission grants" };
 }
 
-export function grantAdd(store, { role, pattern, reason, provider, by } = {}) {
-  if (!role || !pattern) throw usage("permissions grant --role <role|*> --pattern <command glob> [--reason <text>]");
-  const g = store.addGrant({ role, pattern, reason, provider, by });
-  return { out: `${g.id}: ${g.role} may run ${g.pattern}, under every profile` };
+// One line: id, role, pattern, then who, when, until when and why.
+export const describeGrant = (g) => `${g.id}  ${g.role}: ${g.pattern}  (${g.by}, ${g.at}${g.until ? `, until ${g.until}` : ""}${g.reason ? `: ${g.reason}` : ""})`;
+
+export function grantAdd(store, { role, pattern, reason, provider, by, for: forDur, until: untilTime } = {}) {
+  if (!role || !pattern) throw usage("permissions grant --role <role|*> --pattern <command glob> [--for <dur>|--until <time>] [--reason <text>]");
+  const g = store.addGrant({ role, pattern, reason, provider, by, until: parseUntil(forDur ?? untilTime, store.now()) ?? undefined });
+  return { out: `${g.id}: ${g.role} may run ${g.pattern}, under every profile of this repository${g.until ? ` until ${g.until}` : ""}` };
 }
 
 export function grantRevoke(store, id, { by } = {}) {

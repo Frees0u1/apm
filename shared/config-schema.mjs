@@ -416,4 +416,4 @@ export function validateRuntimeEntry(e) {
 }
 
 // Permission grants (03 3.6, 04 4.3): "always allow" answers, applied under every profile.
-export const GRANT = obj({ id: str({ min: 1 }), role: str({ min: 1 }), pattern: str({ min: 1 }), by: str({ min: 1 }), at: str({ min: 1 }), reason: str(), provider: str() });
+export const GRANT = obj({ id: str({ min: 1 }), role: str({ min: 1 }), pattern: str({ min: 1 }), by: str({ min: 1 }), at: str({ min: 1 }), reason: str(), provider: str(), scope: obj({ repo: str({ min: 1 }) }), until: str({ min: 1 }) });

@@ -602,6 +602,8 @@ async function tickOnce(engine) {
     }
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
+  // Grants past their `until` are dropped like expired runtime entries.
+  await step("grants-prune", () => engine.store?.pruneGrants?.() ?? [], []);
   // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.
   result.brokered = await step("broker", () => brokerPass(engine), null);
   // 1. Snapshot.

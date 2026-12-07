@@ -382,3 +382,23 @@ test("permissions explain and replay: the same decision as the broker, tier and 
   assert.deepEqual([r.total, r.pending, r.allowed.get("rule:read-search"), r.denied.get("invariant:push-default-branch"), r.asks.length], [4, 3, 1, 1, 1]);
   assert.match(formatReplay(r), /Now allowed by rules \(1\):[\s\S]*Would still ask \(1\):\n {2}#1 {2}implementer {2}npm view react version/);
 });
+
+test("grants v2: scoped to the repository, expiring, listed with the config sources, and pruned (design 7.7)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-grants-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-grants-home-"));
+  t.after(() => [dir, home].forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+  let clock = Date.parse("2026-12-07T10:00:00Z");
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: home, HOME: "/nonexistent" }, now: () => clock });
+  const forever = store.addGrant({ role: "implementer", pattern: "npm view *", by: "alice" });
+  const week = store.addGrant({ role: "*", pattern: "make", by: "alice", until: "2026-12-08T10:00:00Z" });
+  assert.deepEqual(forever.scope, { repo: "acme/widgets" });
+  assert.deepEqual(store.grants().map((g) => g.id), [forever.id, week.id]);
+  // A grant for another repository never applies here, and a grant past its until stops applying at once.
+  store.addGrant({ role: "*", pattern: "git status", by: "alice", scope: { repo: "other/repo" } });
+  assert.equal(store.grants().length, 2);
+  clock = Date.parse("2026-12-08T10:00:01Z");
+  assert.deepEqual(store.grants().map((g) => g.id), [forever.id]);
+  assert.equal(store.grants({ includeExpired: true }).length, 3);
+  assert.deepEqual(store.pruneGrants().map((g) => g.id), [week.id]);
+  assert.equal(store.grants({ includeExpired: true }).length, 2);
+});
