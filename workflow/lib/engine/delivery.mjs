@@ -157,7 +157,15 @@ export async function collect(engine, runs) {
     if (asks < (engine.reasks ?? 2)) {
       const intent = r.delivery?.askIntent ?? { id: messageId(r.run, `report:${asks + 1}`), at: new Date(now).toISOString(), previousTurn: turn ? turnKey(turn) : null };
       if (!r.delivery?.askIntent) updateRun(engine.dir, r.run, { delivery: { ...(r.delivery || {}), askIntent: intent } }, now);
-      await deliverMessage(backend, r.backend, reask(r.run), intent.id, Boolean(r.delivery?.askIntent));
+      try {
+        await deliverMessage(backend, r.backend, reask(r.run), intent.id, Boolean(r.delivery?.askIntent));
+      } catch (error) {
+        const rejection = quotaRejection(r.provider, error?.message, now, now, r.quotaRecoveries);
+        if (!rejection) throw error;
+        suspendRun(engine, r, rejection, turn);
+        out.push({ run: r.run, to: "suspended", pool: rejection.pool });
+        continue;
+      }
       transition(engine.dir, r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked, askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
       out.push({ run: r.run, to: "running", reask: asks + 1 });
     } else {

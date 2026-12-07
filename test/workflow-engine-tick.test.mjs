@@ -947,6 +947,82 @@ test("a revision reuses its implementer, rejects the previous turn, and reconcil
   assert.equal(runs.readRun(dir, revision).result.run, revision);
 });
 
+test("a quota rejection while sending a reused continuation suspends and resumes the same run", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])], prs: [bare(55, 12)] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  const build = engine.launcher.build;
+  engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
+  const first = (await tick(engine)).started[0].run;
+  const originalAgent = runs.readRun(dir, first).backend.agentId;
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "review" }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
+  const send = mem.send;
+  mem.send = (...args) => {
+    if (args[1].includes("Continue in this issue's existing workspace")) {
+      throw new Error("⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
+    }
+    return send(...args);
+  };
+  const resumed = (await tick(engine)).started[0];
+  assert.equal(resumed.state, "suspended");
+  assert.equal(runs.readRun(dir, resumed.run).backend.agentId, originalAgent);
+  mem.send = send;
+  advance(61_000);
+  assert.deepEqual((await tick(engine)).resumed, [{ run: resumed.run, to: "running" }]);
+  assert.equal(runs.readRun(dir, resumed.run).backend.agentId, originalAgent);
+  assert.equal(mem.agents.size, 1);
+});
+
+test("a quota rejection while re-asking for a report suspends the existing run", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  const run = (await tick(engine)).started[0].run;
+  mem.finish(run, "No report yet", new Date(engine.now()).toISOString());
+  const send = mem.send;
+  mem.send = (...args) => {
+    if (args[1].includes("ended without a valid apm-report")) {
+      throw new Error("⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
+    }
+    return send(...args);
+  };
+  const result = await tick(engine);
+  assert.deepEqual(result.collected, [{ run, to: "suspended", pool: "agy:gemini" }]);
+  assert.equal(runs.readRun(dir, run).state, "suspended");
+  assert.equal(mem.agents.size, 1);
+});
+
+test("a second quota rejection during resume backs off without creating an agent", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  const run = (await tick(engine)).started[0].run;
+  const agentId = runs.readRun(dir, run).backend.agentId;
+  mem.finish(run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.", new Date(engine.now()).toISOString());
+  advance(61_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "suspended");
+
+  advance(61_000);
+  const send = mem.send;
+  mem.send = (...args) => { throw new Error("⚠ Individual quota reached. Please upgrade your subscription to increase your limits."); };
+  const retry = await tick(engine);
+  assert.deepEqual(retry.resumed, [{ run, to: "suspended" }]);
+  const held = runs.readRun(dir, run);
+  assert.equal(held.state, "suspended");
+  assert.equal(held.suspension.failures, 2);
+  assert.ok(held.suspension.retryAt > engine.now());
+  assert.equal(held.backend.agentId, agentId);
+  assert.equal(mem.agents.size, 1);
+
+  mem.send = send;
+  assert.equal((await tick(engine)).resumed.length, 0, "the retry backoff is respected");
+  advance(121_000);
+  assert.deepEqual((await tick(engine)).resumed, [{ run, to: "running" }]);
+  assert.equal(runs.readRun(dir, run).backend.agentId, agentId);
+  assert.equal(mem.agents.size, 1);
+});
+
 test("a provider rejection during Create waits and retries the original idempotency key", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };

@@ -129,7 +129,19 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
     } else if (run.providerSessionKey && agent.sessionKey !== run.providerSessionKey) {
       continue;
     }
-    await deliverMessage(backend, run.backend, `Resume APM run ${run.run} after a temporary provider quota error. Continue the original task in this workspace from the current state. Check Git and GitHub for completed side effects before repeating any actions. Finish with the original apm-report for this run.`, intent.id, Boolean(hold.intent));
+    try {
+      await deliverMessage(backend, run.backend, `Resume APM run ${run.run} after a temporary provider quota error. Continue the original task in this workspace from the current state. Check Git and GitHub for completed side effects before repeating any actions. Finish with the original apm-report for this run.`, intent.id, Boolean(hold.intent));
+    } catch (error) {
+      const rejection = quotaRejection(run.provider, error?.message, now, now, hold.failures);
+      if (!rejection) throw error;
+      recordQuotaRejection(engine.dir, rejection, now);
+      updateRun(engine.dir, run.run, {
+        note: `waiting for quota on ${rejection.pool} until ${new Date(rejection.retryAt).toISOString()}`,
+        suspension: { ...rejection, failedTurn: hold.failedTurn, intent: null },
+      }, now);
+      out.push({ run: run.run, to: "suspended" });
+      continue;
+    }
     transition(engine.dir, run.run, "running", {
       note: null, suspension: null, quotaRecoveries: hold.failures, quotaProbe: hold.pool,
       delivery: { ...(run.delivery ?? {}), previousTurn: hold.failedTurn, dispatchedAt: intent.at, idleObservedAt: null },
@@ -205,7 +217,13 @@ export async function dispatchContinuation(engine, run, backend) {
     return run;
   }
   const built = await engine.launcher.build(session.job, decision, run);
-  await deliverMessage(backend, run.backend, `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${built.prompt}`, session.messageId, retry);
+  try {
+    await deliverMessage(backend, run.backend, `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${built.prompt}`, session.messageId, retry);
+  } catch (error) {
+    const rejection = quotaRejection(run.provider, error?.message, now, now, run.quotaRecoveries);
+    if (!rejection) throw error;
+    return suspendRun(engine, run, rejection, { id: session.previousTurn });
+  }
   const next = transition(engine.dir, run.run, "running", {
     session: { ...session, job: null },
     delivery: { previousTurn: session.previousTurn, dispatchedAt: session.dispatchedAt },
