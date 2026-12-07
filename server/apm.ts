@@ -34,7 +34,6 @@ export type Part = "status" | "inbox" | "runs" | "runtime";
 // A panel read is shared by the four subscriptions for this long; they push again every PUSH_MS while open.
 export const READ_TTL_MS = 3_000;
 export const PUSH_MS = 10_000;
-const LIVE_RUN_STATES = ["queued", "starting", "running", "waiting"];
 
 const firstLine = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0];
 
