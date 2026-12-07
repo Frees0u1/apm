@@ -73,7 +73,7 @@ export const RULE_PREDICATES = [...Object.keys(NAMED), "mcp <server>/<glob>", "c
 
 // The first rule that matches: { decision, match } or null.
 export const firstRule = (rules, unit) => {
-  for (const r of rules || []) if (r && matches(r.match, unit)) return { decision: r.decision, match: r.match, tier: r.tier };
+  for (const r of rules || []) if (r && matches(r.match, unit)) return { decision: r.decision, match: r.match, tier: r.tier, beyondPolicy: !!r.beyondPolicy };
   return null;
 };
 
@@ -91,6 +91,8 @@ export const KIT_RULES = {
   verifier: [...allow(...READ, "git-pin-head", "test", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write")],
   lander: [...allow(...READ, "test", "write worktree", "git-worktree", "git-push agent-branch", "gh-write", "gh-merge"), ...deny("write outside-worktree")],
   reviewer: [...allow(...READ, "test"), ...deny("write worktree", "write outside-worktree", "git-worktree")],
-  planner: [...allow(...READ, "gh-write"), ...deny("write worktree", "write outside-worktree")],
+  // The planner turns an issue into child issues: its writes to GitHub are allowed beyond its read policy (the provider's
+  // own rules stay narrow, so the broker answers).
+  planner: [...allow(...READ), { match: "gh-write", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree")],
   overseer: [...allow(...READ, "gh-write"), ...deny("write worktree", "write outside-worktree")],
 };

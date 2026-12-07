@@ -15,6 +15,11 @@ import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
 import { installed, VERSION } from "./skills.mjs";
 import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
+import { ConfigStore } from "./config/store.mjs";
+import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
+import { explain } from "./explain.mjs";
+import { FORBIDDEN, MANDATED } from "./named-commands.mjs";
+import { compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
 import { preflight } from "./preflight.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
 
@@ -302,6 +307,14 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
       ),
     );
   }
+  // The rules and the provider confinement (design 7.5).
+  try {
+    const store = new ConfigStore({ root, slug });
+    add(rulesGapsCheck(config, { grants: store.grants(), cwd: root, state: dir || stateDir(root) }));
+    add(providerConfineCheck(config, { runs: listRuns(dir || stateDir(root)).filter((r) => ACTIVE_STATES.includes(r.state)), entries: store.runtime() }));
+  } catch (e) {
+    add(check("rules.gaps", false, `could not evaluate the rules: ${String(e.message).split("\n")[0]}`, "apm-flow config check", "warn"));
+  }
   // The engine's preflight, run fresh and cached for the engine (preflight.mjs). Its identity line repeats the
   // identity checks above, so doctor leaves it out.
   const pre = preflight({ config, root, dir: dir || stateDir(root), probe: p, now, force: true });
@@ -351,6 +364,32 @@ export function identityChecks(config, p, { offline = false, root = config.root,
     if (who.ok && !isMaintainer(who.out, config.maintainers)) add(check("gh.maintainer", false, `${who.out} is not in maintainers`, `add it to maintainers in ${EXAMPLE_PATH} by PR, or sign in as a maintainer`, "warn"));
   }
   return results;
+}
+
+// rules.gaps: a command the workflow tells a role to run that would wait for the maintainer, the configured test and
+// setup commands included, or one no role may run that would not be denied. Both are holes in the rules (design 7.5).
+export function rulesGapsCheck(config, { grants = [], cwd = config.root, state = null } = {}) {
+  const gaps = [];
+  const mandated = Object.fromEntries(Object.entries(MANDATED).map(([role, cmds]) => [role, [...cmds, ...(rolePolicy(config, role).caps.includes("test") ? ["test", "setup"].map((k) => config.commands?.[k]).filter(Boolean) : [])]]));
+  for (const [role, commands] of Object.entries(mandated))
+    for (const command of new Set(commands)) {
+      const e = explain({ config, grants, role, command, cwd, state });
+      if (e.decision !== "allow") gaps.push(`${role} would ${e.decision === "ask" ? "wait for you to run" : "be denied"} \`${command}\` (${e.rule})`);
+    }
+  for (const [role, commands] of Object.entries(FORBIDDEN))
+    for (const command of commands) if (explain({ config, grants, role, command, cwd, state }).decision !== "deny") gaps.push(`${role} is not denied \`${command}\``);
+  return check("rules.gaps", !gaps.length, gaps.length ? `${gaps.length} gap(s): ${gaps.slice(0, 3).join("; ")}${gaps.length > 3 ? "; ..." : ""}` : "every command the workflow mandates is allowed, every forbidden one denied", "apm-flow permissions explain <role> '<command>' shows the rule; add one under permissions.rules.<role> in your local profile, or fix the rule that allows too much", "warn");
+}
+
+// provider.confine: a provider whose compiled policy has a problem, a run switched to native full-access in Paseo (the
+// provider then never asks, so no APM rule is consulted), and unattended-allow entries in force.
+export function providerConfineCheck(config, { runs = [], entries = [] } = {}) {
+  const problems = [];
+  const providers = [...new Set(allParticipatingTargets(config).map((t) => parseTarget(t).provider))];
+  for (const provider of providers) for (const role of POLICY_ROLES) for (const p of compile(config, role, provider, {}).problems.filter((x) => !/empty placeholder/.test(x))) problems.push(`${role} on ${provider}: ${p}`);
+  for (const r of runs.filter((x) => x.bypass)) problems.push(`run ${r.run} (${r.role}${r.ref?.issue ? ` #${r.ref.issue}` : ""}) is in native ${r.bypass}: its provider bypasses APM's deny rules; switch it back in Paseo`);
+  for (const e of entries.filter((x) => x.kind === "unattended-allow")) problems.push(`unattended-allow ${e.id} for ${e.run ? `run ${e.run}` : `every ${e.role}`} until ${e.until}: the broker approves what would wait for you`);
+  return check("provider.confine", !problems.length, problems.length ? problems.join("; ") : `${providers.join(", ") || "no provider"}: policies compile, no bypass`, "restore the run's mode in Paseo, or `apm-flow runtime rm <id>` to end an unattended-allow; fix the policy named", "warn");
 }
 
 export const failures = (results) => results.filter((r) => !r.ok && r.level === "error");

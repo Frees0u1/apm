@@ -225,10 +225,11 @@ export function unitsOf(req, ctx) {
       return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap, pin: !!c?.pin, scratch: !!media, unsafe: bad || !git };
     });
   }
-  if (req.kind === "read") return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), c: classify(req, ctx) }];
+  if (req.kind === "read") { const c = classify(req, ctx); return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), c, cap: c?.cap }]; }
   if (req.kind === "edit") {
     const file = req.path ? path.resolve(ctx.worktree || "/", req.path) : null;
-    return [{ kind: "edit", path: req.path, inWorktree: !!file && inside(file, ctx.worktree), c: classify(req, ctx) }];
+    const c = classify(req, ctx);
+    return [{ kind: "edit", path: req.path, inWorktree: !!file && inside(file, ctx.worktree), c, cap: c?.cap }];
   }
   return [{ kind: req.kind, ...req, c: null }];
 }
@@ -254,7 +255,9 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   if (grant) return out("approve", `grant:${grant.id}`, { grant: grant.id, tier: 1 });
   const rules = [...(ctx.rules || []).map((r) => ({ ...r, tier: 1 })), ...(KIT_RULES[run.role] || []).map((r) => ({ ...r, tier: 2 }))];
   const ds = units.map((u) => {
-    const r = u.unsafe ? null : firstRule(rules, u);
+    let r = u.unsafe ? null : firstRule(rules, u);
+    // A kit default never allows more than the role's policy (pinning the PR head is the one step a read-only role takes beyond it): a profile that narrows `permissions.policies` still narrows.
+    if (r?.tier === 2 && r.decision === "allow" && u.cap && !u.pin && !r.beyondPolicy && !policy.caps.includes(u.cap)) r = null;
     if (r) return { decision: r.decision === "ask" ? "pending" : r.decision === "allow" ? "approve" : "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier };
     return { ...judge(u.c, run, policy), tier: 3 };
   });
