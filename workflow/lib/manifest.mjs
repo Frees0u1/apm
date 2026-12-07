@@ -22,6 +22,7 @@ export const MANIFEST = {
   init: e(["admin", "write"], NONE),
   config: read,
   repos: read,
+  mcp: read,
   profile: e(["read"], ALL, { use: admin, new: admin, set: admin, unset: admin, edit: admin, save: admin }),
   override: e(["read"], ALL, { add: e(["state"], OVERSEER), rm: e(["state"], OVERSEER) }),
   pause: e(["state"], OVERSEER),
