@@ -1301,3 +1301,22 @@ test("control: retryRun and requeueStoppedRuns preserve escalated lander target,
   void mem;
 
 });
+
+test("tick: failing gh keeps exit code and redacted stderr without repeating query text", async (t) => {
+  const { makeGh } = await import("../workflow/lib/github.mjs");
+  const { formatEngineStatus } = await import("../workflow/lib/engine/cli.mjs");
+  const { dir, engine } = setup(t);
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-fake-gh-"));
+  t.after(() => fs.rmSync(binDir, { recursive: true, force: true }));
+  const ghBin = path.join(binDir, "gh");
+  fs.writeFileSync(ghBin, "#!/bin/sh\necho 'HTTP 502: Bad Gateway token ghp_secret123' >&2\nexit 1\n", { mode: 0o755 });
+  const ghClient = makeGh(dir, { env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` } });
+  engine.github = { refresh: () => ghClient.gh("api", "graphql", "-f", "query=query($o:String!){repository{name}}") };
+  await tick(engine);
+  const health = readHealth(dir);
+  assert.match(health.error, /^snapshot: gh api graphql failed \(exit 1\): HTTP 502: Bad Gateway token \[REDACTED\]$/);
+  assert.ok(!health.error.includes("query("));
+  const statusOut = formatEngineStatus(dir, [], engine.now());
+  assert.match(statusOut, /HTTP 502/);
+  assert.match(statusOut, /exit 1/);
+});
