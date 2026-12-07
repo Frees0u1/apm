@@ -331,6 +331,41 @@ test("inventoryMcpServers: reports repositories with no MCP servers and malforme
   }
 });
 
+test("inventoryMcpServers: never emits secrets from stdio args, URL fragments or parse errors", () => {
+  const tmp = mkTmp("apm-mcp-leak-");
+  try {
+    const home = path.join(tmp, "home");
+    const repo = path.join(tmp, "repo");
+    fs.mkdirSync(repo, { recursive: true });
+    writeFile(
+      path.join(home, ".claude.json"),
+      JSON.stringify({
+        mcpServers: {
+          db: { command: "npx", args: ["-y", "dbsrv", "--password=SECRETPW123", "--token", "SECRETTOK456"] },
+          web: { type: "http", url: "https://mcp.example.com/mcp?x=1#frag=SECRETFRAG" },
+        },
+      }),
+    );
+    writeFile(path.join(home, ".codex", "config.toml"), "token = SECRETTOML999\n");
+    writeFile(path.join(repo, ".mcp.json"), '{ "x": SECRETJSON777');
+    const result = inventoryMcpServers({
+      repos: [{ slug: "acme/r", path: repo, source: "registry" }],
+      env: { HOME: home },
+      probe: false,
+    });
+    const out = JSON.stringify(result) + formatMcpInventory(result);
+    for (const s of ["SECRETPW123", "SECRETTOK456", "SECRETFRAG", "SECRETTOML999", "SECRETJSON777"]) {
+      assert.ok(!out.includes(s), `${s} leaked`);
+    }
+    assert.ok(result.servers.length >= 2);
+    assert.ok(result.warnings.length >= 1);
+    assert.equal(sanitizeUrl("https://a.example/p#frag=X"), "https://a.example/p");
+    assert.equal(sanitizeUrl("not a url SECRET"), null);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("inventoryMcpServers: filters by --provider and --repo, and respects CodeBuddy file priority", () => {
   const tmp = mkTmp("apm-mcp-filter-");
   try {

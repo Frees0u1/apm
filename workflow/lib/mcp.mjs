@@ -2,6 +2,7 @@
 // Reads user-scope, local-scope and project-scope MCP configs for claude, codex, codebuddy and agy
 // across repositories discovered by workflow/lib/repos.mjs. Never authorizes servers or prints secrets.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -20,7 +21,7 @@ const AUTH_STATE_PRIORITY = {
 };
 
 const AUTH_HEADER_RE = /^(authorization|x-api-key|api-key|x-auth-token)$/i;
-const SENSITIVE_QUERY_RE = /(token|key|secret|auth|password|sig)/i;
+const SENSITIVE_QUERY_RE = /(token|key|secret|auth|password|passwd|pwd|sig|code|jwt|session|cred)/i;
 const PROBE_TIMEOUT_MS = 5_000;
 
 const homeDir = (env = process.env) => env.HOME || os.homedir();
@@ -121,7 +122,8 @@ export function parseJsonc(text, file = "<json>") {
   try {
     return JSON.parse(stripJsonc(text));
   } catch (e) {
-    throw new Error(`${file}: invalid JSON (${e.message})`);
+    // Never echo the parser's message: some Node versions quote the input.
+    throw new Error(`${file}: invalid JSON`);
   }
 }
 
@@ -332,14 +334,14 @@ function parseTomlValue(raw) {
     if (!inner) return obj;
     for (const entry of splitTopLevel(inner, ",")) {
       const eq = findEquals(entry);
-      if (eq < 0) throw new Error(`invalid inline table entry: ${entry}`);
+      if (eq < 0) throw new Error("invalid inline table entry");
       const keys = parseTomlKeyPath(entry.slice(0, eq));
       const val = parseTomlValue(entry.slice(eq + 1));
       setNested(obj, keys, val);
     }
     return obj;
   }
-  throw new Error(`unsupported TOML value: ${s}`);
+  throw new Error("unsupported TOML value");
 }
 
 function setNested(root, keys, value) {
@@ -447,8 +449,9 @@ export function parseToml(text, file = "<toml>") {
 
     try {
       setNested(current, keys, parseTomlValue(valText));
-    } catch (e) {
-      throw new Error(`${file}:${i + 1}: ${e.message}`);
+    } catch {
+      // Fixed reason and line only: config text may hold secrets.
+      throw new Error(`${file}:${i + 1}: unsupported or invalid TOML value`);
     }
   }
 
@@ -465,13 +468,15 @@ export function sanitizeUrl(raw) {
     const u = new URL(trimmed);
     u.username = "";
     u.password = "";
+    u.hash = "";
     for (const key of [...u.searchParams.keys()]) {
       if (SENSITIVE_QUERY_RE.test(key)) u.searchParams.delete(key);
     }
     const str = u.toString();
     return u.pathname.length > 1 && str.endsWith("/") && !u.search && !u.hash ? str.slice(0, -1) : str;
   } catch {
-    return trimmed.replace(/\/+$/, "") || trimmed;
+    // Unparseable: cannot be scrubbed reliably, so emit nothing.
+    return null;
   }
 }
 
@@ -505,8 +510,9 @@ function readJsonFile(file, { jsonc = false } = {}) {
       return { error: "expected a JSON object at top level" };
     }
     return { data };
-  } catch (e) {
-    return { error: e.message };
+  } catch {
+    // Never echo the parser's message: some Node versions quote the input.
+    return { error: `${file}: invalid JSON` };
   }
 }
 
@@ -1007,7 +1013,9 @@ function serverKey(name, classified) {
     return `remote:${canonicalUrlKey(classified.rawUrl || classified.url)}`;
   }
   if (classified.command) {
-    return `stdio:${name.toLowerCase()}:${classified.command}:${classified.args.join("\0")}`;
+    // Args may carry passwords or tokens: hash them, never emit them.
+    const argsHash = createHash("sha256").update(classified.args.join("\0")).digest("hex").slice(0, 12);
+    return `stdio:${name.toLowerCase()}:${classified.command}:${argsHash}`;
   }
   return `other:${name.toLowerCase()}`;
 }

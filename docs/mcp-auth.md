@@ -2,7 +2,7 @@
 
 `apm-flow mcp list` inspects every MCP server configured across the APM repositories on your machine (`apm-flow repos`) and prints a single de-duplicated summary: each server, the provider(s) exposing it, the repositories using it, and its authorization state.
 
-`apm-flow mcp list` is read-only. It never authorizes servers, never modifies provider configs, and never prints secrets or tokens. Batch authorization (`apm-flow mcp auth`) is tracked separately in #154.
+`apm-flow mcp list` never authorizes servers, never modifies provider configs, and never prints secrets or tokens. By default it runs live provider probes (`claude mcp list`, `codex mcp list --json`, `gcloud`); note that `claude mcp list` connects to configured servers and may start project-scope stdio servers from `.mcp.json` — pass `--no-probe` to inspect config files only. Batch authorization (`apm-flow mcp auth`) is tracked separately in #154.
 
 ## Usage
 

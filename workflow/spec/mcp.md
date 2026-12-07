@@ -14,7 +14,7 @@ apm-flow mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir
 - `--provider <name>`: restrict the inventory to one or more supported providers (`claude`, `codex`, `codebuddy`, `agy`). Repeatable or comma-separated. Unknown providers fail with exit code 1.
 - `--repo <slug|path>`: restrict the inventory to one repository, matched by slug (case-insensitive) or canonical path from `discoverRepos()`. If the value points to an existing local checkout not yet in the registry, it is inspected read-only (`inspectCheckout(..., { allowWorktree: true })`). Unknown repositories fail.
 - `--scan <dir>`: optional read-only scan root passed to `discoverRepos()` (repeatable).
-- `--no-probe`: skip live CLI probes (`claude mcp list`, `codex mcp list --json`, `gcloud auth application-default print-identity-token`) and classify purely from config files and environment variables.
+- `--no-probe`: skip live CLI probes (`claude mcp list`, `codex mcp list --json`, `gcloud auth application-default print-identity-token`) and classify purely from config files and environment variables. Note: with probing enabled (the default), `claude mcp list` connects to configured servers and may start project-scope stdio servers from `.mcp.json`.
 - `--json`: emit the versioned JSON inventory schema below.
 
 ## Provider config locations
@@ -32,8 +32,8 @@ Missing files are ignored. Malformed or unreadable files are recorded in `warnin
 
 Servers shared across repositories or providers are merged into a single entry:
 
-1. **Remote (`http` / `sse`) servers** (configured with `url` or `serverUrl`): keyed by `remote:<canonical-url>`, where scheme and host are lowercased, trailing non-root slashes are removed, userinfo is stripped, and query parameters matching `token|key|secret|auth|password|sig` are dropped.
-2. **Stdio servers** (configured with `command` and no URL): keyed by `stdio:<lowercased-name>:<command>:<args>`.
+1. **Remote (`http` / `sse`) servers** (configured with `url` or `serverUrl`): keyed by `remote:<canonical-url>`, where scheme and host are lowercased, trailing non-root slashes are removed, userinfo and URL fragments (`#...`) are stripped, and query parameters matching `token|key|secret|auth|password|passwd|pwd|sig|code|jwt|session|cred` are dropped. Unparseable URLs emit `null` and fall back to `other:<lowercased-name>`.
+2. **Stdio servers** (configured with `command` and no URL): keyed by `stdio:<lowercased-name>:<command>:<sha256-12>`, where `<sha256-12>` is the first 12 hex characters of the SHA-256 digest of the `\0`-joined `args` array (raw arguments are never emitted).
 3. **Other entries**: keyed by `other:<lowercased-name>`.
 
 A user-scope server applies to every target repository in the inventory. If the same server appears under multiple names across providers or repositories, `name` is the lexicographically first name and `aliases` lists all observed names.
@@ -60,7 +60,7 @@ If one provider is `valid` and another is `unknown`, the rollup is `unknown` so 
 
 ## Secret handling
 
-Header values, environment variable values, `oauth.client_secret`, URL userinfo, and sensitive query parameters are never included in JSON or formatted output. Only missing environment variable *names* (`missingEnv`) are reported.
+Header values, environment variable values, `oauth.client_secret`, stdio `args` (hashed in `id`, never emitted raw), URL userinfo, URL fragments, and sensitive query parameters are never included in JSON or formatted output. Unparseable URLs emit `null`, and parse-error warnings report a fixed reason (with line number for TOML) without echoing config text. Only missing environment variable *names* (`missingEnv`) are reported. Query-parameter scrubbing is best-effort based on parameter names; tokens embedded in URL path segments cannot be detected automatically.
 
 ## JSON schema (`--json`)
 
