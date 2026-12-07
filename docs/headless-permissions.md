@@ -31,4 +31,4 @@ These rules allow a shell call only when every command in it is allowed, so agen
 
 Agents act as your `gh` login by default. **Give them a bot identity**: with `identity: app` they write as your own GitHub App, so their work is told apart from yours ([Bot identity](bot-identity.md), [config.md](../workflow/spec/config.md)).
 
-A design draft for the next step — permissions declared in config and enforced by tooling (a command parser, declarative per-role rules, `permissions explain` and `replay`, measured asking, reviewable grants) — is in [architecture-v2/07-permissions-design.md](architecture-v2/07-permissions-design.md) (issue #206).
+A design draft for the next step — permissions declared in config and enforced by tooling (POSIX command parser and full tool normalizer, four-tier evaluation with hard invariants, worktree settings delivery and fast-path brokering, `pr-assets push` and `.apm/tmp/`, broker-managed `unattended-allow`, `permissions explain` and `replay`, measured asking, reviewable grants) — is in [architecture-v2/07-permissions-design.md](architecture-v2/07-permissions-design.md) (issue #206).

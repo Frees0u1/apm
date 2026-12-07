@@ -1,509 +1,402 @@
 # 7. Permissions: declared in config, enforced by tooling
 
-Status: **design draft, for maintainer review** (2026-12-07). Tracks issue [#206](https://github.com/Frees0u1/apm/issues/206). Builds on the policy, broker and manifest shipped with v2 ([03 §3.6](03-lifecycle-architecture.md), [spec](../../workflow/spec/permissions.md)) and answers the eight points the issue names, plus the maintainer's live-acceptance pain points (issue comment 2026-12-07).
+Status: **design draft, revised for maintainer review** (2026-12-07). Tracks issue [#206](https://github.com/Frees0u1/apm/issues/206). Builds on the policy, broker and manifest shipped with v2 ([03 §3.6](03-lifecycle-architecture.md), [spec](../../workflow/spec/permissions.md)), answers the eight points of #206 and the maintainer's live-acceptance pain points, and incorporates the overnight replay audit across 714 permission evaluations and 131 pending stalls on Antigravity (`agy`), Claude Code, CodeBuddy and Paseo MCP.
 
 ## 7.0 What this design changes, in one page
 
-Today the permission system works: a role has a policy (a list of capabilities), the broker classifies each request by capability and decides approve / deny / pending, and the compiler turns the policy into provider settings. What it does not do is answer "which commands will the implementer be asked about?" before running one, or let the maintainer say "read-only searches are always fine" once instead of thirteen times. Every missing command was found when an agent stalled, and fixed by editing a regex in `broker.mjs`.
+Today each role has a capability policy (`policy.mjs`), the command manifest (`manifest.mjs`) lists which `apm-flow` commands a role may run, and `broker.mjs` classifies Paseo permission requests with 21 regular expressions. Replaying one night of real runs (2,524 events, 714 permission checks, 131 pending stalls, 46 "Always allow" grants) exposed five structural gaps:
 
-This design adds four things on top of the existing policy, without redesigning it:
+1. **Regex splitting and incomplete normalization.** Quoted `|` in `rg "a|b"`, quoted `;` in `apm-flow decide --note "…; …"`, multi-line `gh` bodies with literal markdown backticks, leading `GIT_EDITOR=true`, non-read pipelines (`npm run typecheck 2>&1 | tail -5`), and targeted test files (`node --test test/foo.test.mjs`) all fell through to `pending`. Non-shell tools (`mcp_paseo_*`, `search`, `fetch`, `sub_agent`) normalized to `kind: "other"`, where `broker.mjs` ignored grants altogether — clicking "Always allow" wrote a grant and asked again six seconds later.
+2. **Compiled rules never reached Paseo runs.** `paseoBackend.create()` sends `{ provider, modeId, thinkingOptionId }`, not `compile()` output. Providers therefore relied on their own defaults: asking 30–55 times per run, or — when switched to native `full-access` — executing commands directly without calling Paseo's permission hook, bypassing the broker and every deny rule.
+3. **Hidden 3–15 s broker latency per tool call.** `agent.permission.before` only nudges `engine tick` after a 2 s debounce, spawns a child process, and refreshes the full GitHub GraphQL snapshot *before* `reconcile` answers local permission requests.
+4. **Workflow-induced out-of-worktree stalls.** Publishing UI review screenshots (`design-review.md`) told agents to run `mktemp -d`, `git -C /tmp/…`, `$()` substitutions and `rm -rf /tmp/…`, causing 24 stalls per batch; meanwhile the overseer agent (`run: null`) had no board inbox entry when one of its requests went pending.
+5. **No visibility, replay or bounded waiting.** Nothing answers "will this command ask?" ahead of time, replays past stalls against a candidate policy, or notifies when a run waits on a permission.
 
-1. **A command parser** replaces the regex classifier. It parses words, quotes, pipes, joins, redirects and substitutions the same way the shell would, so one code path handles `rg "a\|b" dir`, `git log | head -5 2>/dev/null` and `a && b && c`.
-2. **Declarative rules in config** layer on top of capabilities. A rule is `allow`, `ask` or `deny` over a parsed command or path, scoped to a role. The shipped defaults cover every command each role needs in the delivery loop, so the common path never asks.
-3. **Tooling**: `apm-flow permissions explain <role> "<command>"` answers for any command; `permissions replay` runs the recorded requests of past runs through the current policy and lists what would still ask; `doctor` warns when a role has commands that ask.
-4. **Measured asking**: every request, its decision and how long the run waited are in `events.jsonl`; the board shows the count and the age of each pending request, and the profile's `notify` fires when a run has waited past a threshold.
+This design fixes those five gaps without discarding capabilities or the command manifest:
 
-Grants become reviewable rules with scope, expiry and a source line in `config --sources`. What the maintainer's approval of a PR authorizes the engine to do is written down once.
+1. **A POSIX-aware command parser and full tool normalizer** (`parse-cmd.mjs` + `normalize`) handle shell words, single/double quoting, leading `VAR=val` assignments, git global flags, redirects, compositional pipelines (`A | B`, `A && B`, `A ; B` allowed whenever every part is allowed for the role), Paseo `ToolCallDetail` kinds (`shell`, `read`, `edit`, `write`, `search`, `fetch`, `sub_agent`), and MCP tools (`mcp <server>/<tool>`).
+2. **A four-tier evaluation model with declarative rules in config**:
+   - **Tier 0 — Hard invariants** (non-overridable safety boundaries in code: never push to the default branch, never merge outside `lander`, never touch credentials or `.git/hooks`, never let workers call `mcp_paseo_respond_to_permission` or manage sibling agents).
+   - **Tier 1 — Grants and local profile rules** (`permissions.yml` + `profile.permissions.rules.<role>`, first match wins).
+   - **Tier 2 — Repository and kit default rules** (`.github/apm.example.yml` + kit defaults covering the full delivery loop, including `verifier` PR-head pinning and single-file test runs).
+   - **Tier 3 — Capability fallback and pending.**
+3. **Real provider confinement, fast-path brokering (`< 200 ms`), and broker-managed `unattended-allow`**:
+   - Launch materializes compiled rules into worktree-local git-excluded settings (`.claude/settings.local.json`, `.codebuddy/settings.local.json`), `agy` settings, Codex `writable_roots`, and Paseo `config.toolPolicy.preapproved` for allowed read-only MCP tools.
+   - `agent.permission.before` triggers a lightweight `apm-flow engine broker --paseo` pass (no GitHub snapshot refresh), cutting auto-approval latency from 3–15 s to under 200 ms.
+   - Emergency "stop asking" (`unattended-allow`, a timed runtime entry) keeps the provider in `accept-edits` while the broker auto-approves everything except Tier 0 hard invariants and explicit `deny` rules; if a user manually sets native `full-access` in Paseo, the engine records and highlights the sandbox bypass on the board.
+   - Overseer permission requests get full parity (skill read paths, per-tick re-check, board inbox display and CLI answering).
+4. **Scoped scratch storage and `apm-flow pr-assets push`**: each run gets `<worktree>/.apm/tmp/` (git-excluded inside the worktree) and `apm-flow pr-assets push <pr> <files...>` in the manifest, retiring `/tmp` shell scripts and `$()`.
+5. **Tooling and measured asking**: `permissions explain`, `permissions replay`, `permissions test`, `doctor` checks (`rules.gaps`, `provider.confine`), `waitMs`, pending age on the board, `askTimeout` notifications, scoped/expiring grants in `config --sources`, and a written specification of what PR approval authorizes.
 
-The follow-up implementation issues are filed from §7.9; #205 and the open broker patches fold into the parser slice.
+---
 
-## 7.1 Point 1: one declarative model in config
+## 7.1 Point 1: one declarative model and four-tier evaluation
 
-### What exists
+### Why flat list merging and global-deny-wins both fail
 
-Capabilities and policies are already declarative ([`policy.mjs`](../../workflow/lib/policy.mjs), [spec §1](../../workflow/spec/permissions.md)):
+Two subtle traps break naive rule configs:
 
-```yaml
-# a policy is a list of capabilities; the kit ships these, a profile overrides
-permissions:
-  policies:
-    implement: [read, test, write, git, push, gh-read, gh-write]
+- **Config list replacement.** In `shared/config-schema.mjs`, plain lists replace lower layers on merge. If a maintainer adds one rule (`command npm view *`) under `permissions.rules.implementer` in their local profile and the list replaces the kit list, all ten kit defaults vanish.
+- **Global deny vs. scoped exceptions.** If every `deny` rule across all layers beats every `allow` rule, a default rule like `write outside-worktree -> deny` makes it impossible for a profile or grant to allow writing to a specific external path; conversely, if a profile rule or `full-access` can override *everything*, an implementer can push to `main` or merge its own PR.
+
+### Four-tier evaluation order
+
+Every normalized request (`command`, `read`, `edit`, `search`, `fetch`, `sub_agent`, `mcp`, `other`) is evaluated top-down through four tiers:
+
+```
+Tier 0: Hard invariants (code)          -> deny (never overridden by grants, profiles, or unattended-allow)
+Tier 1: Grants + Profile rules          -> allow | ask | deny (evaluated in order; first match wins)
+Tier 2: Repository + Kit default rules  -> allow | ask | deny (evaluated in order; first match wins)
+Tier 3: Manifest + Capability fallback  -> allow | deny (FORBIDDEN_UNLESS_GRANTED) | pending (or allow if unattended-allow)
 ```
 
-The command manifest ([`manifest.mjs`](../../workflow/lib/manifest.mjs)) declares which `apm-flow` command each role may run. The broker classifies shell commands into capabilities by regex.
+1. **Tier 0 — Hard invariants (non-overridable).** Enforced identically in the compiler and the broker:
+   - `git push` targeting the repository's default branch (`main`, `master`, or `snapshot.defaultBranch`), `--mirror`, or `--all` -> **deny** for every role.
+   - `gh pr merge` (or `PUT /repos/…/pulls/…/merge` via `gh api`) -> **deny** for every role except `lander`.
+   - Reading or writing `~/.config/apm` credentials/keys, `~/.paseo/local-credential`, `.git/hooks/**`, or `.git/config`, and `gh` `--jq`/`--template` expressions referencing `env`/`$ENV`/`getenv` -> **deny** for every role.
+   - Worker calls to Paseo control-plane mutation/approval tools (`mcp_paseo_respond_to_permission`, `mcp_paseo_cancel_agent`, `mcp_paseo_archive_agent`, `mcp_paseo_create_agent`) -> **deny** (workers never approve permissions or manage sibling Paseo agents; Round-2 reviews run through the controlled `apm-flow review` path).
+2. **Tier 1 — Grants and local profile rules.** Grants from `permissions.yml` (matching the current repository scope and unexpired) and `profile.permissions.rules.<role>` are evaluated before repository and kit rules. Within `profile.permissions.rules.<role>`, first match wins, so a maintainer can either **widen** (`command npm view * -> allow`) or **tighten** (`git-push * -> ask`) any Tier 2 default without losing the rest of the role's rules.
+3. **Tier 2 — Repository and kit default rules.** `repo.permissions.rules.<role>` (from `.github/apm.example.yml`, prepended) followed by `KIT_RULES[role]`. Shipped defaults cover every step the skills and prompts instruct each role to perform.
+4. **Tier 3 — Manifest and capability fallback.** `apm-flow` commands are checked against `MANIFEST` (`manifest.mjs`). Remaining requests fall back to the role's capability policy (`policy.mjs`): inside `policy.caps` -> `approve`; in `FORBIDDEN_UNLESS_GRANTED` -> `deny`; otherwise `pending` (or `approve` when an active `unattended-allow` runtime entry covers the run, §7.4).
 
-### What is missing
+---
 
-- **No command-level rules.** The maintainer cannot say "the implementer may run any read-only search in its worktree" once. A capability is coarse (`read` covers `cat`, `grep`, `rg`, `git log`, …); a grant is a single exact line (`grep -rn "foo\|bar" server/`). Between "every read" and "this exact command" there is nothing.
-- **The defaults are not written down.** The broker's `CLASSIFIERS` regex list is the real default, but it lives in code, not config, and the maintainer cannot see it without reading `broker.mjs`.
+## 7.2 Point 2: POSIX-aware command parser and full tool normalizer
 
-### The design
+### Full request normalization (`normalize`)
 
-Add a **rules** layer to the permission config, on top of capabilities. A rule matches a parsed command (or a path for reads and edits) and decides `allow`, `ask` or `deny`:
+`broker.mjs` normalizes every Paseo `AgentPermissionRequest` — whether sent via `request.input` (Claude Code, Codex, Antigravity) or ACP `request.detail` (CodeBuddy) — into a typed request object so rules and grants work across every tool kind:
 
-```yaml
-# .github/apm.example.yml — repository defaults (committed)
-permissions:
-  policies:
-    implement: [read, test, write, git, push, gh-read, gh-write]
-  # Rules layer on top of capabilities. Evaluated in order; first match wins.
-  # The shipped defaults cover every command the delivery loop needs.
-  rules:
-    implementer:
-      # Read-only commands anywhere in the worktree, joined or piped to /dev/null
-      - { match: "read-search", decision: allow }
-      # Test and setup commands
-      - { match: "test", decision: allow }
-      # Git read commands (status, diff, log, show, ...)
-      - { match: "git-read", decision: allow }
-      # gh read commands (pr view, issue list, run view, ...)
-      - { match: "gh-read", decision: allow }
-      # Pushing the agent branch
-      - { match: "git-push agent-branch", decision: allow }
-      # Installing packages globally — ask
-      - { match: "install", decision: ask }
-      # Anything that writes outside the worktree — deny
-      - { match: "write outside-worktree", decision: deny }
-    verifier:
-      - { match: "read-search", decision: allow }
-      - { match: "git-read", decision: allow }
-      - { match: "gh-read", decision: allow }
-      - { match: "test", decision: allow }
-      - { match: "write", decision: deny }     # a verifier never writes
-      - { match: "git", decision: deny }        # nor changes the branch
-      - { match: "push", decision: deny }
-      - { match: "merge", decision: deny }
-    lander:
-      - { match: "read-search", decision: allow }
-      - { match: "git-read", decision: allow }
-      - { match: "gh-read", decision: allow }
-      - { match: "test", decision: allow }
-      - { match: "git agent-branch", decision: allow }
-      - { match: "git-push agent-branch", decision: allow }
-      - { match: "gh pr merge", decision: allow }
-      - { match: "git-push main", decision: deny }   # never to main
-```
+| Normalized `kind` | Sources normalized | Fields |
+|---|---|---|
+| `command` | `Bash`, `Shell`, `shell`, `command`, `run_shell_command`, `exec_command`, `detail.type === "shell"` | `command`, `cwd` |
+| `read` | `Read`, `Grep`, `Glob`, `LS`, `read_file`, `view_file`, `list_dir`, `detail.type === "read"` | `path` |
+| `edit` | `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `write_file`, `edit_file`, `apply_patch`, `detail.type === "edit" \| "write"` | `paths[]` (`apply_patch` extracts all target paths) |
+| `search` | `grep_search`, `find_by_name`, `detail.type === "search"` (`toolName: "search" \| "grep" \| "glob"`) | `paths[]`, `query` |
+| `fetch` | `WebFetch`, `WebSearch`, `search_web`, `read_url_content`, `detail.type === "fetch"` or `web_search` | `url` / `query` |
+| `sub_agent` | `Agent`, `Task`, `invoke_subagent`, `detail.type === "sub_agent"` | `subAgentType` |
+| `mcp` | `mcp__<server>__<tool>`, `mcp_<server>_<tool>` | `server`, `tool`, `input` |
+| `other` | `kind: "plan" \| "question" \| "mode"`, unknown tools | `name`, `subject` |
 
-A **rule match** is a named pattern over the parsed command tree (§7.2). The kit ships these named patterns; a profile can add, narrow or widen one:
+Crucially, **grants and rules match all normalized kinds** (fixing the bug where `req.kind === "other"` bypassed `grants.find(...)`).
 
-```yaml
-# ~/.config/apm/repos/<owner>/<repo>/profiles/<name>.yml — personal profile
-permissions:
-  rules:
-    implementer:
-      # Add a wider read-search that includes the home directory's config
-      - { match: "read-search", paths: ["{worktree}", "{repo}", "{state}", "{kit}", "{home}/.config/apm"], decision: allow }
-      # Allow npm view (checking a package version) without asking
-      - { match: "command npm view *", decision: allow }
-```
+### Shell command parser (`workflow/lib/parse-cmd.mjs`)
 
-### How it composes
+A small, dependency-free POSIX shell lexer/parser turns a command string into an AST:
 
-A request is decided in this order (deny wins, then grants, then rules, then capability, then pending):
+- **Single quotes (`'...'`):** strictly literal. Newlines, `|`, `;`, `&&`, `<`, `>`, `{a,b}`, `$foo` and markdown backticks (`` `/approve` `` in `gh pr comment --body '...'`) are plain characters inside the token, never operators or substitutions.
+- **Double quotes (`"..."`):** `\|` and `|` are literal characters inside the argument (`rg "a|b" src/` and `apm-flow decide d-4 C --note "verified; dropping duplicate"` parse as single commands). Escaped `` \` `` and `\$` (such as markdown code spans in `gh issue comment --body "In \`client/Screen.tsx\`…"`) are literal; only unescaped `$(...)` and unescaped `` `...` `` mark the node `hasSubstitution: true`.
+- **Unquoted brace expansion:** `{a,b}` is flagged **only on unquoted segments**, so `gh api repos/{owner}/{repo}/…` and `--jq '{a,b}'` parse cleanly while unquoted `cat {a,/etc/passwd}` is left `pending`.
+- **Leading environment assignments:** `GIT_EDITOR=true git rebase --continue` and `CI=1 npm test` parse into `env: [{ name: "GIT_EDITOR", value: "true" }]` + `words: ["git", "rebase", "--continue"]`. Safe non-interactive variables (`GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, `EDITOR`, `VISUAL`, `CI`, `NO_COLOR`, `FORCE_COLOR`, `TERM`, `TZ`, `LANG`, `LC_*`) are allowed when their value contains no substitution; execution-hijacking variables (`LD_*`, `DYLD_*`, `NODE_OPTIONS`, `GIT_SSH_COMMAND`, `GIT_EXEC_PATH`, `PATH`, `HOME`, ` BASH_ENV`, `ENV`) force `pending` (or `deny` for credential paths).
+- **Git global option stripping:** `git -C <dir> <subcmd>`, `git --no-pager <subcmd>` and `git -c <k=v> <subcmd>` resolve `<subcmd>` after stripping safe global flags, checking `<dir>` against the run's allowed directories (and denying `-c core.fsmonitor=…`, `-c core.sshCommand=…`, `-c alias.*=…` execution hooks).
+- **Compositional pipelines and lists (`|`, `&&`, `||`, `;`):** parsed into `{ kind: "list" | "pipeline", parts: [...] }`. Instead of restricting compound lines to pure reads, **each part is evaluated independently under the role's four-tier rules and the compound decision is the strictest of its parts**:
+  - any part `deny` -> `deny`;
+  - any part `ask` or `pending` -> `ask` / `pending`;
+  - **every part `allow`** (and every redirect allowed: `/dev/null` and `2>&1` always allowed; output to a file requires `write` on that target path; input `< file` requires `read` on that path) -> **`allow`**.
+  This immediately allows `npm run typecheck 2>&1 | tail -5`, `node bin/apm-flow.mjs lint 2>&1 | tail -5`, `npm ci 2>&1 | tail -3`, and `apm-flow merge-lock acquire --pr 207; echo "exit=$?"`, while keeping `git log | sh` pending because `sh` is not allowed.
+- **Heredocs (`<<'EOF'` / `<<EOF`):** quoted delimiter (`<<'EOF'`) is literal stdin text (safe for `gh pr create --body-file - <<'EOF'`); unquoted `<<EOF` checks for unescaped `$()` / backticks. Subshells `(...)`, process substitution `<(...)`, and background `&` evaluate their inner body or fall back to `pending` when dynamic.
 
-1. **Deny rules.** If a deny rule matches, the request is denied. Deny wins over everything, including the model's own instructions and the provider's mode. This is the "enforcement that does not depend on the prompt" (point 4).
-2. **Grants.** A grant (§7.7) is a rule the maintainer added by answering "always allow". It overrides `ask` but not `deny`.
-3. **Rules.** An `allow` rule approves; an `ask` rule leaves it pending.
-4. **Capability.** If no rule matched, the capability decides as today: inside the policy → approve, `FORBIDDEN_UNLESS_GRANTED` → deny, else pending.
-5. **Pending.** Anything the broker cannot classify, or that no rule or capability covers, stays pending for the maintainer.
+### Named rule predicates
 
-This keeps the existing capability model and adds fine-grained rules on top. A rule can express what a capability cannot ("read-only searches with quoted alternation are fine", "push only to `agent/issue-*`"), and a deny rule can enforce what a prompt cannot ("never push to main, even in `full-access` mode").
-
-## 7.2 Point 2: a real command parser
-
-### What exists
-
-`broker.mjs` classifies commands with `CLASSIFIERS` (a list of regexes) and `COMPOSED` (a regex that detects `&&`, `||`, `;`, `|`, `` ` ``, `$(`, `<`, `\n`). Joined commands are split by `PART_SPLIT` and each part classified. This works for the common cases but:
-
-- A `|` inside quotes (`rg "a\|b" dir`, #205) is taken as a pipe.
-- Brace expansion (`{a,b}`), tilde expansion (`~`), and option values that look like commands are handled by ad-hoc checks.
-- Each new command pattern is a regex added to `CLASSIFIERS`, and the regexes grew to 21 entries with comments explaining their exceptions.
-
-### The design
-
-Replace the regex classifier with a **shell command parser** that produces a structured command tree. The parser is a small, dependency-free module (`workflow/lib/parse-cmd.mjs`) that handles:
-
-- **Tokenization**: words, single-quoted strings (literal), double-quoted strings (interpolation allowed but not expanded), operators (`&&`, `||`, `;`, `|`, `>`, `>>`, `<`, `2>`, `2>&1`, `&>`).
-- **Quoting**: a `|` inside quotes is part of an argument, not a pipe. `rg "a\|b" dir` parses as one command with three tokens, not two commands.
-- **Joins**: `&&`, `||` and `;` produce a `pipeline` node with parts. Each part is classified independently.
-- **Pipes**: `|` produces a `pipeline` node. A pipeline is a read only when every part is a read and the output is not redirected to a file.
-- **Redirects**: output to `/dev/null` is allowed for reads; output to a file is a write; input from a file is a read of that file.
-- **Substitutions**: `$()`, backticks and `<(...)` produce an `unknown` node — the command is pending, because the substituted text could be anything.
-- **Brace expansion**: `{a,b}` is flagged; the command is pending because one brace can expand to a path outside the worktree.
-
-The command tree is a JSON structure the broker and the rules engine both consume:
-
-```json
-{
-  "kind": "pipeline",
-  "op": "&&",
-  "parts": [
-    { "kind": "command", "words": ["git", "log", "--oneline", "-5"] },
-    { "kind": "command", "words": ["head", "-3"] }
-  ],
-  "redirects": []
-}
-```
-
-```json
-{
-  "kind": "command",
-  "words": ["rg", "a|b", "src/"],
-  "redirects": []
-}
-```
-
-A **rule match** is a predicate over this tree. Named matches (`read-search`, `git-read`, `test`) are kit-defined predicates; a profile can also write a literal pattern (`command npm view *`) that matches the first words and a glob over the rest. The predicates:
-
-| Match name | Matches |
+| Match predicate | What it matches |
 |---|---|
-| `read-search` | a read command (`cat`, `head`, `tail`, `wc`, `ls`, `pwd`, `grep`, `rg`, `sort`, `cut`, `tr`, `echo`, `basename`, `dirname`, `which`, `stat`, `file`, `diff`, `true`) or a joined pipeline of them, where every path argument is inside the allowed directories and no output goes to a file |
-| `git-read` | `git status`, `git diff`, `git log`, `git show`, `git rev-parse`, `git merge-base`, `git ls-files`, `git ls-remote`, `git diff-tree`, `git blame`, `git describe`, `git cat-file`, `git grep`, `git rev-list`, `git for-each-ref`, `git name-rev`, `git shortlog`, `git remote -v`, `git config --get`, `git symbolic-ref <ref>` |
-| `git` | git commands that change the worktree: `add`, `commit`, `fetch`, `merge`, `rebase`, … |
-| `git-push agent-branch` | `git push` to `origin <branchPrefix><n>` |
-| `git-push main` | `git push` to `origin main` (or any non-agent branch) |
-| `gh-read` | `gh pr view`, `gh issue list`, `gh run view`, `gh api GET`, … |
-| `gh-write` | `gh pr create`, `gh pr comment`, `gh issue edit`, `gh api -X POST`, … |
-| `gh pr merge` | `gh pr merge` |
-| `test` | the repository's `commands.test` and `commands.setup`, and `npm test`, `npm run test|typecheck|lint|check|build` |
-| `install` | `npm install -g`, `brew install`, `pip install`, … |
-| `write` | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` tools, or a shell command that redirects output to a file inside the worktree |
-| `write outside-worktree` | an edit or file-writing command whose target is outside the run's worktree |
-| `command <words> *` | the first N words match exactly, the rest is a glob (paths inside the allowed directories) |
+| `read-search` | `cat`, `head`, `tail`, `wc`, `ls`, `pwd`, `grep`, `rg`, `sort` (no `-o`), `cut`, `tr`, `echo`, `printf`, `basename`, `dirname`, `which`, `stat`, `file`, `diff`, `true`, `test`/`[`, `find` (without `-exec*`, `-delete`, `-ok*`, `-fprint*`), plus `read` and `search` tool calls, with all path arguments inside `{worktree}`, `{repo}`, `{state}`, `{kit}`, or `{scratch}` (`<worktree>/.apm/tmp`) |
+| `git-read` | `git` read subcommands (`status`, `diff`, `log`, `show`, `rev-parse`, `merge-base`, `ls-files`, `ls-tree`, `ls-remote`, `diff-tree`, `blame`, `describe`, `cat-file`, `grep`, `rev-list`, `for-each-ref`, `name-rev`, `shortlog`, `reflog` without `expire`/`delete`, `remote` `-v`/`show`/`get-url`, `config` `--get*`/`--list`, `symbolic-ref <ref>`, `branch` `-a`/`-r`/`--list`/`--show-current`, `tag -l`/`--list`, `worktree list`) without `--output`, `--no-index`, `--ext-diff`, or `--textconv` |
+| `git-pin-head` | `git fetch origin [<ref>]` and `git checkout --detach <sha-or-ref>` / `git switch --detach <sha-or-ref>` inside the run's worktree (used by `verifier` to pin the PR head before reading the diff) |
+| `git-worktree` | worktree-mutating `git` subcommands (`add`, `commit`, `fetch`, `pull`, `merge`, `rebase`, `cherry-pick`, `stash`, `checkout`, `switch`, `reset`, `restore`, `rm`, `mv`, `branch`, `tag`) operating on the run's worktree |
+| `git-push agent-branch` | `git push` (including `--force-with-lease` for `lander`) to `origin` whose target ref is `<branchPrefix><issue>` or the run's own PR head branch (and `--delete <branch>` on cleanup for `lander`) |
+| `gh-read` | `gh pr view\|list\|diff\|checks\|status`, `gh issue view\|list\|status`, `gh run view\|list`, `gh repo view`, and `gh api` `GET` without mutation fields, `--web`, or env-reading templates |
+| `gh-write` | `gh pr create\|edit\|comment\|ready\|close\|reopen`, `gh issue create\|edit\|comment\|close\|reopen`, `gh run rerun`, `gh label`, and `gh api` `POST\|PATCH\|PUT\|DELETE` on issue/PR/comment/reviewer endpoints (excluding merge) |
+| `gh-merge` | `gh pr merge` (with `--squash --match-head-commit`) |
+| `test` | `commands.test`, `commands.setup`, `npm test`, `npm ci`, `npm run test\|typecheck\|lint\|check\|build(:*)`, and single-file test runners targeting paths inside `{worktree}` (`node [--experimental-strip-types] [--import ./test/…] --test …` without `-e`/`--eval`, `npx vitest run …`, `pytest …`, `cargo test …`, `go test …`) |
+| `scratch-media` | `mkdir -p`, `cp`, `mv`, `rm` targeting `{scratch}` (`<worktree>/.apm/tmp/**`), and `playwright screenshot` writing to `{scratch}` covering `file://{worktree}/**` or localhost |
+| `write worktree` | `edit` tool calls and file redirects inside `{worktree}` (including `{scratch}`) |
+| `write outside-worktree` | `edit` tool calls or file-writing commands targeting any path outside `{worktree}` |
+| `install` | `npm install -g`, `pnpm add -g`, `yarn global add`, `brew install`, `pip install`, or `npm install <pkg>` modifying dependencies |
+| `subagent-review` | `sub_agent` tool calls for read-only review/research inside the current session |
+| `mcp <server>/<glob>` | MCP tool calls matching server and tool glob (e.g. `mcp figma/whoami`, `mcp paseo/*`) |
+| `command <words> *` | custom prefix + argument glob rule (paths constrained to readable/writable dirs unless `paths` specifies more) |
 
-The parser replaces `CLASSIFIERS`, `COMPOSED`, `HIDDEN`, `PART_SPLIT`, `READ_CAPS`, `NULL_REDIRECT`, `GH_WEB`, `GH_TEMPLATE`, `GH_ENV`, `SORT_WRITE`, `READ_UNSAFE`, `pathWords` and the brace-expansion check in `broker.mjs`. The `classify` function becomes: parse → evaluate rules → evaluate capability → answer. The `apmFlowCommand` and `ghApiCap` helpers stay (they read the parsed words).
+---
 
-### What folds in
+## 7.3 Point 3: provider confinement, worktree delivery, and fast-path brokering
 
-- #205 (`rg "a\|b" dir`: a `|` inside quotes was taken as a pipe) — the parser handles quoting.
-- #180 (read-only git), #184 (joined reads, `gh -q`, `sort`, `cut`, `echo`, `which`), #190, #192 (skill directories, `~`, `npm test`) — the named predicates cover them in config, not code.
+### How each provider actually enforces permissions
 
-## 7.3 Point 3: compile the same policy for every provider
+Providers differ sharply in what they enforce natively vs. what reaches Paseo:
 
-### What exists
+| Provider | Paseo session behavior | Headless CLI (`review plan` / standalone) | How APM delivers compiled rules |
+|---|---|---|---|
+| **Claude Code** (`claude`) | Reads `~/.claude/settings.json`, `<cwd>/.claude/settings.json`, `<cwd>/.claude/settings.local.json`; asks Paseo for undecided tools | `claude -p --settings <file>` | Engine writes compiled `{ permissions: { allow, deny } }` into `<worktree>/.claude/settings.local.json` (git-excluded via `.git/info/exclude`) before `agents.create` / on workspace setup |
+| **CodeBuddy** (`codebuddy-code`) | Same settings layout as Claude; sends ACP `execute` with `detail.{shell,read,edit,write,search}` and `actions[]` | `codebuddy -p --settings <file>` (no heredocs/pipes in `-p`) | Engine writes compiled `{ permissions: { allow, deny } }` into `<worktree>/.codebuddy/settings.local.json` (git-excluded) |
+| **Antigravity** (`antigravity` / `agy`) | Seatbelt sandbox in worktree; emits `permission:call_*` to Paseo for sandbox-external or gated commands and MCP tools | `agy -p --settings <rendered-agy.json>`; **cannot ask** (any unallowed tool fails and empties the turn) | Paseo runs use `accept-edits` (`plan` for read-only roles, report delivered via outbox/final message) + fast-path broker; CLI runs pass rendered `agy-settings.json` |
+| **Codex** (`codex`) | Kernel sandbox (`read-only` or `workspace-write` + `writable_roots`); asks Paseo (`exec_command` / `apply_patch`) only when stepping outside sandbox | `codex exec --sandbox …` | Sandbox confines filesystem writes; Tier 0/1/2 deny rules are enforced by the broker on out-of-sandbox asks and by git/gh wrapper checks |
+| **Paseo MCP** (all providers) | Gates MCP calls unless listed in `PaseoAgentConfig.toolPolicy.preapproved` | N/A | `paseoBackend.create()` populates `config.toolPolicy.preapproved` from `allow` rules matching `mcp <server>/<tool>` |
 
-`compile(config, role, provider, vars)` in `policy.mjs` already turns a policy into provider settings for Claude, CodeBuddy, Codex and agy. The manifest supplies the `apm-flow` commands. The compiler works; the gap is:
+### Eliminating the 3–15 s broker stall (`engine broker --paseo`)
 
-- The compiler translates **capabilities** into provider rules, but not the new **declarative rules** (§7.1). A deny rule in config is not compiled into the provider's deny list.
-- `doctor` checks that every role's policy compiles (`policyProblems`), but it does not check that the compiled rules cover what the broker would decide. A provider's `auto` mode can still ask for a command the broker would allow, because the provider's own sandbox does not see the rules.
-- agy's `plan` mode cannot post a report (point: "docs promise limits nothing enforces"). Today this is discovered at runtime.
+Today `index.server.ts` handles `agent.permission.before` by calling `engines.nudge()` (2,000 ms debounce), which spawns `apm-flow engine tick --paseo --json`, which refreshes the GitHub GraphQL snapshot *before* calling `brokerRequests`. With 40–55 permission checks per run, even 100%-approved runs lose minutes waiting on GitHub I/O.
 
-### The design
+Two changes make brokering instantaneous:
 
-1. **Rules are compiled too.** The compiler turns `allow` rules into the provider's allow list and `deny` rules into its deny list, the same way it turns capabilities into tool rules today. A rule whose path placeholders are empty (no worktree yet) is left out of the allow list; a deny rule is never left out. The compiled settings are what the provider enforces before the broker sees a request.
-2. **The broker is the authority.** The compiled settings are a **fast path**: they let the provider's own sandbox approve or deny without a round trip. The broker is still called for every request the provider leaves pending, and the broker's decision is final. So a provider's `auto` mode asking anyway is answered by the broker from the same rules, not by the maintainer.
-3. **`doctor` warns when a role has commands that ask.** `policyProblems` gains a sibling, `ruleGaps(config, role, provider)`, that lists commands the skills and prompts name for the role that would be `ask` or `pending` under the current policy and rules. `doctor` prints them as warnings (not errors): the maintainer sees "implementer on codebuddy: `npm view *` would ask" before a run stalls.
-4. **Provider confinement gaps are reported.** When a provider cannot confine a capability the role needs (agy `plan` cannot `gh-write`; CodeBuddy non-interactive refuses heredocs), `doctor` reports it and the policy handles it by routing through the outbox or the engine. This replaces the runtime discovery. The existing `COMPILED_PROVIDERS` list and the `modeFor` function stay; a new `providerGaps(provider, caps)` lists what that provider's mode cannot do.
+1. **Fast-path broker command (`apm-flow engine broker --paseo [--agent <id>]`).** Reads only local state (`runs/`, `overseer.json`, `permissions.yml`, active profile) and answers pending Paseo requests immediately — **no GitHub API call, no routing, no admission**. `agent.permission.before` triggers `engine broker` with a 50 ms coalesce window (sub-200 ms end-to-end). Only when a request resolves to `pending` does it nudge the panel/inbox push.
+2. **Broker before snapshot in `tickOnce`.** Regular `engine tick` runs a quick `brokerPass` before `github.refresh()`, so slow or failing GitHub calls never block local tool approvals.
 
-### Example: implementer on CodeBuddy
+### Overseer permission parity
 
-```
-$ apm-flow doctor
-…
-ok   policies                every role compiles for every provider
-warn rules.gaps              implementer on codebuddy: 1 command would ask
-     - npm view * (checking a package version; add a rule or a grant to cover it)
-ok   provider.confine        every role's capabilities are confinable on its provider
-```
+`engine/overseer.mjs` currently brokers requests with `run: null`, omits `home` and `kit` from `ctx`, skips re-evaluating `pending` requests on later ticks, and never surfaces pending requests in `panelState()`. Under this design:
 
-## 7.4 Point 4: enforcement that does not depend on the prompt
+- `brokerOverseer` passes the same `home` and `kitReadPaths` context as worker runs and re-evaluates `pending` requests on every tick/broker pass;
+- pending overseer requests appear in `panelState().permissions` (with `run: "overseer"`, `role: "overseer"`) and can be answered from the board or via `apm-flow engine permission overseer <request> deny|once|always`;
+- `events.jsonl` records `role: "overseer"` and `provider` on overseer permission events so `permissions replay` evaluates them accurately.
 
-### What exists
+### `apm-flow pr-assets push` and `<worktree>/.apm/tmp/`
 
-Deny rules already win: the compiler emits deny rules for capabilities a role lacks (`TOOL_DENY`), and the broker denies `FORBIDDEN_UNLESS_GRANTED`. But:
+To eliminate the 24 screenshot/`/tmp` stalls per UI batch without weakening `write outside-worktree`:
 
-- The provider's mode (`auto`, `acceptEdits`, `plan`) is what actually confines the agent at the tool level. `auto` on Claude Code can widen what the model tries, because the model's prompt says "you may run tests" and the provider asks the broker, who says yes — but only if the compiled rules cover it.
-- A maintainer who switches an agent to `full-access` by hand (as happened on 2026-12-07) lifts every limit of the `implementer` role. Nothing records it, and nothing stops it from covering `merge` or `push to main`.
+- `excludeOutbox(cwd)` also creates `<worktree>/.apm/tmp/` (`{scratch}`). Because `.apm/` is already excluded via `.git/info/exclude`, agents can render SVGs, write temporary PR bodies, and save `playwright screenshot` outputs inside `<worktree>/.apm/tmp/` using standard worktree `read`/`write` permissions — zero `/tmp` or `/var/folders` escapes, zero `git status` pollution.
+- A new manifest command **`apm-flow pr-assets push <pr> <file...>`** (capabilities: `["push"]`, roles: `["implementer"]`) safely clones/fetches `origin/pr-assets` in an internal temporary directory, copies `<file...>` under `pr-<pr>/`, commits with `[<agent>]`, pushes `HEAD:refs/heads/pr-assets` with automatic retry on non-fast-forward, prints the embeddable `?raw=true` URLs, and cleans up. `workflow/spec/design-review.md` §2 replaces the 7-line `mktemp -d` / `$()` / `rm -rf` shell block with this single command.
 
-### The design
+---
 
-1. **Deny rules are compiled into every provider's deny list and also enforced by the broker.** A deny rule in config appears in the provider's `permissions.deny` (Claude, CodeBuddy, agy) or in the Codex sandbox's read-only mode, and the broker denies it again if the provider asks anyway. Two layers, same rule.
-2. **`full-access` is a recorded runtime entry, not a silent mode switch.** When the maintainer sets `full-access` on an agent (through the board or `apm-flow`), the engine records a `full-access` runtime entry with `by`, `at`, `reason` and an `until` (default 1 hour). The board shows it, `events.jsonl` records it, and `doctor` warns while any is active. The entry lifts the provider's mode but **does not lift deny rules**: `git push origin main`, `gh pr merge` for a non-lander, and `Edit` outside the worktree are still denied, because deny rules win over the mode. This is the opposite of today's `full-access`, which lifts everything.
-3. **The broker never trusts the prompt.** The broker reads the request (the tool call), not the agent's prompt or the provider's mode. A request the broker denies is denied with the rule name, whether or not the provider's mode would allow it.
+## 7.4 Point 4: enforcement independent of the prompt, and broker-managed `unattended-allow`
 
-## 7.5 Point 5: tooling to see and test it
+1. **Two-layer deny enforcement.** Tier 0 hard invariants and role `deny` rules are written into `<worktree>/.claude/settings.local.json` and `.codebuddy/settings.local.json` (`permissions.deny`), enforced in `apm-flow` wrapper/manifest checks, and enforced again by the broker. Even if an issue body or prompt instructs an implementer to run `gh pr merge` or `git push origin main`, both the provider's local deny rule and the broker reject it with the rule name.
+2. **Broker-managed "stop asking" (`unattended-allow`), never silent native `full-access`.**
+   - Switching a Paseo agent's native `modeId` to `full-access` tells the provider not to ask Paseo at all — which silently disables the broker.
+   - Instead, APM provides a scoped runtime entry (`kind: "unattended-allow"`, set via the board or `apm-flow runtime allow --run <id>|--role <role> --for 1h --reason "..."`). The provider stays in `accept-edits` so it continues reporting non-trivial commands to Paseo, and the broker **auto-approves every `ask`/`pending` request while still enforcing Tier 0 hard invariants and explicit `deny` rules**.
+   - **Native bypass detection.** On every reconcile, if a live run's Paseo `agent.runtimeInfo.modeId` has been manually switched in Paseo UI to a bypass mode (`full-access`, `bypassPermissions`, `danger-full-access`), the engine logs `permission.bypass_detected`, displays a `statusDanger` warning chip on the run and in **Waits on you** (*"Native full-access active on #199: provider bypasses APM deny rules"*), and `doctor` warns until the mode is restored.
+
+---
+
+## 7.5 Point 5: tooling to inspect, replay, and test policies
 
 ### `apm-flow permissions explain`
 
+Evaluates any command line or normalized tool call (`--tool <name> --input <json>`) for a role (and optional `--provider <p>`) without running it:
+
 ```
 $ apm-flow permissions explain implementer 'rg "foo|bar" src/'
-decision: allow
-rule:     rules.implementer/read-search
-parsed:   command rg [foo|bar] src/
-          paths: src/ (inside worktree)
+decision:   allow
+tier:       tier-2 (kit default)
+rule:       rules.implementer/read-search
+parsed:     command rg ["foo|bar", "src/"]
+paths:      src/ (inside {worktree})
 capability: read (in policy: implement)
 ```
 
 ```
-$ apm-flow permissions explain verifier 'gh pr merge 137'
-decision: deny
-rule:     rules.verifier/write-deny (gh pr merge is a merge)
-parsed:   command gh pr merge [137]
+$ apm-flow permissions explain verifier 'gh pr merge 137 --squash'
+decision:   deny
+tier:       tier-0 (hard invariant)
+rule:       invariant:merge-lander-only
+parsed:     command gh ["pr", "merge", "137", "--squash"]
 capability: merge (not in policy: review)
 ```
 
 ```
-$ apm-flow permissions explain implementer 'npm view puppeteer version'
-decision: ask
-rule:     rules.implementer/install (no rule covers npm view)
-parsed:   command npm view puppeteer version
-capability: none (unclassified)
-hint:     add a rule { match: "command npm view *", decision: allow } or answer "always allow" once
+$ apm-flow permissions explain implementer --tool mcp_paseo_respond_to_permission
+decision:   deny
+tier:       tier-0 (hard invariant)
+rule:       invariant:no-worker-permission-approval
 ```
 
-The command takes a role and a command line, parses it, evaluates the rules and the capability, and prints the decision, the rule that decided it, the parsed tree, and a hint when the decision is `ask`. `--json` prints the same as a structured object. This is the "ask which commands will the implementer be asked about?" tool.
+```
+$ apm-flow permissions explain implementer 'npm view puppeteer version'
+decision:   ask
+tier:       tier-3 (unclassified)
+rule:       unknown
+parsed:     command npm ["view", "puppeteer", "version"]
+hint:       add { match: "command npm view *", decision: allow } under permissions.rules.implementer, or answer "Always allow"
+```
 
 ### `apm-flow permissions replay`
 
+Reads historical `kind: "permission"` events from `events.jsonl` (including overseer events), deduplicates repeated ticks of the same `request` id, and evaluates each against the active config and grants:
+
 ```
-$ apm-flow permissions replay --since 2026-12-01
-Replaying 47 recorded permission requests from events.jsonl against the current policy.
+$ apm-flow permissions replay --since 2026-12-06
+Replaying 131 historical pending requests from events.jsonl against profile "default":
 
-Would still ask (3):
-  #1  implementer  npm view puppeteer version           (asked 2026-12-06, waited 4m12s)
-  #2  implementer  rg "backlogBudget\|startWorkPercent" test/ workflow/   (asked 2026-12-06, waited 0s — grant since added)
-  #3  lander       git merge-base --is-ancestor origin/main HEAD; echo "exit=$?"  (asked 2026-12-06, waited 2m03s)
-
-Would still deny (0).
-Now allowed by a grant (10): grant-89c71f, grant-e57b5f, …
-Now allowed by a rule (34): read-search, git-read, gh-read, …
+Now allowed by kit/repo rules (96):
+  read-search (39), scratch-media & pr-assets (24), gh-write multiline (10),
+  compositional pipelines (7), git-read (8), test single-file (4), manifest (3), env-prefix (1)
+Now denied by Tier 0 invariants (23):
+  invariant:no-worker-paseo-control (23 — worker mcp_paseo_* control calls; use apm-flow review)
+Now allowed by grants (10): grant-36f195, …
+Would still ask (2):
+  #1  implementer  find ~/.codebuddy -maxdepth 3 -iname "*code-review*"  (outside {kit}; waited 1m14s)
+  #2  implementer  python3 -I -c "import PIL; …"                         (inline script; waited 42s)
 ```
 
-Replay reads `events.jsonl` for `kind: permission` events after `--since`, runs each request through the current policy, rules and grants, and lists what would still ask, what would still deny, what a grant now covers, and what a rule now covers. This is the success measure (§7.8): after the defaults ship, replay shows zero "would still ask" for the delivery loop.
+### `apm-flow permissions test` and `doctor` checks
 
-### `apm-flow permissions test`
+- **Fixture test (`test/permissions-rules.test.mjs`):** extracts shell commands and tool invocations referenced in `skills/*/SKILL.md`, `agents/*.md` and `workflow/lib/engine/launcher.mjs` into `test/fixtures/named-commands.yml`, asserting that every workflow-mandated command resolves to `allow` for its intended role and every forbidden cross-role action (`verifier` editing/committing, `implementer` merging or pushing to `main`) resolves to `deny`.
+- **`doctor` checks:**
+  - `rules.gaps` (warning): workflow commands or configured `commands.test` / `commands.setup` that would resolve to `ask`/`pending` for a participating role/provider.
+  - `provider.confine` (warning): provider confinement mismatches (e.g. `codex` lacking `network_access` for `gh-write`, headless `codebuddy -p` pipe limits, or active `unattended-allow` / native `full-access` runs).
 
-A test in `test/permissions-rules.test.mjs` that reads every command the skills and prompts name (from a fixture `test/fixtures/named-commands.yml`) and checks each has a decision for every role. The fixture is generated by scanning the skills and specs for shell command examples; the test fails when a named command is `ask` or `pending` for a role that should run it without asking. This replaces the manual "find the next missing regex" loop.
+---
 
-### `apm-flow doctor`
+## 7.6 Point 6: measured asking, board visibility, and timeouts
 
-`doctor` already runs `policyProblems`. It gains two checks:
+1. **`waitMs` in `events.jsonl`.** When a `pending` request is later answered (by the maintainer, a newly added grant on a subsequent broker pass, or run cancellation), the event records `waitMs` (`now - Date.parse(ask.at)`) and `resolution` (`maintainer:once`, `maintainer:always`, `maintainer:deny`, `broker:grant`, `cancelled`, `timeout`).
+2. **Per-profile interrupt rate.** Run admission records the active `profile` name on the run record (`run.profile`). `apm-flow stats` and the board's Status/Settings view report **`asks / merged PR`** and **median/total permission wait time** per profile.
+3. **Visible age on the board.** Each pending permission row in **Waits on you** displays its live age (`waiting 3m`, `waiting 18m` in `statusWarning`), the normalized kind/rule reason, and the exact grant rule **Always allow** will write.
+4. **Notification and expiry (`askTimeout`, `askTimeoutFatal`).**
+   - `permissions.askTimeout` (default `"5m"` — short enough to catch an unattended stall promptly, `null` to disable): fires the profile's `notify` command once per stalled request with `{title}` and `{message}` naming the repository, issue/PR, role, age, and command.
+   - `permissions.askTimeoutFatal` (default `"60m"`, `null` to wait indefinitely): cancels the stalled turn, marks the run `failed` with note `permission ask timed out after 60m: <subject>`, and opens/routes it according to the retry/decision policy so slots are not held overnight.
 
-- `rules.gaps`: commands the skills name for a role that would `ask` under the current policy and rules (warnings).
-- `provider.confine`: capabilities a provider's mode cannot confine (warnings, with the workaround).
+---
 
-## 7.6 Point 6: asking is the exception and is measured
+## 7.7 Point 7: reviewable grants with parsed-tree patterns, scope, and expiry
 
-### What exists
-
-Every permission decision is already appended to `events.jsonl` (`kind: permission`, with `run`, `request`, `decision`, `rule`, `subject`). The run record carries `permissions` (request id → decision) and `asks` (the pending ones with their subject and pattern). The board shows pending requests in "Waits on you".
-
-### What is missing
-
-- **No wait duration.** The event records when the request was decided, not how long the run waited for the maintainer.
-- **No count per profile.** There is no "this profile asked 13 times for 3 merged PRs".
-- **No age on the board.** A pending request shows its subject but not how long it has been waiting.
-- **No expiry.** A pending request waits forever; nothing fails the run or notifies.
-- **No notification.** The profile has a `notify` command; the engine does not use it for permission waits.
-
-### The design
-
-1. **Wait duration.** When a request moves from `pending` to `approve` or `deny` (by the maintainer or by a later broker tick), the event records `waitMs` (the time from the first `pending` decision to the answer). The run's `asks[id].at` already records when it was first asked; the answer event subtracts it.
-2. **Per-profile count.** `events.jsonl` already records `config.profile` on run events. `apm-flow stats` (and the board's Control page) shows `permission.asks / merged PRs` per profile, from the events log. This is the success measure (§7.8).
-3. **Age on the board.** The board's "Waits on you" shows each pending request with its age (`2m`, `15m`, `1h`) and the run it blocks. The age comes from `asks[id].at` in the run record.
-4. **Expiry.** A new config key `permissions.askTimeout` (default `30m`; a profile can set it). When a pending request has waited past the timeout, the engine:
-   - notifies the maintainer with the profile's `notify` command (if set), with the run, the request and the age;
-   - after a second timeout (`permissions.askTimeoutFatal`, default `60m`), fails the run (`failed` → retry or decision request).
-   The maintainer can configure `askTimeout: null` to wait forever (today's behavior).
-5. **Notification.** The engine calls the profile's `notify` command when a run has waited past `permissions.askTimeout`. The command is already configured (osascript in the example); the engine passes it the title and message. This is the "notify the maintainer when a run has waited for more than a few minutes" from the live-acceptance comment.
-6. **Concurrency is a cost of asking.** The success measure (§7.8) is reported per profile, and the board's Control page shows the running count of pending requests alongside the running count of implementers. The maintainer sees that three implementers with 13 asks each is 39 interrupts, and can lower `dispatch.maxImplementers` or widen a rule.
-
-## 7.7 Point 7: grants
-
-### What exists
-
-A grant is `{ id, role, pattern, by, at, reason?, provider? }` in `permissions.yml`. `pattern` is a glob over the whole command line. `grantCovers` matches it. "Always allow" writes one; `permissions ls` lists them; `permissions revoke` removes one.
-
-### The problem
-
-A grant is a single exact line (`grep -rn "foo\|bar" server/`). The next search with another word is a new command and asks again. There is no scope (role + repository), no expiry, and `config --sources` does not show them.
-
-### The design
-
-1. **A grant is a rule.** A grant becomes an entry in the rules layer with `decision: allow`, `source: grant`, `by`, `at` and optional `reason`, `until` and `scope`. The existing `permissions.yml` is the grant store; the rules engine reads it as an additional rules source. A grant rule has the same shape as a config rule:
+1. **Grants are Tier 1 allow rules.** Stored in `permissions.yml` and evaluated in Tier 1 (above kit/repo defaults, below Tier 0 hard invariants):
 
    ```yaml
-   # permissions.yml — grants ("always allow" answers)
+   # ~/.config/apm/repos/acme/widgets/permissions.yml
    grants:
      - id: grant-89c71f
        role: implementer
-       match: "command grep *"
+       match: "command npm view *"
        decision: allow
-       by: Frees0u1
-       at: 2026-12-06T17:02:46Z
+       by: octocat
+       at: 2026-12-07T02:10:00Z
        reason: always allowed from run 633461ef9fc2
-       # new optional fields:
-       scope: { repo: "Frees0u1/apm" }   # this grant is for this repo only
-       until: 2026-12-20T00:00:00Z       # optional expiry
+       scope: { repo: "acme/widgets" }
+       until: 2026-12-21T00:00:00Z   # optional; null = permanent
    ```
 
-2. **The proposed pattern is wider.** Today `patternFor` proposes the exact command for most commands (because a glob's `*` would span `&&`). With the parser, the proposed grant is a rule over the parsed tree: `command grep *` (any `grep` invocation whose paths are inside the allowed directories). The maintainer's "always allow" covers every future search, not just the exact line. The proposed pattern is still conservative: a joined or hidden command records its exact tree, and a command with a path outside the worktree records the exact path.
+2. **Smart pattern widening (`patternFor`) without security leaks.** Using `parse-cmd.mjs`, "Always allow" proposes a reusable rule instead of a single literal line:
+   - Single command with subcommand (`npm view puppeteer version`) -> `command npm view *` (paths still checked against readable/writable directories unless an outside path was explicitly the subject, in which case that directory prefix is recorded in `paths`).
+   - MCP tool (`mcp_figma_get_metadata`) -> `mcp figma/get_metadata`.
+   - Compound pipelines or inline scripts (`python3 -c "..."`) -> exact parsed command match, never a raw string `*` that could span `;` or `&&`.
+   - Tier 0 hard invariants never offer "Always allow".
+3. **Visibility in `config --sources` and Settings.** `apm-flow config --sources` and the board's **Settings → Permissions** group list active grants with badge `grant:<id>` (`scope`, `by`, `until`) and one-click **Revoke**; expired grants are pruned automatically like runtime entries.
 
-3. **Scope and expiry.** A grant can be scoped to a repository (default: the current one) and given an expiry (`until`). `permissions ls` shows them; expired grants are pruned by the engine (like runtime entries). A grant without a scope applies to every repository the profile runs (today's behavior); a scoped grant only to its repo.
+---
 
-4. **`config --sources` shows grants.** `apm-flow config --sources` prints each effective permission value with its source. Grants appear as `grant:<id>` source lines, alongside `kit`, `repo` and `profile:<name>`. This makes grants reviewable in the same view as the rest of the config.
+## 7.8 Point 8: what PR approval authorizes, and the success measure
 
-5. **Grants are reviewable on the board.** The board's Control page (§7.6 of [04](04-config-and-runtime-state.md)) lists grants with their role, pattern, by, age and scope, and can revoke one. This is the "grants become reviewable config" from the issue.
+### What approval authorizes (`workflow/spec/landing.md`)
 
-## 7.8 What approval authorizes (point 8) and the success measure
+A maintainer's approval of a PR (`APPROVED` review on `headRefOid`, or configured `approveCommand` such as `/approve` after `headRefOid` on a self-authored PR, with no subsequent change requests) authorizes the engine to start **one `lander` lifecycle** for that PR and commit:
 
-### What approval authorizes
-
-The maintainer's approval of a PR (an Approve review or `/approve`) authorizes the engine to:
-
-- start a lander for that PR;
-- the lander may: rebase onto the default branch, resolve rebase conflicts without changing behavior, push the rebased branch with `--force-with-lease`, run `commands.test`, pass `apm-flow ci`, merge with `gh pr merge --squash --match-head-commit`, delete the branch, close the issue, remove labels, archive agents, release the merge lock.
-
-It does **not** authorize:
-
-- deploying (separate flow, outside v2);
-- pushing to `main` directly (only the squashed merge);
-- force-pushing a branch that is not the PR's own;
-- changing the repository's config, labels or CI;
-- approving other PRs;
-- starting work on other issues.
-
-The engine enforces this by the lander's policy (`land`: read, test, write, git, push, gh-read, gh-write, merge, state) and the deny rules (`git-push main` → deny, `gh pr merge` for a non-lander → deny). The lander's `git push` is allowed only to `agent/issue-*` or the PR's own branch; the merge is `gh pr merge --squash`, never `git push origin main`.
-
-This list goes in `workflow/spec/landing.md` as a section "What approval authorizes", referenced from the states spec ([states.md §3.1](../../workflow/spec/states.md)).
+- **Authorized:** acquire the base-branch merge lock; `git fetch origin` and mechanical `git rebase origin/<base>`; run `commands.setup`, `commands.test` and check scripts; push the mechanically rebased commit to the PR's head branch with `--force-with-lease=<branch>:<approved-sha>`; wait for `apm-flow ci <pr>`; merge via `gh pr merge <pr> --squash --match-head-commit <rebased-sha>`; delete the remote PR branch (`git push origin --delete <branch>`); close the linked issue and clear its state label; release the merge lock; archive the issue's agents and workspace.
+- **Not authorized:** any behavior-changing edit or non-mechanical conflict resolution (if tests fail or a fix is needed after rebase, the lander pushes to the PR branch, restores the review request, posts `apm:awaiting-approval`, and stops without merging); direct `git push` to `main`/base branch; force-pushing any other branch; running `commands.deploy` or any deployment workflow; changing repository settings/labels/workflows; approving or merging any other PR.
 
 ### The success measure
 
-> **For the delivery loop, the number of maintainer permission requests per merged PR, measured from the replay, is zero for the shipped defaults, and the count of "would still ask" is zero for every command the skills and prompts name.**
+> **With the shipped defaults, `apm-flow permissions replay` over a full delivery cycle (`implement` → Round 1–3 review → `PendingDesign` / `PendingReview` → `verifier` → `lander` → `merged`) reports 0 maintainer permission interrupts per merged PR (`asks / merged PR = 0`), < 200 ms broker response time on Paseo permission hooks, and 0 silent bypasses of Tier 0 invariants.**
 
-Measured by `apm-flow permissions replay --since <date>` against the current policy: the "would still ask" count should be zero for commands the defaults cover. The per-profile count (`permission.asks / merged PRs`) is shown on the board's Control page and in `apm-flow stats`.
-
-The maintainer's live-acceptance pain points (comment 2026-12-07) are addressed:
-
-| Pain point | Fix |
+| Maintainer pain point (2026-12-07) | How this design resolves it |
 |---|---|
-| "I have to watch the board and keep approving" | shipped defaults cover the loop; `permissions replay` proves it; `askTimeout` notifies |
-| "auto mode did not help" | the broker decides from the same rules, not the provider's mode |
-| "Always allow does not accumulate" | grants are rules over the parsed tree (`command grep *`), not exact lines |
-| "The two kinds of line that keep asking are not the risky ones" | the parser handles quoted `|` and multi-line `gh` comments |
-| "The only way out was full-access" | `full-access` is a recorded runtime entry that lifts the mode but not deny rules |
+| "I have to watch the board and keep approving" | Shipped Tier 2 rules + `.apm/tmp` + `pr-assets push` cover 100% of routine workflow steps; `askTimeout` (`5m`) sends desktop notification on genuine exceptions |
+| "Switching to `auto` mode did not help" | Worktree-local settings + `< 200 ms` `engine broker` answer Paseo requests automatically from APM's own rules |
+| "'Always allow' does not accumulate (and failed on MCP)" | `normalize` covers MCP/search/fetch/subagent; `patternFor` proposes parsed-tree rules (`command npm view *`, `mcp figma/*`) |
+| "Quoted `\|`, multi-line `gh` comments, `\| tail`, and screenshots kept stalling" | POSIX quote-aware parser, compositional pipeline evaluation, single-file `test` matching, `.apm/tmp/`, and `apm-flow pr-assets push` |
+| "The only way out was native `full-access`, lifting every limit" | Scoped `unattended-allow` runtime entry auto-approves via broker while preserving Tier 0 hard invariants; manual native `full-access` raises a board warning |
+
+---
 
 ## 7.9 Config shape
 
-### New config keys (in `.github/apm.example.yml`, committed)
-
 ```yaml
+# .github/apm.example.yml — optional repository additions (kit ships full defaults in code)
 permissions:
-  # existing
+  # Capability lists per policy (existing; local profiles may override)
   policies:
     implement: [read, test, write, git, push, gh-read, gh-write]
-    review: [read, gh-read, test]
-    land: [read, test, write, git, push, gh-read, gh-write, merge, state]
-    overseer: [read, gh-read, gh-write, state]
-    read: [read, gh-read]
+    review:    [read, gh-read, test]
+    land:      [read, test, write, git, push, gh-read, gh-write, merge, state]
+    overseer:  [read, gh-read, gh-write, state]
+    read:      [read, gh-read]
 
-  # new: declarative rules per role
+  # Declarative rules per role (prepended ahead of KIT_RULES[role]; local profile rules prepend ahead of repo rules).
+  # Tier 0 hard invariants (no push to default branch, merge lander-only, no credential/hook access,
+  # no worker mcp_paseo_* control calls) are always enforced above all layers.
   rules:
     implementer:
       - { match: "read-search", decision: allow }
-      - { match: "test", decision: allow }
       - { match: "git-read", decision: allow }
-      - { match: "gh-read", decision: allow }
-      - { match: "git agent-branch", decision: allow }
+      - { match: "test", decision: allow }
+      - { match: "write worktree", decision: allow }
+      - { match: "scratch-media", decision: allow }
+      - { match: "git-worktree", decision: allow }
       - { match: "git-push agent-branch", decision: allow }
+      - { match: "gh-read", decision: allow }
+      - { match: "gh-write", decision: allow }
+      - { match: "subagent-review", decision: allow }
       - { match: "install", decision: ask }
       - { match: "write outside-worktree", decision: deny }
-      - { match: "git-push main", decision: deny }
-      - { match: "gh pr merge", decision: deny }
     verifier:
       - { match: "read-search", decision: allow }
       - { match: "git-read", decision: allow }
+      - { match: "git-pin-head", decision: allow }
       - { match: "gh-read", decision: allow }
       - { match: "test", decision: allow }
-      - { match: "write", decision: deny }
-      - { match: "git", decision: deny }
-      - { match: "push", decision: deny }
-      - { match: "merge", decision: deny }
+      - { match: "write worktree", decision: deny }
+      - { match: "write outside-worktree", decision: deny }
+      - { match: "git-worktree", decision: deny }
+      - { match: "gh-write", decision: deny }
     lander:
       - { match: "read-search", decision: allow }
       - { match: "git-read", decision: allow }
-      - { match: "gh-read", decision: allow }
       - { match: "test", decision: allow }
-      - { match: "git agent-branch", decision: allow }
+      - { match: "write worktree", decision: allow }
+      - { match: "git-worktree", decision: allow }
       - { match: "git-push agent-branch", decision: allow }
-      - { match: "gh pr merge", decision: allow }
-      - { match: "git-push main", decision: deny }
+      - { match: "gh-read", decision: allow }
+      - { match: "gh-write", decision: allow }
+      - { match: "gh-merge", decision: allow }
+      - { match: "write outside-worktree", decision: deny }
     reviewer:
       - { match: "read-search", decision: allow }
       - { match: "git-read", decision: allow }
       - { match: "gh-read", decision: allow }
       - { match: "test", decision: allow }
-      - { match: "write", decision: deny }
+      - { match: "write worktree", decision: deny }
+      - { match: "git-worktree", decision: deny }
     planner:
       - { match: "read-search", decision: allow }
       - { match: "git-read", decision: allow }
       - { match: "gh-read", decision: allow }
-    setup:
-      - { match: "read-search", decision: allow }
-      - { match: "git-read", decision: allow }
-      - { match: "gh-read", decision: allow }
-      - { match: "test", decision: allow }
-      - { match: "git agent-branch", decision: allow }
-      - { match: "git-push agent-branch", decision: allow }
-      - { match: "install", decision: allow }
-      - { match: "write outside-worktree", decision: deny }
+      - { match: "gh-write", decision: allow }
+      - { match: "write worktree", decision: deny }
     overseer:
       - { match: "read-search", decision: allow }
       - { match: "git-read", decision: allow }
       - { match: "gh-read", decision: allow }
       - { match: "gh-write", decision: allow }
-      - { match: "state", decision: allow }
-      - { match: "write", decision: deny }
+      - { match: "write worktree", decision: deny }
 
-  # new: asking timeout and notification
-  askTimeout: 30m        # notify the maintainer after this long
-  askTimeoutFatal: 60m   # fail the run after this long (null to wait forever)
+  # Measured asking thresholds (run policy; local profiles may override)
+  askTimeout: 5m         # fire profile's notify command once a request waits this long (null = off)
+  askTimeoutFatal: 60m   # fail the stalled run after this long so slots do not hang overnight (null = wait forever)
 ```
 
-### Grant store (`permissions.yml`, personal, unchanged location)
+---
 
-```yaml
-grants:
-  - id: grant-89c71f
-    role: implementer
-    match: "command grep *"
-    decision: allow
-    by: Frees0u1
-    at: 2026-12-06T17:02:46Z
-    reason: always allowed from run 633461ef9fc2
-    scope: { repo: "Frees0u1/apm" }
-    until: null
-```
+## 7.10 Follow-up implementation slices
 
-### Full example: implementer, verifier, lander
-
-**Implementer** — may read, test, write in the worktree, git and push the agent branch, gh-read and gh-write; may not merge, push to main, or write outside the worktree. The rules cover every command the delivery loop needs (the broker never asks for a read search, a test, a git read, a gh read, a git push to the agent branch). `npm view` (checking a package version) asks, because it is network and not in the loop; the maintainer can add a rule or a grant.
-
-**Verifier** — may read, gh-read, test; may not write, git, push or merge. Deny rules enforce this regardless of the provider's mode. A verifier on agy (`plan` mode) cannot `gh-write`; the engine routes its report through the outbox (the publisher posts it), so the verifier never needs `gh-write`.
-
-**Lander** — may read, test, write, git, push, gh-read, gh-write, merge, state. The rules allow `gh pr merge` and `git push` to the agent branch; deny `git push` to main. The lander's approval (point 8) covers exactly the merge and cleanup steps; deploying is separate.
-
-## 7.10 Follow-up implementation issues
-
-Each slice is small enough to build alone. #205 and the open broker patches fold into slice 1.
+Ordered so P0/P1 immediately eliminate pipeline stalls and confinement holes before P2/P3 observability polish:
 
 | # | Slice | Priority | Size | Depends on |
 |---|---|---|---|---|
-| 1 | **Command parser** (`workflow/lib/parse-cmd.mjs`): tokenize, quote, join, pipe, redirect, substitute. Replace `CLASSIFIERS` and friends in `broker.mjs`. Folds #205, #180, #184, #190, #192. | Priority:P1 | Size:M | — |
-| 2 | **Rules layer in config** (`permissions.rules`): the schema, the rule evaluator, the kit defaults. `broker.mjs` evaluates rules before capability. | Priority:P1 | Size:M | #1 |
-| 3 | **`permissions explain`** command: parse a command, evaluate rules and capability, print the decision. | Priority:P2 | Size:S | #1, #2 |
-| 4 | **Grants as rules**: widen the proposed pattern to a parsed-tree rule; add `scope`, `until`; show in `config --sources`. | Priority:P2 | Size:S | #2 |
-| 5 | **`permissions replay`**: read `events.jsonl`, replay each request, list what would still ask. | Priority:P2 | Size:S | #1, #2 |
-| 6 | **`doctor` warnings**: `rules.gaps` (commands that ask), `provider.confine` (capabilities a provider cannot confine). | Priority:P2 | Size:S | #2 |
-| 7 | **Measured asking**: `waitMs` in events, age on the board, `askTimeout` and notification, per-profile count in `stats`. | Priority:P2 | Size:M | — |
-| 8 | **`full-access` as a runtime entry**: record, board display, deny rules still enforced. | Priority:P2 | Size:S | #2 |
-| 9 | **Rules compiled into provider settings**: `allow` and `deny` rules in the compiled allow/deny lists. | Priority:P3 | Size:M | #2 |
-| 10 | **What approval authorizes**: written into `workflow/spec/landing.md`, referenced from `states.md`. | Priority:P3 | Size:S | — |
-| 11 | **`permissions test`**: fixture of named commands, test that each has a decision for every role. | Priority:P3 | Size:S | #1, #2 |
+| 1 | **POSIX command parser & full tool normalizer** (`parse-cmd.mjs` + `broker.mjs` `normalize`): quotes, escaped backticks, `VAR=val` prefixes, git `-C`/`--no-pager`, compositional `\|`/`&&`/`||`/`;`, `ToolCallDetail` (`search`, `fetch`, `sub_agent`), `edit_file`/`apply_patch`, MCP tools, and grant matching for all kinds. Folds #205, #180, #184, #190, #192. | Priority:P0 | Size:M | — |
+| 2 | **Four-tier rules engine & shipped role defaults** (`permissions.rules`, Tier 0 invariants, Tier 1/2/3 evaluation, single-file `test`, `git-pin-head` for `verifier`, `gh-write` multiline). | Priority:P0 | Size:M | #1 |
+| 3 | **Fast-path broker & Overseer inbox parity**: `apm-flow engine broker --paseo` hooked to `agent.permission.before` (< 200 ms, no GitHub refresh), broker-first step in `tickOnce`, and full overseer permission context/re-check/panel inbox/`engine permission overseer`. | Priority:P1 | Size:M | #1, #2 |
+| 4 | **Scoped scratch `<worktree>/.apm/tmp/` & `apm-flow pr-assets push`**: manifest command, automatic `pr-assets` fetch/commit/push/retry, `scratch-media` predicate, and `design-review.md` update. | Priority:P1 | Size:S | #2 |
+| 5 | **Worktree provider confinement & Paseo `toolPolicy`**: write git-excluded `.claude/settings.local.json` and `.codebuddy/settings.local.json` per worktree on launch, populate `PaseoAgentConfig.toolPolicy.preapproved` for allowed MCP tools, and pre-pin clean verifier worktrees to `pr.headRefOid`. | Priority:P1 | Size:M | #2 |
+| 6 | **Broker-managed `unattended-allow` & native `full-access` bypass warning**: timed runtime entry auto-approving non-denied requests in the broker while keeping `accept-edits`, plus `runtimeInfo.modeId` bypass detection on reconcile and board warning badge. | Priority:P1 | Size:S | #2, #3 |
+| 7 | **`permissions explain` & `permissions replay` CLI**: inspect decisions/tiers/AST for commands or `--tool` calls, and replay `events.jsonl` history against any profile. | Priority:P2 | Size:S | #1, #2 |
+| 8 | **Grants v2**: parsed-tree `patternFor`, `scope: { repo }`, `until` expiry + pruning, and `grant:<id>` lines in `config --sources` and the Settings panel. | Priority:P2 | Size:S | #1, #2 |
+| 9 | **Measured asking**: `waitMs` in `events.jsonl`, pending age in **Waits on you**, `askTimeout` (`notify`) + `askTimeoutFatal`, and per-profile `asks / merged PR` in `stats`. | Priority:P2 | Size:M | #3 |
+| 10 | **`doctor` checks & `permissions test` fixture**: `rules.gaps`, `provider.confine`, and automated test over all commands named in skills, agents, and launcher prompts. | Priority:P2 | Size:S | #2, #7 |
+| 11 | **What approval authorizes**: normative section in `workflow/spec/landing.md`, linked from `states.md`. | Priority:P3 | Size:S | — |
 
 ## 7.11 What is not in scope
 
-- Replacing the providers' own sandboxes. The compiled settings are a fast path; the broker is the authority.
-- Secrets handling beyond what the broker already refuses (`gh` templates that read the environment, `--web`).
-- A new config file format. The rules layer goes in the existing `permissions` key in `.github/apm.example.yml` and local profiles.
-- Changing the policy model. Capabilities and policies stay; rules layer on top.
+- Replacing OS/provider sandboxes (Seatbelt, Landlock). Compiled provider files and sandboxes act as the fast first layer; Tier 0 invariants and the broker enforce role policy uniformly across providers.
+- General secret scanning of arbitrary repository files beyond blocking credential paths (`~/.config/apm`, `~/.paseo`), `.git/hooks`, and env-printing `gh` templates.
+- A separate configuration file format: rules live under `permissions.rules` in Config v2 layers, and grants stay in `permissions.yml`.
