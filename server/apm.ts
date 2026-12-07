@@ -7,6 +7,7 @@
 // Every write checks the repository is selected in board settings, validates config values with the shared schema,
 // and passes the maintainer's gh login as --by, so the CLI records it in events.jsonl. Dependencies are injected so
 // test/apm-panel.test.ts drives it with fakes.
+import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { changeErrors, configViewSchema, panelSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
@@ -33,7 +34,6 @@ export type Part = "status" | "inbox" | "runs" | "runtime";
 // A panel read is shared by the four subscriptions for this long; they push again every PUSH_MS while open.
 export const READ_TTL_MS = 3_000;
 export const PUSH_MS = 10_000;
-const LIVE_RUN_STATES = ["queued", "starting", "running", "waiting"];
 
 const firstLine = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0];
 
@@ -68,7 +68,7 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
     overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
     openDecisions: p?.decisions.length ?? 0,
-    counts: { runs: (p?.runs ?? []).filter((x) => LIVE_RUN_STATES.includes(x.state)).length, waits: p ? inboxCount(p) : 0 },
+    counts: { runs: (p?.runs ?? []).filter((x) => (LIVE_RUN_STATES as readonly string[]).includes(x.state)).length, waits: p ? inboxCount(p) : 0 },
   };
   return status;
 }
@@ -223,11 +223,12 @@ export function createApm(deps: ApmDeps) {
         const reasons = Array.isArray(admitted?.reasons) ? admitted.reasons : [];
         if (reasons.length === 1 && /^already running:/i.test(reasons[0])) {
           const parsedRunId = reasons[0].match(/\(run ([^)]+)\)\s*$/)?.[1] ?? null;
+          reads.delete(repo);
           const panelRead = await read(repo, true);
           const panelRuns = panelRead.panel?.runs ?? [];
           const hit =
             (parsedRunId ? panelRuns.find((r) => r.run === parsedRunId) : undefined) ??
-            panelRuns.find((r) => r.role === "implementer" && r.ref?.issue === issue && LIVE_RUN_STATES.includes(r.state));
+            panelRuns.find((r) => r.role === "implementer" && r.ref?.issue === issue && (LIVE_RUN_STATES as readonly string[]).includes(r.state));
           let runId: string | null = hit?.run ?? parsedRunId;
           let state: string | null = hit?.state ?? null;
           let agentId: string | null = hit?.agentId ?? null;

@@ -6,7 +6,7 @@ import { quotaText, type EngineStatus, type Inbox, type RunRow, type RuntimeEntr
 
 // The kit's seven workflow states (kept in sync with DEFAULT_STATES in contracts.ts).
 const KIT_STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"] as const;
-const LIVE_RUN_STATES = ["queued", "starting", "running", "waiting"];
+export const LIVE_RUN_STATES = ["queued", "starting", "running", "waiting"] as const;
 
 // Left-to-right order of the right-hand controls on a Tasks card's action row.
 export const ISSUE_CARD_ACTIONS_ORDER = ["agents", "move", "primary"] as const;
@@ -54,7 +54,7 @@ export function startWorkRefusal(
   const allPause = s.pauses.find((e) => !e.provider && !e.expired);
   if (allPause) reasons.push(`paused: ${allPause.reason || "dispatch paused"}`);
 
-  const dup = (data.runs ?? []).find((r) => r.role === "implementer" && r.ref?.issue === issueNumber && LIVE_RUN_STATES.includes(r.state));
+  const dup = (data.runs ?? []).find((r) => r.role === "implementer" && r.ref?.issue === issueNumber && (LIVE_RUN_STATES as readonly string[]).includes(r.state));
   if (dup) reasons.push(`already running: #${issueNumber} implementer (run ${dup.run})`);
 
   const cap = s.panel?.capacity.find((c) => c.role === "implementer");
@@ -79,7 +79,7 @@ export function startWorkRefusal(
 
 // Active (live) implementer run for an issue, if any (issue #228).
 export function activeImplementerRun(runs: readonly RunRow[] | null | undefined, issueNumber: number): RunRow | null {
-  return (runs ?? []).find((r) => r.role === "implementer" && r.ref?.issue === issueNumber && LIVE_RUN_STATES.includes(r.state)) ?? null;
+  return (runs ?? []).find((r) => r.role === "implementer" && r.ref?.issue === issueNumber && (LIVE_RUN_STATES as readonly string[]).includes(r.state)) ?? null;
 }
 
 // The primary button for an issue card, or null when the repository or the card's state is outside the kit's workflow.
@@ -132,8 +132,8 @@ export function workingRunForIssue(runs: readonly RunRow[], issueNumber: number)
   const matches = runs.filter((r) => r.ref?.issue === issueNumber);
   if (!matches.length) return null;
   return (
-    matches.find((r) => r.role === "implementer" && LIVE_RUN_STATES.includes(r.state)) ??
-    matches.find((r) => LIVE_RUN_STATES.includes(r.state)) ??
+    matches.find((r) => r.role === "implementer" && (LIVE_RUN_STATES as readonly string[]).includes(r.state)) ??
+    matches.find((r) => (LIVE_RUN_STATES as readonly string[]).includes(r.state)) ??
     matches[0]
   );
 }

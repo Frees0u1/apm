@@ -11,7 +11,7 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, moveIssue, prSummary, repoName,
+  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, unblockTarget, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
@@ -689,7 +689,7 @@ function IssueCard(p: {
         return;
       case "open-agent": {
         const run = workingRunForIssue(engine?.runs ?? [], issue.number);
-        const targetAgentId = liveAgentId ?? (run && ["queued", "starting", "running", "waiting"].includes(run.state) ? run.agentId : null);
+        const targetAgentId = liveAgentId ?? (run && (LIVE_RUN_STATES as readonly string[]).includes(run.state) ? run.agentId : null);
         if (p.openAgent && targetAgentId) {
           p.openAgent(targetAgentId);
         } else {
