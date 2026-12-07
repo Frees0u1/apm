@@ -33,6 +33,7 @@ const slimRun = (r) => ({
   result: r.result ? { status: r.result.status ?? null, summary: r.result.summary ?? null } : null,
   delivery: r.delivery ? { source: r.delivery.source ?? null, checked: r.delivery.checked ?? null, lastError: r.delivery.lastError ?? null, publishError: r.delivery.publishError ?? null } : null,
   routed: r.routed ?? null,
+  bypass: r.bypass ?? null,
 });
 
 function runtimeEntries(store, now) {

@@ -20,6 +20,9 @@ export function runFor(dir, { run = null, agentId = null } = {}) {
   return null;
 }
 
+// Whether an active unattended-allow runtime entry covers the run (by run id or by role).
+const unattendedFor = (engine, r) => (engine.store?.runtime?.({ kind: "unattended-allow" }) ?? []).some((e) => (e.run ? e.run === r.run : e.role === r.role));
+
 const label = (r) => `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : r.ref?.issue ? `#${r.ref.issue}` : r.role} ${r.role}`;
 
 // engine: { dir, config, store?, now() }; target: { run } or { agentId }; request: the Paseo AgentPermissionRequest;
@@ -29,7 +32,7 @@ const label = (r) => `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}
 // Returns the broker's decision ({ decision, rule, response, ... }); an unknown run is pending ("not an APM run").
 // The broker's decision for run r, with no side effects.
 const decideFor = (engine, r, request, ctx) =>
-  decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: engine.store ? engine.store.grants() : [], request, ctx: { commands: engine.config?.commands, rules: engine.config?.permissions?.rules?.[r.role], state: engine.dir, home: os.homedir(), kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], ...ctx } });
+  decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: engine.store ? engine.store.grants() : [], request, ctx: { unattended: unattendedFor(engine, r), commands: engine.config?.commands, rules: engine.config?.permissions?.rules?.[r.role], state: engine.dir, home: os.homedir(), kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], ...ctx } });
 
 export function onPermission(engine, target, request, ctx = {}) {
   const now = engine.now ? engine.now() : Date.now();

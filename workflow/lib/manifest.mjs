@@ -29,7 +29,7 @@ export const MANIFEST = {
   defer: e(["state"], OVERSEER),
   undefer: e(["state"], OVERSEER),
   rules: e(["read"], ALL, { add: e(["state"], OVERSEER), rm: e(["state"], OVERSEER), done: e(["state"], OVERSEER) }),
-  runtime: e(["read"], ALL, { prune: e(["state"], OVERSEER), rm: e(["state"], OVERSEER), extend: e(["state"], OVERSEER) }),
+  runtime: e(["read"], ALL, { prune: e(["state"], OVERSEER), rm: e(["state"], OVERSEER), extend: e(["state"], OVERSEER), allow: admin }),
   migrate: admin,
   model: read,
   doctor: e(["read", "gh-read"], ALL),

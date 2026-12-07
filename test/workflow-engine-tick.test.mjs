@@ -805,3 +805,29 @@ test("broker pass: requests are answered from local state with no GitHub call, a
   assert.ok(res.errors.some((e) => e.step === "snapshot"));
   assert.equal(runs.readRun(dir, run).state, "waiting");
 });
+
+test("unattended-allow settles what would wait, never a deny; a hand-switched full-access mode is flagged (design 7.4)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: dir, XDG_STATE_HOME: dir, HOME: "/nonexistent" }, now: engine.now });
+  const run = (await tick(engine)).started[0].run;
+  const eng = { ...engine, store };
+  const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
+  mem.ask(run, bash("p1", "npm view react version"));
+  await brokerPass(eng);
+  assert.equal(mem.sent.filter((s) => s.permission).length, 0, "pending without the entry");
+  store.addRuntime({ kind: "unattended-allow", run, until: new Date(Date.parse("2026-12-06T11:00:00Z")).toISOString(), reason: "overnight", by: "alice" });
+  mem.ask(run, bash("p2", "git push origin main"));
+  mem.ask(run, bash("p3", "npm view left-pad version"));
+  advance(1000);
+  await brokerPass(eng);
+  const answers = Object.fromEntries(mem.sent.filter((s) => s.permission).map((s) => [s.permission, s.response.behavior]));
+  assert.deepEqual(answers, { p1: "allow", p2: "deny", p3: "allow" }, "the pending request is re-decided; Tier 0 still denies");
+  // A hand-switched native bypass mode is recorded on the run, and cleared when it is switched back.
+  mem.byRun(run).modeId = "full-access";
+  await brokerPass(eng);
+  assert.equal(runs.readRun(dir, run).bypass, "full-access");
+  assert.ok(readEvents(dir, { kind: "permission.bypass_detected" }).length === 1);
+  mem.byRun(run).modeId = "accept-edits";
+  await brokerPass(eng);
+  assert.equal(runs.readRun(dir, run).bypass, null);
+});

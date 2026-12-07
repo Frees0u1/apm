@@ -102,6 +102,9 @@ Setup
   rules add <text> [--for <dur>|--until <time>] [--scope <text>] | ls [--json] | rm|done <id>
                                             standing maintainer instructions
   runtime ls [--json] [--all] | prune       every runtime entry with its expiry; prune drops expired ones
+  runtime allow --run <id>|--role <role> --for <dur>|--until <time> --reason <text>
+                                            let the broker approve what would wait for you (Tier 0 invariants and
+                                            deny rules still hold); always expires
   runtime rm <id> | extend <id> --for <dur>|--until <time>
                                             release any runtime entry, or move its expiry
   migrate [--apply] [--force] [--name <profile>] [--json]
@@ -336,6 +339,7 @@ const FLAGS = {
   undefer: { "--by": true },
   rules: { "--for": true, "--until": true, "--scope": true, "--reason": true, "--by": true, "--json": false },
   runtime: { "--json": false, "--all": false, "--by": true },
+  "runtime allow": { "--run": true, "--role": true, "--for": true, "--until": true, "--reason": true },
   "runtime extend": { "--for": true, "--until": true, "--by": true },
   "permissions ls": { "--json": false },
   "permissions grant": { "--role": true, "--pattern": true, "--reason": true, "--provider": true, "--by": true },
@@ -1120,6 +1124,7 @@ async function main() {
       const { store, root } = v2ctx();
       if (sub === "prune") return emit(cmd, () => ({ out: `${store.pruneRuntime().length} expired entr(ies) dropped` }));
       if (sub === "rm") return emit(cmd, () => v2.runtimeRemove(store, argv[2], { by: byLogin(root) }));
+      if (sub === "allow") return emit(cmd, () => v2.unattendedAllow(store, { ...timing(), run: option("--run"), role: option("--role"), reason: option("--reason"), by: byLogin(root) }));
       if (sub === "extend") return emit(cmd, () => v2.runtimeExtend(store, argv[2], { ...timing(), by: byLogin(root) }));
       if (sub && sub !== "ls" && sub !== "list" && !sub.startsWith("-")) fail(usage(cmd));
       const json = flag("--json");

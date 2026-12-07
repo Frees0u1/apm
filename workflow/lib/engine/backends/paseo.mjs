@@ -40,6 +40,7 @@ export function agentView(agent) {
     pendingPermissions: Array.isArray(agent.pendingPermissions) ? agent.pendingPermissions.length : 0,
     requests: Array.isArray(agent.pendingPermissions) ? agent.pendingPermissions : [],
     archived: Boolean(agent.archivedAt),
+    modeId: agent.runtimeInfo?.modeId ?? agent.currentModeId ?? null,
     updatedAt: agent.updatedAt ?? null,
   };
 }

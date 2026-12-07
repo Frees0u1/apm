@@ -100,6 +100,7 @@ export async function brokerPass(engine, { agent = null } = {}) {
       const a = byRun.get(r.run);
       if (!a || a.archived) continue;
       out.runs++;
+      noteBypass(engine, r, a);
       out.pending += await brokerRequests(engine, r, a, backend);
     }
     if (!agent || listed.some((a) => a.labels?.["apm.role"] === "overseer" && a.handle?.agentId === agent)) {
@@ -108,6 +109,18 @@ export async function brokerPass(engine, { agent = null } = {}) {
     }
   }
   return out;
+}
+
+// A provider mode that stops the provider asking Paseo, so no APM rule is consulted (full-access in Paseo's UI).
+export const BYPASS_MODES = ["full-access", "bypassPermissions", "danger-full-access"];
+
+// Records (once per change) that a live run's agent was switched to a bypass mode by hand: the run carries `bypass`, the
+// board warns, and the event tells replay why nothing was brokered.
+export function noteBypass(engine, r, agent) {
+  const mode = BYPASS_MODES.includes(agent?.modeId) ? agent.modeId : null;
+  if ((r.bypass ?? null) === mode) return;
+  updateRun(engine.dir, r.run, { bypass: mode }, engine.now());
+  appendEvent(engine.dir, { kind: mode ? "permission.bypass_detected" : "permission.bypass_cleared", run: r.run, mode }, engine.now());
 }
 
 // Publish: each reported run through engine.publisher (publisher.mjs). Without a publisher, a report stays `reported`

@@ -305,6 +305,17 @@ export function ruleAdd(store, text, opts = {}) {
   return { out: describeEntry(e) };
 }
 
+// A timed entry that tells the broker to approve what would wait for the maintainer, for one run or every run of a role.
+// Tier 0 invariants and explicit deny rules still hold, and the provider stays in its own mode (never native full-access,
+// which would stop it asking Paseo, and so the broker, at all).
+export function unattendedAllow(store, opts = {}) {
+  if (!opts.run === !opts.role) throw usage("runtime allow --run <id> | --role <role> --for <dur>|--until <time> --reason <text>");
+  if (!(opts.for || opts.until)) throw usage("runtime allow: --for or --until is required; unattended-allow always expires");
+  if (!opts.reason) throw usage("runtime allow: --reason is required");
+  const e = store.addRuntime({ kind: "unattended-allow", ...(opts.run ? { run: opts.run } : { role: opts.role }), until: until(opts, store.now()), reason: opts.reason, by: opts.by });
+  return { out: describeEntry(e) };
+}
+
 // --- permission grants
 export function grantsList(store, { json = false } = {}) {
   const grants = store.grants();

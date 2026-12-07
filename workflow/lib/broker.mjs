@@ -255,6 +255,8 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   });
   // The strictest part decides: a deny beats a wait, a wait beats an approval.
   const worst = ds.find((d) => d.decision === "deny") || ds.find((d) => d.decision === "pending");
+  // An unattended-allow entry settles what would wait for the maintainer; a deny (Tier 0, a rule, a manifest) never yields.
+  if (worst?.decision === "pending" && ctx.unattended) return out("approve", "unattended-allow", { cap: worst.cap });
   if (worst) return out(worst.decision, worst.rule, { cap: worst.cap });
   return out("approve", ds.map((d) => d.rule).join(" + "), { cap: ds[0].cap });
 }

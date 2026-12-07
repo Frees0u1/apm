@@ -17,7 +17,7 @@ export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
 export const SCHEDULE_JOBS = ["report", "audit"];
 export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "verdict", "area", "custom"];
-export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule"];
+export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule", "unattended-allow"];
 // Permission policies and capabilities (03 section 3.6; the kit's lists and the compiler: workflow/lib/policy.mjs).
 export const RULE_DECISIONS = ["allow", "ask", "deny"];
 export const RULE_ROLES = ["implementer", "setup", "verifier", "lander", "reviewer", "planner", "overseer"];
@@ -391,16 +391,19 @@ export const RUNTIME_ENTRY = obj({
   issue: int({ min: 1 }),
   pr: int({ min: 1 }),
   text: str(),
+  run: str({ min: 1 }),
+  role: str({ min: 1 }),
 });
 
 // Per-kind required fields, beyond id, kind, at and by.
-export const RUNTIME_REQUIRED = { override: ["key", "value"], pause: [], hold: [], defer: ["issue"], rule: ["text"] };
+export const RUNTIME_REQUIRED = { override: ["key", "value"], pause: [], hold: [], defer: ["issue"], rule: ["text"], "unattended-allow": ["until", "reason"] };
 
 export function validateRuntimeEntry(e) {
   const { errors } = validateValue(e, RUNTIME_ENTRY, ["runtime"]);
   if (!isObj(e)) return errors.length ? errors : ["runtime: an entry must be a mapping"];
   for (const k of ["id", "kind", "at", "by"]) if (e[k] === undefined) errors.push(`runtime.${k}: required`);
   for (const k of RUNTIME_REQUIRED[e.kind] || []) if (e[k] === undefined) errors.push(`runtime ${e.kind}: ${k} is required`);
+  if (e.kind === "unattended-allow" && e.run === undefined && e.role === undefined) errors.push("runtime unattended-allow: run or role is required");
   if (e.kind === "hold" && e.issue === undefined && e.pr === undefined) errors.push("runtime hold: issue or pr is required");
   if (typeof e.until === "string" && Number.isNaN(Date.parse(e.until))) errors.push(`runtime.until: "${e.until}" is not a time`);
   if (e.kind === "override" && typeof e.key === "string") {
