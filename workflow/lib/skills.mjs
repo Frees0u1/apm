@@ -64,7 +64,7 @@ function dirs(config, providerName, scope, root) {
 }
 
 // What an agent of this provider may read of the kit: its user skills and agents directories (instructions, no
-// secrets; agents look for their skills there) and the apm-flow package itself (skills, specs, templates). Paths only;
+// secrets; agents look for their skills there; for agy also the shared `~/.agents/skills`) and the apm-flow package itself (skills, specs, templates). Paths only;
 // nothing is read. A provider without a known skills directory contributes only the package.
 export function kitReadPaths(config, providerName) {
   const out = [PACKAGE_ROOT];
@@ -72,6 +72,8 @@ export function kitReadPaths(config, providerName) {
     const d = dirs(config, providerName, "user", PACKAGE_ROOT);
     out.push(d.skills);
     if (d.agents) out.push(d.agents);
+    // Antigravity also looks for skills in the shared `~/.agents/skills` (the directory Codex installs to).
+    if (providerName.split(":")[0] === "agy") out.push(path.join(process.env.HOME || "", ".agents", "skills"));
   } catch {
     // unknown provider: the package only
   }
