@@ -106,7 +106,7 @@ Model and thinking come from the issue's labels for implementers and landers, an
 
 `tick(engine)` runs these steps under the single-engine lease (`engine.lease`): a second tick while one runs returns `skipped: "lease"` and does nothing (`engine tick` prints who holds it). A lease is taken over when its holder's process is gone (same host) or it is older than 10 minutes. Each step catches its own error; `engine.json` names the step that failed, and the other steps still run.
 
-1. **Snapshot.** Refresh `snapshot.json` (below), or use the cached one.
+1. **Snapshot.** Refresh `snapshot.json` (below), or use the cached one: with `--no-refresh`, or with `--snapshot-max-age <sec>` when the cached snapshot of this repository is younger than that. The board's engine host passes `--snapshot-max-age 600` on routine ticks while its GitHub webhook listener is up; the first tick of a repository, a webhook delivery for it and the board's Retry now tick without it and refresh.
 2. **Reconcile.** For each backend, list its agents by the `apm.repo` label and compare them with the live runs (`starting`, `running`, `waiting`):
    - no agent: the run is `lost` (a run still `starting` gets a 2-minute grace);
    - a pending permission: first the **permission broker** ([permissions.md](permissions.md)) decides each request it has not seen, with the run's worktree and the repository as its context: an approve or a deny is answered on the backend (`respondToPermission`) and no longer holds the run; a pending one queues a `permission` signal and leaves the request for the maintainer. While any request is left, the run is `waiting`; once the maintainer answers it in Paseo, the next tick moves the run back to `running`. Each request is answered once (`permissions` on the run); a pending one is decided again each tick and answered as soon as a grant or the policy covers it;
@@ -261,7 +261,7 @@ One GraphQL query per page reads every open issue and PR: labels, issue type, th
 | `apm-flow admit --role <r> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <e>] [--force] [--continue] [--json] [--dry-run]` | prints the admission; starts nothing; exit 0 admitted, 3 refused |
 | `apm-flow decide <id> <option> [--note <text>] [--by <who>]`, `decide list [--all] [--json]` | answer and list decision requests |
 | `apm-flow start <role> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <e>] [--force] [--json]` | queues a job for the engine; exit 2 on a usage error |
-| `apm-flow engine tick [--no-refresh] [--paseo] [--json]` | one tick; with `--paseo` (the engine host) it starts admitted work as Paseo agents, without it no backend and no launcher; exit 1 when a step failed or the daemon is unreachable |
+| `apm-flow engine tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json]` | one tick; with `--paseo` (the engine host) it starts admitted work as Paseo agents, without it no backend and no launcher; exit 1 when a step failed or the daemon is unreachable |
 | `apm-flow engine status [--json]`, `engine runs [--all] [--json]`, `engine signals [--all] [--json]`, `engine ack <key>... [--by <who>]` | health, the registry and the queue |
 | `apm-flow overseer start [--force]`, `overseer checkpoint`, `overseer claim --id <id>`, `overseer release <id>` | an overseer session (above) |
 | `apm-flow rules add <text> [--for <dur>] [--scope <text>]`, `rules ls`, `rules done <id>` | the maintainer's standing instructions |

@@ -13,6 +13,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Engine: while the webhook listener is up, routine ticks reuse a cached GitHub snapshot younger than 10 minutes (`apm-flow engine tick --snapshot-max-age <sec>`, default 0 = always refresh) instead of sending a GraphQL query every 30 seconds; a webhook delivery or Retry now refreshes only that repository, and hook events (turn, close, permission) nudge only the run's repository.
 - Board: switching or diffing profiles in APM Settings no longer fails with a Zod `nonoptional` validation error when a key is only set in one profile (`apm.profile.diff` and `apm.config.explain` now accept omitted `undefined` values).
 
 ### Changed

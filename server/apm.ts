@@ -21,7 +21,7 @@ export type ApmDeps = {
   // The maintainer's gh login.
   login(): Promise<string>;
   // Ticks the engines soon.
-  nudge(): void;
+  nudge(repo?: string, opts?: { refreshGithub?: boolean }): void;
   now(): number;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
@@ -139,7 +139,7 @@ export function createApm(deps: ApmDeps) {
       return { ok: true, message: out.trim().split("\n").at(-1) ?? "" };
     } finally {
       changed(repo);
-      deps.nudge();
+      deps.nudge(repo);
     }
   }
   const checkValue = (key: string, value: unknown) => {
@@ -208,7 +208,7 @@ export function createApm(deps: ApmDeps) {
     revoke: (repo: string, id: string) => write(repo, ["permissions", "revoke", id]),
     async tickNow(repo: string) {
       await deps.checkRepo(repo);
-      deps.nudge();
+      deps.nudge(repo, { refreshGithub: true });
       changed(repo);
       return { ok: true as const, message: "The engine ticks within a few seconds." };
     },
@@ -216,7 +216,7 @@ export function createApm(deps: ApmDeps) {
     // open (workflow/lib/engine/overseer.mjs), on the profile's overseer provider and model; the board ticks it now.
     async startOverseer(repo: string) {
       await deps.checkRepo(repo);
-      deps.nudge();
+      deps.nudge(repo);
       changed(repo);
       return { ok: true as const, message: "The engine starts the overseer at its next tick." };
     },

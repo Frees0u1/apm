@@ -297,7 +297,7 @@ export async function launch(engine, job, decision) {
       run: record.run, title: runTitle(record), workspaceTitle: built.workspaceTitle ?? null, cwd: built.cwd, worktree: built.worktree ?? null, worktreeKey: built.worktreeKey ?? null,
       prompt: built.prompt, ...(attachments ? { attachments } : {}), outputSchema: built.outputSchema ?? null,
       provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
-      mode: decision.permission?.mode, labels: runLabels(record), metadata: { "apm.run": record.run }, idempotencyKey: record.run,
+      mode: decision.permission?.mode, labels: runLabels(record), metadata: { "apm.run": record.run, ...(record.repo ? { "apm.repo": record.repo } : {}) }, idempotencyKey: record.run,
     });
     if (attachments) appendEvent(engine.dir, { kind: "run.handoff", run: record.run, from: job.handoffFrom.run ?? job.handoffFrom.agentId, fromAgentId: job.handoffFrom.agentId, toProvider: decision.provider }, engine.now());
     // cwd: the agent's worktree, where the outbox is read; git never commits it. The backend's, else the launcher's
