@@ -284,8 +284,12 @@ export async function stopClosedWork(engine, snap, runsList) {
       }
     }
     if (r.role === "lander" && r.ref?.pr) {
-      for (const lock of activeLocks(engine.dir, now)) {
-        if (lock.pr === r.ref.pr) releaseLock(engine.dir, r.ref.pr, lock.base);
+      try {
+        for (const lock of activeLocks(engine.dir, now)) {
+          if (lock.pr === r.ref.pr) releaseLock(engine.dir, r.ref.pr, lock.base);
+        }
+      } catch (e) {
+        note += ` (releasing merge lock failed: ${String(e?.message || e).split("\n")[0]})`;
       }
     }
     transition(engine.dir, r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
