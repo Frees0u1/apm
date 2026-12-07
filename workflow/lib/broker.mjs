@@ -10,6 +10,7 @@ import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { SAFE_ENV, fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
+import { KIT_RULES, firstRule, invariant } from "./rules.mjs";
 
 const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit", "write_file", "edit_file", "apply_patch"];
 const READ_TOOLS = ["Read", "Grep", "Glob", "LS", "read_file", "view_file", "list_dir", "grep_search", "find_by_name"];
@@ -44,10 +45,16 @@ const CLASSIFIERS = [
   // The repository's own checks run its code like the test command: `npm test`, `npm run test|typecheck|lint|check|build`
   // (also `npm run lint:skills`). Other scripts (release, deploy, publish) stay unclassified.
   [/^npm (test|run (test|typecheck|lint|check|build)(:[\w-]+)?)(\s|$)/, "test"],
+  // A test runner pointed at files (the worktree's own): `node --test test/x.mjs`, never `node -e`.
+  [/^node( --[\w-]+(=\S+)?| --import \S+)* --test( \S+)+$/, "test"],
+  [/^(npx vitest run|pytest|cargo test|go test)\b/, "test"],
   [/^(cat|head|tail|wc|ls|pwd|grep|rg|stat|file|diff|sort|cut|tr|echo|basename|dirname|which|true)\b/, "read"],
 ];
 // A line that joins commands (`&&`, `||`, `;`, `|`), hides one (`$(..)`, backticks) or writes a file is judged part by
 // part (parse-cmd.mjs); quotes protect an operator, so `rg "a|b"` is one command.
+// What the verifier does to pin the PR head before reading its diff.
+const GIT_PIN = /^git (fetch origin( \S+)?|(checkout|switch) --detach \S+)$/;
+
 // `gh api` is a read only without a method other than GET and without fields or input (also written attached:
 // `-fbody=x`, `-Fx=@file`).
 const ghApiCap = (cmd) => (/\s(-X|--method)\s*(?!GET\b)\S+|\s(-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(cmd) ? "gh-write" : "gh-read");
@@ -145,12 +152,15 @@ export function classify(req, ctx = {}) {
   return classifyPart(tree, ctx);
 }
 
-// One simple command of a parsed line: its words as the shell would run them, without the environment variables that
-// change nothing, with git's safe global options removed. null when anything about it hides or writes.
+// Whether a simple command of a parsed line hides or writes something the broker cannot see: a substitution, a brace
+// expansion, a variable that changes how it runs, a file written or a file read from outside.
+const unsafePart = (part, ctx) =>
+  part.hasSubstitution || part.hasBrace || part.env.some((e) => !SAFE_ENV.test(e.name) || /[`$]/.test(e.value)) ||
+  fileWrites(part).length > 0 || fileReads(part).some((r) => !readable(r.target, ctx));
+
+// One simple command: its words as the shell runs them (git's safe global options removed) and what it is, or null.
 function classifyPart(part, ctx) {
-  if (part.hasSubstitution || part.hasBrace) return null;
-  if (part.env.some((e) => !SAFE_ENV.test(e.name) || /[`$]/.test(e.value))) return null;
-  if (fileWrites(part).length || fileReads(part).some((r) => !readable(r.target, ctx))) return null;
+  if (unsafePart(part, ctx)) return null;
   const git = stripGitGlobals(part.words);
   if (!git || (git.dir && !readable(git.dir, ctx))) return null;
   return classifyWords(git.words.join(" "), ctx);
@@ -168,7 +178,7 @@ function classifyWords(cmd, ctx) {
     const c = cap === "gh-api" ? ghApiCap(cmd) : cap;
     if (c === "gh-read" && (GH_WEB.test(cmd) || (GH_TEMPLATE.test(cmd) && GH_ENV.test(cmd)))) return null;
     if (c === "read" && (READ_UNSAFE.test(cmd) || SORT_WRITE.test(cmd) || !pathWords(cmd).every((w) => readable(w, ctx)))) return null;
-    return { cap: c };
+    return GIT_PIN.test(cmd) ? { cap: c, pin: true } : { cap: c };
   }
   return null;
 }
@@ -191,30 +201,68 @@ const actionFor = (request, behavior) => {
   return a ? { selectedActionId: a.id } : {};
 };
 
+// The units a request is judged as: one per simple command of a shell line, else the request itself. A unit carries
+// what the rules and the invariants read (rules.mjs) and `c`, the broker's own classification (null: not known).
+function unitsOf(req, ctx) {
+  const dirs = { worktree: ctx.worktree, scratch: ctx.worktree ? path.join(ctx.worktree, ".apm", "tmp") : null };
+  if (req.kind === "command") {
+    const tree = parseCommand(req.command);
+    if (!tree) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true }];
+    return simples(tree).map((part) => {
+      const bad = unsafePart(part, ctx);
+      const git = bad ? null : stripGitGlobals(part.words);
+      const words = git ? git.words : part.words;
+      const c = classifyPart(part, ctx);
+      // mkdir and rm work inside the scratch directory; cp and mv write there (the last word) from a readable path.
+      const args = words.slice(1).filter((w) => !w.startsWith("-"));
+      const inScratch = (w) => !/[$`~]/.test(w) && inside(path.resolve(ctx.worktree, w), dirs.scratch);
+      const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => readable(w, ctx)));
+      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap, pin: !!c?.pin, scratch: !!media, unsafe: bad || !git };
+    });
+  }
+  if (req.kind === "read") return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), c: classify(req, ctx) }];
+  if (req.kind === "edit") {
+    const file = req.path ? path.resolve(ctx.worktree || "/", req.path) : null;
+    return [{ kind: "edit", path: req.path, inWorktree: !!file && inside(file, ctx.worktree), c: classify(req, ctx) }];
+  }
+  return [{ kind: req.kind, ...req, c: null }];
+}
+
+// The decision. run: { role, provider }; policy: { policy, caps }; grants: permissions.yml entries; request: a Paseo
+// AgentPermissionRequest; ctx.rules: the config's `permissions.rules` for the role (profile, then repository). Returns
+// { decision, rule, cap, grant, subject, response } where response is the Paseo answer for approve and deny (null for
+// pending). Tiers (design 7.1): invariants, grants, configured rules, kit rules, then the manifest and capabilities.
+
 export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const req = normalize(request);
   const out = (decision, rule, extra = {}) => ({
     decision, rule, subject: req.subject, cap: null, grant: null, ...extra,
     response: decision === "approve" ? { behavior: "allow", ...actionFor(request, "allow") } : decision === "deny" ? { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). Say so in your report instead of working around it.` } : null,
   });
+  const units = unitsOf(req, ctx);
+  // Tier 0: nothing overrides these, not a grant, a profile or an unattended run.
+  for (const u of units) {
+    const inv = invariant(u, run.role, ctx);
+    if (inv) return out("deny", `invariant:${inv}`);
+  }
   const grant = req.kind === "other" ? null : grants.find((g) => covers(g, run, req));
   if (grant) return out("approve", `grant:${grant.id}`, { grant: grant.id });
-  const c = classify(req, ctx);
-  if (!c) return out("pending", "unknown");
-  if (c.parts) {
-    // The strictest part decides: a deny beats a wait, a wait beats an approval.
-    const ds = c.parts.map((part) => judge(part, run, policy));
-    const worst = ds.find((d) => d.decision === "deny") || ds.find((d) => d.decision === "pending");
-    return worst ? out(worst.decision, worst.rule, { cap: worst.cap }) : out("approve", ds.map((d) => d.rule).join(" + "));
-  }
-  const d = judge(c, run, policy);
-  return out(d.decision, d.rule, { cap: d.cap });
+  const rules = [...(ctx.rules || []), ...(KIT_RULES[run.role] || [])];
+  const ds = units.map((u) => {
+    const r = u.unsafe ? null : firstRule(rules, u);
+    if (r) return { decision: r.decision === "ask" ? "pending" : r.decision === "allow" ? "approve" : "deny", rule: `rule:${r.match}`, cap: u.cap || null };
+    return judge(u.c, run, policy);
+  });
+  // The strictest part decides: a deny beats a wait, a wait beats an approval.
+  const worst = ds.find((d) => d.decision === "deny") || ds.find((d) => d.decision === "pending");
+  if (worst) return out(worst.decision, worst.rule, { cap: worst.cap });
+  return out("approve", ds.map((d) => d.rule).join(" + "), { cap: ds[0].cap });
 }
 
-// One classified command against the role: { decision, rule, cap }.
+// Tier 3: one classified unit against the manifest and the role's capabilities: { decision, rule, cap }.
 function judge(c, run, policy) {
   const out = (decision, rule, cap = null) => ({ decision, rule, cap });
-  if (c.unknown) return out("pending", "unknown");
+  if (!c) return out("pending", "unknown");
   if ("apm" in c) {
     if (!c.apm) return out("pending", "unknown");
     if (allows(c.apm, run.role)) return out("approve", `manifest:${c.apm.key}`);

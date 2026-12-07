@@ -23,16 +23,16 @@ test("broker: inside the policy approves, clearly forbidden denies with the rule
   assert.equal(view.decision, "pending");
   assert.equal(view.response, null);
   assert.equal(ask("implementer", bash("git push origin HEAD:agent/issue-1")).decision, "approve");
-  assert.equal(ask("implementer", bash("npm test -- --grep x")).rule, "policy:implement/test");
+  assert.equal(ask("implementer", bash("npm test -- --grep x")).rule, "rule:test");
   // A verifier editing files, an implementer merging: denied, with the rule and a deny response for Paseo.
   const v = ask("verifier", edit("/r/.worktrees/issue-1/a.js"));
-  assert.deepEqual([v.decision, v.rule], ["deny", "policy:review/no-write"]);
+  assert.deepEqual([v.decision, v.rule], ["deny", "rule:write worktree"]);
   assert.equal(v.response.behavior, "deny");
-  assert.match(v.response.message, /rule policy:review\/no-write/);
+  assert.match(v.response.message, /rule rule:write worktree/);
   assert.deepEqual([ask("implementer", bash("gh pr merge 5 --squash")).decision, ask("lander", bash("gh pr merge 5 --squash")).decision], ["deny", "approve"]);
-  // An edit outside the worktree but inside the primary checkout needs `primary`, which no kit policy has.
-  assert.deepEqual([ask("implementer", edit("/r/README.md")).decision, ask("implementer", edit("/r/README.md")).rule], ["deny", "policy:implement/no-primary"]);
-  assert.equal(ask("implementer", edit("/etc/hosts")).decision, "pending");
+  // An edit outside the worktree (the primary checkout, /etc) is denied by the kit rule.
+  assert.deepEqual([ask("implementer", edit("/r/README.md")).decision, ask("implementer", edit("/r/README.md")).rule], ["deny", "rule:write outside-worktree"]);
+  assert.equal(ask("implementer", edit("/etc/hosts")).decision, "deny");
   // A capability outside the policy that is not clearly forbidden (a global install) is the maintainer's call.
   assert.equal(ask("implementer", bash("npm install -g left-pad")).decision, "pending");
   // gh api reads are gh-read; with a method or fields they write.
@@ -65,9 +65,12 @@ test("broker: a grant approves what it covers, for its role (or *) and provider;
   const d = ask("implementer", bash("npm view puppeteer version"), grants);
   assert.deepEqual([d.decision, d.rule, d.grant], ["approve", "grant:grant-1", "grant-1"]);
   assert.equal(ask("verifier", bash("npm view puppeteer version"), grants).decision, "pending");
-  // grant-2 is for claude runs only; this run is CodeBuddy.
-  assert.equal(ask("implementer", bash("gh pr merge 5"), grants).decision, "deny");
-  assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants, request: bash("gh pr merge 5"), ctx }).decision, "approve");
+  // Merging is a Tier 0 invariant: no grant gives it to a role but the lander, whatever the provider.
+  assert.equal(ask("implementer", bash("gh pr merge 5"), grants).rule, "invariant:merge-lander-only");
+  assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants, request: bash("gh pr merge 5"), ctx }).decision, "deny");
+  const g3 = [{ id: "grant-3", role: "*", pattern: "npm publish *", by: "alice", at: "T", provider: "claude" }];
+  assert.equal(ask("implementer", bash("npm publish x"), g3).decision, "pending");
+  assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants: g3, request: bash("npm publish x"), ctx }).decision, "approve");
 });
 
 test("broker: the pattern Always allow records, and how requests are read", () => {
@@ -121,14 +124,17 @@ test("broker: read means the worktree, the repository and the APM state, nothing
   const askc = (role, request) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request, ctx: sctx });
   // Reading tools: inside approves, outside (App keys, the Paseo credential) waits for the maintainer.
   for (const f of ["/r/.worktrees/issue-1/a.js", "src/a.js", "/r/README.md", "/s/apm/acme/runs/x.json"]) assert.equal(askc("verifier", read(f)).decision, "approve", f);
-  for (const f of ["/home/u/.config/apm/app.pem", "/home/u/.paseo/local-credential", "../../../etc/passwd"]) assert.equal(askc("verifier", read(f)).decision, "pending", f);
+  // Credentials are a Tier 0 invariant (denied); any other outside path waits for the maintainer.
+  for (const f of ["/home/u/.config/apm/app.pem", "/home/u/.paseo/local-credential"]) assert.equal(askc("verifier", read(f)).decision, "deny", f);
+  assert.equal(askc("verifier", read("../../../etc/passwd")).decision, "pending");
   assert.equal(askc("planner", { id: "g", name: "Grep", kind: "tool", input: { pattern: "x" } }).decision, "approve");
-  assert.equal(askc("planner", { id: "g", name: "Grep", kind: "tool", input: { pattern: "x", path: "/home/u/.config/apm" } }).decision, "pending");
+  assert.equal(askc("planner", { id: "g", name: "Grep", kind: "tool", input: { pattern: "x", path: "/home/u/.config/apm" } }).decision, "deny");
   // Shell reads: every path argument must be inside; shell expansion never is.
   assert.equal(askc("verifier", bash("cat src/a.js")).decision, "approve");
   assert.equal(askc("verifier", bash('grep -rn "foo" /r/workflow')).decision, "approve");
   assert.equal(askc("verifier", bash("git diff HEAD~1 -- src")).decision, "approve");
-  for (const cmd of ["cat ~/.paseo/local-credential", "cat /home/u/.config/apm/app.pem", 'cat "$HOME/.ssh/id_rsa"', "grep -f/etc/passwd x", "grep --file=/etc/passwd x", "head ../../../etc/hosts"]) {
+  for (const cmd of ["cat ~/.paseo/local-credential", "cat /home/u/.config/apm/app.pem"]) assert.equal(askc("verifier", bash(cmd)).decision, "deny", cmd);
+  for (const cmd of ['cat "$HOME/.ssh/id_rsa"', "grep -f/etc/passwd x", "grep --file=/etc/passwd x", "head ../../../etc/hosts"]) {
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
   // Read commands that write or run something are not reads.
@@ -136,7 +142,8 @@ test("broker: read means the worktree, the repository and the APM state, nothing
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
   // gh output templates can print GH_TOKEN; --web opens a browser.
-  for (const cmd of ["gh pr view 5 --jq env", "gh pr view 5 -q '$ENV.GH_TOKEN'", "gh api repos/o/r/pulls/5 --jq env", "gh api repos/o/r --jq {.a,-XPOST}", "gh issue view 5 --web", "gh pr view 5 -w"]) {
+  for (const cmd of ["gh pr view 5 --jq env", "gh pr view 5 -q '$ENV.GH_TOKEN'", "gh api repos/o/r/pulls/5 --jq env"]) assert.equal(askc("verifier", bash(cmd)).rule, "invariant:gh-env-template", cmd);
+  for (const cmd of ["gh api repos/o/r --jq {.a,-XPOST}", "gh issue view 5 --web", "gh pr view 5 -w"]) {
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
   assert.equal(askc("verifier", bash("gh pr view 5 --json body")).decision, "approve");
@@ -212,7 +219,7 @@ test("broker: an agent may read the APM kit it follows, and nothing else outside
   const read = (file) => decide({ run: { role: "implementer", provider: "codebuddy" }, policy: { policy: "implement", caps: ["read"] }, request: { name: "execute", kind: "tool", detail: { type: "read", filePath: file } }, ctx }).decision;
   assert.equal(read(`${home}/.codebuddy/skills/apm-polish-pr/SKILL.md`), "approve");
   assert.equal(read(`${home}/.codebuddy/settings.json`), "pending");
-  assert.equal(read(`${home}/.config/apm/app-key.pem`), "pending");
+  assert.equal(read(`${home}/.config/apm/app-key.pem`), "deny");
 });
 
 test("broker: ~ is the home directory, and the repository's checks are tests (live acceptance)", async () => {
@@ -221,7 +228,7 @@ test("broker: ~ is the home directory, and the repository's checks are tests (li
   const d = (role, cmd) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), request: bash(cmd), ctx }).decision;
   assert.equal(d("implementer", "ls -la ~/.codebuddy/skills"), "approve");
   assert.equal(d("implementer", "cat ~/.codebuddy/skills/apm-polish-pr/SKILL.md"), "approve");
-  assert.equal(d("implementer", "cat ~/.config/apm/key.pem"), "pending");
+  assert.equal(d("implementer", "cat ~/.config/apm/key.pem"), "deny");
   assert.equal(d("implementer", "cat ~root/.ssh/id_rsa"), "pending");
   for (const cmd of ["npm run typecheck", "npm test", "npm run lint:skills", "npm run build"]) assert.equal(d("lander", cmd), "approve", cmd);
   for (const cmd of ["npm run release", "npm run deploy", "npm publish"]) assert.notEqual(d("lander", cmd), "approve", cmd);
@@ -254,4 +261,29 @@ test("broker: every Paseo tool kind normalizes, and grants match them all (desig
   assert.equal(ask("planner", { id: "m", name: "mcp__figma__whoami", kind: "tool", input: {} }, grants).rule, "grant:g1");
   assert.equal(ask("planner", { id: "w", name: "WebFetch", kind: "tool", input: { url: "https://x.dev" } }, grants).rule, "grant:g2");
   assert.equal(ask("planner", { id: "w", name: "WebFetch", kind: "tool", input: { url: "https://y.dev" } }, grants).decision, "pending");
+});
+
+test("broker: Tier 0 invariants hold over grants and rules; configured rules sit above the kit's (design 7.1)", () => {
+  const any = [{ id: "g", role: "*", pattern: "git push *", by: "a", at: "T" }, { id: "h", role: "*", pattern: "gh pr merge *", by: "a", at: "T" }];
+  for (const cmd of ["git push origin main", "git push origin HEAD:main", "git push --mirror", "git push origin +master", "git push origin --delete main"]) assert.equal(ask("lander", bash(cmd), any).rule, "invariant:push-default-branch", cmd);
+  assert.equal(ask("lander", bash("git push origin HEAD:agent/issue-1"), any).decision, "approve");
+  assert.equal(ask("implementer", bash("gh pr merge 5"), any).rule, "invariant:merge-lander-only");
+  assert.equal(ask("planner", bash("cat .git/hooks/pre-commit")).rule, "invariant:credentials");
+  const paseo = (tool) => ({ id: "m", name: `mcp_paseo_${tool}`, kind: "tool", input: {} });
+  assert.equal(ask("implementer", paseo("respond_to_permission")).rule, "invariant:paseo-control");
+  assert.equal(ask("overseer", paseo("respond_to_permission")).decision, "pending");
+  // A configured rule widens (npm view) or tightens (git-push) a kit rule without dropping the rest.
+  const withRules = (role, rules, cmd) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...ctx, rules } });
+  assert.equal(withRules("implementer", [{ match: "command npm view *", decision: "allow" }], "npm view react version").decision, "approve");
+  assert.equal(withRules("implementer", [{ match: "command npm view *", decision: "allow" }], "npm view $(id)").decision, "pending");
+  assert.equal(withRules("implementer", [{ match: "git-push agent-branch", decision: "ask" }], "git push origin HEAD:agent/issue-1").decision, "pending");
+  assert.equal(withRules("implementer", [{ match: "git-push agent-branch", decision: "ask" }], "git status").decision, "approve");
+  // The verifier pins the PR head; the implementer's fetch is still a plain git command.
+  for (const cmd of ["git fetch origin", "git checkout --detach 1a2b3c4"]) assert.equal(ask("verifier", bash(cmd)).rule, "rule:git-pin-head", cmd);
+  assert.equal(ask("verifier", bash("git checkout main")).decision, "deny");
+  // Single-file test runs, and scratch media under <worktree>/.apm/tmp.
+  assert.equal(ask("implementer", bash("node --test test/workflow-broker.test.mjs")).decision, "approve");
+  assert.notEqual(ask("implementer", bash("node -e 'process.exit()'")).decision, "approve");
+  for (const cmd of ["mkdir -p .apm/tmp/shots", "cp a.png .apm/tmp/a.png", "rm -rf .apm/tmp/shots"]) assert.equal(ask("implementer", bash(cmd)).rule, "rule:scratch-media", cmd);
+  assert.notEqual(ask("implementer", bash("rm -rf src")).decision, "approve");
 });

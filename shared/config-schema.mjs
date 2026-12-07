@@ -6,7 +6,8 @@
 //   repo    a repository fact: the same for everyone, set in .github/apm.example.yml; an error in a profile;
 //   policy  run policy: chosen per machine in a local profile; the repository config may recommend a value;
 //   any     either (e.g. designSkills, which a repository recommends and a maintainer may change).
-// Lists replace on merge unless the node is marked `additive` (then the layers' items are concatenated, deduplicated).
+// Lists replace on merge unless the node is marked `additive` (then the layers' items are concatenated, deduplicated)
+// or `prepend` (the later layer's items come first, for ordered rules where the first match wins).
 
 export const LAYERS = ["kit", "repo", "profile", "runtime"];
 export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy"];
@@ -18,6 +19,8 @@ export const SCHEDULE_JOBS = ["report", "audit"];
 export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "verdict", "area", "custom"];
 export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule"];
 // Permission policies and capabilities (03 section 3.6; the kit's lists and the compiler: workflow/lib/policy.mjs).
+export const RULE_DECISIONS = ["allow", "ask", "deny"];
+export const RULE_ROLES = ["implementer", "setup", "verifier", "lander", "reviewer", "planner", "overseer"];
 export const POLICY_NAMES = ["read", "review", "implement", "land", "overseer"];
 export const CAPABILITY_NAMES = ["read", "test", "write", "git", "push", "gh-read", "gh-write", "merge", "state", "primary", "install", "paseo-plugin", "admin"];
 
@@ -116,7 +119,9 @@ export const SCHEMA = obj({
   verifier: obj({ timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }) }, { scope: "policy" }),
   overseer: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS) }, { scope: "policy" }),
   permissions: obj(
-    { policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }) },
+    {
+      rules: map(list(obj({ match: str({ min: 1 }), decision: oneOf(RULE_DECISIONS) }, { required: ["match", "decision"] }), { prepend: true }), { keys: RULE_ROLES, default: {}, doc: "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (docs/architecture-v2/07-permissions-design.md)" }),
+      policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }) },
     { scope: "policy" },
   ),
   labels: list(

@@ -16,6 +16,7 @@ export interface SchemaNode {
   required?: string[];
   keys?: string[];
   additive?: boolean;
+  prepend?: boolean;
   variants?: SchemaNode[];
 }
 export interface Checked {

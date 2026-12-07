@@ -758,6 +758,45 @@
     "permissions": {
       "type": "object",
       "properties": {
+        "rules": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "match": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "decision": {
+                  "enum": [
+                    "allow",
+                    "ask",
+                    "deny"
+                  ]
+                }
+              },
+              "required": [
+                "match",
+                "decision"
+              ]
+            }
+          },
+          "propertyNames": {
+            "enum": [
+              "implementer",
+              "setup",
+              "verifier",
+              "lander",
+              "reviewer",
+              "planner",
+              "overseer"
+            ]
+          },
+          "description": "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (docs/architecture-v2/07-permissions-design.md)",
+          "default": {}
+        },
         "policies": {
           "type": "object",
           "additionalProperties": {
