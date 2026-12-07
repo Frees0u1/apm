@@ -74,18 +74,25 @@ export function removeOutbox(r) {
   } catch {}
 }
 
+// Also creates the run's scratch directory `<cwd>/.apm/tmp/`: screenshots, a PR body and other temporary files go there
+// (inside the worktree, so no permission is asked, and out of `git status`).
 // Keeps the outbox out of commits in a worktree whose repository predates `/.apm/` in .gitignore: adds `/.apm/` to the
 // repository's info/exclude (shared by its worktrees). Returns whether it changed the file; never throws.
 export function excludeOutbox(cwd) {
   if (!cwd) return false;
   try {
+    fs.mkdirSync(path.join(cwd, ".apm", "tmp"), { recursive: true });
     const res = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], { cwd, encoding: "utf8" });
     const file = res.status === 0 ? res.stdout.trim() : "";
     if (!file) return false;
     const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-    if (text.split("\n").some((l) => ["/.apm/", ".apm/", "/.apm", ".apm"].includes(l.trim()))) return false;
+    const have = text.split("\n").map((l) => l.trim());
+    // `.apm/` (outbox, scratch) and the compiled provider settings confine.mjs writes into the worktree.
+    const missing = [["/.apm/", ["/.apm/", ".apm/", "/.apm", ".apm"]], ["/.claude/settings.local.json", ["/.claude/settings.local.json", ".claude/settings.local.json"]], ["/.codebuddy/settings.local.json", ["/.codebuddy/settings.local.json", ".codebuddy/settings.local.json"]]]
+      .filter(([, names]) => !names.some((n) => have.includes(n))).map(([line]) => line);
+    if (!missing.length) return false;
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}/.apm/\n`);
+    fs.appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}${missing.join("\n")}\n`);
     return true;
   } catch {
     return false;

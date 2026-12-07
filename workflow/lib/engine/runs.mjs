@@ -77,6 +77,7 @@ export function newRun(fields, now = Date.now()) {
     model: fields.model ?? null,
     thinking: fields.thinking ?? null,
     permission: fields.permission ?? null,
+    profile: fields.profile ?? null,
     config: fields.config ?? null,
     times: { admitted: at, starting: null, started: null, ended: null, reported: null, published: null, recorded: null, updated: at },
     note: null,

@@ -30,10 +30,13 @@ import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, capacityFor, gatherAdmitContext, runtimeGates } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
 import { requeueStoppedRuns, stopRunsForHardOff } from "./control.mjs";
+import { preapprovedTools } from "../rules.mjs";
+import { askTimeouts } from "./asktimeout.mjs";
+import { confineWorktree } from "./confine.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { recordLandings } from "./landing.mjs";
-import { briefOverseer } from "./overseer.mjs";
+import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { brokerRequests } from "./permissions.mjs";
 import { backlogBudget, readUsage, refreshQuota, usageProviderStatus } from "./quota.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, readRun, transition, updateRun } from "./runs.mjs";
@@ -82,6 +85,43 @@ export async function reconcile(engine, runs) {
     }
   }
   return out;
+}
+
+// The permission requests of every live run and of the overseer, answered from local state alone: no GitHub call, no
+// routing, no admission (design 7.3). `engine broker` runs it when a request arrives, and each tick runs it first, so a
+// slow GitHub never holds a tool call. Returns { runs, pending } (requests still waiting for the maintainer).
+export async function brokerPass(engine, { agent = null } = {}) {
+  const now = engine.now();
+  const out = { runs: 0, pending: 0 };
+  for (const [kind, backend] of Object.entries(engine.backends || {})) {
+    const mine = listRuns(engine.dir).filter((r) => r.backend?.kind === kind && r.backend?.agentId && LIVE.includes(r.state) && (!agent || r.backend.agentId === agent));
+    const listed = mine.length || !agent ? await backend.list({ labels: { "apm.repo": engine.repo }, runs: mine }) : [];
+    const byRun = new Map(listed.map((a) => [a.labels?.["apm.run"], a]));
+    for (const r of mine) {
+      const a = byRun.get(r.run);
+      if (!a || a.archived) continue;
+      out.runs++;
+      noteBypass(engine, r, a);
+      out.pending += await brokerRequests(engine, r, a, backend);
+    }
+    if (!agent || listed.some((a) => a.labels?.["apm.role"] === "overseer" && a.handle?.agentId === agent)) {
+      const found = await findOverseer(engine, backend, now);
+      if (found && (!agent || found.handle.agentId === agent)) out.pending += await brokerOverseer(engine, found, backend);
+    }
+  }
+  return out;
+}
+
+// A provider mode that stops the provider asking Paseo, so no APM rule is consulted (full-access in Paseo's UI).
+export const BYPASS_MODES = ["full-access", "bypassPermissions", "danger-full-access"];
+
+// Records (once per change) that a live run's agent was switched to a bypass mode by hand: the run carries `bypass`, the
+// board warns, and the event tells replay why nothing was brokered.
+export function noteBypass(engine, r, agent) {
+  const mode = BYPASS_MODES.includes(agent?.modeId) ? agent.modeId : null;
+  if ((r.bypass ?? null) === mode) return;
+  updateRun(engine.dir, r.run, { bypass: mode }, engine.now());
+  appendEvent(engine.dir, { kind: mode ? "permission.bypass_detected" : "permission.bypass_cleared", run: r.run, mode }, engine.now());
 }
 
 // Publish: each reported run through engine.publisher (publisher.mjs). Without a publisher, a report stays `reported`
@@ -277,7 +317,7 @@ export async function launch(engine, job, decision) {
   const backend = engine.backends[engine.launcher.backend];
   const record = newRun({
     repo: engine.repo, issue: job.issue, pr: job.pr, role: job.role, phase: decision.job.phase, attempt: job.attempt ?? 1,
-    provider: decision.provider, model: decision.model, thinking: decision.thinking, permission: decision.permission,
+    provider: decision.provider, model: decision.model, thinking: decision.thinking, permission: decision.permission, profile: engine.store?.active?.() ?? null,
     startedBy: { kind: "engine", cause: job.cause ?? null }, backend: { kind: backend.kind },
   }, now);
   createRun(engine.dir, record, now);
@@ -297,13 +337,15 @@ export async function launch(engine, job, decision) {
       run: record.run, title: runTitle(record), workspaceTitle: built.workspaceTitle ?? null, cwd: built.cwd, worktree: built.worktree ?? null, worktreeKey: built.worktreeKey ?? null,
       prompt: built.prompt, ...(attachments ? { attachments } : {}), outputSchema: built.outputSchema ?? null,
       provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
-      mode: decision.permission?.mode, labels: runLabels(record), metadata: { "apm.run": record.run, ...(record.repo ? { "apm.repo": record.repo } : {}) }, idempotencyKey: record.run,
+      mode: decision.permission?.mode, preapproved: preapprovedTools(engine.config?.permissions?.rules?.[job.role]), labels: runLabels(record), metadata: { "apm.run": record.run, ...(record.repo ? { "apm.repo": record.repo } : {}) }, idempotencyKey: record.run,
     });
     if (attachments) appendEvent(engine.dir, { kind: "run.handoff", run: record.run, from: job.handoffFrom.run ?? job.handoffFrom.agentId, fromAgentId: job.handoffFrom.agentId, toProvider: decision.provider }, engine.now());
     // cwd: the agent's worktree, where the outbox is read; git never commits it. The backend's, else the launcher's
     // when the run has no worktree of its own (a backend that makes the worktree must return its cwd).
     const cwd = handle.cwd ?? (built.worktree ? null : built.cwd ?? null);
     excludeOutbox(cwd);
+    const confined = confineWorktree(engine.config, record, cwd);
+    if (confined) appendEvent(engine.dir, { kind: "run.confine", run: record.run, file: confined.file, problems: confined.problems }, engine.now());
     return transition(engine.dir, record.run, "running", { backend: { ...handle, kind: backend.kind }, cwd }, engine.now());
   } catch (e) {
     return transition(engine.dir, record.run, "failed", { note: `start failed: ${e.message}` }, engine.now());
@@ -561,6 +603,11 @@ async function tickOnce(engine) {
     }
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
+  // Grants past their `until` are dropped like expired runtime entries.
+  await step("grants-prune", () => engine.store?.pruneGrants?.() ?? [], []);
+  // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.
+  result.brokered = await step("broker", () => brokerPass(engine), null);
+  result.asked = await step("ask-timeout", () => askTimeouts(engine), null);
   // 1. Snapshot.
   const snap = await step("snapshot", () => (engine.github ? engine.github.refresh() : readSnapshot(engine.dir)), null);
   result.snapshot = snap ? { at: snap.at, issues: snap.issues.length, prs: snap.prs.length } : null;

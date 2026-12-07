@@ -4,7 +4,7 @@ The lander (the apm-work-issue skill, phase land) or, in stand-alone use, the ag
 
 Its steps: take the merge lock for the PR's base, rebase, wait for the checks, merge, clean up (remote branch, worktree, labels, the issue), release the lock and report `done`. The engine then records the merge (section 3).
 
-**One command per shell call.** Run every `git`, `gh` and `apm-flow` command as its own call: never chain commands with `&&`, `;`, `||` or `|`, and never put a merge, a push or a deletion in a chain. A provider's permission rules (for example `Bash(gh:*)`) allow a call only when every command in it is allowed; a chain with anything else goes to the permission broker, which leaves it for the maintainer ([permissions.md](permissions.md)). **When a command is refused** by the permission system, do not retry it in another form or work around it: say so, with the exact command, in the report or comment you post next. Before the merge, a refused push or merge stops the run: if the rebase was already pushed, follow step 8 (post `apm:awaiting-approval`, hand back `awaiting-approval`); otherwise hand back `needs-user` with the command in `needs`. After the merge, a refused cleanup command is a leftover listed in the close-out.
+**One command per shell call.** Run every `git`, `gh` and `apm-flow` command as its own call: never chain commands with `&&`, `;`, `||` or `|`, and never put a merge, a push or a deletion in a chain. A provider's permission rules (for example `Bash(gh:*)`) allow a call only when every command in it is allowed; a chain with anything else is judged by the permission broker part by part and the strictest part decides, so one unclear command holds up the whole chain ([permissions.md](permissions.md)). **When a command is refused** by the permission system, do not retry it in another form or work around it: say so, with the exact command, in the report or comment you post next. Before the merge, a refused push or merge stops the run: if the rebase was already pushed, follow step 8 (post `apm:awaiting-approval`, hand back `awaiting-approval`); otherwise hand back `needs-user` with the command in `needs`. After the merge, a refused cleanup command is a leftover listed in the close-out.
 
 ## 1. Before the merge
 
@@ -51,7 +51,16 @@ When a lander's run ends with `done`, the engine asks GitHub for the PR's merge 
 
 Anything that should follow a merge (upgrading the machine that runs the kit, a deploy) subscribes to `merged` events; it is not part of landing. The APM repository's [maintainer checklist](../../.github/apm/post-merge.md) lists the upgrade steps a maintainer runs by hand until such a flow exists. `commands.deploy` is kept for that flow; the lander never runs it.
 
-## 4. Formal releases
+## 4. What an approval authorizes
+
+A maintainer's approval of a PR (an Approve review on its head commit, or the `approveCommand` after that commit on a PR a maintainer opened, with no later change request) authorizes the engine to start **one lander** for that PR and commit, and nothing beyond what follows. The lander's permissions come from the broker and the provider's own rules ([permissions.md](permissions.md)). The two hard limits at the end of this section are enforced by code; the rest of the "Not authorized" list is the lander's instruction, which the broker does not check.
+
+- **Authorized:** take the base branch's merge lock; `git fetch origin` and a mechanical `git rebase origin/<base>`; run `commands.setup`, `commands.test` and the repository's check scripts; push the mechanically rebased commit to the PR's head branch with `--force-with-lease=<branch>:<approved sha>`; wait for `apm-flow ci <pr>`; merge with `gh pr merge <pr> --squash --match-head-commit <sha>`; delete the PR's remote branch; close the linked issue and clear its state label; release the lock; archive the issue's agents.
+- **Not authorized:** any behavior-changing edit or non-mechanical conflict resolution (a fix after the rebase is pushed to the PR branch, the review request restored, `apm:awaiting-approval` posted, and the PR is not merged); a push to the default branch, or a force-push of any other branch; `commands.deploy` or any deployment; a change to repository settings, labels or workflows; approving or merging any other PR.
+
+The two hard limits do not depend on the approval: only the lander may merge, and no role pushes to the default branch ([permissions.md](permissions.md), Tier 0).
+
+## 5. Formal releases
 
 APM’s formal releases use plain SemVer `X.Y.Z`. The release line starts at `0.6.0`; the next release is the next patch in the latest released line. Only the GitHub repository owner may authorize the next minor (`X.(Y+1).0`) by submitting an Approve review on its release PR with the exact body `/release-minor X.Y.0` for the proposed version. The usual head approval rules still apply. A major bump requires a change to this policy.
 

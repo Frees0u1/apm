@@ -7,6 +7,7 @@ import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSc
 export * from "./request.ts";
 export * from "./stats.ts";
 export * from "./panel.ts";
+export * from "./cards.ts";
 
 // A blocker comment's first line must start with the marker, so a comment merely quoting it does not count.
 export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i");
@@ -42,7 +43,7 @@ export const issueStage = (state: string | null, states: string[]) =>
 // Only a repository with all of the kit's states is held to it: a workflow of its own (fewer or renamed states)
 // would have cards it cannot move, so it moves freely, as do states outside the kit.
 const TRANSITIONS: Record<string, string[]> = {
-  "": ["Backlog", "Triage"],
+  "": ["Backlog", "Triage", "PendingPick"],
   Backlog: ["PendingPick"],
   Triage: ["PendingPick", "Backlog"],
   PendingPick: ["Working"],
@@ -177,6 +178,8 @@ export const providerPause = defineRpc({
   output: ok,
 });
 export const engineTickNow = defineRpc({ name: "apm.engine.tick", input: repoIn, output: ok });
+// "Start now" on a PendingPick card (issue #191): checks admission and queues the implementer ahead of other ready work.
+export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.extend({ issue: z.number().int().positive() }), output: ok });
 // "Start overseer": ticks the engine, which creates the overseer agent while a decision is open.
 export const overseerStart = defineRpc({ name: "apm.overseer.start", input: repoIn, output: ok });
 export const runtimeRelease = defineRpc({ name: "apm.runtime.release", input: repoIn.extend({ id: z.string() }), output: ok });

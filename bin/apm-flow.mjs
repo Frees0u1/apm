@@ -41,7 +41,11 @@ import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
 import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
-import { tick as engineTick } from "../workflow/lib/engine/tick.mjs";
+import { answerOverseerPermission } from "../workflow/lib/engine/overseer.mjs";
+import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";
+import * as permExplain from "../workflow/lib/explain.mjs";
+import { pushPrAssets } from "../workflow/lib/prassets.mjs";
+import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
 import { cancelRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
@@ -100,6 +104,9 @@ Setup
   rules add <text> [--for <dur>|--until <time>] [--scope <text>] | ls [--json] | rm|done <id>
                                             standing maintainer instructions
   runtime ls [--json] [--all] | prune       every runtime entry with its expiry; prune drops expired ones
+  runtime allow --run <id>|--role <role> --for <dur>|--until <time> --reason <text>
+                                            let the broker approve what would wait for you (Tier 0 invariants and
+                                            deny rules still hold); always expires
   runtime rm <id> | extend <id> --for <dur>|--until <time>
                                             release any runtime entry, or move its expiry
   migrate [--apply] [--force] [--name <profile>] [--json]
@@ -124,8 +131,14 @@ Setup
                                             a role's permission policy (read, review, implement, land, overseer)
                                             compiled for a provider: its capabilities, mode and the settings or
                                             sandbox arguments; without <role>, one line per role. Exit 1 on a problem
+  permissions explain <role> '<command>' | <role> --tool <name> [--input <json>] [--provider <name>] [--cwd <dir>] [--json]
+                                            what the broker would do with a request, without running it: the
+                                            decision, the tier and rule behind it, how it parses and which capability
+  permissions replay [--since <time>] [--cwd <dir>] [--json]
+                                            the requests that waited for you (events.jsonl) again under today's rules
+                                            and grants: what is now allowed, denied, or would still ask
   permissions ls [--json]                   permission grants ("always allow"), applied under every profile
-  permissions grant --role <role|*> --pattern <glob> [--reason <text>]
+  permissions grant --role <role|*> --pattern <glob> [--for <dur>|--until <time>] [--reason <text>]
                                             record a grant
   permissions revoke <id>                   remove a grant
   permissions run <claude|codex> -- <native arguments...>
@@ -224,6 +237,9 @@ Work
                                             answer a permission request the broker left to the maintainer; always
                                             writes a grant applied under every profile
   engine ack <key>... [--by <who>]          ack queued signals
+  pr-assets push <pr> <file...> [--agent <name>]
+                                            put screenshots on the pr-assets branch under pr-<pr>/ and print the
+                                            URLs that render inline in the PR description
   pr-label <pr> <Working|PendingDesign|PendingReview|Blocked|none>
                                             set the PR's state label, then its verdict label (Verdict:Pass or
                                             Verdict:Fail only for a verifier report on its current head)
@@ -331,9 +347,12 @@ const FLAGS = {
   undefer: { "--by": true },
   rules: { "--for": true, "--until": true, "--scope": true, "--reason": true, "--by": true, "--json": false },
   runtime: { "--json": false, "--all": false, "--by": true },
+  "runtime allow": { "--run": true, "--role": true, "--for": true, "--until": true, "--reason": true },
   "runtime extend": { "--for": true, "--until": true, "--by": true },
   "permissions ls": { "--json": false },
-  "permissions grant": { "--role": true, "--pattern": true, "--reason": true, "--provider": true, "--by": true },
+  "permissions explain": { "--tool": true, "--input": true, "--provider": true, "--cwd": true, "--json": false },
+  "permissions replay": { "--since": true, "--cwd": true, "--json": false },
+  "permissions grant": { "--role": true, "--pattern": true, "--reason": true, "--for": true, "--until": true, "--provider": true, "--by": true },
   "permissions revoke": { "--by": true },
   migrate: { "--apply": false, "--force": false, "--name": true, "--json": false, "--by": true },
   repos: { "--json": false, "--scan": true },
@@ -354,6 +373,8 @@ const FLAGS = {
   decide: { "--note": true, "--by": true },
   "decide list": { "--all": false, "--json": false },
   engine: { "--json": false },
+  "pr-assets push": { "--agent": true },
+  "engine broker": { "--paseo": false, "--agent": true, "--json": false },
   "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false },
   "engine status": { "--json": false },
   "engine runs": { "--all": false, "--json": false },
@@ -943,12 +964,36 @@ async function main() {
         }
         return process.exit(out.some((c) => c.problems.length) ? 1 : 0);
       }
+      if (sub === "explain" || sub === "replay") {
+        // What the broker does with a request, and with the requests it saw before (design 7.5).
+        const root = repoRoot();
+        const config = loadConfig(root);
+        const store = configStore(root);
+        const dir = stateDir(primaryRoot(root));
+        if (sub === "replay") {
+          const since = option("--since", null);
+          const r = permExplain.replay({ config, grants: store.grants(), dir, since, cwd: path.resolve(option("--cwd", root)) });
+          if (flag("--json")) return console.log(JSON.stringify({ ...r, allowed: [...r.allowed], denied: [...r.denied], granted: [...r.granted] }, null, 2));
+          return console.log(permExplain.formatReplay(r, { profile: store.active() ?? "default", since }));
+        }
+        const [role, command] = positional(2);
+        const tool = option("--tool", null);
+        if (!role || !policy.POLICY_ROLES.includes(role) || (command == null) === (tool == null)) fail(`permissions explain <role> '<command>' | <role> --tool <name> [--input <json>] [--provider <name>] [--cwd <dir>] [--json]  (roles: ${policy.POLICY_ROLES.join(", ")})`);
+        let input = {};
+        try {
+          input = JSON.parse(option("--input", "{}"));
+        } catch {
+          fail("--input must be JSON");
+        }
+        const e = permExplain.explain({ config, grants: store.grants(), role, provider: parseTarget(option("--provider", config.dispatch.provider)).provider, command, tool, input, cwd: path.resolve(option("--cwd", root)), state: dir });
+        return console.log(flag("--json") ? JSON.stringify(e, null, 2) : permExplain.formatExplain(e));
+      }
       if (["ls", "list", "grant", "revoke"].includes(sub)) {
         const { store, root } = v2ctx();
         if (sub === "ls" || sub === "list") return emit(cmd, () => v2.grantsList(store, { json: flag("--json") }));
         const by = byLogin(root);
         if (sub === "revoke") return emit(cmd, () => v2.grantRevoke(store, argv[2], { by }));
-        return emit(cmd, () => v2.grantAdd(store, { role: option("--role"), pattern: option("--pattern"), reason: option("--reason"), provider: option("--provider"), by }));
+        return emit(cmd, () => v2.grantAdd(store, { role: option("--role"), pattern: option("--pattern"), reason: option("--reason"), provider: option("--provider"), by, for: option("--for"), until: option("--until") }));
       }
       const example = sub === "init" && flag("--example");
       const args = sub === "init" ? argv.slice(2) : rest;
@@ -1111,8 +1156,9 @@ async function main() {
 
     case "runtime": {
       const { store, root } = v2ctx();
-      if (sub === "prune") return emit(cmd, () => ({ out: `${store.pruneRuntime().length} expired entr(ies) dropped` }));
+      if (sub === "prune") return emit(cmd, () => ({ out: `${store.pruneRuntime().length} expired entr(ies) and ${store.pruneGrants().length} expired grant(s) dropped` }));
       if (sub === "rm") return emit(cmd, () => v2.runtimeRemove(store, argv[2], { by: byLogin(root) }));
+      if (sub === "allow") return emit(cmd, () => v2.unattendedAllow(store, { ...timing(), run: option("--run"), role: option("--role"), reason: option("--reason"), by: byLogin(root) }));
       if (sub === "extend") return emit(cmd, () => v2.runtimeExtend(store, argv[2], { ...timing(), by: byLogin(root) }));
       if (sub && sub !== "ls" && sub !== "list" && !sub.startsWith("-")) fail(usage(cmd));
       const json = flag("--json");
@@ -1343,7 +1389,7 @@ async function main() {
         const job = startJob({
           role: sub, target: rest[0] ?? null, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", null),
           provider: option("--provider", null), model: option("--model", null), effort, force: flag("--force"),
-          by: os.userInfo().username, snapshot: readSnapshot(dir),
+          by: option("--by", os.userInfo().username), snapshot: readSnapshot(dir),
         });
         const queued = queueStart(dir, job);
         if (flag("--json")) return console.log(JSON.stringify(queued, null, 2));
@@ -1487,7 +1533,29 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--json] | run <id> [--json] | signals [--all] [--json] | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | permission <run> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--json] | run <id> [--json] | signals [--all] [--json] | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | permission <run|overseer> <request> deny|once|always [--by <who>]";
+      if (sub === "broker") {
+        // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
+        if (!flag("--paseo")) fail("engine broker --paseo [--agent <id>] [--json]");
+        const { config } = ctx();
+        const dir = stateDir(primaryRoot(config.root));
+        let paseo;
+        try {
+          paseo = await connectEngine();
+        } catch (e) {
+          console.error(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
+          return process.exit(1);
+        }
+        try {
+          const engine = cliEngine(config, null, dir, { store: configStore(config.root), refresh: false, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) });
+          const r = await brokerPass(engine, { agent: option("--agent", null) });
+          if (flag("--json")) console.log(JSON.stringify(r));
+          else console.log(`broker: ${r.runs} ${r.runs === 1 ? "run" : "runs"} checked, ${r.pending} waiting for you`);
+        } finally {
+          await paseo.close();
+        }
+        return process.exit(0);
+      }
       if (sub === "tick") {
         const rawMaxAge = option("--snapshot-max-age");
         let snapshotMaxAgeMs = 0;
@@ -1567,6 +1635,24 @@ async function main() {
         const by = byLogin(root);
         const [id, request, answer] = positional(2);
         if (!id || (sub === "permission" && (!request || !answer))) fail(usageLine);
+        if (sub === "permission" && id === "overseer") {
+          let paseo;
+          try {
+            paseo = await connectEngine();
+          } catch (e) {
+            fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
+          }
+          try {
+            const engine = { dir, config: loadConfig(root), store: configStore(root), now: () => Date.now() };
+            const res = await answerOverseerPermission(engine, request, answer, { by, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) });
+            return console.log(`${res.answer === "deny" ? "denied" : "allowed"} request ${request} of the overseer${res.grant ? `; grant ${res.grant.id} (overseer: ${res.grant.pattern}) applies under every profile` : ""}`);
+          } catch (e) {
+            if (e.code === "NOT_PENDING") fail(e.message);
+            throw e;
+          } finally {
+            await paseo?.close();
+          }
+        }
         const r = readRun(dir, id);
         if (!r) fail(`no run ${id}`);
         let paseo = null;
@@ -1610,6 +1696,17 @@ async function main() {
         return process.exit(r.missing.length ? 1 : 0);
       }
       return fail(usageLine);
+    }
+    case "pr-assets": {
+      // Screenshots to the pr-assets branch (design 7.3): apm-flow pr-assets push <pr> <file...> [--agent <name>]
+      if (sub !== "push") fail("pr-assets push <pr> <file...> [--agent <name>]");
+      const [pr, ...files] = positional(2);
+      try {
+        const urls = pushPrAssets({ cwd: process.cwd(), pr: Number(pr), files, agent: option("--agent", process.env.APM_AGENT || "apm"), log: (m) => console.error(m) });
+        return console.log(urls.join("\n"));
+      } catch (e) {
+        fail(e.message);
+      }
     }
     case "pr-label": {
       const { gh, config } = ctx();
@@ -1750,8 +1847,9 @@ async function main() {
       }
       const runs = stats.collect(config, { root: primaryRoot(config.root), since });
       const rows = stats.group(runs, by);
-      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs }, null, 2));
-      return console.log(stats.format(rows, by, { runs, since }));
+      const asks = askStats(stateDir(primaryRoot(config.root)), { since: since || null });
+      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks }, null, 2));
+      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks));
     }
 
     case "schedule": {

@@ -32,6 +32,8 @@ function mergeInto(acc, sources, value, src, at = []) {
   let v = structuredClone(value);
   const prev = getIn(acc, at);
   if (n?.t === "list" && n.additive && Array.isArray(prev) && Array.isArray(v)) v = [...prev, ...v.filter((x) => !prev.some((p) => JSON.stringify(p) === JSON.stringify(x)))];
+  // A `prepend` list puts the later layer's items first (first match wins, so a profile's rule outranks the repository's).
+  if (n?.t === "list" && n.prepend && Array.isArray(prev) && Array.isArray(v)) v = [...v, ...prev.filter((x) => !v.some((p) => JSON.stringify(p) === JSON.stringify(x)))];
   if (isObj(prev)) dropBelow(sources, key, src);
   setIn(acc, at, v);
   sources.set(key, [...(sources.get(key) || []), { ...src, value: v }]);

@@ -8,7 +8,7 @@ import {
   acceptDesign, agentStats, apmSettings, apmView, approvePr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, undoRequest, whoami,
   configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, runGet, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, webhookStatus,
+  profileUse, providerPause, runCancel, runGet, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, startWork, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -19,7 +19,7 @@ import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
 import { remoteRepo } from "./server/logic";
 import { createStats, primaryOf, readRepoRegistry, runBundled } from "./server/stats";
-import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, runCli, runEngineTick } from "./server/engine-host";
+import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, type Part } from "./server/apm";
 import { connectBoard } from "./server/paseo-connection";
 import { createWebhook } from "./server/webhook";
@@ -111,6 +111,7 @@ export default function contribute(server: PluginServerContext) {
     repos: async () => (await readSettings()).repos,
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
     tick: (checkout, opts) => runEngineTick(checkout, null, opts),
+    broker: (checkout) => runEngineBroker(checkout, null),
     snapshotMaxAgeSec: () => (webhookLive() ? LIVE_SNAPSHOT_MAX_AGE_SEC : 0),
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
@@ -167,6 +168,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(runCancel, ({ repo, run }) => apm.cancel(repo, run));
   server.handle(providerPause, ({ repo, provider, pause, now, reason, restartStopped, dropRuns }) => apm.pause(repo, { provider, pause, now, reason, restartStopped, dropRuns }));
   server.handle(engineTickNow, ({ repo }) => apm.tickNow(repo));
+  server.handle(startWork, ({ repo, issue }) => apm.startWork(repo, issue));
   server.handle(overseerStart, ({ repo }) => apm.startOverseer(repo));
   server.handle(runtimeRelease, ({ repo, id }) => apm.release(repo, id));
   server.handle(runtimeExtend, ({ repo, id, for: f }) => apm.extend(repo, id, f));
@@ -186,8 +188,10 @@ export default function contribute(server: PluginServerContext) {
   const stopClose = server.addHook("agent.close.after", async ({ agent }) => {
     if (isRun(agent)) engines.nudge(runRepo(agent));
   });
+  // A permission request is answered by the fast-path broker (local state only, ~50 ms), not by the next tick.
   const stopPermission = server.addHook("agent.permission.before", async ({ agent }) => {
-    if (isRun(agent)) engines.nudge(runRepo(agent));
+    const repo = runRepo(agent);
+    if (repo && (isRun(agent) || agent.metadata?.["apm.role"] === "overseer")) engines.brokerNow(repo);
   });
   server.handle(submitRequest, ({ repo, cwd, text, requestId, images }, { paseo }) => intake.submit(paseo, { repo, cwd, text, requestId, images }));
   server.handle(confirmRequest, ({ requestId }, { paseo }) => intake.confirm(paseo, requestId));

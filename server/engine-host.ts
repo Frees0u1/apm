@@ -21,6 +21,10 @@ export type EngineHostDeps = {
   checkoutOf(repo: string): Promise<string | null>;
   // One tick of the repository whose checkout this is (a fresh config each time, so a profile switch applies).
   tick(checkout: string, opts?: TickOptions): Promise<HostTick>;
+  // The fast path for a permission request: `apm-flow engine broker --paseo` in the checkout, no GitHub call. Optional.
+  broker?(checkout: string, agentId?: string): Promise<unknown>;
+  // How long requests of one repository coalesce before the broker runs (default 50 ms).
+  brokerMs?: number;
   // When > 0 (e.g. live webhooks active), ticks reuse cached snapshot.json up to this age unless nudged with refreshGithub.
   snapshotMaxAgeSec?: () => number;
   setTimer(fn: () => void, ms: number): unknown;
@@ -41,6 +45,8 @@ export const LIVE_SNAPSHOT_MAX_AGE_SEC = 10 * 60;
 export function createEngineHost(deps: EngineHostDeps) {
   const nudgeMs = deps.nudgeMs ?? 2_000;
   const syncMs = deps.syncMs ?? 60_000;
+  const brokerMs = deps.brokerMs ?? 50;
+  const brokering = new Map<string, { timer: unknown; again: boolean; running: boolean }>();
   const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean }>();
   let syncTimer: unknown = null;
   let stopped = true;
@@ -132,6 +138,30 @@ export function createEngineHost(deps: EngineHostDeps) {
         else if (r.nextAt === null || r.nextAt - deps.now() > nudgeMs) schedule(r, nudgeMs);
       }
     },
+    // A permission request arrived: answer it from local state within ~50 ms instead of waiting for a tick. Requests of
+    // one repository inside the window share one broker pass; one arriving during a pass runs another right after.
+    // Without a `broker` dependency (or a checkout) it falls back to an early tick.
+    brokerNow(repo: string) {
+      const r = [...repos.values()].find((x) => x.repo.toLowerCase() === repo.toLowerCase());
+      if (!r || stopped) return;
+      if (!deps.broker || !r.checkout) return this.nudge(repo);
+      const b = brokering.get(r.repo) ?? { timer: null, again: false, running: false };
+      brokering.set(r.repo, b);
+      if (b.running) { b.again = true; return; }
+      if (b.timer) return;
+      b.timer = deps.setTimer(async () => {
+        b.timer = null;
+        b.running = true;
+        try {
+          await deps.broker!(r.checkout!);
+        } catch (e) {
+          deps.log(`engine ${r.repo}: broker: ${(e as Error).message}`);
+        } finally {
+          b.running = false;
+        }
+        if (b.again) { b.again = false; this.brokerNow(r.repo); }
+      }, brokerMs);
+    },
     status(): RepoState[] {
       return [...repos.values()].map(({ repo, checkout, running, lastTick, error, nextAt }) => ({ repo, checkout, running, lastTick, error, nextAt }));
     },
@@ -186,4 +216,9 @@ export async function runEngineTick(checkout: string, given?: string | null, opt
     if (/timed out/.test(err.message)) throw new Error(`apm-flow engine tick timed out after ${TICK_TIMEOUT_MS / 60_000} min`);
     return parseTick(err.stdout ?? "", err.message);
   }
+}
+
+// Runs the bundled CLI's fast-path broker in the checkout (no GitHub call, no routing).
+export async function runEngineBroker(checkout: string, given?: string | null): Promise<unknown> {
+  return runCli(checkout, ["engine", "broker", "--paseo", "--json"], { cli: given, timeout: 60_000 });
 }
