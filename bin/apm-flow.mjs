@@ -42,6 +42,7 @@ import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflo
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
 import { answerOverseerPermission } from "../workflow/lib/engine/overseer.mjs";
+import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";
 import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
 import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
@@ -1846,8 +1847,9 @@ async function main() {
       }
       const runs = stats.collect(config, { root: primaryRoot(config.root), since });
       const rows = stats.group(runs, by);
-      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs }, null, 2));
-      return console.log(stats.format(rows, by, { runs, since }));
+      const asks = askStats(stateDir(primaryRoot(config.root)), { since: since || null });
+      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks }, null, 2));
+      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks));
     }
 
     case "schedule": {

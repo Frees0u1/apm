@@ -7,6 +7,7 @@
 // alwaysAllow(), which writes a grant into permissions.yml (applied under every profile).
 import { decide, normalize, patternFor } from "../broker.mjs";
 import os from "node:os";
+import { waitMsOf } from "./asktimeout.mjs";
 import { rolePolicy } from "../policy.mjs";
 import { kitReadPaths } from "../skills.mjs";
 import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
@@ -78,7 +79,7 @@ export async function brokerRequests(engine, r, agent, backend) {
         try {
           await backend.respondToPermission(r.backend, q.id, again.response);
           decided[q.id] = again.decision;
-          appendEvent(engine.dir, { kind: "permission", run: r.run, request: q.id, decision: again.decision, rule: again.rule, subject: again.subject, again: true }, engine.now());
+          appendEvent(engine.dir, { kind: "permission", run: r.run, request: q.id, decision: again.decision, rule: again.rule, subject: again.subject, again: true, waitMs: waitMsOf(r.asks?.[q.id], engine.now()), resolution: "broker" }, engine.now());
           continue;
         } catch {}
       }
@@ -103,6 +104,8 @@ export async function brokerRequests(engine, r, agent, backend) {
   }
   // Without a request list (a backend that only counts them) nothing is known to be gone.
   const gone = (perms) => (listed ? Object.keys(perms || {}).filter((id) => perms[id] === "pending" && !ids.has(id)) : []);
+  // A pending request the agent no longer lists was answered in Paseo itself (or its turn was cancelled).
+  for (const id of gone(r.permissions)) appendEvent(engine.dir, { kind: "permission.resolved", run: r.run, request: id, subject: r.asks?.[id]?.subject ?? null, waitMs: waitMsOf(r.asks?.[id], engine.now()), resolution: "paseo" }, engine.now());
   if (Object.keys(decided).length || gone(r.permissions).length) {
     updateRun(engine.dir, r.run, (cur) => {
       const permissions = { ...(cur.permissions || {}) };
@@ -142,6 +145,6 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
     const { [requestId]: _answered, ...asks } = cur.asks || {};
     return { permissions: { ...(cur.permissions || {}), [requestId]: answer === "deny" ? "deny" : "approve" }, asks };
   }, engine.now());
-  appendEvent(engine.dir, { kind: "permission.answer", run, request: requestId, answer, by, subject: ask?.subject ?? null, ...(grant ? { grant: grant.id } : {}) }, engine.now());
+  appendEvent(engine.dir, { kind: "permission.answer", run, request: requestId, answer, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: `maintainer:${answer}`, ...(grant ? { grant: grant.id } : {}) }, engine.now());
   return { run, request: requestId, answer, grant };
 }

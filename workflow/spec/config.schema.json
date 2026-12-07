@@ -797,6 +797,32 @@
           "description": "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (docs/architecture-v2/07-permissions-design.md)",
           "default": {}
         },
+        "askTimeout": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d+(\\.\\d+)?(s|m|h|d)$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "notify once when a permission request has waited this long for the maintainer (30s, 5m, 1h; null = never)",
+          "default": "5m"
+        },
+        "askTimeoutFatal": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d+(\\.\\d+)?(s|m|h|d)$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "fail a run whose permission request waited this long, so a stalled run does not hold its slot overnight (null = wait for ever)",
+          "default": "60m"
+        },
         "policies": {
           "type": "object",
           "additionalProperties": {

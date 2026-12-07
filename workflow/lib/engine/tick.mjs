@@ -31,6 +31,7 @@ import { admit, capacityFor, gatherAdmitContext, runtimeGates } from "./admit.mj
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
 import { requeueStoppedRuns, stopRunsForHardOff } from "./control.mjs";
 import { preapprovedTools } from "../rules.mjs";
+import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree } from "./confine.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions, markApplied, requestDecision } from "./decisions.mjs";
@@ -316,7 +317,7 @@ export async function launch(engine, job, decision) {
   const backend = engine.backends[engine.launcher.backend];
   const record = newRun({
     repo: engine.repo, issue: job.issue, pr: job.pr, role: job.role, phase: decision.job.phase, attempt: job.attempt ?? 1,
-    provider: decision.provider, model: decision.model, thinking: decision.thinking, permission: decision.permission,
+    provider: decision.provider, model: decision.model, thinking: decision.thinking, permission: decision.permission, profile: engine.store?.active?.() ?? null,
     startedBy: { kind: "engine", cause: job.cause ?? null }, backend: { kind: backend.kind },
   }, now);
   createRun(engine.dir, record, now);
@@ -606,6 +607,7 @@ async function tickOnce(engine) {
   await step("grants-prune", () => engine.store?.pruneGrants?.() ?? [], []);
   // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.
   result.brokered = await step("broker", () => brokerPass(engine), null);
+  result.asked = await step("ask-timeout", () => askTimeouts(engine, { backend: Object.values(engine.backends || {})[0] ?? null }), null);
   // 1. Snapshot.
   const snap = await step("snapshot", () => (engine.github ? engine.github.refresh() : readSnapshot(engine.dir)), null);
   result.snapshot = snap ? { at: snap.at, issues: snap.issues.length, prs: snap.prs.length } : null;
