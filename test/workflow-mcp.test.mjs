@@ -51,10 +51,15 @@ test("parseJsonc: strips line/block comments and trailing commas while preservin
   assert.equal(parsed.mcpServers.figma.url, "https://mcp.figma.com/mcp");
 });
 
-test("parseToml: parses Codex mcp_servers tables, quoted keys, multi-line arrays and inline tables", () => {
+test("parseToml: parses Codex mcp_servers tables, quoted keys, multi-line arrays, multi-line strings and dates", () => {
   const toml = `
 # Global comment
 model = "gpt-5"
+updated_at = 2026-12-07T05:00:00Z
+developer_instructions = """
+Line 1
+Line 2 # not a comment
+"""
 
 [mcp_servers.figma]
 url = "https://mcp.figma.com/mcp" # trailing comment
@@ -77,6 +82,8 @@ X-Workspace = "LINEAR_WORKSPACE"
 `;
   const parsed = parseToml(toml, "config.toml");
   assert.equal(parsed.model, "gpt-5");
+  assert.equal(parsed.updated_at, "2026-12-07T05:00:00Z");
+  assert.equal(parsed.developer_instructions, "Line 1\nLine 2 # not a comment\n");
   assert.equal(parsed.mcp_servers.figma.url, "https://mcp.figma.com/mcp");
   assert.equal(parsed.mcp_servers.figma.enabled, true);
   assert.deepEqual(parsed.mcp_servers["my.github"].args, ["-y", "@modelcontextprotocol/server-github"]);

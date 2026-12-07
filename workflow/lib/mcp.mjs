@@ -311,8 +311,15 @@ function parseTomlValue(raw) {
   }
   if (s === "true") return true;
   if (s === "false") return false;
-  if (/^[+-]?\d[\d_]*(\.\d[\d_]*)?$/.test(s)) {
+  if (/^[+-]?\d[\d_]*(\.\d[\d_]*)?([eE][+-]?\d[\d_]*)?$/.test(s)) {
     return Number(s.replaceAll("_", ""));
+  }
+  if (/^(0x[0-9a-fA-F_]+|0o[0-7_]+|0b[01_]+)$/.test(s)) {
+    return Number(s.replaceAll("_", ""));
+  }
+  // ISO 8601 TOML dates/datetimes/times (kept as raw string).
+  if (/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/.test(s) || /^\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s)) {
+    return s;
   }
   if (s.startsWith("[") && s.endsWith("]")) {
     const inner = s.slice(1, -1).trim();
@@ -414,10 +421,28 @@ export function parseToml(text, file = "<toml>") {
     const keys = parseTomlKeyPath(cleaned.slice(0, eq));
     let valText = cleaned.slice(eq + 1).trim();
 
-    // Support multi-line arrays / inline tables.
-    while (bracketBalance(valText) > 0 && i + 1 < lines.length) {
-      i++;
-      valText += " " + stripTomlComment(lines[i]).trim();
+    // Support multi-line basic/literal strings ("""...""" and '''...''').
+    if ((valText.startsWith('"""') && !(valText.length >= 6 && valText.endsWith('"""'))) ||
+        (valText.startsWith("'''") && !(valText.length >= 6 && valText.endsWith("'''")))) {
+      const delim = valText.slice(0, 3);
+      const rawLine = lines[i];
+      const rawEq = findEquals(rawLine);
+      let acc = rawLine.slice(rawEq + 1).trimStart();
+      while (i + 1 < lines.length) {
+        i++;
+        acc += "\n" + lines[i];
+        const closeIdx = acc.indexOf(delim, 3);
+        if (closeIdx >= 0) {
+          valText = acc.slice(0, closeIdx + 3);
+          break;
+        }
+      }
+    } else {
+      // Support multi-line arrays / inline tables.
+      while (bracketBalance(valText) > 0 && i + 1 < lines.length) {
+        i++;
+        valText += " " + stripTomlComment(lines[i]).trim();
+      }
     }
 
     try {
@@ -1236,11 +1261,13 @@ export function formatMcpInventory(result) {
       const states = Object.entries(r.server.providerStates);
       const distinctStates = new Set(states.map(([, v]) => v.authState));
       const hasMissingEnv = states.some(([, v]) => v.missingEnv?.length);
-      const needsDetail = distinctStates.size > 1 || hasMissingEnv || r.server.authState === "expired" || r.server.authState === "missing";
+      const hasDisabled = states.some(([, v]) => v.disabled);
+      const needsDetail = distinctStates.size > 1 || hasMissingEnv || hasDisabled || r.server.authState === "expired" || r.server.authState === "missing";
       if (needsDetail) {
         for (const [prov, ps] of states) {
           const extra = ps.missingEnv?.length ? `missing env: ${ps.missingEnv.join(", ")}` : ps.detail;
-          lines.push(`  ${prov}: ${ps.authState}${extra ? ` (${extra})` : ""}`);
+          const disabledNote = ps.disabled ? ", disabled" : "";
+          lines.push(`  ${prov}: ${ps.authState}${extra ? ` (${extra}${disabledNote})` : ps.disabled ? " (disabled)" : ""}`);
         }
       }
     }
