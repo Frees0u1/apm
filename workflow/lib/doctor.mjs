@@ -19,7 +19,7 @@ import { ConfigStore } from "./config/store.mjs";
 import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
 import { explain } from "./explain.mjs";
 import { FORBIDDEN, MANDATED } from "./named-commands.mjs";
-import { compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
+import { COMPILED_PROVIDERS, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
 import { preflight } from "./preflight.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
 
@@ -386,7 +386,8 @@ export function rulesGapsCheck(config, { grants = [], cwd = config.root, state =
 export function providerConfineCheck(config, { runs = [], entries = [] } = {}) {
   const problems = [];
   const providers = [...new Set(allParticipatingTargets(config).map((t) => parseTarget(t).provider))];
-  for (const provider of providers) for (const role of POLICY_ROLES) for (const p of compile(config, role, provider, {}).problems.filter((x) => !/empty placeholder/.test(x))) problems.push(`${role} on ${provider}: ${p}`);
+  // OpenCode and Gemini CLI have no compiled profile; the broker alone answers their requests.
+  for (const provider of providers.filter((x) => COMPILED_PROVIDERS.includes(x))) for (const role of POLICY_ROLES) for (const p of compile(config, role, provider, {}).problems.filter((x) => !/empty placeholder/.test(x))) problems.push(`${role} on ${provider}: ${p}`);
   for (const r of runs.filter((x) => x.bypass)) problems.push(`run ${r.run} (${r.role}${r.ref?.issue ? ` #${r.ref.issue}` : ""}) is in native ${r.bypass}: its provider bypasses APM's deny rules; switch it back in Paseo`);
   for (const e of entries.filter((x) => x.kind === "unattended-allow")) problems.push(`unattended-allow ${e.id} for ${e.run ? `run ${e.run}` : `every ${e.role}`} until ${e.until}: the broker approves what would wait for you`);
   return check("provider.confine", !problems.length, problems.length ? problems.join("; ") : `${providers.join(", ") || "no provider"}: policies compile, no bypass`, "restore the run's mode in Paseo, or `apm-flow runtime rm <id>` to end an unattended-allow; fix the policy named", "warn");
