@@ -146,7 +146,7 @@ test("engine: a queued start is admitted and launched on the next tick, with lab
   assert.equal(agent.spec.worktreeKey, "issue-12");
   assert.deepEqual(agent.spec.worktree, { mode: "checkout-pr", prNumber: 30 });
   assert.match(agent.spec.prompt, new RegExp(`"run": "${run.run}"`));
-  assert.deepEqual(agent.spec.metadata, { "apm.run": run.run });
+  assert.deepEqual(agent.spec.metadata, { "apm.run": run.run, "apm.repo": run.repo });
   assert.equal(agent.spec.idempotencyKey, run.run);
 });
 

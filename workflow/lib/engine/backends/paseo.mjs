@@ -3,7 +3,7 @@
 //
 // - Connection: the engine's own daemon connection (connectEngine), authenticated with ~/.paseo/local-credential, read
 //   again on every connect because the daemon rewrites it at start (S1). It does not wait for a hook to hand it an API.
-// - create: labels apm.repo / apm.issue / apm.pr / apm.role / apm.run (and apm.worktree), metadata { "apm.run" },
+// - create: labels apm.repo / apm.issue / apm.pr / apm.role / apm.run (and apm.worktree), metadata { "apm.run", "apm.repo" } (the board's hooks nudge only that repository),
 //   idempotencyKey = run id, never autoArchive (S5: the engine archives after publishing). Returns the agent's cwd (its
 //   worktree), where the engine reads the outbox. One worktree per issue: an
 //   earlier run's live workspace with the same apm.worktree key is reused (workspaceId, S5); otherwise Paseo makes

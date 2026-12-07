@@ -8,7 +8,7 @@ import {
   acceptDesign, agentStats, apmSettings, apmView, approvePr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, undoRequest, whoami,
   configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, runGet, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, webhookStatus,
+  profileUse, providerPause, runCancel, runGet, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, startWork, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -19,7 +19,7 @@ import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
 import { remoteRepo } from "./server/logic";
 import { createStats, primaryOf, readRepoRegistry, runBundled } from "./server/stats";
-import { createEngineHost, runCli, runEngineTick } from "./server/engine-host";
+import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, runCli, runEngineTick } from "./server/engine-host";
 import { createApm, type Part } from "./server/apm";
 import { connectBoard } from "./server/paseo-connection";
 import { createWebhook } from "./server/webhook";
@@ -106,29 +106,33 @@ export default function contribute(server: PluginServerContext) {
   // (the server context has no PaseoApi, spike S1).
   let connection: ReturnType<typeof connectBoard> | null = null;
   const paseoApi = async () => (await (connection ??= connectBoard().catch((e) => { connection = null; throw e; }))).api;
+  let webhookLive = () => false;
   const engines = createEngineHost({
     repos: async () => (await readSettings()).repos,
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
-    tick: (checkout) => runEngineTick(checkout),
+    tick: (checkout, opts) => runEngineTick(checkout, null, opts),
+    snapshotMaxAgeSec: () => (webhookLive() ? LIVE_SNAPSHOT_MAX_AGE_SEC : 0),
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     now: Date.now,
     log: (m) => console.warn(m),
   });
   void engines.start();
-  // GitHub webhooks: a delivery for a board repository nudges the engines and tells every open board to refetch.
+  // GitHub webhooks: a delivery for a board repository nudges only that repository's engine (forcing a fresh snapshot)
+  // and tells every open board to refetch. While listening, routine 30 s ticks reuse the cached snapshot up to 10 min.
   const watchers = new Set<(event: { version: number; live: boolean }) => void>();
   let version = 0;
   const webhook = createWebhook({
     settings: readSettings,
-    onChange: () => {
+    onChange: (repo) => {
       version++;
-      engines.nudge();
+      engines.nudge(repo, { refreshGithub: true });
       for (const fn of watchers) fn({ version, live: true });
     },
     now: Date.now,
     log: (m) => console.warn(m),
   });
+  webhookLive = () => webhook.status().listening;
   void webhook.apply();
   const stopSettings = settingsStore.subscribe(() => void webhook.apply().then(() => {
     for (const fn of watchers) fn({ version, live: webhook.status().listening });
@@ -140,7 +144,7 @@ export default function contribute(server: PluginServerContext) {
     cli: async (checkout, args) => (await runCli(checkout, args)).stdout,
     checkRepo,
     login: ghWhoami,
-    nudge: () => engines.nudge(),
+    nudge: (repo, opts) => engines.nudge(repo, opts),
     now: Date.now,
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
@@ -163,6 +167,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(runCancel, ({ repo, run }) => apm.cancel(repo, run));
   server.handle(providerPause, ({ repo, provider, pause, now, reason, restartStopped, dropRuns }) => apm.pause(repo, { provider, pause, now, reason, restartStopped, dropRuns }));
   server.handle(engineTickNow, ({ repo }) => apm.tickNow(repo));
+  server.handle(startWork, ({ repo, issue }) => apm.startWork(repo, issue));
   server.handle(overseerStart, ({ repo }) => apm.startOverseer(repo));
   server.handle(runtimeRelease, ({ repo, id }) => apm.release(repo, id));
   server.handle(runtimeExtend, ({ repo, id, for: f }) => apm.extend(repo, id, f));
@@ -171,17 +176,19 @@ export default function contribute(server: PluginServerContext) {
   server.handle(profileSave, ({ repo, name, changes }) => apm.save(repo, name, changes));
   server.handle(overrideAdd, ({ repo, key, value, for: f, reason }) => apm.override(repo, key, value, f, reason));
   server.handle(grantRevoke, ({ repo, id }) => apm.revoke(repo, id));
-  // Hook events are hints only (spike S1): an APM run's turn, close or permission request ticks the engines early.
+  // Hook events are hints only (spike S1): an APM run's turn, close or permission request ticks its repository's engine
+  // early (without forcing a GitHub snapshot refresh when live webhooks are active).
   const isRun = (agent: { metadata?: Record<string, unknown> }) => typeof agent.metadata?.["apm.run"] === "string";
+  const runRepo = (agent: { metadata?: Record<string, unknown> }) => (typeof agent.metadata?.["apm.repo"] === "string" ? agent.metadata["apm.repo"] : undefined);
   const stopHook = server.addHook("agent.turn.after", async (payload, { paseo }) => {
-    if (isRun(payload.agent)) engines.nudge();
+    if (isRun(payload.agent)) engines.nudge(runRepo(payload.agent));
     await intake.onTurn(paseo, payload);
   });
   const stopClose = server.addHook("agent.close.after", async ({ agent }) => {
-    if (isRun(agent)) engines.nudge();
+    if (isRun(agent)) engines.nudge(runRepo(agent));
   });
   const stopPermission = server.addHook("agent.permission.before", async ({ agent }) => {
-    if (isRun(agent)) engines.nudge();
+    if (isRun(agent)) engines.nudge(runRepo(agent));
   });
   server.handle(submitRequest, ({ repo, cwd, text, requestId, images }, { paseo }) => intake.submit(paseo, { repo, cwd, text, requestId, images }));
   server.handle(confirmRequest, ({ requestId }, { paseo }) => intake.confirm(paseo, requestId));

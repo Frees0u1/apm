@@ -203,12 +203,14 @@ Work
   decide <id> <option> [--note <text>] [--by <login>]
                                             answer an engine decision request (the overseer or the maintainer)
   decide list [--all] [--json]              open decision requests (--all: answered ones too)
-  engine tick [--no-refresh] [--paseo] [--json]
-                                            one engine pass: refresh the GitHub snapshot (one GraphQL query), reconcile
-                                            runs, collect and publish reports (bot identity), route, start admitted work
-                                            (including a verifier for a PendingReview PR without one), queue signals and
-                                            write engine.json. Only with --paseo (the board's engine host) does it start
-                                            Paseo agents; without it admitted work becomes a ready signal
+  engine tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json]
+                                            one engine pass: refresh the GitHub snapshot (one GraphQL query; skipped
+                                            when --no-refresh is set or --snapshot-max-age <sec> finds a fresh cached
+                                            snapshot.json), reconcile runs, collect and publish reports (bot identity),
+                                            route, start admitted work (including a verifier for a PendingReview PR
+                                            without one), queue signals and write engine.json. Only with --paseo (the
+                                            board's engine host) does it start Paseo agents; without it admitted work
+                                            becomes a ready signal
   engine status [--json]                    engine health, snapshot age, runs by state, queue, signals, decisions
   engine runs [--all] [--json]              the run registry: live runs and those needing attention (--all: every run)
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
@@ -352,7 +354,7 @@ const FLAGS = {
   decide: { "--note": true, "--by": true },
   "decide list": { "--all": false, "--json": false },
   engine: { "--json": false },
-  "engine tick": { "--no-refresh": false, "--paseo": false, "--json": false },
+  "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false },
   "engine status": { "--json": false },
   "engine runs": { "--all": false, "--json": false },
   "engine signals": { "--all": false, "--json": false },
@@ -1341,7 +1343,7 @@ async function main() {
         const job = startJob({
           role: sub, target: rest[0] ?? null, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", null),
           provider: option("--provider", null), model: option("--model", null), effort, force: flag("--force"),
-          by: os.userInfo().username, snapshot: readSnapshot(dir),
+          by: option("--by", os.userInfo().username), snapshot: readSnapshot(dir),
         });
         const queued = queueStart(dir, job);
         if (flag("--json")) return console.log(JSON.stringify(queued, null, 2));
@@ -1485,8 +1487,15 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine tick [--no-refresh] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--json] | run <id> [--json] | signals [--all] [--json] | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | permission <run> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--json] | run <id> [--json] | signals [--all] [--json] | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | permission <run> <request> deny|once|always [--by <who>]";
       if (sub === "tick") {
+        const rawMaxAge = option("--snapshot-max-age");
+        let snapshotMaxAgeMs = 0;
+        if (rawMaxAge !== null && rawMaxAge !== undefined) {
+          const sec = Number(rawMaxAge);
+          if (!Number.isFinite(sec) || sec < 0) fail(`--snapshot-max-age must be a non-negative number of seconds (got ${rawMaxAge})`);
+          snapshotMaxAgeMs = sec * 1000;
+        }
         const { config, gh } = ctx();
         const dir = stateDir(primaryRoot(config.root));
         // --paseo: start admitted work as Paseo agents over the engine's own daemon connection (the board's engine
@@ -1502,7 +1511,7 @@ async function main() {
         }
         let r;
         try {
-          r = await engineTick(cliEngine(config, gh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null }));
+          r = await engineTick(cliEngine(config, gh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null }));
         } finally {
           await paseo?.close();
         }

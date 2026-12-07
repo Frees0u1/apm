@@ -118,6 +118,28 @@ test("engine host: a nudge during a tick ticks again right after it", async () =
   host.stop();
 });
 
+test("engine host: with live webhooks routine ticks reuse the cached snapshot; a repository nudge with refreshGithub forces one for that repository only", async () => {
+  const clock = fakeClock();
+  const calls: string[] = [];
+  const host = createEngineHost({
+    repos: async () => ["acme/a", "acme/b"],
+    checkoutOf: async (repo) => `/src/${repo}`,
+    tick: async (checkout, opts) => (calls.push(`${checkout.replace("/src/", "")}:${opts?.snapshotMaxAgeSec ?? 0}`), ok(30)),
+    snapshotMaxAgeSec: () => 600,
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now, log: () => {},
+    nudgeMs: 2_000, syncMs: 60_000,
+  });
+  await host.start();
+  await clock.advance(0);
+  assert.deepEqual(calls.splice(0), ["acme/a:0", "acme/b:0"]); // first tick of a repository always refreshes
+  await clock.advance(30_000);
+  assert.deepEqual(calls.splice(0), ["acme/a:600", "acme/b:600"]); // routine tick: cache
+  host.nudge("acme/a", { refreshGithub: true });
+  await clock.advance(2_000);
+  assert.deepEqual(calls.splice(0), ["acme/a:0"]); // webhook for a: forced refresh, b untouched
+  host.stop();
+});
+
 test("engine host: a stop while the settings are read adds no repository", async () => {
   const clock = fakeClock();
   let answer: (r: string[]) => void = () => {};

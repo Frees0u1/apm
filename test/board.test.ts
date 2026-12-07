@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { acceptRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, queuedReason, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, issueStage, moveRefusal, importLegacy, markerRegex, settingsSchema, STALE_DESIGN, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema } from "../shared/contracts.ts";
+import { BLOCKED_TEMPLATE, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
 
@@ -404,7 +406,7 @@ test("Tasks moves follow the state machine in workflow/spec/states.md", () => {
   assert.equal(dropTarget("Working", "Working", K), false);
   assert.deepEqual(to("PendingReview"), ["Working", "Blocked", "Triage"]); // Triage: /reject
   assert.deepEqual(to("Blocked"), ["PendingPick", "Working"]);
-  assert.deepEqual(to(null), ["Blocked", "Backlog", "Triage"]);
+  assert.deepEqual(to(null), ["PendingPick", "Blocked", "Backlog", "Triage"]);
   // The server checks the step on the issue's fresh labels.
   assert.equal(moveRefusal(K, ["bug", "Backlog"], "Working"), "The workflow does not allow Backlog → Working.");
   assert.equal(moveRefusal(K, ["Backlog"], "PendingPick"), null);
@@ -446,4 +448,136 @@ test("a PR whose issue is blocked is not Pending merge once Blocked is among its
   const approved = [{ author: { login: "me" }, state: "APPROVED" }];
   assert.equal(prColumn({ isDraft: false, states: ["PendingReview"], reviews: approved }, "me"), "merge");
   assert.equal(prColumn({ isDraft: false, states: ["PendingReview", "Blocked"], reviews: approved }, "me"), "working");
+});
+
+test("Tasks card primary button: state-to-button table, custom states, Blocked with/without waiting items, and Start now refusals", () => {
+  const K = DEFAULT_STATES;
+  const issue = (state: string | null, over: { number?: number; blocker?: { body: string; author: string; createdAt: string; url: string } | null } = {}) => ({
+    repo: "acme/widgets",
+    number: over.number ?? 191,
+    state,
+    blocker: over.blocker ?? null,
+  });
+  const baseStatus = (over: Partial<EngineStatus> = {}): EngineStatus => ({
+    repo: "acme/widgets",
+    at: "2026-12-06T12:00:00Z",
+    host: { checkout: "/src/widgets", running: true, lastTick: Date.now(), error: null },
+    error: null,
+    panel: {
+      health: { host: "mira", lastTick: "2026-12-06T12:00:00Z" },
+      stale: false,
+      overseer: null,
+      preflight: null,
+      profile: { name: "default", overrides: 0 },
+      providers: [{ name: "claude", allowed: true, running: [], pause: null, quota: null, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } }],
+      capacity: [{ role: "implementer", active: 0, max: 2 }],
+      attention: 0,
+      queue: 0,
+      promotions: [],
+    },
+    pauses: [],
+    overrides: [],
+    openDecisions: 0,
+    counts: { runs: 0, waits: 0 },
+    ...over,
+  });
+  const emptyInbox: Inbox = { repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], toApprove: [], error: null };
+  const engine = (over: Partial<RepoEngineSnapshot> = {}): RepoEngineSnapshot => ({
+    status: baseStatus(),
+    inbox: emptyInbox,
+    runs: [],
+    runtime: [],
+    ...over,
+  });
+
+  // Ready for no state, Triage, Backlog.
+  assert.deepEqual(issuePrimaryAction(issue(null), K, engine()), { kind: "ready", label: "Ready", to: "PendingPick" });
+  assert.deepEqual(issuePrimaryAction(issue("Triage"), K, engine()), { kind: "ready", label: "Ready", to: "PendingPick" });
+  assert.deepEqual(issuePrimaryAction(issue("Backlog"), K, engine()), { kind: "ready", label: "Ready", to: "PendingPick" });
+
+  // PendingPick -> Start now (enabled when admitted, disabled with reason when refused).
+  assert.deepEqual(issuePrimaryAction(issue("PendingPick"), K, engine()), { kind: "start", label: "Start now", disabledReason: null });
+  const paused: RuntimeEntry = { id: "p1", kind: "pause", at: "2026-12-06T11:00:00Z", by: "alice", reason: "release freeze" };
+  assert.match(startWorkRefusal("acme/widgets", 191, engine({ status: baseStatus({ pauses: [paused] }) })) ?? "", /paused: release freeze/);
+  const held: RuntimeEntry = { id: "h1", kind: "hold", at: "2026-12-06T11:00:00Z", by: "alice", issue: 191, reason: "waiting on spec" };
+  assert.match(startWorkRefusal("acme/widgets", 191, engine({ runtime: [held] })) ?? "", /held: #191 \(waiting on spec\)/);
+  assert.equal(startWorkRefusal("acme/widgets", 192, engine({ runtime: [held] })), null);
+  assert.equal(startWorkRefusal("acme/widgets", 191, engine({ runtime: [{ ...held, expired: true }] })), null);
+  const deferred: RuntimeEntry = { id: "d1", kind: "defer", at: "2026-12-06T11:00:00Z", by: "alice", issue: 191, reason: "next sprint" };
+  assert.match(startWorkRefusal("acme/widgets", 191, engine({ runtime: [deferred] })) ?? "", /deferred: #191 \(next sprint\)/);
+  const liveRun: RunRow = {
+    run: "r9", role: "implementer", phase: "implement", ref: { issue: 191, pr: null }, state: "running", attempt: 1,
+    provider: "claude", model: "sonnet", startedBy: { kind: "engine" }, times: { admitted: "2026-12-06T11:00:00Z" },
+    note: null, agentId: "a1", result: null, delivery: null, routed: null,
+  };
+  assert.match(startWorkRefusal("acme/widgets", 191, engine({ runs: [liveRun] })) ?? "", /already running: #191 implementer \(run r9\)/);
+  assert.equal(startWorkRefusal("acme/widgets", 191, engine({ runs: [{ ...liveRun, state: "recorded" }] })), null);
+  const fullStatus = baseStatus({ panel: { ...baseStatus().panel!, capacity: [{ role: "implementer", active: 2, max: 2 }] } });
+  assert.match(startWorkRefusal("acme/widgets", 191, engine({ status: fullStatus })) ?? "", /capacity: 2 of 2 implementer slots busy/);
+  const quotaStatus = baseStatus({
+    panel: {
+      ...baseStatus().panel!,
+      providers: [{
+        name: "claude", allowed: true, running: [], pause: null,
+        quota: { error: null, windows: [{ name: "5h", usedPercent: 95, resetsAt: "2026-12-06T18:00:00Z" }] },
+        status: { available: false, kind: "threshold", detail: "5h 95%", pausePercent: 90, resetsAt: "2026-12-06T18:00:00Z" },
+      }],
+    },
+  });
+  assert.match(startWorkRefusal("acme/widgets", 191, engine({ status: quotaStatus })) ?? "", /no implementer provider available.*claude 5h 95%/);
+  const noCheckoutStatus = baseStatus({ host: null, panel: null });
+  assert.match(startWorkRefusal("acme/widgets", 191, engine({ status: noCheckoutStatus })) ?? "", /No checkout of acme\/widgets/);
+
+  // Working, PendingDesign, PendingReview.
+  assert.deepEqual(issuePrimaryAction(issue("Working"), K, engine()), { kind: "open-agent", label: "Open agent" });
+  assert.deepEqual(issuePrimaryAction(issue("PendingDesign"), K, engine()), { kind: "review-design", label: "Review design" });
+  assert.deepEqual(issuePrimaryAction(issue("PendingReview"), K, engine()), { kind: "review", label: "Review" });
+
+  // Blocked: Answer when blocker comment, decision, or permission waits; otherwise Ready.
+  const blocker = { body: "**Needed**\nChoose A or B", author: "apm-bot", createdAt: "2026-12-06T11:00:00Z", url: "https://github.com/acme/widgets/issues/191#issuecomment-1" };
+  assert.deepEqual(issuePrimaryAction(issue("Blocked", { blocker }), K, engine()), { kind: "answer", label: "Answer", target: "blocked" });
+  const decisionInbox: Inbox = { ...emptyInbox, decisions: [{ id: "d1", question: "Split?", options: [{ id: "A", label: "Yes" }], ref: { issue: 191 }, run: "r1", at: "2026-12-06T11:00:00Z" }] };
+  assert.deepEqual(issuePrimaryAction(issue("Blocked"), K, engine({ inbox: decisionInbox })), { kind: "answer", label: "Answer", target: "apm" });
+  const permInbox: Inbox = { ...emptyInbox, permissions: [{ run: "r1", request: "req1", role: "implementer", provider: "claude", model: null, ref: { issue: 191 }, agentId: "a1", subject: "git push", rule: "ask", pattern: null, at: "2026-12-06T11:00:00Z" }] };
+  assert.deepEqual(issuePrimaryAction(issue("Blocked"), K, engine({ inbox: permInbox })), { kind: "answer", label: "Answer", target: "apm" });
+  assert.deepEqual(issuePrimaryAction(issue("Blocked"), K, engine()), { kind: "ready", label: "Ready", to: "PendingPick" });
+
+  // Custom states and custom workflows show no primary button.
+  assert.equal(issuePrimaryAction(issue("QA"), [...K, "QA"], engine()), null);
+  assert.equal(issuePrimaryAction(issue("Todo"), ["Todo", "Doing", "Done"], engine()), null);
+  assert.equal(issuePrimaryAction(issue(null), ["Todo", "Doing", "Done"], engine()), null);
+});
+
+test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row layout order", () => {
+  const mkPr = (over: Partial<Pr>): Pr => ({
+    repo: "acme/widgets", number: 10, title: "PR", url: "https://github.com/acme/widgets/pull/10", author: "bot",
+    column: "review", draft: false, changes: false, verdict: "pass", checks: "pass", state: "PendingReview",
+    blocked: false, headSha: "abc1234", updatedAt: "2026-12-06T12:00:00Z", mine: false, selfApprove: null,
+    issues: [191], blocker: null, queued: null, agents: [], ...over,
+  });
+  const draftPr = mkPr({ number: 11, draft: true, state: "PendingDesign" });
+  const reviewPr = mkPr({ number: 12, draft: false, column: "review" });
+  assert.equal(linkedPrForIssue([reviewPr, draftPr], "acme/widgets", 191, true)?.number, 11);
+  assert.equal(linkedPrForIssue([draftPr, reviewPr], "acme/widgets", 191, false)?.number, 12);
+  assert.equal(linkedPrForIssue([reviewPr], "acme/widgets", 999, false), null);
+
+  const mkRun = (over: Partial<RunRow>): RunRow => ({
+    run: "r1", role: "implementer", phase: "implement", ref: { issue: 191, pr: null }, state: "recorded",
+    attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
+    times: { admitted: "2026-12-06T11:00:00Z" }, note: null, agentId: null, result: null, delivery: null, routed: null, ...over,
+  });
+  assert.equal(workingRunForIssue([mkRun({ run: "old", state: "recorded" }), mkRun({ run: "live", state: "running" })], 191)?.run, "live");
+  assert.equal(workingRunForIssue([mkRun({ run: "old", state: "recorded" })], 191)?.run, "old");
+  assert.equal(workingRunForIssue([], 191), null);
+
+  // Layout order: agent avatars, Move, then the primary button as the right-most control.
+  assert.deepEqual(ISSUE_CARD_ACTIONS_ORDER, ["agents", "move", "primary"]);
+  const screenSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../client/Screen.tsx"), "utf8");
+  const cardMatch = screenSrc.match(/function IssueCard[\s\S]*?\n\}\n\n\/\/ Priority/);
+  assert.ok(cardMatch, "IssueCard exists in client/Screen.tsx");
+  const cardBody = cardMatch[0];
+  const agentsPos = cardBody.indexOf("<AgentRow");
+  const movePos = cardBody.indexOf("accessibilityLabel={`Move #${issue.number}`}");
+  const primaryPos = cardBody.indexOf("accessibilityLabel={primaryA11y}");
+  assert.ok(agentsPos > 0 && movePos > agentsPos && primaryPos > movePos, "IssueCard renders AgentRow, then Move, then primary button");
 });
