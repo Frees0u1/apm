@@ -9,6 +9,7 @@ function formatGhError(args, err) {
   const raw = String(err?.stderr || err?.message || err || "");
   const redacted = raw
     .replace(/gh[pousr]_[A-Za-z0-9_]+/g, "[REDACTED]")
+    .replace(/github_pat_[A-Za-z0-9_]+/g, "[REDACTED]")
     .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
     .replace(/token\s+\S+/gi, "token [REDACTED]");
   const lines = redacted.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 3);
