@@ -72,6 +72,8 @@ export const EFFORT_LEVELS: string[];
 export const PERMISSION_MODES: string[];
 export const SCHEDULE_JOBS: string[];
 export const LABEL_GROUPS: string[];
+export const MANUAL_LABEL: "Manual";
+export const MANUAL_LABEL_DEF: { name: "Manual"; group: "mode"; color: string; description: string };
 export const RUNTIME_KINDS: RuntimeEntry["kind"][];
 export const POLICY_NAMES: string[];
 export const CAPABILITY_NAMES: string[];

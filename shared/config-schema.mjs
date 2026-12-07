@@ -17,6 +17,8 @@ export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
 export const SCHEDULE_JOBS = ["report", "audit"];
 export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "verdict", "area", "custom"];
+export const MANUAL_LABEL = "Manual";
+export const MANUAL_LABEL_DEF = { name: MANUAL_LABEL, group: "mode", color: "5319E7", description: "Maintainer-managed lifecycle; APM engine starts no workers" };
 export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule", "unattended-allow"];
 // Permission policies and capabilities (03 section 3.6; the kit's lists and the compiler: workflow/lib/policy.mjs).
 export const RULE_DECISIONS = ["allow", "ask", "deny"];

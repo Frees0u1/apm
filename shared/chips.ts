@@ -30,7 +30,8 @@ export function issueChips(labels: readonly string[], issueType: string | null, 
   // A bare "M" says little: keep a size's key, "Size M".
   for (const l of inGroup("size")) all.push({ kind: "size", text: l.name.replace(/:\s*/, " "), emphasis: null });
   if (issueType) all.push({ kind: "type", text: issueType, emphasis: null });
-  for (const l of inGroup("mode")) if (chipText(l.name) !== skip) all.push({ kind: "mode", text: chipText(l.name), emphasis: null });
+  // Manual is shown as its own dedicated badge on cards, so it is not duplicated (or hidden under +N) in the chip row.
+  for (const l of inGroup("mode")) if (l.name !== "Manual" && chipText(l.name) !== skip) all.push({ kind: "mode", text: chipText(l.name), emphasis: null });
   const n = Math.max(0, max);
   return { shown: all.slice(0, n), more: all.slice(n) };
 }

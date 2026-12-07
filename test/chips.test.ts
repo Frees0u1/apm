@@ -51,3 +51,10 @@ test("a mode chip equal to the stage chip is left out before the row is cut; a t
 test("labels of one group follow the repository's order, not the issue's", () => {
   assert.deepEqual(text(issueChips(["Size:M", "Size:S"], null, repo).shown), ["Size S", "Size M"]);
 });
+
+test("Manual mode label is excluded from issueChips because cards show a dedicated Manual badge", () => {
+  const withManual = [...repo, L("Manual", "mode")];
+  const c = issueChips(["Priority:P1", "Size:M", "Design", "Manual"], "Feature", withManual, null, 9);
+  assert.deepEqual(text(c.shown), ["P1", "Size M", "Feature", "Design"]);
+  assert.deepEqual(c.more, []);
+});

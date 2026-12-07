@@ -12,6 +12,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { hasManualLabel } from "../protocol.mjs";
 import { extractReport, FENCE, reportText } from "../report.mjs";
 import { verifiedFor, COMPLETED } from "../verdict.mjs";
 import { deliverMessage, messageId, quotaRejection, suspendRun } from "./recovery.mjs";
@@ -215,6 +216,7 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     if (pr.isDraft || !pr.headRefOid) continue;
     const n = prefix && pr.headRefName?.startsWith(prefix) ? Number(pr.headRefName.slice(prefix.length)) || null : null;
     const issue = n ? (snap.issues || []).find((i) => i.number === n) : null;
+    if (hasManualLabel(pr) || (issue && hasManualLabel(issue))) continue;
     if (!names(pr).includes("PendingReview") && !(issue && names(issue).includes("PendingReview"))) continue;
     // A PR a lander is on is being merged: no new verifier (the lander's rebase pushes a new head).
     if (runs.some((r) => r.role === "lander" && r.ref?.pr === pr.number && [...ACTIVE_STATES, ...OPEN_STATES].includes(r.state))) continue;

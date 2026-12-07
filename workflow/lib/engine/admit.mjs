@@ -7,7 +7,7 @@
 //   { ok, provider, model, thinking, permission, reasons[], notes[], paseo, job }
 // where reasons[] lists every gate that refused (all of them, not just the first) and notes[] what the caller should
 // know without refusing (a fallback provider, a thinking level mapped down).
-import { modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
+import { hasManualLabel, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
 import { conditionMet } from "../config/runtime.mjs";
@@ -78,6 +78,10 @@ export function admit(job, ctx) {
   for (const h of ctx.held || []) {
     // Issues and PRs share one number sequence on GitHub, so a hold's number names one of them either way.
     if ([h.issue, h.pr].some((n) => n && (n === job.issue || n === job.pr))) reasons.push(`held: ${h.pr ? `PR #${h.pr}` : `#${h.issue}`} (${h.reason || "no reason"})`);
+  }
+  if (!force) {
+    if (hasManualLabel(ctx.issue)) reasons.push(`manual: #${ctx.issue.number ?? job.issue} is managed manually`);
+    else if (hasManualLabel(ctx.pr)) reasons.push(`manual: #${ctx.pr.number ?? job.pr} is managed manually`);
   }
 
   // 5. Provider policy and availability: a provider pause (a rate-limit cooldown is one), and quota when the caller
@@ -171,7 +175,7 @@ export function runtimeGates(store, { issue = null } = {}) {
 // Everything admit() needs. config is the effective config, dir the state directory (run registry), store the
 // ConfigStore (runtime layer). opts: { gh, job, now, issue,
 // openIssues, providerStatus }.
-export function gatherAdmitContext(config, dir, { store = null, gh = null, job = {}, now = Date.now(), issue = undefined, openIssues = undefined, providerStatus = null } = {}) {
+export function gatherAdmitContext(config, dir, { store = null, gh = null, job = {}, now = Date.now(), issue = undefined, pr = undefined, openIssues = undefined, providerStatus = null } = {}) {
   const runs = listRuns(dir);
   const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), run: r.run }));
   const active = activeByRole(runs);
@@ -181,6 +185,14 @@ export function gatherAdmitContext(config, dir, { store = null, gh = null, job =
       iss = gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`);
     } catch {
       iss = null;
+    }
+  }
+  let prObj = pr;
+  if (prObj === undefined && gh && job.pr) {
+    try {
+      prObj = gh.json("api", `repos/{owner}/{repo}/issues/${job.pr}`);
+    } catch {
+      prObj = null;
     }
   }
   let open = openIssues;
@@ -198,7 +210,7 @@ export function gatherAdmitContext(config, dir, { store = null, gh = null, job =
   return {
     config, now, runs, activeRuns, active,
     ...runtimeGates(store, { issue: iss && job.issue ? { ...iss, number: iss.number ?? job.issue } : null }),
-    issue: iss ?? null, openIssues: open ?? null,
+    issue: iss ?? null, pr: prObj ?? null, openIssues: open ?? null,
     providerStatus,
   };
 }

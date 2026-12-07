@@ -58,7 +58,7 @@ apm-flow setup
 
 ## 可选的可视化界面
 
-Paseo 看板让你集中看到任务进度、正在工作的智能体、卡住的环节和待审批的 PR。任务卡片会按有无显示优先级、大小、议题类型和模式的小标签，并在右下角提供对应工作流状态的一键主操作按钮（**Ready**、**Start now**、**Open agent**、**Review design**、**Review**，或在有待处理事项的 Blocked 卡片上显示 **Answer**），通过 v2 引擎执行或打开对应视图。评审看板上，议题处于 Blocked 的已批准 PR 不再留在“待合并”，而是显示需要维护者回答的问题；排在另一个合并之后的已批准 PR 会显示原因（“Queued: PR #N is landing”）；批准尚未获得验证结论的代码 PR 时会弹出带警告样式的二次确认（“No verifier verdict for this commit” 与 **Approve anyway**），并锁定到当前提交。目前这个看板只在 Paseo 里运行。以后可以探索独立 Web 页面等入口，让同一套交付流程有不同的查看和操作方式。流水线的运行与审批都可以直接通过终端和 GitHub 完成。
+Paseo 看板让你集中看到任务进度、正在工作的智能体、卡住的环节和待审批的 PR。任务卡片会按有无显示优先级、大小、议题类型和模式的小标签，并在右下角提供对应工作流状态的一键主操作按钮（**Ready**、**Start now**、**Open agent**、**Review design**、**Review**，或在有待处理事项的 Blocked 卡片上显示 **Answer**），通过 v2 引擎执行或打开对应视图；议题与 PR 卡片都支持 `Manual` 模式徽章与一键**接管（Take over）** / **交回 APM（Hand back）**开关（给议题或其关联 PR 加上 `Manual` 标签后，引擎会取消非强制的在跑任务，且不再自动提升、派发、验证或合并，除非显式使用 `--force`）。评审看板上，议题处于 Blocked 的已批准 PR 不再留在“待合并”，而是显示需要维护者回答的问题；排在另一个合并之后的已批准 PR 会显示原因（“Queued: PR #N is landing”）；批准尚未获得验证结论的代码 PR 时会弹出带警告样式的二次确认（“No verifier verdict for this commit” 与 **Approve anyway**），并锁定到当前提交。目前这个看板只在 Paseo 里运行。以后可以探索独立 Web 页面等入口，让同一套交付流程有不同的查看和操作方式。流水线的运行与审批都可以直接通过终端和 GitHub 完成。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-tasks-dark.png">

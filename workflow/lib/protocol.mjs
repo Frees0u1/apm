@@ -6,6 +6,8 @@ export const STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDe
 export const PR_STATES = ["Working", "PendingDesign", "PendingReview", "Blocked"];
 // The verifier's verdict on a PR's current head (group verdict, workflow/spec/labels.md); fixed names, like the states.
 export const VERDICT_LABELS = { pass: "Verdict:Pass", fail: "Verdict:Fail" };
+// Mode label for maintainer-managed lifecycles: the APM engine starts no automatic workers on items carrying it.
+export const MANUAL_LABEL = "Manual";
 
 // Phase markers (shared/markers.mjs) move the line after which maintainer input counts as new; the others only mark agent text.
 export { PHASES, phaseOf };
@@ -70,6 +72,7 @@ export function blockedReply(items, opts) {
 }
 
 const labelNames = (issue) => (issue.labels || []).map((l) => (typeof l === "string" ? l : l.name));
+export const hasManualLabel = (item) => Boolean(item) && labelNames(item).includes(MANUAL_LABEL);
 // Labels are known by their group in .github/apm.yml (catalog: config.labels), never by name; only state names are fixed.
 const inGroup = (issue, catalog, group) => {
   const names = labelNames(issue);
@@ -114,7 +117,7 @@ export function backlogCandidates(issues, { open, skip = new Set(), linked = new
   const typeRank = (i) => (issueTypes.includes(typeOf(i)) ? issueTypes.indexOf(typeOf(i)) : Infinity);
   const cmp = (x, y) => (x === y ? 0 : x < y ? -1 : 1); // Infinity - Infinity is NaN
   return issues
-    .filter((i) => labelNames(i).includes("Backlog") && !skip.has(i.number) && !linked.has(i.number) && !waits(i))
+    .filter((i) => labelNames(i).includes("Backlog") && !hasManualLabel(i) && !skip.has(i.number) && !linked.has(i.number) && !waits(i))
     .filter((i) => !issueTypes.length || issueTypes.includes(typeOf(i)))
     .filter((i) => !labelNames(i).some((n) => exclude.includes(n)))
     .filter((i) => trusted({ login: i.user?.login, bot: i.user?.type === "Bot" }) || trusted(labeler(i.number)))
@@ -210,7 +213,7 @@ export function sizeChoice(issue, models, catalog) {
     const alias = typeof d === "string" && d !== "default" ? keyOf(d) : null;
     return alias && alias !== "default" ? alias : d !== undefined && d !== null ? "default" : null;
   };
-  const [mode] = inGroup(issue, catalog, "mode");
+  const [mode] = inGroup(issue, catalog, "mode").filter((m) => m !== MANUAL_LABEL);
   if (mode) return { entry: keyOf(mode) ?? fallback(), from: "mode", label: mode };
   const sizes = inGroup(issue, catalog, "size");
   const hit = sizes.find((s) => keyOf(s));

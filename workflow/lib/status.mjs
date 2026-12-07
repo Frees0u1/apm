@@ -1,6 +1,6 @@
 // One scan of the repository's workflow state, shared by `status`, `pool`, the scheduled report and the engine's GitHub
 // signals. Zero LLM tokens.
-import { backlogCandidates, blockedReply, isMaintainer, isSignalItem, issueFromBranch, phaseOf, pickIssue, resumeSignal, userSignal } from "./protocol.mjs";
+import { backlogCandidates, blockedReply, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, phaseOf, pickIssue, resumeSignal, userSignal } from "./protocol.mjs";
 import { providerNames } from "./providers.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
 
@@ -64,7 +64,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
       const items = gh.issueItems(i.number);
       return { number: i.number, title: i.title, pr: prByIssue.get(i.number)?.number ?? null, signal: resumeSignal(items, opts), reply: blockedReply(items, opts), buried: isBuried(items, opts) };
     });
-  const pending = issues.filter((i) => names(i).includes("PendingPick") && !prByIssue.has(i.number));
+  const pending = issues.filter((i) => names(i).includes("PendingPick") && !hasManualLabel(i) && !prByIssue.has(i.number));
   const ready = [];
   for (let rest = pending, next; (next = pickIssue(rest, open, config.dependsPattern, config.labels)); rest = rest.filter((i) => i !== next)) ready.push(next);
   const waiting = pending.filter((i) => !ready.includes(i)).map((i) => i.number);
