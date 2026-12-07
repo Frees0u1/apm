@@ -20,6 +20,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Engine: cancel and clean up live `lander` runs (archive agent and workspace, release merge lock) when their PR is already merged or closed (#238).
 - Permissions: emit `{ kind: "mcp", server, tool }` objects from `preapprovedTools()` to match Paseo's `config.toolPolicy.preapproved` schema instead of `mcp__<server>__<tool>` strings.
 - Permission broker: recognize hyphenated MCP server names in single-underscore `mcp_<server>_<tool>` tool calls (such as `mcp_agy-fast_fast_batch_search`), so `mcp <server>/<glob>` rules and grants match them instead of falling through as `unknown`.
 - Engine: recognize structured Paseo quota failures across providers, with exact error-message matching as fallback. Quota runs wait for a maintainer's **Resume** or **Restart** choice instead of retrying automatically. Report collection respects active turns and gives delayed reports time to arrive. Compatible implementer follow-ups reuse the existing agent, and an overseer waits through quota or temporary lookup failures. See [session recovery](docs/workflow.md#session-recovery).

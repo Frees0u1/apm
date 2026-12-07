@@ -470,13 +470,13 @@ test("closed work: a live verifier and lander on a merged PR are stopped after t
   assert.ok(runs.readRun(dir, lander).goneAt);
   clock += GONE_GRACE_MS;
   const out = await stopClosedWork(engine, snap(clock), runs.listRuns(dir));
-  assert.deepEqual(out.map((x) => x.run), [verifier, lander]);
+  assert.deepEqual(out.map((x) => x.run).sort(), [verifier, lander].sort());
   assert.equal(runs.readRun(dir, verifier).state, "cancelled");
   assert.match(runs.readRun(dir, verifier).note, /PR #186 is not open/);
   assert.equal(runs.readRun(dir, lander).state, "cancelled");
   assert.match(runs.readRun(dir, lander).note, /PR #186 is not open/);
-  assert.deepEqual(archived, ["v1", "l1"]);
-  assert.deepEqual(archivedWorkspaces, ["ws-183", "ws-186"]);
+  assert.deepEqual([...archived].sort(), ["l1", "v1"]);
+  assert.deepEqual([...archivedWorkspaces].sort(), ["ws-183", "ws-186"]);
   assert.deepEqual(activeLocks(dir, clock), []);
   assert.equal(runs.readRun(dir, live).state, "running");
 });
