@@ -4,10 +4,37 @@
 // (broker.mjs). A rule is { match, decision: allow | ask | deny }; the first rule that matches wins.
 // Pure: the broker builds a "unit" for each simple command or tool call and the predicates here only read it.
 
+import { parseCommand, simples } from "./parse-cmd.mjs";
+
 const DEFAULT_BRANCHES = ["main", "master"];
 const CREDENTIALS = /\.config\/apm\b|\.paseo\/local-credential|\.git\/(?:hooks|config)\b/;
 // Paseo tools that approve permissions or manage other agents: only the engine's overseer may call them.
 const PASEO_CONTROL = /^(respond_to_permission|cancel_agent|archive_agent|create_agent)$/;
+
+// Paths the credentials rule guards, as segments; a word with `*`, `?` or `[` that could expand to one counts too.
+const GUARDED = [[".config", "apm", "*"], [".paseo", "local-credential"], [".git", "hooks", "*"], [".git", "config"]];
+const segRx = (seg) => new RegExp(`^${seg.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\[[^\]]*\]/g, "[^/]").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]")}$`);
+const globsGuarded = (word) => {
+  if (!/[*?[]/.test(word)) return false;
+  const segs = word.split("/").filter(Boolean);
+  return GUARDED.some((g) => segs.some((_, j) => {
+    const n = Math.min(g.length, segs.length - j);
+    return n >= 2 && g.slice(0, n).every((part, i) => part === "*" || segRx(segs[j + i]).test(part));
+  }));
+};
+const tidy = (t) => t.replace(/\/(?:\.?\/)+/g, "/");
+
+// The command words a unit really runs: `env`, `command`, `nohup`, `time` and `exec` prefixes, `gh -R repo` and the
+// string of `sh -c` / `bash -c` are looked through, so a wrapper cannot hide a push or a merge from Tier 0.
+function runs(words, depth = 0) {
+  let w = words;
+  while (["env", "command", "nohup", "time", "exec"].includes(w[0])) w = w.slice(1).filter((x, i, a) => !(/^-/.test(x) && i === 0) && !/^[A-Za-z_]\w*=/.test(x) || a.slice(0, i).some((y) => !/^(-|[A-Za-z_]\w*=)/.test(y)));
+  if (w[0] === "gh") w = ["gh", ...w.slice(1).filter((x, i, a) => !(/^(-R|--repo)$/.test(x) || /^(-R|--repo)$/.test(a[i - 1] || "")))];
+  const out = [w];
+  const c = /^(sh|bash|zsh)$/.test(w[0] || "") ? w.indexOf("-c") : -1;
+  if (c > 0 && w[c + 1] && depth < 3) for (const s of simples(parseCommand(w[c + 1]))) out.push(...runs(s.words, depth + 1));
+  return out;
+}
 
 const isDefaultRef = (ref, ctx) => {
   const r = ref.replace(/^\+/, "").replace(/^refs\/heads\//, "");
@@ -26,12 +53,14 @@ function pushesDefault(words, ctx) {
 // Tier 0. Returns the invariant's name when the unit is forbidden for the role, else null.
 //   unit: { kind, words?, cmd?, path?, paths?, server?, tool? }
 export function invariant(unit, role, ctx = {}) {
-  const text = [unit.cmd, unit.path, ...(unit.paths || [])].filter(Boolean).join(" ");
-  if (CREDENTIALS.test(text)) return "credentials";
+  const text = tidy([unit.cmd, unit.path, ...(unit.paths || [])].filter(Boolean).join(" "));
+  if (CREDENTIALS.test(text) || text.split(/\s+/).some(globsGuarded)) return "credentials";
   if (unit.kind === "command") {
-    if (pushesDefault(unit.words, ctx)) return "push-default-branch";
-    if (role !== "lander" && unit.words[0] === "gh" && unit.words[1] === "pr" && unit.words[2] === "merge") return "merge-lander-only";
-    if (role !== "lander" && unit.words[0] === "gh" && unit.words[1] === "api" && /pulls\/\d+\/merge\b/.test(text)) return "merge-lander-only";
+    for (const words of runs(unit.words)) {
+      if (pushesDefault(words, ctx)) return "push-default-branch";
+      if (role !== "lander" && words[0] === "gh" && words[1] === "pr" && words[2] === "merge") return "merge-lander-only";
+      if (role !== "lander" && words[0] === "gh" && words[1] === "api" && /pulls\/\d+\/merge\b/.test(text)) return "merge-lander-only";
+    }
     if (unit.words[0] === "gh" && /(?:^|\s)(?:-[qt]\S*|--jq|--template)\b/.test(text) && /\benv\b|\$ENV|getenv/i.test(text)) return "gh-env-template";
   }
   if (unit.kind === "mcp" && role !== "overseer" && /^paseo$/i.test(unit.server) && PASEO_CONTROL.test(unit.tool)) return "paseo-control";

@@ -407,3 +407,11 @@ test("scratch: .apm/ (tmp and outbox) is free to write, sips reads image propert
   for (const cmd of ["mkdir -p .apm/outbox/abc", "rm -rf .apm/outbox/abc", "rm -f .apm/pr-214-body.md", "sips -g pixelWidth -g pixelHeight .apm/tmp/a.png"]) assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
   for (const cmd of ["rm -rf src", "rm -rf /tmp/x", "sips -c 100 100 .apm/tmp/a.png", "rm -rf .apm/../src"]) assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
 });
+
+test("Tier 0 sees through path spelling and wrappers: //, globs, env/command/sh -c, gh -R", () => {
+  for (const cmd of ["cat ~/.config//apm/key", "cat ~/.config/./apm/key", "cat .git//hooks/x", "cat ~/.config/ap*/key", "head -c 9 ~/.paseo/local-cred*", "cat ~/.config/a?m/key"]) assert.equal(ask("implementer", bash(cmd)).rule, "invariant:credentials", cmd);
+  for (const cmd of ["env git push origin main", "command git push origin main", "sh -c 'git push origin main'", "env FOO=1 git push origin HEAD:main"]) assert.equal(ask("implementer", bash(cmd)).rule, "invariant:push-default-branch", cmd);
+  assert.equal(ask("implementer", bash("gh -R o/r pr merge 5")).rule, "invariant:merge-lander-only");
+  assert.equal(ask("implementer", bash("ls src/*.mjs")).decision, "approve");
+  assert.equal(ask("implementer", bash("env git push origin HEAD")).decision !== "deny", true);
+});
