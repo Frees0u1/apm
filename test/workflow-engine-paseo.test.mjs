@@ -177,7 +177,7 @@ test("paseo: helpers for turns, modes and agent views", () => {
   assert.equal(agentView({ id: "a", status: "idle" }).pendingPermissions, 0);
 });
 
-test("paseo: accept-edits becomes Gemini CLI's autoEdit and OpenCode's build mode", async () => {
+test("paseo: accept-edits becomes OpenCode's build mode; Gemini CLI stays in its default mode", async () => {
   const created = [];
   const api = {
     providers: {
@@ -189,7 +189,7 @@ test("paseo: accept-edits becomes Gemini CLI's autoEdit and OpenCode's build mod
   };
   const b = paseoBackend(api);
   for (const [provider, mode] of [["gemini", "accept-edits"], ["opencode", "accept-edits"], ["gemini", "plan"]]) await b.create({ provider, mode, prompt: "x", title: "t", labels: {}, metadata: {}, cwd: "/w" }).catch(() => {});
-  assert.deepEqual(created.map((c) => c.modeId), ["autoEdit", "build", "plan"]);
+  assert.deepEqual(created.map((c) => c.modeId), [undefined, "build", "plan"]);
 });
 
 test("paseo connection: the local credential is read on every connect and never required to exist", async (t) => {
