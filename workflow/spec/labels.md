@@ -14,7 +14,7 @@ No spaces around the colon. These are conventions for the kit's labels; a reposi
 
 ## Groups
 
-Every label has a `group`. The kit finds labels by group, never by name: only the seven state names and the two verdict names are fixed. The group decides what the kit does with a label and which rule `labels check` applies.
+Every label has a `group`. The kit finds labels by group, never by name: only the seven state names, the two verdict names, and `Manual` are fixed. The group decides what the kit does with a label and which rule `labels check` applies.
 
 | Group | Values in the default set | The kit | Rule |
 |---|---|---|---|
@@ -31,7 +31,7 @@ Every label has a `group`. The kit finds labels by group, never by name: only th
 
 The kit reserves:
 
-- the seven state names and the two verdict names;
+- the seven state names, the two verdict names, and `Manual`;
 - the groups it interprets: `state`, `priority`, `size`, `mode`, `source`, `verdict`;
 - `<!-- apm:… -->` comment markers.
 

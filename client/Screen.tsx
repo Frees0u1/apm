@@ -976,10 +976,20 @@ function PrCardBody({ pr }: { pr: Pr }) {
   const approveOwn = useRpc(selfApprovePr);
   const accept = useRpc(acceptDesign);
   const manualToggle = useRpc(toggleManual);
+  const setPrManual = (manual: boolean) =>
+    qc.setQueryData<{ prs: Pr[]; errors: RepoError[]; overseers: { repo: string; agentId: string }[] }>(["apm", "prs"], (d) =>
+      d && { ...d, prs: d.prs.map((x) => (keyOf(x) === keyOf(pr) ? { ...x, manual } : x)) });
   const manualMut = useMutation({
     mutationFn: (manual: boolean) => manualToggle({ repo: pr.repo, kind: "pr", number: pr.number, manual }),
+    onMutate: async (manual) => {
+      await qc.cancelQueries({ queryKey: ["apm", "prs"] });
+      setPrManual(manual);
+    },
     onSuccess: (_, manual) => toast.show(manual ? `Took over PR #${pr.number} manually` : `Handed PR #${pr.number} back to APM`, { variant: "success" }),
-    onError: (e, manual) => toast.error(`Couldn't ${manual ? "take over" : "hand back"} PR #${pr.number}. ${msg(e)}`),
+    onError: (e, manual) => {
+      setPrManual(!manual);
+      toast.error(`Couldn't ${manual ? "take over" : "hand back"} PR #${pr.number}. ${msg(e)}`);
+    },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
       void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
@@ -1851,7 +1861,7 @@ function ManualBadge() {
   const { c } = useUi();
   const tone = useTone()(MANUAL_FAMILY);
   return (
-    <View accessibilityLabel="Manual mode: maintainer-managed"
+    <View accessible accessibilityLabel="Manual mode: maintainer-managed"
       style={{ flexDirection: "row", alignItems: "center", gap: 4, borderWidth: 1, borderColor: tone?.border ?? c.border, backgroundColor: tone?.chip ?? c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
       <Icon name="Hand" size={11} color={tone?.dot ?? c.foreground} />
       <Text style={{ fontSize: 11, fontWeight: "600", lineHeight: 16, color: tone?.muted ?? c.foreground }}>Manual</Text>

@@ -306,7 +306,11 @@ export async function setManual(repo: string, kind: "issue" | "pr", number: numb
       await gh([itemKind, "edit", String(n), "-R", repo, "--add-label", MANUAL_LABEL]);
     } catch (e) {
       if (!/not found|does not exist/i.test(String((e as Error).message))) throw e;
-      await gh(["label", "create", MANUAL_LABEL, "--color", MANUAL_LABEL_DEF.color, "--description", MANUAL_LABEL_DEF.description, "-R", repo, "--force"]);
+      try {
+        await gh(["label", "create", MANUAL_LABEL, "--color", MANUAL_LABEL_DEF.color, "--description", MANUAL_LABEL_DEF.description, "-R", repo]);
+      } catch (ce) {
+        if (!/already exists/i.test(String((ce as Error).message))) throw ce;
+      }
       await gh([itemKind, "edit", String(n), "-R", repo, "--add-label", MANUAL_LABEL]);
     }
   };
@@ -326,7 +330,7 @@ export async function setManual(repo: string, kind: "issue" | "pr", number: numb
   const [config, me, pr] = await Promise.all([
     repoWorkflow(repo).then((r) => r.workflow),
     whoami(),
-    ghJson<{ labels: Label[]; headRefName?: string; body?: string; author: { login: string } }>(
+    ghJson<{ labels: Label[]; headRefName?: string; body?: string; author: { login: string } | null }>(
       ["pr", "view", String(number), "-R", repo, "--json", "labels,headRefName,body,author"],
     ),
   ]);
@@ -335,9 +339,12 @@ export async function setManual(repo: string, kind: "issue" | "pr", number: numb
   }
   const owner = repo.split("/")[0];
   const people = [me, ...config.maintainers.map((m) => (m === "@owner" ? owner : m))].map((m) => m.toLowerCase());
-  const trusted = people.includes(pr.author.login.toLowerCase());
+  const login = pr.author?.login?.toLowerCase() ?? "";
+  const trusted = Boolean(login) && people.includes(login);
   const linked = prLinkedIssues(repo, pr.headRefName ?? "", trusted ? pr.body ?? "" : "", config.branchPrefix);
-  await Promise.all(linked.map((n) => removeLabel("issue", n).catch(() => {})));
+  await Promise.all(linked.map((n) => removeLabel("issue", n).catch((e) => {
+    if (!/not found|could not resolve/i.test(String((e as Error).message))) throw e;
+  })));
   return { manual };
 }
 

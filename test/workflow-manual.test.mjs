@@ -13,7 +13,7 @@ import { pendingReviewJobs } from "../workflow/lib/engine/delivery.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
-import { adoptOrphans, enqueueJobs, maintainerJobs, readQueue, readyFromSnapshot, stopManualWork, tick } from "../workflow/lib/engine/tick.mjs";
+import { adoptOrphans, enqueueJobs, fill, githubSignals, maintainerJobs, readQueue, readyFromSnapshot, stopManualWork, tick } from "../workflow/lib/engine/tick.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const repoExample = fs.readFileSync(path.join(KIT_ROOT, "..", ".github", "apm.example.yml"), "utf8");
@@ -210,4 +210,27 @@ test("stopManualWork & tick: cancels active non-forced run when Manual is added,
   // Non-forced queued job on Manual #7 was refused and dropped from the queue.
   assert.equal(readQueue(dir).length, 0);
   assert.ok(res.refused.some((r) => r.job.issue === 7 && r.reasons.some((x) => x.includes("manual: #7 is managed manually"))));
+});
+
+test("githubSignals & fill: skips Manual items in scan() and refuses issue-only job when linked PR carries Manual", async (t) => {
+  const SHA = "d".repeat(40);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-manual-fill-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const clock = Date.parse("2026-12-06T10:00:00Z");
+  const snap = {
+    v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main",
+    issues: [
+      { number: 5, title: "Normal issue with Manual PR", body: "", labels: [{ name: "Working" }], items: [
+        { body: "Please check", at: "2026-12-06T09:10:00Z", login: "alice", bot: false },
+      ], complete: true },
+    ],
+    prs: [
+      { number: 50, title: "PR 50", isDraft: false, headRefName: "agent/issue-5", headRefOid: SHA, baseRefName: "main", isCrossRepository: false, reviewDecision: "APPROVED", author: { login: "bot" }, labels: [{ name: "PendingReview" }, { name: "Manual" }], comments: [], reviewItems: [{ body: "LGTM", at: "2026-12-06T09:10:00Z", login: "alice", bot: false, approved: true, commit: SHA }], headAt: "2026-12-06T09:00:00Z", complete: true },
+    ],
+  };
+  const engine = { dir, config, repo: "acme/widgets", now: () => clock, gh: {}, dryRun: true };
+  assert.deepEqual(githubSignals(engine, snap), []);
+  const filled = await fill(engine, [{ role: "implementer", issue: 5, phase: "implement" }], snap);
+  assert.equal(filled.admitted.length, 0);
+  assert.ok(filled.refused.some((r) => r.job.issue === 5 && r.reasons.includes("manual: #50 is managed manually")));
 });

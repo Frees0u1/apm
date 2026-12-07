@@ -665,7 +665,13 @@ export async function fill(engine, jobs, snap) {
       }
       job = t.job;
     }
-    const pr = snap && job.pr ? snap.prs.find((p) => p.number === job.pr) ?? null : undefined;
+    const pr = snap
+      ? (job.pr
+          ? snap.prs.find((p) => p.number === job.pr) ?? null
+          : job.issue && engine.config?.branchPrefix
+            ? snap.prs.find((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName) === job.issue) ?? null
+            : null)
+      : undefined;
     const issueNum = job.issue ?? (pr && engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null);
     const issue = snap && issueNum ? snap.issues.find((i) => i.number === issueNum) ?? null : undefined;
     const ctx = gatherAdmitContext(engine.config, engine.dir, { store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, providerStatus });
