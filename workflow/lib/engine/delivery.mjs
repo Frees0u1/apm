@@ -142,9 +142,8 @@ export async function collect(engine, runs) {
       out.push({ run: r.run, to: "reported", source });
       continue;
     }
-    const quota = !stale && (quotaRejection(r.provider, r.delivery?.backendFailure, r.delivery?.idleObservedAt, now, r.quotaRecoveries) ??
-      quotaRejection(r.provider, r.delivery?.backendError, r.delivery?.idleObservedAt, now, r.quotaRecoveries) ??
-      quotaRejection(r.provider, turn?.text, turn?.at, now, r.quotaRecoveries));
+    const quota = quotaRejection(r.provider, r.delivery?.backendFailure, r.delivery?.idleObservedAt, now, r.quotaRecoveries) ??
+      quotaRejection(r.provider, r.delivery?.backendError, r.delivery?.idleObservedAt, now, r.quotaRecoveries);
     if (quota) {
       suspendRun(engine, r, quota, turn);
       out.push({ run: r.run, to: "suspended", pool: quota.pool });

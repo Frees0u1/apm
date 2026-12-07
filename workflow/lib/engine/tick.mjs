@@ -34,10 +34,11 @@ import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree } from "./confine.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, verifierTimeouts } from "./delivery.mjs";
-import { answeredDecisions, markApplied, requestDecision } from "./decisions.mjs";
-import { recordLandings } from "./landing.mjs";
+import { answeredDecisions, dismissRunQuotaDecisions, markApplied, migrateLegacyDecisions, requestDecision } from "./decisions.mjs";
+import { archiveAgents, recordLandings } from "./landing.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { brokerRequests } from "./permissions.mjs";
+import { approvalOf } from "./launcher.mjs";
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
 import { dispatchContinuation, messageId, previousImplementer, quotaRejection, recoveryProviderStatus, resumeSuspended, reusableImplementer, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
@@ -88,7 +89,14 @@ export async function reconcile(engine, runs) {
       // the listed agent's, or collect, send and archive would have nothing to address.
       const adopt = agent?.handle?.agentId && !r.backend?.agentId ? { backend: { ...agent.handle, kind }, startIntent: null, ...(agent.handle.cwd && !r.cwd ? { cwd: agent.handle.cwd } : {}) } : null;
       const providerSessionKey = !r.providerSessionKey && agent?.sessionKey ? { providerSessionKey: agent.sessionKey } : null;
-      if (adopt || providerSessionKey) r = updateRun(engine.dir, r.run, { ...adopt, ...providerSessionKey }, now);
+      if (adopt || providerSessionKey) {
+        r = updateRun(engine.dir, r.run, { ...adopt, ...providerSessionKey }, now);
+        if (adopt) {
+          excludeOutbox(r.cwd);
+          const confined = confineWorktree(engine.config, r, r.cwd);
+          if (confined) appendEvent(engine.dir, { kind: "run.confine", run: r.run, file: confined.file, problems: confined.problems }, now);
+        }
+      }
       // Pending permission requests go through the broker first: what it approves or denies no longer holds the run.
       if (agent && !agent.archived && r.backend?.agentId) {
         const left = await brokerRequests(engine, r, agent, backend);
@@ -257,8 +265,30 @@ export async function stopClosedWork(engine, snap, runsList) {
       }
     }
     transition(engine.dir, r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+    dismissRunQuotaDecisions(engine.dir, r.run, gone, now);
     appendEvent(engine.dir, { kind: "run.cancel", run: r.run, by: "engine", reason: gone }, now);
     out.push({ run: r.run, role: r.role, ref: r.ref, gone });
+  }
+  // Successful implementers may retain their agent for a later revision. Once the target closes outside the lander,
+  // archive those retained sessions too, but only after the same grace used for live work.
+  const archivedTargets = new Set();
+  for (const r of listRuns(engine.dir).filter((run) => !ownsTarget(run) && !run.archived && run.role === "implementer" && run.backend?.agentId && (run.ref?.issue || run.ref?.pr))) {
+    const target = { issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null };
+    const { gone } = openTarget({ role: r.role, ...target }, snap, engine.config);
+    if (!gone) {
+      if (r.goneAt) updateRun(engine.dir, r.run, { goneAt: null }, now);
+      continue;
+    }
+    if (!r.goneAt) {
+      updateRun(engine.dir, r.run, { goneAt: new Date(at).toISOString() }, now);
+      continue;
+    }
+    if (at - Date.parse(r.goneAt) < GONE_GRACE_MS) continue;
+    const key = `${target.issue ?? "-"}:${target.pr ?? "-"}`;
+    if (archivedTargets.has(key)) continue;
+    archivedTargets.add(key);
+    const archived = await archiveAgents(engine, target);
+    if (archived.length) out.push({ runs: archived, role: "implementer", ref: target, gone, archived: true });
   }
   return out;
 }
@@ -318,7 +348,8 @@ export function route(engine, runs) {
     const opt = d.answer.option.toLowerCase();
     if (r && (opt === "resume" || opt === "restart")) {
       if (d.key?.startsWith(`run:${r.run}:quota:`)) {
-        if (r.state !== "suspended" || !r.suspension) {
+        const restartWasApplied = r.state === "cancelled" && /^quota run restarted by /.test(r.note ?? "");
+        if ((!restartWasApplied && r.state !== "suspended") || (!r.suspension && !restartWasApplied)) {
           markApplied(engine.dir, d.id, "ignored-stale-quota-decision", now);
           continue;
         }
@@ -330,7 +361,12 @@ export function route(engine, runs) {
         } else {
           const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id, freshAgent: true });
           delete job.handoffFrom;
-          transition(engine.dir, r.run, "cancelled", { note: `quota run restarted by ${d.answer.by || "maintainer"}` }, now);
+          enqueueJobs(engine.dir, [job], now); // The decision answer survives a crash before fill() runs.
+          if (r.state === "suspended") transition(engine.dir, r.run, "cancelled", { note: `quota run restarted by ${d.answer.by || "maintainer"}` }, now);
+          else if (r.state !== "cancelled") {
+            markApplied(engine.dir, d.id, "ignored-stale-quota-decision", now);
+            continue;
+          }
           jobs.push(job);
         }
       } else {
@@ -363,16 +399,21 @@ export function readyFromSnapshot(snap, config, runsList = []) {
 }
 
 // Starts one admitted job on the launcher's backend. Returns the run.
-export async function launch(engine, job, decision) {
+export async function launch(engine, job, decision, snap = null) {
   const now = engine.now();
   const backend = engine.backends[engine.launcher.backend];
-  const record = newRun({
+  let record = newRun({
     repo: engine.repo, issue: job.issue, pr: job.pr, role: job.role, phase: decision.job.phase, attempt: job.attempt ?? 1,
     provider: decision.provider, model: decision.model, thinking: decision.thinking, permission: decision.permission, profile: engine.store?.active?.() ?? null,
     startedBy: { kind: "engine", cause: job.cause ?? null }, backend: { kind: backend.kind },
   }, now);
   createRun(engine.dir, record, now);
   transition(engine.dir, record.run, "starting", {}, now);
+  const targetPr = job.pr ? snap?.prs.find((pr) => pr.number === job.pr) : null;
+  if (targetPr) record = updateRun(engine.dir, record.run, {
+    targetHead: targetPr.headRefOid ?? null,
+    ...(job.role === "lander" ? { targetApproval: approvalOf(targetPr, engine.config.maintainers)?.sha ?? null } : {}),
+  }, now);
   try {
     const built = await engine.launcher.build(job, decision, record);
     const policy = sessionPolicy(engine.config, decision, record.role);
@@ -458,8 +499,14 @@ export function editQueue(dir, edit) {
 export function enqueueJobs(dir, jobs, now = Date.now()) {
   if (!jobs.length) return readQueue(dir);
   return editQueue(dir, (q) => {
-    const have = new Set(q.map((x) => x.key));
-    return [...q, ...jobs.filter((j) => !have.has(jobKey(j))).map((j) => ({ key: jobKey(j), job: j, at: new Date(now).toISOString(), reasons: [] }))];
+    const next = [...q];
+    for (const job of jobs) {
+      const key = jobKey(job);
+      const at = next.findIndex((entry) => entry.key === key);
+      if (at < 0) next.push({ key, job, at: new Date(now).toISOString(), reasons: [] });
+      else if (job.freshAgent && !next[at].job.freshAgent) next[at] = { ...next[at], job: { ...next[at].job, ...job }, reasons: [] };
+    }
+    return next;
   });
 }
 
@@ -509,7 +556,7 @@ export async function fill(engine, jobs, snap) {
     const ctx = gatherAdmitContext(engine.config, engine.dir, { store: engine.store ?? null, job, now: engine.now(), issue, openIssues: open, providerStatus });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     let d = admit(job, ctx);
-    if (job.role === "implementer" && !job.provider && engine.launcher) {
+    if (job.role === "implementer" && !job.provider && !job.freshAgent && engine.launcher) {
       const previous = previousImplementer(ctx.runs, engine.repo, job);
       if (previous?.sessionPolicy && previous.worktreeKey && previous.backend.kind === engine.launcher.backend) {
         const same = admit({ ...job, provider: previous.provider }, {
@@ -526,7 +573,7 @@ export async function fill(engine, jobs, snap) {
     }
     if (engine.launcher && !engine.dryRun) {
       if (key) done.add(key);
-      const run = await launch(engine, job, d);
+      const run = await launch(engine, job, d, snap);
       out.started.push({ job, run: run.run, state: run.state });
     } else {
       extra[job.role] = (extra[job.role] || 0) + 1;
@@ -699,6 +746,7 @@ async function tickOnce(engine) {
     }
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
+  result.decisionsMigrated = await step("decision-migration", () => migrateLegacyDecisions(engine.dir, started), []);
   // Grants past their `until` are dropped like expired runtime entries.
   await step("grants-prune", () => engine.store?.pruneGrants?.() ?? [], []);
   // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.

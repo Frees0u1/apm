@@ -13,6 +13,7 @@
 // - lastTurn: the final turn's assistant text from the timeline (S3/S5).
 import { createHash } from "node:crypto";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
+import { toPaseo } from "../models.mjs";
 
 export const PASEO_KIND = "paseo";
 const PAGE = 100;
@@ -93,6 +94,21 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     watch(agent.id);
     return agentView(agent, failures.has(agent.id) ? failures.get(agent.id) : undefined);
   };
+  const viewWithHistoricalFailure = async (agent) => {
+    const result = view(agent);
+    // turn_failed is live-only in Paseo 0.18.x. After a missed tick, the agent snapshot may retain only a
+    // generic lastError; timeline error messages are the durable text fallback for the final failed turn.
+    if (result.status !== "error" || failures.has(agent.id)) return result;
+    try {
+      const page = await api.agents.ref(agent.id).timeline.refetch({ direction: "tail", limit: 25, wholeTurns: true });
+      const entries = Array.isArray(page) ? page : page.entries ?? [];
+      const entry = [...entries].reverse().find((item) => item.item?.type === "error" || item.item?.type === "notification" && item.item.level === "error");
+      if (entry) result.lastFailure = { provider: agent.runtimeInfo?.provider ?? null, error: entry.item.message, diagnostic: null, turnId: entry.turnId ?? null };
+    } catch (e) {
+      log(`failure history ${agent.id}: ${e.message}`);
+    }
+    return result;
+  };
   const cached = async (map, key, load) => {
     if (!map.has(key)) map.set(key, load().catch((e) => (map.delete(key), Promise.reject(e))));
     return map.get(key);
@@ -148,6 +164,9 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
 
   return {
     kind: PASEO_KIND,
+    async sessionModeId(target, mode) {
+      return modeOf(toPaseo(target).provider, mode);
+    },
     async create(spec) {
       const model = await modelOf(spec.provider, spec.model);
       const modeId = await modeOf(spec.provider, spec.mode);
@@ -184,14 +203,14 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     // With runs (the engine's reconcile), only those runs' agents, by their apm.run label: a few small lists however
     // many agents the repository has had.
     async list({ labels = {}, runs = null } = {}) {
-      if (!runs) return (await listAgents(labels)).map(view);
+      if (!runs) return Promise.all((await listAgents(labels)).map(viewWithHistoricalFailure));
       const lists = await Promise.all(runs.map((r) => listAgents({ ...labels, "apm.run": r.session?.originRun ?? r.run })));
-      return [...new Map(lists.flat().map((agent) => [agent.id, agent])).values()].map(view);
+      return Promise.all([...new Map(lists.flat().map((agent) => [agent.id, agent])).values()].map(viewWithHistoricalFailure));
     },
     async status(handle) {
       watch(handle.agentId);
       const r = await api.agents.ref(handle.agentId).refresh();
-      return r?.agent ? view(r.agent) : null;
+      return r?.agent ? viewWithHistoricalFailure(r.agent) : null;
     },
     async lastTurn(handle) {
       const page = await api.agents.ref(handle.agentId).timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
@@ -204,7 +223,7 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     },
     async reload(handle) {
       const result = await api.agents.ref(handle.agentId).reload();
-      return result?.agent ? view(result.agent) : null;
+      return result?.agent ? viewWithHistoricalFailure(result.agent) : null;
     },
     async send(handle, text, options) {
       await api.agents.ref(handle.agentId).send(text, options);

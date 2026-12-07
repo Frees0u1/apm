@@ -63,3 +63,24 @@ test("decisions: open once per situation, answer with a listed option, apply onc
   assert.throws(() => decisions.requestDecision(dir, { key: "k", question: "q?", options: [{ id: "A", label: "x" }, { id: "a", label: "y" }] }), /must differ/);
   assert.deepEqual(readEvents(dir, { kind: "decision.answer" }).map((e) => [e.id, e.option, e.by]), [["d-1", "A", "alice"]]);
 });
+
+test("decisions: one-time A/B/C migration preserves answers and removes legacy choices", (t) => {
+  const dir = tmp(t);
+  const legacy = (key) => decisions.requestDecision(dir, {
+    key, question: `${key}?`, options: [{ id: "A", label: "retry" }, { id: "B", label: "ask the maintainer" }, { id: "C", label: "drop it" }], run: key,
+  }, T0).decision;
+  const open = legacy("old-open");
+  const retry = legacy("old-retry");
+  const ask = legacy("old-ask");
+  const drop = legacy("old-drop");
+  decisions.decide(dir, retry.id, "A", { by: "alice", now: T0 + 1 });
+  decisions.decide(dir, ask.id, "B", { by: "alice", now: T0 + 1 });
+  decisions.decide(dir, drop.id, "C", { by: "alice", now: T0 + 1 });
+
+  assert.deepEqual(decisions.migrateLegacyDecisions(dir, T0 + 2).sort(), [open.id, retry.id, ask.id, drop.id].sort());
+  assert.deepEqual(decisions.readDecision(dir, open.id).options.map((option) => option.id), ["resume", "restart"]);
+  assert.equal(decisions.readDecision(dir, retry.id).answer.option, "resume");
+  assert.equal(decisions.readDecision(dir, ask.id).status, "open");
+  assert.equal(decisions.readDecision(dir, drop.id).status, "dismissed");
+  assert.deepEqual(decisions.migrateLegacyDecisions(dir, T0 + 3), [], "the migration is idempotent");
+});

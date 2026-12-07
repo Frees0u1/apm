@@ -17,7 +17,7 @@ import { activeOverseer, editOverseer, readOverseer } from "../overseer.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { runtimeGates } from "./admit.mjs";
-import { describeDecision, markBriefed, openDecisions } from "./decisions.mjs";
+import { answeredDecisions, describeDecision, markApplied, markBriefed, openDecisions, requestDecision } from "./decisions.mjs";
 import { NO_ISSUE_KEY, workspaceTitle } from "./backend.mjs";
 import { toPaseo } from "./models.mjs";
 import { kitReadPaths } from "../skills.mjs";
@@ -200,25 +200,47 @@ export async function answerOverseerPermission(engine, requestId, answer, { by, 
 
 // Deliver open decisions to the existing overseer. A provider wait keeps the same owner and pending decisions.
 export async function briefOverseer(engine) {
-  const open = openDecisions(engine.dir).filter((decision) => decision.notifyOverseer !== false);
-  if (!open.length) return null;
   const backend = engine.backends?.[engine.launcher?.backend];
   if (!backend) return null;
   const now = engine.now();
-  const lock = readOverseer(engine.dir);
+  let lock = readOverseer(engine.dir);
+  for (const decision of answeredDecisions(engine.dir).filter((item) => item.key?.startsWith("overseer:quota:") && !item.run)) {
+    if (decision.answer.option === "resume") {
+      editOverseer(engine.dir, (cur) => ({ ...cur, quota: cur.quota ? { ...cur.quota, manualRequested: true } : null }), now);
+      markApplied(engine.dir, decision.id, "resume-overseer", now);
+    } else if (decision.answer.option === "restart") {
+      if (lock?.agent?.agentId) {
+        try {
+          await backend.archive({ kind: lock.agent.kind, agentId: lock.agent.agentId });
+        } catch {
+          continue;
+        }
+      }
+      editOverseer(engine.dir, (cur) => ({ ...cur, agent: null, briefIntent: null, quota: null }), now);
+      markApplied(engine.dir, decision.id, "restart-overseer", now);
+    } else markApplied(engine.dir, decision.id, "ignored", now);
+    lock = readOverseer(engine.dir);
+  }
+  const open = openDecisions(engine.dir).filter((decision) => decision.notifyOverseer !== false);
+  if (!open.length) return null;
   const found = await findOverseer(engine, backend, now);
   if (found) found.view = { ...found.view, pendingPermissions: await brokerOverseer(engine, found, backend) };
   const currentProvider = found && !found.isClaim && lock?.agent?.agentId === found.handle.agentId ? lock.agent.provider ?? null : null;
   const priorQuota = lock?.quota?.agentId === found?.handle.agentId ? lock?.quota : null;
   let quota = priorQuota;
-  if (parseTarget(currentProvider).provider === "agy" && !busy(found.view)) {
+  if (currentProvider && !busy(found.view)) {
     const turn = await backend.lastTurn(found.handle);
     const turnKey = turn?.id ?? turn?.at ?? found.view.lastFailure?.turnId ?? found.view.updatedAt ?? null;
-    const rejected = turnKey && turnKey !== priorQuota?.turn && (quotaRejection(currentProvider, found.view.lastFailure, found.view.updatedAt, now, priorQuota?.failures) ?? quotaRejection(currentProvider, found.view.lastError, found.view.updatedAt, now, priorQuota?.failures) ?? quotaRejection(currentProvider, turn?.text, turn?.at, now, priorQuota?.failures));
+    const rejected = turnKey && turnKey !== priorQuota?.turn && (quotaRejection(currentProvider, found.view.lastFailure, found.view.updatedAt, now, priorQuota?.failures) ?? quotaRejection(currentProvider, found.view.lastError, found.view.updatedAt, now, priorQuota?.failures));
     if (rejected) {
       recordQuotaRejection(engine.dir, rejected, now);
-      quota = { ...rejected, turn: turnKey, agentId: found.handle.agentId, observedAt: new Date(now).toISOString() };
+      quota = { ...rejected, turn: turnKey, agentId: found.handle.agentId, observedAt: new Date(now).toISOString(), manualRequested: false };
       editOverseer(engine.dir, (cur) => ({ ...cur, quota }), now);
+      requestDecision(engine.dir, {
+        key: `overseer:quota:${rejected.failures}`, question: `The overseer agent was rejected by ${rejected.pool} quota. Choose how to continue.`,
+        options: [{ id: "resume", label: "Resume this agent" }, { id: "restart", label: "Restart the overseer" }],
+        notifyOverseer: false,
+      }, now);
     }
   }
   const available = overseerAvailability(engine, now);
@@ -231,7 +253,7 @@ export async function briefOverseer(engine) {
     if (intent) editOverseer(engine.dir, (cur) => ({ ...cur, briefIntent: null }), now);
     return null;
   }
-  if (found && ((!intent && busy(found.view)) || (currentProvider && !available(currentProvider)) || (quota && !available(quota.pool)))) {
+  if (found && ((!intent && busy(found.view)) || (currentProvider && !available(currentProvider) && !quota?.manualRequested) || (quota && !quota.manualRequested))) {
     return { waiting: found.handle.agentId };
   }
   if (!found && !available(choice.provider)) return { waiting: null };
@@ -251,7 +273,22 @@ export async function briefOverseer(engine) {
     } else if (intent.sessionKey && found.view.sessionKey !== intent.sessionKey) {
       return { waiting: agentId };
     }
-    await deliverMessage(backend, found.handle, overseerBrief({ repo: engine.repo, rules, decisions: pending, pause, liveRuns }), message.id, Boolean(intent));
+    try {
+      await deliverMessage(backend, found.handle, overseerBrief({ repo: engine.repo, rules, decisions: pending, pause, liveRuns }), message.id, Boolean(intent));
+    } catch (error) {
+      const rejected = currentProvider && quotaRejection(currentProvider, error, now, now, quota?.failures);
+      if (!rejected) throw error;
+      recordQuotaRejection(engine.dir, rejected, now);
+      quota = { ...rejected, turn: message.id, agentId, observedAt: new Date(now).toISOString(), manualRequested: false };
+      editOverseer(engine.dir, (cur) => ({ ...cur, briefIntent: message, quota }), now);
+      requestDecision(engine.dir, {
+        key: `overseer:quota:${rejected.failures}`, question: `The overseer agent was rejected by ${rejected.pool} quota. Choose how to continue.`,
+        options: [{ id: "resume", label: "Resume this agent" }, { id: "restart", label: "Restart the overseer" }],
+        notifyOverseer: false,
+      }, now);
+      return { waiting: agentId };
+    }
+    if (quota?.manualRequested) editOverseer(engine.dir, (cur) => ({ ...cur, briefIntent: null, quota: null }), now);
   } else {
     const previous = lock?.agent?.agentId ?? "none";
     const handle = await backend.create({

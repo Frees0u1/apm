@@ -9,7 +9,7 @@ export function memoryBackend({ kind = "memory" } = {}) {
   let usageReport = { fetchedAt: new Date(0).toISOString(), providers: [] };
   const byRun = (run) => [...agents.values()].find((a) => a.labels["apm.run"] === run);
   const get = (h) => agents.get(typeof h === "string" ? h : h?.agentId);
-  const view = (a) => ({ handle: a.handle, labels: a.labels, status: a.status, pendingPermissions: a.pendingPermissions + a.requests.length, requests: [...a.requests], archived: a.archived, modeId: a.modeId ?? null });
+  const view = (a) => ({ handle: a.handle, labels: a.labels, status: a.status, pendingPermissions: a.pendingPermissions + a.requests.length, requests: [...a.requests], archived: a.archived, modeId: a.modeId ?? null, sessionKey: a.sessionKey ?? null, lastError: a.lastError ?? null, lastFailure: a.lastFailure ?? null });
   return {
     kind,
     agents,
@@ -52,6 +52,8 @@ export function memoryBackend({ kind = "memory" } = {}) {
       if (messageId && sent.some((m) => m.agentId === a.handle.agentId && m.messageId === messageId)) return;
       sent.push({ agentId: a.handle.agentId, text, ...(messageId ? { messageId } : {}) });
       a.status = "running";
+      a.lastError = null;
+      a.lastFailure = null;
     },
     archive(h) {
       const a = get(h);
@@ -79,9 +81,14 @@ export function memoryBackend({ kind = "memory" } = {}) {
       const a = byRun(run);
       a.turns.push({ id: `turn-${++turnSeq}`, text, at });
       a.status = "idle";
+      a.lastError = null;
+      a.lastFailure = null;
     },
-    fail(run) {
-      byRun(run).status = "error";
+    fail(run, error = "backend failure", details = {}) {
+      const a = byRun(run);
+      a.status = "error";
+      a.lastError = error;
+      a.lastFailure = { error, ...details };
     },
     // ask(run): a request the backend cannot describe (counted only); ask(run, request): a Paseo permission request
     // the broker decides. answer(run[, id]): the maintainer answers one in Paseo.

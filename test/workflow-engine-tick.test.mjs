@@ -891,7 +891,7 @@ test("quota rejection on AGY suspends without publishing, releases capacity, and
   const run = (await tick(engine)).started[0].run;
   const original = runs.readRun(dir, run);
   assert.equal(original.provider, "agy:gemini");
-  mem.finish(run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1m0s.", new Date(engine.now()).toISOString());
+  mem.fail(run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1m0s.");
   advance(30_000);
   const held = await tick(engine);
   assert.deepEqual(held.collected, [{ run, to: "suspended", pool: "agy:gemini" }]);
@@ -930,7 +930,7 @@ test("a maintainer can restart a quota-suspended run with a fresh agent without 
   engine.publisher = async () => { published++; return { published: true }; };
   const originalRun = (await tick(engine)).started[0].run;
   const originalAgent = runs.readRun(dir, originalRun).backend.agentId;
-  mem.finish(originalRun, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.", new Date(engine.now()).toISOString());
+  mem.fail(originalRun, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
   await tick(engine);
   const decision = decisions.openDecisions(dir).find((d) => d.run === originalRun);
   decisions.decide(dir, decision.id, "restart", { by: "maintainer", now: engine.now() });
@@ -950,7 +950,7 @@ test("Resume asks again when the quota-suspended agent is gone instead of silent
   const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   const run = (await tick(engine)).started[0].run;
-  mem.finish(run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.", new Date(engine.now()).toISOString());
+  mem.fail(run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
   await tick(engine);
   answerQuota(dir, run);
   mem.byRun(run).archived = true;
@@ -1061,7 +1061,7 @@ test("a second quota rejection after an approved Resume asks the maintainer agai
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   const run = (await tick(engine)).started[0].run;
   const agentId = runs.readRun(dir, run).backend.agentId;
-  mem.finish(run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.", new Date(engine.now()).toISOString());
+  mem.fail(run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
   await tick(engine);
   assert.equal(runs.readRun(dir, run).state, "suspended");
 

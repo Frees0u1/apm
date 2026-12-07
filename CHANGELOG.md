@@ -20,6 +20,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Fixed
 
 - Engine: recognize structured Paseo quota failures across providers, with exact error-message matching as fallback. Quota runs wait for a maintainer's **Resume** or **Restart** choice instead of retrying automatically. Report collection respects active turns and gives delayed reports time to arrive. Compatible implementer follow-ups reuse the existing agent, and an overseer waits through quota or temporary lookup failures. See [session recovery](docs/workflow.md#session-recovery).
+- Engine: migrate saved A/B/C decisions on the first tick after upgrade; resume intact quota-failed sessions, validate PR heads and lander approvals before recovery, and persist fresh Restart jobs before cancelling suspended runs. Provider cooldowns remain isolated by provider pool; cancelled or closed work dismisses its quota prompt.
 
 - Engine: while the webhook listener is up, routine ticks reuse a cached GitHub snapshot younger than 10 minutes (`apm-flow engine tick --snapshot-max-age <sec>`, default 0 = always refresh) instead of sending a GraphQL query every 30 seconds; a webhook delivery or Retry now refreshes only that repository, and hook events (turn, close, permission) nudge only the run's repository.
 - Board: switching or diffing profiles in APM Settings no longer fails with a Zod `nonoptional` validation error when a key is only set in one profile (`apm.profile.diff` and `apm.config.explain` now accept omitted `undefined` values).

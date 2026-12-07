@@ -65,12 +65,17 @@ export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(
     (run.state === "suspended" && run.suspension?.intent),
   );
   return (target, opts) => {
-    const pool = rejections[target] ?? (target === "agy"
-      ? Object.values(rejections).sort((a, b) => b.retryAt - a.retryAt)[0]
-      : null);
+    const provider = parseTarget(target).provider;
+    const names = provider === "agy" && target === "agy"
+      ? Object.keys(rejections).filter((name) => parseTarget(name).provider === "agy")
+      : [target, ...(provider === "agy" ? ["agy"] : [])];
+    const pool = [...new Set(names)].map((name) => rejections[name]).filter((entry) => entry?.retryAt > now).sort((a, b) => a.retryAt - b.retryAt)[0] ?? null;
     if (pool?.retryAt > now) return { available: false, hard: true, resetsAt: pool.retryAt, detail: `provider rejected quota, retry after ${new Date(pool.retryAt).toISOString()}` };
-    const probe = probes.find((run) => run.run !== opts?.resumeRun &&
-      [run.quotaProbe ?? run.suspension.pool, "agy"].includes(target));
+    const probe = probes.find((run) => {
+      if (run.run === opts?.resumeRun) return false;
+      const pool = run.quotaProbe ?? run.suspension.pool;
+      return parseTarget(pool).provider === provider && (target === provider || pool === target);
+    });
     if (probe) return { available: false, hard: true, detail: "waiting for the quota recovery probe" };
     return usage(target, opts) ?? { available: true };
   };
@@ -90,10 +95,18 @@ export async function deliverMessage(backend, handle, text, id, reconcile) {
 // the backend exposed its identity, even if Paseo retained the same outer agent id.
 export async function readyToSend(backend, handle, view, expectedSession = null) {
   const current = view.status === "error" && backend.reload ? await backend.reload(handle) : view;
-  if (!current || current.archived || current.status === "closed" || current.status === "error" ||
+  // A provider quota rejection can leave the agent marked `error` even though its conversation is intact.
+  // Preserve Resume as a user-authorized attempt; only a missing/replaced/archived session proves it is unusable.
+  if (!current || current.archived || current.status === "closed" ||
       current.pendingPermissions || current.activeTurn || current.status === "running" || current.status === "initializing") return false;
   const original = expectedSession ?? view.sessionKey;
   return !original || current.sessionKey === original;
+}
+
+async function sessionModeMatches(backend, run, agent) {
+  if (typeof backend.sessionModeId !== "function") return true;
+  const expected = await backend.sessionModeId(run.provider, run.permission?.mode);
+  return agent.modeId === expected;
 }
 
 export function suspendRun(engine, run, rejection, turn) {
@@ -173,20 +186,46 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
       out.push({ run: run.run, to: "suspended" });
       continue;
     }
-    const intent = hold.intent ?? { id: messageId(run.run, `quota:${hold.failures}`), at: new Date(now).toISOString() };
+    if (!await sessionModeMatches(backend, run, agent)) {
+      requestQuotaChoiceAgain(engine, run, "The original agent's permission mode changed and cannot be safely resumed.", now);
+      out.push({ run: run.run, to: "suspended" });
+      continue;
+    }
+    const continuation = run.session?.job && engine.launcher ? run.session : null;
+    const intent = hold.intent ?? { id: continuation?.messageId ?? messageId(run.run, `quota:${hold.failures}`), at: new Date(now).toISOString() };
+    if (run.role === "verifier" || run.role === "lander") {
+      const pr = snap?.prs.find((item) => item.number === run.ref?.pr);
+      if (!pr || !run.targetHead || pr.headRefOid !== run.targetHead) {
+        requestQuotaChoiceAgain(engine, run, "The PR head changed or cannot be verified; restart to review the current head.", now);
+        out.push({ run: run.run, to: "suspended" });
+        continue;
+      }
+      const approved = pr.reviewItems?.some((review) => review.approved && review.commit === pr.headRefOid &&
+        (!engine.config.maintainers?.length || engine.config.maintainers.includes(review.login)));
+      if (run.role === "lander" && !approved) {
+        requestQuotaChoiceAgain(engine, run, "The PR no longer has maintainer approval for its current head.", now);
+        out.push({ run: run.run, to: "suspended" });
+        continue;
+      }
+    }
     if (!hold.intent) {
       if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) {
-        if (agent.status === "error" || agent.archived || agent.status === "closed") {
+        if (agent.status === "error" || agent.archived || agent.status === "closed" || run.providerSessionKey && agent.sessionKey !== run.providerSessionKey) {
           requestQuotaChoiceAgain(engine, run, "The original agent cannot accept a resume message.", now);
         }
         continue;
       }
       updateRun(engine.dir, run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
     } else if (run.providerSessionKey && agent.sessionKey !== run.providerSessionKey) {
+      requestQuotaChoiceAgain(engine, run, "The provider conversation changed and cannot be safely resumed.", now);
+      out.push({ run: run.run, to: "suspended" });
       continue;
     }
     try {
-      await deliverMessage(backend, run.backend, `Resume APM run ${run.run} after a temporary provider quota error. Continue the original task in this workspace from the current state. Check Git and GitHub for completed side effects before repeating any actions. Finish with the original apm-report for this run.`, intent.id, Boolean(hold.intent));
+      const message = continuation
+        ? `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${(await engine.launcher.build(continuation.job, decision, run)).prompt}`
+        : `Resume APM run ${run.run} after a temporary provider quota error. Continue the original task in this workspace from the current state. Check Git and GitHub for completed side effects before repeating any actions. Finish with the original apm-report for this run.`;
+      await deliverMessage(backend, run.backend, message, intent.id, Boolean(hold.intent || continuation));
     } catch (error) {
       const rejection = quotaRejection(run.provider, error, now, now, hold.failures);
       if (!rejection) throw error;
@@ -249,6 +288,9 @@ export async function dispatchContinuation(engine, run, backend) {
   const agent = await backend.status(run.backend);
   if (!agent || agent.archived || agent.status === "closed") {
     return transition(engine.dir, run.run, "lost", { note: "continuation: original agent no longer exists" }, now);
+  }
+  if (!await sessionModeMatches(backend, run, agent)) {
+    return transition(engine.dir, run.run, "lost", { note: "continuation: original agent permission mode changed" }, now);
   }
   const available = recoveryProviderStatus(engine, now);
   if (!available(run.provider, { startWork: false }).available) return run;

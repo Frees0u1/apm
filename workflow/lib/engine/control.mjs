@@ -4,6 +4,7 @@
 // next tick: the job goes into the durable queue (tick.mjs), where admit() decides when it starts.
 import { ACTIVE_STATES, hasHandle, listRuns, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { appendEvent } from "./store.mjs";
+import { dismissRunQuotaDecisions } from "./decisions.mjs";
 import { editQueue, enqueueJobs } from "./tick.mjs";
 
 // The states a retry starts again from: the run ended without a result the engine could route.
@@ -55,6 +56,7 @@ export async function cancelRun(engine, run, { by, backend = null, note: customN
   }
   const now = engine.now();
   const next = transition(engine.dir, run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by } }, now);
+  dismissRunQuotaDecisions(engine.dir, run, note, now);
   appendEvent(engine.dir, { kind: "run.cancel", run, by, ...(customNote ? { reason: customNote } : {}) }, now);
   return next;
 }
@@ -64,7 +66,9 @@ export async function cancelRun(engine, run, { by, backend = null, note: customN
 // again. When `deferUnreachablePaseo` is true (CLI without a Paseo connection), live Paseo agents are left for the
 // engine's next tick so they are archived instead of left running.
 export async function stopRunsForHardOff(engine, pauseEntry, { backendFor = () => null, store = null, deferUnreachablePaseo = false } = {}) {
-  const live = listRuns(engine.dir).filter(ownsTarget);
+  // A quota-suspended run is already stopped and owns no execution slot. Keep its maintainer decision intact;
+  // expiring the hard-off pause must never turn it into an automatic restart.
+  const live = listRuns(engine.dir).filter((run) => ACTIVE_STATES.includes(run.state));
   const stopped = [];
   const deferred = [];
   const note = `stopped by ${pauseEntry.by}: hard off`;
