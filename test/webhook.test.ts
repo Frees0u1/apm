@@ -92,3 +92,40 @@ test("the listener follows the settings: off stops it, a new port moves it, a ta
     assert.deepEqual(t.hook.status(), { listening: false, address: null, error: null, lastDelivery: null });
   } finally { await t.hook.stop(); }
 });
+
+test("overlapping apply calls serialize without racing or leaking a listener", async () => {
+  const port1 = await freePort();
+  const port2 = await freePort();
+  let settings = settingsSchema.parse({ repos: ["Acme/Web"], webhook: { enabled: true, port: port1, secret: "s3cret" } });
+  let reads = 0;
+  const hook = createWebhook({
+    settings: async () => {
+      reads++;
+      await new Promise((ok) => setTimeout(ok, reads === 1 ? 25 : 0));
+      return settings;
+    },
+    onChange: () => {},
+    now: () => 1000,
+    log: () => {},
+  });
+  try {
+    const first = hook.apply();
+    settings = settingsSchema.parse({ repos: ["Acme/Web"], webhook: { enabled: true, port: port2, secret: "s3cret" } });
+    const second = hook.apply();
+    await Promise.all([first, second]);
+    assert.equal(hook.status().listening, true);
+    assert.equal(hook.status().address, `127.0.0.1:${port2}/apm/webhook`);
+    assert.equal((await fetch(`http://127.0.0.1:${port2}/apm/webhook`)).status, 405);
+    await assert.rejects(fetch(`http://127.0.0.1:${port1}/apm/webhook`));
+  } finally { await hook.stop(); }
+});
+
+test("payloads larger than 2 MB are rejected with 413", async () => {
+  const t = await setup();
+  try {
+    const huge = "x".repeat(2 * 1024 * 1024 + 16);
+    const res = await t.post(huge, "issues", null);
+    assert.equal(res.status, 413);
+    assert.deepEqual(t.changes, []);
+  } finally { await t.hook.stop(); }
+});

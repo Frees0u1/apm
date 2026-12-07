@@ -108,11 +108,15 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [apmRepo, setApmRepo] = useState("");
   const [apmTab, setApmTab] = useState<ApmTab>("status");
   const openApm = (repo: string) => { setApmRepo(repo); setApmTab("status"); setView("apm"); setSettingsOpen(false); };
-  // GitHub webhook deliveries (settings: Webhook): refetch what a delivery may have changed.
+  // GitHub webhook deliveries (settings: Webhook): refetch only when the delivery version advances.
   const [live, setLive] = useState(false);
+  const lastChangeVersion = useRef<number | null>(null);
   useSubscription(boardChanges, {}, (event) => {
     setLive(event.live);
-    if (event.version > 0) for (const k of ["issues", "prs", "summary"]) void qc.invalidateQueries({ queryKey: ["apm", k] });
+    if (lastChangeVersion.current !== null && event.version > lastChangeVersion.current) {
+      for (const k of ["issues", "prs", "summary"]) void qc.invalidateQueries({ queryKey: ["apm", k] });
+    }
+    lastChangeVersion.current = event.version;
   });
   const prs = usePrs(configured, live ? LIVE_REFRESH_MS : REFRESH_MS);
   // To review cards you can act on: any design review, and code reviews except your own PRs in a repository that
@@ -877,9 +881,12 @@ function Identity({ user }: { user: string }) {
   );
 }
 
-const FIELDS = ["repos", "ghUser", "ghPath", "webhook"] as const;
+const FIELDS = ["repos", "ghUser", "ghPath"] as const;
+const WEBHOOK_FIELDS = ["host", "port", "path", "secret"] as const;
 const CHECKOUT_ERROR = "Check the checkout paths under Agent statistics";
 type Field = (typeof FIELDS)[number];
+type WebhookField = (typeof WEBHOOK_FIELDS)[number];
+type WebhookErrors = Partial<Record<WebhookField, string>>;
 
 // Plugin settings only. Workflow rules are each repository's shared .github/apm.example.yml, shown read-only below them.
 function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void; onDone(): void }) {
@@ -895,6 +902,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
   const [checkoutErrors, setCheckoutErrors] = useState<Record<string, string>>({});
   const checkPaths = useRpc(checkCheckouts);
   const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>({});
+  const [webhookErrors, setWebhookErrors] = useState<WebhookErrors>({});
   const mut = useMutation({
     // Checkout paths for agent statistics are checked first, like repositories (docs/design.md 8.6).
     mutationFn: async (next: Settings) => {
@@ -918,11 +926,22 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
     const parsed = settingsSchema.safeParse({ ...data.settings, repos, ...form.current, requests, webhook, statsCheckouts: cleanCheckouts(checkouts, repos) });
     if (!parsed.success) {
       const next: typeof errors = {};
-      for (const i of parsed.error.issues) next[FIELDS.find((f) => f === i.path[0]) ?? "other"] ??= i.message;
+      const nextWebhook: WebhookErrors = {};
+      for (const i of parsed.error.issues) {
+        if (i.path[0] === "webhook") {
+          const sub = WEBHOOK_FIELDS.find((f) => f === i.path[1]);
+          if (sub) nextWebhook[sub] ??= i.message;
+          else next.other ??= i.message;
+        } else {
+          next[FIELDS.find((f) => f === i.path[0]) ?? "other"] ??= i.message;
+        }
+      }
+      setWebhookErrors(nextWebhook);
       return setErrors(next);
     }
     if (!parsed.data.repos.length) return setErrors({ repos: "Choose at least one repository" });
     setErrors({});
+    setWebhookErrors({});
     mut.mutate(parsed.data);
   };
   const input = (k: "ghUser" | "ghPath", label: string, placeholder: string) => (
@@ -951,7 +970,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
           </SettingsCard>
         </SettingsSection>
         <RequestSettings value={requests} onChange={setRequests} />
-        <WebhookSettings value={webhook} error={errors.webhook} onChange={setWebhook} />
+        <WebhookSettings value={webhook} errors={webhookErrors} onChange={setWebhook} />
         <StatsSettings repos={repos} value={checkouts} errors={checkoutErrors} onChange={(v) => { setCheckouts(v); setCheckoutErrors({}); }} />
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
@@ -967,7 +986,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
 }
 
 // GitHub webhooks: where the listener on this host binds, the signing secret, and whether GitHub has reached it.
-function WebhookSettings({ value, error, onChange }: { value: Settings["webhook"]; error?: string; onChange(v: Settings["webhook"]): void }) {
+function WebhookSettings({ value, errors, onChange }: { value: Settings["webhook"]; errors: WebhookErrors; onChange(v: Settings["webhook"]): void }) {
   const { c } = useUi();
   const read = useRpc(webhookStatus);
   const q = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 5_000 });
@@ -980,11 +999,11 @@ function WebhookSettings({ value, error, onChange }: { value: Settings["webhook"
         <SettingsRow label="Live updates" hint="Listens on this host for GitHub webhooks, so the boards refresh at once instead of every minute. Point GitHub (or your reverse proxy) at the address below; polling stays as a fallback. Saved settings apply within seconds.">
           <Btn kind={value.enabled ? "accent" : "secondary"} label={value.enabled ? "On" : "Off"} a11y="Toggle the webhook listener" onPress={() => fresh({ enabled: !value.enabled })} />
         </SettingsRow>
-        <SettingsInput label="Listen address" initialValue={value.host} placeholder="127.0.0.1" hint="127.0.0.1 accepts this machine only. Use this machine's Tailscale address or 0.0.0.0 when a proxy on another machine forwards here."
+        <SettingsInput label="Listen address" initialValue={value.host} error={errors.host} placeholder="127.0.0.1" hint="127.0.0.1 accepts this machine only. Use this machine's Tailscale address or 0.0.0.0 when a proxy on another machine forwards here."
           onChangeText={(v) => fresh({ host: v })} />
-        <SettingsInput label="Port" initialValue={String(value.port)} placeholder="8787" onChangeText={(v) => fresh({ port: Number(v) || 0 })} />
-        <SettingsInput label="Path" initialValue={value.path} placeholder="/apm/webhook" onChangeText={(v) => fresh({ path: v })} />
-        <SettingsInput label="Secret" initialValue={value.secret} error={error} placeholder="The same secret you give GitHub" hint="Stored in Paseo's settings on this host. Every delivery must be signed with it."
+        <SettingsInput label="Port" initialValue={String(value.port)} error={errors.port} placeholder="8787" onChangeText={(v) => fresh({ port: Number(v) || 0 })} />
+        <SettingsInput label="Path" initialValue={value.path} error={errors.path} placeholder="/apm/webhook" onChangeText={(v) => fresh({ path: v })} />
+        <SettingsInput label="Secret" initialValue={value.secret} error={errors.secret} secureTextEntry placeholder="The same secret you give GitHub" hint="Stored in Paseo's settings on this host. Every delivery must be signed with it."
           onChangeText={(v) => fresh({ secret: v })} />
         <SettingsRow label="Status"><Text style={{ flexShrink: 1, fontSize: 13, color: s?.error ? c.statusDanger : c.foregroundMuted }}>{state}</Text></SettingsRow>
       </SettingsCard>

@@ -455,4 +455,4 @@ export const boardChanges = defineSubscription({ name: "apm.board.changes", inpu
 // What the settings panel shows under the webhook fields: whether the listener is up and when GitHub last reached it.
 export const webhookStatus = defineRpc({ name: "apm.webhook.status", input: z.object({}), output: z.object({ listening: z.boolean(), address: z.string().nullable(), error: z.string().nullable(), lastDelivery: z.number().nullable() }) });
 // Refreshes the Requests list and syncs submitted issues' type, GitHub status and APM state from GitHub.
-export const refreshRequests =defineRpc({ name: "apm.requests.refresh", input: z.object({}), output: z.object({ ok: z.literal(true) }) });
+export const refreshRequests = defineRpc({ name: "apm.requests.refresh", input: z.object({}), output: z.object({ ok: z.literal(true) }) });

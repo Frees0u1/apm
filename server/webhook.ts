@@ -38,10 +38,12 @@ export function createWebhook(deps: WebhookDeps) {
   let error: string | null = null;
   let address: string | null = null;
   let lastDelivery: number | null = null;
-  let closing = Promise.resolve();
+  // Serialize start/restart/stop transitions so overlapping settings updates cannot race and leak a server.
+  let queue: Promise<void> = Promise.resolve();
+  const enqueue = (fn: () => Promise<void>) => (queue = queue.then(fn, fn));
 
-  const reply = (res: ServerResponse, code: number, text = "") => {
-    res.writeHead(code, { "content-type": "text/plain", "content-length": Buffer.byteLength(text) });
+  const reply = (res: ServerResponse, code: number, text = "", headers: Record<string, string | number> = {}) => {
+    res.writeHead(code, { "content-type": "text/plain", "content-length": Buffer.byteLength(text), ...headers });
     res.end(text);
   };
 
@@ -57,14 +59,22 @@ export function createWebhook(deps: WebhookDeps) {
   }
 
   async function handle(config: WebhookConfig, req: IncomingMessage, res: ServerResponse) {
-    if (new URL(req.url ?? "/", "http://x").pathname !== config.path) return reply(res, 404);
+    let pathname: string;
+    try {
+      pathname = new URL(req.url ?? "/", "http://x").pathname;
+    } catch {
+      return reply(res, 400, "Bad URL");
+    }
+    if (pathname !== config.path) return reply(res, 404);
     if (req.method !== "POST") return reply(res, 405);
     const body = await readBody(req);
-    if (!body) return reply(res, 413, "Payload too large");
+    if (!body) return reply(res, 413, "Payload too large", { connection: "close" });
     // The secret is the only credential: nothing is read from an unsigned delivery.
-    if (!signatureOk(config.secret, body, req.headers["x-hub-signature-256"] as string | undefined)) return reply(res, 401, "Bad signature");
+    const sig = req.headers["x-hub-signature-256"];
+    if (!signatureOk(config.secret, body, typeof sig === "string" ? sig : undefined)) return reply(res, 401, "Bad signature");
     lastDelivery = deps.now();
-    const event = String(req.headers["x-github-event"] ?? "");
+    const rawEvent = req.headers["x-github-event"];
+    const event = typeof rawEvent === "string" ? rawEvent : "";
     if (event === "ping") return reply(res, 200, "pong");
     if (!WATCHED_EVENTS.has(event)) return reply(res, 202, "Ignored event");
     let repo = "";
@@ -80,46 +90,55 @@ export function createWebhook(deps: WebhookDeps) {
     reply(res, 202, "OK");
   }
 
-  function stop(): Promise<void> {
+  function closeNow(): Promise<void> {
     const old = server;
     server = null;
     running = null;
     address = null;
-    if (old) closing = closing.then(() => new Promise<void>((done) => { old.close(() => done()); old.closeAllConnections(); }));
-    return closing;
+    if (!old) return Promise.resolve();
+    return new Promise<void>((done) => {
+      old.close(() => done());
+      old.closeAllConnections();
+    });
+  }
+
+  function stop(): Promise<void> {
+    return enqueue(closeNow);
   }
 
   // Starts, restarts or stops the listener so it matches the settings; call it again whenever they change.
-  async function apply(): Promise<void> {
-    let config: WebhookConfig;
-    try {
-      config = (await deps.settings()).webhook;
-    } catch (e) {
-      error = (e as Error).message;
-      return;
-    }
-    if (running && same(running, config)) return;
-    await stop();
-    error = null;
-    if (!config.enabled) return;
-    const next = createServer((req, res) => {
-      void handle(config, req, res).catch((e) => {
-        deps.log(`webhook: ${(e as Error).message}`);
-        if (!res.headersSent) reply(res, 500);
+  function apply(): Promise<void> {
+    return enqueue(async () => {
+      let config: WebhookConfig;
+      try {
+        config = (await deps.settings()).webhook;
+      } catch (e) {
+        error = (e as Error).message;
+        return;
+      }
+      if (running && same(running, config)) return;
+      await closeNow();
+      error = null;
+      if (!config.enabled) return;
+      const next = createServer((req, res) => {
+        void handle(config, req, res).catch((e) => {
+          deps.log(`webhook: ${(e as Error).message}`);
+          if (!res.headersSent) reply(res, 500);
+        });
       });
+      next.on("error", (e) => {
+        error = `Cannot listen on ${config.host}:${config.port}: ${(e as Error).message}`;
+        deps.log(`webhook: ${error}`);
+        if (server === next) { server = null; running = null; address = null; }
+      });
+      await new Promise<void>((done) => next.listen(config.port, config.host, done).once("error", () => done()));
+      if (next.listening) {
+        server = next;
+        running = config;
+        address = `${config.host}:${config.port}${config.path}`;
+        deps.log(`webhook: listening on ${address}`);
+      }
     });
-    next.on("error", (e) => {
-      error = `Cannot listen on ${config.host}:${config.port}: ${(e as Error).message}`;
-      deps.log(`webhook: ${error}`);
-      if (server === next) { server = null; running = null; address = null; }
-    });
-    await new Promise<void>((done) => next.listen(config.port, config.host, done).once("error", () => done()));
-    if (next.listening) {
-      server = next;
-      running = config;
-      address = `${config.host}:${config.port}${config.path}`;
-      deps.log(`webhook: listening on ${address}`);
-    }
   }
 
   const status = (): WebhookStatus => ({ listening: !!server?.listening, address, error, lastDelivery });
