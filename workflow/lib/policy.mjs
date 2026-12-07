@@ -68,6 +68,14 @@ const TOOL_RULES = {
   admin: [],
 };
 // What a tool-rule policy denies when it lacks the capability (a deny rule wins over every allow).
+// What no role may do (Tier 0, rules.mjs): the provider's own deny rules say it before the broker is asked. A deny wins
+// over every allow, so no grant or mode lifts them.
+export const TIER0_TOOL_DENY = [
+  ...["main", "master"].flatMap((b) => bash(`git push origin ${b}`, `git push origin HEAD:${b}`, `git push origin +${b}`, `git push origin --delete ${b}`)),
+  ...bash("git push --mirror", "git push --all"),
+  "Read(~/.config/apm/**)", "Read(~/.paseo/local-credential)", "Edit(~/.config/apm/**)", "Write(~/.config/apm/**)",
+  "Read(**/.git/hooks/**)", "Edit(**/.git/hooks/**)", "Write(**/.git/hooks/**)", "Edit(**/.git/config)", "Write(**/.git/config)",
+];
 const TOOL_DENY = { write: ["Edit", "Write", "MultiEdit", "NotebookEdit"], push: bash("git push"), merge: bash("gh pr merge") };
 
 // agy (Antigravity CLI) rules: action(target); a command rule matches word by word from the start, a regex rule the
@@ -179,7 +187,7 @@ export function compile(config, role, provider, vars = {}) {
   }
   const apmRule = (c) => (provider === "agy" ? `command(apm-flow ${c})` : `Bash(apm-flow ${c}:*)`);
   const allowRaw = [...known.flatMap((c) => table[c] || []), ...apm.allow.map(apmRule)];
-  const denyRaw = [...(provider === "agy" ? [] : Object.entries(TOOL_DENY).filter(([c]) => !known.includes(c)).flatMap(([, r]) => r)), ...apm.deny.map(apmRule)];
+  const denyRaw = [...(provider === "agy" ? [] : TIER0_TOOL_DENY), ...(provider === "agy" ? [] : Object.entries(TOOL_DENY).filter(([c]) => !known.includes(c)).flatMap(([, r]) => r)), ...apm.deny.map(apmRule)];
   const allow = [...new Set(allowRaw.map((r) => fill(r, vars)).filter(Boolean))];
   const deny = [];
   for (const r of new Set(denyRaw)) {

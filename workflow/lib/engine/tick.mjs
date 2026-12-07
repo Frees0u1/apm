@@ -30,6 +30,8 @@ import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, capacityFor, gatherAdmitContext, runtimeGates } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
 import { requeueStoppedRuns, stopRunsForHardOff } from "./control.mjs";
+import { preapprovedTools } from "../rules.mjs";
+import { confineWorktree } from "./confine.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { recordLandings } from "./landing.mjs";
@@ -321,13 +323,15 @@ export async function launch(engine, job, decision) {
       run: record.run, title: runTitle(record), workspaceTitle: built.workspaceTitle ?? null, cwd: built.cwd, worktree: built.worktree ?? null, worktreeKey: built.worktreeKey ?? null,
       prompt: built.prompt, ...(attachments ? { attachments } : {}), outputSchema: built.outputSchema ?? null,
       provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
-      mode: decision.permission?.mode, labels: runLabels(record), metadata: { "apm.run": record.run, ...(record.repo ? { "apm.repo": record.repo } : {}) }, idempotencyKey: record.run,
+      mode: decision.permission?.mode, preapproved: preapprovedTools(engine.config?.permissions?.rules?.[job.role]), labels: runLabels(record), metadata: { "apm.run": record.run, ...(record.repo ? { "apm.repo": record.repo } : {}) }, idempotencyKey: record.run,
     });
     if (attachments) appendEvent(engine.dir, { kind: "run.handoff", run: record.run, from: job.handoffFrom.run ?? job.handoffFrom.agentId, fromAgentId: job.handoffFrom.agentId, toProvider: decision.provider }, engine.now());
     // cwd: the agent's worktree, where the outbox is read; git never commits it. The backend's, else the launcher's
     // when the run has no worktree of its own (a backend that makes the worktree must return its cwd).
     const cwd = handle.cwd ?? (built.worktree ? null : built.cwd ?? null);
     excludeOutbox(cwd);
+    const confined = confineWorktree(engine.config, record, cwd);
+    if (confined) appendEvent(engine.dir, { kind: "run.confine", run: record.run, file: confined.file, problems: confined.problems }, engine.now());
     return transition(engine.dir, record.run, "running", { backend: { ...handle, kind: backend.kind }, cwd }, engine.now());
   } catch (e) {
     return transition(engine.dir, record.run, "failed", { note: `start failed: ${e.message}` }, engine.now());

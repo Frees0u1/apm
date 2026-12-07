@@ -77,6 +77,11 @@ export const firstRule = (rules, unit) => {
   return null;
 };
 
+// The MCP tools a role's `allow mcp <server>/<tool>` rules name outright (no wildcard), as Paseo's tool policy lists
+// them: the provider then never asks about them (design 7.3). Wildcard rules stay with the broker.
+export const preapprovedTools = (rules) =>
+  [...new Set((rules || []).flatMap((r) => (r.decision === "allow" && /^mcp ([^/*\s]+)\/([^*\s]+)$/.test(r.match) ? [r.match.replace(/^mcp ([^/]+)\/(.+)$/, "mcp__$1__$2")] : [])))];
+
 const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
 const deny = (...m) => m.map((match) => ({ match, decision: "deny" }));
 const READ = ["read-search", "git-read", "gh-read"];

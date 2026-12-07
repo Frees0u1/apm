@@ -86,9 +86,13 @@ export function excludeOutbox(cwd) {
     const file = res.status === 0 ? res.stdout.trim() : "";
     if (!file) return false;
     const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-    if (text.split("\n").some((l) => ["/.apm/", ".apm/", "/.apm", ".apm"].includes(l.trim()))) return false;
+    const have = text.split("\n").map((l) => l.trim());
+    // `.apm/` (outbox, scratch) and the compiled provider settings confine.mjs writes into the worktree.
+    const missing = [["/.apm/", ["/.apm/", ".apm/", "/.apm", ".apm"]], ["/.claude/settings.local.json", ["/.claude/settings.local.json", ".claude/settings.local.json"]], ["/.codebuddy/settings.local.json", ["/.codebuddy/settings.local.json", ".codebuddy/settings.local.json"]]]
+      .filter(([, names]) => !names.some((n) => have.includes(n))).map(([line]) => line);
+    if (!missing.length) return false;
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}/.apm/\n`);
+    fs.appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}${missing.join("\n")}\n`);
     return true;
   } catch {
     return false;

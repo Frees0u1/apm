@@ -326,3 +326,32 @@ test("scratch: excludeOutbox creates <worktree>/.apm/tmp and keeps it out of git
   assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }), "");
   excludeOutbox(dir); // a second call changes nothing and does not fail
 });
+
+test("confine: a run's compiled policy lands in its worktree as the provider's local settings, git-excluded (design 7.3)", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const { confineWorktree } = await import("../workflow/lib/engine/confine.mjs");
+  const { excludeOutbox } = await import("../workflow/lib/engine/delivery.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-confine-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  fs.mkdirSync(path.join(dir, ".claude"));
+  fs.writeFileSync(path.join(dir, ".claude", "settings.local.json"), JSON.stringify({ theme: "x", permissions: { allow: ["Bash(ls:*)"] } }));
+  excludeOutbox(dir);
+  const r = confineWorktree({ commands: { test: "npm test" } }, { role: "implementer", provider: "claude" }, dir);
+  const s = JSON.parse(fs.readFileSync(r.file, "utf8"));
+  assert.equal(s.theme, "x");
+  assert.ok(s.permissions.allow.includes("Bash(ls:*)") && s.permissions.allow.includes("Bash(npm test:*)"));
+  // Tier 0 and the role's missing capabilities are deny rules of the provider itself.
+  for (const rule of ["Bash(git push origin main:*)", "Bash(git push --mirror:*)", "Bash(gh pr merge:*)", "Read(~/.config/apm/**)"]) assert.ok(s.permissions.deny.includes(rule), rule);
+  assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }), "");
+  assert.equal(confineWorktree({}, { role: "implementer", provider: "codex" }, dir), null);
+  const b = confineWorktree({}, { role: "verifier", provider: "codebuddy" }, dir);
+  assert.ok(b.file.endsWith(".codebuddy/settings.local.json"));
+  assert.ok(JSON.parse(fs.readFileSync(b.file, "utf8")).permissions.deny.includes("Edit"));
+});
+
+test("rules: only exact allowed MCP tools are preapproved in Paseo's tool policy", async () => {
+  const { preapprovedTools } = await import("../workflow/lib/rules.mjs");
+  assert.deepEqual(preapprovedTools([{ match: "mcp figma/whoami", decision: "allow" }, { match: "mcp figma/*", decision: "allow" }, { match: "mcp paseo/x", decision: "deny" }, { match: "test", decision: "allow" }]), ["mcp__figma__whoami"]);
+  assert.deepEqual(preapprovedTools(undefined), []);
+});
