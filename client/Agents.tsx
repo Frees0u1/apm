@@ -80,6 +80,9 @@ const SHAPES: Record<AgentProvider, Shape> = {
   claude: { radius: (s) => corners(s / 2, s / 2) },
   codex: { radius: (s) => corners(s * 0.22, s * 0.22) },
   agy: { radius: (s) => corners(s / 2, s * 0.18) },
+  codebuddy: { radius: (s) => corners(s * 0.36, s * 0.36) },
+  opencode: { radius: (s) => corners(s / 2, s * 0.1) },
+  gemini: { radius: (s) => corners(s * 0.18, s / 2) },
   other: { radius: (s) => corners(s / 2, s / 2) },
 };
 const grow = (r: ReturnType<Shape["radius"]>, by: number) =>
@@ -114,6 +117,29 @@ function Face({ provider, size: s, fill }: { provider: AgentProvider; size: numb
           <View style={dot(s, 0.15, 0.32, 0.7, 0.28, 0.14)} />
           <View style={dot(s, 0.3, 0.39, 0.14, 0.14, 0.07, fill)} />
           <View style={dot(s, 0.56, 0.39, 0.14, 0.14, 0.07, fill)} />
+        </>
+      );
+    case "codebuddy": // tall pill eyes and a flat mouth: a chat bubble's calm face
+      return (
+        <>
+          <View style={dot(s, 0.28, 0.28, 0.14, 0.26, 0.07)} />
+          <View style={dot(s, 0.58, 0.28, 0.14, 0.26, 0.07)} />
+          <View style={dot(s, 0.34, 0.68, 0.32, 0.07, 0.035)} />
+        </>
+      );
+    case "opencode": // angle brackets `< >`: two slanted strokes each, as in code
+      return (
+        <>
+          {[[0.2, 0.34, 40], [0.2, 0.5, -40], [0.62, 0.34, -40], [0.62, 0.5, 40]].map(([x, y, deg], i) => (
+            <View key={i} style={{ ...dot(s, x, y, 0.2, 0.07, 0.035), transform: [{ rotate: `${deg}deg` }] }} />
+          ))}
+        </>
+      );
+    case "gemini": // two diamond eyes, like the spark of its logo
+      return (
+        <>
+          <View style={{ ...dot(s, 0.26, 0.33, 0.16, 0.16, 0.02), transform: [{ rotate: "45deg" }] }} />
+          <View style={{ ...dot(s, 0.58, 0.33, 0.16, 0.16, 0.02), transform: [{ rotate: "45deg" }] }} />
         </>
       );
     default:
