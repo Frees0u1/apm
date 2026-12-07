@@ -337,7 +337,7 @@ export async function setManual(repo: string, kind: "issue" | "pr", number: numb
   const people = [me, ...config.maintainers.map((m) => (m === "@owner" ? owner : m))].map((m) => m.toLowerCase());
   const trusted = people.includes(pr.author.login.toLowerCase());
   const linked = prLinkedIssues(repo, pr.headRefName ?? "", trusted ? pr.body ?? "" : "", config.branchPrefix);
-  await Promise.all(linked.map((n) => removeLabel("issue", n)));
+  await Promise.all(linked.map((n) => removeLabel("issue", n).catch(() => {})));
   return { manual };
 }
 

@@ -136,14 +136,25 @@ test("admit: refuses Manual issue/PR unless --force is passed; gatherAdmitContex
   const dForcedPr = admit({ role: "verifier", issue: 42, pr: 99, force: true }, ctxOf({ issue: { number: 42, labels: [], body: "" }, pr: { number: 99, labels: [{ name: "Manual" }] } }));
   assert.equal(dForcedPr.ok, true, dForcedPr.reasons.join("; "));
 
-  // gatherAdmitContext fetches PR labels via gh when pr is not supplied.
+  // gatherAdmitContext fetches PR labels via gh when pr is not supplied, and resolves linked issue via head.ref.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-admit-manual-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const gh = { json: (_cmd, p) => (p.endsWith("/issues/99") ? { number: 99, labels: [{ name: "Manual" }] } : { number: 42, labels: [], body: "" }) };
+  const gh = {
+    json: (_cmd, p) => {
+      if (p.endsWith("/pulls/99")) return { number: 99, labels: [{ name: "Manual" }], head: { ref: "agent/issue-42" } };
+      if (p.endsWith("/pulls/100")) return { number: 100, labels: [], head: { ref: "agent/issue-43" } };
+      if (p.endsWith("/issues/43")) return { number: 43, labels: [{ name: "Manual" }], body: "" };
+      return { number: 42, labels: [], body: "" };
+    },
+  };
   const ctx = gatherAdmitContext(config, dir, { gh, job: { role: "verifier", issue: 42, pr: 99 }, providerStatus: ok });
   const dFromGh = admit({ role: "verifier", issue: 42, pr: 99 }, ctx);
   assert.equal(dFromGh.ok, false);
   assert.ok(dFromGh.reasons.includes("manual: #99 is managed manually"));
+  const ctxLinked = gatherAdmitContext(config, dir, { gh, job: { role: "verifier", pr: 100 }, providerStatus: ok });
+  const dLinked = admit({ role: "verifier", pr: 100 }, ctxLinked);
+  assert.equal(dLinked.ok, false);
+  assert.ok(dLinked.reasons.includes("manual: #43 is managed manually"));
 });
 
 test("stopManualWork & tick: cancels active non-forced run when Manual is added, keeps forced runs, skips orphans", async (t) => {

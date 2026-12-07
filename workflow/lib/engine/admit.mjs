@@ -7,7 +7,7 @@
 //   { ok, provider, model, thinking, permission, reasons[], notes[], paseo, job }
 // where reasons[] lists every gate that refused (all of them, not just the first) and notes[] what the caller should
 // know without refusing (a fallback provider, a thinking level mapped down).
-import { hasManualLabel, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
+import { hasManualLabel, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
 import { conditionMet } from "../config/runtime.mjs";
@@ -179,20 +179,21 @@ export function gatherAdmitContext(config, dir, { store = null, gh = null, job =
   const runs = listRuns(dir);
   const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), run: r.run }));
   const active = activeByRole(runs);
-  let iss = issue;
-  if (iss === undefined && gh && job.issue) {
-    try {
-      iss = gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}`);
-    } catch {
-      iss = null;
-    }
-  }
   let prObj = pr;
   if (prObj === undefined && gh && job.pr) {
     try {
-      prObj = gh.json("api", `repos/{owner}/{repo}/issues/${job.pr}`);
+      prObj = gh.json("api", `repos/{owner}/{repo}/pulls/${job.pr}`);
     } catch {
       prObj = null;
+    }
+  }
+  let iss = issue;
+  const linkedIssue = job.issue ?? (prObj?.head?.ref && config.branchPrefix ? issueFromBranch(config.branchPrefix, prObj.head.ref) : null);
+  if (iss === undefined && gh && linkedIssue) {
+    try {
+      iss = gh.json("api", `repos/{owner}/{repo}/issues/${linkedIssue}`);
+    } catch {
+      iss = null;
     }
   }
   let open = openIssues;
