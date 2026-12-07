@@ -16,15 +16,13 @@ These hold for the **first design review and every revision** of a design draft.
 
 GitHub's attachment upload (`gh pr edit --attach`, `gh pr create --attach`) refuses GitHub App installation tokens: it answers 404, which `gh` reports as "attaching files requires write access to the repository", however many permissions the App has ([cli/cli issue #14309](https://github.com/cli/cli/issues/14309)). Agents that write as a GitHub App (`identity: app`) therefore cannot attach, but every agent can push a branch. So agents put the screenshots on the `pr-assets` branch, after the draft PR exists (its number names the folder):
 
+Write the images under `<worktree>/.apm/tmp/` (git-excluded, no permission asked), then push them with one command:
+
 ```sh
-url=$(git remote get-url origin); d=$(mktemp -d)
-git -C "$d" init -q
-git -C "$d" fetch -q "$url" pr-assets && git -C "$d" checkout -q FETCH_HEAD  # fails the first time, when the branch does not exist yet; carry on
-mkdir -p "$d/pr-<n>" && cp shots/<short sha>-*.png "$d/pr-<n>/"
-git -C "$d" add -A && git -C "$d" commit -qm "[<agent>] Screenshots for PR #<n> at <short sha>"
-git -C "$d" push -q "$url" HEAD:refs/heads/pr-assets  # rejected when another agent pushed first: run the whole block again
-rm -rf "$d"
+apm-flow pr-assets push <n> .apm/tmp/<short sha>-before-tasks.png .apm/tmp/<short sha>-after-tasks.png
 ```
+
+It works in its own temporary clone, copies the files into `pr-<n>/`, commits as `[<agent>] Screenshots for PR #<n>`, pushes to `pr-assets` (creating it the first time, fetching again and retrying when another agent pushed first) and prints the embeddable `?raw=true` URLs. Never write a `mktemp`/`rm -rf` script of your own.
 
 - `pr-assets` holds only screenshots, shares no history with the default branch, is never merged and needs no PR. Never force-push it or touch another PR's folder, and leave folders in place after a merge: closed PRs still show them.
 - Embed each file as `https://github.com/<owner>/<repo>/blob/pr-assets/pr-<n>/<file>?raw=true`, which renders in public and private repositories alike (`raw.githubusercontent.com` links do not render in private ones). Set the body with `gh pr create --body-file <file>` or `gh api -X PATCH repos/<owner>/<repo>/pulls/<n> -F body=@<file>`.

@@ -53,6 +53,8 @@ export const MANIFEST = {
   "merge-lock": e(["read"], ALL, { acquire: e(["state"], ["lander"]), release: e(["state"], ["lander"]) }),
   "pr-label": e(["gh-write"], [...WRITERS, "overseer"]),
   "issue-state": e(["gh-write"], [...WRITERS, "overseer"]),
+  // Screenshots to the pr-assets branch (the design draft's Before/After images); no shell script of the agent's own.
+  "pr-assets": e(["push"], ["implementer"]),
   verdict: e(["gh-write"], ["lander", "overseer"]),
   ci: e(["read", "gh-read"], ALL),
   audit: e(["gh-write"], OVERSEER),

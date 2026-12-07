@@ -42,6 +42,7 @@ import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflo
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
 import { answerOverseerPermission } from "../workflow/lib/engine/overseer.mjs";
+import { pushPrAssets } from "../workflow/lib/prassets.mjs";
 import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
 import { cancelRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
@@ -225,6 +226,9 @@ Work
                                             answer a permission request the broker left to the maintainer; always
                                             writes a grant applied under every profile
   engine ack <key>... [--by <who>]          ack queued signals
+  pr-assets push <pr> <file...> [--agent <name>]
+                                            put screenshots on the pr-assets branch under pr-<pr>/ and print the
+                                            URLs that render inline in the PR description
   pr-label <pr> <Working|PendingDesign|PendingReview|Blocked|none>
                                             set the PR's state label, then its verdict label (Verdict:Pass or
                                             Verdict:Fail only for a verifier report on its current head)
@@ -355,6 +359,7 @@ const FLAGS = {
   decide: { "--note": true, "--by": true },
   "decide list": { "--all": false, "--json": false },
   engine: { "--json": false },
+  "pr-assets push": { "--agent": true },
   "engine broker": { "--paseo": false, "--agent": true, "--json": false },
   "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false },
   "engine status": { "--json": false },
@@ -1652,6 +1657,17 @@ async function main() {
         return process.exit(r.missing.length ? 1 : 0);
       }
       return fail(usageLine);
+    }
+    case "pr-assets": {
+      // Screenshots to the pr-assets branch (design 7.3): apm-flow pr-assets push <pr> <file...> [--agent <name>]
+      if (sub !== "push") fail("pr-assets push <pr> <file...> [--agent <name>]");
+      const [pr, ...files] = positional(2);
+      try {
+        const urls = pushPrAssets({ cwd: process.cwd(), pr: Number(pr), files, agent: option("--agent", process.env.APM_AGENT || "apm"), log: (m) => console.error(m) });
+        return console.log(urls.join("\n"));
+      } catch (e) {
+        fail(e.message);
+      }
     }
     case "pr-label": {
       const { gh, config } = ctx();

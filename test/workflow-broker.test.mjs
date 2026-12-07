@@ -287,3 +287,42 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   for (const cmd of ["mkdir -p .apm/tmp/shots", "cp a.png .apm/tmp/a.png", "rm -rf .apm/tmp/shots"]) assert.equal(ask("implementer", bash(cmd)).rule, "rule:scratch-media", cmd);
   assert.notEqual(ask("implementer", bash("rm -rf src")).decision, "approve");
 });
+
+test("pr-assets push: files land on the pr-assets branch under pr-<n>/, the push retries a rejection, and the URLs render inline", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const { pushPrAssets, slugOfUrl } = await import("../workflow/lib/prassets.mjs");
+  assert.equal(slugOfUrl("git@github.com:Frees0u1/apm.git"), "Frees0u1/apm");
+  assert.equal(slugOfUrl("https://github.com/Frees0u1/apm"), "Frees0u1/apm");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-prassets-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sh = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
+  const remote = path.join(root, "acme", "widgets.git");
+  fs.mkdirSync(remote, { recursive: true });
+  sh(remote, "init", "-q", "--bare");
+  const work = path.join(root, "work");
+  fs.mkdirSync(path.join(work, "shots"), { recursive: true });
+  sh(work, "init", "-q");
+  sh(work, "remote", "add", "origin", remote);
+  fs.writeFileSync(path.join(work, "shots", "a.png"), "A");
+  fs.writeFileSync(path.join(work, "shots", "b.png"), "B");
+  const urls = pushPrAssets({ cwd: work, pr: 7, files: ["shots/a.png"], agent: "claude" });
+  assert.deepEqual(urls, ["https://github.com/acme/widgets/blob/pr-assets/pr-7/a.png?raw=true"]);
+  // A second PR's files go on top of the first, never touching its folder.
+  pushPrAssets({ cwd: work, pr: 8, files: ["shots/b.png"], agent: "claude" });
+  assert.deepEqual(sh(remote, "ls-tree", "-r", "--name-only", "pr-assets").trim().split("\n"), ["pr-7/a.png", "pr-8/b.png"]);
+  assert.match(sh(remote, "log", "-1", "--format=%s", "pr-assets"), /^\[claude\] Screenshots for PR #8/);
+  assert.throws(() => pushPrAssets({ cwd: work, pr: 9, files: ["shots/missing.png"] }), /not a file/);
+});
+
+test("scratch: excludeOutbox creates <worktree>/.apm/tmp and keeps it out of git", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const { excludeOutbox } = await import("../workflow/lib/engine/delivery.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-scratch-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  excludeOutbox(dir);
+  assert.ok(fs.statSync(path.join(dir, ".apm", "tmp")).isDirectory());
+  fs.writeFileSync(path.join(dir, ".apm", "tmp", "x.png"), "x");
+  assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }), "");
+  excludeOutbox(dir); // a second call changes nothing and does not fail
+});

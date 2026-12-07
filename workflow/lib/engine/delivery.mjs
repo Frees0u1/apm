@@ -74,11 +74,14 @@ export function removeOutbox(r) {
   } catch {}
 }
 
+// Also creates the run's scratch directory `<cwd>/.apm/tmp/`: screenshots, a PR body and other temporary files go there
+// (inside the worktree, so no permission is asked, and out of `git status`).
 // Keeps the outbox out of commits in a worktree whose repository predates `/.apm/` in .gitignore: adds `/.apm/` to the
 // repository's info/exclude (shared by its worktrees). Returns whether it changed the file; never throws.
 export function excludeOutbox(cwd) {
   if (!cwd) return false;
   try {
+    fs.mkdirSync(path.join(cwd, ".apm", "tmp"), { recursive: true });
     const res = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], { cwd, encoding: "utf8" });
     const file = res.status === 0 ? res.stdout.trim() : "";
     if (!file) return false;
