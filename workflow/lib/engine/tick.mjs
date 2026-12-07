@@ -23,8 +23,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { conditionMet } from "../config/runtime.mjs";
-import { backlogCandidates, issueFromBranch, marker, modelChoice, pickIssue, STATES } from "../protocol.mjs";
-import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
+import { backlogCandidates, issueFromBranch, marker, pickIssue, STATES } from "../protocol.mjs";
+import { parseTarget, roleProviders } from "../providers.mjs";
 import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, capacityFor, gatherAdmitContext, runtimeGates } from "./admit.mjs";
@@ -54,7 +54,7 @@ const LIVE = ["starting", "running", "waiting"];
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
 const handoffOf = (r) => (r.backend?.agentId ? { kind: r.backend.kind, agentId: r.backend.agentId, run: r.run } : null);
-const escalatedFields = (r) => (r.escalated ? { escalated: true, ...(r.provider ? { provider: r.provider } : {}), ...(r.model ? { model: r.model } : {}), effort: r.thinking ?? null } : {});
+export const escalatedFields = (r) => (r.escalated ? { escalated: true, ...(r.provider ? { provider: r.provider } : {}), ...(r.model ? { model: r.model } : {}), effort: r.thinking ?? null } : {});
 const jobOf = (r, extra = {}) => ({
   role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase,
   ...escalatedFields(r),
@@ -325,41 +325,25 @@ export function latestImplementerRun(runs, { issue = null, pr = null } = {}) {
 }
 
 // Provider, model and effort for an escalated lander: the PR/issue's latest implementer run when its provider is still
-// allowed, otherwise implementer modelChoice for the issue (or models.default for stand-alone PRs).
-export function escalatedLanderTarget(engine, runs, run, snap = null) {
+// allowed; otherwise empty so admit() picks the first available implementer provider and resolves modelChoice.
+export function escalatedLanderTarget(engine, runs, run) {
   const issue = run.ref?.issue ?? run.result?.issue ?? null;
   const pr = run.ref?.pr ?? run.result?.pr ?? null;
-  const implProviders = roleProviders(engine.config, "implementer");
-  const allowed = new Set([...implProviders, ...roleProviders(engine.config, "lander")]);
+  const allowed = new Set([...roleProviders(engine.config, "implementer"), ...roleProviders(engine.config, "lander")]);
   const impl = latestImplementerRun(runs, { issue, pr });
-  if (impl && (!impl.provider || allowed.has(impl.provider))) {
+  if (impl?.provider && allowed.has(impl.provider)) {
     return {
-      ...(impl.provider ? { provider: impl.provider } : {}),
+      provider: impl.provider,
       ...(impl.model ? { model: impl.model } : {}),
       effort: impl.thinking ?? null,
     };
   }
-  const provider = (run.provider && implProviders.includes(run.provider) ? run.provider : implProviders[0]) ?? run.provider ?? null;
-  if (!provider) return {};
-  let p;
-  try {
-    p = resolveProvider(engine.config, provider);
-  } catch {
-    return { provider };
-  }
-  const s = snap ?? readSnapshot(engine.dir);
-  const issueObj = (issue != null && s?.issues?.find((i) => i.number === issue)) || {};
-  const choice = modelChoice(issueObj, p, engine.config.labels || []);
-  return {
-    provider,
-    ...(choice.model ? { model: choice.model } : {}),
-    effort: choice.effort || null,
-  };
+  return {};
 }
 
 // 3. Route: apply the routing table to reported results; lost, no_report and failed runs are retried within the budget
 // or raise a decision request. Each run is routed once (`routed`). Returns { routed, jobs, signals }.
-export function route(engine, runs, snap = null) {
+export function route(engine, runs) {
   const now = engine.now();
   const jobs = [];
   const sigs = [];
@@ -387,7 +371,7 @@ export function route(engine, runs, snap = null) {
           requestDecision(engine.dir, escalateDecision(r, res.summary || ""), now);
           next = "decision";
         } else {
-          const target = escalatedLanderTarget(engine, runs, r, snap);
+          const target = escalatedLanderTarget(engine, runs, r);
           jobs.push({
             role: "lander",
             issue: r.ref?.issue ?? res.issue ?? null,
@@ -844,7 +828,7 @@ async function tickOnce(engine) {
   result.stopped = await step("closed-work", () => stopClosedWork(engine, snap, listRuns(engine.dir)), []);
   result.resumed = await step("resume", () => resumeSuspended(engine, snap, (run, backend) => createAgent(engine, run, backend)), []);
   // 3. Route.
-  const routed = await step("route", () => route(engine, listRuns(engine.dir), snap), { routed: [], jobs: [], signals: [] });
+  const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [] });
   result.routed = routed.routed;
   // A lander's `done`: the merged event, its signal, and the issue's agents archived (landing.mjs).
   result.merged = await step("merged", () => recordLandings(engine, listRuns(engine.dir)), []);

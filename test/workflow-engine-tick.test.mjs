@@ -1230,4 +1230,55 @@ test("tick: lander escalate falls back to implementer modelChoice for stand-alon
     assert.equal(esc.thinking, "high");
   }
 
+  // 4. Fallback without a prior implementer run respects multi-provider quota/pause fallback in admit().
+  {
+    const standalone = { number: 100, title: "Stand-alone PR", isDraft: false, author: { login: "alice" }, headRefName: "feat/y", baseRefName: "main", isCrossRepository: false, headRefOid: "f".repeat(40), labels: [], comments: [], reviewItems: [], complete: true };
+    const { dir, mem, engine, advance } = setup(t, { issues: [], prs: [standalone] });
+    engine.config = { ...config, dispatch: { ...config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: { implementer: ["claude", "codex"], lander: ["codex"] } } };
+    engine.providerStatus = (target) => (target === "claude" ? { available: false, detail: "over quota" } : { available: true });
+    enqueueJobs(dir, [{ role: "lander", issue: null, pr: 100, cause: "approved" }], engine.now());
+    const first = (await tick(engine)).started[0].run;
+    mem.finish(first, report({ role: "lander", issue: null, pr: 100, status: "escalate", next: "escalate", summary: "6 conflicted files" }));
+    advance(30_000);
+    const t2 = await tick(engine);
+    assert.equal(t2.started.length, 1);
+    const esc = runs.readRun(dir, t2.started[0].run);
+    assert.equal(esc.escalated, true);
+    assert.equal(esc.provider, "codex", "falls back to next available implementer provider when first is unavailable");
+  }
+});
+
+test("control: retryRun and requeueStoppedRuns preserve escalated lander target, and escalate without PR opens a decision (#227)", async (t) => {
+  const { retryRun } = await import("../workflow/lib/engine/control.mjs");
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(30, ["PendingReview", "Size:L"])], prs: [bare(60, 30)] });
+  const t0 = engine.now();
+  const esc = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 30, pr: 60, role: "lander", attempt: 2, escalated: true, provider: "claude", model: "opus", thinking: "high", run: "lesc" }, t0), t0);
+  runs.transition(dir, esc.run, "failed", { note: "start failed" }, t0);
+  const retriedJob = retryRun(dir, esc.run, { by: "alice", now: t0 });
+  assert.equal(retriedJob.escalated, true);
+  assert.equal(retriedJob.provider, "claude");
+  assert.equal(retriedJob.model, "opus");
+  assert.equal(retriedJob.effort, "high");
+
+  // Hard-off stop + requeueStoppedRuns preserves escalated target from the run record without modifying STOPPED_RUN.
+  const esc2 = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 30, pr: 61, role: "lander", attempt: 2, escalated: true, provider: "claude", model: "opus", thinking: "high", run: "lesc2" }, t0), t0);
+  runs.transition(dir, esc2.run, "cancelled", { note: "hard off" }, t0);
+  const { queued } = requeueStoppedRuns(dir, [{ run: "lesc2", role: "lander", phase: "land", issue: 30, pr: 61, attempt: 2, provider: "claude", agentId: null, backendKind: null }], { by: "alice", now: t0 });
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].escalated, true);
+  assert.equal(queued[0].provider, "claude");
+  assert.equal(queued[0].model, "opus");
+  assert.equal(queued[0].effort, "high");
+
+  // Escalate report with no PR raises a decision instead of dropping silently.
+  const noPr = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 30, pr: null, role: "lander", run: "lnopr" }, t0), t0);
+  runs.transition(dir, noPr.run, "starting", {}, t0);
+  runs.transition(dir, noPr.run, "ended", {}, t0);
+  runs.transition(dir, noPr.run, "reported", { result: { v: 1, role: "lander", issue: 30, pr: null, status: "escalate", next: "escalate", needs: null, summary: "no pr" } }, t0);
+  advance(30_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, "lnopr").routed.next, "decision");
+  assert.ok(decisions.openDecisions(dir).some((d) => d.run === "lnopr"));
+  void mem;
+
 });

@@ -5,7 +5,7 @@
 import { ACTIVE_STATES, hasHandle, listRuns, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { appendEvent } from "./store.mjs";
 import { dismissRunQuotaDecisions } from "./decisions.mjs";
-import { editQueue, enqueueJobs } from "./tick.mjs";
+import { editQueue, enqueueJobs, escalatedFields } from "./tick.mjs";
 
 // The states a retry starts again from: the run ended without a result the engine could route.
 export const RETRYABLE = ["failed", "lost", "no_report", "cancelled"];
@@ -109,7 +109,10 @@ export function requeueStoppedRuns(dir, stopped = [], { by, drop = [], now = Dat
     if (dropSet.has(s.run)) dropped.push(s);
     else kept.push(s);
   }
-  const pairs = kept.map((s) => ({ run: s.run, job: continuationJobFromStopped(s) }));
+  const pairs = kept.map((s) => {
+    const prev = readRun(dir, s.run);
+    return { run: s.run, job: { ...continuationJobFromStopped(s), ...(prev ? escalatedFields(prev) : {}) } };
+  });
   let queuedPairs = [];
   if (pairs.length) {
     const targetOf = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}`;
@@ -139,8 +142,7 @@ export function retryRun(dir, run, { by, now = Date.now() }) {
   if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
   if (!RETRYABLE.includes(r.state)) throw Object.assign(new Error(`run ${run} is ${r.state}; only a ${RETRYABLE.join(", ")} run can be retried`), { code: "NOT_RETRYABLE" });
   const handoffFrom = r.backend?.agentId ? { kind: r.backend.kind, agentId: r.backend.agentId, run: r.run } : null;
-  const escalated = r.escalated ? { escalated: true, ...(r.provider ? { provider: r.provider } : {}), ...(r.model ? { model: r.model } : {}), effort: r.thinking ?? null } : {};
-  const job = { role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, continuation: true, ...escalated, ...(handoffFrom ? { handoffFrom } : {}) };
+  const job = { role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, continuation: true, ...escalatedFields(r), ...(handoffFrom ? { handoffFrom } : {}) };
   enqueueJobs(dir, [job], now);
   // Routed, so the engine's own retry budget does not queue it a second time.
   if (!r.routed) updateRun(dir, run, { routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
