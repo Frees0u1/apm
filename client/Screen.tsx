@@ -999,7 +999,7 @@ function WebhookSettings({ value, errors, onChange }: { value: Settings["webhook
         <SettingsRow label="Live updates" hint="Listens on this host for GitHub webhooks, so the boards refresh at once instead of every minute. Point GitHub (or your reverse proxy) at the address below; polling stays as a fallback. Saved settings apply within seconds.">
           <Btn kind={value.enabled ? "accent" : "secondary"} label={value.enabled ? "On" : "Off"} a11y="Toggle the webhook listener" onPress={() => fresh({ enabled: !value.enabled })} />
         </SettingsRow>
-        <SettingsInput label="Listen address" initialValue={value.host} error={errors.host} placeholder="127.0.0.1" hint="127.0.0.1 accepts this machine only. Use this machine's Tailscale address or 0.0.0.0 when a proxy on another machine forwards here."
+        <SettingsInput label="Listen address" initialValue={value.host} error={errors.host} placeholder="127.0.0.1" hint="127.0.0.1 accepts this machine only. Use this machine's private network address or 0.0.0.0 when a proxy on another machine forwards here."
           onChangeText={(v) => fresh({ host: v })} />
         <SettingsInput label="Port" initialValue={String(value.port)} error={errors.port} placeholder="8787" onChangeText={(v) => fresh({ port: Number(v) || 0 })} />
         <SettingsInput label="Path" initialValue={value.path} error={errors.path} placeholder="/apm/webhook" onChangeText={(v) => fresh({ path: v })} />

@@ -125,7 +125,7 @@ export const settingsSchema = z.object({
   statsCheckouts: z.record(z.string(), z.string()).default({}),
   // GitHub webhooks (docs/board.md "Live updates"): a listener on this host that GitHub reaches through a reverse
   // proxy or tunnel you run. Off by default; the board then only polls. host 127.0.0.1 accepts local connections only;
-  // use the Tailscale address or 0.0.0.0 when a proxy on another machine forwards to this one.
+  // use this machine's private network address or 0.0.0.0 when a proxy on another machine forwards to this one.
   webhook: z.object({
     enabled: z.boolean().default(false),
     host: z.string().trim().min(1, "Enter an address to listen on").default("127.0.0.1"),
