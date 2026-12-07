@@ -22,21 +22,24 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pickIssue } from "../protocol.mjs";
+import { conditionMet } from "../config/runtime.mjs";
+import { backlogCandidates, issueFromBranch, marker, pickIssue, STATES } from "../protocol.mjs";
+import { parseTarget, roleProviders } from "../providers.mjs";
 import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
-import { admit, gatherAdmitContext } from "./admit.mjs";
+import { admit, capacityFor, gatherAdmitContext, runtimeGates } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
+import { requeueStoppedRuns, stopRunsForHardOff } from "./control.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { recordLandings } from "./landing.mjs";
 import { briefOverseer } from "./overseer.mjs";
 import { brokerRequests } from "./permissions.mjs";
-import { readUsage, refreshQuota, usageProviderStatus } from "./quota.mjs";
-import { ACTIVE_STATES, createRun, hasHandle, listRuns, newRun, readRun, transition, updateRun } from "./runs.mjs";
+import { backlogBudget, readUsage, refreshQuota, usageProviderStatus } from "./quota.mjs";
+import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { readSnapshot, snapshotGh } from "./snapshot.mjs";
-import { appendEvent, ENGINE, locked, QUEUE, readJson, writeJson } from "./store.mjs";
+import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, writeJson } from "./store.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
@@ -126,6 +129,37 @@ export function adoptOrphans(engine, snap, runsList) {
     out.push({ run: record.run, issue: i.number, pr });
   }
   return out;
+}
+
+// Active dispatch-wide pause entry (no provider), or null.
+function activeDispatchPause(store) {
+  if (!store) return null;
+  try {
+    return store.runtime({ kind: "pause" }).find((e) => !e.provider) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Hard off (`pause --now`): while a dispatch-wide hard-off pause is active, every still-live run is archived and
+// cancelled ("stopped by <who>: hard off") and recorded on the pause entry so `resume` can queue it again.
+// If an expired dispatch-wide pause had stopped runs (e.g. from `runtime extend`), requeue them before dropping it so
+// stopped work is never silently lost.
+export async function enforceHardOff(engine) {
+  if (typeof engine.store?.pruneRuntime === "function") {
+    const expired = engine.store.pruneRuntime();
+    const expiredStopped = expired
+      .filter((e) => e.kind === "pause" && !e.provider && Array.isArray(e.stopped) && e.stopped.length)
+      .flatMap((e) => e.stopped);
+    if (expiredStopped.length) requeueStoppedRuns(engine.dir, expiredStopped, { by: "engine", now: engine.now() });
+  }
+  const pause = activeDispatchPause(engine.store);
+  if (!pause?.hard) return [];
+  const { stopped } = await stopRunsForHardOff(engine, pause, {
+    backendFor: (r) => engine.backends?.[r.backend?.kind] ?? null,
+    store: engine.store,
+  });
+  return stopped;
 }
 
 // A live run whose work closed under it (its PR merged or closed, its issue closed) is stopped: it can no longer
@@ -365,6 +399,84 @@ export async function fill(engine, jobs, snap) {
   return out;
 }
 
+// 4b. Backlog promotion: after fill has started ready PendingPick work, promote eligible Backlog issues to PendingPick
+// (with the existing one-line apm:promoted comment) when free implementer capacity and Backlog quota remain. The next
+// tick starts them through the normal admission gates.
+export async function promoteBacklog(engine, snap, filled = null) {
+  if (!snap || engine.dryRun || (!engine.launcher && !engine.promoteGh)) return [];
+  if (!engine.config?.dispatch?.backlog?.enabled) return [];
+  if (!engine.promoteGh && !engine.gh) return [];
+  const now = engine.now();
+  const gates = runtimeGates(engine.store ?? null);
+  if (gates.paused.all) return [];
+
+  const runs = listRuns(engine.dir);
+  const cap = capacityFor(engine.config, "implementer");
+  const activeImpl = activeByRole(runs).implementer || 0;
+  const admittedImpl = (filled?.admitted || []).filter((a) => a.job?.role === "implementer").length;
+  const free = Math.max(0, cap - activeImpl - admittedImpl);
+  if (free <= 0) return [];
+
+  const held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
+  const deferred = new Set();
+  if (engine.store) {
+    const byNumber = new Map(snap.issues.map((i) => [i.number, i]));
+    for (const e of engine.store.runtime({ kind: "defer" })) {
+      const iss = byNumber.get(e.issue);
+      if (iss && conditionMet(e.until, names(iss))) continue;
+      deferred.add(e.issue);
+    }
+  }
+  const snapAt = Date.parse(snap.at) || 0;
+  const backlogNums = new Set(snap.issues.filter((i) => names(i).includes("Backlog")).map((i) => i.number));
+  const justPromoted = new Set(
+    readEvents(engine.dir, { kind: "backlog.promote" })
+      .filter((e) => e.issue && backlogNums.has(e.issue) && Date.parse(e.at) >= snapAt)
+      .map((e) => e.issue),
+  );
+  const skip = new Set([...held, ...deferred, ...justPromoted]);
+
+  // Ready PendingPick work still waiting for a slot keeps Backlog out; dependent, deferred or held issues do not.
+  const admittedIssues = new Set((filled?.admitted || []).filter((a) => a.job?.role === "implementer" && a.job.issue).map((a) => a.job.issue));
+  const remainingReady = readyFromSnapshot(snap, engine.config, runs).filter((i) => !skip.has(i.number) && !admittedIssues.has(i.number));
+  const maxPerRun = engine.config.dispatch.backlog.maxPerRun ?? cap;
+  const room = Math.min(maxPerRun, free - remainingReady.length - justPromoted.size);
+  if (room <= 0) return [];
+
+  const usage = readUsage(engine.dir);
+  let budget = backlogBudget(engine.config, usage, now, { pausedProviders: gates.paused.providers });
+  if (budget.ok && engine.providerStatus) {
+    const avail = roleProviders(engine.config, "implementer").find((t) => {
+      const paused = gates.paused.providers[t] ?? gates.paused.providers[parseTarget(t).provider] ?? null;
+      if (paused) return false;
+      return engine.providerStatus(t, { role: "implementer", land: false, startWork: true })?.available !== false;
+    });
+    if (!avail) budget = { ok: false, note: "no implementer provider available" };
+  }
+  if (!budget.ok) return [];
+
+  const open = new Set(snap.issues.map((i) => i.number));
+  const linked = new Set(snap.prs.map((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName)).filter(Boolean));
+  const labeler = typeof engine.gh?.labeler === "function" ? (n) => engine.gh.labeler(n, "Backlog") : () => null;
+  const candidates = backlogCandidates(snap.issues, {
+    open, skip, linked, dependsPattern: engine.config.dependsPattern, catalog: engine.config.labels,
+    issueTypes: engine.config.issueTypes, exclude: engine.config.dispatch.backlog.exclude, trust: engine.config, labeler,
+  }).filter((c) => !c.plan).slice(0, room);
+  if (!candidates.length) return [];
+
+  const writer = typeof engine.promoteGh === "function" ? await engine.promoteGh() : (engine.promoteGh ?? engine.gh);
+  if (!writer) return [];
+  const prefix = engine.config.agentPrefix ? "[apm] " : "";
+  const out = [];
+  for (const c of candidates) {
+    writer.setState(c.issue.number, STATES, "PendingPick");
+    writer.comment(c.issue.number, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; rank inputs: ${c.why}.`);
+    appendEvent(engine.dir, { kind: "backlog.promote", issue: c.issue.number, title: c.issue.title ?? null, why: c.why, quota: budget.note, by: "engine" }, now);
+    out.push({ issue: c.issue.number, title: c.issue.title ?? null, why: c.why, quota: budget.note });
+  }
+  return out;
+}
+
 // Maintainer signals the snapshot shows, as jobs (03 section 3.5, route): an approval lands the PR, feedback revises it,
 // an accepted design draft goes on to implementation, and a reply on a Blocked issue resumes its phase (states.md
 // section 3). One job per signal: none while a run of that role on the target was admitted at or after the signal.
@@ -454,6 +566,7 @@ async function tickOnce(engine) {
   result.snapshot = snap ? { at: snap.at, issues: snap.issues.length, prs: snap.prs.length } : null;
   // 2. Reconcile and collect.
   result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engine.dir)), []);
+  result.hardStopped = await step("hard-off", () => enforceHardOff(engine), []);
   result.timedOut = await step("verifier-timeout", () => verifierTimeouts(engine, listRuns(engine.dir)), []);
   result.collected = await step("collect", () => collect(engine, listRuns(engine.dir)), []);
   result.published = await step("publish", () => publish(engine, listRuns(engine.dir)), []);
@@ -479,9 +592,24 @@ async function tickOnce(engine) {
   result.admitted = filled.admitted.map((a) => ({ job: a.job, provider: a.decision.provider }));
   result.refused = filled.refused;
   result.dropped = filled.dropped ?? [];
-  // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), GitHub signals.
+  // 4b. Backlog promotion: promote eligible Backlog issues when PendingPick leaves free implementer capacity and quota.
+  result.promoted = await step("backlog", () => promoteBacklog(engine, snap, filled), []);
+  // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), dispatch pause notice, GitHub signals.
+  const pauseEntry = activeDispatchPause(engine.store);
+  const liveCount = listRuns(engine.dir).filter((r) => ACTIVE_STATES.includes(r.state)).length;
+  const pauseSignals = pauseEntry ? [{
+    key: `engine:pause:${pauseEntry.id}`,
+    kind: "engine",
+    text: pauseEntry.hard
+      ? `engine is off (hard off by ${pauseEntry.by}${pauseEntry.reason ? `: ${pauseEntry.reason}` : ""}); never resume without the maintainer`
+      : liveCount > 0
+        ? `engine is draining (${liveCount} ${liveCount === 1 ? "run" : "runs"} left, by ${pauseEntry.by}${pauseEntry.reason ? `: ${pauseEntry.reason}` : ""}); never resume without the maintainer`
+        : `engine is off (since ${pauseEntry.at} by ${pauseEntry.by}${pauseEntry.reason ? `: ${pauseEntry.reason}` : ""}); never resume without the maintainer`,
+    ref: null,
+  }] : [];
   const sigs = [
     ...routed.signals,
+    ...pauseSignals,
     ...result.published.filter((p) => p.error && p.failures >= PUBLISH_SIGNAL_AFTER).map((p) => ({ key: `run:${p.run}:publish-failing`, kind: "run", text: `${p.role} report of run ${p.run} could not be published (${p.failures} tries): ${p.error}`, ref: p.ref ?? null })),
     ...filled.admitted.map((a) => ({ key: readyKey(a.job), kind: "ready", text: `${a.job.role} for ${a.job.issue ? `#${a.job.issue}` : `PR #${a.job.pr}`} can start on ${a.decision.provider} (a slot is free)`, ref: { issue: a.job.issue ?? null, pr: a.job.pr ?? null } })),
     ...(await step("github-signals", () => githubSignals(engine, snap), [])),

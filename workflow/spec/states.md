@@ -8,9 +8,9 @@ Every **open** issue carries exactly one state label. A **closed** issue carries
 
 | State | Meaning | Set by |
 |---|---|---|
-| `Backlog` | Recorded and acceptable to schedule; the overseer may promote it on its own (section 1.1) | Maintainers, the overseer and agents filing work |
+| `Backlog` | Recorded and acceptable to schedule; the engine may promote it on its own (section 1.1) | Maintainers, the overseer and agents filing work |
 | `Triage` | A maintainer must decide: whether, what scope, or what next | Issue forms (anyone who files an issue), automations, and agents filing work whose scope needs a decision |
-| `PendingPick` | Ready for an agent to pick up | A maintainer, the overseer (from `Backlog`), a planning agent |
+| `PendingPick` | Ready for an agent to pick up | A maintainer, the engine or overseer (from `Backlog`), a planning agent |
 | `Working` | An agent claimed it and is working | The implementing agent the engine started |
 | `PendingDesign` | A design draft waits on a draft PR | The design agent |
 | `PendingReview` | A PR waits for approval, or a merged change is being verified | The implementing agent |
@@ -46,7 +46,7 @@ stateDiagram-v2
 |---|---|---|
 | open issue | anyone | with `Triage` (the issue forms preset it); maintainers, the overseer and agents may file straight into `Backlog` unless a maintainer must decide; and a native issue type when the repo has types |
 | `Backlog`/`Triage` → `PendingPick` | maintainer, overseer, planner | `apm-flow` or `gh issue edit --add-label PendingPick --remove-label Backlog,Triage` |
-| `Backlog` → `PendingPick` on its own | overseer | `apm-flow promote <n>`, which posts `apm:promoted` (section 1.1) |
+| `Backlog` → `PendingPick` on its own | engine, overseer | engine Backlog step (`backlog.promote` event) or `apm-flow promote <n>`, which posts `apm:promoted` (section 1.1) |
 | → `Working` | implementer | add `Working`, remove every other state; a revise moves its PR to `Working` too |
 | `Working` → `PendingDesign` | design agent | after updating the draft PR description per [design-review.md](design-review.md) and posting `apm:design-review` |
 | `Working` → `PendingReview` | implementer | after `apm-flow ci <pr>` passes on the PR head, then posting `apm:awaiting-approval`; never with red CI. The same after a revise, for the issue and the PR (a revised design draft posts `apm:design-review` and goes back to `PendingDesign` instead). As a safety net, the overseer moves both after a verifier `pass`. Until then the PR is labeled `Working` and is not listed for the maintainer's review (the board lists it once it carries `Verdict:Pass`, a verifier pass on its current head); if its agent dies there, the issue stays `Working` and the engine's run timeout recovers it like any stalled run |
@@ -62,15 +62,15 @@ stateDiagram-v2
 
 ### 1.1 Picking from Backlog
 
-When `PendingPick` has nothing dispatchable and there is capacity, the overseer picks from `Backlog` through `apm-flow pool`. The choice is mechanical, from labels, body and the state files only.
+When `PendingPick` has no ready work left for the free implementer capacity, the engine picks from `Backlog` after `fill` (and `apm-flow pool` / `apm-flow promote` expose the same ranking for manual use). The choice is mechanical, from labels, body and the state files only.
 
-Only an overseer session does this: the engine never promotes, and an overseer agent the engine starts is woken only for decisions. With no maintainer-led overseer session, `Backlog` waits; moving promotion into the engine is a follow-up.
+The engine promotes eligible `Backlog` issues to `PendingPick` (never while paused or drained) and posts the one-line `<!-- apm:promoted -->` comment with the bot identity, recording each promotion as a `backlog.promote` event in `events.jsonl` (shown in `apm-flow status` and the APM panel). The next tick starts them through the normal admission gates.
 
 An issue qualifies when it is open in `Backlog`, has no `defer` or `hold` runtime entry, does not depend on an open issue (`dependsPattern`), has a native type when `issueTypes` is set, carries no label in `dispatch.backlog.exclude`, and no open PR is linked to it (branch `<branchPrefix><n>`). It must also be trusted: opened by a maintainer or, with `identity: app`, a bot account, or else the latest `labeled: Backlog` event on it was made by one of them. A stranger who files straight into `Backlog` (or labels it so) is never picked. An issue with the largest size label (the last `size` label in the catalog) is not implemented: the overseer starts a planner to split it (`apm-flow start planner <n>`), which counts against the cap.
 
 Candidates are ranked by priority (catalog order, none last), then type (`issueTypes` order), then size (smaller first), then age (lowest number first). Code: `backlogCandidates` in [`protocol.mjs`](../lib/protocol.mjs).
 
-Budget: at most `dispatch.maxImplementers` running, at most `dispatch.backlog.maxPerRun` promoted per run (default: the cap), and only while some implementer provider's Paseo usage is below `dispatch.backlog.quotaPercent` (default 70, under `quota.pausePercent`), so work in flight keeps headroom. With the quota guard off or the usage unknown, only the cap applies, and `apm-flow pool` says so. `dispatch.backlog.enabled: false` turns it off.
+Budget: at most `dispatch.capacity.implementer` (defaulting to `dispatch.maxImplementers`) running, at most `dispatch.backlog.maxPerRun` promoted per run (default: the cap), and only while some implementer provider's Paseo usage is below `dispatch.backlog.quotaPercent` (default 70, under `quota.pausePercent`), so work in flight keeps headroom. With the quota guard off or the usage unknown, only the cap applies, and `apm-flow pool` says so. `dispatch.backlog.enabled: false` turns it off.
 
 With `quota.startWorkPercent` set, new implementations from PendingPick and automatic Backlog promotions also require a provider below its effective start threshold. Reserved work stays queued; the engine keeps collecting reports and acting on maintainer signals.
 
@@ -89,7 +89,7 @@ An agent comment starts with a marker: an HTML comment on the first line. A comm
 | `<!-- apm:done -->` | lander | yes | Merged and cleaned up ([landing.md](landing.md)) |
 | `<!-- apm:rejected -->` | maintainer, overseer | yes | Closed after `/reject` |
 | `<!-- apm:blocked -->` | people, overseer, planner, the board | no | Manual block before work started |
-| `<!-- apm:promoted -->` | overseer (`apm-flow promote`) | no | Picked from `Backlog` on its own; the line gives the rank inputs |
+| `<!-- apm:promoted -->` | engine, overseer (`apm-flow promote`) | no | Picked from `Backlog` on its own; the line gives the rank inputs |
 | `<!-- apm:report -->` | the engine's publisher, for every worker's report | no | An agent's final report: details, then the `apm-report` block ([report.md](report.md)) |
 | `<!-- apm:note -->` | any agent | no | Any other agent comment |
 

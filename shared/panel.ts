@@ -9,10 +9,19 @@ import { nodeAt, validateValue } from "./config-schema.mjs";
 const ref = z.object({ issue: z.number().nullable().optional(), pr: z.number().nullable().optional() }).nullable();
 const untilSchema = z.union([z.string(), z.object({ labelled: z.string() })]).nullable().optional();
 
+export const stoppedRunSchema = z.object({
+  run: z.string(), role: z.string(), phase: z.string().nullable().optional(),
+  issue: z.number().nullable().optional(), pr: z.number().nullable().optional(),
+  attempt: z.number().optional(), provider: z.string().nullable().optional(),
+  agentId: z.string().nullable().optional(), backendKind: z.string().nullable().optional(),
+});
+export type StoppedRun = z.infer<typeof stoppedRunSchema>;
+
 export const runtimeEntrySchema = z.object({
   id: z.string(), kind: z.enum(["override", "pause", "hold", "defer", "rule"]), at: z.string(), by: z.string(),
   reason: z.string().optional(), until: untilSchema, scope: z.unknown().optional(), key: z.string().optional(), value: z.unknown().optional(),
-  provider: z.string().optional(), issue: z.number().optional(), pr: z.number().optional(), text: z.string().optional(), expired: z.boolean().optional(),
+  provider: z.string().optional(), drain: z.boolean().optional(), hard: z.boolean().optional(), stopped: z.array(stoppedRunSchema).optional(),
+  issue: z.number().optional(), pr: z.number().optional(), text: z.string().optional(), expired: z.boolean().optional(),
 });
 export type RuntimeEntry = z.infer<typeof runtimeEntrySchema>;
 
@@ -44,6 +53,15 @@ export const providerSchema = z.object({
 });
 export type ProviderBlock = z.infer<typeof providerSchema>;
 
+export const promotionSchema = z.object({
+  at: z.string(),
+  issue: z.number(),
+  title: z.string().nullable().optional(),
+  why: z.string(),
+  quota: z.string(),
+});
+export type Promotion = z.infer<typeof promotionSchema>;
+
 // `engine panel --json` (workflow/lib/engine/panel.mjs).
 export const panelSchema = z.object({
   at: z.string(),
@@ -64,6 +82,7 @@ export const panelSchema = z.object({
   providers: z.array(providerSchema),
   queue: z.number(),
   signals: z.number(),
+  promotions: z.array(promotionSchema).default([]),
 });
 export type Panel = z.infer<typeof panelSchema>;
 
@@ -74,7 +93,7 @@ export type HostState = z.infer<typeof hostSchema>;
 // apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
 export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
-  panel: panelSchema.pick({ health: true, stale: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true }).nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
   openDecisions: z.number(),
@@ -105,13 +124,14 @@ export type ConfigView = z.infer<typeof configViewSchema>;
 
 /* ---------- The engine header (06 section 6.3) ---------- */
 
-export const ENGINE_STATES = ["running", "paused", "quota", "stopped", "error", "overseer-missing", "unset"] as const;
+export const ENGINE_STATES = ["running", "draining", "paused", "quota", "stopped", "error", "overseer-missing", "unset"] as const;
 export type EngineState = (typeof ENGINE_STATES)[number];
 export const ENGINE: Record<EngineState, { icon: string; word: string; color: "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted" }> = {
   running: { icon: "Activity", word: "Running", color: "statusSuccess" },
+  draining: { icon: "CirclePause", word: "Draining", color: "statusWarning" },
   paused: { icon: "CirclePause", word: "Paused", color: "statusWarning" },
   quota: { icon: "CirclePause", word: "Paused (quota)", color: "statusWarning" },
-  stopped: { icon: "CircleStop", word: "Stopped", color: "foregroundMuted" },
+  stopped: { icon: "CircleStop", word: "Off", color: "foregroundMuted" },
   error: { icon: "AlertCircle", word: "Engine error", color: "statusDanger" },
   "overseer-missing": { icon: "UserX", word: "Overseer missing", color: "statusWarning" },
   unset: { icon: "CircleHelp", word: "Not set up", color: "foregroundMuted" },
@@ -148,8 +168,19 @@ export function engineHeader(s: EngineStatus, now: number): { state: EngineState
     return { state: "error", line: `${failed ? `last tick failed: ${failed}` : "no tick for three intervals"}${when}` };
   }
   const all = s.pauses.find((e) => !e.provider && !e.expired);
-  if (all && typeof all.until !== "string") return { state: "stopped", line: `dispatch stopped by ${all.by}${all.reason ? ` · ${all.reason}` : ""} · nothing new starts` };
-  if (all) return { state: "paused", line: `paused by ${all.by} ${untilText(all.until, now)}${all.reason ? ` · ${all.reason}` : ""}` };
+  if (all) {
+    const reason = all.reason ? ` · ${all.reason}` : "";
+    const until = typeof all.until === "string" ? ` · ${untilText(all.until, now)}` : "";
+    if (!all.hard && s.counts.runs > 0) {
+      return { state: "draining", line: `draining: ${s.counts.runs} ${s.counts.runs === 1 ? "run" : "runs"} left · by ${all.by}${until}${reason}` };
+    }
+    if (typeof all.until === "string") {
+      return { state: "paused", line: `off since ${clock(all.at, now)} by ${all.by} ${untilText(all.until, now)}${reason}` };
+    }
+    const stoppedCount = all.stopped?.length ?? 0;
+    const stoppedNote = stoppedCount ? ` · ${stoppedCount} stopped ${stoppedCount === 1 ? "run" : "runs"}` : "";
+    return { state: "stopped", line: `off since ${clock(all.at, now)} by ${all.by}${all.hard ? " (hard off)" : ""}${reason}${stoppedNote}` };
+  }
   const allowed = p?.providers.filter((x) => x.allowed) ?? [];
   if (allowed.length && allowed.every((x) => x.pause && !isQuotaPause(x.pause))) {
     const first = allowed[0].pause!;
@@ -338,7 +369,7 @@ export function overrideUntil(choice: OverrideFor, custom: string, now: number):
 export function runtimeWhat(e: RuntimeEntry): string {
   switch (e.kind) {
     case "override": return `${(e.key ?? "").replace(/^dispatch\./, "")} = ${showValue(e.value)}`;
-    case "pause": return e.provider ? `${e.provider} paused` : "dispatch paused";
+    case "pause": return e.provider ? `${e.provider} paused` : e.hard ? "engine off (hard off)" : e.drain ? "engine draining" : "dispatch paused";
     case "defer": return `#${e.issue}`;
     case "hold": return e.pr ? `PR #${e.pr}` : `#${e.issue}`;
     case "rule": return e.text ?? "";

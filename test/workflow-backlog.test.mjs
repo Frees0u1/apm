@@ -90,6 +90,11 @@ test("backlog: Paseo usage below quotaPercent opens Backlog; unknown usage or th
   // No report, or one older than an hour: unknown, so only the cap applies.
   assert.equal(backlogBudget(quotaOn, null, now).ok, true);
   assert.equal(backlogBudget(quotaOn, usage(99), now + 2 * 3600_000).ok, true);
+  // startWorkPercent lower than backlog.quotaPercent tightens the limit; a paused provider is unavailable.
+  const frugal = { ...quotaOn, quota: { ...quotaOn.quota, startWorkPercent: 60 } };
+  assert.equal(backlogBudget(frugal, usage(65), now).ok, false);
+  assert.equal(backlogBudget(frugal, usage(50), now).ok, true);
+  assert.equal(backlogBudget(quotaOn, usage(20), now, { pausedProviders: { claude: "cooldown" } }).ok, false);
 });
 
 test("backlog: config defaults and validation", () => {

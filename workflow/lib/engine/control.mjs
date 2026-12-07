@@ -1,21 +1,51 @@
-// The maintainer's run controls (the board's run sheet, `apm-flow engine cancel|retry`): cancel a live run, retry an
-// ended one. Both are recorded in events.jsonl with who asked. The engine applies a retry at its next tick: the job
-// goes into the durable queue (tick.mjs), where admit() decides when it starts.
-import { ACTIVE_STATES, hasHandle, readRun, transition, updateRun } from "./runs.mjs";
+// The maintainer's run controls (the board's run sheet, `apm-flow engine cancel|retry`, `apm-flow pause --now` /
+// `resume`): cancel a live run, retry an ended one, stop all live runs on hard off, and requeue stopped runs on
+// resume. Both are recorded in events.jsonl with who asked. The engine applies a retry or resumed continuation at its
+// next tick: the job goes into the durable queue (tick.mjs), where admit() decides when it starts.
+import { ACTIVE_STATES, hasHandle, listRuns, readRun, transition, updateRun } from "./runs.mjs";
 import { appendEvent } from "./store.mjs";
-import { enqueueJobs } from "./tick.mjs";
+import { editQueue, enqueueJobs } from "./tick.mjs";
 
 // The states a retry starts again from: the run ended without a result the engine could route.
 export const RETRYABLE = ["failed", "lost", "no_report", "cancelled"];
 
+// Snapshot of a live run recorded on a hard-off pause entry so `resume` can show it and requeue it as a continuation.
+export const stoppedSnapshot = (r) => ({
+  run: r.run,
+  role: r.role,
+  phase: r.phase ?? null,
+  issue: r.ref?.issue ?? null,
+  pr: r.ref?.pr ?? null,
+  attempt: r.attempt ?? 1,
+  provider: r.provider ?? null,
+  agentId: r.backend?.agentId ?? null,
+  backendKind: r.backend?.kind ?? null,
+});
+
+// Continuation job built from a stopped-run snapshot: same workspace and branch (`continuation: true`), next attempt,
+// carrying handoff context when the stopped run had a backend agent.
+export function continuationJobFromStopped(s) {
+  const handoffFrom = s.agentId && s.backendKind ? { kind: s.backendKind, agentId: s.agentId, run: s.run } : null;
+  return {
+    role: s.role,
+    issue: s.issue ?? null,
+    pr: s.pr ?? null,
+    phase: s.phase ?? null,
+    attempt: (s.attempt ?? 1) + 1,
+    cause: s.run,
+    continuation: true,
+    ...(handoffFrom ? { handoffFrom } : {}),
+  };
+}
+
 // Cancels a run that still works (queued, starting, running, waiting): its agent is archived on the backend (when it
 // has one), then the run becomes `cancelled`. An ended, reported or published run is not cancelled, since that would
 // drop its report before routing. An archive failure is noted on the run, never a reason to leave it running.
-export async function cancelRun(engine, run, { by, backend = null }) {
+export async function cancelRun(engine, run, { by, backend = null, note: customNote = null }) {
   const r = readRun(engine.dir, run);
   if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
   if (!ACTIVE_STATES.includes(r.state)) throw Object.assign(new Error(`run ${run} is ${r.state}; only a ${ACTIVE_STATES.join(", ")} run can be cancelled`), { code: "ENDED" });
-  let note = `cancelled by ${by}`;
+  let note = customNote || `cancelled by ${by}`;
   if (backend && hasHandle(r.backend)) {
     try {
       await backend.archive(r.backend);
@@ -25,8 +55,78 @@ export async function cancelRun(engine, run, { by, backend = null }) {
   }
   const now = engine.now();
   const next = transition(engine.dir, run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by } }, now);
-  appendEvent(engine.dir, { kind: "run.cancel", run, by }, now);
+  appendEvent(engine.dir, { kind: "run.cancel", run, by, ...(customNote ? { reason: customNote } : {}) }, now);
   return next;
+}
+
+// Stops every live run for an active hard-off pause entry: archives each agent via `backendFor(r)`, cancels the run
+// with "stopped by <who>: hard off", and records its snapshot on the pause entry in `store` so `resume` can queue it
+// again. When `deferUnreachablePaseo` is true (CLI without a Paseo connection), live Paseo agents are left for the
+// engine's next tick so they are archived instead of left running.
+export async function stopRunsForHardOff(engine, pauseEntry, { backendFor = () => null, store = null, deferUnreachablePaseo = false } = {}) {
+  const live = listRuns(engine.dir).filter((r) => ACTIVE_STATES.includes(r.state));
+  const stopped = [];
+  const deferred = [];
+  const note = `stopped by ${pauseEntry.by}: hard off`;
+  const persistStopped = (snap) => {
+    if (!store) return;
+    store.updateRuntime(pauseEntry.id, (cur) => {
+      const prev = Array.isArray(cur.stopped) ? cur.stopped : [];
+      if (prev.some((x) => x.run === snap.run)) return cur;
+      return { ...cur, stopped: [...prev, snap] };
+    });
+  };
+  for (const r of live) {
+    const backend = backendFor(r) ?? null;
+    if (deferUnreachablePaseo && !backend && r.backend?.kind === "paseo" && r.backend.agentId) {
+      deferred.push(r.run);
+      continue;
+    }
+    try {
+      await cancelRun(engine, r.run, { by: pauseEntry.by, backend, note });
+      const snap = stoppedSnapshot(r);
+      stopped.push(snap);
+      persistStopped(snap);
+    } catch (e) {
+      if (e?.code !== "ENDED") throw e;
+    }
+  }
+  return { stopped, deferred };
+}
+
+// Requeues runs stopped by a hard off as continuations (minus any run ids in `drop`). Continuations replace any
+// non-continuation job already queued for the same role and target so the resumed work keeps `continuation: true` and
+// its `handoffFrom` context. Returns { queued, dropped }.
+export function requeueStoppedRuns(dir, stopped = [], { by, drop = [], now = Date.now() } = {}) {
+  const dropSet = new Set(drop);
+  const kept = [];
+  const dropped = [];
+  for (const s of stopped) {
+    if (dropSet.has(s.run)) dropped.push(s);
+    else kept.push(s);
+  }
+  const pairs = kept.map((s) => ({ run: s.run, job: continuationJobFromStopped(s) }));
+  let queuedPairs = [];
+  if (pairs.length) {
+    const targetOf = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}`;
+    const targets = new Set(pairs.map((p) => targetOf(p.job)));
+    const preserved = new Set();
+    editQueue(dir, (q) => q.filter((x) => {
+      const t = targetOf(x.job);
+      if (!targets.has(t)) return true;
+      // Preserve an existing continuation or a hand-queued job with an explicit provider choice.
+      if (x.job.continuation || x.job.provider) {
+        preserved.add(t);
+        return true;
+      }
+      return false;
+    }));
+    queuedPairs = pairs.filter((p) => !preserved.has(targetOf(p.job)));
+    if (queuedPairs.length) enqueueJobs(dir, queuedPairs.map((p) => p.job), now);
+  }
+  const queued = queuedPairs.map((p) => p.job);
+  if (stopped.length) appendEvent(dir, { kind: "engine.resume", by, requeued: queuedPairs.map((p) => p.run), dropped: dropped.map((s) => s.run) }, now);
+  return { queued, dropped };
 }
 
 // Queues the next attempt of a run that ended without a routable result. Returns the queued job.

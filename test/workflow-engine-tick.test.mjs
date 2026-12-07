@@ -8,6 +8,8 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { assertBackend, runLabels, runTitle, stateFromAgent, workspaceTitle } from "../workflow/lib/engine/backend.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { pause as pauseCmd, resume as resumeCmd } from "../workflow/lib/config/commands.mjs";
+import { requeueStoppedRuns } from "../workflow/lib/engine/control.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as signals from "../workflow/lib/engine/signals.mjs";
@@ -490,4 +492,293 @@ test("tick: a retried worker hands off its prior conversation via forkContext wh
   assert.match(a2.spec.attachments[0].text, /Halfway through editing parser\.mjs/);
   const events = readEvents(dir, { run: r2.run });
   assert.ok(events.some((e) => e.kind === "run.handoff" && e.from === r1 && e.toProvider === "codex"));
+});
+
+test("tick: drain (graceful off) lets live implementer and verifier finish and report, but starts nothing routed (#199)", async (t) => {
+  const openPr = { number: 50, title: "PR 50", isDraft: false, author: { login: "bot" }, headRefName: "agent/issue-11", baseRefName: "main", isCrossRepository: false, headRefOid: "a".repeat(40), labels: [{ name: "PendingReview" }], comments: [], reviewItems: [], complete: true };
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(10, ["PendingPick"]), issue(11, ["PendingReview"]), issue(12, ["PendingPick"])], prs: [openPr] });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-drain-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  engine.store = store;
+
+  // Start implementer (#10) and verifier (PR #50).
+  const t1 = await tick(engine);
+  assert.deepEqual(t1.started.map((s) => s.job.role).sort(), ["implementer", "verifier"]);
+  const imp = t1.started.find((s) => s.job.role === "implementer").run;
+  const ver = t1.started.find((s) => s.job.role === "verifier").run;
+
+  // Graceful off (drain).
+  const p = pauseCmd(store, { by: "alice", reason: "before release" });
+  assert.equal(p.entry.drain, true);
+
+  // Both finish with reports that normally route to verifier and revise.
+  mem.finish(imp, report({ role: "implementer", issue: 10, pr: 51, status: "awaiting-approval", next: "verify", run: imp }));
+  mem.finish(ver, report({ role: "verifier", issue: 11, pr: 50, status: "fail", next: "implementer", head: "a".repeat(40), run: ver }));
+  advance(30_000);
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.errors, []);
+  assert.equal(runs.readRun(dir, imp).state, "reported");
+  assert.equal(runs.readRun(dir, ver).state, "reported");
+  assert.equal(t2.routed.length, 2);
+  // Nothing starts while draining/off — neither #12 nor the routed verifier/revise jobs.
+  assert.deepEqual(t2.started, []);
+  // Routed jobs are preserved in the queue for when the engine resumes.
+  const qRoles = readQueue(dir).map((q) => `${q.job.role}:${q.job.pr}`).sort();
+  assert.deepEqual(qRoles, ["implementer:50", "verifier:51"]);
+  // Engine signal notifies the overseer.
+  assert.ok(signals.pendingSignals(dir).some((s) => s.key === `engine:pause:${p.entry.id}` && /never resume without the maintainer/.test(s.text)));
+});
+
+test("tick: hard off stops and archives live implementer and verifier within one tick, and resume continues both (#199)", async (t) => {
+  const openPr = { number: 50, title: "PR 50", isDraft: false, author: { login: "bot" }, headRefName: "agent/issue-11", baseRefName: "main", isCrossRepository: false, headRefOid: "a".repeat(40), labels: [{ name: "PendingReview" }], comments: [], reviewItems: [], complete: true };
+  const { dir, mem, engine, built, advance } = setup(t, { issues: [issue(10, ["PendingPick"]), issue(11, ["PendingReview"])], prs: [openPr] });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-hardoff-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  engine.store = store;
+
+  // Start implementer (#10) and verifier (PR #50).
+  const t1 = await tick(engine);
+  assert.deepEqual(t1.started.map((s) => s.job.role).sort(), ["implementer", "verifier"]);
+  const [r1, r2] = t1.started.map((s) => s.run);
+
+  // Hard off (`pause --now`).
+  const p = pauseCmd(store, { by: "alice", reason: "release freeze", now: true });
+  assert.equal(p.entry.hard, true);
+  assert.equal(p.entry.drain, false);
+
+  // Within one tick: both are cancelled with "stopped by alice: hard off", archived on the backend, and recorded on the pause entry.
+  advance(30_000);
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.errors, []);
+  assert.equal(t2.hardStopped.length, 2);
+  assert.deepEqual(t2.started, []);
+  for (const id of [r1, r2]) {
+    const r = runs.readRun(dir, id);
+    assert.equal(r.state, "cancelled");
+    assert.equal(r.note, "stopped by alice: hard off");
+    assert.equal(mem.byRun(id).archived, true);
+  }
+  const activeAgents = (await mem.list({ labels: { "apm.repo": "acme/widgets" } })).filter((a) => !a.archived);
+  assert.equal(activeAgents.length, 0);
+
+  const savedPause = store.runtime({ kind: "pause" }).find((e) => e.id === p.entry.id);
+  assert.equal(savedPause.stopped.length, 2);
+
+  // Resume: requeues both as continuations (`continuation: true`), and the next tick starts both.
+  const resumed = resumeCmd(store, { by: "alice" });
+  const stopped = resumed.removed.flatMap((e) => e.stopped || []);
+  const { queued } = requeueStoppedRuns(dir, stopped, { by: "alice", now: engine.now() });
+  assert.equal(queued.length, 2);
+  assert.ok(queued.every((j) => j.continuation === true && j.attempt === 2 && j.handoffFrom?.agentId));
+
+  advance(30_000);
+  const t3 = await tick(engine);
+  assert.deepEqual(t3.errors, []);
+  assert.deepEqual(t3.started.map((s) => s.job.role).sort(), ["implementer", "verifier"]);
+  // Continued jobs keep their targets (issue #10 and PR #50) and continuation flag.
+  const continued = built.slice(2);
+  assert.ok(continued.every((b) => b.job.continuation === true));
+  assert.deepEqual(continued.map((b) => b.job.pr ?? b.job.issue).sort((a, b) => a - b), [10, 50]);
+});
+
+test("tick: hard-off stopped snapshots survive plain pause, expiry, and preserve hand-queued provider jobs (#199)", async (t) => {
+  const { dir, engine, advance } = setup(t, { issues: [issue(10, ["PendingPick"])] });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-hardoff-edge-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  engine.store = store;
+
+  // pause --now rejects --for / --until.
+  assert.throws(() => pauseCmd(store, { by: "alice", now: true, for: "1h" }), /cannot be combined with --for or --until/);
+
+  // Start implementer (#10), hard off, stop within one tick.
+  const t1 = await tick(engine);
+  assert.equal(t1.started.length, 1);
+  const p1 = pauseCmd(store, { by: "alice", now: true });
+  advance(30_000);
+  await tick(engine);
+  assert.equal(store.runtime({ kind: "pause" }).find((e) => e.id === p1.entry.id).stopped.length, 1);
+
+  // Plain pause after hard off preserves the stopped snapshots.
+  const p2 = pauseCmd(store, { by: "alice", reason: "switch to drain" });
+  assert.equal(p2.entry.drain, true);
+  assert.equal(p2.entry.stopped.length, 1);
+
+  // Hand-queued job with explicit provider is preserved by requeueStoppedRuns.
+  const customJob = { role: "implementer", issue: 10, pr: null, phase: "implement", attempt: 1, provider: "codex" };
+  enqueueJobs(dir, [customJob], engine.now());
+  requeueStoppedRuns(dir, p2.entry.stopped, { by: "alice", now: engine.now() });
+  const q = readQueue(dir);
+  assert.equal(q.length, 1);
+  assert.equal(q[0].job.provider, "codex");
+
+  // If a pause with stopped runs expires (e.g. via extendRuntime), the next tick requeues them before dropping it.
+  store.extendRuntime(p2.entry.id, new Date(engine.now() + 60_000).toISOString(), { by: "alice" });
+  advance(120_000);
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.errors, []);
+  assert.equal(store.runtime({ kind: "pause" }).length, 0);
+});
+
+test("tick: Backlog promotion promotes best eligible issue when PendingPick is empty, records event, and starts it next tick", async (t) => {
+  const bIssue = (number, labels, { type = "Bug", body = "", login = "alice" } = {}) => ({
+    number, title: `Issue ${number}`, body, labels: labels.map((name) => ({ name })),
+    type: type ? { name: type } : null, user: { login, type: "User" }, items: [], complete: true,
+  });
+  // Live-check scenario (#152 and #154): #154 depends on #152; #155 is Size:L (planner, skipped); #156 is lower priority.
+  const issues = [
+    bIssue(154, ["Backlog", "Priority:P0", "Size:S"], { body: "Depends on #152" }),
+    bIssue(152, ["Backlog", "Priority:P1", "Size:S"]),
+    bIssue(155, ["Backlog", "Priority:P0", "Size:L"]),
+    bIssue(156, ["Backlog", "Priority:P2", "Size:S"]),
+  ];
+  const { dir, mem, engine, advance, snapshot } = setup(t, { issues });
+  engine.config = { ...config, dispatch: { ...config.dispatch, maxImplementers: 2, backlog: { ...config.dispatch.backlog, maxPerRun: 1 } } };
+  const calls = [];
+  engine.gh = {
+    setState: (n, _states, to) => {
+      calls.push(["state", n, to]);
+      const target = snapshot.issues.find((x) => x.number === n);
+      if (target) target.labels = [...target.labels.filter((l) => l.name !== "Backlog"), { name: to }];
+    },
+    comment: (n, body) => calls.push(["comment", n, body]),
+    labeler: () => null,
+  };
+
+  // Tick 1: PendingPick empty, maxPerRun: 1 -> promotes #152 only (#154 depends on #152, #155 is Size:L).
+  const t1 = await tick(engine);
+  assert.deepEqual(t1.promoted.map((p) => p.issue), [152]);
+  assert.deepEqual(calls, [
+    ["state", 152, "PendingPick"],
+    ["comment", 152, "<!-- apm:promoted -->\n[apm] Picked from Backlog with capacity free; rank inputs: Priority:P1, Bug, Size:S."],
+  ]);
+  const ev = readEvents(dir, { kind: "backlog.promote" });
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].issue, 152);
+  assert.equal(ev[0].why, "Priority:P1, Bug, Size:S");
+  assert.match(ev[0].quota, /below 70%/);
+
+  // Tick 2: #152 is now PendingPick -> fill starts #152; 1 slot still free, so #156 is promoted (#154 still waits on #152).
+  advance(30_000);
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.started.map((s) => s.job.issue), [152]);
+  assert.deepEqual(t2.promoted.map((p) => p.issue), [156]);
+
+  // Tick 3: #152 finishes and closes, #156 starts -> 1 slot free, #154's dependency is closed -> #154 is promoted!
+  const r152 = t2.started[0].run;
+  mem.finish(r152, report({ role: "implementer", issue: 152, pr: 200, status: "awaiting-approval", next: "verify" }));
+  snapshot.issues = snapshot.issues.filter((i) => i.number !== 152);
+  advance(30_000);
+  const t3 = await tick(engine);
+  assert.deepEqual(t3.started.filter((s) => s.job.role === "implementer").map((s) => s.job.issue), [156]);
+  assert.deepEqual(t3.promoted.map((p) => p.issue), [154]);
+});
+
+test("tick: Backlog promotion respects PendingPick capacity, quota, pause/drain, hold, defer, disabled, and stale snapshot", async (t) => {
+  const bIssue = (number, labels, { type = "Bug", body = "", login = "alice" } = {}) => ({
+    number, title: `Issue ${number}`, body, labels: labels.map((name) => ({ name })),
+    type: type ? { name: type } : null, user: { login, type: "User" }, items: [], complete: true,
+  });
+  const makeCase = (t, { issues, prs = [], cfg = {}, usagePct = null, storeSetup = null, refresh = true } = {}) => {
+    const { dir, mem, engine, advance, snapshot } = setup(t, { issues, prs });
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-bl-home-"));
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+    engine.store = store;
+    engine.config = {
+      ...config,
+      dispatch: { ...config.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 1, ...cfg.dispatch },
+      quota: { ...config.quota, ...cfg.quota },
+    };
+    if (!refresh) engine.github = null;
+    if (usagePct != null) {
+      mem.setUsage({ fetchedAt: new Date(engine.now()).toISOString(), providers: [{ providerId: "claude", status: "available", windows: [{ id: "5h", label: "5h", usedPct: usagePct, resetsAt: new Date(engine.now() + 3600_000).toISOString() }] }] });
+    }
+    if (storeSetup) storeSetup(store);
+    const calls = [];
+    engine.gh = { setState: (n, _s, to) => calls.push(["state", n, to]), comment: (n, b) => calls.push(["comment", n, b]), labeler: () => null };
+    return { dir, mem, engine, advance, snapshot, calls };
+  };
+
+  // 1. Ready PendingPick takes the capacity -> Backlog not promoted.
+  {
+    const { engine, calls } = makeCase(t, { issues: [bIssue(1, ["PendingPick"]), bIssue(2, ["Backlog", "Size:S"])] });
+    const res = await tick(engine);
+    assert.deepEqual(res.started.map((s) => s.job.issue), [1]);
+    assert.deepEqual(res.promoted, []);
+    assert.deepEqual(calls, []);
+  }
+
+  // 2. Dependent PendingPick does NOT block Backlog promotion.
+  {
+    const { engine } = makeCase(t, { issues: [bIssue(1, ["PendingPick"], { body: "Depends on #9" }), bIssue(9, ["Working"]), bIssue(2, ["Backlog", "Size:S"])] });
+    const res = await tick(engine);
+    assert.deepEqual(res.promoted.map((p) => p.issue), [2]);
+  }
+
+  // 3. Over dispatch.backlog.quotaPercent -> not promoted.
+  {
+    const { engine } = makeCase(t, { issues: [bIssue(2, ["Backlog", "Size:S"])], cfg: { quota: { enabled: true, pausePercent: 90 } }, usagePct: 75 });
+    const res = await tick(engine);
+    assert.deepEqual(res.promoted, []);
+  }
+
+  // 4. Over quota.startWorkPercent (when lower than backlog.quotaPercent) -> not promoted.
+  {
+    const { engine } = makeCase(t, { issues: [bIssue(2, ["Backlog", "Size:S"])], cfg: { quota: { enabled: true, pausePercent: 90, startWorkPercent: 50 } }, usagePct: 55 });
+    const res = await tick(engine);
+    assert.deepEqual(res.promoted, []);
+  }
+
+  // 5. Dispatch-wide pause (including drain) -> not promoted.
+  {
+    const { engine } = makeCase(t, {
+      issues: [bIssue(2, ["Backlog", "Size:S"])],
+      storeSetup: (s) => s.addRuntime({ kind: "pause", reason: "draining", by: "alice" }),
+    });
+    const res = await tick(engine);
+    assert.deepEqual(res.promoted, []);
+  }
+
+  // 6. Held or deferred issue -> skipped, next eligible issue promoted instead.
+  {
+    const { engine } = makeCase(t, {
+      issues: [bIssue(2, ["Backlog", "Priority:P0", "Size:S"]), bIssue(3, ["Backlog", "Priority:P1", "Size:S"]), bIssue(4, ["Backlog", "Priority:P2", "Size:S"])],
+      storeSetup: (s) => {
+        s.addRuntime({ kind: "hold", issue: 2, reason: "wait", by: "alice" });
+        s.addRuntime({ kind: "defer", issue: 3, reason: "later", by: "alice" });
+      },
+    });
+    const res = await tick(engine);
+    assert.deepEqual(res.promoted.map((p) => p.issue), [4]);
+  }
+
+  // 7. Issue with an open PR -> skipped.
+  {
+    const { engine } = makeCase(t, { issues: [bIssue(2, ["Backlog", "Size:S"])], prs: [bare(20, 2)] });
+    const res = await tick(engine);
+    assert.deepEqual(res.promoted, []);
+  }
+
+  // 8. Disabled via dispatch.backlog.enabled: false -> not promoted.
+  {
+    const { engine } = makeCase(t, {
+      issues: [bIssue(2, ["Backlog", "Size:S"])],
+      cfg: { dispatch: { backlog: { ...config.dispatch.backlog, enabled: false } } },
+    });
+    const res = await tick(engine);
+    assert.deepEqual(res.promoted, []);
+  }
+
+  // 9. Stale snapshot (no refresh) does not promote the same issue twice.
+  {
+    const { engine, advance } = makeCase(t, { issues: [bIssue(2, ["Backlog", "Size:S"])], refresh: false });
+    const t1 = await tick(engine);
+    assert.deepEqual(t1.promoted.map((p) => p.issue), [2]);
+    advance(30_000);
+    const t2 = await tick(engine);
+    assert.deepEqual(t2.promoted, []);
+  }
 });

@@ -37,7 +37,9 @@ apm-flow profile diff claude-only repo:frugal
 apm-flow override add dispatch.maxImplementers 1 --for 2h --reason "land one at a time"
 apm-flow config explain dispatch.maxImplementers   # kit -> repo -> profile -> runtime, the winner marked
 apm-flow config --sources                   # every value with the layer it came from
-apm-flow pause --reason "away" --for 3h     # nothing starts until it expires or apm-flow resume
+apm-flow pause --reason "away" --for 3h     # graceful off (drain): live runs finish and report; nothing new starts
+apm-flow pause --now --reason "release"     # hard off: cancel and archive live runs now, keeping worktrees and queue
+apm-flow resume                             # turn back on; add --drop-stopped or --drop <run,...> to skip stopped runs
 apm-flow pause --provider codex --for 1h    # codex gets no work; admission falls back to the next provider
 apm-flow defer 135 --reason "size it first" --until-label 'Size:*'
 apm-flow rules add "Size:S first, then M"

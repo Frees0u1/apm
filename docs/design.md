@@ -262,10 +262,11 @@ They are 304 wide; the extra width over Tasks is because the summary expands inl
 
 #### 2.3.2 Approve in two steps
 
-1. **Approve** turns the same button into the confirm state: `accent` fill, `accentForeground` text, label `Approve 3f9c1e2`. The 7-character head SHA is in monospace and comes from `pr.headSha`, or `summary.headSha` when loaded. It is the commit the approval will be pinned to. Summary is replaced by a quiet **Cancel**.
-   - Accessible label: "Approve PR #231 at commit 3f9c1e2".
+1. **Approve** pins the 7-character head SHA (from `pr.headSha`, or `summary.headSha` when loaded) and enters the confirm state without sending a GitHub write. Summary is replaced by a quiet **Cancel**:
+   - **Verification passed**, repositories with verdicts disabled (`pr.verdict === null`), and draft design **Accept**: the same button takes `accent` fill and `accentForeground` text, with label `Approve 3f9c1e2` (or `Comment /approve` on your own PRs). Accessible label: "Approve PR #231 at commit 3f9c1e2" (or "Comment /approve on your PR #231 at commit 3f9c1e2").
+   - **No verdict** on a code PR (`!pr.draft && pr.verdict === "none"`): a warning callout (`surface2`, 1px `statusWarning` outline, `TriangleAlert` 14 in `statusWarning`, `accessibilityRole="alert"`) appears above the actions row with "No verifier verdict for this commit" and the pinned short commit SHA (`Commit 3f9c1e2`, or `Comments /approve on commit 3f9c1e2` on your own PRs). The confirm button takes the warning style (`surface2` fill, 1px `statusWarning` outline, `statusWarning` text) with label **Approve anyway** and accessible label "Approve anyway: PR #231 at commit 3f9c1e2 (no verifier verdict)" (or "Approve anyway: comment /approve on your PR #231 at commit 3f9c1e2 (no verifier verdict)").
    - Focus stays on the button, so keyboard users press Enter twice.
-2. Within 5s, press again to submit. Cancel, or 5s without a second press, returns to step 0 with no message.
+2. Press again to submit. On the standard accent confirmation, Cancel or 5s without a second press returns to step 0 with no message; the missing-verdict warning confirmation stays open until you press Cancel or Approve anyway so it does not disappear while reading.
 3. **Submitting**: label `Approving…`, disabled at opacity 0.5. Cancel is hidden.
 4. **Success**: `toast.show("Approved #231", { variant: "success" })`. The card fades out and the refetch places it in Pending merge.
 5. **Head changed** (server refuses a stale SHA): the button returns to Approve. An inline error appears under meta line 2 in `statusDanger` 12 with `AlertCircle`: "New commits since you looked. Not approved." The summary query is invalidated so the next look shows the new head.
@@ -472,7 +473,7 @@ Everything stays inside `client/`; `shared/contracts.ts` changes are marked as s
    - Clear the highlight on `drop` and `dragend`.
 4. Move control: a quiet `Move ⌄` in the issue meta row opens a host `Modal` list (current state checked and disabled). Delete the inline chip expansion.
 5. Move failure: rollback (already there) plus `useToast().error(...)`. Remove the persistent `ErrorLine` at L82. Show `Moving…` and disable Move while pending.
-6. Approve: confirm label `Approve <sha7>` in an accent fill with Cancel, 5s auto-cancel, `Approving…`. Success toast. Inline "New commits since you looked. Not approved." on a stale head.
+6. Approve: confirm label `Approve <sha7>` in an accent fill with Cancel (or, on a code PR with no verifier verdict, a warning callout "No verifier verdict for this commit" with the commit SHA / self-approval comment and a warning-styled **Approve anyway** button), 5s auto-cancel, `Approving…`. Success toast. Inline "New commits since you looked. Not approved." on a stale head.
 7. Checks: `Icon` (`CircleCheck` / `CircleX` / `CircleDashed`) plus word in status color. Omit `none`. PR card meta as two lines plus a right-aligned actions row.
 8. Touch: controls are 36 tall with a pointer and 44 on touch (`layout.platform !== "web"` or `layout.compact`). Use hitSlop for Move. No text below 12 (fix `Block`).
 9. Links: `openExternalUrl` from `@getpaseo/plugin/client`. Delete `client/web.ts`.

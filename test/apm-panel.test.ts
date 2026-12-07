@@ -22,7 +22,7 @@ const panel = (over: Partial<Panel> = {}): Panel => ({
   overseer: { id: "o1", host: "mira", since: iso(3600_000), seen: iso(60_000), agentId: "agent-o", online: true },
   preflight: { at: iso(0), failed: [] }, profile: { name: "codebuddy-only", overrides: 2 }, runtime: [], runtimeError: null,
   decisions: [], permissions: [], noVerdict: [], toApprove: [], runs: [run()], attention: 0,
-  capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, signals: 0, ...over,
+  capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, signals: 0, promotions: [], ...over,
 });
 
 function fakes(over: Partial<ApmDeps> = {}) {
@@ -130,17 +130,39 @@ test("apm server: Start overseer ticks the engine, which creates the overseer ag
 const status = (p: Partial<Panel> = {}, over: Partial<EngineStatus> = {}): EngineStatus =>
   partOf("acme/widgets", "status", { checkout: "/src/widgets", panel: panel(p), error: null }, { checkout: "/src/widgets", running: false, lastTick: NOW, error: null }, NOW) as EngineStatus & typeof over;
 
-test("panel view: the header's six states, first match wins", () => {
+test("panel view: the header's states (running, draining, paused, off, error, overseer-missing), first match wins", () => {
   assert.deepEqual(engineHeader(status(), NOW), { state: "running", line: "tick 12 s ago · overseer idle · 0 need attention" });
   assert.equal(engineHeader({ ...status(), host: { checkout: "/x", running: false, lastTick: null, error: "snapshot: GitHub 502" } }, NOW).state, "error");
   assert.equal(engineHeader(status({ stale: true }), NOW).state, "error");
-  const pause = { id: "pause-1", kind: "pause" as const, at: iso(0), by: "alice" };
-  assert.match(engineHeader(status({ runtime: [pause] }), NOW).line, /dispatch stopped by alice/);
-  assert.equal(engineHeader(status({ runtime: [{ ...pause, until: iso(-3600_000) }] }), NOW).state, "paused");
+  const pause = { id: "pause-1", kind: "pause" as const, at: iso(0), by: "alice", drain: true };
+  // With 1 live run (default panel fixture), graceful pause shows draining; once 0 runs remain, it shows off.
+  assert.deepEqual(engineHeader(status({ runtime: [pause] }), NOW), { state: "draining", line: "draining: 1 run left · by alice" });
+  assert.equal(engineHeader(status({ runs: [], runtime: [pause] }), NOW).state, "stopped");
+  assert.match(engineHeader(status({ runs: [], runtime: [{ ...pause, reason: "before release" }] }), NOW).line, /off since .* by alice · before release/);
+  // Hard off shows off immediately with stopped-run count.
+  const hard = { id: "pause-2", kind: "pause" as const, at: iso(0), by: "alice", drain: false, hard: true, reason: "freeze", stopped: [{ run: "r1", role: "implementer", issue: 12 }] };
+  assert.equal(engineHeader(status({ runs: [], runtime: [hard] }), NOW).state, "stopped");
+  assert.match(engineHeader(status({ runs: [], runtime: [hard] }), NOW).line, /off since .* by alice \(hard off\) · freeze · 1 stopped run/);
+  assert.equal(engineHeader(status({ runs: [], runtime: [{ ...pause, until: iso(-3600_000) }] }), NOW).state, "paused");
   const quota = status({ providers: [{ name: "claude", allowed: true, running: [], pause: { ...pause, provider: "claude", until: iso(-60_000), reason: "5h 92%" }, quota: null }] });
   assert.equal(engineHeader(quota, NOW).state, "paused");
   const missing = status({ overseer: null, decisions: [{ id: "d-1", question: "q", options: [], ref: null, run: null, at: iso(0) }, { id: "d-2", question: "q", options: [], ref: null, run: null, at: iso(0) }] });
   assert.deepEqual(engineHeader(missing, NOW), { state: "overseer-missing", line: "no overseer agent · 2 decisions wait" });
+});
+
+test("apm server: pause supports drain, stop now (--now), and resume with restart/drop options", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  await apm.pause("acme/widgets", { pause: true, reason: "before release" });
+  await apm.pause("acme/widgets", { pause: true, now: true, reason: "freeze" });
+  await apm.pause("acme/widgets", { pause: false, restartStopped: true, dropRuns: ["r2"] });
+  await apm.pause("acme/widgets", { pause: false, restartStopped: false });
+  assert.deepEqual(f.calls.map((c) => c.args), [
+    ["pause", "--reason", "before release", "--by", "alice"],
+    ["pause", "--now", "--reason", "freeze", "--by", "alice"],
+    ["resume", "--restart-stopped", "--drop", "r2", "--by", "alice"],
+    ["resume", "--drop-stopped", "--by", "alice"],
+  ]);
 });
 
 test("panel view: every allowed provider over its quota gate is Paused (quota), with the windows and when it resumes", () => {

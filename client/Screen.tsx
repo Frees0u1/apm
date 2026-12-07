@@ -1,5 +1,5 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { useRpc, useSettings } from "@getpaseo/plugin/client";
+import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import {
   FlatList, Icon, Loading, Markdown, ScrollView, SettingsCard, SettingsInput, SettingsRow, SettingsSection,
   TextInput, useToast,
@@ -11,8 +11,8 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, apmSettings, approvePr, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issueStage, keyOf, legacyConfig, listRepos, moveIssue, prSummary, repoName,
-  repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, unblockTarget, whoami, type Issue, type Pr, type Settings, type StatsWindow,
+  acceptDesign, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issueStage, keyOf, legacyConfig, listRepos, moveIssue, prSummary, repoName,
+  repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, unblockTarget, webhookStatus, whoami, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { Draggable, DropZone } from "./dnd";
 import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type PressState, type Ui } from "./kit";
@@ -20,7 +20,7 @@ import { ApmView, EngineChip, useCollapsed, type ApmTab } from "./Apm";
 import { AgentRow, AgentsProvider } from "./Agents";
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
-import { age, enterChoice, firstLine, matchesRepo, neededPreview, stageOf } from "./format";
+import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, stageOf } from "./format";
 import { ApmBrandMark, ApmLockup } from "./brand";
 import { boardFamilies, cachedTone, columnFamily, stateFamily, type Family, type Tone } from "./tint";
 
@@ -29,6 +29,10 @@ type BoardView = "tasks" | "reviews" | "stats" | "apm";
 type ConfigData = { settings: Settings; user: string | null; error: string | null; save(next: Settings): Promise<void> };
 
 const REFRESH_MS = 60_000;
+// While the webhook listener is up the lists are refetched on each delivery; polling only catches a missed one.
+const LIVE_REFRESH_MS = 10 * 60_000;
+const LiveContext = createContext(false);
+const useRefreshMs = () => (useContext(LiveContext) ? LIVE_REFRESH_MS : REFRESH_MS);
 
 function useReduceMotion() {
   const [on, setOn] = useState(false);
@@ -42,11 +46,13 @@ function useReduceMotion() {
 
 function useIssues() {
   const list = useRpc(boardIssues);
-  return useQuery({ queryKey: ["apm", "issues"], queryFn: () => list({}), refetchInterval: REFRESH_MS });
+  const ms = useRefreshMs();
+  return useQuery({ queryKey: ["apm", "issues"], queryFn: () => list({}), refetchInterval: ms });
 }
-function usePrs(enabled = true) {
+function usePrs(enabled = true, ms?: number) {
   const list = useRpc(boardPrs);
-  return useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: REFRESH_MS, enabled });
+  const every = useRefreshMs();
+  return useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms ?? every, enabled });
 }
 
 // One-time import of the pre-0.2.0 settings file. Runs once per host; legacyImported stops it for good.
@@ -102,7 +108,17 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [apmRepo, setApmRepo] = useState("");
   const [apmTab, setApmTab] = useState<ApmTab>("status");
   const openApm = (repo: string) => { setApmRepo(repo); setApmTab("status"); setView("apm"); setSettingsOpen(false); };
-  const prs = usePrs(configured);
+  // GitHub webhook deliveries (settings: Webhook): refetch only when the delivery version advances.
+  const [live, setLive] = useState(false);
+  const lastChangeVersion = useRef<number | null>(null);
+  useSubscription(boardChanges, {}, (event) => {
+    setLive(event.live);
+    if (lastChangeVersion.current !== null && event.version > lastChangeVersion.current) {
+      for (const k of ["issues", "prs", "summary"]) void qc.invalidateQueries({ queryKey: ["apm", k] });
+    }
+    lastChangeVersion.current = event.version;
+  });
+  const prs = usePrs(configured, live ? LIVE_REFRESH_MS : REFRESH_MS);
   // To review cards you can act on: any design review, and code reviews except your own PRs in a repository that
   // does not approve them with a comment.
   const toReview = prs.data?.prs.filter((p) => p.column === "review" && (p.draft || !p.mine || !!p.selfApprove)).length ?? 0;
@@ -157,6 +173,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         <Toolbar view={settingsOpen ? null : view} repos={repos} toReview={toReview} settings={settingsOpen}
           onView={(v) => { setView(v); setSettingsOpen(false); }} onSettings={() => setSettingsOpen(!settingsOpen)} />
         <HighlightContext.Provider value={highlight}>
+          <LiveContext.Provider value={live}>
           <ReposContext.Provider value={repos}>
           <OpenApmContext.Provider value={openApm}>
           {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
@@ -166,6 +183,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             : <ReviewBoard picked={picked.reviews} onPick={pick} openAgent={openAgent} />}
           </OpenApmContext.Provider>
           </ReposContext.Provider>
+          </LiveContext.Provider>
         </HighlightContext.Provider>
         {ui.compact && !settingsOpen ? <RequestFab /> : null}
       </RequestsProvider>
@@ -629,10 +647,13 @@ function PrCardBody({ pr }: { pr: Pr }) {
   const own = pr.mine;
   const design = pr.draft;
   const [expanded, setExpanded] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [confirmSha, setConfirmSha] = useState<string | null>(null);
+  const canAct = pr.column === "review" && (design || !own || !!selfApprove);
+  const confirming = canAct && confirmSha !== null;
   const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), enabled: expanded });
   const agents = usePrAgents(pr.repo, pr.number, expanded);
   const sha = sum.data?.headSha ?? pr.headSha;
+  const activeSha = confirmSha ?? sha;
   // The action and commit are fixed when confirmed, so Retry repeats exactly that: after the refetch an accepted
   // design is no longer a draft, and Retry must not turn into Approve.
   type Act = { kind: "accept" | "own" | "approve"; headSha: string };
@@ -640,17 +661,16 @@ function PrCardBody({ pr }: { pr: Pr }) {
     mutationFn: ({ kind, headSha }: Act) => ({ accept, own: approveOwn, approve })[kind]({ repo: pr.repo, number: pr.number, headSha }),
     onSuccess: (_, { kind }) => toast.show(kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`, { variant: "success" }),
     onError: (e) => { if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] }); },
-    onSettled: () => { setConfirming(false); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
+    onSettled: () => { setConfirmSha(null); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
   });
+  const confirm = approvalConfirmation(pr, activeSha);
   useEffect(() => {
-    if (!confirming || mut.isPending) return;
-    const t = setTimeout(() => setConfirming(false), 5000);
+    if (!confirming || confirm.warning || mut.isPending) return;
+    const t = setTimeout(() => setConfirmSha(null), 5000);
     return () => clearTimeout(t);
-  }, [confirming, mut.isPending]);
-  const canAct = pr.column === "review" && (design || !own || !!selfApprove);
+  }, [confirming, confirm.warning, mut.isPending]);
   const check = CHECKS[pr.checks];
   const stale = mut.error && isStale(mut.error);
-  const sha7 = sha.slice(0, 7);
   const stage = stageOf(pr);
   const verb = design ? "Accept" : "Approve";
   // The state pill is left out where the column already says it: PendingReview or PendingDesign in To review, and
@@ -695,19 +715,32 @@ function PrCardBody({ pr }: { pr: Pr }) {
         </Text>
       ) : null}
       {mut.error && mut.variables ? <InlineError text={stale ? (mut.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(mut.error)} onRetry={stale ? undefined : () => mut.mutate(mut.variables!)} /> : null}
+      {confirming && confirm.warning ? (
+        <View accessibilityRole="alert" style={{ backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
+            <Text style={{ flex: 1, fontSize: 12, fontWeight: "600", color: c.statusWarning }}>{confirm.notice}</Text>
+          </View>
+          <Text style={{ fontSize: 12, color: c.foregroundMuted }}>
+            {confirm.comment ? <>Comments <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.comment}</Text> on commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>
+              : <>Commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>}
+          </Text>
+        </View>
+      ) : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <AgentRow item={pr} refText={refOf(pr, multi)} />
         <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 8, marginLeft: "auto" }}>
-          {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirming(false)} />
+          {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
             : <Btn kind="quiet" label="Summary" a11y={`Summary of PR #${pr.number}`} iconRight={expanded ? "ChevronUp" : "ChevronDown"} expanded={expanded} onPress={() => setExpanded(!expanded)} />}
           {canAct ? (
-            <Btn kind={confirming || mut.isPending ? "accent" : own ? "primary" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
-              a11y={design ? (confirming ? `Accept design PR #${pr.number} at commit ${sha7}` : `Accept design PR #${pr.number}`)
-                : confirming ? (own ? `Comment ${selfApprove} on your PR #${pr.number} at commit ${sha7}` : `Approve PR #${pr.number} at commit ${sha7}`) : `Approve PR #${pr.number}`}
+            <Btn kind={confirming || mut.isPending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
+              a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
               label={mut.isPending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[mut.variables!.kind]
-                : confirming ? (own && !design ? <>Comment <Text style={{ fontFamily: MONO }}>{selfApprove}</Text></> : <>{verb} <Text style={{ fontFamily: MONO }}>{sha7}</Text></>)
+                : confirming ? (confirm.warning ? confirm.confirmLabel
+                  : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
+                  : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
                 : verb}
-              onPress={() => { if (confirming) mut.mutate({ kind: design ? "accept" : own ? "own" : "approve", headSha: sha }); else { mut.reset(); setConfirming(true); } }} />
+              onPress={() => { if (confirmSha !== null) mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); else { mut.reset(); setConfirmSha(sha); } }} />
           ) : null}
         </View>
       </View>
@@ -849,8 +882,11 @@ function Identity({ user }: { user: string }) {
 }
 
 const FIELDS = ["repos", "ghUser", "ghPath"] as const;
+const WEBHOOK_FIELDS = ["host", "port", "path", "secret"] as const;
 const CHECKOUT_ERROR = "Check the checkout paths under Agent statistics";
 type Field = (typeof FIELDS)[number];
+type WebhookField = (typeof WEBHOOK_FIELDS)[number];
+type WebhookErrors = Partial<Record<WebhookField, string>>;
 
 // Plugin settings only. Workflow rules are each repository's shared .github/apm.example.yml, shown read-only below them.
 function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void; onDone(): void }) {
@@ -861,10 +897,12 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
   const form = useRef({ ghUser: data.settings.ghUser, ghPath: data.settings.ghPath });
   const [repos, setRepos] = useState(data.settings.repos);
   const [requests, setRequests] = useState(data.settings.requests);
+  const [webhook, setWebhook] = useState(data.settings.webhook);
   const [checkouts, setCheckouts] = useState(data.settings.statsCheckouts);
   const [checkoutErrors, setCheckoutErrors] = useState<Record<string, string>>({});
   const checkPaths = useRpc(checkCheckouts);
   const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>({});
+  const [webhookErrors, setWebhookErrors] = useState<WebhookErrors>({});
   const mut = useMutation({
     // Checkout paths for agent statistics are checked first, like repositories (docs/design.md 8.6).
     mutationFn: async (next: Settings) => {
@@ -885,14 +923,25 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
     onError: (e) => setErrors(msg(e).includes("Repository not found") ? { repos: msg(e) } : { other: msg(e) }),
   });
   const submit = () => {
-    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ...form.current, requests, statsCheckouts: cleanCheckouts(checkouts, repos) });
+    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ...form.current, requests, webhook, statsCheckouts: cleanCheckouts(checkouts, repos) });
     if (!parsed.success) {
       const next: typeof errors = {};
-      for (const i of parsed.error.issues) next[FIELDS.find((f) => f === i.path[0]) ?? "other"] ??= i.message;
+      const nextWebhook: WebhookErrors = {};
+      for (const i of parsed.error.issues) {
+        if (i.path[0] === "webhook") {
+          const sub = WEBHOOK_FIELDS.find((f) => f === i.path[1]);
+          if (sub) nextWebhook[sub] ??= i.message;
+          else next.other ??= i.message;
+        } else {
+          next[FIELDS.find((f) => f === i.path[0]) ?? "other"] ??= i.message;
+        }
+      }
+      setWebhookErrors(nextWebhook);
       return setErrors(next);
     }
     if (!parsed.data.repos.length) return setErrors({ repos: "Choose at least one repository" });
     setErrors({});
+    setWebhookErrors({});
     mut.mutate(parsed.data);
   };
   const input = (k: "ghUser" | "ghPath", label: string, placeholder: string) => (
@@ -921,6 +970,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
           </SettingsCard>
         </SettingsSection>
         <RequestSettings value={requests} onChange={setRequests} />
+        <WebhookSettings value={webhook} errors={webhookErrors} onChange={setWebhook} />
         <StatsSettings repos={repos} value={checkouts} errors={checkoutErrors} onChange={(v) => { setCheckouts(v); setCheckoutErrors({}); }} />
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
@@ -932,6 +982,32 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
         <Workflows />
       </View>
     </ScrollView>
+  );
+}
+
+// GitHub webhooks: where the listener on this host binds, the signing secret, and whether GitHub has reached it.
+function WebhookSettings({ value, errors, onChange }: { value: Settings["webhook"]; errors: WebhookErrors; onChange(v: Settings["webhook"]): void }) {
+  const { c } = useUi();
+  const read = useRpc(webhookStatus);
+  const q = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 5_000 });
+  const s = q.data;
+  const fresh = (patch: Partial<Settings["webhook"]>) => onChange({ ...value, ...patch });
+  const state = !s ? "…" : s.error ? s.error : s.listening ? `Listening on ${s.address}${s.lastDelivery ? ` · last delivery ${age(new Date(s.lastDelivery).toISOString())} ago` : " · no delivery yet"}` : "Not listening";
+  return (
+    <SettingsSection title="Webhook">
+      <SettingsCard>
+        <SettingsRow label="Live updates" hint="Listens on this host for GitHub webhooks, so the boards refresh at once instead of every minute. Point GitHub (or your reverse proxy) at the address below; polling stays as a fallback. Saved settings apply within seconds.">
+          <Btn kind={value.enabled ? "accent" : "secondary"} label={value.enabled ? "On" : "Off"} a11y="Toggle the webhook listener" onPress={() => fresh({ enabled: !value.enabled })} />
+        </SettingsRow>
+        <SettingsInput label="Listen address" initialValue={value.host} error={errors.host} placeholder="127.0.0.1" hint="127.0.0.1 accepts this machine only. Use this machine's private network address or 0.0.0.0 when a proxy on another machine forwards here."
+          onChangeText={(v) => fresh({ host: v })} />
+        <SettingsInput label="Port" initialValue={String(value.port)} error={errors.port} placeholder="8787" onChangeText={(v) => fresh({ port: Number(v) || 0 })} />
+        <SettingsInput label="Path" initialValue={value.path} error={errors.path} placeholder="/apm/webhook" onChangeText={(v) => fresh({ path: v })} />
+        <SettingsInput label="Secret" initialValue={value.secret} error={errors.secret} secureTextEntry placeholder="The same secret you give GitHub" hint="Stored in Paseo's settings on this host. Every delivery must be signed with it."
+          onChangeText={(v) => fresh({ secret: v })} />
+        <SettingsRow label="Status"><Text style={{ flexShrink: 1, fontSize: 13, color: s?.error ? c.statusDanger : c.foregroundMuted }}>{state}</Text></SettingsRow>
+      </SettingsCard>
+    </SettingsSection>
   );
 }
 
