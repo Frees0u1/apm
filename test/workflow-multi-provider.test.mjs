@@ -11,6 +11,7 @@ import {
   allParticipatingProviders,
   applyPermissionMode,
   discoverableProviders,
+  expandCommand,
   isUnsandboxed,
   PROVIDERS,
   resolveProvider,
@@ -243,3 +244,27 @@ test("setup auto-discovery probes the adapter registry, so a CodeBuddy-only mach
   assert.equal(PROVIDERS.codebuddy.command[0], "codebuddy", "the discovery probe runs `codebuddy --version`");
 });
 
+
+test("opencode and gemini are built-in adapters with the paths and flags their CLIs use", () => {
+  assert.ok(discoverableProviders().includes("opencode") && discoverableProviders().includes("gemini"));
+  const oc = resolveProvider({ providers: {} }, "opencode");
+  assert.deepEqual(expandCommand(oc.command, { prompt: "go", model: "" }), ["opencode", "run", "go"]);
+  assert.deepEqual(expandCommand(oc.command, { prompt: "go", model: "google/gemini-4-neon" }), ["opencode", "run", "--model=google/gemini-4-neon", "go"]);
+  assert.equal(oc.skillsDir.project, ".opencode/skills");
+  assert.match(oc.skillsDir.user(), /opencode[\\/]skills$/);
+  assert.equal(oc.agentsDir, undefined, "the verifier agent installs as a skill");
+  assert.ok(oc.review.command.includes("plan"), "review runs OpenCode's read-only plan agent");
+
+  const gm = resolveProvider({ providers: {} }, "gemini");
+  assert.equal(gm.command[0], "gemini");
+  assert.equal(gm.tiers.standard, "gemini-3.8-flash");
+  assert.equal(gm.skillsDir.project, ".gemini/skills");
+  const mode = (m) => { const c = applyPermissionMode(gm.command, gm, m); return c[c.indexOf("--approval-mode") + 1]; };
+  assert.equal(mode("accept-edits"), "auto_edit");
+  assert.equal(mode("plan"), "plan");
+  assert.equal(gm.review.command[gm.review.command.indexOf("--approval-mode") + 1], "plan");
+  assert.equal(effortForRole(gm, "reviewer"), "", "Gemini CLI takes no effort");
+
+  const base = parseConfig(baseYaml).config;
+  for (const name of ["opencode", "gemini"]) assert.deepEqual(validateConfig(overlay(base, { dispatch: { provider: name, providers: [name], roles: { verifier: [name] } } })).errors, [], name);
+});
