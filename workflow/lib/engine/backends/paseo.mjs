@@ -18,6 +18,23 @@ import { toPaseo } from "../models.mjs";
 export const PASEO_KIND = "paseo";
 const PAGE = 100;
 const MAX_PAGES = 50;
+const ARCHIVED_TAG = "Archived";
+const OUTDATED_TAG = "Outdated";
+const TAG_PREFIX = /^\[(Archived|Outdated)\]\s+/;
+
+// Marks a Paseo agent title with `[Archived]` or `[Outdated]` idempotently; returns null when no change is needed.
+export function markAgentTitle(title, tag = ARCHIVED_TAG) {
+  const raw = typeof title === "string" ? title.trim() : "";
+  if (!raw) return null;
+  const match = raw.match(TAG_PREFIX);
+  if (match) {
+    if (match[1] === tag || match[1] === ARCHIVED_TAG) return null;
+    return `[${tag}] ${raw.slice(match[0].length)}`;
+  }
+  return `[${tag}] ${raw}`;
+}
+
+const agentRank = (a) => (a.archived ? 2 : a.status === "running" || a.status === "initializing" || a.pendingPermissions > 0 ? 0 : 1);
 
 // Opens the engine's own connection ({ api, close }, server/paseo-connect.mjs). The SDK is loaded on demand, so the
 // CLI's other commands do not need it installed. It ships with the board (a dev dependency of this package).
@@ -149,7 +166,18 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     throw new Error(`Paseo lists more than ${MAX_PAGES * PAGE} agents labelled ${JSON.stringify(labels)}`);
   }
 
-  // The live workspace an earlier run of this repository used for the same worktree key, or null.
+  async function renameAgent(agentId, currentTitle, tag) {
+    if (!client || typeof client.updateAgent !== "function" || !agentId) return;
+    const nextTitle = markAgentTitle(currentTitle, tag);
+    if (!nextTitle) return;
+    try {
+      await client.updateAgent(agentId, { name: nextTitle });
+    } catch (e) {
+      log(`agent ${agentId}: could not mark title (${tag}): ${e.message}`);
+    }
+  }
+
+  // The live workspace an earlier run of this repository used for the same worktree key, plus its agents, or null.
   async function reusableWorkspace(repo, key) {
     if (!key) return null;
     const earlier = (await listAgents({ "apm.repo": repo, "apm.worktree": key }))
@@ -158,7 +186,9 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     for (const id of new Set(earlier.map((a) => a.workspaceId))) {
       try {
         const w = await api.workspaces.ref(id).refresh();
-        if (w && !w.archivedAt && !w.archivingAt && w.workspaceDirectory) return id;
+        if (w && !w.archivedAt && !w.archivingAt && w.workspaceDirectory) {
+          return { workspaceId: id, earlier: earlier.filter((a) => a.workspaceId === id) };
+        }
       } catch (e) {
         log(`workspace ${id}: ${e.message}`);
       }
@@ -186,7 +216,18 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
         // Spike S3: only Codex enforces a schema; Antigravity fails on one, the others ignore it.
         ...(spec.outputSchema && spec.provider === "codex" ? { outputSchema: spec.outputSchema } : {}),
       };
-      const workspaceId = await reusableWorkspace(spec.labels?.["apm.repo"], spec.worktreeKey);
+      const reused = await reusableWorkspace(spec.labels?.["apm.repo"], spec.worktreeKey);
+      const workspaceId = reused?.workspaceId ?? null;
+      if (reused && client && typeof client.updateAgent === "function") {
+        for (const a of reused.earlier) {
+          if (spec.run && a.labels?.["apm.run"] === spec.run) continue;
+          if (a.archivedAt) {
+            await renameAgent(a.id, a.title ?? null, ARCHIVED_TAG);
+          } else if (a.status === "idle" || a.status === "closed" || a.status === "error") {
+            await renameAgent(a.id, a.title ?? null, OUTDATED_TAG);
+          }
+        }
+      }
       const handle = workspaceId
         ? await api.workspaces.ref(workspaceId).agents.create(options)
         : await api.agents.create({ ...options, cwd: spec.cwd, ...(spec.worktree ? { worktree: spec.worktree } : {}) });
@@ -207,9 +248,11 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     // With runs (the engine's reconcile), only those runs' agents, by their apm.run label: a few small lists however
     // many agents the repository has had.
     async list({ labels = {}, runs = null } = {}) {
-      if (!runs) return Promise.all((await listAgents(labels)).map(viewWithHistoricalFailure));
-      const lists = await Promise.all(runs.map((r) => listAgents({ ...labels, "apm.run": r.session?.originRun ?? r.run })));
-      return Promise.all([...new Map(lists.flat().map((agent) => [agent.id, agent])).values()].map(viewWithHistoricalFailure));
+      const raw = !runs
+        ? await listAgents(labels)
+        : [...new Map((await Promise.all(runs.map((r) => listAgents({ ...labels, "apm.run": r.session?.originRun ?? r.run })))).flat().map((agent) => [agent.id, agent])).values()];
+      const views = await Promise.all(raw.map(viewWithHistoricalFailure));
+      return views.sort((a, b) => agentRank(a) - agentRank(b));
     },
     async status(handle) {
       watch(handle.agentId);
@@ -236,6 +279,14 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
       await api.agents.ref(handle.agentId).respondToPermission({ requestId, response });
     },
     async archive(handle) {
+      if (client && typeof client.updateAgent === "function" && handle?.agentId) {
+        try {
+          const r = await api.agents.ref(handle.agentId).refresh();
+          await renameAgent(handle.agentId, r?.agent?.title ?? null, ARCHIVED_TAG);
+        } catch (e) {
+          log(`agent ${handle.agentId}: could not read title before archive: ${e.message}`);
+        }
+      }
       await api.agents.ref(handle.agentId).archive();
       subscriptions.get(handle.agentId)?.();
       subscriptions.delete(handle.agentId);

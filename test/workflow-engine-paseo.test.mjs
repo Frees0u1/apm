@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { assertBackend } from "../workflow/lib/engine/backend.mjs";
-import { agentView, connectEngine, finalTurn, paseoBackend, pickMode } from "../workflow/lib/engine/backends/paseo.mjs";
+import { agentView, connectEngine, finalTurn, markAgentTitle, paseoBackend, pickMode } from "../workflow/lib/engine/backends/paseo.mjs";
 import { connectPaseo, paseoUrl, readCredential } from "../server/paseo-connect.mjs";
 
 // A fake PaseoApi with the calls the backend makes, recording them.
@@ -17,7 +17,7 @@ function fakeApi({ agents = [], workspaces = {}, models = { claude: [{ id: "clau
   let seq = 0;
   const newAgent = (opts, workspaceId) => {
     if (opts.idempotencyKey && byKey.has(opts.idempotencyKey)) return byKey.get(opts.idempotencyKey);
-    const a = { id: `agent-${++seq}`, workspaceId: workspaceId ?? `wks-${seq}`, labels: opts.labels, metadata: opts.metadata, status: "running", pendingPermissions: [], archivedAt: null, updatedAt: `2026-12-06T10:00:0${seq}Z` };
+    const a = { id: `agent-${++seq}`, title: opts.title ?? null, workspaceId: workspaceId ?? `wks-${seq}`, labels: opts.labels, metadata: opts.metadata, status: "running", pendingPermissions: [], archivedAt: null, updatedAt: `2026-12-06T10:00:0${seq}Z` };
     agents.push(a);
     if (opts.idempotencyKey) byKey.set(opts.idempotencyKey, a);
     return a;
@@ -293,4 +293,64 @@ test("paseo: forkContext uses client.buildAgentForkContext and create passes att
   await b.create(spec({ attachments: [attachment] }));
   const created = api.calls.find((c) => c[0] === "create");
   assert.deepEqual(created[1].attachments, [attachment]);
+});
+
+test("paseo: markAgentTitle marks Archived/Outdated idempotently and never downgrades Archived", () => {
+  assert.equal(markAgentTitle("Implementer", "Archived"), "[Archived] Implementer");
+  assert.equal(markAgentTitle("[Archived] Implementer", "Archived"), null);
+  assert.equal(markAgentTitle("[Outdated] Implementer", "Archived"), "[Archived] Implementer");
+  assert.equal(markAgentTitle("Implementer", "Outdated"), "[Outdated] Implementer");
+  assert.equal(markAgentTitle("[Outdated] Implementer", "Outdated"), null);
+  assert.equal(markAgentTitle("[Archived] Implementer", "Outdated"), null);
+  assert.equal(markAgentTitle(null, "Archived"), null);
+  assert.equal(markAgentTitle("   ", "Outdated"), null);
+});
+
+test("paseo: archive marks title [Archived] before archiving, create marks earlier outdated/archived agents in workspace, and list ranks active first", async () => {
+  const agents = [
+    { id: "a-arch", title: "Verifier", workspaceId: "wks-1", labels: { "apm.repo": "acme/widgets", "apm.worktree": "issue-12", "apm.run": "r0" }, status: "closed", pendingPermissions: [], archivedAt: "2026-12-06T09:00:00Z", updatedAt: "2026-12-06T09:00:00Z" },
+    { id: "a-old", title: "Implementer", workspaceId: "wks-1", labels: { "apm.repo": "acme/widgets", "apm.worktree": "issue-12", "apm.run": "r1" }, status: "idle", pendingPermissions: [], archivedAt: null, updatedAt: "2026-12-06T09:30:00Z" },
+    { id: "a-live", title: "Reviewer", workspaceId: "wks-1", labels: { "apm.repo": "acme/widgets", "apm.worktree": "issue-12", "apm.run": "r2" }, status: "running", pendingPermissions: [], archivedAt: null, updatedAt: "2026-12-06T09:45:00Z" },
+  ];
+  const api = fakeApi({ agents, workspaces: { "wks-1": { id: "wks-1", workspaceDirectory: "/wt/issue-12", archivingAt: null } } });
+  const updates = [];
+  const client = {
+    async updateAgent(agentId, u) {
+      updates.push([agentId, u.name]);
+      const found = agents.find((a) => a.id === agentId);
+      if (found && u.name) found.title = u.name;
+    },
+  };
+  const b = paseoBackend(api, { client, log: () => {} });
+
+  // Creating a new run in wks-1 marks earlier archived/ended agents before creating the new one, leaving running agents untouched.
+  const h = await b.create(spec({ run: "r3", idempotencyKey: "r3", title: "Implementer · attempt 2" }));
+  assert.equal(h.workspaceId, "wks-1");
+  assert.deepEqual(updates, [
+    ["a-old", "[Outdated] Implementer"],
+    ["a-arch", "[Archived] Verifier"],
+  ]);
+  const createInIdx = api.calls.findIndex((c) => c[0] === "create-in");
+  assert.ok(createInIdx >= 0);
+
+  // Archiving a-old upgrades its [Outdated] marker to [Archived] before calling archive().
+  await b.archive({ agentId: "a-old" });
+  assert.equal(agents.find((a) => a.id === "a-old").title, "[Archived] Implementer");
+  const refreshIdx = api.calls.findIndex((c) => c[0] === "refresh" && c[1] === "a-old");
+  const archiveIdx = api.calls.findIndex((c) => c[0] === "archive" && c[1] === "a-old");
+  assert.ok(refreshIdx >= 0 && archiveIdx > refreshIdx);
+
+  // list() puts active (running/initializing/pendingPermissions) first, ended non-archived second, archived last.
+  const listed = await b.list({ labels: { "apm.repo": "acme/widgets" } });
+  assert.deepEqual(
+    listed.map((a) => a.handle.agentId),
+    ["a-live", "agent-1", "a-old", "a-arch"],
+  );
+
+  // Failure in updateAgent never blocks archive().
+  const brokenClient = { updateAgent: async () => { throw new Error("rpc failed"); } };
+  const b2 = paseoBackend(api, { client: brokenClient, log: () => {} });
+  await b2.archive({ agentId: "a-live" });
+  assert.equal(api.calls.at(-1)[0], "archive");
+  assert.equal(api.calls.at(-1)[1], "a-live");
 });
