@@ -74,18 +74,22 @@ export async function archiveAgents(engine, { issue = null, pr = null }) {
   const out = [];
   const spaces = new Map();
   const live = new Set();
-  for (const r of listRuns(engine.dir)) {
+  const runs = listRuns(engine.dir);
+  const ownedAgents = new Set(runs.filter(ownsTarget).map((run) => run.backend?.agentId).filter(Boolean));
+  const archivedAgents = new Set();
+  for (const r of runs) {
     const mine = (issue && r.ref?.issue === issue) || (pr && r.ref?.pr === pr);
     if (!mine) continue;
     if (ownsTarget(r)) {
       if (r.backend?.workspaceId) live.add(r.backend.workspaceId);
       continue;
     }
-    if (r.archived || !r.backend?.agentId) continue;
+    if (r.archived || !r.backend?.agentId || ownedAgents.has(r.backend.agentId)) continue;
     const backend = engine.backends?.[r.backend.kind];
     if (!backend) continue;
     try {
-      await backend.archive(r.backend);
+      if (!archivedAgents.has(r.backend.agentId)) await backend.archive(r.backend);
+      archivedAgents.add(r.backend.agentId);
       updateRun(engine.dir, r.run, { archived: new Date(engine.now()).toISOString() }, engine.now());
       out.push(r.run);
       if (r.backend.workspaceId) spaces.set(r.backend.workspaceId, backend);

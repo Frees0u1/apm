@@ -49,7 +49,7 @@ export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(
     const pool = rejections[target] ?? (target === "agy"
       ? Object.values(rejections).sort((a, b) => b.retryAt - a.retryAt)[0]
       : null);
-    if (pool?.retryAt > now) return { available: false, hard: true, detail: `provider rejected quota, retry after ${new Date(pool.retryAt).toISOString()}` };
+    if (pool?.retryAt > now) return { available: false, hard: true, resetsAt: pool.retryAt, detail: `provider rejected quota, retry after ${new Date(pool.retryAt).toISOString()}` };
     const probe = probes.find((run) => run.run !== opts?.resumeRun &&
       [run.quotaProbe ?? run.suspension.pool, "agy"].includes(target));
     if (probe) return { available: false, hard: true, detail: "waiting for the quota recovery probe" };
@@ -71,7 +71,7 @@ export function suspendRun(engine, run, rejection, turn) {
   const now = engine.now();
   recordQuotaRejection(engine.dir, rejection, now);
   const next = transition(engine.dir, run.run, "suspended", {
-    note: `waiting for quota on ${rejection.pool}`,
+    note: `waiting for quota on ${rejection.pool} until ${new Date(rejection.retryAt).toISOString()}`,
     suspension: { ...rejection, failedTurn: turn?.id ?? turn?.at ?? null, intent: null },
   }, now);
   appendEvent(engine.dir, { kind: "run.suspended", run: run.run, pool: rejection.pool }, now);
@@ -182,7 +182,7 @@ export async function dispatchContinuation(engine, run, backend) {
     providerStatus: available,
   });
   if (isActive(run)) ctx.active[run.role]--;
-  const decision = admit({ ...session.job, provider: run.provider, model: run.model, effort: run.thinking, resumeRun: run.run }, ctx);
+  const decision = admit({ ...session.job, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run }, ctx);
   if (!decision.ok || sessionPolicy(engine.config, decision, run.role) !== run.sessionPolicy) return run;
   const retry = Boolean(session.dispatchedAt);
   if (!retry) {

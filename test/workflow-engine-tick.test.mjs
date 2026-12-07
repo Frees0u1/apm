@@ -10,6 +10,7 @@ import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { pause as pauseCmd, resume as resumeCmd } from "../workflow/lib/config/commands.mjs";
 import { requeueStoppedRuns } from "../workflow/lib/engine/control.mjs";
+import { archiveAgents } from "../workflow/lib/engine/landing.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as signals from "../workflow/lib/engine/signals.mjs";
@@ -934,6 +935,8 @@ test("a revision reuses its implementer, rejects the previous turn, and reconcil
   mem.send = send;
   await tick(engine);
   assert.equal(runs.readRun(dir, revision).state, "running");
+  assert.deepEqual(await archiveAgents(engine, { issue: 12 }), [], "the prior run cannot archive the shared agent");
+  assert.equal(mem.byRun(first).archived, false);
   assert.equal(mem.sent.length, 1);
   advance(1000);
   mem.byRun(first).status = "idle";
