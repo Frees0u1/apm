@@ -518,6 +518,7 @@
                 "verifier",
                 "reviewer",
                 "planner",
+                "lander",
                 "setup"
               ]
             }
@@ -638,6 +639,7 @@
                       "verifier",
                       "reviewer",
                       "planner",
+                      "lander",
                       "setup"
                     ]
                   }

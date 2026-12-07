@@ -179,6 +179,16 @@ test("cli: quota set edits the active local profile; model --json reports effort
   assert.equal(gemSetup.status, 0, gemSetup.stderr);
   assert.equal(JSON.parse(gemSetup.stdout).effort, "low");
 
+  const claudeLander = run("model", "lander", "--provider", "claude", "--json");
+  assert.equal(claudeLander.status, 0, claudeLander.stderr);
+  assert.equal(JSON.parse(claudeLander.stdout).model, "haiku");
+  assert.equal(JSON.parse(claudeLander.stdout).effort, "low");
+
+  const agyLander = run("model", "lander", "--provider", "agy:claude-gpt", "--json");
+  assert.equal(agyLander.status, 0, agyLander.stderr);
+  assert.equal(JSON.parse(agyLander.stdout).model, "claude-sonnet-5-5-low");
+  assert.equal(JSON.parse(agyLander.stdout).effort, "low");
+
   const rPool = run("quota", "set", "--provider", "agy:gemini", "--pause", "88");
   assert.equal(rPool.status, 0, rPool.stderr);
   assert.match(fs.readFileSync(profile, "utf8"), /agy:gemini[\s\S]*pausePercent:\s*88/);
@@ -232,8 +242,9 @@ test("codebuddy provider: built-in safe defaults, permission mode mapping and mo
   const p = resolveProvider({ providers: {} }, "codebuddy");
   assert.equal(p.name, "codebuddy");
   assert.equal(p.tiers.standard, "hy4std");
-  assert.deepEqual(p.models.M, ["deep", "standard"]);
+  assert.deepEqual(p.models.M, ["standard", "deep"]);
   assert.equal(p.roles.verifier, "standard");
+  assert.equal(p.roles.lander, "light");
   assert.equal(p.skillsDir.project, ".codebuddy/skills");
   assert.match(p.command[0], /^codebuddy$/);
 });

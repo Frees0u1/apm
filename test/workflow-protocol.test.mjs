@@ -152,19 +152,21 @@ test("model tiers: labels and roles name a tier or a model id; they resolve thro
   assert.equal(resolveTier("toString", tiers), "toString", "only own keys are tiers");
   assert.equal(modelFor({ labels: ["Size:S"] }, { S: "standard", default: "deep" }, catalog, tiers), "sonnet");
   assert.equal(modelFor({ labels: ["Explore"] }, { S: "standard", Explore: "deep" }, catalog, tiers), "opus");
-  // Built-in claude: the same models as before, now through tiers; the verifier on standard.
+  // Built-in claude: S and M start on standard (sonnet); L and Design stay on deep (opus); verifier on standard, lander on light.
   const claude = resolveProvider({ providers: {} }, "claude");
   assert.equal(modelFor({ labels: ["Size:S"] }, claude.models, catalog, claude.tiers), "sonnet");
-  assert.equal(modelFor({ labels: ["Size:M"] }, claude.models, catalog, claude.tiers), "opus");
+  assert.equal(modelFor({ labels: ["Size:M"] }, claude.models, catalog, claude.tiers), "sonnet");
   assert.equal(modelForRole(claude, "verifier"), "sonnet");
+  assert.equal(modelForRole(claude, "lander"), "haiku");
   assert.equal(modelForRole(claude, "planner"), "");
   // A personal override merges: a new tier, a role on it, the rest kept.
   const mine = resolveProvider({ providers: { claude: { tiers: { deep: "opus-next" }, roles: { planner: "deep", setup: "light" } } } }, "claude");
   assert.equal(modelForRole(mine, "planner"), "opus-next");
   assert.equal(modelForRole(mine, "setup"), "haiku");
   assert.equal(modelForRole(mine, "verifier"), "sonnet");
-  assert.deepEqual(MODEL_ROLES, ["verifier", "reviewer", "planner", "setup"]);
-  // The dispatcher: a new implementer brings its model; revise and land use the issue's, as the implementer did.
+  assert.equal(modelForRole(mine, "lander"), "haiku");
+  assert.deepEqual(MODEL_ROLES, ["verifier", "reviewer", "planner", "lander", "setup"]);
+  // The dispatcher: implementers (including revise) use the issue's model; landers use roles.lander.
 });
 
 test("models.default may name another entry: unsized work runs as M, at M's effort, and says where its size came from", async () => {
@@ -183,10 +185,10 @@ test("models.default may name another entry: unsized work runs as M, at M's effo
   assert.deepEqual(sizeChoice({ labels: [] }, {}, catalog), { entry: null, from: "default", label: null });
 
   const full = [...catalog, { name: "Size:L", group: "size" }, { name: "Design", group: "mode" }];
-  // Built-in claude: unsized work is M (opus first, sonnet next) at medium effort, not the deepest setting.
+  // Built-in claude: unsized work is M (sonnet first, opus next) at medium effort, not the deepest setting.
   const claude = resolveProvider({ providers: {} }, "claude");
   const none = modelChoice({ labels: [] }, claude, full);
-  assert.deepEqual([none.model, none.models, none.effort, none.sizeFrom, none.entry], ["opus", ["opus", "sonnet"], "medium", "default", "M"]);
+  assert.deepEqual([none.model, none.models, none.effort, none.sizeFrom, none.entry], ["sonnet", ["sonnet", "opus"], "medium", "default", "M"]);
   assert.equal(describeSize(none), "no Size label: models.default -> M");
   const s = modelChoice({ labels: ["Size:S"] }, claude, full);
   assert.deepEqual([s.model, s.effort, describeSize(s)], ["sonnet", "medium", "size from label Size:S"]);
@@ -240,14 +242,18 @@ test("built-in providers: an M-sized issue resolves to a model matching the dept
       if (suffix) assert.equal(suffix, p.efforts.M, `${target}: resolved M model ${mChoice.model} must match efforts.M (${p.efforts.M})`);
     }
   }
-  // Gemini defaults specifically: M starts with medium, fallback high; L keeps xhigh first.
+  // Gemini defaults specifically: M starts with medium, fallback high; L keeps xhigh first; lander is light.
   for (const target of ["agy", "agy:gemini"]) {
     const p = resolveProvider({ providers: {} }, target);
     assert.deepEqual(modelChoice({ labels: ["Size:M"] }, p, full).models, ["gemini-4-neon-medium", "gemini-4-neon-high"], target);
     assert.deepEqual(modelChoice({ labels: [] }, p, full).models, ["gemini-4-neon-medium", "gemini-4-neon-high"], target);
     assert.equal(modelChoice({ labels: ["Size:L"] }, p, full).model, "gemini-4-neon-xhigh", target);
     assert.equal(modelChoice({ labels: ["Size:L"] }, p, full).effort, "xhigh", target);
+    assert.equal(modelForRole(p, "lander"), "gemini-4-carbon-low", target);
   }
+  const cg = resolveProvider({ providers: {} }, "agy:claude-gpt");
+  assert.deepEqual(modelChoice({ labels: ["Size:M"] }, cg, full).models, ["claude-sonnet-5-5-medium", "claude-sonnet-5-5-high"]);
+  assert.equal(modelForRole(cg, "lander"), "claude-sonnet-5-5-low");
 });
 
 test("agyEffortProblem: flags --effort with depth-suffixed models and allows clean configs", async () => {

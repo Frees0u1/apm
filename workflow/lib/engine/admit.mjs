@@ -114,7 +114,7 @@ export function admit(job, ctx) {
       reasons.push(`provider: ${e.message}`);
     }
     if (p) {
-      if (role === "implementer" || role === "lander") {
+      if (role === "implementer") {
         const choice = modelChoice(ctx.issue || {}, p, config.labels || [], job.effort ?? "");
         model = job.model ?? choice.model ?? "";
         thinking = choice.effort || "";
