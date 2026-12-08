@@ -47,7 +47,7 @@ test("agy settings: the kit's defaults and this repository's file are valid, nar
     // An implementer runs its setup and starts the round-two reviewers review plan returns; the lander deploys.
     const impl = renderRules(spec, "implementer", vars).allow;
     assert.ok(impl.includes("command(npm ci)"), `${name}: setup`);
-    assert.ok(impl.includes("command(gh api)"), `${name}: implementers write through gh api`);
+    assert.ok(!impl.includes("command(gh api)"), `${name}: mutating gh api routes through the broker`);
     // Starting headless agents would also allow their permission-bypass flags: no role has the review group by default
     // (the repository's file defines it for a maintainer who opts in; the kit's rules have none).
     for (const role of Object.keys(spec.roles)) assert.ok(!spec.roles[role].includes("review"), `${name}: ${role} has review`);

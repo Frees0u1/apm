@@ -38,7 +38,7 @@ This round is never a self-review. Plan it with `apm-flow review plan --json`. T
 
 Start one reviewer per slice, all at the same time:
 
-- **Slice on your own provider, and you can start subagents:** start a subagent, on the slice's `model` when the plan shows one, whose first step invokes the slice's `skill`. Without subagents, run the slice's `command` in the background.
+- **Slice on your own provider, and you can start subagents:** start a subagent, on the slice's `model` when the plan shows one, whose first step invokes the slice's `skill`. Without subagents, run the slice's `command` in the background. If the maintainer denies subagent or reviewer creation, fall back cleanly to a structured self-review for that slice and note the denial in the PR and report.
 - **Slice on another provider:** run its `command` as a background process.
 - **A headless Antigravity CLI (`agy`) run** may start reviewer commands only when its role has the `review` group in `.github/apm/agy-settings.json`, which no role has by default. Without it, do not try (a denied command empties your whole answer): mark each slice you cannot start as not done, with that reason, in the report and the PR.
 

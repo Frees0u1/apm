@@ -201,3 +201,19 @@ test("engine host: permission requests coalesce into one broker pass within 50 m
   release();
   host.stop();
 });
+
+test("engine host: repeated identical errors are logged once with a repeat count on recovery", async () => {
+  let fail = true;
+  const { host, clock, logs } = setup({
+    "acme/a": () => (fail ? { errors: [{ step: "snapshot", error: "gh api graphql failed (exit 1): HTTP 502" }], health: { intervalSeconds: 10 } } : ok(10)),
+  });
+  await host.start();
+  await clock.advance(0);
+  await clock.advance(10_000);
+  await clock.advance(10_000);
+  assert.equal(logs.filter((l) => l.includes("HTTP 502")).length, 1);
+  fail = false;
+  await clock.advance(10_000);
+  assert.ok(logs.some((l) => l.includes("recovered (previous error repeated 3 times)")));
+  host.stop();
+});

@@ -15,7 +15,7 @@ import path from "node:path";
 import { hasManualLabel } from "../protocol.mjs";
 import { extractReport, FENCE, reportText } from "../report.mjs";
 import { verifiedFor, COMPLETED } from "../verdict.mjs";
-import { deliverMessage, messageId, quotaRejection, suspendRun } from "./recovery.mjs";
+import { assistantQuotaRejection, clearQuotaRejection, deliverMessage, messageId, quotaRejection, suspendRun } from "./recovery.mjs";
 import { ACTIVE_STATES, OPEN_STATES, transition, updateRun } from "./runs.mjs";
 
 export const OUTBOX = path.join(".apm", "outbox");
@@ -139,16 +139,30 @@ export async function collect(engine, runs) {
       } else if (box) why.push(`outbox: ${box.why}`);
     }
     if (found.report) {
+      const reportQuota = found.report.status === "failed"
+        ? quotaRejection(r.provider, found.report.failure || found.report.summary, at ?? now, now, r.quotaRecoveries)
+        : null;
+      if (reportQuota) {
+        suspendRun(engine, r, reportQuota, turn, { autoResume: true });
+        out.push({ run: r.run, to: "suspended", pool: reportQuota.pool });
+        continue;
+      }
+      if (r.quotaProbe) clearQuotaRejection(engine.dir, r.quotaProbe, now);
       transition(engine.dir, r.run, "reported", { result: found.report, quotaProbe: null, delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
       out.push({ run: r.run, to: "reported", source });
       continue;
     }
     const quota = quotaRejection(r.provider, r.delivery?.backendFailure, r.delivery?.idleObservedAt, now, r.quotaRecoveries) ??
-      quotaRejection(r.provider, r.delivery?.backendError, r.delivery?.idleObservedAt, now, r.quotaRecoveries);
+      quotaRejection(r.provider, r.delivery?.backendError, r.delivery?.idleObservedAt, now, r.quotaRecoveries) ??
+      assistantQuotaRejection(r.provider, turn, r, now);
     if (quota) {
-      suspendRun(engine, r, quota, turn);
+      suspendRun(engine, r, quota, turn, { autoResume: true });
       out.push({ run: r.run, to: "suspended", pool: quota.pool });
       continue;
+    }
+    if (r.quotaProbe) {
+      clearQuotaRejection(engine.dir, r.quotaProbe, now);
+      updateRun(engine.dir, r.run, { quotaProbe: null }, now);
     }
     const grace = engine.reportGraceMs ?? (backend.kind === "paseo" ? 30_000 : 0);
     const idleSince = r.delivery?.idleObservedAt ?? r.times?.ended;

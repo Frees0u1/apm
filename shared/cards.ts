@@ -79,7 +79,7 @@ export function startWorkRefusal(
 
 // Active (live) implementer run for an issue, if any (issue #228).
 export function activeImplementerRun(runs: readonly RunRow[] | null | undefined, issueNumber: number): RunRow | null {
-  return (runs ?? []).find((r) => r.role === "implementer" && r.ref?.issue === issueNumber && (LIVE_RUN_STATES as readonly string[]).includes(r.state)) ?? null;
+  return (runs ?? []).find((r) => r.role === "implementer" && r.ref?.issue === issueNumber && ((LIVE_RUN_STATES as readonly string[]).includes(r.state) || r.state === "suspended" || r.state === "awaiting_approval")) ?? null;
 }
 
 // The primary button for an issue card, or null when the repository or the card's state is outside the kit's workflow.

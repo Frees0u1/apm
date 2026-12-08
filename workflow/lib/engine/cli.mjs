@@ -24,6 +24,8 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
     backends,
     launcher: backend ? createLauncher(config, dir, { backend: backend.kind, ...launcherDeps }) : null,
     publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends }),
+    // The gh layer the engine uses for the quota Blocked restore; resolved lazily, only after a run resumes.
+    quotaGh: publishGh ?? (() => botGh(config)),
     promoteGh: backend ? (publishGh ?? (() => botGh(config))) : null,
     github: refresh ? {
       refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now, identity }),
@@ -42,7 +44,17 @@ const target = (r) => [r.ref?.issue ? `#${r.ref.issue}` : null, r.ref?.pr ? `PR 
 export function formatRun(r, now = Date.now()) {
   const handle = r.backend?.agentId ? `agent ${String(r.backend.agentId).slice(0, 8)}` : r.backend?.kind ?? "-";
   const res = r.result ? ` · ${r.result.status} -> ${r.result.next}` : "";
-  return `${r.run}  ${target(r)} ${r.role} ${r.state}${res} · ${r.provider || "-"} · ${handle} · attempt ${r.attempt ?? 1} · ${age(r.times?.updated || r.times?.admitted, now)} ago${r.note ? ` · ${r.note}` : ""}`;
+  const stateText = r.state === "suspended" && (r.queueReason || r.suspension)
+    ? (() => {
+        const q = r.queueReason ?? r.suspension;
+        const when = q.resetsAt ?? q.retryAt;
+        const clock = when ? `, resets ${new Date(when).toISOString().slice(11, 16)}` : "";
+        return `${q.substate ?? "queued: quota"} (${q.pool}${clock})`;
+      })()
+    : r.state === "awaiting_approval"
+      ? `awaiting approval (new agent: ${r.creationApproval?.reasonCode ?? r.note ?? "approval required"})`
+      : r.state;
+  return `${r.run}  ${target(r)} ${r.role} ${stateText}${res} · ${r.provider || "-"} · ${handle} · attempt ${r.attempt ?? 1} · ${age(r.times?.updated || r.times?.admitted, now)} ago${r.note ? ` · ${r.note}` : ""}`;
 }
 
 // The runs that need someone: lost, no_report and failed runs not yet retried or answered, and waiting ones.

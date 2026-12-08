@@ -25,6 +25,18 @@ export const COMMENT_MAX = 65_000;
 // Statuses after which an issue waits for the maintainer in Blocked (states.md section 5).
 const BLOCKS = ["needs-user", "failed"];
 
+// The board's blocked-marker comment (shared/contracts.ts BLOCKED_TEMPLATE), with the engine's second marker line
+// so the audit can tell an engine-written Blocked from a maintainer's: the board posts the same template for a
+// human block, so content alone does not distinguish them. Both markers sit in the comment's leading run.
+const ENGINE_BLOCKED_MARKER = "<!-- apm:engine-blocked -->";
+const blockedCommentBody = (template, report) => {
+  const filled = (template ||
+    "<!-- apm:blocked -->\n**Reason**\n\n{reason}\n\n**Needed**\n\n{needed}\n")
+    .replaceAll("{reason}", report.summary || report.status)
+    .replaceAll("{needed}", report.needs || "A maintainer decision on how to continue.");
+  return filled.replace("<!-- apm:blocked -->", `<!-- apm:blocked -->\n${ENGINE_BLOCKED_MARKER}`);
+};
+
 // When the agent is archived after its report is published: always for the read-only and one-shot roles; for the
 // others unless the report hands a question or a failure to someone (the maintainer may want to look at the agent).
 export const ARCHIVE = { verifier: "always", reviewer: "always", lander: "always", implementer: "done", planner: "done", setup: "done" };
@@ -77,6 +89,14 @@ export function makePublisher({ config, gh, backends = {} }) {
           if (i?.state === "open" && !(i.labels || []).some((l) => (l.name ?? l) === "Blocked")) {
             g.setState(issue, STATES, "Blocked");
             out.state = "Blocked";
+            // Mark the Blocked period the engine opened, so the audit's quota restore can tell it from a
+            // maintainer's block and does not treat its own marker as a reason to keep the label.
+            try {
+              g.comment(issue, blockedCommentBody(config.board?.blockedTemplate, report));
+              out.blockedComment = "posted";
+            } catch (e) {
+              out.blockedCommentError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+            }
           }
         } catch (e) {
           out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];

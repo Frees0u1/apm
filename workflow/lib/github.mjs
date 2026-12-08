@@ -3,8 +3,28 @@ import { execFileSync } from "node:child_process";
 // Every GitHub call goes through the gh CLI from PATH, run inside the repository so {owner}/{repo} resolve.
 // Identity is whatever gh is signed in as (or GH_TOKEN, e.g. from the app-identity wrappers). `env` replaces the
 // environment gh runs with (the engine's publisher passes the App's GH_TOKEN, engine/publisher.mjs).
+function formatGhError(args, err) {
+  const code = err?.status ?? err?.code ?? "unknown";
+  const sub = args.slice(0, 2).filter((a) => !a.startsWith("-")).join(" ") || "gh";
+  const raw = String(err?.stderr || err?.message || err || "");
+  const redacted = raw
+    .replace(/gh[pousr]_[A-Za-z0-9_]+/g, "[REDACTED]")
+    .replace(/github_pat_[A-Za-z0-9_]+/g, "[REDACTED]")
+    .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
+    .replace(/token\s+\S+/gi, "token [REDACTED]");
+  const lines = redacted.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 3);
+  const detail = lines.length ? lines.join(" | ") : "no stderr";
+  return new Error(`gh ${sub} failed (exit ${code}): ${detail}`);
+}
+
 export function makeGh(root, { env } = {}) {
-  const gh = (...args) => execFileSync("gh", args, { cwd: root, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) }).trim();
+  const gh = (...args) => {
+    try {
+      return execFileSync("gh", args, { cwd: root, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) }).trim();
+    } catch (err) {
+      throw formatGhError(args, err);
+    }
+  };
   const json = (...args) => JSON.parse(gh(...args) || "null");
   // REST lists across pages; --slurp wraps each page in an outer array.
   const list = (path) => (json("api", path, "--paginate", "--slurp") || []).flat();

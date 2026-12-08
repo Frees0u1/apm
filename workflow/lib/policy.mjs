@@ -59,7 +59,7 @@ const TOOL_RULES = {
   git: bash("git add", "git commit", "git fetch", "git pull", "git merge", "git rebase", "git cherry-pick", "git stash", "git checkout", "git switch", "git reset", "git restore", "git rm", "git mv", "git branch", "git worktree"),
   push: bash("git push"),
   "gh-read": bash("gh pr view", "gh pr diff", "gh pr checks", "gh pr list", "gh issue view", "gh issue list", "gh run view", "gh run list", "gh repo view"),
-  "gh-write": bash("gh api", "gh pr create", "gh pr edit", "gh pr comment", "gh pr ready", "gh issue create", "gh issue edit", "gh issue comment", "gh issue close", "gh run rerun"),
+  "gh-write": bash("gh pr create", "gh pr edit", "gh pr comment", "gh issue create", "gh issue edit", "gh issue comment", "gh run rerun"),
   merge: bash("gh pr merge"),
   state: [],
   primary: ["Edit(/{repo}/**)", "Write(/{repo}/**)", "MultiEdit(/{repo}/**)"],
@@ -73,7 +73,7 @@ const TOOL_RULES = {
 export const TIER0_TOOL_DENY = [
   ...["main", "master"].flatMap((b) => bash(`git push origin ${b}`, `git push origin HEAD:${b}`, `git push origin +${b}`, `git push origin --delete ${b}`)),
   ...bash("git push --mirror", "git push --all"),
-  "Read(~/.config/apm/**)", "Read(~/.paseo/local-credential)", "Edit(~/.config/apm/**)", "Write(~/.config/apm/**)",
+  "Read(~/.config/apm/**)", "Read(~/.paseo/**)", "Edit(~/.paseo/**)", "Write(~/.paseo/**)", "Edit(~/.config/apm/**)", "Write(~/.config/apm/**)",
   ...[".claude", ".codebuddy"].flatMap((d) => [`Edit(**/${d}/settings.local.json)`, `Write(**/${d}/settings.local.json)`]),
   "Read(**/.git/hooks/**)", "Edit(**/.git/hooks/**)", "Write(**/.git/hooks/**)", "Edit(**/.git/config)", "Write(**/.git/config)",
 ];
@@ -106,7 +106,7 @@ const AGY_RULES = {
     "command(regex:gh run view [0-9]+( --log-failed| --log| --job [0-9]+)*)",
     "command(regex:gh run list( --branch [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --limit [0-9]+| --workflow [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --status [a-z_]+)*)",
   ],
-  "gh-write": ["command(gh api)", "command(gh pr create)", "command(gh pr edit)", "command(gh pr comment)", "command(gh pr ready)", "command(gh issue create)", "command(gh issue edit)", "command(gh issue comment)", "command(gh issue close)", "command(gh run rerun)"],
+  "gh-write": ["command(gh pr create)", "command(gh pr edit)", "command(gh pr comment)", "command(gh issue create)", "command(gh issue edit)", "command(gh issue comment)", "command(gh run rerun)"],
   merge: ["command(gh pr merge)"],
   state: [],
   primary: ["write_file({repo})"],
@@ -120,7 +120,7 @@ const AGY_RULES = {
 const writes = (caps) => caps.includes("write");
 export function modeFor(provider, caps) {
   if (writes(caps)) return "accept-edits";
-  return provider === "agy" ? "plan" : "auto";
+  return "plan";
 }
 
 // The capabilities of a policy, with the active profile's override (permissions.policies.<policy>) when it has one.
