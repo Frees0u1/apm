@@ -35,7 +35,8 @@ test("doctor: rules.gaps names a gap, provider.confine a native bypass and an un
   const gap = rulesGapsCheck(narrowed, { cwd: base.cwd, state: "/s" });
   assert.equal(gap.ok, false);
   assert.match(gap.detail, /implementer/);
-  // The configured test command is allowed as a test, whatever it is.
+  // Whatever the configured test command is, the gaps check still passes (no kit policy includes test,
+  // so no role is mandated to run it).
   assert.equal(rulesGapsCheck({ ...config, commands: { test: "make check" } }, { cwd: base.cwd, state: "/s" }).ok, true);
   const c = providerConfineCheck({ ...config, dispatch: { provider: "claude" } }, { runs: [{ run: "r1", role: "implementer", ref: { issue: 5 }, bypass: "full-access" }], entries: [{ id: "u1", kind: "unattended-allow", role: "implementer", until: "2026-12-08T00:00:00Z" }] });
   assert.equal(c.ok, false);

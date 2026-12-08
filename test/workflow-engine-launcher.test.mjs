@@ -96,6 +96,10 @@ test("launcher: the lander only merges and cleans up, says who authorized the me
   // Nothing sends it to a skill phase that deploys, runs repository steps or posts its own report.
   assert.doesNotMatch(p, /apm-work-issue/);
   assert.doesNotMatch(p, /merge-lock acquire[^`]*--fleet/);
+  // The lander never runs the suite or the ci waiter: it reads check status until the required checks pass.
+  assert.doesNotMatch(p, /Run the tests/);
+  assert.match(p, /never run `apm-flow ci`/);
+  assert.match(p, /gh pr checks 30.*required checks pass/);
   // Only a maintainer's approval of the current head names the approver; otherwise it is said generically.
   assert.equal(approvalOf(s.prs[0], ["alice"]).by, "alice");
   assert.equal(approvalOf({ ...s.prs[0], reviewItems: [{ login: "mallory", approved: true, commit: head }] }, ["alice"]), null);

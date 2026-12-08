@@ -13,11 +13,12 @@ import { apmRules } from "./manifest.mjs";
 
 export { CAPABILITY_NAMES, POLICY_NAMES };
 
-// What a run may do. The kit's policies use the first nine; primary, install, paseo-plugin and admin are never in a
-// kit policy, so only a profile override or a grant gives them.
+// What a run may do. The kit's policies use read, write, git, push, gh-read, gh-write, merge and state; test,
+// primary, install, paseo-plugin and admin are never in a kit policy, so only a profile override or a grant gives
+// them. In-flow agents never run tests: GitHub CI is the single place tests run.
 export const CAPABILITIES = {
   read: "read files in the repository, its worktrees and the APM state; read-only git",
-  test: "run the repository's test and setup commands (commands.test, commands.setup)",
+  test: "run the repository's test and setup commands (commands.test, commands.setup); no kit policy includes this",
   write: "edit files in the run's own worktree",
   git: "git commands that change the worktree's branch: add, commit, rebase, merge, reset ...",
   push: "push the run's branch",
@@ -33,9 +34,9 @@ export const CAPABILITIES = {
 
 export const POLICIES = {
   read: ["read", "gh-read"],
-  review: ["read", "gh-read", "test"],
-  implement: ["read", "test", "write", "git", "push", "gh-read", "gh-write"],
-  land: ["read", "test", "write", "git", "push", "gh-read", "gh-write", "merge", "state"],
+  review: ["read", "gh-read"],
+  implement: ["read", "write", "git", "push", "gh-read", "gh-write"],
+  land: ["read", "write", "git", "push", "gh-read", "gh-write", "merge", "state"],
   overseer: ["read", "gh-read", "gh-write", "state"],
 };
 
@@ -44,8 +45,9 @@ export const ROLE_POLICY = { planner: "read", reviewer: "review", verifier: "rev
 export const POLICY_ROLES = Object.keys(ROLE_POLICY);
 
 // Capabilities a broker denies outright when the role's policy lacks them ("clearly forbidden": a verifier editing
-// files, an implementer merging). Anything else outside the policy is left for the maintainer.
-export const FORBIDDEN_UNLESS_GRANTED = ["write", "git", "push", "gh-write", "merge", "primary"];
+// files, an implementer merging, any in-flow agent running tests). Anything else outside the policy is left for the
+// maintainer.
+export const FORBIDDEN_UNLESS_GRANTED = ["write", "git", "push", "gh-write", "merge", "primary", "test"];
 
 export const COMPILED_PROVIDERS = ["claude", "codebuddy", "codex", "agy"];
 export const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "gitcommon", "test", "setup"];

@@ -42,8 +42,9 @@ intake:
 nativeStatus: false
 
 commands:
+  # The full test command. GitHub CI runs it; in-flow agents never do and read the PR's check status instead.
   test: npm test
-  # Run once in a new agent worktree, e.g. npm ci; empty means nothing.
+  # Run once in a fresh checkout by a human or CI, e.g. npm ci; agents never run it. Empty means nothing.
   setup: npm ci
   # For a separate deploy flow; landing never runs it (workflow/spec/landing.md). Empty means none.
   deploy: ""

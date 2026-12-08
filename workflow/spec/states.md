@@ -30,7 +30,7 @@ stateDiagram-v2
   PendingPick --> Working: claimed
   Working --> PendingDesign: Design mode, draft PR opened
   PendingDesign --> Working: draft converted to Ready for review, or feedback
-  Working --> PendingReview: PR opened or revised, CI green
+  Working --> PendingReview: PR opened or revised, handed over
   PendingReview --> Working: feedback (revise)
   Working --> Blocked: stuck, needs a maintainer
   Backlog --> Blocked: scheduled but missing input
@@ -49,7 +49,7 @@ stateDiagram-v2
 | `Backlog` → `PendingPick` on its own | engine, overseer | engine Backlog step (`backlog.promote` event) or `apm-flow promote <n>`, which posts `apm:promoted` (section 1.1) |
 | → `Working` | implementer | add `Working`, remove every other state; a revise moves its PR to `Working` too |
 | `Working` → `PendingDesign` | design agent | after updating the draft PR description per [design-review.md](design-review.md) and posting `apm:design-review` |
-| `Working` → `PendingReview` | implementer | after `apm-flow ci <pr>` passes on the PR head, then posting `apm:awaiting-approval`; never with red CI. The same after a revise, for the issue and the PR (a revised design draft posts `apm:design-review` and goes back to `PendingDesign` instead). As a safety net, the overseer moves both after a verifier `pass`. Until then the PR is labeled `Working` and is not listed for the maintainer's review (the board lists it once it carries `Verdict:Pass`, a verifier pass on its current head); if its agent dies there, the issue stays `Working` and the engine's run timeout recovers it like any stalled run |
+| `Working` → `PendingReview` | implementer | after pushing the PR head and posting `apm:awaiting-approval`; GitHub CI judges on the PR and the branch ruleset blocks merging red. The same after a revise, for the issue and the PR (a revised design draft posts `apm:design-review` and goes back to `PendingDesign` instead). As a safety net, the overseer moves both after a verifier `pass`. Until then the PR is labeled `Working` and is not listed for the maintainer's review (the board lists it once it carries `Verdict:Pass`, a verifier pass on its current head); if its agent dies there, the issue stays `Working` and the engine's run timeout recovers it like any stalled run |
 | any → `Blocked` | anyone | **first** post a blocker comment, then swap the label (`apm-flow issue-state <n> Blocked`), and label its open PR `Blocked` (`apm-flow pr-label <pr> Blocked`) so the board shows it in `Working`, not `Pending merge` |
 | `Blocked` → resume | engine | a maintainer replied after the newest `apm:blocked`: the engine starts the issue's next phase (implement without a PR, revise with one); revise moves the open PR off `Blocked` first (`apm-flow pr-label <pr> Working`) |
 | `Blocked` → resume | engine | a maintainer replied after the newest `apm:needs-user` (an agent's phase marker): as above |

@@ -23,6 +23,8 @@ paseo plugin install ./     # the board, from this directory
 paseo plugin reload apm     # after edits
 ```
 
+People working here run the commands above. In-flow APM agents skip the test, typecheck and lint runs: they push and GitHub CI judges on the PR.
+
 Layout:
 
 - `shared/contracts.ts`: RPCs, plugin settings, the workflow schema.
