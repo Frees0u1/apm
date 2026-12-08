@@ -471,6 +471,41 @@ test("collect: quota-induced failed report is intercepted as suspended rather th
   assert.equal(gh.issueItems(30).length, 0);
 });
 
+test("collect: quota detection still suspends with the quota guard off and no usage report (#189, #196)", async (t) => {
+  // Assistant quota banner, guard off, no usage report at all (the backend reports no usage).
+  {
+    const s = setup(t);
+    s.engine.config = { ...config, quota: { ...config.quota, enabled: false } };
+    s.engine.reportGraceMs = 30_000;
+    s.mem.usage = () => null;
+    assert.equal(fs.existsSync(path.join(s.dir, "usage.json")), false, "no cached usage report");
+    const r = await verifierRun(s);
+    runs.updateRun(s.dir, r.run, { provider: "agy:gemini" });
+    s.mem.finish(r.run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h32m.", new Date(s.engine.now()).toISOString());
+    const first = await tick(s.engine);
+    assert.deepEqual(first.collected, [{ run: r.run, to: "suspended", pool: "agy:gemini" }]);
+    assert.equal(runs.readRun(s.dir, r.run).state, "suspended");
+    assert.equal(s.mem.sent.length, 0);
+  }
+  // Quota `failed` report, guard off, no usage report: suspended, never published as Blocked.
+  {
+    const gh = fakeGh({ prs: { 30: ghPr(["PendingReview"]) } });
+    const s = setup(t, { publisher: true, gh, prs: [openPr()] });
+    s.engine.config = { ...config, quota: { ...config.quota, enabled: false } };
+    s.mem.usage = () => null;
+    assert.equal(fs.existsSync(path.join(s.dir, "usage.json")), false, "no cached usage report");
+    const started = (await tick(s.engine)).started;
+    assert.equal(started.length, 1);
+    const run = started[0].run;
+    s.mem.finish(run, report({ role: "verifier", pr: 30, issue: null, status: "failed", next: "retry", head: HEAD, summary: "You've hit your weekly limit · resets Dec 9 at 12pm" }), new Date(s.engine.now()).toISOString());
+    s.advance(30_000);
+    const t1 = await tick(s.engine);
+    assert.deepEqual(t1.collected, [{ run, to: "suspended", pool: "claude" }]);
+    assert.equal(runs.readRun(s.dir, run).state, "suspended");
+    assert.equal(gh.issueItems(30).length, 0);
+  }
+});
+
 test("collect: stale turns, blockquotes, fenced code, and prose mentioning quota do not trigger false quota suspension", async (t) => {
   const { assistantQuotaRejection } = await import("../workflow/lib/engine/recovery.mjs");
   const now = Date.parse("2026-12-08T10:00:00Z");
