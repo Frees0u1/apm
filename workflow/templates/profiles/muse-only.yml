@@ -11,3 +11,11 @@ quota:
 review:
   providers: [muse]
   maxReviewers: 1
+# Model tiers mirror the built-in muse adapter, benchmarked against Claude (Ember ~ Haiku 5.5 on price,
+# Spark 1.3 ~ Sonnet as the coding workhorse, Wonder ~ Opus as the flagship). Override here to tune.
+providers:
+  muse:
+    tiers: {light: muse-ember-1.0, standard: muse-spark-1.3, deep: muse-wonder-1.0}
+    models: {S: standard, M: [standard, deep], L: deep, Design: deep, default: M}
+    roles: {verifier: standard, lander: light}
+    efforts: {light: low, standard: medium, deep: high, M: medium, default: medium}
