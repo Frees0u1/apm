@@ -1,6 +1,6 @@
 # 7. Permissions: declared in config, enforced by tooling
 
-Status: **design draft, revised for maintainer review** (2026-12-07). Tracks issue [#206](https://github.com/Frees0u1/apm/issues/206). Builds on the policy, broker and manifest shipped with v2 ([03 §3.6](03-lifecycle-architecture.md), [spec](../../workflow/spec/permissions.md)), answers the eight points of #206 and the maintainer's live-acceptance pain points, and incorporates the overnight replay audit across 714 permission evaluations and 131 pending stalls on Antigravity (`agy`), Claude Code, CodeBuddy and Paseo MCP.
+Status: **design draft, revised for maintainer review** (2026-12-07). Tracks issue [#206](https://github.com/Frees0u1/apm/issues/206). Note: since #258 no in-flow agent runs tests or CI and no kit policy includes `test`, so `test: allow` examples below are stale for default policies; the normative rule is [workflow/spec/permissions.md](../../workflow/spec/permissions.md). Builds on the policy, broker and manifest shipped with v2 ([03 §3.6](03-lifecycle-architecture.md), [spec](../../workflow/spec/permissions.md)), answers the eight points of #206 and the maintainer's live-acceptance pain points, and incorporates the overnight replay audit across 714 permission evaluations and 131 pending stalls on Antigravity (`agy`), Claude Code, CodeBuddy and Paseo MCP.
 
 ## 7.0 What this design changes, in one page
 
