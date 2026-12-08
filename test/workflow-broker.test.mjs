@@ -282,6 +282,12 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   assert.equal(ask("overseer", bash("apm-flow decide d-1 approve-create-agent")).rule, "invariant:maintainer-only-decision");
   assert.equal(ask("implementer", bash("gh api -X DELETE repos/a/b/releases/1")).rule, "invariant:gh-admin-api");
   assert.equal(ask("implementer", bash("gh issue close 12")).rule, "invariant:issue-close-lander-only");
+  assert.equal(ask("planner", bash("gh issue close 12")).rule, "invariant:issue-close-lander-only");
+  assert.equal(ask("overseer", bash("gh issue close 12")).rule, "invariant:issue-close-lander-only");
+  assert.notEqual(ask("lander", bash("gh issue close 12")).rule, "invariant:issue-close-lander-only");
+  assert.equal(ask("implementer", bash("gh pr ready 5")).rule, "invariant:pr-ready-lander-only");
+  assert.equal(ask("planner", bash("gh pr ready 5")).rule, "invariant:pr-ready-lander-only");
+  assert.notEqual(ask("lander", bash("gh pr ready 5")).rule, "invariant:pr-ready-lander-only");
   // Tier 0 sees through full paths: a pathed gh, paseo, apm-flow or git cannot merge, escalate, self-approve,
   // or push to the default branch.
   assert.equal(ask("implementer", bash("/usr/bin/gh pr merge 5")).rule, "invariant:merge-lander-only");
@@ -297,8 +303,12 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
     "gh api -X POST repos/a/b/deployments -f ref=main",
     "gh api -X POST repos/a/b/keys -f key=ssh-rsa",
   ]) assert.equal(ask("implementer", bash(cmd)).rule, "invariant:gh-admin-api", cmd);
-  assert.equal(ask("overseer", bash("apm-flow override add dispatch.maxImplementers 5")).decision, "deny");
-  assert.equal(ask("overseer", bash("apm-flow resume")).decision, "deny");
+  assert.equal(ask("overseer", bash("apm-flow override add dispatch.maxImplementers 5")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("overseer", bash("apm-flow resume")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("overseer", bash("apm-flow engine cancel r1")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("overseer", bash("apm-flow permissions run g1")).rule, "invariant:privilege-escalation");
+  assert.notEqual(ask("overseer", bash("apm-flow override ls")).rule, "invariant:privilege-escalation");
+  assert.notEqual(ask("overseer", bash("apm-flow override list")).rule, "invariant:privilege-escalation");
   // sub_agent and nested provider CLI spawn-agent: ask for implementer/setup, deny for others, exempt from unattended-allow.
   const sub = { id: "s1", name: "Agent", kind: "tool", input: { description: "review" } };
   assert.equal(ask("implementer", sub).decision, "pending");
@@ -465,6 +475,9 @@ test("Tier 0 sees through ignoring wrappers: timeout/nice/eval/xargs cannot hide
     "nice apm-flow permissions grant --role implementer --pattern *",
     "eval apm-flow runtime allow foo",
     "$(which apm-flow) permissions grant --role implementer --pattern *",
+    "nice apm-flow engine cancel r1",
+    "eval apm-flow permissions run g1",
+    "$(which apm-flow) override add dispatch.maxImplementers 5",
     "xargs apm-flow decide d-1 approve-create-agent",
     "timeout 10 gh api -X DELETE /repos/o/r/releases/1",
   ]) assert.equal(ask("implementer", bash(cmd)).decision, "deny", cmd);

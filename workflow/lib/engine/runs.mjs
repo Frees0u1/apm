@@ -36,7 +36,7 @@ export const TRANSITIONS = {
   ended: ["reported", "no_report", "running", "suspended", "cancelled"],
   suspended: ["starting", "running", "lost", "cancelled"],
   reported: ["published", "recorded", "cancelled"],
-  published: ["recorded"],
+  published: ["recorded", "cancelled"],
   recorded: [],
   failed: ["suspended"],
   lost: [],

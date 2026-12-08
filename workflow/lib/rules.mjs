@@ -124,7 +124,7 @@ export function invariant(unit, role, ctx = {}) {
       if (/\bgit\b[^\n]*\bpush\b/.test(t) && (/--mirror|--all\b/.test(t) || new RegExp(`(?:^|[\\s:+'"]|heads/)(?:${def})(?=$|[\\s'")])`).test(t))) return "push-default-branch";
       if (role !== "lander" && (/\bgh\b[^\n]*\bpr\s+merge\b/.test(t) || /pulls\/\d+\/merge\b/.test(t))) return "merge-lander-only";
       if (/\bpaseo\s+(?:agent|agents|workspace|workspaces|daemon)\b/.test(t)) return "paseo-control";
-      if (/\bapm-flow(?:\.mjs)?\b[^\n]*\b(?:permissions\s+(?:grant|revoke)|runtime\s+allow|engine\s+(?:permission|retry))\b/.test(t)) return "privilege-escalation";
+      if (/\bapm-flow(?:\.mjs)?\b[^\n]*\b(?:permissions\s+(?:grant|revoke|run)|runtime\s+allow|engine\s+(?:permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)\b/.test(t)) return "privilege-escalation";
       if (/\bapm-flow(?:\.mjs)?\b[^\n]*\bdecide\s+\S+\s+(?:restart|approve-create-agent|approve-escalated-lander|approve-create-overseer)\b/i.test(t)) return "maintainer-only-decision";
       if (/\bgh\s+api\b/.test(t) && (/\s(?:-X|--method)\s*DELETE\b/i.test(t) ||
           (/\s(?:-X|--method)\s*(?!GET\b)\S+|\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(t) && GH_ADMIN_PATH.test(t)))) return "gh-admin-api";
@@ -135,7 +135,7 @@ export function invariant(unit, role, ctx = {}) {
       if (role !== "lander" && words[0] === "gh" && words[1] === "api" && /pulls\/\d+\/merge\b/.test(text)) return "merge-lander-only";
       if (words[0] === "paseo" && /^(agent|agents|workspace|workspaces|daemon)$/.test(words[1] || "")) return "paseo-control";
       if ((words[0] === "apm-flow" || (words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || ""))) &&
-          /^(permissions\s+(grant|revoke)|runtime\s+allow|engine\s+(permission|retry))/.test(words.slice(words[0] === "node" ? 2 : 1).join(" "))) {
+          /^(permissions\s+(grant|revoke|run)|runtime\s+allow|engine\s+(permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)/.test(words.slice(words[0] === "node" ? 2 : 1).join(" "))) {
         return "privilege-escalation";
       }
       if ((words[0] === "apm-flow" || (words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || "")))) {
@@ -150,8 +150,11 @@ export function invariant(unit, role, ctx = {}) {
           return "gh-admin-api";
         }
       }
-      if (role === "implementer" && words[0] === "gh" && words[1] === "issue" && words[2] === "close") {
+      if (role !== "lander" && words[0] === "gh" && words[1] === "issue" && words[2] === "close") {
         return "issue-close-lander-only";
+      }
+      if (role !== "lander" && words[0] === "gh" && words[1] === "pr" && words[2] === "ready") {
+        return "pr-ready-lander-only";
       }
     }
     if (cmdName(unit.words[0]) === "gh" && /(?:^|\s)(?:-[qt]\S*|--jq|--template)\b/.test(text) && /\benv\b|\$ENV|getenv/i.test(text)) return "gh-env-template";

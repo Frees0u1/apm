@@ -429,3 +429,25 @@ test("paseo: refuses BYPASS_MODES and pre-confines a new worktree before the fir
   await b2.create(spec({ run: "r2", idempotencyKey: "r2", preConfine: confine }));
   assert.deepEqual(order, ["confine:/wt/issue-12", "create-in"], "a reused workspace is confined before the next turn");
 });
+
+test("paseo: a closed agent's quota death is still recovered from the timeline after a restart", async () => {
+  // Quota-detection accuracy case, tracked in #255: a quota death ending in a closed session must not be missed
+  // after a daemon restart.
+  const api = fakeApi();
+  const b = paseoBackend(api);
+  const handle = await b.create(spec());
+  api.records[0].status = "closed";
+  api.setTimeline(handle.agentId, [
+    { turnId: "t1", item: { type: "error", message: 'request failed: {"statusCode":429,"category":"quota","message":"insufficient_quota"}' }, timestamp: "T1" },
+  ]);
+  const failed = await b.status(handle);
+  assert.match(failed.lastFailure.error, /insufficient_quota/);
+  assert.equal(failed.lastFailure.turnId, "t1");
+});
+
+test("paseo: a mode list that cannot be read refuses launch instead of guessing the default mode", async () => {
+  const api = fakeApi();
+  api.providers.listModes = async () => { throw new Error("daemon unreachable"); };
+  const b = paseoBackend(api);
+  await assert.rejects(b.create(spec({ mode: "plan" })), /cannot list modes of claude: daemon unreachable/);
+});

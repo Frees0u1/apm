@@ -149,11 +149,12 @@ export function reconcileQuotaBlockedIssues(config, gh, dir, { dryRun = false, f
 }
 
 // Tick tracking checklists, report trackers whose children are all closed, report label problems, sync Status.
+// Writes (checklist ticks, Status sync, Blocked restores) need --fix; without it audit only reports what it would do.
 export function audit(config, gh, { dryRun = false, fix = false, dir = null } = {}) {
   const out = [];
   if (dir) {
     for (const r of reconcileQuotaBlockedIssues(config, gh, dir, { dryRun, fix })) {
-      out.push(`issue #${r.issue}: quota-only Blocked (${r.applied ? `restored to ${r.to}` : `would restore to ${r.to}; pass --fix`})`);
+      out.push(`issue #${r.issue}: quota-only Blocked (${r.applied ? `restored to ${r.to}` : dryRun ? `would restore to ${r.to}; dry run` : `would restore to ${r.to}; pass --fix`})`);
     }
   }
   const open = gh.openIssues();
@@ -166,18 +167,21 @@ export function audit(config, gh, { dryRun = false, fix = false, dir = null } = 
     const { body, children } = tickChecklist(i.body || "", isClosed);
     if (!children.length) continue;
     if (body !== (i.body || "")) {
-      if (!dryRun) gh.gh("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${i.number}`, "-f", `body=${body}`);
-      out.push(`issue #${i.number}: checklist ticked from child issues`);
+      const applied = !dryRun && fix;
+      if (applied) gh.gh("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${i.number}`, "-f", `body=${body}`);
+      out.push(`issue #${i.number}: checklist ${applied ? "ticked" : dryRun ? "would tick; dry run" : "would tick; pass --fix"} from child issues`);
     }
     if (children.every(isClosed)) out.push(`issue #${i.number}: every child (${children.map((n) => `#${n}`).join(" ")}) is closed; the tracker can close: ${i.title}`);
   }
   out.push(...labelsCheck(config, gh).problems.map((p) => `labels: ${p}`));
-  if (config.nativeStatus && !dryRun) {
+  if (config.nativeStatus && !dryRun && fix) {
     try {
       syncNativeStatus(config, gh, open);
     } catch (e) {
       out.push(`native Status sync failed: ${e.message.split("\n")[0]}`);
     }
+  } else if (config.nativeStatus && !dryRun) {
+    out.push("native Status would sync; pass --fix");
   }
   return out;
 }

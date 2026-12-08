@@ -133,9 +133,9 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
   const viewWithHistoricalFailure = async (agent) => {
     const result = view(agent);
     // turn_failed is live-only in Paseo 0.18.x. After a missed tick or daemon restart, the agent snapshot may
-    // report idle or a generic lastError; tail-turn timeline error entries are the durable fallback.
+    // report idle, a closed session, or a generic lastError; tail-turn timeline error entries are the durable fallback.
     if (failures.has(agent.id)) return result;
-    if (result.status !== "error" && (result.archived || result.status !== "idle")) return result;
+    if (result.status !== "error" && (result.archived || (result.status !== "idle" && result.status !== "closed"))) return result;
     const key = agent.updatedAt ?? null;
     const cached = history.get(agent.id);
     if (cached && cached.key === key) {
@@ -178,8 +178,9 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
       const defaultModeId = list.find((m) => m.isDefault)?.id ?? null;
       return { modeId, defaultModeId };
     } catch (e) {
-      log(`modes of ${provider}: ${e.message}`);
-      return { modeId: null, defaultModeId: null };
+      // The mode list could not be read, so no mode could be resolved: refuse launch rather than start in the
+      // provider's unknown default mode, which may be a bypass mode.
+      throw new Error(`cannot list modes of ${provider}: ${e.message}`);
     }
   };
 

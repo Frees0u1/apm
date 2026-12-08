@@ -1880,3 +1880,122 @@ test("Slice 5: reconcileHistoricalQuotaRuns and reconcileQuotaBlockedIssues rest
   assert.deepEqual(restored, [{ issue: 12, to: "Working", applied: true }], "a manual label, a manual marker and a later non-quota failure keep Blocked");
   assert.deepEqual(moved, [[12, "Working"]]);
 });
+
+test("reconcile: a failed snapshot reconciles nothing, so dead runs on closed issues stay dead", async (t) => {
+  // Quota-detection accuracy case, tracked in #255: a failed GitHub snapshot must not resurrect dead runs.
+  const { reconcileHistoricalQuotaRuns } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine, snapshot } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", provider: "agy:gemini", run: "old-q" }, engine.now()), engine.now());
+  const h = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.run": r.run }, prompt: "work" });
+  runs.transition(dir, r.run, "starting", {}, engine.now());
+  runs.transition(dir, r.run, "running", { backend: h }, engine.now());
+  runs.transition(dir, r.run, "ended", { delivery: { backendError: "⚠ Individual quota reached. Please upgrade your subscription to increase your limits." } }, engine.now());
+  runs.transition(dir, r.run, "no_report", { note: "no report" }, engine.now());
+  assert.deepEqual(await reconcileHistoricalQuotaRuns(engine, null, engine.now()), []);
+  assert.equal(runs.readRun(dir, r.run).state, "no_report", "no snapshot, no revival");
+  // With a snapshot that still shows the issue open, the same run is revived.
+  assert.deepEqual(await reconcileHistoricalQuotaRuns(engine, snapshot, engine.now()), [{ run: r.run, pool: "agy:gemini" }]);
+  assert.equal(runs.readRun(dir, r.run).state, "suspended");
+});
+
+test("reconcile: an already-published quota-failed report is cancelled and requeued as a continuation", async (t) => {
+  // Quota-detection accuracy case, tracked in #255: a published quota-failed report resumes the work instead of
+  // only getting its label fixed, while a published non-quota failure is left alone.
+  const { reconcileHistoricalQuotaRuns } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine, snapshot } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  const banner = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.";
+  const publishedRun = (id, issueNo, { status = "failed", summary = banner } = {}) => {
+    const rr = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: issueNo, role: "implementer", provider: "agy:gemini", run: id }, engine.now()), engine.now());
+    const h = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.run": rr.run }, prompt: "work" });
+    runs.transition(dir, rr.run, "starting", {}, engine.now());
+    runs.transition(dir, rr.run, "running", { backend: h }, engine.now());
+    runs.transition(dir, rr.run, "ended", { result: { status, summary } }, engine.now());
+    runs.transition(dir, rr.run, "reported", {}, engine.now());
+    runs.transition(dir, rr.run, "published", { delivery: { published: { published: true, state: "Blocked" } } }, engine.now());
+    return rr;
+  };
+  const q = publishedRun("pub-q", 12);
+  const x = publishedRun("pub-x", 13, { summary: "Tests still fail on main." });
+  const out = await reconcileHistoricalQuotaRuns(engine, snapshot, engine.now());
+  assert.deepEqual(out, [{ run: q.run, pool: "agy:gemini" }], "only the quota-caused report is requeued");
+  assert.equal(runs.readRun(dir, q.run).state, "cancelled");
+  assert.equal(runs.readRun(dir, x.run).state, "published", "a published non-quota failure is left alone");
+  const queued = readQueue(dir);
+  assert.equal(queued.length, 1);
+  assert.deepEqual([queued[0].job.role, queued[0].job.issue, queued[0].job.continuation], ["implementer", 12, true]);
+});
+
+test("resume: one run's backend error does not stall its siblings, and a failed send clears its probe intent", async (t) => {
+  // Quota-detection accuracy case, tracked in #255: a flaky backend call must not stall every resumption, and a
+  // probe that was never delivered must not starve its siblings on the pool.
+  const { resumeSuspended } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine, snapshot } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["PendingPick"]), issue(14, ["PendingPick"]), issue(15, ["PendingPick"]), issue(16, ["PendingPick"])] });
+  // Two pools: the probe gate allows only one resumed run per pool per probe window, so the send-failure half
+  // runs on codex, where no claude probe blocks it.
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: {}, maxImplementers: 5 } };
+  const suspendedRun = (id, issueNo, provider = "claude") => {
+    const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: issueNo, role: "implementer", provider, run: id }, engine.now()), engine.now());
+    const h = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.run": r.run }, prompt: "work" });
+    runs.transition(dir, r.run, "starting", {}, engine.now());
+    runs.transition(dir, r.run, "running", { backend: h }, engine.now());
+    runs.transition(dir, r.run, "ended", {}, engine.now());
+    runs.transition(dir, r.run, "suspended", { suspension: { pool: provider, failures: 1, detail: `${provider} quota exhausted`, autoResume: true } }, engine.now());
+    mem.fail(r.run, "backend failure");
+    return { run: r.run, handle: h };
+  };
+  const a = suspendedRun("s-a", 12);
+  const b = suspendedRun("s-b", 13);
+  const c = suspendedRun("s-c", 14);
+  // The first run's backend throws on status: its sibling still resumes. c stays suspended behind the quota
+  // probe b just claimed on claude, not behind a's error.
+  const realStatus = mem.status.bind(mem);
+  mem.status = (h) => {
+    if (h.agentId === a.handle.agentId) throw new Error("daemon hiccup");
+    return realStatus(h);
+  };
+  assert.deepEqual((await resumeSuspended(engine, snapshot, null)).map((x) => x.run), [b.run]);
+  assert.equal(runs.readRun(dir, a.run).state, "suspended");
+  assert.equal(runs.readRun(dir, b.run).state, "running");
+  assert.equal(runs.readRun(dir, c.run).state, "suspended");
+  mem.status = realStatus;
+  // The next run's send throws a non-quota error: it keeps its suspension but loses its probe intent, and its
+  // sibling on the same pool still resumes.
+  const d = suspendedRun("s-d", 15, "codex");
+  const e = suspendedRun("s-e", 16, "codex");
+  const realSend = mem.send.bind(mem);
+  mem.send = (h, text, opts) => {
+    if (h.agentId === d.handle.agentId) throw new Error("send failed");
+    return realSend(h, text, opts);
+  };
+  assert.deepEqual((await resumeSuspended(engine, snapshot, null)).map((x) => x.run), [e.run]);
+  assert.equal(runs.readRun(dir, d.run).state, "suspended");
+  assert.equal(runs.readRun(dir, d.run).suspension.intent, null, "a failed send leaves no phantom probe");
+  assert.equal(runs.readRun(dir, e.run).state, "running");
+  mem.send = realSend;
+});
+
+test("a hold answer on profile mismatch unparks the run once the profile matches again", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: dir, XDG_STATE_HOME: dir, HOME: "/nonexistent" }, now: engine.now });
+  engine.store = store;
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  const originalRun = (await tick(engine)).started[0].run;
+  mem.fail(originalRun, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
+  await tick(engine);
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude"], roles: {} } };
+  advance(61_000);
+  await tick(engine);
+  const decision = decisions.openDecisions(dir).find((d) => d.run === originalRun);
+  decisions.decide(dir, decision.id, "hold", { by: "alice", now: engine.now() });
+  await tick(engine); // route() applies the hold
+  assert.equal(store.runtime({ kind: "hold" }).length, 1, "the hold answer records a runtime hold");
+  assert.equal(runs.readRun(dir, originalRun).suspension.decisionId, decision.id);
+  // The profile is fixed back to the run's provider: the next tick clears the hold and resumes the run.
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  advance(61_000);
+  const resumed = await tick(engine);
+  assert.deepEqual(resumed.resumed, [{ run: originalRun, to: "running" }]);
+  assert.equal(store.runtime({ kind: "hold" }).length, 0, "the profile-mismatch hold is lifted with the profile fix");
+});

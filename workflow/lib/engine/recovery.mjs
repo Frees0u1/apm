@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { compile } from "../policy.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
+import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { readUsage, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, isTerminal, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
 import { answeredDecisions, dismissRunQuotaDecisions, requestDecision } from "./decisions.mjs";
@@ -192,28 +193,33 @@ async function sessionModeMatches(backend, run, agent) {
 
 export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.now()) {
   const out = [];
+  // Without a snapshot the still-open check cannot run: reviving a run whose issue or PR has since closed would
+  // resume work on closed work, so a failed snapshot means no reconciliation this tick.
+  if (!snap) return [];
   const all = listRuns(engine.dir);
   // A run is looked at once, and only while it could still be inside a quota window (a provider reset is at most a day).
   const HISTORY_MS = 24 * 60 * 60_000;
   const endedAt = (r) => Date.parse(r.times?.ended ?? r.times?.updated ?? "");
-  const candidates = all.filter((r) => ["no_report", "failed"].includes(r.state) && !r.quotaReconciledAt && (r.quotaChecks ?? 0) < 2 && !r.goneAt && hasHandle(r.backend) &&
+  const candidates = all.filter((r) => (["no_report", "failed"].includes(r.state) || (["reported", "published"].includes(r.state) && r.result?.status === "failed")) && !r.quotaReconciledAt && (r.quotaChecks ?? 0) < 2 && !r.goneAt && hasHandle(r.backend) &&
     (!Number.isFinite(endedAt(r)) || now - endedAt(r) <= HISTORY_MS));
   for (const r of candidates) {
     const ownedByNewer = all.some((other) => other.run !== r.run && other.role === r.role &&
       (r.ref?.issue ? other.ref?.issue === r.ref.issue : other.ref?.pr === r.ref?.pr) &&
       (ownsTarget(other) || (String(other.times?.admitted || "") > String(r.times?.admitted || ""))));
     if (ownedByNewer) continue;
-    const queued = readJson(path.join(engine.dir, "queue.json"), []).some((q) => q.job?.role === r.role && (r.ref?.issue ? q.job?.issue === r.ref.issue : q.job?.pr === r.ref?.pr));
+    // queue.json is { v: 1, jobs: [...] }, not a bare array: read it in that shape, or a queued job written by an
+    // earlier candidate in this same loop would crash the next candidate's check.
+    const queued = (readJson(path.join(engine.dir, "queue.json"), { jobs: [] }).jobs || []).some((q) => q.job?.role === r.role && (r.ref?.issue ? q.job?.issue === r.ref.issue : q.job?.pr === r.ref?.pr));
     if (queued) continue;
-    if (snap) {
-      const open = r.ref?.pr ? snap.prs?.some((p) => p.number === r.ref.pr) : r.ref?.issue ? snap.issues?.some((i) => i.number === r.ref.issue) : true;
-      if (!open) continue;
-    }
+    const open = r.ref?.pr ? snap.prs?.some((p) => p.number === r.ref.pr) : r.ref?.issue ? snap.issues?.some((i) => i.number === r.ref.issue) : true;
+    if (!open) continue;
     const backend = engine.backends?.[r.backend?.kind];
     if (!backend) continue;
     let quota = quotaRejection(r.provider, r.delivery?.backendFailure, r.delivery?.idleObservedAt ?? r.times?.ended, now, r.quotaRecoveries) ??
       quotaRejection(r.provider, r.delivery?.backendError, r.delivery?.idleObservedAt ?? r.times?.ended, now, r.quotaRecoveries) ??
-      quotaRejection(r.provider, r.result?.failure, r.times?.ended, now, r.quotaRecoveries);
+      quotaRejection(r.provider, r.result?.failure, r.times?.ended, now, r.quotaRecoveries) ??
+      // A published quota-failed report carries the provider banner as its one-line summary, not as a failure field.
+      strictQuotaRejection(r.provider, r.result?.summary, r.times?.ended, now, r.quotaRecoveries);
     let turn = null;
     if (!quota && typeof backend.lastTurn === "function") {
       try {
@@ -225,6 +231,16 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
     const checked = () => updateRun(engine.dir, r.run, { quotaChecks: (r.quotaChecks ?? 0) + 1 }, now);
     if (!quota) {
       checked();
+      continue;
+    }
+    // A quota-failed report that already reached reported/published is terminal, so it cannot be suspended: cancel
+    // it and requeue the work as a continuation, instead of only fixing its Blocked label.
+    if (r.state === "reported" || r.state === "published") {
+      transition(engine.dir, r.run, "cancelled", { note: `cancelled: quota-failed report on ${quota.pool} (reconciled); work requeued` }, now);
+      requeueStoppedRuns(engine.dir, [stoppedSnapshot(r)], { by: "engine", now });
+      dismissRunQuotaDecisions(engine.dir, r.run, "ignored-reconciled-quota", now, [`run:${r.run}:quota:`]);
+      appendEvent(engine.dir, { kind: "run.quota_reconciled", run: r.run, pool: quota.pool, requeued: true }, now);
+      out.push({ run: r.run, pool: quota.pool });
       continue;
     }
     let agent = null;
@@ -317,141 +333,168 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
   const out = [];
   const now = engine.now();
   for (const run of listRuns(engine.dir, { state: "suspended" })) {
-    const hold = run.suspension;
+    let hold = run.suspension;
     if (!hold || run.goneAt) continue;
     if (hold.autoResume === false && !hold.manualRequested) {
       ensureQuotaDecision(engine, run, now);
       continue;
     }
+    // A "hold" answer parks the run behind its decisionId, but the profile may have been fixed since: re-check
+    // the profile before skipping, so a run held for a temporary profile change resumes once it matches again.
+    if (hold.profileMismatch && roleProviders(engine.config, run.role).includes(run.provider)) {
+      hold = updateRun(engine.dir, run.run, { suspension: { ...hold, profileMismatch: false, decisionId: null } }, now).suspension;
+      // The "hold" answer also recorded a runtime hold for the issue, which admission refuses: lift it now that
+      // the profile matches again, or the run would stay parked behind the hold with no path out.
+      engine.store?.removeRuntime?.((e) => e.kind === "hold" && e.reason === "profile mismatch hold" && (e.issue === run.ref?.issue || e.pr === run.ref?.pr), { by: "engine", reason: "profile fixed" });
+    }
     if (hold.decisionId && !hold.manualRequested) continue;
-    const providerStatus = recoveryProviderStatus(engine, now);
-    if (!providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available && !hold.manualRequested) continue;
-    const backend = engine.backends?.[run.backend?.kind];
-    if (!backend) {
-      requestQuotaChoiceAgain(engine, run, "The original backend is unavailable.", now);
-      continue;
-    }
-    const job = { ...run.ref, role: run.role, phase: run.phase, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run };
-    const ctx = gatherAdmitContext(engine.config, engine.dir, {
-      store: engine.store, job, now,
-      issue: snap?.issues.find((i) => i.number === job.issue),
-      openIssues: snap ? new Set(snap.issues.map((i) => i.number)) : undefined,
-      providerStatus: (target, opts) => (hold.autoResume !== false || hold.manualRequested) && parseTarget(target).provider === parseTarget(run.provider).provider
-        ? { available: true }
-        : providerStatus(target, { ...opts, startWork: false, resumeRun: run.run }),
-    });
-    const allowedByProfile = roleProviders(engine.config, run.role).includes(run.provider);
-    const decision = admit({ ...job, ...(hold.resumeOriginal ? { force: true } : {}) }, ctx);
-    const policyMismatch = !allowedByProfile || (run.sessionPolicy && decision.ok && sessionPolicy(engine.config, decision, run.role) !== run.sessionPolicy);
-    if (policyMismatch && !hold.resumeOriginal) {
-      if (!hold.profileMismatch) {
-        const { decision: pmDecision } = requestDecision(engine.dir, {
-          key: `run:${run.run}:profile-mismatch`,
-          kind: "agent-create",
-          maintainerOnly: true,
-          notifyOverseer: false,
-          priorAgentId: run.backend?.agentId ?? null,
-          reasonCode: "profile-mismatch",
-          question: `${run.role} for ${run.ref?.pr ? `PR #${run.ref.pr}` : `#${run.ref?.issue ?? run.run}`} is suspended on ${run.provider}, which no longer matches the active profile. Choose how to continue.`,
-          options: [
-            { id: "resume-original", label: "Resume original conversation" },
-            { id: "approve-create-agent", label: "Approve new agent" },
-            { id: "hold", label: "Hold" },
-          ],
-          ref: run.ref, run: run.run,
-        }, now);
-        updateRun(engine.dir, run.run, {
-          note: "paused: profile-mismatch",
-          suspension: { ...hold, substate: "paused: profile-mismatch", profileMismatch: true, decisionId: pmDecision.id },
-          queueReason: { ...queueReasonOf(run), substate: "paused: profile-mismatch" },
-        }, now);
-      }
-      continue;
-    }
-    if (hold.resumeOriginal) {
-      const compiled = compile(engine.config, run.role, parseTarget(run.provider).provider, {});
-      const problems = (compiled.problems ?? []).filter((p) => !/no compiler for provider/.test(p));
-      if (problems.length) {
-        // A compile problem is not a silent stall: open a new maintainer decision with the problem as the reason,
-        // so the run the maintainer approved to resume is not parked for ever with nothing on screen.
-        requestQuotaChoiceAgain(engine, run, `The role policy no longer compiles: ${problems.join("; ")}`, now);
-        out.push({ run: run.run, to: "suspended" });
+    try {
+      const providerStatus = recoveryProviderStatus(engine, now);
+      if (!providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available && !hold.manualRequested) continue;
+      const backend = engine.backends?.[run.backend?.kind];
+      if (!backend) {
+        requestQuotaChoiceAgain(engine, run, "The original backend is unavailable.", now);
         continue;
       }
-    } else if (!decision.ok) {
-      continue;
-    }
-    if (!hasHandle(run.backend)) {
-      if (resumeCreate && run.startIntent && engine.launcher?.backend === backend.kind && run.suspension?.autoResume !== false && !run.creationApproval?.required) {
-        const starting = transition(engine.dir, run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool }, now);
-        const created = await resumeCreate(starting, backend);
-        out.push({ run: run.run, to: created.state });
-      } else requestQuotaChoiceAgain(engine, run, "This run has no recoverable agent session.", now);
-      continue;
-    }
-    const agent = await backend.status(run.backend);
-    if (!agent || agent.archived || agent.status === "closed") {
-      requestQuotaChoiceAgain(engine, run, "The original agent is no longer available.", now);
-      out.push({ run: run.run, to: "suspended" });
-      continue;
-    }
-    if (!await sessionModeMatches(backend, run, agent)) {
-      requestQuotaChoiceAgain(engine, run, "The original agent's permission mode changed and cannot be safely resumed.", now);
-      out.push({ run: run.run, to: "suspended" });
-      continue;
-    }
-    const continuation = run.session?.job && engine.launcher ? run.session : null;
-    const intent = hold.intent ?? { id: continuation?.messageId ?? messageId(run.run, `quota:${hold.failures}`), at: new Date(now).toISOString() };
-    if (run.role === "verifier" || run.role === "lander") {
-      // A failed snapshot is a one-tick GitHub hiccup, not a moved PR: skip this run and retry on the next tick
-      // instead of parking it behind a maintainer decision that stays open until answered.
-      if (!snap) continue;
-      const pr = snap.prs.find((item) => item.number === run.ref?.pr);
-      if (!pr || !run.targetHead || pr.headRefOid !== run.targetHead) {
-        requestQuotaChoiceAgain(engine, run, "The PR head changed or cannot be verified; restart to review the current head.", now);
-        out.push({ run: run.run, to: "suspended" });
-        continue;
-      }
-      const approved = pr.reviewItems?.some((review) => review.approved && review.commit === pr.headRefOid &&
-        (!engine.config.maintainers?.length || engine.config.maintainers.includes(review.login)));
-      if (run.role === "lander" && !approved) {
-        requestQuotaChoiceAgain(engine, run, "The PR no longer has maintainer approval for its current head.", now);
-        out.push({ run: run.run, to: "suspended" });
-        continue;
-      }
-    }
-    if (!hold.intent) {
-      if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) {
-        if (agent.status === "error" || agent.archived || agent.status === "closed" || run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
-          requestQuotaChoiceAgain(engine, run, "The original agent cannot accept a resume message.", now);
+      const job = { ...run.ref, role: run.role, phase: run.phase, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run };
+      const ctx = gatherAdmitContext(engine.config, engine.dir, {
+        store: engine.store, job, now,
+        issue: snap?.issues.find((i) => i.number === job.issue),
+        openIssues: snap ? new Set(snap.issues.map((i) => i.number)) : undefined,
+        providerStatus: (target, opts) => (hold.autoResume !== false || hold.manualRequested) && parseTarget(target).provider === parseTarget(run.provider).provider
+          ? { available: true }
+          : providerStatus(target, { ...opts, startWork: false, resumeRun: run.run }),
+      });
+      const allowedByProfile = roleProviders(engine.config, run.role).includes(run.provider);
+      const decision = admit({ ...job, ...(hold.resumeOriginal ? { force: true } : {}) }, ctx);
+      const policyMismatch = !allowedByProfile || (run.sessionPolicy && decision.ok && sessionPolicy(engine.config, decision, run.role) !== run.sessionPolicy);
+      if (policyMismatch && !hold.resumeOriginal) {
+        if (!hold.profileMismatch) {
+          const { decision: pmDecision } = requestDecision(engine.dir, {
+            key: `run:${run.run}:profile-mismatch`,
+            kind: "agent-create",
+            maintainerOnly: true,
+            notifyOverseer: false,
+            priorAgentId: run.backend?.agentId ?? null,
+            reasonCode: "profile-mismatch",
+            question: `${run.role} for ${run.ref?.pr ? `PR #${run.ref.pr}` : `#${run.ref?.issue ?? run.run}`} is suspended on ${run.provider}, which no longer matches the active profile. Choose how to continue.`,
+            options: [
+              { id: "resume-original", label: "Resume original conversation" },
+              { id: "approve-create-agent", label: "Approve new agent" },
+              { id: "hold", label: "Hold" },
+            ],
+            ref: run.ref, run: run.run,
+          }, now);
+          updateRun(engine.dir, run.run, {
+            note: "paused: profile-mismatch",
+            suspension: { ...hold, substate: "paused: profile-mismatch", profileMismatch: true, decisionId: pmDecision.id },
+            queueReason: { ...queueReasonOf(run), substate: "paused: profile-mismatch" },
+          }, now);
         }
         continue;
       }
-      updateRun(engine.dir, run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
-    } else if (run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
-      requestQuotaChoiceAgain(engine, run, "The provider conversation changed and cannot be safely resumed.", now);
-      out.push({ run: run.run, to: "suspended" });
+      if (hold.resumeOriginal) {
+        const compiled = compile(engine.config, run.role, parseTarget(run.provider).provider, {});
+        const problems = (compiled.problems ?? []).filter((p) => !/no compiler for provider/.test(p));
+        if (problems.length) {
+          // A compile problem is not a silent stall: open a new maintainer decision with the problem as the reason,
+          // so the run the maintainer approved to resume is not parked for ever with nothing on screen.
+          requestQuotaChoiceAgain(engine, run, `The role policy no longer compiles: ${problems.join("; ")}`, now);
+          out.push({ run: run.run, to: "suspended" });
+          continue;
+        }
+      } else if (!decision.ok) {
+        continue;
+      }
+      if (!hasHandle(run.backend)) {
+        if (resumeCreate && run.startIntent && engine.launcher?.backend === backend.kind && run.suspension?.autoResume !== false && !run.creationApproval?.required) {
+          const starting = transition(engine.dir, run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool }, now);
+          const created = await resumeCreate(starting, backend);
+          out.push({ run: run.run, to: created.state });
+        } else requestQuotaChoiceAgain(engine, run, "This run has no recoverable agent session.", now);
+        continue;
+      }
+      const agent = await backend.status(run.backend);
+      if (!agent || agent.archived || agent.status === "closed") {
+        requestQuotaChoiceAgain(engine, run, "The original agent is no longer available.", now);
+        out.push({ run: run.run, to: "suspended" });
+        continue;
+      }
+      if (!await sessionModeMatches(backend, run, agent)) {
+        requestQuotaChoiceAgain(engine, run, "The original agent's permission mode changed and cannot be safely resumed.", now);
+        out.push({ run: run.run, to: "suspended" });
+        continue;
+      }
+      const continuation = run.session?.job && engine.launcher ? run.session : null;
+      const intent = hold.intent ?? { id: continuation?.messageId ?? messageId(run.run, `quota:${hold.failures}`), at: new Date(now).toISOString() };
+      if (run.role === "verifier" || run.role === "lander") {
+        // A failed snapshot is a one-tick GitHub hiccup, not a moved PR: skip this run and retry on the next tick
+        // instead of parking it behind a maintainer decision that stays open until answered.
+        if (!snap) continue;
+        const pr = snap.prs.find((item) => item.number === run.ref?.pr);
+        if (!pr || !run.targetHead || pr.headRefOid !== run.targetHead) {
+          requestQuotaChoiceAgain(engine, run, "The PR head changed or cannot be verified; restart to review the current head.", now);
+          out.push({ run: run.run, to: "suspended" });
+          continue;
+        }
+        const approved = pr.reviewItems?.some((review) => review.approved && review.commit === pr.headRefOid &&
+          (!engine.config.maintainers?.length || engine.config.maintainers.includes(review.login)));
+        if (run.role === "lander" && !approved) {
+          requestQuotaChoiceAgain(engine, run, "The PR no longer has maintainer approval for its current head.", now);
+          out.push({ run: run.run, to: "suspended" });
+          continue;
+        }
+      }
+      if (!hold.intent) {
+        if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) {
+          if (agent.status === "error" || agent.archived || agent.status === "closed" || run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
+            requestQuotaChoiceAgain(engine, run, "The original agent cannot accept a resume message.", now);
+          }
+          continue;
+        }
+        updateRun(engine.dir, run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
+      } else if (run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
+        requestQuotaChoiceAgain(engine, run, "The provider conversation changed and cannot be safely resumed.", now);
+        out.push({ run: run.run, to: "suspended" });
+        continue;
+      }
+      try {
+        const message = continuation
+          ? `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${(await engine.launcher.build(continuation.job, decision, run)).prompt}`
+          : `Resume APM run ${run.run} after a temporary provider quota error. Continue the original task in this workspace from the current state. Check Git and GitHub for completed side effects before repeating any actions. Finish with the original apm-report for this run.`;
+        await deliverMessage(backend, run.backend, message, intent.id, Boolean(hold.intent || continuation));
+      } catch (error) {
+        const rejection = quotaRejection(run.provider, error, now, now, hold.failures);
+        if (!rejection) {
+          // The send threw, but the message may still have been delivered (a lost response): only clear the intent
+          // when the backend confirms it was not delivered, so a phantom probe stops starving siblings on the pool
+          // while a delivered probe keeps its retry path (skip readyToSend, dedupe by message id).
+          let delivered = false;
+          try {
+            delivered = (await backend.hasMessage?.(run.backend, intent.id)) ?? false;
+          } catch {}
+          if (!delivered) {
+            updateRun(engine.dir, run.run, { note: `resume send failed: ${error.message}`, suspension: { ...hold, intent: null } }, now);
+          }
+          throw error;
+        }
+        suspendRun(engine, run, rejection, { id: hold.failedTurn }, { autoResume: hold.autoResume !== false });
+        out.push({ run: run.run, to: "suspended" });
+        continue;
+      }
+      transition(engine.dir, run.run, "running", {
+        note: null, suspension: null, queueReason: null, quotaRecoveries: hold.failures, quotaProbe: hold.pool,
+        delivery: { ...(run.delivery ?? {}), previousTurn: hold.failedTurn, dispatchedAt: intent.at, idleObservedAt: null },
+        times: { started: new Date(now).toISOString(), ended: null },
+      }, now);
+      appendEvent(engine.dir, { kind: "run.resumed", run: run.run, pool: hold.pool, messageId: intent.id }, now);
+      out.push({ run: run.run, to: "running" });
+    } catch (e) {
+      // One run's backend error must not stall every later suspended run this tick. The intent is left alone
+      // here: it is only cleared by the send path, which knows whether the probe was delivered.
+      appendEvent(engine.dir, { kind: "resume.error", run: run.run, error: e.message }, now);
       continue;
     }
-    try {
-      const message = continuation
-        ? `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${(await engine.launcher.build(continuation.job, decision, run)).prompt}`
-        : `Resume APM run ${run.run} after a temporary provider quota error. Continue the original task in this workspace from the current state. Check Git and GitHub for completed side effects before repeating any actions. Finish with the original apm-report for this run.`;
-      await deliverMessage(backend, run.backend, message, intent.id, Boolean(hold.intent || continuation));
-    } catch (error) {
-      const rejection = quotaRejection(run.provider, error, now, now, hold.failures);
-      if (!rejection) throw error;
-      suspendRun(engine, run, rejection, { id: hold.failedTurn }, { autoResume: hold.autoResume !== false });
-      out.push({ run: run.run, to: "suspended" });
-      continue;
-    }
-    transition(engine.dir, run.run, "running", {
-      note: null, suspension: null, queueReason: null, quotaRecoveries: hold.failures, quotaProbe: hold.pool,
-      delivery: { ...(run.delivery ?? {}), previousTurn: hold.failedTurn, dispatchedAt: intent.at, idleObservedAt: null },
-      times: { started: new Date(now).toISOString(), ended: null },
-    }, now);
-    appendEvent(engine.dir, { kind: "run.resumed", run: run.run, pool: hold.pool, messageId: intent.id }, now);
-    out.push({ run: run.run, to: "running" });
   }
   return out;
 }

@@ -143,7 +143,9 @@ export function syncManualQuotaPauses(engine, usage, now = engine.now?.() ?? Dat
   const manual = entries.filter((e) => e.by !== "engine" && e.autoResumeOnQuota === true);
   if (!manual.length) return [];
   const rejections = readJson(path.join(engine.dir, "quota-rejections.json"), {});
-  const suspendedPools = new Set(listRuns(engine.dir, { state: "suspended" }).map((r) => r.suspension?.pool).filter(Boolean));
+  // A suspended run waiting on a human (decisionId set) is parked for a non-quota reason: it never resumes on its
+  // own, so its pool must not veto the pause auto-lift.
+  const suspendedPools = new Set(listRuns(engine.dir, { state: "suspended" }).filter((r) => !r.suspension?.decisionId).map((r) => r.suspension?.pool).filter(Boolean));
   const engineQuotaPools = new Set(entries.filter((e) => e.by === "engine" && String(e.reason || "").startsWith(QUOTA_REASON)).map((e) => e.provider).filter(Boolean));
   const activeRejected = new Set(Object.entries(rejections).filter(([, v]) => v?.retryAt > now).map(([k]) => k));
   const overInUsage = new Set();

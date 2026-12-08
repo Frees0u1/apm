@@ -259,7 +259,7 @@ Work
                                             no CI (seen after 3 min), 1 failed, 3 still running. The gate before
                                             review and merge. Run in the PR branch's checkout, it first waits
                                             until the PR's head is your HEAD (or --head)
-  audit [--dry-run]                         tick tracker checklists, report label problems, sync Status
+  audit [--dry-run] [--fix]                tick tracker checklists, report label problems, sync Status (writes need --fix)
   report [--force] [--dry-run]              notify when what needs the maintainer changed, or the engine stalled
   report parse [--pr <n>|--issue <n>] [--role <role>] [--since <iso>] [--run <id>] [--json]
                                             validate an apm-report block (stdin, or the latest trusted apm:report

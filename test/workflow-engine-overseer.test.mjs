@@ -11,12 +11,13 @@ import { compile } from "../workflow/lib/policy.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
-import { briefOverseer, overseerBrief, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
-import { formatQuota, normalizeUsage, readUsage, syncQuotaPauses, usageFor, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
+import * as runs from "../workflow/lib/engine/runs.mjs";
+import { briefOverseer, OVERSEER_APPROVAL_TTL_MS, overseerBrief, overseerChoice, validCreateApproval } from "../workflow/lib/engine/overseer.mjs";
+import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
 import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
-import { claimOverseer, readOverseer } from "../workflow/lib/overseer.mjs";
+import { claimOverseer, editOverseer, readOverseer } from "../workflow/lib/overseer.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -335,4 +336,91 @@ test("overseer: brief includes engine draining/off notice and forbids self-resum
   assert.match(hard, /Engine state: off \(hard off since 2026-12-06T12:00:00Z by alice: freeze\)\. Never resume the engine yourself/);
   const noNew = overseerBrief({ repo: "acme/widgets", pause: { id: "p3", at: "2026-12-06T12:00:00Z", by: "alice", reason: "wind down", noNew: true }, liveRuns: 1 });
   assert.match(noNew, /Engine state: no new work \(finishing in-flight, 1 run active, by alice: wind down\)\. Never resume the engine yourself/);
+});
+
+test("quota: a suspended run waiting on a human does not veto a manual pause auto-lift", async (t) => {
+  const { pause } = await import("../workflow/lib/config/commands.mjs");
+  const { dir, mem, engine, store } = setup(t, { quota: { enabled: true, pausePercent: 90 } });
+  const healthyUsage = normalizeUsage(usage(20), T0);
+  const suspendedRun = (id, suspension) => {
+    const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", provider: "claude", run: id }, T0), T0);
+    const h = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.run": r.run }, prompt: "work" });
+    runs.transition(dir, r.run, "starting", {}, T0);
+    runs.transition(dir, r.run, "running", { backend: h }, T0);
+    runs.transition(dir, r.run, "ended", {}, T0);
+    runs.transition(dir, r.run, "suspended", { suspension }, T0);
+    return r;
+  };
+  // A run parked behind a maintainer decision (decisionId set) never resumes on its own, so it must not keep
+  // the pause up once usage has recovered: the pause lifts.
+  suspendedRun("held", { pool: "claude", failures: 1, detail: "claude quota exhausted", autoResume: true, decisionId: "d-1" });
+  const { entry } = pause(store, { by: "alice", reason: "quota pause", autoResumeOnQuota: true, quotaTargets: ["claude"], quotaArmed: true });
+  assert.deepEqual(syncManualQuotaPauses(engine, healthyUsage, T0), [{ pauseId: entry.id, quotaTargets: ["claude"] }]);
+  assert.equal(store.runtime({ kind: "pause" }).length, 0);
+  // Control: a suspended run with no decisionId still vetoes, so the same pause stays up.
+  suspendedRun("waiting", { pool: "claude", failures: 1, detail: "claude quota exhausted", autoResume: true });
+  const second = pause(store, { by: "alice", reason: "quota pause", autoResumeOnQuota: true, quotaTargets: ["claude"], quotaArmed: true });
+  assert.deepEqual(syncManualQuotaPauses(engine, healthyUsage, T0), []);
+  assert.equal(store.runtime({ kind: "pause" }).length, 1);
+  assert.equal(store.runtime({ kind: "pause" })[0].id, second.entry.id);
+});
+
+test("overseer: a stored creation approval is only good for the same agent within a day", () => {
+  const at = new Date(T0).toISOString();
+  const lock = { agent: { agentId: "a1" }, createApproved: { decisionId: "d-1", by: "alice", at, priorAgentId: "a1" } };
+  assert.equal(validCreateApproval(lock, T0), true);
+  assert.equal(validCreateApproval({ ...lock, agent: { agentId: "a2" } }, T0), false, "a different overseer is not covered");
+  assert.equal(validCreateApproval(lock, T0 + OVERSEER_APPROVAL_TTL_MS + 1), false, "expired after a day");
+  assert.equal(validCreateApproval(lock, T0 + OVERSEER_APPROVAL_TTL_MS - 1_000), true, "still good just before a day");
+  assert.equal(validCreateApproval({ agent: { agentId: "a1" }, createApproved: { decisionId: "d-1", by: "alice", at } }, T0), false, "a pre-change record with no priorAgentId fails closed");
+  assert.equal(validCreateApproval({ agent: { agentId: "a1" } }, T0), false, "no approval");
+  assert.equal(validCreateApproval(null, T0), false, "no lock");
+});
+
+test("overseer: a stale creation approval does not authorise a replacement a day later", async (t) => {
+  const { dir, mem, engine, advance } = setup(t);
+  ask(dir, "run:r1:lost");
+  assert.equal((await briefOverseer(engine)).approvalRequired, true);
+  approveOverseer(dir, T0);
+  const first = await briefOverseer(engine);
+  assert.equal(first.created, true);
+  const firstId = first.agentId;
+  // The overseer dies; a fresh approval creates its replacement.
+  mem.agents.get(firstId).status = "closed";
+  ask(dir, "run:r2:lost");
+  assert.equal((await briefOverseer(engine)).approvalRequired, true);
+  approveOverseer(dir, T0);
+  const second = await briefOverseer(engine);
+  assert.equal(second.created, true);
+  const secondId = second.agentId;
+  assert.notEqual(secondId, firstId);
+  // The replacement dies too, and a stale approval for it is reinstated in the lock; a day later it must not
+  // authorise a third overseer.
+  mem.agents.get(secondId).status = "closed";
+  ask(dir, "run:r3:lost");
+  assert.equal(editOverseer(dir, (cur) => ({ ...cur, createApproved: { decisionId: "d-stale", by: "alice", at: new Date(T0).toISOString(), priorAgentId: secondId } }), T0)?.ok, true);
+  advance(25 * 3600_000);
+  const gated = await briefOverseer(engine);
+  assert.equal(gated.approvalRequired, true);
+  assert.equal(overseers(mem).length, 2, "no third overseer was created on the stale approval");
+  assert.equal(readOverseer(dir).createApproved, null, "the stale approval is cleared");
+});
+
+test("overseer: a busy overseer lock defers the approval instead of losing it or creating twice", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  ask(dir, "run:r1:lost");
+  assert.equal((await briefOverseer(engine)).approvalRequired, true);
+  approveOverseer(dir, T0);
+  // Another writer holds the overseer lock: the approval write fails, the decision stays answered (not applied),
+  // and no agent is created.
+  fs.writeFileSync(path.join(dir, "overseer.claiming"), `${T0} ${process.pid} test`);
+  assert.deepEqual(await briefOverseer(engine), { waiting: null });
+  assert.equal(decisions.answeredDecisions(dir).some((d) => d.key === "overseer:create"), true, "the approval is still there to retry");
+  assert.equal(overseers(mem).length, 0, "no overseer created while the lock was busy");
+  // Once the lock is free, the same approval is applied and exactly one overseer is created.
+  fs.rmSync(path.join(dir, "overseer.claiming"));
+  const created = await briefOverseer(engine);
+  assert.equal(created.created, true);
+  assert.equal(overseers(mem).length, 1);
+  assert.equal(decisions.answeredDecisions(dir).some((d) => d.key === "overseer:create"), false, "the approval is applied now");
 });
