@@ -54,7 +54,7 @@ apm-flow setup
 
 Setup initializes the repository config, syncs GitHub labels, installs the skills it finds a provider for, and runs `apm-flow doctor`. If it prints `STOP`, follow the instruction and run setup again. Restart your agent session and ask it to run the `apm-setup` skill. See the [setup guide](docs/setup.md) for prerequisites, pinned installs and troubleshooting.
 
-The engine runs inside Paseo with the APM plugin and ticks each repository on its own. To talk with it, start an overseer session in the repository (`APM_ROLE=overseer claude`, then ask it to run the overseer): `apm-flow overseer start` claims the repository and shows everything that needs a judgment in one screen. A GitHub App can give agents their own identity on GitHub, and they never fall back to your login if its token cannot be minted. See [running the agents](docs/overseer.md) and [bot identity](docs/bot-identity.md).
+The engine runs inside Paseo with the APM plugin and ticks each repository on its own. To talk with it, start an overseer session in the repository (`APM_ROLE=overseer claude`, then ask it to run the overseer): `apm-flow overseer start` claims the repository and shows everything that needs a judgment in one screen. A GitHub App gives agents and engine reads their own identity and quota on GitHub (keeping your personal login for maintainer actions like Approve and Move), and agents never fall back to your login if its token cannot be minted. See [running the agents](docs/overseer.md) and [bot identity](docs/bot-identity.md).
 
 ## Optional visualization
 

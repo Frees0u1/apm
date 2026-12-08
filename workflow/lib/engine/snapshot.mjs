@@ -18,11 +18,12 @@ const REVIEWS = 50;
 const REVIEW_COMMENTS = 20;
 
 const AUTHOR = "author{__typename login}";
-const COMMENT = `totalCount nodes{body createdAt ${AUTHOR}}`;
+const COMMENT = `totalCount nodes{body createdAt url ${AUTHOR}}`;
 // Newest first, the order the REST lists return, so scan() sees the same order either way.
 // withType: issueType is newer GraphQL; a server without it gets the query without it.
 export function snapshotQuery({ withType = true } = {}) {
   return `query($owner:String!,$name:String!,$issuesAfter:String,$prsAfter:String,$issues:Boolean!,$prs:Boolean!){
+  rateLimit{limit remaining resetAt cost}
   repository(owner:$owner,name:$name){
     defaultBranchRef{name}
     issues(states:OPEN,first:${PAGE},after:$issuesAfter,orderBy:{field:CREATED_AT,direction:DESC}) @include(if:$issues){
@@ -31,11 +32,11 @@ export function snapshotQuery({ withType = true } = {}) {
     }
     pullRequests(states:OPEN,first:${PAGE},after:$prsAfter,orderBy:{field:CREATED_AT,direction:DESC}) @include(if:$prs){
       pageInfo{hasNextPage endCursor}
-      nodes{number title isDraft headRefName headRefOid baseRefName isCrossRepository reviewDecision updatedAt ${AUTHOR}
+      nodes{number title body isDraft headRefName headRefOid baseRefName isCrossRepository reviewDecision updatedAt ${AUTHOR}
         labels(first:50){nodes{name}}
         comments(last:${COMMENTS}){${COMMENT}}
         reviews(last:${REVIEWS}){totalCount nodes{state submittedAt body ${AUTHOR} commit{oid} comments(last:${REVIEW_COMMENTS}){${COMMENT}}}}
-        commits(last:1){nodes{commit{committedDate}}}}
+        commits(last:1){nodes{commit{committedDate statusCheckRollup{contexts(last:20){nodes{__typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}}
     }
   }
 }`;
@@ -44,7 +45,7 @@ export function snapshotQuery({ withType = true } = {}) {
 // GraphQL drops the [bot] suffix REST logins carry; the protocol compares REST logins.
 const login = (a) => (a ? (a.__typename === "Bot" && !/\[bot\]$/.test(a.login) ? `${a.login}[bot]` : a.login) : "");
 const isBot = (a) => a?.__typename === "Bot";
-const item = (c, at = c.createdAt) => ({ body: c.body || "", at, login: login(c.author), bot: isBot(c.author) });
+const item = (c, at = c.createdAt) => ({ body: c.body || "", at, login: login(c.author), bot: isBot(c.author), ...(c.url ? { url: c.url } : {}) });
 const byAt = (a, b) => String(a.at).localeCompare(String(b.at));
 
 export function normalizeIssue(n) {
@@ -60,8 +61,9 @@ export function normalizeIssue(n) {
 export function normalizePr(n) {
   const reviews = (n.reviews?.nodes || []).filter((r) => r.submittedAt && r.state !== "PENDING");
   const inline = reviews.flatMap((r) => r.comments?.nodes || []).map((c) => item(c));
+  const headCommit = n.commits?.nodes?.[0]?.commit;
   return {
-    number: n.number, title: n.title, isDraft: n.isDraft, headRefName: n.headRefName, headRefOid: n.headRefOid, baseRefName: n.baseRefName,
+    number: n.number, title: n.title, body: n.body || "", isDraft: n.isDraft, headRefName: n.headRefName, headRefOid: n.headRefOid, baseRefName: n.baseRefName,
     isCrossRepository: n.isCrossRepository, reviewDecision: n.reviewDecision || "", author: { login: login(n.author) },
     labels: (n.labels?.nodes || []).map((l) => ({ name: l.name })), updated_at: n.updatedAt,
     comments: (n.comments?.nodes || []).map((c) => item(c)).sort(byAt),
@@ -69,7 +71,8 @@ export function normalizePr(n) {
       ...reviews.map((r) => ({ ...item(r, r.submittedAt), approved: r.state === "APPROVED", changes: r.state === "CHANGES_REQUESTED", commit: r.commit?.oid ?? null })),
       ...inline,
     ].sort(byAt),
-    headAt: n.commits?.nodes?.[0]?.commit?.committedDate ?? null,
+    headAt: headCommit?.committedDate ?? null,
+    statusCheckRollup: headCommit?.statusCheckRollup?.contexts?.nodes || [],
     complete:
       (n.comments?.totalCount ?? 0) <= (n.comments?.nodes?.length ?? 0) &&
       (n.reviews?.totalCount ?? 0) <= (n.reviews?.nodes?.length ?? 0) &&
@@ -77,13 +80,20 @@ export function normalizePr(n) {
   };
 }
 
+// True when an error from gh / GitHub API indicates a GraphQL or REST rate limit.
+export function isRateLimitError(err) {
+  const text = String(err?.stderr || err?.message || err || "");
+  return /API rate limit.*exceeded|rate limit exceeded|secondary rate limit|HTTP 429|\b403\b.*rate limit/i.test(text);
+}
+
 // graphql(query, variables) -> parsed response { data } (ghGraphql below runs it through gh). Pages until both lists end.
-export function fetchSnapshot({ graphql, repo, now = () => Date.now() }) {
+export function fetchSnapshot({ graphql, repo, now = () => Date.now(), identity = null }) {
   const [owner, name] = repo.split("/");
   const started = now();
   const issues = [];
   const prs = [];
   let defaultBranch = null;
+  let rateLimit = null;
   let withType = true;
   let vars = { owner, name, issuesAfter: null, prsAfter: null, issues: true, prs: true };
   let pages = 0;
@@ -105,6 +115,10 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now() }) {
       }
       throw new Error(`GitHub GraphQL: ${res.errors.map((x) => x.message).join("; ")}`);
     }
+    if (res?.data?.rateLimit) {
+      const rl = res.data.rateLimit;
+      rateLimit = { limit: rl.limit, remaining: rl.remaining, resetAt: rl.resetAt ?? null, cost: rl.cost ?? null, ...(identity ? { identity } : {}) };
+    }
     const r = res?.data?.repository;
     if (!r) throw new Error(`GitHub GraphQL: no repository ${repo}`);
     pages++;
@@ -118,7 +132,7 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now() }) {
     };
   }
   const done = now();
-  return { v: SNAPSHOT_VERSION, repo, at: new Date(done).toISOString(), tookMs: done - started, pages, defaultBranch, issues, prs };
+  return { v: SNAPSHOT_VERSION, repo, at: new Date(done).toISOString(), tookMs: done - started, pages, defaultBranch, ...(rateLimit ? { rateLimit } : {}), issues, prs };
 }
 
 // Runs a query through the gh CLI (makeGh(root).gh). Variables: strings with -f, booleans with -F; nulls are left out.
@@ -148,7 +162,7 @@ export function freshSnapshot(dir, { repo = null, maxAgeMs = SNAPSHOT_MAX_AGE_MS
 
 // Refreshes snapshot.json from GitHub for the repository at root. Returns the snapshot.
 export function refreshSnapshot(dir, gh, root, opts = {}) {
-  const snap = fetchSnapshot({ graphql: opts.graphql || ghGraphql(gh), repo: opts.repo || repoSlug(root), now: opts.now });
+  const snap = fetchSnapshot({ graphql: opts.graphql || ghGraphql(gh), repo: opts.repo || repoSlug(root), now: opts.now, identity: opts.identity ?? null });
   writeSnapshot(dir, snap);
   return snap;
 }

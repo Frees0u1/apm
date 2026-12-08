@@ -72,3 +72,30 @@ export function mergeLocksOf(repo: string, base = stateBase()): MergeLock[] {
 
 export const agentsOf = (r: RepoAgents, numbers: number | number[]) =>
   itemAgents(r.ledger, Array.isArray(numbers) ? numbers : [numbers]).map((a) => ({ id: a.id!, role: a.role, status: a.status, since: a.since, provider: a.provider }));
+
+export type CachedSnapshotItem = { body: string; at: string; login: string; bot: boolean; url?: string };
+export type CachedSnapshotIssue = {
+  number: number; title: string; body: string; labels: { name: string }[];
+  type?: { name: string } | null; updated_at: string; items: CachedSnapshotItem[]; complete?: boolean;
+};
+export type CachedSnapshotPr = {
+  number: number; title: string; body?: string; isDraft: boolean; headRefName?: string; headRefOid: string; baseRefName?: string;
+  author: { login: string }; labels: { name: string }[]; updated_at: string; headAt?: string | null;
+  statusCheckRollup?: { __typename?: string; name?: string; status?: string; conclusion?: string; context?: string; state?: string }[];
+  comments: CachedSnapshotItem[];
+  reviewItems: (CachedSnapshotItem & { approved?: boolean; changes?: boolean; commit?: string | null })[];
+  complete?: boolean;
+};
+export type CachedSnapshot = { v: number; repo: string; at: string; issues: CachedSnapshotIssue[]; prs: CachedSnapshotPr[] };
+
+// Reads the engine's cached snapshot.json when present and younger than maxAgeMs (default 15 min, matching the
+// webhook-backed 10 min cache with margin); null when missing, stale, or unreadable.
+export function repoSnapshot(repo: string, maxAgeMs = 15 * 60_000, base = stateBase(), now = Date.now()): CachedSnapshot | null {
+  const dir = stateDirOf(repo, base);
+  if (!dir) return null;
+  const s = json(path.join(dir, "snapshot.json")) as CachedSnapshot | null;
+  if (!s || s.v !== 1 || !Array.isArray(s.issues) || !Array.isArray(s.prs)) return null;
+  if (typeof s.repo !== "string" || s.repo.toLowerCase() !== repo.toLowerCase()) return null;
+  const age = now - Date.parse(s.at);
+  return age >= 0 && age <= maxAgeMs ? s : null;
+}

@@ -45,7 +45,7 @@ import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
 import { dispatchContinuation, expireQuotaProbes, messageId, previousImplementer, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, reusableImplementer, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
-import { readSnapshot, snapshotGh } from "./snapshot.mjs";
+import { isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
 import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, writeJson } from "./store.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
@@ -713,6 +713,9 @@ export async function launch(engine, job, decision, snap = null) {
     if (current?.session?.job) {
       return updateRun(engine.dir, record.run, { note: `continuation pending: ${String(e.message).split("\n")[0]}` }, engine.now());
     }
+    if (isRateLimitError(e)) {
+      return updateRun(engine.dir, record.run, { note: "waiting: GitHub rate limited" }, engine.now());
+    }
     return transition(engine.dir, record.run, "failed", { note: `start failed: ${e.message}` }, engine.now());
   }
 }
@@ -753,6 +756,9 @@ async function createAgent(engine, run, backend, built) {
     const at = engine.now();
     const quota = quotaRejection(run.provider, error?.message, at, at, run.quotaRecoveries);
     if (quota) return suspendRun(engine, run, quota, null);
+    if (isRateLimitError(error)) {
+      return updateRun(engine.dir, run.run, { note: "waiting: GitHub rate limited" }, at);
+    }
     // A transport failure cannot tell us whether Create succeeded. Reuse its idempotency key on a later tick.
     if (/disconnect|timeout|timed out|websocket|ECONNRESET|EPIPE|ETIMEDOUT/i.test(String(error?.message))) {
       return updateRun(engine.dir, run.run, { note: "waiting to confirm agent creation" }, at);
@@ -1060,9 +1066,36 @@ async function tickOnce(engine) {
   // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.
   result.brokered = await step("broker", () => brokerPass(engine), null);
   result.asked = await step("ask-timeout", () => askTimeouts(engine), null);
-  // 1. Snapshot.
-  const snap = await step("snapshot", () => (engine.github ? engine.github.refresh() : readSnapshot(engine.dir)), null);
+  // 1. Snapshot (with exponential back-off on GitHub rate-limit errors).
+  const prevHealth = readHealth(engine.dir);
+  const prevBackoff = prevHealth?.rateLimitBackoff ?? null;
+  let rateLimitBackoff = null;
+  let rateLimited = false;
+  let snap = null;
+  if (engine.github && prevBackoff?.until && Date.parse(prevBackoff.until) > started) {
+    rateLimited = true;
+    rateLimitBackoff = prevBackoff;
+    errors.push({ step: "snapshot", error: `rate limited until ${prevBackoff.until}` });
+    snap = readSnapshot(engine.dir);
+  } else {
+    try {
+      snap = engine.github ? await engine.github.refresh() : readSnapshot(engine.dir);
+    } catch (e) {
+      if (isRateLimitError(e)) {
+        rateLimited = true;
+        const attempts = (prevBackoff?.attempts ?? 0) + 1;
+        const delayMs = Math.min(15 * 60_000, 60_000 * (2 ** (attempts - 1)));
+        const until = new Date(started + delayMs).toISOString();
+        rateLimitBackoff = { attempts, until, at: new Date(started).toISOString() };
+        errors.push({ step: "snapshot", error: `rate limited until ${until}` });
+        snap = readSnapshot(engine.dir);
+      } else {
+        errors.push({ step: "snapshot", error: String(e?.message || e).split("\n")[0] });
+      }
+    }
+  }
   result.snapshot = snap ? { at: snap.at, issues: snap.issues.length, prs: snap.prs.length } : null;
+  if (rateLimited) result.rateLimited = rateLimitBackoff;
   // 2. Reconcile and collect.
   result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engine.dir)), []);
   result.hardStopped = await step("hard-off", () => enforceHardOff(engine), []);
@@ -1108,14 +1141,18 @@ async function tickOnce(engine) {
   // Every PendingReview PR has a verdict for its head or a live verifier; otherwise a verifier job (admit decides).
   const review = await step("pending-review", () => pendingReviewJobs(engine, snap, listRuns(engine.dir), [...readQueue(engine.dir).map((q) => q.job), ...routed.jobs]), []);
   result.reviewJobs = review.map((j) => j.pr);
-  // 4. Fill.
-  const filled = await step("fill", () => fill(engine, [...routed.jobs, ...signalled, ...review], snap), { started: [], admitted: [], refused: [] });
+  // 4. Fill (when GitHub is rate-limited, still persist routed/signalled jobs to queue.json so none are lost,
+  //    but start nothing until the backoff expires).
+  const incomingJobs = [...routed.jobs, ...signalled, ...review];
+  const filled = rateLimited
+    ? (await step("fill", () => { if (incomingJobs.length) enqueueJobs(engine.dir, incomingJobs, engine.now()); }, null), { started: [], admitted: [], refused: [] })
+    : await step("fill", () => fill(engine, incomingJobs, snap), { started: [], admitted: [], refused: [] });
   result.started = [...approvedStarted, ...filled.started];
   result.admitted = filled.admitted.map((a) => ({ job: a.job, provider: a.decision.provider }));
   result.refused = filled.refused;
   result.dropped = filled.dropped ?? [];
   // 4b. Backlog promotion: promote eligible Backlog issues when PendingPick leaves free implementer capacity and quota.
-  result.promoted = await step("backlog", () => promoteBacklog(engine, snap, filled), []);
+  result.promoted = rateLimited ? [] : await step("backlog", () => promoteBacklog(engine, snap, filled), []);
   // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), dispatch pause notice, GitHub signals.
   const pauseEntry = activeDispatchPause(engine.store);
   const liveCount = listRuns(engine.dir).filter((r) => ACTIVE_STATES.includes(r.state)).length;
@@ -1145,10 +1182,13 @@ async function tickOnce(engine) {
   const ended = engine.now();
   const counts = {};
   for (const r of listRuns(engine.dir)) counts[r.state] = (counts[r.state] || 0) + 1;
+  const rateLimit = snap?.rateLimit ?? prevHealth?.rateLimit ?? null;
   const health = {
     v: 1, host: engine.host ?? os.hostname(), pid: process.pid, lastTick: new Date(ended).toISOString(), durationMs: ended - started,
     error: errors.length ? errors.map((e) => `${e.step}: ${e.error}`).join("; ") : null, runs: counts, snapshotAt: snap?.at ?? null,
     intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS,
+    ...(rateLimit ? { rateLimit } : {}),
+    ...(rateLimitBackoff ? { rateLimitBackoff } : {}),
   };
   try {
     writeJson(path.join(engine.dir, ENGINE), health);
