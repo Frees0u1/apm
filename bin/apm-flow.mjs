@@ -129,10 +129,10 @@ Setup
   doctor [--json] [--offline]               check every requirement, including the engine's preflight (Paseo version,
                                             hook paths, compiled policies, engine health); exits 1 with a fix per
                                             failure
-  permissions init <agy|claude|codex|codebuddy> [--example]
+  permissions init <agy|claude|codex|codebuddy|muse> [--example]
                                             create an empty local permission profile, or one compiled from the
                                             implement policy (--example)
-  permissions path <agy|claude|codex>        locate this repository's local permission profile
+  permissions path <agy|claude|codex|muse>   locate this repository's local permission profile
   permissions policy [<role>] [--provider <name>] [--cwd <dir>] [--json]
                                             a role's permission policy (read, review, implement, land, overseer)
                                             compiled for a provider: its capabilities, mode and the settings or
@@ -147,7 +147,7 @@ Setup
   permissions grant --role <role|*> --pattern <glob> [--for <dur>|--until <time>] [--reason <text>]
                                             record a grant
   permissions revoke <id>                   remove a grant
-  permissions run <claude|codex> -- <native arguments...>
+  permissions run <claude|codex|muse> -- <native arguments...>
                                             launch that provider with this repository's local profile
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
   labels sync [--prune] [--dry-run]         make GitHub labels match the config

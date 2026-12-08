@@ -158,6 +158,10 @@ test("headless access: detected from the providers' own settings files", async (
   assert.equal(HEADLESS_ACCESS.codex(files({ "config.toml": "[sandbox_workspace_write]\nwritable_roots = []\n[other]\nnetwork_access = true\n" })).length, 1);
   // Codex CLI 0.173.0 has no `exec --full-auto`; the default uses the explicit sandbox flag.
   assert.deepEqual(PROVIDERS.codex.command.slice(0, 4), ["codex", "exec", "--sandbox", "workspace-write"]);
+  // Muse: writes outside the worktree are the gap until the local profile lifts the sandbox.
+  assert.equal(HEADLESS_ACCESS.muse(files({}), "/r").length, 1);
+  assert.equal(HEADLESS_ACCESS.muse(files({}), "/r", { sandboxNetwork: "restricted" }).length, 2);
+  assert.deepEqual(HEADLESS_ACCESS.muse(files({}), "/r", { disableSandbox: true }), []);
 });
 
 test("READMEs: switcher both ways, and both link every docs page", () => {
