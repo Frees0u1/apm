@@ -24,6 +24,8 @@
 5. [实施计划](05-delivery-plan.md)：一条集成分支、各工作流、验收场景、待讨论问题。
 6. [状态面板设计](06-status-panel-design.md)：看板上的 APM 面板，分"状态"和"设置"两个 tab。
 7. [权限：配置声明、工具强制](07-permissions-design.md)：POSIX 命令解析器与全量工具归一化（Shell、文件、搜索、网络、子 Agent、MCP）、四层求值模型（硬不变量、个人授权与方案规则、仓库与内置默认规则、能力兜底）、工作树级配置下发与 约 50 ms 快速代理审批、`pr-assets push` 与 `.apm/tmp/` 受控临时目录、Broker 托管应急放行（`unattended-allow`）、工具链（`explain`、`replay`）、可度量的询问与可审查授权。对应 issue [#206](https://github.com/Frees0u1/apm/issues/206)。
+8. [会话复用、配额恢复与用量归因](08-session-recovery.md)：跨阶段与配额冷却期的会话复用、不污染 GitHub 标签的 `Resume` / `Restart` 决策，以及按轮次归因的用量统计。
+9. [APM v2 部署设计：Deploy 看板视图、`deployer` 运行与部署历史](09-deployment-design.md)：看板 **Deploy** 视图（已合并提交卡片、线上分界线、按提交锁定的触发确认、实时运行横幅与历史审计）、引擎托管的 `deployer` 角色（`deploy` 权限策略与 `deployed` / `failed` / `needs-user` 报告契约）、`apm-deploy` 技能与本地 `.github/apm/deploy.md`（替代手工 `post-merge.md`）、手动与 `onMerge` 路径触发、引擎直写的 `deployments.jsonl` 账本（明确 #164 与 #166 的取舍）、单目标串行安全机制及 7 个 S/M 实施切片。对应 issue [#189](https://github.com/Frees0u1/apm/issues/189)。
 
 ## 方案概要
 
