@@ -15,8 +15,10 @@ import path from "node:path";
 import { hasManualLabel } from "../protocol.mjs";
 import { extractReport, FENCE, reportText } from "../report.mjs";
 import { verifiedFor, COMPLETED } from "../verdict.mjs";
+import { runtimeGates } from "./admit.mjs";
 import { deliverMessage, messageId, quotaRejection, suspendRun } from "./recovery.mjs";
 import { ACTIVE_STATES, OPEN_STATES, transition, updateRun } from "./runs.mjs";
+import { appendEvent, locked, QUEUE, readJson, writeJson } from "./store.mjs";
 
 export const OUTBOX = path.join(".apm", "outbox");
 export const outboxDir = (cwd, run) => path.join(cwd, OUTBOX, run);
@@ -104,8 +106,45 @@ export function excludeOutbox(cwd) {
 // A turn's identity: its id when the backend has one, else its time.
 const turnKey = (turn) => String(turn.id ?? turn.at ?? "");
 
+const INTERRUPT_RE = /interrupt|cancell?ed by (user|maintainer)|stopped by (user|maintainer)/i;
+
+// Whether the maintainer interrupted the run in Paseo: an explicit interrupt marker from
+// the backend (`wasInterrupted`), or an interrupt note in the recorded backend failure.
+async function wasInterruptedByMaintainer(backend, r) {
+  const text = [r.delivery?.backendFailure, r.delivery?.backendError].filter(Boolean).map((v) => (typeof v === "string" ? v : JSON.stringify(v))).join("\n");
+  if (INTERRUPT_RE.test(text)) return true;
+  try {
+    return Boolean(await backend.wasInterrupted?.(r.backend));
+  } catch {
+    return false;
+  }
+}
+
+// Pause a run the maintainer interrupted: cancelled (never retried), a paused hold, and its
+// queued jobs dropped. Workspaces are kept; the maintainer resumes with `work resume`.
+function pauseInterrupted(engine, r, now) {
+  const issue = r.ref?.issue ?? null;
+  const pr = r.ref?.pr ?? null;
+  try {
+    engine.store?.addRuntime(
+      { kind: "hold", ...(issue ? { issue } : { pr }), reason: "paused: maintainer interrupted in Paseo", by: "engine", paused: true },
+      { replace: (x) => x.kind === "hold" && ((issue && (x.issue === issue || x.pr === issue)) || (pr && (x.issue === pr || x.pr === pr))) },
+    );
+  } catch {}
+  try {
+    locked(engine.dir, "queue.lock", () => {
+      const file = path.join(engine.dir, QUEUE);
+      const jobs = readJson(file, { v: 1, jobs: [] }).jobs || [];
+      const next = jobs.filter((e) => !((issue && e.job?.issue === issue) || (pr && e.job?.pr === pr)));
+      if (next.length !== jobs.length) writeJson(file, { v: 1, jobs: next });
+    });
+  } catch {}
+  transition(engine.dir, r.run, "cancelled", { note: "paused by maintainer interrupt", routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+  appendEvent(engine.dir, { kind: "work.pause", issue, pr, by: "engine", reason: "maintainer interrupted in Paseo", cancelled: [r.run] }, now);
+}
+
 // Collect: for each ended run, the last message, then the outbox file; re-ask up to `engine.reasks` (2) times; then
-// no_report with the sources checked.
+// no_report with the sources checked. A run the maintainer interrupted in Paseo pauses instead.
 export async function collect(engine, runs) {
   const now = engine.now();
   const out = [];
@@ -148,6 +187,11 @@ export async function collect(engine, runs) {
     if (quota) {
       suspendRun(engine, r, quota, turn);
       out.push({ run: r.run, to: "suspended", pool: quota.pool });
+      continue;
+    }
+    if (await wasInterruptedByMaintainer(backend, r)) {
+      pauseInterrupted(engine, r, now);
+      out.push({ run: r.run, to: "cancelled", reason: "maintainer interrupt" });
       continue;
     }
     const grace = engine.reportGraceMs ?? (backend.kind === "paseo" ? 30_000 : 0);
@@ -206,17 +250,23 @@ const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.
 //   - a verifier run for it is live or still being delivered (queued .. published);
 //   - a verifier run or a trusted report completed a verification of its current head (pass, fail, needs-user);
 //   - a verifier job for it is already queued (`pending`: queued and routed jobs);
-//   - its newest verifier run, admitted after the head commit, was routed to a decision: the overseer decides.
+//   - its newest verifier run, admitted after the head commit, was routed to a decision: the overseer decides;
+//   - its issue or PR is held or paused: nothing restarts paused work, including this rule.
 // snap: the tick's snapshot; runs: the registry; pending: jobs already queued or routed this tick.
 export function pendingReviewJobs(engine, snap, runs, pending = []) {
   if (!snap) return [];
   const prefix = engine.config?.branchPrefix || "";
+  let held = new Set();
+  try {
+    held = new Set(runtimeGates(engine.store ?? null).held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
+  } catch {}
   const jobs = [];
   for (const pr of snap.prs || []) {
     if (pr.isDraft || !pr.headRefOid) continue;
     const n = prefix && pr.headRefName?.startsWith(prefix) ? Number(pr.headRefName.slice(prefix.length)) || null : null;
     const issue = n ? (snap.issues || []).find((i) => i.number === n) : null;
     if (hasManualLabel(pr) || (issue && hasManualLabel(issue))) continue;
+    if ((n && held.has(n)) || held.has(pr.number)) continue;
     if (!names(pr).includes("PendingReview") && !(issue && names(issue).includes("PendingReview"))) continue;
     // A PR a lander is on is being merged: no new verifier (the lander's rebase pushes a new head).
     if (runs.some((r) => r.role === "lander" && r.ref?.pr === pr.number && [...ACTIVE_STATES, ...OPEN_STATES].includes(r.state))) continue;

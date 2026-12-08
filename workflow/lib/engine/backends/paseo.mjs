@@ -268,6 +268,22 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
       return (page.entries ?? []).some((entry) => entry.item?.type === "user_message" &&
         [entry.item.clientMessageId, entry.item.messageId, entry.clientMessageId].includes(id));
     },
+    // Whether the maintainer interrupted the agent in Paseo (Stop button, manual cancel):
+    // a timeline error/notification naming an interrupt/cancel/stop. Engine re-asks and
+    // continuations are user messages, never errors, so they do not match. Used to pause
+    // instead of retrying (issue #196).
+    async wasInterrupted(handle) {
+      try {
+        const page = await api.agents.ref(handle.agentId).timeline.refetch({ direction: "tail", limit: 10, wholeTurns: true });
+        return (page.entries ?? []).some((entry) => {
+          const t = entry.item?.type;
+          if (t !== "error" && !(t === "notification" && entry.item?.level === "error")) return false;
+          return /interrupt|cancell?ed by (user|maintainer)|stopped by (user|maintainer)|\bstopped\b.*\buser\b|\buser\b.*\bstop/i.test(entry.item?.message || "");
+        });
+      } catch {
+        return false;
+      }
+    },
     async reload(handle) {
       const result = await api.agents.ref(handle.agentId).reload();
       return result?.agent ? viewWithHistoricalFailure(result.agent) : null;

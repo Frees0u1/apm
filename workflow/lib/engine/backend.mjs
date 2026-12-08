@@ -19,6 +19,8 @@
 //   archive(handle)          -> archives the agent (after published; never autoArchive, spike S5)
 //   forkContext?(handle)     -> optional: returns a handoff attachment carrying the agent's conversation context for a
 //                               replacement agent (Paseo: client.buildAgentForkContext), or null when unavailable.
+//   wasInterrupted?(handle)  -> optional: whether the maintainer interrupted the agent in Paseo (Stop button,
+//                               manual cancel), so the engine pauses instead of retrying (issue #196).
 //
 // The engine always collects the report itself (lastTurn); no backend relies on a worker posting its own report.
 // Spike S1: hook events (agent.turn.after, agent.close.after) are hints only; they are lost while the plugin reloads.

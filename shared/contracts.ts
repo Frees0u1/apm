@@ -197,6 +197,10 @@ export const engineTickNow = defineRpc({ name: "apm.engine.tick", input: repoIn,
 // "Start now" on a PendingPick card (issue #191, #228): checks admission and queues the implementer ahead of other ready
 // work, or returns alreadyRunning with the live run's metadata when the same implementer run is already active.
 export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.extend({ issue: z.number().int().positive() }), output: startWorkResultSchema });
+// Pause, resume and close one piece of work (issue #196): the same as `apm-flow work pause|resume|close`.
+export const pauseWork = defineRpc({ name: "apm.work.pause", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().optional() }), output: ok });
+export const resumeWork = defineRpc({ name: "apm.work.resume", input: repoIn.extend({ issue: z.number().int().positive() }), output: ok });
+export const closeWork = defineRpc({ name: "apm.work.close", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().min(1) }), output: ok });
 // "Start overseer": ticks the engine, which creates the overseer agent while a decision is open.
 export const overseerStart = defineRpc({ name: "apm.overseer.start", input: repoIn, output: ok });
 export const runtimeRelease = defineRpc({ name: "apm.runtime.release", input: repoIn.extend({ id: z.string() }), output: ok });

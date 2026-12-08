@@ -6,8 +6,8 @@ import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
-  ago, apmView, canCancel, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
-  overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
+  ago, apmView, canCancel, canRetry, capacityOverride, clock, closeWork, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
+  overseerStart, pauseWork, permissionRespond, providerPause, refText, resumeWork, RUN_FILTERS, runCancel, runGet, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, type EngineStatus, type Inbox, type InboxItem, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { ApmSettingsTab } from "./ApmSettings";
@@ -727,11 +727,18 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
   const get = useRpc(runGet);
   const retry = useRpc(runRetry);
   const cancel = useRpc(runCancel);
+  const pause = useRpc(pauseWork);
+  const resume = useRpc(resumeWork);
+  const close = useRpc(closeWork);
   const [detail, setDetail] = useState<{ key: string; data?: RunDetail; error?: string } | null>(null);
   const [sure, setSure] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [closeReason, setCloseReason] = useState("");
   const r = p.run;
   useEffect(() => {
     setSure(false);
+    setClosing(false);
+    setCloseReason("");
     if (!r) return;
     let live = true;
     setDetail({ key: r.run });
@@ -741,6 +748,7 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
   const now = Date.now();
   const del = r?.delivery;
   const checked = Array.isArray(del?.checked) ? (del!.checked as unknown[]).map(String).join(" · ") : null;
+  const issue = r?.ref?.issue ?? null;
   return (
     <Sheet title={r ? runTitle(r) : "Run"} open={!!r} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ gap: 12 }}>
       {r ? (
@@ -771,6 +779,25 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
               ? <DangerBtn label="Cancel the run and archive its agent" a11y="Confirm cancel" disabled={!!p.a.busy} onPress={() => void p.a.act(r.run, () => cancel({ repo: p.repo, run: r.run })).then((ok) => ok && p.onClose())} />
               : <Btn kind="quiet" label="Cancel run" a11y={`Cancel ${runTitle(r)}`} onPress={() => setSure(true)} />) : null}
           </View>
+          {issue ? (
+            <View style={{ gap: 8 }}>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                <Btn kind="secondary" label={`Pause #${issue} work`} a11y={`Pause work on #${issue}`} disabled={!!p.a.busy} onPress={() => void p.a.act(`pause-${issue}`, () => pause({ repo: p.repo, issue })).then((ok) => ok && p.onClose())} />
+                <Btn kind="secondary" label={`Resume #${issue} work`} a11y={`Resume work on #${issue}`} disabled={!!p.a.busy} onPress={() => void p.a.act(`resume-${issue}`, () => resume({ repo: p.repo, issue })).then((ok) => ok && p.onClose())} />
+                {closing ? null : <Btn kind="quiet" label={`Close #${issue} work`} a11y={`Close work on #${issue}`} disabled={!!p.a.busy} onPress={() => setClosing(true)} />}
+              </View>
+              {closing ? (
+                <View style={{ gap: 8 }}>
+                  <TextInput defaultValue="" onChangeText={setCloseReason} placeholder="Reason (required)" accessibilityLabel="Close reason"
+                    style={{ minHeight: 44, padding: 12, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: 14 }} />
+                  <View style={{ flexDirection: "row", gap: 8 }}>
+                    <Btn kind="quiet" label="Cancel" a11y="Cancel close" disabled={!!p.a.busy} onPress={() => { setClosing(false); setCloseReason(""); }} />
+                    <DangerBtn label="Close work for good" a11y="Confirm close work" disabled={!!p.a.busy || !closeReason.trim()} onPress={() => void p.a.act(`close-${issue}`, () => close({ repo: p.repo, issue, reason: closeReason.trim() })).then((ok) => ok && p.onClose())} />
+                  </View>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
         </>
       ) : null}
     </Sheet>

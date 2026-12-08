@@ -191,7 +191,8 @@ export function codexOutputSchema(job, run) {
 
 // The prompt for an admitted job's run.
 export function rolePrompt(job, run, config, snap = null) {
-  return [...task(job, config, snap), "", "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.", "", reportContract(job, run)].join("\n");
+  const cont = job.continuation ? ["This is a continuation of previous work on the same issue/PR in the same workspace and branch. Check Git and GitHub before repeating completed actions.", ""] : [];
+  return [...task(job, config, snap), "", ...cont, "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.", "", reportContract(job, run)].join("\n");
 }
 
 // The launcher the engine host plugs into the engine: { backend, build(job, decision, run) }. deps: branchExists

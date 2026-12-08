@@ -48,6 +48,7 @@ import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
 import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
 import { cancelRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
+import { checkWork, closeWork, pauseWork, resumeWork } from "../workflow/lib/engine/work.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
 import { appendEvent, readEvents } from "../workflow/lib/engine/store.mjs";
@@ -190,6 +191,12 @@ Work
                                             keep the engine from starting work on an issue or PR (a runtime hold entry)
   hold release <issue|pr>                   remove its hold
   hold ls|list [--json]                     active holds
+  work pause <issue> [--reason <text>]      stop one piece of work now and start nothing new: hold, drop its queue,
+                                            cancel live runs (agents archived, workspace kept), set Blocked
+  work resume <issue>                       continue paused work in the same workspace and branch as a continuation
+  work close <issue> --reason <text>        end one piece of work for good: pause, close PR, delete branch/worktree,
+                                            close issue as not planned
+  work check <issue>                        preflight before claiming: held/paused or maintainer-Blocked refuses
   overseer start [--force]                  one command to start an overseer session: claim (only overseer.json changes;
                                             refused while another overseer is online unless --force; the same Paseo
                                             session resumes its claim), then print the
@@ -373,6 +380,7 @@ const FLAGS = {
   "hold release": { "--by": true },
   "hold ls": { "--json": false },
   "hold list": { "--json": false },
+  work: { "--reason": true, "--by": true, "--json": false },
   overseer: { "--force": false, "--id": true },
   "merge-lock": { "--pr": true, "--base": true, "--timeout": true },
   admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
@@ -1468,6 +1476,13 @@ async function main() {
       const pauses = [...(dispatchLine ? [dispatchLine] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
       const openDecisions = engineDecisions.openDecisions(dir);
       const promotions = recentPromotions(dir);
+      // Paused work (a paused hold) shows separately from blocked work, with who/when/why,
+      // and never counts as needing the maintainer: it waits for `work resume`, not a reply.
+      const pausedHolds = gates.held.filter((h) => h.paused);
+      const heldOnly = gates.held.filter((h) => !h.paused);
+      const pausedNums = new Set(pausedHolds.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
+      sum.blocked = sum.blocked.filter((b) => !pausedNums.has(b.number));
+      sum.toAct = sum.toAct.filter((x) => !pausedNums.has(x.number));
       const liveText = live.length ? `\n\nRuns:\n${live.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
       const runsText = attention.length ? `\n\nRuns needing attention:\n${attention.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
       const pausedText = pauses.length ? `\n\nPaused:\n${pauses.map((p) => `  ${p}`).join("\n")}` : "";
@@ -1475,11 +1490,12 @@ async function main() {
       const stoppedText = stoppedRuns.length
         ? `\n\nStopped by hard off (requeued on resume):\n${stoppedRuns.map((s) => `  ${s.run}  ${s.role}${s.phase ? ` (${s.phase})` : ""}  ${s.pr ? `PR #${s.pr}` : `#${s.issue}`}`).join("\n")}`
         : "";
-      const heldText = gates.held.length ? `\n\nHeld:\n${gates.held.map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`}: ${h.reason}`).join("\n")}` : "";
+      const heldText = heldOnly.length ? `\n\nHeld:\n${heldOnly.map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`}: ${h.reason}`).join("\n")}` : "";
+      const pausedWorkText = pausedHolds.length ? `\n\nPaused work (resume with apm-flow work resume <n>):\n${pausedHolds.map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`} paused by ${h.by || "?"} at ${h.at || "?"}: ${h.reason}`).join("\n")}` : "";
       const decisionsText = openDecisions.length ? `\n\nOpen decisions:\n${openDecisions.map((d) => `  ${engineDecisions.describeDecision(d)}`).join("\n")}` : "";
       const promotedText = promotions.length ? `\n\nPromoted from Backlog (24 h):\n${promotions.map((p) => `  ${formatPromotion(p)}`).join("\n")}` : "";
       const snapText = snap ? `\nSnapshot     ${Math.round(snapshotAge(snap) / 1000)}s old (apm-flow engine tick refreshes it)` : "";
-      console.log(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, off, paused: gates.paused, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${liveText}${runsText}${pausedText}${stoppedText}${heldText}${decisionsText}${promotedText}`);
+      console.log(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, off, paused: gates.paused, held: gates.held, pausedWork: pausedHolds, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${liveText}${runsText}${pausedText}${stoppedText}${heldText}${pausedWorkText}${decisionsText}${promotedText}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
@@ -1502,6 +1518,60 @@ async function main() {
       const by = byLogin(root);
       if (sub === "release") return emit(cmd, () => v2.unhold(store, argv[2], { by }));
       return emit(cmd, () => v2.hold(store, sub, { ...timing(), reason: option("--reason"), by }));
+    }
+    case "work": {
+      const { config, gh } = ctx();
+      const { store, root } = v2ctx();
+      const by = byLogin(root);
+      const dir = stateDir(root);
+      const action = sub;
+      const target = argv[2];
+      if (!["pause", "resume", "close", "check"].includes(action) || !/^\d+$/.test(target || "")) fail("work pause <issue> [--reason <text>] | work resume <issue> | work close <issue> --reason <text> | work check <issue>");
+      const reason = option("--reason", "");
+      if (action === "close" && !reason?.trim()) fail("work close <issue> --reason <text>");
+      if (action === "check") {
+        const r = checkWork({ config, store, gh, issue: Number(target) });
+        if (flag("--json")) console.log(JSON.stringify(r, null, 2));
+        else console.log(r.ok ? `#${r.issue} ready to claim${r.pr ? ` (PR #${r.pr})` : ""}` : `#${r.issue} refused:\n  - ${r.reasons.join("\n  - ")}`);
+        return process.exit(r.ok ? 0 : 3);
+      }
+      const live = listEngineRuns(dir).filter((r) => ACTIVE_STATES.includes(r.state) || r.state === "suspended");
+      const needsPaseo = live.some((r) => r.backend?.kind === "paseo" && r.backend.agentId);
+      let paseo = null;
+      let backend = null;
+      if (needsPaseo) {
+        try {
+          paseo = await connectEngine();
+          backend = paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) });
+        } catch {}
+      }
+      try {
+        const backendFor = (r) => (r.backend?.kind === "paseo" ? backend : null);
+        if (action === "pause") {
+          const r = await pauseWork({ config, dir, store, gh, issue: Number(target), reason, by, backendFor });
+          console.log(`#${r.issue} paused by ${by}${r.pr ? ` (PR #${r.pr} Blocked too)` : ""}: ${r.cancelled.length} run(s) cancelled, ${r.dropped.length} queued job(s) dropped`);
+          if (r.deferred?.length) console.log(`${r.deferred.length} live Paseo run(s) will be stopped on the next engine tick (Paseo daemon unreachable from CLI): ${r.deferred.join(", ")}`);
+          return;
+        }
+        if (action === "resume") {
+          const r = resumeWork({ config, dir, store, gh, issue: Number(target), by });
+          console.log(`#${r.issue} resumed by ${by}: queued ${r.job.role} (${r.job.phase}) as continuation${r.pr ? ` for PR #${r.pr}` : ""}, issue to PendingPick`);
+          return;
+        }
+        const git = (args, opts) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], ...(opts || {}) });
+        const r = await closeWork({
+          config, dir, store, gh, issue: Number(target), reason, by, backendFor, git,
+          archiveWorkspace: backend?.archiveWorkspace ? (id) => backend.archiveWorkspace(id) : null,
+        });
+        console.log(`#${r.issue} closed by ${by}: PR ${r.pr ? `#${r.pr} closed` : "none"}, branch ${r.cleaned.branch ? "deleted" : "gone"}, worktree ${r.cleaned.worktree ? "removed" : "gone"}, issue closed as not planned`);
+        return;
+      } catch (e) {
+        if (e.code === "USAGE" || e.usage) fail(`apm-flow work: ${e.message}\n${usage(cmd)}`);
+        console.error(e.message);
+        process.exit(1);
+      } finally {
+        await paseo?.close?.();
+      }
     }
     case "verdict": {
       const { gh, config } = ctx();

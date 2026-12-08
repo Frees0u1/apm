@@ -22,7 +22,7 @@ export const runtimeEntrySchema = z.object({
   reason: z.string().optional(), until: untilSchema, scope: z.unknown().optional(), key: z.string().optional(), value: z.unknown().optional(),
   provider: z.string().optional(), drain: z.boolean().optional(), hard: z.boolean().optional(), stopped: z.array(stoppedRunSchema).optional(),
   issue: z.number().optional(), pr: z.number().optional(), text: z.string().optional(), expired: z.boolean().optional(),
-  role: z.string().optional(), run: z.string().optional(),
+  role: z.string().optional(), run: z.string().optional(), paused: z.boolean().optional(),
 });
 export type RuntimeEntry = z.infer<typeof runtimeEntrySchema>;
 
@@ -373,7 +373,7 @@ export function runtimeWhat(e: RuntimeEntry): string {
     case "override": return `${(e.key ?? "").replace(/^dispatch\./, "")} = ${showValue(e.value)}`;
     case "pause": return e.provider ? `${e.provider} paused` : e.hard ? "engine off (hard off)" : e.drain ? "engine draining" : "dispatch paused";
     case "defer": return `#${e.issue}`;
-    case "hold": return e.pr ? `PR #${e.pr}` : `#${e.issue}`;
+    case "hold": return `${e.pr ? `PR #${e.pr}` : `#${e.issue}`}${(e as { paused?: boolean }).paused ? " paused" : ""}`;
     case "rule": return e.text ?? "";
     case "unattended-allow": return e.run ? `unattended-allow · run ${e.run}` : e.role ? `unattended-allow · ${e.role}` : "unattended-allow";
   }

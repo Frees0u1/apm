@@ -79,6 +79,14 @@ function activePause(store) {
   }
 }
 
+function activePausedWork(store) {
+  try {
+    return store ? store.runtime({ kind: "hold" }).filter((e) => e.paused) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function pauseNotice(pause, liveRuns = 0) {
   if (!pause) return null;
   const why = pause.reason ? `: ${pause.reason}` : "";
@@ -87,12 +95,20 @@ export function pauseNotice(pause, liveRuns = 0) {
   return `Engine state: off (since ${pause.at} by ${pause.by}${why}). Never resume the engine yourself; only the maintainer resumes.`;
 }
 
-// The brief: engine off/draining notice (if any), rules in force, then each decision on its own paragraph.
-export function overseerBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0 }) {
+export function pausedWorkNotice(paused = []) {
+  if (!paused.length) return null;
+  const list = paused.map((e) => `#${e.issue ?? e.pr} (by ${e.by}${e.reason ? `: ${e.reason}` : ""})`).join(", ");
+  return `Paused work: ${list}. Never resume paused work yourself; only the maintainer resumes with apm-flow work resume.`;
+}
+
+// The brief: engine off/draining notice (if any), paused-work notice, rules in force, then each decision on its own paragraph.
+export function overseerBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, pausedWork = [] }) {
   const notice = pauseNotice(pause, liveRuns);
+  const paused = pausedWorkNotice(pausedWork);
   return [
     `APM decisions for ${repo}.`,
     ...(notice ? [notice] : []),
+    ...(paused ? [paused] : []),
     rules.length ? `Rules in force:\n${rules.map(ruleLine).join("\n")}` : "No standing rules.",
     ...decisions.map(describeDecision),
     "Answer each with its apm-flow decide line in the repository's checkout; the engine applies it. When the rules and the facts do not settle one, ask the maintainer and answer with what they say.",
@@ -100,11 +116,11 @@ export function overseerBrief({ repo, rules = [], decisions = [], pause = null, 
 }
 
 // The first prompt of a new overseer agent: its role, then the brief.
-export function overseerPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0 }) {
+export function overseerPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0, pausedWork = [] }) {
   return [
     `You are the APM overseer for ${repo}, working in ${root}. Use the apm-overseer skill.`,
     "The APM engine runs the delivery loop: it starts every worker, collects and publishes their reports, routes them and fills capacity. You start no worker and post no report. You answer the engine's decision requests with `apm-flow decide`, talk with the maintainer, and record their standing instructions with `apm-flow rules add`. Run each command as its own shell call.",
-    overseerBrief({ repo, rules, decisions, pause, liveRuns }),
+    overseerBrief({ repo, rules, decisions, pause, liveRuns, pausedWork }),
   ].join("\n\n");
 }
 
@@ -259,6 +275,7 @@ export async function briefOverseer(engine) {
   if (!found && !available(choice.provider)) return { waiting: null };
   const rules = activeRules(engine.store);
   const pause = activePause(engine.store);
+  const pausedWork = activePausedWork(engine.store);
   const liveRuns = pause ? listRuns(engine.dir).filter((r) => ACTIVE_STATES.includes(r.state)).length : 0;
   let agentId;
   let created = false;
@@ -274,7 +291,7 @@ export async function briefOverseer(engine) {
       return { waiting: agentId };
     }
     try {
-      await deliverMessage(backend, found.handle, overseerBrief({ repo: engine.repo, rules, decisions: pending, pause, liveRuns }), message.id, Boolean(intent));
+      await deliverMessage(backend, found.handle, overseerBrief({ repo: engine.repo, rules, decisions: pending, pause, liveRuns, pausedWork }), message.id, Boolean(intent));
     } catch (error) {
       const rejected = currentProvider && quotaRejection(currentProvider, error, now, now, quota?.failures);
       if (!rejected) throw error;
@@ -293,7 +310,7 @@ export async function briefOverseer(engine) {
     const previous = lock?.agent?.agentId ?? "none";
     const handle = await backend.create({
       run: null, title: `Overseer · ${engine.repo}`, workspaceTitle: workspaceTitle(), cwd: engine.config.root, worktree: null, worktreeKey: NO_ISSUE_KEY,
-      prompt: overseerPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns }),
+      prompt: overseerPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns, pausedWork }),
       outputSchema: null,
       provider: choice.paseo.provider, model: choice.paseo.model, thinking: choice.paseo.thinking, mode: choice.mode,
       labels: overseerLabels(engine.repo), metadata: { "apm.role": "overseer" },

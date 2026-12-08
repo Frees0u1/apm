@@ -24,13 +24,13 @@ import os from "node:os";
 import path from "node:path";
 import { activeLocks, releaseLock } from "../mergelock.mjs";
 import { conditionMet } from "../config/runtime.mjs";
-import { backlogCandidates, hasManualLabel, issueFromBranch, marker, pickIssue, STATES } from "../protocol.mjs";
-import { parseTarget, roleProviders } from "../providers.mjs";
+import { backlogCandidates, blockedReply, hasManualLabel, issueFromBranch, marker, pickIssue, resumeSignal, STATES } from "../protocol.mjs";
+import { parseTarget, providerNames, roleProviders } from "../providers.mjs";
 import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, capacityFor, gatherAdmitContext, runtimeGates } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
-import { requeueStoppedRuns, stopRunsForHardOff } from "./control.mjs";
+import { cancelRun, requeueStoppedRuns, stopRunsForHardOff } from "./control.mjs";
 import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree } from "./confine.mjs";
@@ -109,6 +109,27 @@ export async function reconcile(engine, runs) {
         const left = await brokerRequests(engine, r, agent, backend);
         r = readRun(engine.dir, r.run) ?? r; // the broker may have moved it to `waiting`
         agent.pendingPermissions = left;
+      }
+      // An archived live agent was archived by hand in Paseo (the engine archives only after
+      // publishing, when the run is no longer live): pause instead of ending and retrying.
+      if (agent?.archived) {
+        const issue = r.ref?.issue ?? null;
+        const pr = r.ref?.pr ?? null;
+        try {
+          engine.store?.addRuntime(
+            { kind: "hold", ...(issue ? { issue } : { pr }), reason: "paused: agent archived in Paseo", by: "engine", paused: true },
+            { replace: (x) => x.kind === "hold" && ((issue && (x.issue === issue || x.pr === issue)) || (pr && (x.issue === pr || x.pr === pr))) },
+          );
+        } catch {}
+        const keys = new Set(readQueue(engine.dir).filter((e) => (issue && e.job?.issue === issue) || (pr && e.job?.pr === pr)).map((e) => e.key));
+        if (keys.size) editQueue(engine.dir, (q) => q.filter((x) => !keys.has(x.key)));
+        try {
+          await cancelRun(engine, r.run, { by: "engine", backend: null, note: "paused by maintainer (archived in Paseo)" });
+          out.push({ run: r.run, from: r.state, to: "cancelled" });
+        } catch (e) {
+          if (e?.code !== "ENDED") throw e;
+        }
+        continue;
       }
       const to = stateFromAgent(agent);
       if (!to || to === r.state) continue;
@@ -348,6 +369,56 @@ export async function stopManualWork(engine, snap, runsList) {
     transition(engine.dir, r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
     appendEvent(engine.dir, { kind: "run.cancel", run: r.run, by: "engine", reason }, now);
     out.push({ run: r.run, role: r.role, ref: r.ref, reason });
+  }
+  return out;
+}
+
+// A maintainer setting Blocked by hand on an issue with live runs triggers the pause:
+// hold (paused), drop its queued jobs, cancel live runs (agents archived, workspaces kept).
+// A paused hold with live runs is an unfinished CLI pause (Paseo unreachable): finish it.
+// Blocked issues with a maintainer reply after the blocker (a resume in progress) are left
+// alone. No GitHub writes: the label is already Blocked.
+export async function stopBlockedWork(engine, snap, runsList) {
+  if (!snap || !engine.store) return [];
+  const now = engine.now();
+  const out = [];
+  const prefix = engine.config?.branchPrefix || "";
+  const opts = { maintainers: engine.config?.maintainers || [], agents: providerNames(engine.config) };
+  let paused = new Set();
+  try {
+    paused = new Set(engine.store.runtime({ kind: "hold" }).filter((e) => e.paused).flatMap((e) => [e.issue, e.pr]).filter(Boolean));
+  } catch {
+    return [];
+  }
+  for (const issue of (snap.issues || []).filter((i) => names(i).includes("Blocked") && !hasManualLabel(i))) {
+    const prRow = prefix ? (snap.prs || []).find((p) => p.headRefName === `${prefix}${issue.number}`) ?? null : null;
+    const pr = prRow?.number ?? null;
+    const live = runsList.filter((r) => ownsTarget(r) && (r.ref?.issue === issue.number || (pr && r.ref?.pr === pr)));
+    if (!live.length) continue;
+    const already = paused.has(issue.number) || (pr && paused.has(pr));
+    const items = Array.isArray(issue.items) ? issue.items : [];
+    if (!already && (resumeSignal(items, opts) || blockedReply(items, opts))) continue;
+    const reason = already ? "finishing paused work: live runs after pause" : "auto-paused: Blocked with live runs";
+    if (!already) {
+      try {
+        engine.store.addRuntime(
+          { kind: "hold", issue: issue.number, reason, by: "engine", paused: true },
+          { replace: (x) => x.kind === "hold" && (x.issue === issue.number || x.pr === issue.number || (pr && (x.issue === pr || x.pr === pr))) },
+        );
+      } catch {}
+    }
+    const keys = new Set(readQueue(engine.dir).filter((e) => e.job?.issue === issue.number || (pr && e.job?.pr === pr)).map((e) => e.key));
+    if (keys.size) editQueue(engine.dir, (q) => q.filter((x) => !keys.has(x.key)));
+    for (const r of live) {
+      const backend = engine.backends?.[r.backend?.kind] ?? null;
+      try {
+        await cancelRun(engine, r.run, { by: "engine", backend, note: `paused by engine: ${already ? "finishing pause" : "Blocked with live runs"}` });
+        out.push({ run: r.run, issue: issue.number, pr });
+      } catch (e) {
+        if (e?.code !== "ENDED") throw e;
+      }
+    }
+    appendEvent(engine.dir, { kind: "work.pause", issue: issue.number, pr, by: "engine", reason, cancelled: live.map((r) => r.run), dropped: keys.size }, now);
   }
   return out;
 }
@@ -787,12 +858,22 @@ export async function promoteBacklog(engine, snap, filled = null) {
 // an accepted design draft goes on to implementation, and a reply on a Blocked issue resumes its phase (states.md
 // section 3). One job per signal: none while a run of that role on the target was admitted at or after the signal.
 // `/reject` starts nothing; it stays a GitHub signal for the maintainer.
+// Held or paused work gets nothing here (admission would refuse it); the overseer never resumes paused work by itself.
+// The engine lands only agent-branch PRs (`branchPrefix`); a maintainer-opened PR is merged by the maintainer,
+// unless they queue it by hand (`apm-flow start lander <pr>`).
 export function maintainerJobs(engine, snap, runsList = []) {
   if (!snap || !engine.gh) return [];
   const s = scan(engine.config, snapshotGh(engine.gh, snap));
   const manualIssues = new Set((snap.issues || []).filter(hasManualLabel).map((i) => i.number));
   const manualPrs = new Set((snap.prs || []).filter(hasManualLabel).map((p) => p.number));
   const isManualTarget = (issue, pr) => (issue != null && manualIssues.has(issue)) || (pr != null && manualPrs.has(pr));
+  let held = new Set();
+  try {
+    const gates = runtimeGates(engine.store ?? null);
+    held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
+  } catch {}
+  const isHeld = (issue, pr) => (issue != null && held.has(issue)) || (pr != null && held.has(pr));
+  const prefix = engine.config?.branchPrefix || "";
   const jobs = [];
   const add = (phase, issue, pr, at) => {
     const role = phase === "land" ? "lander" : "implementer";
@@ -802,12 +883,18 @@ export function maintainerJobs(engine, snap, runsList = []) {
   };
   const phaseOf = (action) => (action === "design-ok" ? "implement" : action);
   for (const p of s.prs) {
-    if (isManualTarget(p.issue, p.number)) continue;
+    if (isManualTarget(p.issue, p.number) || isHeld(p.issue, p.number)) continue;
     const a = p.signal?.action;
-    if (a === "land" || (p.issue && ["revise", "design-ok"].includes(a))) add(phaseOf(a), p.issue, p.number, p.signal.at);
+    if (a === "land") {
+      const head = (snap.prs || []).find((x) => x.number === p.number)?.headRefName || "";
+      if (prefix && !head.startsWith(prefix)) continue;
+      add("land", p.issue, p.number, p.signal.at);
+    } else if (p.issue && ["revise", "design-ok"].includes(a)) {
+      add(phaseOf(a), p.issue, p.number, p.signal.at);
+    }
   }
   for (const b of s.blocked) {
-    if (isManualTarget(b.number, b.pr)) continue;
+    if (isManualTarget(b.number, b.pr) || isHeld(b.number, b.pr)) continue;
     const a = b.signal?.action;
     if (a === "reject") continue;
     const at = b.signal?.at ?? b.reply;
@@ -894,6 +981,7 @@ async function tickOnce(engine) {
   result.stopped = await step("closed-work", () => stopClosedWork(engine, snap, listRuns(engine.dir)), []);
   result.resumed = await step("resume", () => resumeSuspended(engine, snap, (run, backend) => createAgent(engine, run, backend)), []);
   result.manualStopped = await step("manual-work", () => stopManualWork(engine, snap, listRuns(engine.dir)), []);
+  result.blockedPaused = await step("blocked-pause", () => stopBlockedWork(engine, snap, listRuns(engine.dir)), []);
   // 3. Route.
   const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [] });
   result.routed = routed.routed;

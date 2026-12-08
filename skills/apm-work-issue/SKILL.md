@@ -74,7 +74,7 @@ A failure that is not caused by this change: check whether the same check fails 
 
 ## Phase 1: implement #<issue>
 
-1. **Claim and read.** `apm-flow issue-state <n> Working`. Read the body and every comment. If the body says `Depends on #m` and #m is open, block.
+1. **Claim and read.** Run `apm-flow work check <n>` first: when it refuses (held/paused, or maintainer-`Blocked` without a resume signal), end with `needs-user` without touching any label, naming the refusal. Otherwise `apm-flow issue-state <n> Working`. Read the body and every comment. If the body says `Depends on #m` and #m is open, block.
 2. **Recheck a block.** If the issue was blocked before (an `apm:blocked` or `apm:needs-user` comment exists), a reply only made it eligible again. Check every maintainer input against the newest **Needed**. If it is still unanswered, move back to `Blocked` with a fresh `<!-- apm:blocked -->` comment saying what you read and what is still missing, and stop.
 3. **Confirm the problem** against the code and data, not just the issue text. For a bug, find the line that causes it and, where possible, write a test that fails first. For an improvement, confirm the current behavior. For `Explore`, list the questions and the sources to check. If the problem is not real, block and describe what you found.
 4. **Plan.** Post the plan and continue without waiting:
@@ -99,7 +99,7 @@ A failure that is not caused by this change: check whether the same check fails 
 
 ## Phase 2: revise #<pr>
 
-1. Move the issue and the PR to `Working` (`apm-flow issue-state <n> Working`, `apm-flow pr-label <pr> Working`), so the PR leaves the maintainer's review list while you work. Read the comments, reviews and inline comments after the newest `apm:` phase marker. Those are the maintainer's new points. Coming back from `Blocked`, the reply is on the issue. Recheck the block as in implement step 2.
+1. Run `apm-flow work check <n>` first (the PR's issue): when it refuses, end with `needs-user` without touching any label. Otherwise move the issue and the PR to `Working` (`apm-flow issue-state <n> Working`, `apm-flow pr-label <pr> Working`), so the PR leaves the maintainer's review list while you work. Read the comments, reviews and inline comments after the newest `apm:` phase marker. Those are the maintainer's new points. Coming back from `Blocked`, the reply is on the issue. Recheck the block as in implement step 2.
 2. `git fetch origin`, then `git merge origin/<default>` (two commands), then handle each point. If points contradict each other or overturn a decision the maintainer already confirmed, block.
 3. Tests pass, commit, push. If the change goes beyond the feedback, run one more ponytail-review round.
 4. Pass the CI gate on the pushed head, restore the maintainer's review request if their review removed it (reviewer rule above), then reply:

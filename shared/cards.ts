@@ -82,6 +82,11 @@ export function activeImplementerRun(runs: readonly RunRow[] | null | undefined,
   return (runs ?? []).find((r) => r.role === "implementer" && r.ref?.issue === issueNumber && (LIVE_RUN_STATES as readonly string[]).includes(r.state)) ?? null;
 }
 
+// Paused hold for an issue (issue #196), if any.
+export function pausedHoldForIssue(runtime: readonly RuntimeEntry[] | null | undefined, issueNumber: number): RuntimeEntry | null {
+  return (runtime ?? []).find((e) => !e.expired && e.kind === "hold" && (e as { paused?: boolean }).paused && (e.issue === issueNumber || e.pr === issueNumber)) ?? null;
+}
+
 // The primary button for an issue card, or null when the repository or the card's state is outside the kit's workflow.
 export function issuePrimaryAction(
   issue: Pick<Issue, "repo" | "number" | "state" | "blocker">,

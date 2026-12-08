@@ -11,9 +11,10 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
-  repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
+  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, closeWork, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, pauseWork, prSummary, repoName,
+  repoFormats, repoWorkflows, requestProviders, resumeWork, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
+import { pausedHoldForIssue } from "../shared/cards";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
 import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type PressState, type Ui } from "./kit";
@@ -683,6 +684,98 @@ function Multiline({ label, initial, onChange, hideLabel, mono, minHeight = 88, 
   );
 }
 
+// Pause, resume and close one piece of work (issue #196) from the card.
+function WorkButtons({ issue }: { issue: Issue }) {
+  const { c, compact } = useUi();
+  const engine = useContext(RepoEnginesContext).get(issue.repo.toLowerCase()) ?? null;
+  const paused = pausedHoldForIssue(engine?.runtime, issue.number);
+  const toast = useToast();
+  const qc = useQueryClient();
+  const pause = useRpc(pauseWork);
+  const resume = useRpc(resumeWork);
+  const close = useRpc(closeWork);
+  const [closing, setClosing] = useState(false);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [resets, setResets] = useState(0);
+  const closeSheet = (open: boolean) => {
+    setClosing(open);
+    if (!open) {
+      setReason("");
+      setResets((n) => n + 1);
+    }
+  };
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
+    void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
+  };
+  const small = (label: string, a11y: string, onPress: () => void, disabled = busy) => (
+    <Pressable accessibilityRole="button" accessibilityLabel={a11y} disabled={disabled} onPress={onPress}
+      hitSlop={compact ? 10 : 6}
+      style={(s) => ({
+        height: 24, paddingHorizontal: 6, borderRadius: 6, flexDirection: "row", alignItems: "center",
+        opacity: disabled ? 0.5 : 1,
+        backgroundColor: (s as PressState).pressed || (s as PressState).hovered ? c.surface2 : "transparent",
+      })}>
+      <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{label}</Text>
+    </Pressable>
+  );
+  const doPause = async () => {
+    setBusy(true);
+    try {
+      await pause({ repo: issue.repo, issue: issue.number });
+      toast.show(`Paused #${issue.number}`, { variant: "success" });
+      refresh();
+    } catch (e) {
+      toast.error(`Couldn't pause #${issue.number}. ${msg(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const doResume = async () => {
+    setBusy(true);
+    try {
+      await resume({ repo: issue.repo, issue: issue.number });
+      toast.show(`Resumed #${issue.number}`, { variant: "success" });
+      refresh();
+    } catch (e) {
+      toast.error(`Couldn't resume #${issue.number}. ${msg(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const doClose = async () => {
+    if (!reason.trim()) return;
+    setBusy(true);
+    try {
+      await close({ repo: issue.repo, issue: issue.number, reason: reason.trim() });
+      toast.show(`Closed #${issue.number}`, { variant: "success" });
+      closeSheet(false);
+      refresh();
+    } catch (e) {
+      toast.error(`Couldn't close #${issue.number}. ${msg(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const canPause = !paused && issue.state && ["PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"].includes(issue.state);
+  return (
+    <>
+      {canPause ? small(busy ? "…" : "Pause", `Pause #${issue.number}`, doPause) : null}
+      {paused ? small(busy ? "…" : "Resume", `Resume #${issue.number}`, doResume) : null}
+      {small("Close", `Close #${issue.number}`, () => setClosing(true), false)}
+      <Sheet title={`Close #${issue.number} for good`} open={closing} onOpenChange={(o) => { if (!o && !busy) closeSheet(false); }} contentContainerStyle={{ gap: 12 }}>
+        <Text style={{ fontSize: 13, color: c.foregroundMuted }}>Stops every agent, closes the PR, deletes the branch and worktree, and closes the issue as not planned.</Text>
+        <Multiline key={`close-reason-${resets}`} label="Reason (required)" onChange={setReason} minHeight={44} />
+        <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+          <Btn kind="quiet" label="Cancel" a11y="Cancel close" disabled={busy} onPress={() => closeSheet(false)} />
+          <Btn kind="primary" label="Close work" a11y="Confirm close work" disabled={busy || !reason.trim()} onPress={() => void doClose()} />
+        </View>
+      </Sheet>
+    </>
+  );
+}
+
 function IssueCard(p: {
   issue: Issue; states: string[]; stage: string | null; working: boolean; blocked: boolean; moving: boolean; starting: boolean; togglingManual: boolean;
   prs: Pr[]; openAgent?: (agentId: string) => void;
@@ -775,6 +868,7 @@ function IssueCard(p: {
                 <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
               </Pressable>
             )}
+            <WorkButtons issue={issue} />
             {action && primaryLabel ? (
               <Pressable accessibilityRole="button" accessibilityLabel={primaryA11y} accessibilityState={{ disabled: primaryDisabled }}
                 disabled={primaryDisabled} onPress={onPrimary} hitSlop={compact ? 6 : 4}

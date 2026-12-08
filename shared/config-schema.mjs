@@ -397,6 +397,7 @@ export const RUNTIME_ENTRY = obj({
   text: str(),
   run: str({ min: 1 }),
   role: str({ min: 1 }),
+  paused: bool(),
 });
 
 // Per-kind required fields, beyond id, kind, at and by.

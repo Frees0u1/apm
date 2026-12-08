@@ -385,3 +385,29 @@ test("runtimeEntrySchema and runtimeWhat support unattended-allow, and ZodError 
   ctl.abort();
   assert.match(pushed[0].error ?? "", /^Invalid data \(/);
 });
+
+test("apm server: pause/resume/close work run the work CLI with --by and nudge", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  await apm.pauseWork("acme/widgets", 7, "needs decision");
+  await apm.pauseWork("acme/widgets", 8);
+  await apm.resumeWork("acme/widgets", 7);
+  await apm.closeWork("acme/widgets", 7, "duplicate");
+  assert.deepEqual(f.calls.map((c) => [c.checkout, c.args.join(" ")]), [
+    ["/src/widgets", "work pause 7 --reason needs decision --by alice"],
+    ["/src/widgets", "work pause 8 --by alice"],
+    ["/src/widgets", "work resume 7 --by alice"],
+    ["/src/widgets", "work close 7 --reason duplicate --by alice"],
+  ]);
+  assert.equal(f.nudges(), 4);
+  await assert.rejects(apm.closeWork("evil/repo", 7, "x"), /not one of the configured repositories/);
+});
+
+test("runtimeEntrySchema and runtimeWhat support paused holds", () => {
+  const paused = { id: "h1", kind: "hold" as const, at: iso(0), by: "alice", issue: 7, reason: "wait", paused: true };
+  const held = { id: "h2", kind: "hold" as const, at: iso(0), by: "alice", issue: 8, reason: "wait" };
+  const p = panelSchema.parse(panel({ runtime: [paused, held] }));
+  assert.equal(p.runtime.length, 2);
+  assert.equal(runtimeWhat(p.runtime[0]), "#7 paused");
+  assert.equal(runtimeWhat(p.runtime[1]), "#8");
+});

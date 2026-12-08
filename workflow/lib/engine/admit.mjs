@@ -77,7 +77,10 @@ export function admit(job, ctx) {
   }
   for (const h of ctx.held || []) {
     // Issues and PRs share one number sequence on GitHub, so a hold's number names one of them either way.
-    if ([h.issue, h.pr].some((n) => n && (n === job.issue || n === job.pr))) reasons.push(`held: ${h.pr ? `PR #${h.pr}` : `#${h.issue}`} (${h.reason || "no reason"})`);
+    if ([h.issue, h.pr].some((n) => n && (n === job.issue || n === job.pr))) {
+      const label = h.paused ? "paused" : "held";
+      reasons.push(`${label}: ${h.pr ? `PR #${h.pr}` : `#${h.issue}`} (${h.reason || "no reason"})`);
+    }
   }
   if (!force) {
     if (hasManualLabel(ctx.issue)) reasons.push(`manual: #${ctx.issue.number ?? job.issue} is managed manually`);
@@ -146,7 +149,7 @@ export function admit(job, ctx) {
   return { ok: reasons.length === 0, provider, model: model || null, thinking: thinking || null, permission, reasons, notes, paseo, job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
 }
 
-// The runtime layer as admit() reads it: { paused: {all, providers}, held: [{issue, pr, reason}], deferred: Map issue ->
+// The runtime layer as admit() reads it: { paused: {all, providers}, held: [{issue, pr, reason, paused}], deferred: Map issue ->
 // reason }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts
 // (#139). An unreadable runtime.json refuses everything: a pause written there must never be skipped.
 export function runtimeGates(store, { issue = null } = {}) {
@@ -163,7 +166,7 @@ export function runtimeGates(store, { issue = null } = {}) {
   for (const e of entries) {
     if (e.kind === "pause" && !e.provider) out.paused.all ??= why(e);
     else if (e.kind === "pause") out.paused.providers[e.provider] ??= why(e);
-    else if (e.kind === "hold") out.held.push({ issue: e.issue ?? null, pr: e.pr ?? null, reason: why(e) });
+    else if (e.kind === "hold") out.held.push({ issue: e.issue ?? null, pr: e.pr ?? null, reason: why(e), paused: Boolean(e.paused), at: e.at ?? null, by: e.by ?? null });
     else if (e.kind === "defer") {
       const labels = issue?.number === e.issue ? (issue.labels || []).map((l) => (typeof l === "string" ? l : l?.name)) : [];
       if (!conditionMet(e.until, labels)) out.deferred.set(e.issue, why(e));

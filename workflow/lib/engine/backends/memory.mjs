@@ -46,6 +46,9 @@ export function memoryBackend({ kind = "memory" } = {}) {
     hasMessage(h, id) {
       return sent.some((message) => message.agentId === h.agentId && message.messageId === id);
     },
+    wasInterrupted(h) {
+      return Boolean(get(h)?.interrupted);
+    },
     send(h, text, { messageId } = {}) {
       const a = get(h);
       if (!a) throw new Error(`no agent ${h?.agentId ?? h}`);
@@ -89,6 +92,11 @@ export function memoryBackend({ kind = "memory" } = {}) {
       a.status = "error";
       a.lastError = error;
       a.lastFailure = { error, ...details };
+    },
+    interrupt(run) {
+      const a = byRun(run);
+      a.status = "idle";
+      a.interrupted = true;
     },
     // ask(run): a request the backend cannot describe (counted only); ask(run, request): a Paseo permission request
     // the broker decides. answer(run[, id]): the maintainer answers one in Paseo.

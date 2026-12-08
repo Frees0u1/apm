@@ -272,6 +272,10 @@ export function createApm(deps: ApmDeps) {
       }
       return writeIn(repo, checkout, ["start", "implementer", String(issue)]);
     },
+    pauseWork: (repo: string, issue: number, reason?: string) =>
+      write(repo, ["work", "pause", String(issue), ...(reason?.trim() ? ["--reason", reason.trim()] : [])]),
+    resumeWork: (repo: string, issue: number) => write(repo, ["work", "resume", String(issue)]),
+    closeWork: (repo: string, issue: number, reason: string) => write(repo, ["work", "close", String(issue), "--reason", reason]),
     async tickNow(repo: string) {
       await deps.checkRepo(repo);
       deps.nudge(repo, { refreshGithub: true });
