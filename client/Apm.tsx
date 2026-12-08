@@ -742,7 +742,7 @@ function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; 
                     {runSub(r) ? <Text numberOfLines={1} style={{ fontSize: 12, color: c.foregroundMuted }}>{runSub(r)}</Text> : null}
                   </View>
                   <Text numberOfLines={1} style={{ flex: 2, fontSize: 13, color: c.foregroundMuted }}>{[r.provider, r.model].filter(Boolean).join(" · ")}</Text>
-                  <View style={{ flex: 2 }}><StatePill state={r.state} /></View>
+                  <View style={{ flex: 2 }}><StatePill state={r.state} run={r} /></View>
                   <Text style={{ flex: 1, fontSize: 13, color: c.foregroundMuted, fontVariant: TABULAR }}>{runAge(r, now)}</Text>
                   <Text numberOfLines={1} style={{ flex: 1.4, fontSize: 13, color: c.foregroundMuted }}>{startedByText(r, me)}</Text>
                 </View>
@@ -789,7 +789,7 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <RunAvatar r={r} />
             <View style={{ flex: 1 }}><Text selectable style={{ fontFamily: MONO, fontSize: 12, color: c.foregroundMuted }}>{`run ${r.run} · ${[r.provider, r.model].filter(Boolean).join(" · ")} · attempt ${r.attempt} · started by ${startedByText(r, p.me)} ${runAge(r, now)} ago`}</Text></View>
-            <StatePill state={r.state} />
+            <StatePill state={r.state} run={r} />
           </View>
           <View style={{ gap: 4 }}>
             {detail?.error ? <InlineError text={`Couldn't read the run: ${detail.error}`} /> : !detail?.data ? <View style={{ height: 48, borderRadius: 8, backgroundColor: c.surface2 }} /> :

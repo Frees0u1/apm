@@ -1,10 +1,13 @@
 // The engine tick against the in-memory backend: acceptance scenarios A2, A4, A5 and A7 (docs/architecture-v2/05).
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { placeholderValues } from "../workflow/lib/agysettings.mjs";
+import { compile } from "../workflow/lib/policy.mjs";
 import { assertBackend, runLabels, runTitle, stateFromAgent, workspaceTitle } from "../workflow/lib/engine/backend.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
@@ -79,6 +82,20 @@ test("quota rejection recognizes structured and explicit provider limits, but no
   assert.equal(quotaRejection("codebuddy", { code: "-32003", error: "Provider request failed", diagnostic: '{"statusCode":429,"category":"quota"}' }, now, now).pool, "codebuddy");
   assert.equal(quotaRejection("claude", "API Error: Server is temporarily limiting requests", now, now), null);
   assert.equal(quotaRejection("codex", "ECONNRESET", now, now), null);
+});
+
+test("quota: a fresh usage report clears a quota rejection early, before its retry time", async (t) => {
+  const { normalizeUsage, writeUsage } = await import("../workflow/lib/engine/quota.mjs");
+  const { recordQuotaRejection, recoveryProviderStatus } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, engine, advance } = setup(t, { issues: [] });
+  engine.config = { ...engine.config, quota: { ...engine.config.quota, enabled: true, pausePercent: 90 } };
+  // A rejection observed now, with a 30-minute backoff.
+  recordQuotaRejection(dir, { pool: "claude", retryAt: engine.now() + 30 * 60_000, failures: 1 }, engine.now());
+  assert.equal(recoveryProviderStatus(engine, engine.now())("claude").available, false, "rejected until retryAt");
+  // One minute later Paseo reports the pool at 20%: the rejection clears early, without waiting out the backoff.
+  advance(60_000);
+  writeUsage(dir, normalizeUsage({ fetchedAt: new Date(engine.now()).toISOString(), providers: [{ providerId: "claude", status: "available", windows: [{ id: "5h", label: "5h", usedPct: 20, resetsAt: null }] }] }, engine.now()));
+  assert.equal(recoveryProviderStatus(engine, engine.now())("claude").available, true, "fresh usage under the threshold clears the rejection early");
 });
 
 test("tick: the broker answers an agent's permission requests; a pending one waits for the maintainer (A6)", async (t) => {
@@ -963,6 +980,31 @@ test("profile mismatch while suspended holds in paused: profile-mismatch and req
   assert.equal(mem.agents.size, 1);
 });
 
+test("a resume-original answer with a broken role policy opens a new decision instead of stalling silently", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  const originalRun = (await tick(engine)).started[0].run;
+  mem.fail(originalRun, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
+  await tick(engine);
+
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude"], roles: {} } };
+  advance(61_000);
+  await tick(engine);
+  const decision = decisions.openDecisions(dir).find((d) => d.run === originalRun);
+  decisions.decide(dir, decision.id, "resume-original", { by: "alice", now: engine.now() });
+  await tick(engine); // route() applies resume-original
+  // The role policy no longer compiles (an unknown capability): the resume must not stall with no note.
+  const { POLICIES } = await import("../workflow/lib/policy.mjs");
+  engine.config = { ...engine.config, permissions: { ...engine.config.permissions, policies: { ...(engine.config.permissions?.policies ?? {}), implement: [...POLICIES.implement, "teleport"] } } };
+  const stalled = await tick(engine);
+  assert.deepEqual(stalled.resumed, [{ run: originalRun, to: "suspended" }]);
+  assert.equal(runs.readRun(dir, originalRun).state, "suspended");
+  const again = decisions.openDecisions(dir).find((d) => d.run === originalRun);
+  assert.ok(again, "a new maintainer decision opens with the compile problem as the reason");
+  assert.match(again.question, /no longer compiles: policy implement names unknown capabilities: teleport/);
+  assert.deepEqual(again.options.map((o) => o.id), ["approve-create-agent", "cancel"]);
+});
+
 test("Resume asks maintainer-only agent-create decision when the quota-suspended agent is gone", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
@@ -980,6 +1022,33 @@ test("Resume asks maintainer-only agent-create decision when the quota-suspended
   assert.match(decision.question, /original agent is no longer available/i);
   assert.deepEqual(decision.options.map((o) => o.id), ["approve-create-agent", "cancel"]);
   assert.equal(mem.agents.size, 1);
+});
+
+test("a failed snapshot skips a suspended verifier for one tick instead of opening a maintainer decision", async (t) => {
+  const { dir, mem, engine, advance, snapshot } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "awaiting-approval", next: "verify" }), new Date(engine.now()).toISOString());
+  snapshot.prs.push(bare(55, 12)); // the PR exists by the time the verifier launches, so it records its head
+  await tick(engine); // the verifier starts in the same tick
+  const verifier = runs.listRuns(dir, { role: "verifier" })[0].run;
+  assert.equal(runs.readRun(dir, verifier).state, "running");
+  mem.fail(verifier, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
+  await tick(engine);
+  assert.equal(runs.readRun(dir, verifier).state, "suspended");
+  advance(61_000);
+  // The snapshot step fails this tick: a transient GitHub hiccup, not a moved PR.
+  const refresh = engine.github.refresh;
+  engine.github.refresh = () => { throw new Error("GitHub hiccup"); };
+  const skipped = await tick(engine);
+  assert.deepEqual(skipped.resumed, [], "a failed snapshot retries next tick, it does not decide");
+  assert.equal(runs.readRun(dir, verifier).state, "suspended");
+  assert.equal(decisions.openDecisions(dir).filter((d) => d.run === verifier).length, 0, "no maintainer decision opens for a failed snapshot");
+  assert.ok(skipped.errors.some((e) => e.step === "snapshot"));
+  // The next tick, with GitHub back, resumes the verifier on the same head.
+  engine.github.refresh = refresh;
+  const resumed = await tick(engine);
+  assert.deepEqual(resumed.resumed, [{ run: verifier, to: "running" }]);
 });
 
 test("idle report grace allows a late report without asking again", async (t) => {
@@ -1488,6 +1557,11 @@ test("Slice 5: manual pause auto-resumes on quota recovery and respects --no-aut
   pause(store, { by: "alice", reason: "stay off", autoResumeOnQuota: false, quotaTargets: ["claude"], quotaArmed: true });
   assert.deepEqual(syncManualQuotaPauses(engine, recoveredUsage, engine.now()), []);
   assert.equal(store.runtime({ kind: "pause" }).length, 1);
+  // A pause written before autoResumeOnQuota existed (the field empty) never lifts itself either, even armed
+  // by an observed quota exhaustion: empty counts as off.
+  store.addRuntime({ kind: "pause", reason: "release freeze", by: "alice", drain: true, quotaArmed: true, quotaTargets: ["claude"] });
+  assert.deepEqual(syncManualQuotaPauses(engine, recoveredUsage, engine.now()), []);
+  assert.equal(store.runtime({ kind: "pause" }).length, 2);
   void mem;
 });
 
@@ -1522,6 +1596,163 @@ test("Slice 6: a quota probe that resumes restores the Blocked label the engine 
   const t3 = await tick(engine);
   assert.deepEqual(t3.quotaUnblocked ?? [], []);
   assert.deepEqual(moved, [[12, "Working"]]);
+});
+
+test("reconcile: a starting run whose agent is missing goes through the creation gate, not straight to create", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "Which approach?" }), new Date(engine.now()).toISOString());
+  advance(30_000);
+  await tick(engine); // run A reported; its agent is still recorded for #12
+  assert.equal(runs.readRun(dir, first).state, "reported");
+  // A second implementer for the same issue is refused by the gate at launch: a prior agent exists.
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
+  await tick(engine);
+  const second = runs.listRuns(dir).find((r) => r.run !== first && r.role === "implementer");
+  assert.equal(second.state, "awaiting_approval");
+  assert.equal(second.creationApproval.required, true, "entering awaiting_approval arms the recreate guard");
+  assert.equal(mem.agents.size, 1, "no replacement agent yet");
+  // The run reaches `starting` without an approval (a daemon restart left it there): reconcile must not
+  // recreate the agent silently.
+  runs.transition(dir, second.run, "starting", {}, engine.now());
+  advance(30_000);
+  const reconciled = await tick(engine);
+  assert.equal(runs.readRun(dir, second.run).state, "awaiting_approval", "back to awaiting_approval, not recreated");
+  assert.equal(mem.agents.size, 1, "still no replacement agent");
+  const open = decisions.openDecisions(dir).find((d) => d.run === second.run);
+  assert.ok(open, "an agent-create decision opens");
+  assert.equal(open.maintainerOnly, true);
+  assert.equal(open.reasonCode, "replacement-agent");
+  assert.deepEqual(reconciled.reconciled.filter((r) => r.run === second.run), [{ run: second.run, from: "starting", to: "awaiting_approval" }]);
+});
+
+test("reconcile: a run the maintainer already approved is recreated without asking again", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "Which approach?" }), new Date(engine.now()).toISOString());
+  advance(30_000);
+  await tick(engine);
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
+  await tick(engine);
+  const second = runs.listRuns(dir).find((r) => r.run !== first && r.role === "implementer");
+  assert.equal(second.state, "awaiting_approval");
+  const open = decisions.openDecisions(dir).find((d) => d.run === second.run);
+  decisions.decide(dir, open.id, "approve-create-agent", { by: "alice", now: engine.now() });
+  // The approved creation fails on a transport error: the run stays `starting` with its start intent.
+  const realCreate = mem.create;
+  let once = true;
+  mem.create = (spec) => { if (once) { once = false; throw new Error("websocket disconnected"); } return realCreate(spec); };
+  advance(30_000);
+  await tick(engine); // route() approves, the approved-create step hits the transport error
+  assert.equal(runs.readRun(dir, second.run).state, "starting");
+  assert.equal(runs.readRun(dir, second.run).creationApproval.required, false, "approval clears the recreate guard");
+  mem.create = realCreate;
+  advance(30_000);
+  await tick(engine); // reconcile recreates through the gate: already approved, no new decision
+  assert.equal(runs.readRun(dir, second.run).state, "running");
+  assert.equal(mem.agents.size, 2, "the replacement agent was created");
+  assert.equal(decisions.openDecisions(dir).filter((d) => d.run === second.run).length, 0, "no second decision");
+});
+
+test("resumeSuspended: a suspended run that still needs a creation approval is not recreated silently", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["Backlog"])] });
+  const decision = { provider: "claude", model: "", thinking: null, permission: { mode: "accept-edits" }, paseo: { provider: "claude", model: "", thinking: null } };
+  const mkSuspended = (id, issueNo, creationApproval) => {
+    const job = { role: "implementer", issue: issueNo, phase: "implement" };
+    const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: issueNo, role: "implementer", provider: "claude", run: id }, engine.now()), engine.now());
+    runs.transition(dir, r.run, "starting", { startIntent: { job, decision } }, engine.now());
+    runs.transition(dir, r.run, "suspended", {
+      backend: { kind: "memory" }, // the backend exists but the agent handle is gone
+      suspension: { pool: "claude", failures: 1, autoResume: true },
+      creationApproval,
+    }, engine.now());
+    return r.run;
+  };
+  // Still awaiting approval: the run stays suspended and a maintainer decision opens instead of a recreate.
+  // (The two runs use different issues so admission does not treat them as the same work.)
+  const gated = mkSuspended("susp-gated", 12, { required: true, reasonCode: "replacement-agent" });
+  advance(30_000);
+  const resumed = await tick(engine);
+  assert.equal(runs.readRun(dir, gated).state, "suspended");
+  assert.equal(mem.agents.size, 0, "no agent recreated while approval is pending");
+  const open = decisions.openDecisions(dir).find((d) => d.run === gated);
+  assert.ok(open, "a decision opens for the unrecoverable session");
+  assert.match(open.question, /no recoverable agent session/);
+  assert.deepEqual(resumed.resumed.filter((r) => r.run === gated), []);
+  // Approval clears the guard: the same shape of run is recreated on the next tick.
+  const cleared = mkSuspended("susp-cleared", 13, { required: false, approvedBy: "alice" });
+  advance(30_000);
+  const resumed2 = await tick(engine);
+  assert.equal(runs.readRun(dir, cleared).state, "running");
+  assert.equal(mem.agents.size, 1, "the approved run is recreated");
+  assert.deepEqual(resumed2.resumed.filter((r) => r.run === cleared), [{ run: cleared, to: "running" }]);
+  assert.equal(runs.readRun(dir, gated).state, "suspended", "the gated run is still parked");
+});
+
+test("memory backend: create() invokes preConfine with the worktree dir before the agent exists", async (t) => {
+  const mem = memoryBackend();
+  const seen = [];
+  const handle = mem.create({
+    labels: { "apm.repo": "acme/widgets", "apm.run": "r1" }, prompt: "work", cwd: "/tmp/wt-1",
+    preConfine: (dir) => { seen.push([dir, mem.agents.size]); },
+  });
+  assert.deepEqual(seen, [["/tmp/wt-1", 0]], "confined before any agent was created");
+  assert.ok(mem.agents.has(handle.agentId));
+});
+
+test("createAgent: a fresh-worktree build is confined before the agent starts", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
+  t.after(() => fs.rmSync(wt, { recursive: true, force: true }));
+  execFileSync("git", ["init", "-q"], { cwd: wt });
+  // A fresh worktree: the engine does not confine before create (the backend makes the worktree), so the
+  // backend's preConfine call is the only confinement before the first turn.
+  engine.launcher.build = (job) => ({ prompt: "work", cwd: wt, worktree: { branch: "agent/issue-12" }, worktreeKey: "issue-12", title: "Fix it" });
+  const started = (await tick(engine)).started;
+  assert.equal(started.length, 1);
+  const run = runs.readRun(dir, started[0].run);
+  assert.equal(run.state, "running");
+  const file = path.join(wt, ".claude", "settings.local.json");
+  assert.ok(fs.existsSync(file), "the confinement settings were written into the worktree");
+  const written = JSON.parse(fs.readFileSync(file, "utf8"));
+  const expected = compile(engine.config, "implementer", "claude", placeholderValues(engine.config, wt));
+  assert.deepEqual(written.permissions.deny, expected.settings.permissions.deny, "the implementer deny list, before the first turn");
+  assert.equal(mem.agents.size, 1);
+});
+
+test("reconcileQuotaBlockedIssues: a real failure before a quota failure keeps Blocked; an engine marker does not", async (t) => {
+  const { reconcileQuotaBlockedIssues } = await import("../workflow/lib/ops.mjs");
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(21, ["Blocked"]), issue(22, ["Blocked"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  const banner = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.";
+  const publishedRun = (id, issueNo, { status = "failed", summary = banner, blocked = true } = {}) => {
+    const rr = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: issueNo, role: "implementer", provider: "agy:gemini", run: id }, engine.now()), engine.now());
+    runs.transition(dir, rr.run, "starting", {}, engine.now());
+    runs.transition(dir, rr.run, "running", { backend: { kind: "memory", agentId: id } }, engine.now());
+    runs.transition(dir, rr.run, "ended", { result: { status, summary } }, engine.now());
+    runs.transition(dir, rr.run, "reported", {}, engine.now());
+    runs.transition(dir, rr.run, "published", { delivery: { published: blocked ? { published: true, state: "Blocked" } : { published: true } } }, engine.now());
+    return rr;
+  };
+  // Issue 21: a real failure opened the Blocked period, a quota failure came later. The quota run did not
+  // re-publish Blocked (the issue was already Blocked), so the window starts at the real failure and the
+  // old latest-only check restored it; the window check keeps it Blocked.
+  publishedRun("block-x-first", 21, { summary: "Tests still fail on main." });
+  advance(1_000);
+  publishedRun("block-q-later", 21, { blocked: false });
+  // Issue 22: quota-only, but the issue carries the comment the engine itself posted when it set Blocked.
+  // That marker must not count as a maintainer's block.
+  publishedRun("block-q-marker", 22);
+  const moved = [];
+  const fakeG = {
+    openIssues: () => [21, 22].map((number) => ({ number, state: "open", labels: [{ name: "Blocked" }] })),
+    openPrs: () => [],
+    issueItems: (n) => (n === 22 ? [{ body: "<!-- apm:blocked -->\n<!-- apm:engine-blocked -->\n**Reason**\n\n" + banner + "\n\n**Needed**\n\nA maintainer decision on how to continue.\n" }] : []),
+    setState: (n, _states, to) => moved.push([n, to]),
+  };
+  const restored = reconcileQuotaBlockedIssues(engine.config, fakeG, dir, { fix: true, now: engine.now() });
+  assert.deepEqual(restored, [{ issue: 22, to: "Working", applied: true }], "real-first keeps Blocked; the engine marker does not block a quota-only restore");
+  assert.deepEqual(moved, [[22, "Working"]]);
 });
 
 test("Slice 5: reconcileHistoricalQuotaRuns and reconcileQuotaBlockedIssues restore quota-only runs and Blocked issues", async (t) => {

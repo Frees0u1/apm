@@ -27,8 +27,9 @@ const isPlain = (cmd) => {
 
 // Commands by capability, matched on the whole command line (first words). `find` is not here: -delete and -exec make
 // it a write or an execution.
-// A nested provider CLI (an in-session agent spawn) in command position, with or without `npx` or a path.
-const SPAWN_AGENT = /^(?:(?:npx\s+)?(?:\S*\/)?)(claude|codex|agy|antigravity|opencode|gemini|codebuddy)(?:\s|$)/;
+// A nested provider CLI (an in-session agent spawn) in command position, with or without a package runner
+// (`npx`, `bunx`, `pnpm dlx`, `yarn dlx`, each with flags such as `-y`) or a path.
+const SPAWN_AGENT = /^(?:(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx)(?:\s+-[^\s]+(?:\s+[^\s]+)?)*\s+)?(?:\S*\/)?(claude|codex|agy|antigravity|opencode|gemini|codebuddy)(?:\s|$)/;
 // The same names anywhere in a line the parser could not read (a substitution, an unknown wrapper): only used there,
 // so a read command searching for the word is not mistaken for a spawn.
 const SPAWN_AGENT_TEXT = /(?:^|[\s;&|(`])(?:\S*\/)?(claude|codex|agy|antigravity|opencode|gemini|codebuddy)(?=$|[\s);&|`])/;

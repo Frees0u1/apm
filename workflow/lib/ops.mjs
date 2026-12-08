@@ -90,15 +90,20 @@ export function syncNativeStatus(config, gh, issues) {
 const BLOCKING_ROLES = new Set(["implementer", "planner", "lander"]);
 const blockingTime = (r) => Date.parse(r.times?.published ?? r.times?.ended ?? r.times?.updated ?? "") || 0;
 
-// The newest report that would block an issue, or null. It is the one to judge, and only when an engine-written Blocked
-// sits behind it: a later non-quota failure is the reason the issue is still blocked, and a hand-set label has no such
-// report at all.
-function blockCause(issueRuns) {
+// The runs that blocked an issue, judged from the start of the current Blocked period: the latest run that
+// published Blocked. A later non-quota failure is the reason the issue is still blocked, so the whole window
+// from that point on must be quota-caused for a restore — a real failure first and a quota failure later still
+// leaves a real reason behind. Returns the latest blocking run in the window, or null.
+function blockCause(issueRuns, now) {
   const blocking = issueRuns
     .filter((r) => BLOCKING_ROLES.has(r.role) && ["failed", "needs-user"].includes(r.result?.status))
     .sort((a, b) => blockingTime(a) - blockingTime(b));
-  const latest = blocking.at(-1) ?? null;
-  return latest && blocking.some((r) => r.delivery?.published?.state === "Blocked") ? latest : null;
+  const blockedAt = blocking.filter((r) => r.delivery?.published?.state === "Blocked").map(blockingTime);
+  if (!blockedAt.length) return null;
+  const since = Math.max(...blockedAt);
+  const window = blocking.filter((r) => blockingTime(r) >= since);
+  if (!window.length || window.some((r) => !quotaCaused(r, now))) return null;
+  return window.at(-1);
 }
 
 // Whether a run was stopped by a quota wall: reconciled, suspended, a structured backend failure, or an anchored
@@ -126,10 +131,12 @@ export function reconcileQuotaBlockedIssues(config, gh, dir, { dryRun = false, f
   for (const i of open) {
     if (!names(i).includes("Blocked")) continue;
     const issueRuns = allRuns.filter((r) => r.ref?.issue === i.number);
-    const cause = blockCause(issueRuns);
+    const cause = blockCause(issueRuns, now);
     if (!cause || !quotaCaused(cause, now)) continue;
     const items = typeof gh.issueItems === "function" ? gh.issueItems(i.number) : [];
-    if (items.some((c) => /<!--\s*apm:blocked\s*-->/.test(c.body || ""))) continue;
+    // A maintainer's blocked-marker comment keeps Blocked; the engine's own marker comment (posted when it set
+    // Blocked, with a second `apm:engine-blocked` line) does not — it is the label this restore is undoing.
+    if (items.some((c) => /<!--\s*apm:blocked\s*-->/.test(c.body || "") && !/<!--\s*apm:engine-blocked\s*-->/.test(c.body || ""))) continue;
     const linkedPr = openPrs.find((p) => issueFromBranch(config.branchPrefix, p.headRefName) === i.number);
     const targetState = linkedPr ? (linkedPr.isDraft ? "PendingDesign" : "PendingReview") : "Working";
     if (!dryRun && fix) {

@@ -11,7 +11,9 @@ const CREDENTIALS = /\.config\/apm\b|\.paseo(?:\/|$)|\.git\/(?:hooks|config)\b|\
 // Paseo tools that approve permissions or manage other agents/workspaces: forbidden for ALL agent roles (including overseer).
 const PASEO_CONTROL = /^(respond_to_permission|cancel_agent|archive_agent|create_agent|fork_agent|reload_agent|update_agent|delete_agent|create_workspace|archive_workspace)$/;
 
-// Paths the credentials rule guards, as segments; a word with `*`, `?` or `[` that could expand to one counts too.
+// A mutating `gh api` call against a repository-admin endpoint. The leading slash is optional: `gh api
+// repos/o/r/actions/...` and `gh api /repos/o/r/actions/...` are the same call, so the pattern must match both.
+const GH_ADMIN_PATH = /(?:^|[\s"'])\/?repos\/[^/\s]+\/[^/\s]+\/(?:settings|collaborators|hooks|releases|actions|merges|environments|branches|deployments|keys|secrets)\b/;
 const GUARDED = [[".config", "apm", "*"], [".paseo", "*"], [".git", "hooks", "*"], [".git", "config"]];
 const segRx = (seg) => new RegExp(`^${seg.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\[[^\]]*\]/g, "[^/]").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]")}$`);
 const globsGuarded = (word) => {
@@ -57,13 +59,23 @@ const WRAPPERS = {
   },
 };
 
+// The command a word really names: strip directories (`/usr/bin/gh` is `gh`), and the script form of the CLI
+// (`./bin/apm-flow.mjs` is `apm-flow`). Tier 0 compares names, never spellings, so a full path cannot hide a
+// merge, a privilege escalation, or a self-approval from the checks below.
+const cmdName = (word = "") => {
+  const base = String(word).split("/").pop();
+  return base === "apm-flow.mjs" ? "apm-flow" : base;
+};
+
 export function withoutWrappers(words) {
   let w = words;
+  if (!w.length) return w;
   for (;;) {
-    const skip = WRAPPERS[w[0]];
-    if (!skip) return w;
+    const head = cmdName(w[0]);
+    const skip = WRAPPERS[head];
+    if (!skip) return [head, ...w.slice(1)];
     const next = skip(w);
-    if (next.length === w.length) return w;
+    if (next.length === w.length) return [head, ...w.slice(1)];
     w = next;
   }
 }
@@ -115,7 +127,7 @@ export function invariant(unit, role, ctx = {}) {
       if (/\bapm-flow(?:\.mjs)?\b[^\n]*\b(?:permissions\s+(?:grant|revoke)|runtime\s+allow|engine\s+(?:permission|retry))\b/.test(t)) return "privilege-escalation";
       if (/\bapm-flow(?:\.mjs)?\b[^\n]*\bdecide\s+\S+\s+(?:restart|approve-create-agent|approve-escalated-lander|approve-create-overseer)\b/i.test(t)) return "maintainer-only-decision";
       if (/\bgh\s+api\b/.test(t) && (/\s(?:-X|--method)\s*DELETE\b/i.test(t) ||
-          (/\s(?:-X|--method)\s*(?!GET\b)\S+|\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(t) && /\/repos\/[^/\s]+\/[^/\s]+\/(?:settings|collaborators|hooks|releases)\b/.test(t)))) return "gh-admin-api";
+          (/\s(?:-X|--method)\s*(?!GET\b)\S+|\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(t) && GH_ADMIN_PATH.test(t)))) return "gh-admin-api";
     }
     for (const words of runs(unit.words)) {
       if (pushesDefault(words, ctx)) return "push-default-branch";
@@ -134,7 +146,7 @@ export function invariant(unit, role, ctx = {}) {
       }
       if (words[0] === "gh" && words[1] === "api") {
         const mutating = /\s(-X|--method)\s*(?!GET\b)\S+|\s(-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(text);
-        if (/\s(-X|--method)\s*DELETE\b/i.test(text) || (mutating && /\/repos\/[^/\s]+\/[^/\s]+\/(?:settings|collaborators|hooks|releases)\b/.test(text))) {
+        if (/\s(-X|--method)\s*DELETE\b/i.test(text) || (mutating && GH_ADMIN_PATH.test(text))) {
           return "gh-admin-api";
         }
       }
@@ -142,7 +154,7 @@ export function invariant(unit, role, ctx = {}) {
         return "issue-close-lander-only";
       }
     }
-    if (unit.words[0] === "gh" && /(?:^|\s)(?:-[qt]\S*|--jq|--template)\b/.test(text) && /\benv\b|\$ENV|getenv/i.test(text)) return "gh-env-template";
+    if (cmdName(unit.words[0]) === "gh" && /(?:^|\s)(?:-[qt]\S*|--jq|--template)\b/.test(text) && /\benv\b|\$ENV|getenv/i.test(text)) return "gh-env-template";
   }
   if (unit.kind === "mcp" && /^paseo$/i.test(unit.server) && PASEO_CONTROL.test(unit.tool)) return "paseo-control";
   return null;

@@ -88,7 +88,37 @@ export async function reconcile(engine, runs) {
         const gates = gatherAdmitContext(engine.config, engine.dir, { store: engine.store, job, now, providerStatus: (target, opts) => status(target, { ...opts, resumeRun: r.run }) });
         gates.active[r.role]--;
         const d = admit({ ...job, provider: r.provider, model: r.model, effort: r.thinking, continuation: true, resumeRun: r.run }, gates);
-        if (d.ok && sessionPolicy(engine.config, d, r.role) === r.sessionPolicy) await createAgent(engine, r, backend);
+        if (d.ok && sessionPolicy(engine.config, d, r.role) === r.sessionPolicy) {
+          // A missing agent is recreated only through the creation gate: a replacement agent needs the same
+          // maintainer approval a fresh launch does. An approval already given for this run counts.
+          const auth = authorizeAgentCreation(engine, {
+            role: r.role, ref: r.ref, job,
+            priorRuns: listRuns(engine.dir).filter((x) => x.run !== r.run),
+            targetHead: r.targetHead ?? null, targetApproval: r.targetApproval ?? null,
+            maintainerInitiated: Boolean(r.creationApproval?.approvedBy),
+          });
+          if (!auth.allowed) {
+            const { decision: createDecision } = requestDecision(engine.dir, {
+              key: `run:${r.run}:agent-create`,
+              kind: "agent-create",
+              maintainerOnly: true,
+              notifyOverseer: false,
+              priorAgentId: auth.priorAgentId,
+              reasonCode: auth.reasonCode,
+              question: `Approve creating a new ${r.role} agent for ${r.ref?.pr ? `PR #${r.ref.pr}` : `#${r.ref?.issue ?? r.run}`}: ${auth.reason}.`,
+              options: [{ id: "approve-create-agent", label: "Approve new agent" }, { id: "cancel", label: "Cancel" }],
+              ref: r.ref,
+              run: r.run,
+            }, now);
+            out.push({ run: r.run, from: r.state, to: "awaiting_approval" });
+            transition(engine.dir, r.run, "awaiting_approval", {
+              note: `awaiting approval (new agent: ${auth.reasonCode})`,
+              creationApproval: { decisionId: createDecision.id, reason: auth.reason, reasonCode: auth.reasonCode, required: true },
+            }, now);
+          } else {
+            await createAgent(engine, r, backend);
+          }
+        }
         continue;
       }
       // A run that is still starting may not be listed yet.
@@ -532,7 +562,7 @@ export function route(engine, runs) {
       if (opt === "approve-create-agent") {
         transition(engine.dir, r.run, "starting", {
           note: `approved by ${d.answer.by}`,
-          creationApproval: { ...(r.creationApproval || {}), decisionId: d.id, approvedBy: d.answer.by, approvedAt: d.answer.at },
+          creationApproval: { ...(r.creationApproval || {}), decisionId: d.id, approvedBy: d.answer.by, approvedAt: d.answer.at, required: false },
         }, now);
         approvedRuns.push(r.run);
         markApplied(engine.dir, d.id, "approve-create-agent", now);
@@ -673,7 +703,7 @@ export async function launch(engine, job, decision, snap = null) {
         ...provenance,
         startIntent: intent,
         note: `awaiting approval (new agent: ${auth.reasonCode})`,
-        creationApproval: { decisionId: createDecision.id, reason: auth.reason, reasonCode: auth.reasonCode },
+        creationApproval: { decisionId: createDecision.id, reason: auth.reason, reasonCode: auth.reasonCode, required: true },
       }, now);
     }
     const starting = updateRun(engine.dir, record.run, { ...provenance, startIntent: intent }, now);

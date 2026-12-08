@@ -282,6 +282,21 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   assert.equal(ask("overseer", bash("apm-flow decide d-1 approve-create-agent")).rule, "invariant:maintainer-only-decision");
   assert.equal(ask("implementer", bash("gh api -X DELETE repos/a/b/releases/1")).rule, "invariant:gh-admin-api");
   assert.equal(ask("implementer", bash("gh issue close 12")).rule, "invariant:issue-close-lander-only");
+  // Tier 0 sees through full paths: a pathed gh, paseo, apm-flow or git cannot merge, escalate, self-approve,
+  // or push to the default branch.
+  assert.equal(ask("implementer", bash("/usr/bin/gh pr merge 5")).rule, "invariant:merge-lander-only");
+  assert.equal(ask("overseer", bash("./bin/apm-flow.mjs decide d-1 approve-create-agent")).rule, "invariant:maintainer-only-decision");
+  assert.equal(ask("overseer", bash("/usr/local/bin/paseo agent create")).rule, "invariant:paseo-control");
+  assert.equal(ask("implementer", bash("/usr/bin/git push origin main")).rule, "invariant:push-default-branch");
+  // Mutating gh api cannot write secrets, trigger workflows, merge, or touch environments, deployments or keys.
+  for (const cmd of [
+    "gh api --method PUT repos/a/b/actions/secrets/TOKEN -f encrypted_value=x",
+    "gh api -X POST repos/a/b/merges -f base=main -f head=feature",
+    "gh api -X POST repos/a/b/actions/workflows/ci.yml/dispatches -f ref=main",
+    "gh api -X PUT repos/a/b/environments/prod -f wait_timer=5",
+    "gh api -X POST repos/a/b/deployments -f ref=main",
+    "gh api -X POST repos/a/b/keys -f key=ssh-rsa",
+  ]) assert.equal(ask("implementer", bash(cmd)).rule, "invariant:gh-admin-api", cmd);
   assert.equal(ask("overseer", bash("apm-flow override add dispatch.maxImplementers 5")).decision, "deny");
   assert.equal(ask("overseer", bash("apm-flow resume")).decision, "deny");
   // sub_agent and nested provider CLI spawn-agent: ask for implementer/setup, deny for others, exempt from unattended-allow.
@@ -292,6 +307,13 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   assert.equal(ask("overseer", bash("codex exec hi")).decision, "deny");
   assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: sub, ctx: { ...ctx, unattended: true } }).decision, "pending");
   assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash("claude -p hi"), ctx: { ...ctx, unattended: true } }).decision, "pending");
+  // Package-runner spawns are still spawns: asked for a role that may, denied for one that may not, and never
+  // auto-approved while unattended-allow is on.
+  for (const cmd of ["bunx claude -p hi", "pnpm dlx claude -p hi", "yarn dlx claude -p hi", "npx -y claude -p hi", "pnpm dlx -y codex exec hi"]) {
+    assert.equal(ask("implementer", bash(cmd)).decision, "pending", cmd);
+    assert.equal(ask("verifier", bash(cmd)).decision, "deny", cmd);
+    assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(cmd), ctx: { ...ctx, unattended: true } }).decision, "pending", cmd);
+  }
   // A configured rule widens (npm view) or tightens (git-push) a kit rule without dropping the rest.
   const withRules = (role, rules, cmd) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...ctx, rules } });
   assert.equal(withRules("implementer", [{ match: "command npm view *", decision: "allow" }], "npm view react version").decision, "approve");

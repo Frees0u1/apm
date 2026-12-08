@@ -414,8 +414,15 @@ test("publisher: an implementer's needs-user or failed moves its open issue to B
   gh.setState = (n, states, to) => moved.push([n, to, states.includes("PendingPick")]);
   const pub = makePublisher({ config, gh });
   const run = (issue, status, role = "implementer") => ({ run: `r${issue}${status}`, role, ref: { issue, pr: null }, result: { v: 1, role, issue, pr: null, status, next: status === "failed" ? "retry" : "maintainer", summary: "s", needs: status === "needs-user" ? "apm-flow doctor failed; run the apm-setup skill" : null }, delivery: { text: "" } });
-  assert.equal((await pub(run(171, "needs-user"))).state, "Blocked");
+  const blocked = await pub(run(171, "needs-user"));
+  assert.equal(blocked.state, "Blocked");
+  assert.equal(blocked.blockedComment, "posted", "the engine marks the Blocked period it opened");
   assert.deepEqual(moved, [[171, "Blocked", true]]);
+  const marker = gh.issueItems(171).find((i) => i.body.includes("apm:engine-blocked"));
+  assert.ok(marker, "an engine-marker comment is posted on the issue");
+  assert.match(marker.body, /^<!-- apm:blocked -->\n<!-- apm:engine-blocked -->\n/);
+  assert.match(marker.body, /\*\*Reason\*\*\n\ns\n/);
+  assert.match(marker.body, /apm-flow doctor failed; run the apm-setup skill/);
   await pub(run(172, "needs-user"));
   await pub(run(173, "failed"));
   await pub({ ...run(171, "needs-user", "verifier"), run: "v171" });

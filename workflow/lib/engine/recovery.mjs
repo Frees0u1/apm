@@ -141,7 +141,10 @@ export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(
       : [target, ...(provider === "agy" ? ["agy"] : [])];
     const poolEntry = [...new Set(names)].map((name) => ({ name, entry: rejections[name] })).filter((x) => x.entry?.retryAt > now).sort((a, b) => a.entry.retryAt - b.entry.retryAt)[0] ?? null;
     if (poolEntry?.entry?.retryAt > now) {
-      const freshUsage = usageData?.fetchedAt && poolEntry.entry.observedAt && Date.parse(usageData.fetchedAt) > Date.parse(poolEntry.entry.observedAt);
+      // Fresh means a usage report arrived after the rejection was observed. The report's own write time is
+      // `usageData.at`: normalizeUsage writes { v, at, providers }, with `fetchedAt` only inside each provider,
+      // so reading a top-level `fetchedAt` is always empty and the early clear never fires.
+      const freshUsage = usageData?.at && poolEntry.entry.observedAt && Date.parse(usageData.at) > Date.parse(poolEntry.entry.observedAt);
       const u = freshUsage ? usage(poolEntry.name, { startWork: false }) : null;
       const clearedByUsage = freshUsage && u?.available && u.detail !== "usage unknown" && u.detail !== "guard off";
       if (!clearedByUsage) {
@@ -367,7 +370,14 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
     }
     if (hold.resumeOriginal) {
       const compiled = compile(engine.config, run.role, parseTarget(run.provider).provider, {});
-      if (compiled.problems?.some((p) => !/no compiler for provider/.test(p))) continue;
+      const problems = (compiled.problems ?? []).filter((p) => !/no compiler for provider/.test(p));
+      if (problems.length) {
+        // A compile problem is not a silent stall: open a new maintainer decision with the problem as the reason,
+        // so the run the maintainer approved to resume is not parked for ever with nothing on screen.
+        requestQuotaChoiceAgain(engine, run, `The role policy no longer compiles: ${problems.join("; ")}`, now);
+        out.push({ run: run.run, to: "suspended" });
+        continue;
+      }
     } else if (!decision.ok) {
       continue;
     }
@@ -393,7 +403,10 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
     const continuation = run.session?.job && engine.launcher ? run.session : null;
     const intent = hold.intent ?? { id: continuation?.messageId ?? messageId(run.run, `quota:${hold.failures}`), at: new Date(now).toISOString() };
     if (run.role === "verifier" || run.role === "lander") {
-      const pr = snap?.prs.find((item) => item.number === run.ref?.pr);
+      // A failed snapshot is a one-tick GitHub hiccup, not a moved PR: skip this run and retry on the next tick
+      // instead of parking it behind a maintainer decision that stays open until answered.
+      if (!snap) continue;
+      const pr = snap.prs.find((item) => item.number === run.ref?.pr);
       if (!pr || !run.targetHead || pr.headRefOid !== run.targetHead) {
         requestQuotaChoiceAgain(engine, run, "The PR head changed or cannot be verified; restart to review the current head.", now);
         out.push({ run: run.run, to: "suspended" });

@@ -20,6 +20,7 @@ import { parseTarget, roleProviders } from "../providers.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { answeredDecisions, describeDecision, markApplied, markBriefed, openDecisions, requestDecision } from "./decisions.mjs";
 import { NO_ISSUE_KEY, workspaceTitle } from "./backend.mjs";
+import { confineWorktree } from "./confine.mjs";
 import { toPaseo } from "./models.mjs";
 import { kitReadPaths } from "../skills.mjs";
 import { profileProviders } from "./quota.mjs";
@@ -332,6 +333,14 @@ export async function briefOverseer(engine) {
       return { waiting: null, approvalRequired: true, overseerMissing: Boolean(priorAgentId) };
     }
     const previous = lock?.agent?.agentId ?? "none";
+    // The overseer runs in the repo root, so it is confined like any other agent: the backend invokes preConfine
+    // with the root before the agent starts, so its first turn already carries the overseer's deny list.
+    const preConfine = (targetDir) => {
+      if (!targetDir) return;
+      const confined = confineWorktree(engine.config, { role: "overseer", provider: parseTarget(choice.provider).provider }, targetDir);
+      if (confined?.problems?.length) throw new Error(`overseer worktree confinement failed: ${confined.problems.join("; ")}`);
+      if (confined) appendEvent(engine.dir, { kind: "overseer.confine", file: confined.file, problems: confined.problems }, now);
+    };
     const handle = await backend.create({
       run: null, title: `Overseer · ${engine.repo}`, workspaceTitle: workspaceTitle(), cwd: engine.config.root, worktree: null, worktreeKey: NO_ISSUE_KEY,
       prompt: overseerPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns }),
@@ -339,6 +348,7 @@ export async function briefOverseer(engine) {
       provider: choice.paseo.provider, model: choice.paseo.model, thinking: choice.paseo.thinking, mode: choice.mode,
       labels: overseerLabels(engine.repo), metadata: { "apm.role": "overseer" },
       idempotencyKey: `apm-overseer:${engine.repo}:after:${previous}`,
+      preConfine,
     });
     agentId = handle.agentId;
     created = true;

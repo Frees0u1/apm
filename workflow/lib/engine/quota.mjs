@@ -134,11 +134,13 @@ export function syncQuotaPauses(config, store, usage, now = Date.now()) {
   return out;
 }
 
-// Arms and auto-lifts maintainer pauses (`autoResumeOnQuota !== false`) when observed quota exhaustion recovers.
+// Arms and auto-lifts maintainer pauses created with auto-resume on (`autoResumeOnQuota: true`) when observed quota
+// exhaustion recovers. A pause written before the field existed has it empty, and empty counts as off: only a pause
+// the maintainer explicitly armed can lift itself.
 export function syncManualQuotaPauses(engine, usage, now = engine.now?.() ?? Date.now()) {
   if (!engine.store) return [];
   const entries = engine.store.runtime({ kind: "pause" });
-  const manual = entries.filter((e) => e.by !== "engine" && e.autoResumeOnQuota !== false);
+  const manual = entries.filter((e) => e.by !== "engine" && e.autoResumeOnQuota === true);
   if (!manual.length) return [];
   const rejections = readJson(path.join(engine.dir, "quota-rejections.json"), {});
   const suspendedPools = new Set(listRuns(engine.dir, { state: "suspended" }).map((r) => r.suspension?.pool).filter(Boolean));

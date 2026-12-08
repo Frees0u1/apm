@@ -1,10 +1,13 @@
 // The overseer as a decision agent and the usage-based quota (03 sections 3.5 and 3.7), against the in-memory backend.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { placeholderValues } from "../workflow/lib/agysettings.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { compile } from "../workflow/lib/policy.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
@@ -84,6 +87,23 @@ test("overseer: requires maintainer approval to create, then briefs open decisio
   assert.match(sent[0].text, /Decision d-3:/);
   assert.doesNotMatch(sent[0].text, /Decision d-1:/);
   assert.equal(overseers(mem).length, 1, "one overseer agent per repository");
+});
+
+test("overseer: creating the overseer confines the repo root before its first turn", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  ask(dir, "run:r1:lost");
+  const gated = await briefOverseer(engine);
+  assert.equal(gated.approvalRequired, true);
+  assert.equal(overseers(mem).length, 0, "no overseer created without maintainer approval");
+  approveOverseer(dir, T0);
+  const first = await briefOverseer(engine);
+  assert.equal(first.created, true);
+  const file = path.join(dir, ".claude", "settings.local.json");
+  assert.ok(fs.existsSync(file), "the overseer confinement settings were written into the repo root");
+  const written = JSON.parse(fs.readFileSync(file, "utf8"));
+  const expected = compile(engine.config, "overseer", "claude", placeholderValues(engine.config, dir));
+  assert.deepEqual(written.permissions.deny, expected.settings.permissions.deny, "the overseer deny list, before the first turn");
 });
 
 test("overseer: a claiming session's own agent gets the brief; a gone engine agent is replaced", async (t) => {
