@@ -274,7 +274,24 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   assert.equal(ask("planner", bash("cat .git/hooks/pre-commit")).rule, "invariant:credentials");
   const paseo = (tool) => ({ id: "m", name: `mcp_paseo_${tool}`, kind: "tool", input: {} });
   assert.equal(ask("implementer", paseo("respond_to_permission")).rule, "invariant:paseo-control");
-  assert.equal(ask("overseer", paseo("respond_to_permission")).decision, "pending");
+  assert.equal(ask("overseer", paseo("respond_to_permission")).rule, "invariant:paseo-control");
+  assert.equal(ask("overseer", paseo("create_agent")).rule, "invariant:paseo-control");
+  assert.equal(ask("overseer", bash("paseo agent list")).rule, "invariant:paseo-control");
+  assert.equal(ask("implementer", bash("cat ~/.paseo/config.json")).rule, "invariant:credentials");
+  assert.equal(ask("overseer", bash("apm-flow runtime allow foo")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("overseer", bash("apm-flow decide d-1 approve-create-agent")).rule, "invariant:maintainer-only-decision");
+  assert.equal(ask("implementer", bash("gh api -X DELETE repos/a/b/releases/1")).rule, "invariant:gh-admin-api");
+  assert.equal(ask("implementer", bash("gh issue close 12")).rule, "invariant:issue-close-lander-only");
+  assert.equal(ask("overseer", bash("apm-flow override add dispatch.maxImplementers 5")).decision, "deny");
+  assert.equal(ask("overseer", bash("apm-flow resume")).decision, "deny");
+  // sub_agent and nested provider CLI spawn-agent: ask for implementer/setup, deny for others, exempt from unattended-allow.
+  const sub = { id: "s1", name: "Agent", kind: "tool", input: { description: "review" } };
+  assert.equal(ask("implementer", sub).decision, "pending");
+  assert.equal(ask("verifier", sub).decision, "deny");
+  assert.equal(ask("implementer", bash("claude -p hi")).decision, "pending");
+  assert.equal(ask("overseer", bash("codex exec hi")).decision, "deny");
+  assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: sub, ctx: { ...ctx, unattended: true } }).decision, "pending");
+  assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash("claude -p hi"), ctx: { ...ctx, unattended: true } }).decision, "pending");
   // A configured rule widens (npm view) or tightens (git-push) a kit rule without dropping the rest.
   const withRules = (role, rules, cmd) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...ctx, rules } });
   assert.equal(withRules("implementer", [{ match: "command npm view *", decision: "allow" }], "npm view react version").decision, "approve");

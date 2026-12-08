@@ -80,11 +80,14 @@ export function finalTurn(entries = []) {
 
 // An APM permission mode word (accept-edits, auto, plan) to one of the provider's Paseo mode ids, or null for the
 // provider's default (S2: mode ids are provider-specific).
+export const BYPASS_MODES = new Set(["full-access", "bypassPermissions", "danger-full-access", "fullAccess"]);
+
 export function pickMode(modes = [], wanted) {
   if (!wanted) return null;
   const camel = String(wanted).replace(/-(\w)/g, (_, c) => c.toUpperCase());
   const ids = modes.map((m) => m.id);
-  return [wanted, camel].find((c) => ids.includes(c)) ?? null;
+  const candidates = wanted === "plan" ? [wanted, camel, "read-only", "readOnly", "safe"] : [wanted, camel];
+  return candidates.find((c) => ids.includes(c)) ?? null;
 }
 
 // Mode ids that differ from the APM word or its camelCase form: OpenCode's editing agent is `build` (it has no
@@ -117,13 +120,16 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
   };
   const viewWithHistoricalFailure = async (agent) => {
     const result = view(agent);
-    // turn_failed is live-only in Paseo 0.18.x. After a missed tick, the agent snapshot may retain only a
-    // generic lastError; timeline error messages are the durable text fallback for the final failed turn.
-    if (result.status !== "error" || failures.has(agent.id)) return result;
+    // turn_failed is live-only in Paseo 0.18.x. After a missed tick or daemon restart, the agent snapshot may
+    // report idle or a generic lastError; tail-turn timeline error entries are the durable fallback.
+    if (failures.has(agent.id)) return result;
+    if (result.status !== "error" && (result.archived || result.status !== "idle")) return result;
     try {
       const page = await api.agents.ref(agent.id).timeline.refetch({ direction: "tail", limit: 25, wholeTurns: true });
       const entries = Array.isArray(page) ? page : page.entries ?? [];
-      const entry = [...entries].reverse().find((item) => item.item?.type === "error" || item.item?.type === "notification" && item.item.level === "error");
+      const tailId = [...entries].reverse().find((item) => item.turnId)?.turnId ?? null;
+      const turnEntries = tailId ? entries.filter((item) => item.turnId === tailId) : entries;
+      const entry = [...turnEntries].reverse().find((item) => item.item?.type === "error" || (item.item?.type === "notification" && item.item.level === "error"));
       if (entry) result.lastFailure = { provider: agent.runtimeInfo?.provider ?? null, error: entry.item.message, diagnostic: null, turnId: entry.turnId ?? null };
     } catch (e) {
       log(`failure history ${agent.id}: ${e.message}`);
@@ -143,12 +149,15 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     return m.id;
   };
   const modeOf = async (provider, mode) => {
-    if (!mode) return null;
+    if (!mode) return { modeId: null, defaultModeId: null };
     try {
-      return pickMode((await cached(modes, provider, () => api.providers.listModes(provider))).modes ?? [], MODE_ALIASES[provider]?.[mode] ?? mode);
+      const list = (await cached(modes, provider, () => api.providers.listModes(provider))).modes ?? [];
+      const modeId = pickMode(list, MODE_ALIASES[provider]?.[mode] ?? mode);
+      const defaultModeId = list.find((m) => m.isDefault)?.id ?? null;
+      return { modeId, defaultModeId };
     } catch (e) {
       log(`modes of ${provider}: ${e.message}`);
-      return null;
+      return { modeId: null, defaultModeId: null };
     }
   };
 
@@ -187,7 +196,7 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
       try {
         const w = await api.workspaces.ref(id).refresh();
         if (w && !w.archivedAt && !w.archivingAt && w.workspaceDirectory) {
-          return { workspaceId: id, earlier: earlier.filter((a) => a.workspaceId === id) };
+          return { workspaceId: id, workspaceDirectory: w.workspaceDirectory, earlier: earlier.filter((a) => a.workspaceId === id) };
         }
       } catch (e) {
         log(`workspace ${id}: ${e.message}`);
@@ -199,11 +208,17 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
   return {
     kind: PASEO_KIND,
     async sessionModeId(target, mode) {
-      return modeOf(toPaseo(target).provider, mode);
+      return (await modeOf(toPaseo(target).provider, mode)).modeId;
     },
     async create(spec) {
       const model = await modelOf(spec.provider, spec.model);
-      const modeId = await modeOf(spec.provider, spec.mode);
+      const { modeId, defaultModeId } = await modeOf(spec.provider, spec.mode);
+      if (modeId && BYPASS_MODES.has(modeId)) {
+        throw new Error(`refusing to launch ${spec.provider} in bypass permission mode "${modeId}"`);
+      }
+      if (!modeId && defaultModeId && BYPASS_MODES.has(defaultModeId)) {
+        throw new Error(`refusing to launch ${spec.provider} with default bypass permission mode "${defaultModeId}"`);
+      }
       const labels = { ...spec.labels, ...(spec.worktreeKey ? { "apm.worktree": spec.worktreeKey } : {}) };
       const options = {
         idempotencyKey: spec.idempotencyKey,
@@ -218,6 +233,10 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
       };
       const reused = await reusableWorkspace(spec.labels?.["apm.repo"], spec.worktreeKey);
       const workspaceId = reused?.workspaceId ?? null;
+      const preTargetDir = reused?.workspaceDirectory ?? (!spec.worktree ? spec.cwd : null);
+      if (preTargetDir && typeof spec.preConfine === "function") {
+        await spec.preConfine(preTargetDir);
+      }
       if (reused && client && typeof client.updateAgent === "function") {
         for (const a of reused.earlier) {
           if (spec.run && a.labels?.["apm.run"] === spec.run) continue;
@@ -232,14 +251,15 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
         ? await api.workspaces.ref(workspaceId).agents.create(options)
         : await api.agents.create({ ...options, cwd: spec.cwd, ...(spec.worktree ? { worktree: spec.worktree } : {}) });
       watch(handle.id);
-      // cwd: the agent's worktree, where the engine reads the outbox (delivery.mjs). The create reply usually carries
-      // the snapshot; a handle without one is refreshed once.
-      const cwd = handle.cwd ?? (await handle.refresh?.().catch(() => null))?.agent?.cwd ?? null;
+      const refreshed = handle.cwd ? null : await handle.refresh?.().catch(() => null);
+      const cwd = handle.cwd ?? refreshed?.agent?.cwd ?? null;
       const wsId = handle.workspaceId ?? workspaceId ?? null;
+      const rawSessionId = handle.persistence?.sessionId ?? handle.runtimeInfo?.sessionId ?? refreshed?.agent?.persistence?.sessionId ?? refreshed?.agent?.runtimeInfo?.sessionId ?? null;
+      const sessionKey = rawSessionId ? createHash("sha256").update(rawSessionId).digest("hex") : null;
       // One workspace per issue, named after it (`No issue` for the rest). Set on every create, so a renamed issue
       // renames its workspace; a failure only costs the name.
       if (wsId && spec.workspaceTitle) await api.workspaces.ref(wsId).setTitle(spec.workspaceTitle).catch((e) => log(`workspace ${wsId}: could not set its title: ${e.message}`));
-      return { kind: PASEO_KIND, agentId: handle.id, workspaceId: wsId, cwd };
+      return { kind: PASEO_KIND, agentId: handle.id, workspaceId: wsId, cwd, ...(sessionKey ? { sessionKey } : {}) };
     },
     // Archives a workspace (Paseo keeps a worktree with uncommitted changes).
     async archiveWorkspace(workspaceId) {

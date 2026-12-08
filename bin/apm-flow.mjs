@@ -54,7 +54,7 @@ import { appendEvent, readEvents } from "../workflow/lib/engine/store.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
-import { backlogBudget, formatQuota, readUsage } from "../workflow/lib/engine/quota.mjs";
+import { backlogBudget, formatQuota, profileProviders, quotaCheck, quotaSettingsFor, readUsage } from "../workflow/lib/engine/quota.mjs";
 import { recoveryProviderStatus } from "../workflow/lib/engine/recovery.mjs";
 import { checkpoint, overseerStart } from "../workflow/lib/engine/session.mjs";
 import { preflight as runPreflight } from "../workflow/lib/preflight.mjs";
@@ -347,7 +347,7 @@ const FLAGS = {
   "profile save": { "--force": false, "--by": true },
   "profile edit": { "--changes": true, "--by": true },
   override: { "--for": true, "--until": true, "--reason": true, "--by": true, "--json": false },
-  pause: { "--now": false, "--no-new": false, "--provider": true, "--for": true, "--until": true, "--reason": true, "--by": true },
+  pause: { "--now": false, "--no-new": false, "--auto-resume": false, "--no-auto-resume": false, "--provider": true, "--for": true, "--until": true, "--reason": true, "--by": true },
   resume: { "--provider": true, "--all": false, "--restart-stopped": false, "--drop-stopped": false, "--drop": true, "--by": true },
   defer: { "--reason": true, "--for": true, "--until": true, "--until-label": true, "--by": true },
   undefer: { "--by": true },
@@ -404,7 +404,7 @@ const FLAGS = {
   "identity session": { "--provider": true, "--shell": false, "--profile": true },
   "identity token": { "--optional": false },
   "identity run": {},
-  audit: { "--dry-run": false },
+  audit: { "--dry-run": false, "--fix": false },
   ci: { "--timeout": true, "--head": true, "--json": false },
   report: { "--force": false, "--dry-run": false },
   "report parse": { "--pr": true, "--issue": true, "--json": false, "--role": true, "--since": true, "--run": true },
@@ -1129,9 +1129,24 @@ async function main() {
       }
       const now = flag("--now");
       const noNew = flag("--no-new");
+      const autoResumeOnQuota = flag("--no-auto-resume") ? false : true;
+      const dir = stateDir(root);
+      const quotaTargets = [];
+      if (autoResumeOnQuota) {
+        const usage = readUsage(dir);
+        for (const t of profileProviders(ctx().config)) {
+          const s = quotaSettingsFor(ctx().config, t);
+          if (s.enabled && quotaCheck(ctx().config, usage, t, s.pausePercent, Date.now()).over) quotaTargets.push(t);
+        }
+        const rejections = readJson(path.join(dir, "quota-rejections.json"), {});
+        for (const [k, v] of Object.entries(rejections)) if (v?.retryAt > Date.now()) quotaTargets.push(k);
+        for (const r of listEngineRuns(dir).filter((x) => x.state === "suspended" && x.suspension?.pool)) quotaTargets.push(r.suspension.pool);
+        for (const e of store.runtime({ kind: "pause" }).filter((x) => x.by === "engine" && String(x.reason || "").startsWith("quota:") && x.provider)) quotaTargets.push(e.provider);
+      }
+      const scopedTargets = provider ? quotaTargets.filter((t) => t === provider || t.startsWith(`${provider}:`)) : quotaTargets;
       let res;
       try {
-        res = v2.pause(store, { provider, ...timing(), reason: option("--reason"), by, now, noNew });
+        res = v2.pause(store, { provider, ...timing(), reason: option("--reason"), by, now, noNew, autoResumeOnQuota, quotaTargets: scopedTargets, quotaArmed: scopedTargets.length > 0 });
       } catch (e) {
         if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${usage(cmd)}`);
         console.error(e.message);
@@ -1141,7 +1156,6 @@ async function main() {
         console.log(res.out);
         return;
       }
-      const dir = stateDir(root);
       const live = listEngineRuns(dir).filter((r) => ACTIVE_STATES.includes(r.state));
       let paseo = null;
       if (live.some((r) => r.backend?.kind === "paseo" && r.backend.agentId)) {
@@ -1415,11 +1429,29 @@ async function main() {
       if (effort != null && !EFFORT_LEVELS.includes(effort)) fail(`--effort is one of ${EFFORT_LEVELS.join(", ")}`);
       const usageLine = `start <${START_ROLES.join("|")}> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>] [--force] [--json]`;
       try {
+        const fromAgent = Boolean(process.env.PASEO_AGENT_ID);
+        if (fromAgent) {
+          if (flag("--force")) fail("--force is maintainer-only and cannot be used from an agent session");
+          const reqProvider = option("--provider", null);
+          if (reqProvider && !roleProviders(config, sub).includes(reqProvider)) {
+            fail(`provider "${reqProvider}" is not allowed for role ${sub} in the active profile`);
+          }
+          if (option("--model", null)) fail("--model override is maintainer-only from an agent session");
+        }
         const job = startJob({
           role: sub, target: rest[0] ?? null, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", null),
           provider: option("--provider", null), model: option("--model", null), effort, force: flag("--force"),
           by: option("--by", os.userInfo().username), snapshot: readSnapshot(dir),
         });
+        if (fromAgent) {
+          const auth = engineTick.authorizeAgentCreation({ config, repo: repoSlug(config.root) }, {
+            role: job.role,
+            ref: { issue: job.issue, pr: job.pr },
+            job,
+            priorRuns: listEngineRuns(dir),
+          });
+          if (!auth.allowed) fail(`cannot start ${job.role}: ${auth.reason} (maintainer approval required)`);
+        }
         const queued = queueStart(dir, job);
         if (flag("--json")) return console.log(JSON.stringify(queued, null, 2));
         return console.log(queued.added
@@ -1441,7 +1473,7 @@ async function main() {
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
       const runs = listEngineRuns(dir);
-      const live = runs.filter((r) => ACTIVE_STATES.includes(r.state));
+      const live = runs.filter((r) => ACTIVE_STATES.includes(r.state) || r.state === "suspended" || r.state === "awaiting_approval");
       const attention = attentionRuns(runs);
       const store = configStore(config.root);
       const gates = runtimeGates(store);
@@ -1554,13 +1586,25 @@ async function main() {
       const note = option("--note", null);
       const [id, choice] = positional(1);
       if (!id || !choice) fail("decide <id> <option> [--note <text>] | decide list [--all] [--json]");
+      const fromAgent = Boolean(process.env.PASEO_AGENT_ID);
       // Who answered: the overseer agent inside Paseo, else the person at the shell.
-      const by = option("--by", process.env.PASEO_AGENT_ID ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
+      const by = option("--by", fromAgent ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
+      const existing = engineDecisions.readDecision(dir, id);
+      if (existing?.maintainerOnly) {
+        if (fromAgent) fail(`decision ${id} is maintainer-only and cannot be answered from an agent session`);
+        let maintainers = [];
+        try {
+          maintainers = ctx().config?.maintainers ?? [];
+        } catch {}
+        if (maintainers.length && !isMaintainer(by, maintainers)) {
+          fail(`decision ${id} is maintainer-only: "${by}" is not in configured maintainers (${maintainers.join(", ")})`);
+        }
+      }
       try {
-        const d = engineDecisions.decide(dir, id, choice, { note, by });
+        const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent });
         return console.log(`${d.id}: ${d.answer.option}${d.answer.note ? ` (${d.answer.note})` : ""}; the engine applies it on its next tick`);
       } catch (e) {
-        if (["NO_DECISION", "ANSWERED", "BAD_OPTION"].includes(e.code)) fail(e.message);
+        if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "MAINTAINER_ONLY"].includes(e.code)) fail(e.message);
         throw e;
       }
     }
@@ -1771,7 +1815,7 @@ async function main() {
     }
     case "audit": {
       const { config, gh } = ctx();
-      return audit(config, gh, { dryRun: flag("--dry-run") }).forEach((l) => console.log(l));
+      return audit(config, gh, { dryRun: flag("--dry-run"), fix: flag("--fix"), dir: stateDir(primaryRoot(config.root)) }).forEach((l) => console.log(l));
     }
     case "report": {
       if (["parse", "template"].includes(sub)) return reportCommand(sub);

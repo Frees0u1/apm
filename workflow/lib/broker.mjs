@@ -16,7 +16,7 @@ import { KIT_RULES, firstRule, invariant } from "./rules.mjs";
 const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit", "write_file", "edit_file", "apply_patch"];
 const READ_TOOLS = ["Read", "Grep", "Glob", "LS", "read_file", "view_file", "list_dir", "grep_search", "find_by_name"];
 const FETCH_TOOLS = ["WebFetch", "WebSearch", "search_web", "read_url_content"];
-const SUBAGENT_TOOLS = ["Agent", "Task", "invoke_subagent"];
+const SUBAGENT_TOOLS = ["Agent", "Task", "invoke_subagent", "define_subagent", "run_workflow", "swarm", "spawn_agent"];
 const SHELL_TOOLS = ["Bash", "Shell", "shell", "command", "run_shell_command", "exec_command"];
 // Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
 // joins or hides commands.
@@ -50,6 +50,7 @@ const CLASSIFIERS = [
   [/^gh (pr (create|edit|comment|ready|close|reopen)|issue (create|edit|comment|close|reopen)|run rerun|label)\b/, "gh-write"],
   [/^(npm (install|i) (-g|--global)|pnpm add -g|yarn global add|brew install|pip3? install)\b/, "install"],
   [/^paseo plugin\b/, "paseo-plugin"],
+  [/^(?:(?:npx\s+)?(?:\S*\/)?)(claude|codex|agy|antigravity|opencode|gemini|codebuddy)(?:\s|$)/, "spawn-agent"],
   // The repository's own checks run its code like the test command: `npm test`, `npm run test|typecheck|lint|check|build`
   // (also `npm run lint:skills`). Other scripts (release, deploy, publish) stay unclassified.
   [/^npm (test|run (test|typecheck|lint|check|build)(:[\w-]+)?)(\s|$)/, "test"],
@@ -133,6 +134,7 @@ export function normalize(request = {}) {
   if (EDIT_TOOLS.includes(tool)) return { kind: "edit", path: file, subject: `${tool} ${file ?? ""}`.trim() };
   if (READ_TOOLS.includes(tool)) return { kind: "read", path: file, subject: `${tool} ${file ?? input.pattern ?? ""}`.trim() };
   if (FETCH_TOOLS.includes(tool)) return { kind: "fetch", url: input.url ?? null, query: input.query ?? null, subject: `${tool} ${input.url ?? input.query ?? ""}`.trim() };
+  if (detail.type === "sub_agent") return { kind: "sub_agent", subAgentType: input.subagent_type ?? input.type ?? detail.subAgentType ?? null, subject: `${tool} ${input.subagent_type ?? input.description ?? detail.subAgentType ?? ""}`.trim() };
   if (SUBAGENT_TOOLS.includes(tool)) return { kind: "sub_agent", subAgentType: input.subagent_type ?? input.type ?? null, subject: `${tool} ${input.subagent_type ?? input.description ?? ""}`.trim() };
   const mcp = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(tool) || /^mcp_([a-z0-9-]+)_(.+)$/i.exec(tool);
   if (mcp) return { kind: "mcp", server: mcp[1], tool: mcp[2], input, subject: `mcp ${mcp[1]}/${mcp[2]}` };
@@ -234,6 +236,7 @@ export function unitsOf(req, ctx) {
     const c = classify(req, ctx);
     return [{ kind: "edit", path: req.path, inWorktree: !!file && inside(file, ctx.worktree), c, cap: c?.cap }];
   }
+  if (req.kind === "sub_agent") return [{ kind: "sub_agent", ...req, cap: "spawn-agent", c: { cap: "spawn-agent" } }];
   return [{ kind: req.kind, ...req, c: null }];
 }
 
@@ -279,7 +282,9 @@ export function decide({ run, policy, grants = [], request, ctx: given = {} }) {
   // The strictest part decides: a deny beats a wait, a wait beats an approval.
   const worst = ds.find((d) => d.decision === "deny") || ds.find((d) => d.decision === "pending");
   // An unattended-allow entry settles what would wait for the maintainer; a deny (Tier 0, a rule, a manifest) never yields.
-  if (worst?.decision === "pending" && ctx.unattended) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
+  // Agent creation (sub_agent or nested provider CLI spawn-agent) is exempt from unattended-allow.
+  const isAgentSpawn = worst?.cap === "spawn-agent" || units.some((u) => u.kind === "sub_agent" || u.cap === "spawn-agent");
+  if (worst?.decision === "pending" && ctx.unattended && !isAgentSpawn) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
   if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier });
   return out("approve", [...new Set(ds.map((d) => d.rule))].join(" + "), { cap: ds[0].cap, tier: Math.max(...ds.map((d) => d.tier)) });
 }
@@ -306,6 +311,8 @@ export function patternFor(request) {
   const req = normalize(request);
   if (req.kind !== "command") return req.subject;
   if (!isPlain(req.command)) return req.command;
+  const c = classify(req, {});
+  if (c?.cap === "spawn-agent") return req.command;
   const words = req.command.split(/\s+/);
   if (words.length <= 2 || !/^[a-z][\w-]*$/.test(words[1]) || apmFlowCommand(req.command) || CLASSIFIERS.some(([re]) => re.test(req.command))) return req.command;
   return `${words.slice(0, 2).join(" ")} *`;

@@ -40,12 +40,24 @@ function setup(t, { quota = {}, issues = [] } = {}) {
 }
 
 const overseers = (mem) => mem.list({ labels: { "apm.role": "overseer" } });
+const approveOverseer = (dir, now = T0) => {
+  const d = decisions.openDecisions(dir).find((x) => x.key === "overseer:create");
+  if (d) decisions.decide(dir, d.id, "approve-create-overseer", { by: "alice", now });
+};
 
-test("overseer: the first open decision starts one overseer agent; later ones are sent to it once, while it is idle", async (t) => {
+test("overseer: requires maintainer approval to create, then briefs open decisions once while idle", async (t) => {
   const { dir, mem, engine, store } = setup(t);
   assert.equal(await briefOverseer(engine), null, "nothing to send");
   store.addRuntime({ kind: "rule", text: "Never land on Fridays", by: "alice" });
   const d1 = ask(dir, "run:r1:lost");
+  const gated = await briefOverseer(engine);
+  assert.equal(gated.approvalRequired, true);
+  assert.equal(overseers(mem).length, 0, "no overseer created without maintainer approval");
+  const gateDecision = decisions.openDecisions(dir).find((x) => x.key === "overseer:create");
+  assert.equal(gateDecision.maintainerOnly, true);
+  assert.equal(gateDecision.notifyOverseer, false);
+  assert.throws(() => decisions.decide(dir, gateDecision.id, "approve-create-overseer", { by: "overseer:1", fromAgent: true }), /maintainer-only/);
+  approveOverseer(dir, T0);
   const first = await briefOverseer(engine);
   assert.equal(first.created, true);
   assert.deepEqual(first.briefed, [d1.id]);
@@ -69,7 +81,7 @@ test("overseer: the first open decision starts one overseer agent; later ones ar
   assert.deepEqual([second.created, second.agentId, second.briefed], [false, agent.handle.agentId, [d2.id]]);
   const sent = mem.sent.filter((s) => s.text);
   assert.equal(sent.length, 1);
-  assert.match(sent[0].text, /Decision d-2:/);
+  assert.match(sent[0].text, /Decision d-3:/);
   assert.doesNotMatch(sent[0].text, /Decision d-1:/);
   assert.equal(overseers(mem).length, 1, "one overseer agent per repository");
 });
@@ -85,10 +97,12 @@ test("overseer: a claiming session's own agent gets the brief; a gone engine age
   assert.match(mem.sent.at(-1).text, /Decision d-1:/);
   assert.equal(overseers(mem).length, 0, "no engine overseer while a session answers");
 
-  // The session goes stale, and the engine's earlier agent was archived: a new overseer agent starts.
+  // The session goes stale, and the engine's earlier agent was archived: requires maintainer approval to replace.
   advance(2 * 3600_000);
   mem.agents.get(session.agentId).archived = true;
   ask(dir, "run:r2:lost", now());
+  assert.equal((await briefOverseer(engine)).approvalRequired, true);
+  approveOverseer(dir, now());
   const next = await briefOverseer(engine);
   assert.equal(next.created, true);
   assert.notEqual(next.agentId, session.agentId);
@@ -98,8 +112,13 @@ test("overseer: a claiming session's own agent gets the brief; a gone engine age
   assert.match(prompt, /Decision d-2:/);
   assert.equal(await briefOverseer(engine), null, "both are briefed to the new agent");
 
-  // That agent is archived in turn: the next one is a different agent (a new idempotency key), briefed on both.
+  // That agent is archived in turn: sets overseer-missing and requests maintainer approval before replacement.
   mem.agents.get(next.agentId).archived = true;
+  const missing = await briefOverseer(engine);
+  assert.equal(missing.approvalRequired, true);
+  assert.equal(missing.overseerMissing, true);
+  assert.equal(readOverseer(dir).state, "overseer-missing");
+  approveOverseer(dir, now());
   const third = await briefOverseer(engine);
   assert.equal(third.created, true);
   assert.notEqual(third.agentId, next.agentId);
@@ -110,6 +129,8 @@ test("overseer: a claiming session's own agent gets the brief; a gone engine age
 test("overseer: the engine's overseer agent's requests are brokered under the overseer policy; a maintainer's session is not", async (t) => {
   const { dir, mem, engine } = setup(t);
   ask(dir, "run:r1:lost");
+  await briefOverseer(engine);
+  approveOverseer(dir, T0);
   const { agentId } = await briefOverseer(engine);
   const a = mem.agents.get(agentId);
   a.status = "idle";
@@ -125,7 +146,7 @@ test("overseer: the engine's overseer agent's requests are brokered under the ov
   await briefOverseer(engine);
   assert.equal(mem.sent.filter((s) => s.permission).length, 2);
   a.requests = [];
-  assert.deepEqual((await briefOverseer(engine)).briefed, ["d-2"]);
+  assert.deepEqual((await briefOverseer(engine)).briefed, ["d-3"]);
 
   // A maintainer's claiming session is their chat: its requests are left to them.
   const session = mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "chat" });
@@ -138,18 +159,20 @@ test("overseer: the engine's overseer agent's requests are brokered under the ov
   assert.equal(mem.sent.filter((x) => x.permission === "m1").length, 0);
 });
 
-test("overseer: the tick briefs a decision it raised", async (t) => {
+test("overseer: the tick briefs a decision it raised once overseer creation is approved", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
-  for (let i = 0; i < 2; i++) {
-    const run = (await tick(engine)).started.find((s) => s.job.issue === 12).run;
-    mem.remove(run);
-    advance(30_000);
-  }
+  const run = (await tick(engine)).started.find((s) => s.job.issue === 12).run;
+  mem.remove(run);
+  advance(30_000);
+  await tick(engine);
+  const dOther = ask(dir, "run:other:needs-user", engine.now());
+  await tick(engine);
+  approveOverseer(dir, engine.now());
   const r = await tick(engine);
   const open = decisions.openDecisions(dir);
-  assert.equal(open.length, 1);
+  assert.ok(open.some((d) => d.maintainerOnly === true));
   assert.equal(r.overseer.created, true);
-  assert.deepEqual(r.overseer.briefed, [open[0].id]);
+  assert.deepEqual(r.overseer.briefed, [dOther.id]);
 });
 
 const usage = (claude, { at = T0, resetsAt = "2026-12-06T15:00:00Z" } = {}) => ({
@@ -239,6 +262,8 @@ test("overseer: waits out quota and transient status errors, then replaces only 
   const { dir, mem, engine, store } = setup(t, { quota: { enabled: true, pausePercent: 90 } });
   engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"] };
   const d1 = ask(dir, "run:r1:lost");
+  await briefOverseer(engine);
+  approveOverseer(dir, T0);
   const first = await briefOverseer(engine);
   const old = mem.agents.get(first.agentId);
   old.status = "idle";
@@ -260,6 +285,8 @@ test("overseer: waits out quota and transient status errors, then replaces only 
   assert.deepEqual(reused.briefed, [d2.id]);
 
   old.status = "closed";
+  assert.equal((await briefOverseer(engine)).approvalRequired, true);
+  approveOverseer(dir, T0);
   const replacement = await briefOverseer(engine);
   assert.equal(replacement.created, true);
   assert.notEqual(replacement.agentId, first.agentId);

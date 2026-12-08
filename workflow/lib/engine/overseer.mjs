@@ -13,6 +13,7 @@
 // replacement. The answer is applied by the engine's route step (tick.mjs).
 import os from "node:os";
 import { decide, patternFor } from "../broker.mjs";
+import { isMaintainer } from "../protocol.mjs";
 import { activeOverseer, editOverseer, readOverseer } from "../overseer.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
@@ -22,7 +23,7 @@ import { NO_ISSUE_KEY, workspaceTitle } from "./backend.mjs";
 import { toPaseo } from "./models.mjs";
 import { kitReadPaths } from "../skills.mjs";
 import { profileProviders } from "./quota.mjs";
-import { deliverMessage, messageId, quotaRejection, readyToSend, recordQuotaRejection, recoveryProviderStatus } from "./recovery.mjs";
+import { assistantQuotaRejection, deliverMessage, messageId, quotaRejection, readyToSend, recordQuotaRejection, recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 import { appendEvent } from "./store.mjs";
@@ -205,6 +206,23 @@ export async function briefOverseer(engine) {
   if (!backend) return null;
   const now = engine.now();
   let lock = readOverseer(engine.dir);
+  for (const decision of answeredDecisions(engine.dir).filter((item) => item.key === "overseer:create" && !item.run)) {
+    const maintainers = engine.config?.maintainers ?? [];
+    const authorized = decision.answer?.fromAgent !== true &&
+      (maintainers.length ? isMaintainer(decision.answer?.by, maintainers) : Boolean(decision.answer?.by && !/^overseer(?::|$)/i.test(decision.answer.by)));
+    if (!authorized) {
+      markApplied(engine.dir, decision.id, "rejected-unauthorized", now);
+      continue;
+    }
+    if (decision.answer.option === "approve-create-overseer") {
+      editOverseer(engine.dir, (cur) => ({ ...(cur || {}), state: null, createApproved: { decisionId: decision.id, by: decision.answer.by, at: decision.answer.at } }), now);
+      markApplied(engine.dir, decision.id, "approve-create-overseer", now);
+    } else {
+      editOverseer(engine.dir, (cur) => ({ ...(cur || {}), createApproved: null }), now);
+      markApplied(engine.dir, decision.id, "cancel", now);
+    }
+    lock = readOverseer(engine.dir);
+  }
   for (const decision of answeredDecisions(engine.dir).filter((item) => item.key?.startsWith("overseer:quota:") && !item.run)) {
     if (decision.answer.option === "resume") {
       editOverseer(engine.dir, (cur) => ({ ...cur, quota: cur.quota ? { ...cur.quota, manualRequested: true } : null }), now);
@@ -232,7 +250,11 @@ export async function briefOverseer(engine) {
   if (currentProvider && !busy(found.view)) {
     const turn = await backend.lastTurn(found.handle);
     const turnKey = turn?.id ?? turn?.at ?? found.view.lastFailure?.turnId ?? found.view.updatedAt ?? null;
-    const rejected = turnKey && turnKey !== priorQuota?.turn && (quotaRejection(currentProvider, found.view.lastFailure, found.view.updatedAt, now, priorQuota?.failures) ?? quotaRejection(currentProvider, found.view.lastError, found.view.updatedAt, now, priorQuota?.failures));
+    const rejected = turnKey && turnKey !== priorQuota?.turn && (
+      quotaRejection(currentProvider, found.view.lastFailure, found.view.updatedAt, now, priorQuota?.failures) ??
+      quotaRejection(currentProvider, found.view.lastError, found.view.updatedAt, now, priorQuota?.failures) ??
+      assistantQuotaRejection(currentProvider, turn, { suspension: { failedTurn: priorQuota?.turn }, quotaRecoveries: priorQuota?.failures ?? 0 }, now)
+    );
     if (rejected) {
       recordQuotaRejection(engine.dir, rejected, now);
       quota = { ...rejected, turn: turnKey, agentId: found.handle.agentId, observedAt: new Date(now).toISOString(), manualRequested: false };
@@ -291,6 +313,24 @@ export async function briefOverseer(engine) {
     }
     if (quota?.manualRequested) editOverseer(engine.dir, (cur) => ({ ...cur, briefIntent: null, quota: null }), now);
   } else {
+    if (!lock?.createApproved) {
+      const priorAgentId = lock?.agent?.agentId ?? null;
+      const reasonCode = priorAgentId ? "overseer-missing" : "overseer-init";
+      if (priorAgentId) editOverseer(engine.dir, (cur) => ({ ...(cur || {}), state: "overseer-missing" }), now);
+      requestDecision(engine.dir, {
+        key: "overseer:create",
+        kind: "agent-create",
+        maintainerOnly: true,
+        notifyOverseer: false,
+        priorAgentId,
+        reasonCode,
+        question: priorAgentId
+          ? `The previous overseer agent (${priorAgentId}) is unavailable. Approve creating a replacement overseer agent?`
+          : "Approve creating a headless overseer agent for this repository?",
+        options: [{ id: "approve-create-overseer", label: "Approve overseer agent" }, { id: "cancel", label: "Dismiss" }],
+      }, now);
+      return { waiting: null, approvalRequired: true, overseerMissing: Boolean(priorAgentId) };
+    }
     const previous = lock?.agent?.agentId ?? "none";
     const handle = await backend.create({
       run: null, title: `Overseer · ${engine.repo}`, workspaceTitle: workspaceTitle(), cwd: engine.config.root, worktree: null, worktreeKey: NO_ISSUE_KEY,
@@ -302,7 +342,7 @@ export async function briefOverseer(engine) {
     });
     agentId = handle.agentId;
     created = true;
-    editOverseer(engine.dir, (cur) => ({ ...cur, briefIntent: null, quota: null, agent: { kind: backend.kind, agentId, provider: choice.provider, at: new Date(now).toISOString() } }), now);
+    editOverseer(engine.dir, (cur) => ({ ...cur, state: null, createApproved: null, briefIntent: null, quota: null, agent: { kind: backend.kind, agentId, provider: choice.provider, at: new Date(now).toISOString() } }), now);
     if (previous !== "none") {
       const fromProvider = lock.agent.provider ?? null;
       handoff = { from: previous, fromProvider, toProvider: choice.provider, hasContext: false };

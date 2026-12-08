@@ -7,12 +7,12 @@
 import { parseCommand, simples } from "./parse-cmd.mjs";
 
 const DEFAULT_BRANCHES = ["main", "master"];
-const CREDENTIALS = /\.config\/apm\b|\.paseo\/local-credential|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json/;
-// Paseo tools that approve permissions or manage other agents: only the engine's overseer may call them.
-const PASEO_CONTROL = /^(respond_to_permission|cancel_agent|archive_agent|create_agent)$/;
+const CREDENTIALS = /\.config\/apm\b|\.paseo(?:\/|$)|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json/;
+// Paseo tools that approve permissions or manage other agents/workspaces: forbidden for ALL agent roles (including overseer).
+const PASEO_CONTROL = /^(respond_to_permission|cancel_agent|archive_agent|create_agent|fork_agent|reload_agent|update_agent|delete_agent|create_workspace|archive_workspace)$/;
 
 // Paths the credentials rule guards, as segments; a word with `*`, `?` or `[` that could expand to one counts too.
-const GUARDED = [[".config", "apm", "*"], [".paseo", "local-credential"], [".git", "hooks", "*"], [".git", "config"]];
+const GUARDED = [[".config", "apm", "*"], [".paseo", "*"], [".git", "hooks", "*"], [".git", "config"]];
 const segRx = (seg) => new RegExp(`^${seg.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\[[^\]]*\]/g, "[^/]").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]")}$`);
 const globsGuarded = (word) => {
   if (!/[*?[]/.test(word)) return false;
@@ -73,10 +73,30 @@ export function invariant(unit, role, ctx = {}) {
       if (pushesDefault(words, ctx)) return "push-default-branch";
       if (role !== "lander" && words[0] === "gh" && words[1] === "pr" && words[2] === "merge") return "merge-lander-only";
       if (role !== "lander" && words[0] === "gh" && words[1] === "api" && /pulls\/\d+\/merge\b/.test(text)) return "merge-lander-only";
+      if (words[0] === "paseo" && /^(agent|agents|workspace|workspaces|daemon)$/.test(words[1] || "")) return "paseo-control";
+      if ((words[0] === "apm-flow" || (words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || ""))) &&
+          /^(permissions\s+(grant|revoke)|runtime\s+allow|engine\s+(permission|retry))/.test(words.slice(words[0] === "node" ? 2 : 1).join(" "))) {
+        return "privilege-escalation";
+      }
+      if ((words[0] === "apm-flow" || (words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || "")))) {
+        const sub = words.slice(words[0] === "node" ? 2 : 1);
+        if (sub[0] === "decide" && /^(restart|approve-create-agent|approve-escalated-lander|approve-create-overseer)$/i.test(sub[2] || "")) {
+          return "maintainer-only-decision";
+        }
+      }
+      if (words[0] === "gh" && words[1] === "api") {
+        const mutating = /\s(-X|--method)\s*(?!GET\b)\S+|\s(-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(text);
+        if (/\s(-X|--method)\s*DELETE\b/i.test(text) || (mutating && /\/repos\/[^/\s]+\/[^/\s]+\/(?:settings|collaborators|hooks|releases)\b/.test(text))) {
+          return "gh-admin-api";
+        }
+      }
+      if (role === "implementer" && words[0] === "gh" && words[1] === "issue" && words[2] === "close") {
+        return "issue-close-lander-only";
+      }
     }
     if (unit.words[0] === "gh" && /(?:^|\s)(?:-[qt]\S*|--jq|--template)\b/.test(text) && /\benv\b|\$ENV|getenv/i.test(text)) return "gh-env-template";
   }
-  if (unit.kind === "mcp" && role !== "overseer" && /^paseo$/i.test(unit.server) && PASEO_CONTROL.test(unit.tool)) return "paseo-control";
+  if (unit.kind === "mcp" && /^paseo$/i.test(unit.server) && PASEO_CONTROL.test(unit.tool)) return "paseo-control";
   return null;
 }
 
@@ -98,6 +118,7 @@ const NAMED = {
   "write worktree": (u) => u.kind === "edit" && !!u.inWorktree,
   "write outside-worktree": (u) => u.kind === "edit" && !u.inWorktree,
   "subagent-review": (u) => u.kind === "sub_agent",
+  "spawn-agent": (u) => u.kind === "sub_agent" || (u.kind === "command" && u.cap === "spawn-agent"),
 };
 
 const glob = (pattern, text) => new RegExp(`^${pattern.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(text);
@@ -139,13 +160,13 @@ const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
 const deny = (...m) => m.map((match) => ({ match, decision: "deny" }));
 const READ = ["read-search", "git-read", "gh-read"];
 export const KIT_RULES = {
-  implementer: [...allow(...READ, "test", "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write", "subagent-review"), { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
-  setup: [...allow(...READ, "test", "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write", "subagent-review"), { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
-  verifier: [...allow(...READ, "git-pin-head", "test", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write")],
-  lander: [...allow(...READ, "test", "write worktree", "git-worktree", "git-push agent-branch", "gh-write", "gh-merge"), ...deny("write outside-worktree")],
-  reviewer: [...allow(...READ, "test"), ...deny("write worktree", "write outside-worktree", "git-worktree")],
+  implementer: [...allow(...READ, "test", "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
+  setup: [...allow(...READ, "test", "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
+  verifier: [...allow(...READ, "git-pin-head", "test", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent")],
+  lander: [...allow(...READ, "test", "write worktree", "git-worktree", "git-push agent-branch", "gh-write", "gh-merge"), ...deny("write outside-worktree", "spawn-agent")],
+  reviewer: [...allow(...READ, "test"), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent")],
   // The planner turns an issue into child issues: its writes to GitHub are allowed beyond its read policy (the provider's
   // own rules stay narrow, so the broker answers).
-  planner: [...allow(...READ), { match: "gh-write", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree")],
-  overseer: [...allow(...READ, "gh-write"), ...deny("write worktree", "write outside-worktree")],
+  planner: [...allow(...READ), { match: "gh-write", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree", "spawn-agent")],
+  overseer: [...allow(...READ, "gh-write"), ...deny("write worktree", "write outside-worktree", "spawn-agent")],
 };

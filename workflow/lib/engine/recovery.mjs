@@ -2,11 +2,12 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { parseTarget } from "../providers.mjs";
+import { compile } from "../policy.mjs";
+import { parseTarget, roleProviders } from "../providers.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
 import { readUsage, usageProviderStatus } from "./quota.mjs";
-import { hasHandle, isActive, isTerminal, listRuns, transition, updateRun } from "./runs.mjs";
-import { requestDecision } from "./decisions.mjs";
+import { hasHandle, isActive, isTerminal, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
+import { answeredDecisions, dismissRunQuotaDecisions, requestDecision } from "./decisions.mjs";
 import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
 
 const AGY_LIMIT = /(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.)?/i;
@@ -18,6 +19,12 @@ const EXPLICIT_QUOTA = [
   /\b(?:you(?:'|’)ve hit|you have reached|you have exhausted)\s+(?:your\s+)?(?:(?:\d+[- ]hour|session|weekly|monthly|daily|usage|spend|opus|sonnet)\s+)?(?:quota|limit|usage limit)\b/i,
   /\b(?:quota exceeded|usage limit reached for|you have exhausted your daily quota)\b/i,
   /额度已用尽/,
+];
+const ASSISTANT_QUOTA_BANNERS = [
+  /^(?:⚠\s*)?(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\./im,
+  /^(?:⚠\s*)?You(?:'|’)ve hit your (?:\d+[- ]hour |session |weekly |monthly |daily |opus |sonnet )?(?:quota|limit|usage limit)\b/im,
+  /^(?:⚠\s*)?(?:You have reached your|Usage limit reached|Spend limit reached|You(?:'|’)ve reached your usage limit)\b/im,
+  /^(?:⚠\s*)?(?:额度已用尽|Quota exceeded|Insufficient quota|Billing hard limit reached)\b/im,
 ];
 const MINUTE = 60_000;
 const MAX_RESET_MS = 24 * 60 * MINUTE;
@@ -41,7 +48,30 @@ export function quotaRejection(target, signal, at, now, failures = 0) {
   const observed = typeof at === "number" ? at : Date.parse(at);
   const reset = duration && duration <= MAX_RESET_MS && Number.isFinite(observed) ? observed + duration : 0;
   const retryAt = Math.max(now + MINUTE, reset || now + Math.min(30, 2 ** Math.min(failures, 5)) * MINUTE);
-  return { pool, retryAt, failures: failures + 1 };
+  const resetsAt = reset ? new Date(reset).toISOString() : null;
+  const detail = agy ? agy[0].trim() : `${pool} quota exhausted`;
+  return { pool, retryAt, resetsAt, detail, failures: failures + 1 };
+}
+
+export function assistantQuotaRejection(target, turn, run, now = Date.now()) {
+  if (!turn?.text) return null;
+  const key = String(turn.id ?? turn.at ?? "");
+  if (run?.delivery?.previousTurn && key === run.delivery.previousTurn) return null;
+  if (run?.delivery?.dispatchedAt && turn.at && Date.parse(turn.at) < Date.parse(run.delivery.dispatchedAt)) return null;
+  if (run?.suspension?.failedTurn && key && key === run.suspension.failedTurn) return null;
+  const stripped = String(turn.text)
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/`[^`\n]+`/g, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/^\s*>.*$/gm, "")
+    .trim();
+  if (!stripped) return null;
+  const lastPara = stripped.split(/\n{2,}/).at(-1)?.trim() ?? "";
+  const candidate = stripped.length <= 600 ? stripped : (lastPara.length <= 600 ? lastPara : "");
+  if (!candidate) return null;
+  if (/^(?:diff --git|@@\s|\+\+\+\s|---\s|(?:const|let|var|function|import|export|class)\s|(?:assert|expect|test|it)\()/m.test(candidate)) return null;
+  if (!ASSISTANT_QUOTA_BANNERS.some((pattern) => pattern.test(candidate))) return null;
+  return quotaRejection(target, candidate, turn.at ?? now, now, run?.quotaRecoveries ?? 0);
 }
 
 export function recordQuotaRejection(dir, rejection, now) {
@@ -50,15 +80,29 @@ export function recordQuotaRejection(dir, rejection, now) {
     const rejections = readJson(file, {});
     const current = rejections[rejection.pool];
     if (!current || current.retryAt < rejection.retryAt) {
-      rejections[rejection.pool] = { retryAt: rejection.retryAt };
+      rejections[rejection.pool] = { retryAt: rejection.retryAt, observedAt: new Date(now).toISOString(), resetsAt: rejection.resetsAt ?? null, detail: rejection.detail ?? null, failures: rejection.failures ?? 1 };
       writeJson(file, rejections);
       appendEvent(dir, { kind: "quota.rejected", pool: rejection.pool, retryAt: new Date(rejection.retryAt).toISOString() }, now);
     }
   });
 }
 
+export function clearQuotaRejection(dir, pool, now = Date.now()) {
+  if (!pool) return false;
+  return locked(dir, "quota-rejections.lock", () => {
+    const file = path.join(dir, FILE);
+    const rejections = readJson(file, {});
+    if (!rejections[pool]) return false;
+    delete rejections[pool];
+    writeJson(file, rejections);
+    appendEvent(dir, { kind: "quota.cleared", pool }, now);
+    return true;
+  });
+}
+
 export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now()) {
-  const usage = engine.providerStatus ?? usageProviderStatus(engine.config, readUsage(engine.dir), now);
+  const usageData = readUsage(engine.dir);
+  const usage = engine.providerStatus ?? usageProviderStatus(engine.config, usageData, now);
   const rejections = readJson(path.join(engine.dir, FILE), {});
   const probes = listRuns(engine.dir).filter((run) =>
     ((isActive(run) || run.state === "ended") && run.quotaProbe) ||
@@ -69,8 +113,15 @@ export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(
     const names = provider === "agy" && target === "agy"
       ? Object.keys(rejections).filter((name) => parseTarget(name).provider === "agy")
       : [target, ...(provider === "agy" ? ["agy"] : [])];
-    const pool = [...new Set(names)].map((name) => rejections[name]).filter((entry) => entry?.retryAt > now).sort((a, b) => a.retryAt - b.retryAt)[0] ?? null;
-    if (pool?.retryAt > now) return { available: false, hard: true, resetsAt: pool.retryAt, detail: `provider rejected quota, retry after ${new Date(pool.retryAt).toISOString()}` };
+    const poolEntry = [...new Set(names)].map((name) => ({ name, entry: rejections[name] })).filter((x) => x.entry?.retryAt > now).sort((a, b) => a.entry.retryAt - b.entry.retryAt)[0] ?? null;
+    if (poolEntry?.entry?.retryAt > now) {
+      const freshUsage = usageData?.fetchedAt && poolEntry.entry.observedAt && Date.parse(usageData.fetchedAt) > Date.parse(poolEntry.entry.observedAt);
+      const u = freshUsage ? usage(poolEntry.name, { startWork: false }) : null;
+      const clearedByUsage = freshUsage && u?.available && u.detail !== "usage unknown" && u.detail !== "guard off";
+      if (!clearedByUsage) {
+        return { available: false, hard: true, resetsAt: poolEntry.entry.retryAt, detail: `provider rejected quota, retry after ${new Date(poolEntry.entry.retryAt).toISOString()}` };
+      }
+    }
     const probe = probes.find((run) => {
       if (run.run === opts?.resumeRun) return false;
       const pool = run.quotaProbe ?? run.suspension.pool;
@@ -109,25 +160,97 @@ async function sessionModeMatches(backend, run, agent) {
   return agent.modeId === expected;
 }
 
-export function suspendRun(engine, run, rejection, turn) {
+export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.now()) {
+  const out = [];
+  const all = listRuns(engine.dir);
+  const candidates = all.filter((r) => ["no_report", "failed"].includes(r.state) && !r.quotaReconciledAt && !r.goneAt && hasHandle(r.backend));
+  for (const r of candidates) {
+    const ownedByNewer = all.some((other) => other.run !== r.run && other.role === r.role &&
+      (r.ref?.issue ? other.ref?.issue === r.ref.issue : other.ref?.pr === r.ref?.pr) &&
+      (ownsTarget(other) || (String(other.times?.admitted || "") > String(r.times?.admitted || ""))));
+    if (ownedByNewer) continue;
+    const queued = readJson(path.join(engine.dir, "queue.json"), []).some((q) => q.job?.role === r.role && (r.ref?.issue ? q.job?.issue === r.ref.issue : q.job?.pr === r.ref?.pr));
+    if (queued) continue;
+    if (snap) {
+      const open = r.ref?.pr ? snap.prs?.some((p) => p.number === r.ref.pr) : r.ref?.issue ? snap.issues?.some((i) => i.number === r.ref.issue) : true;
+      if (!open) continue;
+    }
+    const backend = engine.backends?.[r.backend?.kind];
+    if (!backend) continue;
+    let quota = quotaRejection(r.provider, r.delivery?.backendFailure, r.delivery?.idleObservedAt ?? r.times?.ended, now, r.quotaRecoveries) ??
+      quotaRejection(r.provider, r.delivery?.backendError, r.delivery?.idleObservedAt ?? r.times?.ended, now, r.quotaRecoveries) ??
+      quotaRejection(r.provider, r.result?.failure, r.times?.ended, now, r.quotaRecoveries);
+    let turn = null;
+    if (!quota && typeof backend.lastTurn === "function") {
+      try {
+        turn = await backend.lastTurn(r.backend);
+        quota = assistantQuotaRejection(r.provider, turn, r, now) ?? quotaRejection(r.provider, turn?.text, turn?.at ?? now, now, r.quotaRecoveries);
+      } catch {}
+    }
+    if (!quota) continue;
+    let agent = null;
+    try {
+      agent = await backend.status(r.backend);
+    } catch {}
+    if (!agent || agent.archived || agent.status === "closed") continue;
+    if (r.providerSessionKey && agent.sessionKey && agent.sessionKey !== r.providerSessionKey) continue;
+    const atIso = new Date(now).toISOString();
+    recordQuotaRejection(engine.dir, quota, now);
+    transition(engine.dir, r.run, "suspended", {
+      note: `queued: quota on ${quota.pool} (reconciled)`,
+      quotaReconciledAt: atIso,
+      providerSessionKey: r.providerSessionKey ?? agent.sessionKey ?? null,
+      suspension: { ...quota, failedTurn: turn?.id ?? turn?.at ?? null, intent: null, autoResume: true },
+    }, now);
+    dismissRunQuotaDecisions(engine.dir, r.run, "ignored-reconciled-quota", now, [`run:${r.run}:no_report`, `run:${r.run}:failed`, `run:${r.run}:quota:`]);
+    appendEvent(engine.dir, { kind: "run.quota_reconciled", run: r.run, pool: quota.pool }, now);
+    out.push({ run: r.run, pool: quota.pool });
+  }
+  return out;
+}
+
+export function queueReasonOf(run) {
+  if (run?.state !== "suspended" || !run?.suspension) return null;
+  const s = run.suspension;
+  return {
+    substate: s.substate ?? "queued: quota",
+    kind: "quota",
+    pool: s.pool,
+    provider: run.provider ?? null,
+    observedAt: s.observedAt ?? run.times?.updated ?? null,
+    retryAt: s.retryAt ? new Date(s.retryAt).toISOString() : null,
+    resetsAt: s.resetsAt ?? null,
+    failures: s.failures ?? 1,
+    detail: s.detail ?? `${s.pool} quota exhausted`,
+  };
+}
+
+export function suspendRun(engine, run, rejection, turn, { autoResume = true } = {}) {
   const now = engine.now();
   recordQuotaRejection(engine.dir, rejection, now);
+  const suspension = { ...rejection, observedAt: new Date(now).toISOString(), failedTurn: turn?.id ?? turn?.at ?? null, intent: null, autoResume };
+  const queueReason = queueReasonOf({ state: "suspended", provider: run.provider, times: run.times, suspension });
   const next = transition(engine.dir, run.run, "suspended", {
-    note: `provider quota rejected on ${rejection.pool}; waiting for your decision`,
-    suspension: { ...rejection, failedTurn: turn?.id ?? turn?.at ?? null, intent: null },
+    note: autoResume ? `queued: quota on ${rejection.pool}` : `provider quota rejected on ${rejection.pool}; waiting for your decision`,
+    suspension,
+    queueReason,
   }, now);
-  appendEvent(engine.dir, { kind: "run.suspended", run: run.run, pool: rejection.pool }, now);
-  return ensureQuotaDecision(engine, next, now);
+  appendEvent(engine.dir, { kind: "run.suspended", run: run.run, pool: rejection.pool, autoResume }, now);
+  return autoResume ? next : ensureQuotaDecision(engine, next, now);
 }
 
 export function ensureQuotaDecision(engine, run, now = engine.now()) {
   if (run.state !== "suspended" || !run.suspension || run.suspension.decisionId) return run;
   const hold = run.suspension;
   const choice = hold.choiceAttempts ?? 0;
+  const unrecoverable = Boolean(hold.resumeUnavailable);
   const { decision } = requestDecision(engine.dir, {
     key: `run:${run.run}:quota:${hold.failures}:choice:${choice}`,
+    ...(unrecoverable ? { kind: "agent-create", maintainerOnly: true, priorAgentId: run.backend?.agentId ?? null, reasonCode: "unrecoverable-session" } : {}),
     question: `${run.role} for ${run.ref?.pr ? `PR #${run.ref.pr}` : `#${run.ref?.issue ?? run.run}`} was rejected because ${hold.pool} quota is exhausted.${hold.resumeUnavailable ? ` ${hold.resumeUnavailable}` : ""} Choose when and how to continue.`,
-    options: [{ id: "resume", label: "Resume this agent" }, { id: "restart", label: "Restart with a new agent" }],
+    options: unrecoverable
+      ? [{ id: "approve-create-agent", label: "Approve new agent" }, { id: "cancel", label: "Cancel" }]
+      : [{ id: "resume", label: "Resume this agent" }, { id: "approve-create-agent", label: "Approve new agent" }, { id: "cancel", label: "Cancel" }],
     notifyOverseer: false,
     ref: run.ref, run: run.run,
   }, now);
@@ -149,13 +272,15 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
   const out = [];
   const now = engine.now();
   for (const run of listRuns(engine.dir, { state: "suspended" })) {
-    if (!run.suspension?.manualRequested) {
+    const hold = run.suspension;
+    if (!hold || run.goneAt) continue;
+    if (hold.autoResume === false && !hold.manualRequested) {
       ensureQuotaDecision(engine, run, now);
       continue;
     }
+    if (hold.decisionId && !hold.manualRequested) continue;
     const providerStatus = recoveryProviderStatus(engine, now);
-    const hold = run.suspension;
-    if (!hold || run.goneAt || !providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available && !hold.manualRequested) continue;
+    if (!providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available && !hold.manualRequested) continue;
     const backend = engine.backends?.[run.backend?.kind];
     if (!backend) {
       requestQuotaChoiceAgain(engine, run, "The original backend is unavailable.", now);
@@ -166,14 +291,46 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
       store: engine.store, job, now,
       issue: snap?.issues.find((i) => i.number === job.issue),
       openIssues: snap ? new Set(snap.issues.map((i) => i.number)) : undefined,
-      providerStatus: (target, opts) => hold.manualRequested && parseTarget(target).provider === parseTarget(run.provider).provider
+      providerStatus: (target, opts) => (hold.autoResume !== false || hold.manualRequested) && parseTarget(target).provider === parseTarget(run.provider).provider
         ? { available: true }
         : providerStatus(target, { ...opts, startWork: false, resumeRun: run.run }),
     });
-    const decision = admit(job, ctx);
-    if (!decision.ok || (run.sessionPolicy && sessionPolicy(engine.config, decision, run.role) !== run.sessionPolicy)) continue;
+    const allowedByProfile = roleProviders(engine.config, run.role).includes(run.provider);
+    const decision = admit({ ...job, ...(hold.resumeOriginal ? { force: true } : {}) }, ctx);
+    const policyMismatch = !allowedByProfile || (run.sessionPolicy && decision.ok && sessionPolicy(engine.config, decision, run.role) !== run.sessionPolicy);
+    if (policyMismatch && !hold.resumeOriginal) {
+      if (!hold.profileMismatch) {
+        const { decision: pmDecision } = requestDecision(engine.dir, {
+          key: `run:${run.run}:profile-mismatch`,
+          kind: "agent-create",
+          maintainerOnly: true,
+          notifyOverseer: false,
+          priorAgentId: run.backend?.agentId ?? null,
+          reasonCode: "profile-mismatch",
+          question: `${run.role} for ${run.ref?.pr ? `PR #${run.ref.pr}` : `#${run.ref?.issue ?? run.run}`} is suspended on ${run.provider}, which no longer matches the active profile. Choose how to continue.`,
+          options: [
+            { id: "resume-original", label: "Resume original conversation" },
+            { id: "approve-create-agent", label: "Approve new agent" },
+            { id: "hold", label: "Hold" },
+          ],
+          ref: run.ref, run: run.run,
+        }, now);
+        updateRun(engine.dir, run.run, {
+          note: "paused: profile-mismatch",
+          suspension: { ...hold, substate: "paused: profile-mismatch", profileMismatch: true, decisionId: pmDecision.id },
+          queueReason: { ...queueReasonOf(run), substate: "paused: profile-mismatch" },
+        }, now);
+      }
+      continue;
+    }
+    if (hold.resumeOriginal) {
+      const compiled = compile(engine.config, run.role, parseTarget(run.provider).provider, {});
+      if (compiled.problems?.some((p) => !/no compiler for provider/.test(p))) continue;
+    } else if (!decision.ok) {
+      continue;
+    }
     if (!hasHandle(run.backend)) {
-      if (resumeCreate && run.startIntent && engine.launcher?.backend === backend.kind) {
+      if (resumeCreate && run.startIntent && engine.launcher?.backend === backend.kind && run.suspension?.autoResume !== false && !run.creationApproval?.required) {
         const starting = transition(engine.dir, run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool }, now);
         const created = await resumeCreate(starting, backend);
         out.push({ run: run.run, to: created.state });
@@ -229,12 +386,12 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
     } catch (error) {
       const rejection = quotaRejection(run.provider, error, now, now, hold.failures);
       if (!rejection) throw error;
-      suspendRun(engine, run, rejection, { id: hold.failedTurn });
+      suspendRun(engine, run, rejection, { id: hold.failedTurn }, { autoResume: hold.autoResume !== false });
       out.push({ run: run.run, to: "suspended" });
       continue;
     }
     transition(engine.dir, run.run, "running", {
-      note: null, suspension: null, quotaRecoveries: hold.failures, quotaProbe: hold.pool,
+      note: null, suspension: null, queueReason: null, quotaRecoveries: hold.failures, quotaProbe: hold.pool,
       delivery: { ...(run.delivery ?? {}), previousTurn: hold.failedTurn, dispatchedAt: intent.at, idleObservedAt: null },
       times: { started: new Date(now).toISOString(), ended: null },
     }, now);

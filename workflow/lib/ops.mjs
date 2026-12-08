@@ -4,6 +4,9 @@ import { branchFor, issueFromBranch, marker, pickIssue, PR_STATES, STATES, tickC
 import { backlogOf } from "./status.mjs";
 import { syncVerdict } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
+import { quotaRejection } from "./engine/recovery.mjs";
+import { listRuns } from "./engine/runs.mjs";
+import { appendEvent } from "./engine/store.mjs";
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
@@ -82,9 +85,46 @@ export function syncNativeStatus(config, gh, issues) {
   return out;
 }
 
-// Tick tracking checklists, report trackers whose children are all closed, report label problems, sync Status.
-export function audit(config, gh, { dryRun = false } = {}) {
+// Restores open Blocked issues whose Blocked transition came solely from a confirmed quota-wall run.
+export function reconcileQuotaBlockedIssues(config, gh, dir, { dryRun = false, fix = true, now = Date.now() } = {}) {
+  if (!dir || !gh) return [];
   const out = [];
+  const runs = listRuns(dir);
+  const open = gh.openIssues?.() ?? [];
+  const prs = gh.openPrs?.() ?? [];
+  for (const i of open) {
+    if (!names(i).includes("Blocked")) continue;
+    const issueRuns = runs.filter((r) => r.ref?.issue === i.number);
+    const latest = issueRuns.at(-1);
+    if (!latest) continue;
+    const isQuotaRun = Boolean(
+      latest.quotaReconciledAt ||
+      latest.state === "suspended" ||
+      (latest.result?.status === "failed" && quotaRejection(latest.provider, latest.result.failure || latest.result.summary, now, now)) ||
+      (latest.result?.status === "retry" && quotaRejection(latest.provider, latest.result.failure || latest.result.summary, now, now)),
+    );
+    if (!isQuotaRun) continue;
+    const items = typeof gh.issueItems === "function" ? gh.issueItems(i.number) : [];
+    if (items.some((c) => /<!--\s*apm:blocked\s*-->/.test(c.body || ""))) continue;
+    const linkedPr = prs.find((p) => issueFromBranch(config.branchPrefix, p.headRefName) === i.number);
+    const targetState = linkedPr ? (linkedPr.isDraft ? "PendingDesign" : "PendingReview") : "Working";
+    if (!dryRun && fix) {
+      gh.setState(i.number, STATES, targetState);
+      appendEvent(dir, { kind: "issue.quota_unblocked", issue: i.number, to: targetState }, now);
+    }
+    out.push({ issue: i.number, to: targetState, applied: !dryRun && fix });
+  }
+  return out;
+}
+
+// Tick tracking checklists, report trackers whose children are all closed, report label problems, sync Status.
+export function audit(config, gh, { dryRun = false, fix = false, dir = null } = {}) {
+  const out = [];
+  if (dir) {
+    for (const r of reconcileQuotaBlockedIssues(config, gh, dir, { dryRun, fix })) {
+      out.push(`issue #${r.issue}: quota-only Blocked (${r.applied ? `restored to ${r.to}` : `would restore to ${r.to}; pass --fix`})`);
+    }
+  }
   const open = gh.openIssues();
   const cache = new Map();
   const isClosed = (n) => {

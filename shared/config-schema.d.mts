@@ -47,6 +47,9 @@ export interface RuntimeEntry {
   provider?: string;
   drain?: boolean;
   noNew?: boolean;
+  autoResumeOnQuota?: boolean;
+  quotaArmed?: boolean;
+  quotaTargets?: string[];
   hard?: boolean;
   stopped?: StoppedRun[];
   run?: string;

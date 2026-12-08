@@ -354,3 +354,40 @@ test("paseo: archive marks title [Archived] before archiving, create marks earli
   assert.equal(api.calls.at(-1)[0], "archive");
   assert.equal(api.calls.at(-1)[1], "a-live");
 });
+
+test("paseo: recovers tail-turn timeline error even when agent status is idle", async () => {
+  const api = fakeApi();
+  const b = paseoBackend(api);
+  const handle = await b.create(spec());
+  api.records[0].status = "idle";
+  api.setTimeline(handle.agentId, [
+    { turnId: "t1", item: { type: "error", message: "old error from t1" }, timestamp: "T1" },
+    { turnId: "t2", item: { type: "error", message: 'request failed: {"statusCode":429,"category":"quota","message":"insufficient_quota"}' }, timestamp: "T2" },
+  ]);
+  const failed = await b.status(handle);
+  assert.match(failed.lastFailure.error, /insufficient_quota/);
+  assert.equal(failed.lastFailure.turnId, "t2");
+});
+
+test("paseo: refuses BYPASS_MODES and runs preConfine before agents.create", async () => {
+  const api = fakeApi({ modes: { claude: [{ id: "bypassPermissions", isDefault: true }] } });
+  const b = paseoBackend(api);
+  await assert.rejects(b.create(spec({ mode: "plan" })), /bypass permission mode/);
+
+  const order = [];
+  const api2 = fakeApi({ workspaces: { "wks-1": { id: "wks-1", workspaceDirectory: "/wt/issue-12", archivingAt: null } } });
+  const origCreateIn = api2.workspaces.ref;
+  api2.workspaces.ref = (id) => {
+    const ref = origCreateIn(id);
+    const createFn = ref.agents.create;
+    ref.agents.create = async (opts) => {
+      order.push("create-in");
+      return createFn(opts);
+    };
+    return ref;
+  };
+  const b2 = paseoBackend(api2);
+  await b2.create(spec());
+  await b2.create(spec({ run: "r2", idempotencyKey: "r2", preConfine: (dir) => order.push(`confine:${dir}`) }));
+  assert.deepEqual(order, ["confine:/wt/issue-12", "create-in"]);
+});
