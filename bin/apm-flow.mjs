@@ -257,9 +257,9 @@ Work
                                             only way to change an issue's state; never add or remove them by hand)
   ci <pr> [--timeout <minutes>] [--head <sha>] [--json]
                                             wait for CI on the PR's head commit (default 30 min); exit 0 pass or
-                                            no CI (seen after 3 min), 1 failed, 3 still running. The gate before
-                                            review and merge. Run in the PR branch's checkout, it first waits
-                                            until the PR's head is your HEAD (or --head)
+                                            no CI (seen after 3 min), 1 failed, 3 still running. For maintainers;
+                                            in-flow agents read gh pr checks instead. Run in the PR branch's
+                                            checkout, it first waits until the PR's head is your HEAD (or --head)
   audit [--dry-run] [--fix]                tick tracker checklists, report label problems, sync Status (writes need --fix)
   report [--force] [--dry-run]              notify when what needs the maintainer changed, or the engine stalled
   report parse [--pr <n>|--issue <n>] [--role <role>] [--since <iso>] [--run <id>] [--json]

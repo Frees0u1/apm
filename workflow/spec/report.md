@@ -7,7 +7,7 @@ Every worker the engine starts (implementer, verifier, lander, planner, setup) e
 The agent's final message ends with exactly one fenced block. Readers take the **last** `apm-report` block in the text, so a block quoted earlier (an example, a transcript) is ignored, and so is provider output after it (Codex prints usage lines after the final message). CRLF line ends are accepted.
 
 ````
-<details for the GitHub trail: findings, fixes, test results, blocking items>
+<details for the GitHub trail: findings, fixes, check status, blocking items>
 
 ```apm-report
 {"v":1,"role":"implementer","issue":12,"pr":34,"status":"awaiting-approval","next":"verify","needs":null,"summary":"Export button on the report page"}

@@ -103,7 +103,7 @@ test("tick: the broker answers an agent's permission requests; a pending one wai
   const run = (await tick(engine)).started[0].run;
   const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
   // Inside the policy: approved on the backend; clearly forbidden: denied. Neither holds the run.
-  mem.ask(run, bash("p1", "npm test"));
+  mem.ask(run, bash("p1", "git status"));
   mem.ask(run, bash("p2", "gh pr merge 5 --squash"));
   advance(30_000);
   await tick(engine);
@@ -870,7 +870,7 @@ test("broker pass: requests are answered from local state with no GitHub call, a
   const r = await brokerPass(local);
   assert.deepEqual(r, { runs: 1, pending: 1 });
   assert.equal(refreshed, 0);
-  assert.deepEqual(mem.sent.filter((s) => s.permission).map((s) => [s.permission, s.response.behavior]), [["p1", "allow"]]);
+  assert.deepEqual(mem.sent.filter((s) => s.permission).map((s) => [s.permission, s.response.behavior]), [["p1", "deny"]]);
   // A tick runs the broker first: a request that arrived is answered even when GitHub then fails.
   mem.ask(run, bash("p3", "git status"));
   advance(30_000);

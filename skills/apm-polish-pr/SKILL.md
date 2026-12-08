@@ -20,9 +20,9 @@ With `agentPrefix: true` in `apm-flow config`, every title, body and comment on 
 ## 0. Commit and open the PR
 
 - On the default branch? Create a branch first, using a worktree if the primary checkout has someone else's changes.
-- Run the repository's test command (`commands.test`) and get it fully passing before committing. Follow the repository's own release steps (e.g. asset version bumps) from its `AGENTS.md`.
-- After every push, CI runs on the PR. `apm-flow ci <n>` waits for it on the head commit: exit 0 is green (or no CI), 1 a failed check to fix like a review finding (`gh run view <run id> --log-failed`), 3 still running. Never weaken or skip a check to make it pass.
-- The PR body has four parts: what users will notice, how it works, how far it is verified (tests only vs. real environment), and known limits. Reuse the existing PR if there is one.
+- Never run the test suite or CI tooling locally: no `commands.test`, typecheck, lint, build or `apm-flow ci`. Push, and GitHub CI judges on the PR. Follow the repository's own release steps (e.g. asset version bumps) from its `AGENTS.md`.
+- After every push, CI runs on the PR. A failed check is fixed like a review finding: read it with `gh pr checks <n>` and `gh run view <run id> --log-failed`, fix the cause, commit and push. Never weaken or skip a check to make it pass.
+- The PR body has four parts: what users will notice, how it works, how far it is verified (CI on the PR vs. a real environment), and known limits. Reuse the existing PR if there is one.
 - Open it with its human reviewer, the first entry of `maintainers` in `apm-flow config`: `gh pr create … --reviewer <login>` (with `--draft` too). Check GitHub recorded it with `gh pr view <pr> --json author,reviewRequests`; if not, request it with `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/requested_reviewers -f 'reviewers[]=<login>'`. GitHub refuses the PR's own author as reviewer: when you are signed in as that maintainer, leave it out and say so in the PR body. Put any other refusal's exact message in the PR body.
 
 ## 1. Round one: self-review with ponytail-review
@@ -65,19 +65,18 @@ After everything is pushed and **before** merging, run ponytail-review again on 
 
 ## After every round
 
-1. The full test command passes.
-2. One commit per round, describing what it fixed, pushed.
-3. One line to the maintainer: found N, fixed M, and what was not fixed and why.
+1. One commit per round, describing what it fixed, pushed; CI judges on the PR (fix red checks flagged there, never run the suite locally).
+2. One line to the maintainer: found N, fixed M, and what was not fixed and why.
 
 ## 4. Merge and clean up (stand-alone use only)
 
 The full rules are in the kit's `workflow/spec/landing.md`. In short:
 
 0. **Take the merge lock** for the PR's base first: `apm-flow merge-lock acquire --pr <n> --base <base>` (it waits only for another landing on that base; exit 3 means stop and try later). Release it (`apm-flow merge-lock release --pr <n> --base <base>`) when you finish or stop, merged or not.
-1. **Rebase** right before merging, the only time a pushed branch is rewritten: `git fetch origin`, `git status --porcelain` prints nothing, `git rebase origin/<default>`. Resolve conflicts only where both sides' changes can be kept (`CHANGELOG.md` and other append-only release-note entries are always kept from both sides). If more than 5 files conflict on a light-tier lander, or any conflict cannot be resolved that way, run `git rebase --abort`, release the merge lock and hand back `escalate` (listing the conflicted files in the details/summary) so the engine starts an escalated lander on the implementer's model; an already-escalated lander resolves the rebase itself and never hands back `escalate` again (still aborting with `needs-user` if any conflict needs a behavioral decision). Then run the full test command. Push with `git push --force-with-lease=<branch>:<origin head before the rebase> origin HEAD:<branch>`.
-2. If the PR was approved, the approval covers only that commit plus this rebase. Any other change after it, including a fix for a test the rebase broke, needs a green CI gate (`apm-flow ci <pr>`) and then a new approval before merging. If you stop after pushing the rebase without merging, ask for approval of the rebased head.
+1. **Rebase** right before merging, the only time a pushed branch is rewritten: `git fetch origin`, `git status --porcelain` prints nothing, `git rebase origin/<default>`. Resolve conflicts only where both sides' changes can be kept (`CHANGELOG.md` and other append-only release-note entries are always kept from both sides). If more than 5 files conflict on a light-tier lander, or any conflict cannot be resolved that way, run `git rebase --abort`, release the merge lock and hand back `escalate` (listing the conflicted files in the details/summary) so the engine starts an escalated lander on the implementer's model; an already-escalated lander resolves the rebase itself and never hands back `escalate` again (still aborting with `needs-user` if any conflict needs a behavioral decision). Never run the test suite. Push with `git push --force-with-lease=<branch>:<origin head before the rebase> origin HEAD:<branch>`.
+2. If the PR was approved, the approval covers only that commit plus this rebase. Any other change after it, including a fix for a check the rebase broke, needs green required checks on the PR and then a new approval before merging. If you stop after pushing the rebase without merging, ask for approval of the rebased head.
 3. Update the PR body to its final state with `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -f body=…`.
-4. Wait until `apm-flow ci <n>` exits 0 on the rebased head (a failed check is a failing test: fix it, and with an approval it needs a new one). Then `gh pr merge <n> --squash --match-head-commit <rebased head>` as its own command; on a non-zero exit, `gh pr view <n> --json state` says whether it merged. Merge only after all three rounds really ran.
+4. Read `gh pr checks <n>` until the required checks pass on the rebased head (re-read while they run, up to ~30 minutes); never run `apm-flow ci`. A failed check means fix it like a review finding, and with an approval it needs a new one. Then `gh pr merge <n> --squash --match-head-commit <rebased head>` as its own command; on a non-zero exit, `gh pr view <n> --json state` says whether it merged. Merge only after all three rounds really ran.
 5. Delete the remote branch if `git ls-remote --heads origin <branch>` still shows it. Landing runs no deploy and no repository post-merge steps.
 6. Clean up: put the primary checkout back on the default branch and pull; delete the local branch and any worktree; delete screenshots, temp scripts, temp directories, stashes and test instances this work created.
 
@@ -85,7 +84,7 @@ The full rules are in the kit's `workflow/spec/landing.md`. In short:
 
 - Must fix items remain after the final round's second repeat.
 - A finding's fix would change behavior or design the maintainer confirmed.
-- Tests or CI cannot be made to pass, or a merge or rebase conflict is not mechanical.
+- Checks on the PR cannot be made to pass, or a merge or rebase conflict is not mechanical.
 - The fix needs something the repository reserves for people (secrets, deleting data, infrastructure).
 
 ## Report
@@ -93,7 +92,7 @@ The full rules are in the kit's `workflow/spec/landing.md`. In short:
 The findings and fixes per round, what was not fixed and why, the PR link and merge result, what was cleaned up, and what remains unverified. Then exactly one `apm-report` block, nothing after it (kit spec `workflow/spec/report.md`):
 
 - inside apm-work-issue, these details go into that skill's report, which carries the block and goes where its Hand-back says (never posted by you);
-- stand-alone and stopped before merging: role `implementer`, status `awaiting-approval` (next `verify`) only once `apm-flow ci <n>` exits 0, or `needs-user` (next `maintainer`) on a stop condition, with the question in `needs`;
+- stand-alone and stopped before merging: role `implementer`, status `awaiting-approval` (next `verify`) once pushed, or `needs-user` (next `maintainer`) on a stop condition, with the question in `needs`;
 - stand-alone and merged: role `lander`, status `done`, next `none`.
 
 Stand-alone, `apm-flow report template --role <role> --status <status> --issue <n>` prints a valid block to fill in.

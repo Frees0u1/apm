@@ -57,7 +57,8 @@ export const MANIFEST = {
   // Screenshots to the pr-assets branch (the design draft's Before/After images); no shell script of the agent's own.
   "pr-assets": e(["push"], ["implementer"]),
   verdict: e(["gh-write"], ["lander", "overseer"]),
-  ci: e(["read", "gh-read"], ALL),
+  // Maintainers wait on CI by hand; in-flow agents read `gh pr checks` instead and never run this.
+  ci: e(["read", "gh-read"], NONE),
   audit: e(["gh-write"], OVERSEER),
   // Workers never post their own report: the engine collects and publishes it. `report` alone is the scheduled notice.
   report: e(["state", "gh-read"], NONE, { parse: read, template: read }),

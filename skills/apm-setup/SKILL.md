@@ -69,7 +69,7 @@ The verifier reads `verifierMemory` (default `.github/apm/verifier-memory.md`) b
 1. Read `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, any known-issues document, the test, build and deploy commands (scripts, CI workflows) and release rules.
 2. Keep only what a reviewer can check on a diff. Write one line per rule with its source, under:
    - **Invariants:** what must always hold (single sources of truth, forbidden patterns, contracts);
-   - **Always check:** commands beyond `commands.test` (typecheck, lint, build, asset or version bumps);
+   - **Always check:** checks CI runs beyond `commands.test` (typecheck, lint, build, asset or version bumps);
    - **Recurring pitfalls:** known mistakes and known issues that a change can reintroduce;
    - **Intentional (not bugs):** things that look wrong but are deliberate.
 3. Do not copy whole documents or style preferences that tools already enforce. Stay well under the limit, then run `apm-flow memory check`.
