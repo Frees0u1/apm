@@ -858,6 +858,20 @@
           },
           "description": "replace a role policy's capability list (workflow/spec/permissions.md)",
           "default": {}
+        },
+        "agentCreation": {
+          "type": "object",
+          "properties": {
+            "requireApprovalFor": {
+              "enum": [
+                "non-new-task",
+                "all"
+              ],
+              "description": "non-new-task: initial new-task dispatch auto-creates while replacements/retries/overseer/subagents require maintainer approval; all: every new agent creation waits for maintainer approval",
+              "default": "non-new-task"
+            }
+          },
+          "x-apm-scope": "policy"
         }
       },
       "x-apm-scope": "policy"

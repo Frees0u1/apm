@@ -42,6 +42,6 @@ Sources: [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) and
 | Lint in CI | `apm-flow lint` checks names, descriptions, compatibility length, metadata types, the 500-line limit, relative links, that every `apm-flow <command>` mentioned exists, and that scripts are executable. CI runs it on every pull request. |
 | Setup as a skill, preflight as a command | `apm-setup` is idempotent and ends when `apm-flow doctor` passes. Every operational skill and the engine's preflight run doctor first and stop with "run apm-setup" when it fails, instead of working around a broken setup. |
 | Small skills, details in specs | Skills cite `workflow/spec/*.md` instead of restating the protocol. |
-| Changelog | Every change to a skill, agent or protocol gets a CHANGELOG entry. [CONTRIBUTING.md](../CONTRIBUTING.md) explains how to change a skill safely. |
+| Changelog | Summarize notable changes to skills, agents and the protocol when preparing an explicitly requested formal release. See [CONTRIBUTING.md](../CONTRIBUTING.md#release). |
 
 Not adopted: a lock file with content hashes. Here the version stamp plus whole-unit replacement covers drift detection, so a lock file would add state without catching more. Also not adopted: publishing as a provider plugin. The kit serves several providers from one npm package, and a provider plugin would be a second release channel.

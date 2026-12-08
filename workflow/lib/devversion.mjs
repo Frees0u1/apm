@@ -1,8 +1,20 @@
-// The version of a build installed from a merge to main: <major>.<minor>.<x>-<hash>, where major.minor and the base
-// come from the latest release tag (v<major>.<minor>.<patch>), x is the number of commits on main since that tag, and
+// The version of a build installed from a merge to main: <base>-<count>.<hash>, where base is the full version of
+// the latest release tag (v<major>.<minor>.<patch>), count is the number of commits on main since that tag, and
 // hash is the merged commit's short hash. Only a release PR (a version bump the Release workflow tags) moves the
-// minor; nothing is committed per merge, so concurrent PRs never conflict on package.json.
+// base; nothing is committed per merge, so concurrent PRs never conflict on package.json.
 // At the release commit itself, use the stable version. scripts/pack-main.mjs supplies the tag and commit count.
+
+export function ciVersion({ packageVersion, runNumber, hash }) {
+  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(packageVersion)) {
+    throw new Error(`expected a release version X.Y.Z, got ${packageVersion}`);
+  }
+  if (!/^[1-9]\d*$/.test(runNumber)) throw new Error(`expected a CI run number, got ${runNumber}`);
+  if (!/^[0-9a-f]{7,40}$/.test(hash)) throw new Error(`expected a short git hash, got ${hash}`);
+  return {
+    tag: `v${packageVersion}.${runNumber}.${hash}`,
+    version: `${packageVersion}-ci.${runNumber}.g${hash}`,
+  };
+}
 
 // A numeric prerelease identifier with a leading zero is not valid semver, and a short hash can be all digits.
 const identifier = (hash) => (/^0\d+$/.test(hash) ? `g${hash}` : hash);
@@ -14,7 +26,7 @@ export function devVersion({ tag = null, packageVersion, count, hash }) {
   if (!Number.isInteger(count) || count < 0) throw new Error(`commit count must be a non-negative integer, got ${count}`);
   if (!/^[0-9a-f]{7,40}$/i.test(hash || "")) throw new Error(`hash must be a short git hash, got ${hash}`);
   if (count === 0 && tag === `v${packageVersion}` && /^v\d+\.\d+\.\d+$/.test(tag)) return packageVersion;
-  return `${base[1]}.${base[2]}.${count}-${identifier(hash.toLowerCase())}`;
+  return `${base[1]}.${base[2]}.${base[3]}-${count}.${identifier(hash.toLowerCase())}`;
 }
 
 export const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;

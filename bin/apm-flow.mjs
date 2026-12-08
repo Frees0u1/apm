@@ -22,7 +22,7 @@ import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
 import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, readPermissions, supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
 import { audit, issueState, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
 import { discoverableProviders, parseTarget, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
-import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, MODEL_ROLES, modelChoice, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
+import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, isMaintainer, MODEL_ROLES, modelChoice, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
 import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
 import * as mcp from "../workflow/lib/mcp.mjs";
@@ -38,6 +38,7 @@ import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/statu
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
 import { attentionRuns, cliEngine, formatDecisions, formatEngineStatus, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
 import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
@@ -54,7 +55,7 @@ import { appendEvent, readEvents } from "../workflow/lib/engine/store.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
-import { backlogBudget, formatQuota, readUsage } from "../workflow/lib/engine/quota.mjs";
+import { backlogBudget, formatQuota, profileProviders, quotaCheck, quotaSettingsFor, readUsage } from "../workflow/lib/engine/quota.mjs";
 import { recoveryProviderStatus } from "../workflow/lib/engine/recovery.mjs";
 import { checkpoint, overseerStart } from "../workflow/lib/engine/session.mjs";
 import { preflight as runPreflight } from "../workflow/lib/preflight.mjs";
@@ -92,10 +93,12 @@ Setup
   override add <key> <value> [--for <dur>|--until <time>] --reason <text>
                                             change a run-policy value for a while (runtime layer)
   override ls [--json] | rm <id>            list or remove overrides
-  pause [--now] [--provider <p>] [--for <dur>|--until <time>] [--reason <text>]
+  pause [--no-new | --now] [--provider <p>] [--for <dur>|--until <time>] [--reason <text>]
                                             graceful off (drain: live runs finish and report, nothing new starts);
-                                            --now is hard off (cancel and archive live runs, keeping worktrees and
-                                            queue); --provider pauses one provider (admit refuses it and falls back)
+                                            --no-new stops picking new issues from PendingPick/Backlog while letting
+                                            in-flight issues and PRs finish revise, verify and land; --now is hard off
+                                            (cancel and archive live runs, keeping worktrees and queue); --provider
+                                            pauses one provider (admit refuses it and falls back)
   resume [--provider <p>] [--all] [--restart-stopped | --drop-stopped] [--drop <run,...>]
                                             lift the off state or provider pause; after a hard off, stopped runs are
                                             requeued as continuations unless --drop-stopped (or --drop) is passed
@@ -127,10 +130,10 @@ Setup
   doctor [--json] [--offline]               check every requirement, including the engine's preflight (Paseo version,
                                             hook paths, compiled policies, engine health); exits 1 with a fix per
                                             failure
-  permissions init <agy|claude|codex|codebuddy> [--example]
+  permissions init <agy|claude|codex|codebuddy|muse> [--example]
                                             create an empty local permission profile, or one compiled from the
                                             implement policy (--example)
-  permissions path <agy|claude|codex>        locate this repository's local permission profile
+  permissions path <agy|claude|codex|muse>   locate this repository's local permission profile
   permissions policy [<role>] [--provider <name>] [--cwd <dir>] [--json]
                                             a role's permission policy (read, review, implement, land, overseer)
                                             compiled for a provider: its capabilities, mode and the settings or
@@ -145,7 +148,7 @@ Setup
   permissions grant --role <role|*> --pattern <glob> [--for <dur>|--until <time>] [--reason <text>]
                                             record a grant
   permissions revoke <id>                   remove a grant
-  permissions run <claude|codex> -- <native arguments...>
+  permissions run <claude|codex|muse> -- <native arguments...>
                                             launch that provider with this repository's local profile
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
   labels sync [--prune] [--dry-run]         make GitHub labels match the config
@@ -257,7 +260,7 @@ Work
                                             no CI (seen after 3 min), 1 failed, 3 still running. The gate before
                                             review and merge. Run in the PR branch's checkout, it first waits
                                             until the PR's head is your HEAD (or --head)
-  audit [--dry-run]                         tick tracker checklists, report label problems, sync Status
+  audit [--dry-run] [--fix]                tick tracker checklists, report label problems, sync Status (writes need --fix)
   report [--force] [--dry-run]              notify when what needs the maintainer changed, or the engine stalled
   report parse [--pr <n>|--issue <n>] [--role <role>] [--since <iso>] [--run <id>] [--json]
                                             validate an apm-report block (stdin, or the latest trusted apm:report
@@ -345,7 +348,7 @@ const FLAGS = {
   "profile save": { "--force": false, "--by": true },
   "profile edit": { "--changes": true, "--by": true },
   override: { "--for": true, "--until": true, "--reason": true, "--by": true, "--json": false },
-  pause: { "--now": false, "--provider": true, "--for": true, "--until": true, "--reason": true, "--by": true },
+  pause: { "--now": false, "--no-new": false, "--auto-resume": false, "--no-auto-resume": false, "--provider": true, "--for": true, "--until": true, "--reason": true, "--by": true },
   resume: { "--provider": true, "--all": false, "--restart-stopped": false, "--drop-stopped": false, "--drop": true, "--by": true },
   defer: { "--reason": true, "--for": true, "--until": true, "--until-label": true, "--by": true },
   undefer: { "--by": true },
@@ -402,7 +405,7 @@ const FLAGS = {
   "identity session": { "--provider": true, "--shell": false, "--profile": true },
   "identity token": { "--optional": false },
   "identity run": {},
-  audit: { "--dry-run": false },
+  audit: { "--dry-run": false, "--fix": false },
   ci: { "--timeout": true, "--head": true, "--json": false },
   report: { "--force": false, "--dry-run": false },
   "report parse": { "--pr": true, "--issue": true, "--json": false, "--role": true, "--since": true, "--run": true },
@@ -532,7 +535,7 @@ async function setupCommand() {
   if (!atLeast(gh, "2.48.0")) stop(`gh ${gh} is too old`, "update it to 2.48 or newer: https://cli.github.com (macOS: brew upgrade gh)");
   ok(`gh ${gh}`);
   const providers = wanted ? wanted.split(",").map((x) => x.trim()).filter(Boolean) : discoverableProviders().filter((c) => version(c, ["--version"]));
-  if (!providers.length) stop("no agent CLI found", "install Claude Code (https://claude.com/claude-code), CodeBuddy Code (https://codebuddy.ai), Antigravity CLI (agy), Codex (https://github.com/openai/codex), OpenCode (https://opencode.ai) or Gemini CLI (https://github.com/google-gemini/gemini-cli); or name yours with --provider <name>");
+  if (!providers.length) stop("no agent CLI found", "install Claude Code (https://claude.com/claude-code), CodeBuddy Code (https://codebuddy.ai), Antigravity CLI (agy), Codex (https://github.com/openai/codex), OpenCode (https://opencode.ai), Gemini CLI (https://github.com/google-gemini/gemini-cli) or Muse (https://dev.meta.ai); or name yours with --provider <name>");
   ok(`agent CLI: ${providers.join(", ")}`);
 
   // 2. GitHub sign-in.
@@ -1126,9 +1129,25 @@ async function main() {
         return;
       }
       const now = flag("--now");
+      const noNew = flag("--no-new");
+      const autoResumeOnQuota = flag("--no-auto-resume") ? false : true;
+      const dir = stateDir(root);
+      const quotaTargets = [];
+      if (autoResumeOnQuota) {
+        const usage = readUsage(dir);
+        for (const t of profileProviders(ctx().config)) {
+          const s = quotaSettingsFor(ctx().config, t);
+          if (s.enabled && quotaCheck(ctx().config, usage, t, s.pausePercent, Date.now()).over) quotaTargets.push(t);
+        }
+        const rejections = readJson(path.join(dir, "quota-rejections.json"), {});
+        for (const [k, v] of Object.entries(rejections)) if (v?.retryAt > Date.now()) quotaTargets.push(k);
+        for (const r of listEngineRuns(dir).filter((x) => x.state === "suspended" && x.suspension?.pool)) quotaTargets.push(r.suspension.pool);
+        for (const e of store.runtime({ kind: "pause" }).filter((x) => x.by === "engine" && String(x.reason || "").startsWith("quota:") && x.provider)) quotaTargets.push(e.provider);
+      }
+      const scopedTargets = provider ? quotaTargets.filter((t) => t === provider || t.startsWith(`${provider}:`)) : quotaTargets;
       let res;
       try {
-        res = v2.pause(store, { provider, ...timing(), reason: option("--reason"), by, now });
+        res = v2.pause(store, { provider, ...timing(), reason: option("--reason"), by, now, noNew, autoResumeOnQuota, quotaTargets: scopedTargets, quotaArmed: scopedTargets.length > 0 });
       } catch (e) {
         if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${usage(cmd)}`);
         console.error(e.message);
@@ -1138,7 +1157,6 @@ async function main() {
         console.log(res.out);
         return;
       }
-      const dir = stateDir(root);
       const live = listEngineRuns(dir).filter((r) => ACTIVE_STATES.includes(r.state));
       let paseo = null;
       if (live.some((r) => r.backend?.kind === "paseo" && r.backend.agentId)) {
@@ -1412,11 +1430,29 @@ async function main() {
       if (effort != null && !EFFORT_LEVELS.includes(effort)) fail(`--effort is one of ${EFFORT_LEVELS.join(", ")}`);
       const usageLine = `start <${START_ROLES.join("|")}> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>] [--force] [--json]`;
       try {
+        const fromAgent = Boolean(process.env.PASEO_AGENT_ID);
+        if (fromAgent) {
+          if (flag("--force")) fail("--force is maintainer-only and cannot be used from an agent session");
+          const reqProvider = option("--provider", null);
+          if (reqProvider && !roleProviders(config, sub).includes(reqProvider)) {
+            fail(`provider "${reqProvider}" is not allowed for role ${sub} in the active profile`);
+          }
+          if (option("--model", null)) fail("--model override is maintainer-only from an agent session");
+        }
         const job = startJob({
           role: sub, target: rest[0] ?? null, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", null),
           provider: option("--provider", null), model: option("--model", null), effort, force: flag("--force"),
           by: option("--by", os.userInfo().username), snapshot: readSnapshot(dir),
         });
+        if (fromAgent) {
+          const auth = engineTick.authorizeAgentCreation({ config, repo: repoSlug(config.root) }, {
+            role: job.role,
+            ref: { issue: job.issue, pr: job.pr },
+            job,
+            priorRuns: listEngineRuns(dir),
+          });
+          if (!auth.allowed) fail(`cannot start ${job.role}: ${auth.reason} (maintainer approval required)`);
+        }
         const queued = queueStart(dir, job);
         if (flag("--json")) return console.log(JSON.stringify(queued, null, 2));
         return console.log(queued.added
@@ -1438,7 +1474,7 @@ async function main() {
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
       const runs = listEngineRuns(dir);
-      const live = runs.filter((r) => ACTIVE_STATES.includes(r.state));
+      const live = runs.filter((r) => ACTIVE_STATES.includes(r.state) || r.state === "suspended" || r.state === "awaiting_approval");
       const attention = attentionRuns(runs);
       const store = configStore(config.root);
       const gates = runtimeGates(store);
@@ -1448,20 +1484,23 @@ async function main() {
       } catch {}
       const off = dispatchPause
         ? {
-            state: !dispatchPause.hard && live.length > 0 ? "draining" : "off",
+            state: dispatchPause.noNew ? "no-new" : !dispatchPause.hard && live.length > 0 ? "draining" : "off",
             since: dispatchPause.at,
             by: dispatchPause.by,
             reason: dispatchPause.reason ?? null,
             hard: Boolean(dispatchPause.hard),
+            noNew: Boolean(dispatchPause.noNew),
             until: dispatchPause.until ?? null,
             drainingRuns: !dispatchPause.hard ? live.length : 0,
             stopped: Array.isArray(dispatchPause.stopped) ? dispatchPause.stopped : [],
           }
         : { state: "on", stopped: [] };
       const dispatchLine = dispatchPause
-        ? off.state === "draining"
-          ? `dispatch: draining (${live.length} ${live.length === 1 ? "run" : "runs"} left, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
-          : `dispatch: off since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.hard ? " (hard off)" : ""}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""}`
+        ? off.state === "no-new"
+          ? `dispatch: no new work (finishing in-flight${live.length ? `, ${live.length} ${live.length === 1 ? "run" : "runs"} active` : ""}, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
+          : off.state === "draining"
+            ? `dispatch: draining (${live.length} ${live.length === 1 ? "run" : "runs"} left, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
+            : `dispatch: off since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.hard ? " (hard off)" : ""}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""}`
         : gates.paused.all
           ? `dispatch: ${gates.paused.all}`
           : null;
@@ -1548,13 +1587,25 @@ async function main() {
       const note = option("--note", null);
       const [id, choice] = positional(1);
       if (!id || !choice) fail("decide <id> <option> [--note <text>] | decide list [--all] [--json]");
+      const fromAgent = Boolean(process.env.PASEO_AGENT_ID);
       // Who answered: the overseer agent inside Paseo, else the person at the shell.
-      const by = option("--by", process.env.PASEO_AGENT_ID ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
+      const by = option("--by", fromAgent ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
+      const existing = engineDecisions.readDecision(dir, id);
+      if (existing?.maintainerOnly) {
+        if (fromAgent) fail(`decision ${id} is maintainer-only and cannot be answered from an agent session`);
+        let maintainers = [];
+        try {
+          maintainers = ctx().config?.maintainers ?? [];
+        } catch {}
+        if (maintainers.length && !isMaintainer(by, maintainers)) {
+          fail(`decision ${id} is maintainer-only: "${by}" is not in configured maintainers (${maintainers.join(", ")})`);
+        }
+      }
       try {
-        const d = engineDecisions.decide(dir, id, choice, { note, by });
+        const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent });
         return console.log(`${d.id}: ${d.answer.option}${d.answer.note ? ` (${d.answer.note})` : ""}; the engine applies it on its next tick`);
       } catch (e) {
-        if (["NO_DECISION", "ANSWERED", "BAD_OPTION"].includes(e.code)) fail(e.message);
+        if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "MAINTAINER_ONLY"].includes(e.code)) fail(e.message);
         throw e;
       }
     }
@@ -1591,6 +1642,18 @@ async function main() {
           snapshotMaxAgeMs = sec * 1000;
         }
         const { config, gh } = ctx();
+        // Engine reads use the GitHub App's installation token when identity: app, keeping the maintainer's personal
+        // GraphQL quota for personal actions (approve, Move).
+        let readGh = gh;
+        let readIdentity = "user";
+        if (config.identity === "app") {
+          try {
+            readGh = await botGh(config);
+            readIdentity = "app";
+          } catch (e) {
+            console.error(`warning: could not mint GitHub App token for engine reads (${String(e?.message || e).split("\n")[0]}); falling back to user gh`);
+          }
+        }
         const dir = stateDir(primaryRoot(config.root));
         // --paseo: start admitted work as Paseo agents over the engine's own daemon connection (the board's engine
         // host runs every tick this way); without it the tick starts nothing.
@@ -1605,7 +1668,7 @@ async function main() {
         }
         let r;
         try {
-          r = await engineTick(cliEngine(config, gh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null }));
+          r = await engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null }));
         } finally {
           await paseo?.close();
         }
@@ -1765,7 +1828,7 @@ async function main() {
     }
     case "audit": {
       const { config, gh } = ctx();
-      return audit(config, gh, { dryRun: flag("--dry-run") }).forEach((l) => console.log(l));
+      return audit(config, gh, { dryRun: flag("--dry-run"), fix: flag("--fix"), dir: stateDir(primaryRoot(config.root)) }).forEach((l) => console.log(l));
     }
     case "report": {
       if (["parse", "template"].includes(sub)) return reportCommand(sub);

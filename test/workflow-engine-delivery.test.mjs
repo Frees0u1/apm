@@ -337,7 +337,7 @@ test("publisher: target, archive policy, trimming and the bot identity", async (
   assert.equal(typeof e.publisher, "function");
 });
 
-test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and lost, then retried", async (t) => {
+test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and lost, then opens a maintainer-only agent-create decision", async (t) => {
   const s = setup(t);
   s.engine.config = { ...config, verifier: { timeoutMinutes: 5 } };
   const r = await verifierRun(s);
@@ -350,7 +350,8 @@ test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and 
   assert.equal(got.state, "lost");
   assert.equal(got.note, "timed out after 5 min");
   assert.equal(s.mem.byRun(r.run).archived, true);
-  assert.equal(got.routed.next, "retry");
+  assert.equal(got.routed.next, "decision");
+  assert.equal(s.mem.agents.size, 1, "no replacement verifier created without maintainer approval");
   // Other roles have no such timeout; the default is 20 minutes.
   s.engine.config = config;
   const v2 = await verifierRun(s, "v2");
@@ -413,8 +414,15 @@ test("publisher: an implementer's needs-user or failed moves its open issue to B
   gh.setState = (n, states, to) => moved.push([n, to, states.includes("PendingPick")]);
   const pub = makePublisher({ config, gh });
   const run = (issue, status, role = "implementer") => ({ run: `r${issue}${status}`, role, ref: { issue, pr: null }, result: { v: 1, role, issue, pr: null, status, next: status === "failed" ? "retry" : "maintainer", summary: "s", needs: status === "needs-user" ? "apm-flow doctor failed; run the apm-setup skill" : null }, delivery: { text: "" } });
-  assert.equal((await pub(run(171, "needs-user"))).state, "Blocked");
+  const blocked = await pub(run(171, "needs-user"));
+  assert.equal(blocked.state, "Blocked");
+  assert.equal(blocked.blockedComment, "posted", "the engine marks the Blocked period it opened");
   assert.deepEqual(moved, [[171, "Blocked", true]]);
+  const marker = gh.issueItems(171).find((i) => i.body.includes("apm:engine-blocked"));
+  assert.ok(marker, "an engine-marker comment is posted on the issue");
+  assert.match(marker.body, /^<!-- apm:blocked -->\n<!-- apm:engine-blocked -->\n/);
+  assert.match(marker.body, /\*\*Reason\*\*\n\ns\n/);
+  assert.match(marker.body, /apm-flow doctor failed; run the apm-setup skill/);
   await pub(run(172, "needs-user"));
   await pub(run(173, "failed"));
   await pub({ ...run(171, "needs-user", "verifier"), run: "v171" });
@@ -432,4 +440,79 @@ test("pending review: no verifier starts on a PR a lander is merging or queued t
   assert.equal(pendingReviewJobs(engine, snap, []).length, 1);
   assert.equal(pendingReviewJobs(engine, snap, [{ role: "lander", ref: { pr: 9 }, state: "running" }]).length, 0);
   assert.equal(pendingReviewJobs(engine, snap, [], [{ role: "lander", pr: 9, escalated: true }]).length, 0);
+});
+
+test("collect: AGY assistant-turn quota banner with idle status and null backend errors suspends immediately (#189)", async (t) => {
+  const s = setup(t);
+  s.engine.reportGraceMs = 30_000;
+  const r = await verifierRun(s);
+  runs.updateRun(s.dir, r.run, { provider: "agy:gemini" });
+  s.mem.finish(r.run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h32m.", new Date(s.engine.now()).toISOString());
+  const first = await tick(s.engine);
+  assert.deepEqual(first.collected, [{ run: r.run, to: "suspended", pool: "agy:gemini" }]);
+  const saved = runs.readRun(s.dir, r.run);
+  assert.equal(saved.state, "suspended");
+  assert.equal(saved.delivery?.asks ?? 0, 0);
+  assert.equal(s.mem.sent.length, 0);
+  assert.equal(saved.suspension?.autoResume, true);
+  assert.equal(saved.suspension?.decisionId, undefined);
+});
+
+test("collect: quota-induced failed report is intercepted as suspended rather than published as Blocked (#196)", async (t) => {
+  const gh = fakeGh({ prs: { 30: ghPr(["PendingReview"]) } });
+  const s = setup(t, { publisher: true, gh, prs: [openPr()] });
+  const started = (await tick(s.engine)).started;
+  assert.equal(started.length, 1);
+  const run = started[0].run;
+  s.mem.finish(run, report({ role: "verifier", pr: 30, issue: null, status: "failed", next: "retry", head: HEAD, summary: "You've hit your weekly limit · resets Dec 9 at 12pm" }), new Date(s.engine.now()).toISOString());
+  const t1 = await tick(s.engine);
+  assert.deepEqual(t1.collected, [{ run, to: "suspended", pool: "claude" }]);
+  assert.equal(runs.readRun(s.dir, run).state, "suspended");
+  assert.equal(gh.issueItems(30).length, 0);
+});
+
+test("collect: quota detection still suspends with the quota guard off and no usage report (#189, #196)", async (t) => {
+  // Assistant quota banner, guard off, no usage report at all (the backend reports no usage).
+  {
+    const s = setup(t);
+    s.engine.config = { ...config, quota: { ...config.quota, enabled: false } };
+    s.engine.reportGraceMs = 30_000;
+    s.mem.usage = () => null;
+    assert.equal(fs.existsSync(path.join(s.dir, "usage.json")), false, "no cached usage report");
+    const r = await verifierRun(s);
+    runs.updateRun(s.dir, r.run, { provider: "agy:gemini" });
+    s.mem.finish(r.run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h32m.", new Date(s.engine.now()).toISOString());
+    const first = await tick(s.engine);
+    assert.deepEqual(first.collected, [{ run: r.run, to: "suspended", pool: "agy:gemini" }]);
+    assert.equal(runs.readRun(s.dir, r.run).state, "suspended");
+    assert.equal(s.mem.sent.length, 0);
+  }
+  // Quota `failed` report, guard off, no usage report: suspended, never published as Blocked.
+  {
+    const gh = fakeGh({ prs: { 30: ghPr(["PendingReview"]) } });
+    const s = setup(t, { publisher: true, gh, prs: [openPr()] });
+    s.engine.config = { ...config, quota: { ...config.quota, enabled: false } };
+    s.mem.usage = () => null;
+    assert.equal(fs.existsSync(path.join(s.dir, "usage.json")), false, "no cached usage report");
+    const started = (await tick(s.engine)).started;
+    assert.equal(started.length, 1);
+    const run = started[0].run;
+    s.mem.finish(run, report({ role: "verifier", pr: 30, issue: null, status: "failed", next: "retry", head: HEAD, summary: "You've hit your weekly limit · resets Dec 9 at 12pm" }), new Date(s.engine.now()).toISOString());
+    s.advance(30_000);
+    const t1 = await tick(s.engine);
+    assert.deepEqual(t1.collected, [{ run, to: "suspended", pool: "claude" }]);
+    assert.equal(runs.readRun(s.dir, run).state, "suspended");
+    assert.equal(gh.issueItems(30).length, 0);
+  }
+});
+
+test("collect: stale turns, blockquotes, fenced code, and prose mentioning quota do not trigger false quota suspension", async (t) => {
+  const { assistantQuotaRejection } = await import("../workflow/lib/engine/recovery.mjs");
+  const now = Date.parse("2026-12-08T10:00:00Z");
+  const run = { delivery: { dispatchedAt: "2026-12-08T09:50:00Z", previousTurn: "t0" } };
+  assert.equal(assistantQuotaRejection("agy:gemini", { id: "t0", at: "2026-12-08T09:55:00Z", text: "Individual quota reached. Please upgrade your subscription to increase your limits." }, run, now), null);
+  assert.equal(assistantQuotaRejection("agy:gemini", { id: "t1", at: "2026-12-08T09:45:00Z", text: "Individual quota reached. Please upgrade your subscription to increase your limits." }, run, now), null);
+  assert.equal(assistantQuotaRejection("agy:gemini", { id: "t2", at: "2026-12-08T09:55:00Z", text: "> Individual quota reached. Please upgrade your subscription to increase your limits." }, run, now), null);
+  assert.equal(assistantQuotaRejection("agy:gemini", { id: "t3", at: "2026-12-08T09:55:00Z", text: "```text\nIndividual quota reached. Please upgrade your subscription to increase your limits.\n```" }, run, now), null);
+  assert.equal(assistantQuotaRejection("agy:gemini", { id: "t4", at: "2026-12-08T09:55:00Z", text: "I updated the parser so that the phrase Individual quota reached. Please upgrade your subscription to increase your limits. is handled cleanly in #248." }, run, now), null);
 });

@@ -15,8 +15,10 @@
 import path from "node:path";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { DISPATCH_ROLES } from "../protocol.mjs";
+import { requeueStoppedRuns } from "./control.mjs";
 import { PASEO_PROVIDER } from "./models.mjs";
-import { readJson, writeJson } from "./store.mjs";
+import { listRuns } from "./runs.mjs";
+import { appendEvent, readJson, writeJson } from "./store.mjs";
 
 export const USAGE = "usage.json";
 export const USAGE_MAX_AGE_MS = 60 * 60_000;
@@ -132,19 +134,66 @@ export function syncQuotaPauses(config, store, usage, now = Date.now()) {
   return out;
 }
 
+// Arms and auto-lifts maintainer pauses created with auto-resume on (`autoResumeOnQuota: true`) when observed quota
+// exhaustion recovers. A pause written before the field existed has it empty, and empty counts as off: only a pause
+// the maintainer explicitly armed can lift itself.
+export function syncManualQuotaPauses(engine, usage, now = engine.now?.() ?? Date.now()) {
+  if (!engine.store) return [];
+  const entries = engine.store.runtime({ kind: "pause" });
+  const manual = entries.filter((e) => e.by !== "engine" && e.autoResumeOnQuota === true);
+  if (!manual.length) return [];
+  const rejections = readJson(path.join(engine.dir, "quota-rejections.json"), {});
+  // A suspended run waiting on a human (decisionId set) is parked for a non-quota reason: it never resumes on its
+  // own, so its pool must not veto the pause auto-lift.
+  const suspendedPools = new Set(listRuns(engine.dir, { state: "suspended" }).filter((r) => !r.suspension?.decisionId).map((r) => r.suspension?.pool).filter(Boolean));
+  const engineQuotaPools = new Set(entries.filter((e) => e.by === "engine" && String(e.reason || "").startsWith(QUOTA_REASON)).map((e) => e.provider).filter(Boolean));
+  const activeRejected = new Set(Object.entries(rejections).filter(([, v]) => v?.retryAt > now).map(([k]) => k));
+  const overInUsage = new Set();
+  for (const target of profileProviders(engine.config)) {
+    const s = quotaSettingsFor(engine.config, target);
+    if (s.enabled && quotaCheck(engine.config, usage, target, s.pausePercent, now).over) overInUsage.add(target);
+  }
+  const exhaustedNow = [...new Set([...suspendedPools, ...engineQuotaPools, ...activeRejected, ...overInUsage])];
+  const out = [];
+  for (const entry of manual) {
+    const scopeTargets = entry.provider ? exhaustedNow.filter((t) => t === entry.provider || t.startsWith(`${entry.provider}:`)) : exhaustedNow;
+    const nextTargets = [...new Set([...(entry.quotaTargets || []), ...scopeTargets])];
+    const nextArmed = Boolean(entry.quotaArmed || nextTargets.length > 0);
+    if (nextTargets.length !== (entry.quotaTargets || []).length || nextArmed !== Boolean(entry.quotaArmed)) {
+      engine.store.addRuntime({ ...entry, quotaArmed: nextArmed, quotaTargets: nextTargets }, { replace: (x) => x.id === entry.id });
+    }
+    if (!nextArmed || !nextTargets.length) continue;
+    const allRecovered = nextTargets.every((t) => {
+      if (activeRejected.has(t) || suspendedPools.has(t) || engineQuotaPools.has(t)) return false;
+      const s = quotaSettingsFor(engine.config, t);
+      if (!s.enabled) return true;
+      const c = quotaCheck(engine.config, usage, t, s.pausePercent, now);
+      return !c.over && c.detail !== "usage unknown";
+    });
+    if (!allRecovered) continue;
+    engine.store.removeRuntime((x) => x.id === entry.id, { by: "engine", reason: "quota recovered" });
+    appendEvent(engine.dir, { kind: "engine.auto_resume", pauseId: entry.id, quotaTargets: nextTargets }, now);
+    if (Array.isArray(entry.stopped) && entry.stopped.length) {
+      requeueStoppedRuns(engine.dir, entry.stopped, { by: "engine", now });
+    }
+    out.push({ pauseId: entry.id, quotaTargets: nextTargets });
+  }
+  return out;
+}
+
 // The tick step: read usage from the backend that reports it, cache it, sync the pauses. Without such a backend the
 // cached report (if fresh) still feeds admission, as it does when the backend has no report (a Paseo daemon
 // without the usage RPC). Returns { providers, pauses } or null.
 export async function refreshQuota(engine) {
-  const backend = Object.values(engine.backends || {}).find((b) => typeof b.usage === "function");
-  if (!backend) return null;
   const now = engine.now();
-  const report = await backend.usage();
-  if (!report) return null;
-  const usage = normalizeUsage(report, now);
-  writeUsage(engine.dir, usage);
-  const pauses = syncQuotaPauses(engine.config, engine.store, usage, now);
-  return { providers: Object.keys(usage.providers), pauses };
+  const backend = Object.values(engine.backends || {}).find((b) => typeof b.usage === "function");
+  const report = backend ? await backend.usage() : null;
+  const usage = report ? normalizeUsage(report, now) : readUsage(engine.dir);
+  if (report) writeUsage(engine.dir, usage);
+  const pauses = usage ? syncQuotaPauses(engine.config, engine.store, usage, now) : [];
+  const autoResumed = syncManualQuotaPauses(engine, usage, now);
+  if (!report && !autoResumed.length) return null;
+  return { providers: usage ? Object.keys(usage.providers) : [], pauses, ...(autoResumed.length ? { autoResumed } : {}) };
 }
 
 // One line per provider of the profile, for `apm-flow quota` and `overseer start`.

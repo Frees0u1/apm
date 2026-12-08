@@ -139,6 +139,10 @@ test("panel view: the header's states (running, draining, paused, off, error, ov
   assert.deepEqual(engineHeader(status({ runtime: [pause] }), NOW), { state: "draining", line: "draining: 1 run left · by alice" });
   assert.equal(engineHeader(status({ runs: [], runtime: [pause] }), NOW).state, "stopped");
   assert.match(engineHeader(status({ runs: [], runtime: [{ ...pause, reason: "before release" }] }), NOW).line, /off since .* by alice · before release/);
+  // No-new-work drain shows no-new state whether runs are active or 0.
+  const noNew = { id: "pause-0", kind: "pause" as const, at: iso(0), by: "alice", drain: false, noNew: true, reason: "wind down" };
+  assert.deepEqual(engineHeader(status({ runtime: [noNew] }), NOW), { state: "no-new", line: "no new work: finishing in-flight · 1 run active · by alice · wind down" });
+  assert.deepEqual(engineHeader(status({ runs: [], runtime: [noNew] }), NOW), { state: "no-new", line: "no new work: finishing in-flight · by alice · wind down" });
   // Hard off shows off immediately with stopped-run count.
   const hard = { id: "pause-2", kind: "pause" as const, at: iso(0), by: "alice", drain: false, hard: true, reason: "freeze", stopped: [{ run: "r1", role: "implementer", issue: 12 }] };
   assert.equal(engineHeader(status({ runs: [], runtime: [hard] }), NOW).state, "stopped");
@@ -154,11 +158,13 @@ test("apm server: pause supports drain, stop now (--now), and resume with restar
   const f = fakes();
   const apm = createApm(f.deps);
   await apm.pause("acme/widgets", { pause: true, reason: "before release" });
+  await apm.pause("acme/widgets", { pause: true, noNew: true, reason: "wind down" });
   await apm.pause("acme/widgets", { pause: true, now: true, reason: "freeze" });
   await apm.pause("acme/widgets", { pause: false, restartStopped: true, dropRuns: ["r2"] });
   await apm.pause("acme/widgets", { pause: false, restartStopped: false });
   assert.deepEqual(f.calls.map((c) => c.args), [
     ["pause", "--reason", "before release", "--by", "alice"],
+    ["pause", "--no-new", "--reason", "wind down", "--by", "alice"],
     ["pause", "--now", "--reason", "freeze", "--by", "alice"],
     ["resume", "--restart-stopped", "--drop", "r2", "--by", "alice"],
     ["resume", "--drop-stopped", "--by", "alice"],

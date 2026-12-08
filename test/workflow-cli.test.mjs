@@ -107,3 +107,30 @@ test("cli: overseer start claims and prints the session's facts in one call; che
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test("cli: decide answers a maintainer-only decision as a listed maintainer, and refuses anyone else by name", async () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
+  try {
+    spawnSync("git", ["init", "-q"], { cwd: repo });
+    spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/gadgets.git"], { cwd: repo });
+    fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
+    fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]"));
+    useLocalProfile(repo);
+    const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    delete env.PASEO_AGENT_ID;
+    const run = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env });
+    const dir = run("state").stdout.trim();
+    const { requestDecision } = await import("../workflow/lib/engine/decisions.mjs");
+    const ask = (key) => requestDecision(dir, { key, question: "Create a replacement agent?", options: [{ id: "approve-create-agent", label: "Approve new agent" }, { id: "cancel", label: "Cancel" }], maintainerOnly: true });
+    ask("run:x:agent-create");
+    const ok = run("decide", "d-1", "approve-create-agent", "--by", "alice");
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /d-1: approve-create-agent/);
+    ask("run:y:agent-create");
+    const refused = run("decide", "d-2", "approve-create-agent", "--by", "mallory");
+    assert.equal(refused.status, 2);
+    assert.match(refused.stderr, /not in configured maintainers/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

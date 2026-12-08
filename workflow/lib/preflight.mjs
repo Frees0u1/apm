@@ -81,6 +81,24 @@ export function policiesCheck(config, root) {
   return check("policies", !problems.length, problems.length ? problems.join("; ") : `every role compiles for ${providers.join(", ") || "no provider"}`, "fix permissions.policies in your local profile (apm-flow profile set; workflow/spec/permissions.md)");
 }
 
+export const GITHUB_RATE_LIMIT_WARN = 500;
+
+export function githubRateLimitCheck(dir, now = Date.now(), threshold = GITHUB_RATE_LIMIT_WARN) {
+  const h = readHealth(dir);
+  const backoff = h?.rateLimitBackoff;
+  if (backoff?.until && Date.parse(backoff.until) > now) {
+    return check("github.quota", false, `rate limited until ${backoff.until}`, "wait for the GitHub GraphQL window to reset, or switch identity to app (apm-flow identity guide)", "warn");
+  }
+  const rl = h?.rateLimit;
+  if (!rl || typeof rl.remaining !== "number") return null;
+  const who = rl.identity ? ` (${rl.identity})` : "";
+  const reset = rl.resetAt ? `, resets ${rl.resetAt}` : "";
+  if (rl.remaining < threshold) {
+    return check("github.quota", false, `GraphQL budget low: ${rl.remaining}/${rl.limit}${who}${reset}`, "reduce polling or wait for the GitHub GraphQL window to reset", "warn");
+  }
+  return check("github.quota", true, `${rl.remaining}/${rl.limit} GraphQL${who}${reset}`);
+}
+
 export function engineCheck(dir, now = Date.now()) {
   const h = readHealth(dir);
   if (!h) return check("engine", false, "the engine has not ticked in this repository yet", "start Paseo with the APM plugin enabled (paseo plugin ls), or run apm-flow engine tick once", "warn");
@@ -93,12 +111,14 @@ export function preflightChecks({ config, root = config.root, dir, probe, now = 
   const read = probe.read || ((f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null));
   const ident = identityChecks(config, probe, { offline: true, root });
   const bad = ident.filter((r) => !r.ok && r.level === "error");
+  const rlCheck = githubRateLimitCheck(dir, now);
   return [
     check("preflight.identity", !bad.length, bad.length ? bad.map((r) => r.detail).join("; ") : `identity ${config.identity}`, bad[0]?.fix ?? null),
     paseoVersionCheck(probe.run),
     hooksCheck(staleHooks(hookSettingsFiles(root, home), read, probe.exists, root)),
     policiesCheck(config, root),
     engineCheck(dir, now),
+    ...(rlCheck ? [rlCheck] : []),
   ];
 }
 

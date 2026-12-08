@@ -47,7 +47,7 @@ export function createEngineHost(deps: EngineHostDeps) {
   const syncMs = deps.syncMs ?? 60_000;
   const brokerMs = deps.brokerMs ?? 50;
   const brokering = new Map<string, { timer: unknown; again: boolean; running: boolean }>();
-  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean }>();
+  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; lastLoggedError: string | null; repeatCount: number }>();
   let syncTimer: unknown = null;
   let stopped = true;
 
@@ -83,7 +83,24 @@ export function createEngineHost(deps: EngineHostDeps) {
     } finally {
       r.running = false;
     }
-    if (r.error) deps.log(`engine ${repo}: ${r.error}`);
+    if (r.error) {
+      if (r.error === r.lastLoggedError) {
+        r.repeatCount += 1;
+      } else {
+        if (r.lastLoggedError && r.repeatCount > 1) {
+          deps.log(`engine ${repo}: previous error repeated ${r.repeatCount} times: ${r.lastLoggedError}`);
+        }
+        deps.log(`engine ${repo}: ${r.error}`);
+        r.lastLoggedError = r.error;
+        r.repeatCount = 1;
+      }
+    } else if (r.lastLoggedError) {
+      if (r.repeatCount > 1) {
+        deps.log(`engine ${repo}: recovered (previous error repeated ${r.repeatCount} times): ${r.lastLoggedError}`);
+      }
+      r.lastLoggedError = null;
+      r.repeatCount = 0;
+    }
     if (!repos.has(repo)) return;
     schedule(r, r.again ? nudgeMs : interval);
     r.again = false;
@@ -107,7 +124,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     }
     for (const repo of list) {
       if (repos.has(repo)) continue;
-      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true };
+      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true, lastLoggedError: null as string | null, repeatCount: 0 };
       repos.set(repo, r);
       schedule(r, 0);
     }
