@@ -94,8 +94,10 @@ test("admit: provider policy, quota fallback, a named provider is never swapped,
 test("admit: an unsized implementer waits for the sizing decision; revise, sized, mode-labeled and default-m pass", () => {
   const unsized = { labels: [], body: "" };
   assert.match(admit({ role: "implementer", issue: 12 }, ctxOf({ issue: unsized })).reasons.join(), /unsized: #12 has no Size label \(waiting for sizing decision\)/);
-  // A revise is already sized work on a PR; a size or mode label decides the model.
+  // Follow-up work is never stranded behind sizing: a revise, continuation or retry passes unsized.
   assert.equal(admit({ role: "implementer", issue: 12, pr: 30, phase: "revise" }, ctxOf({ issue: unsized })).ok, true);
+  assert.equal(admit({ role: "implementer", issue: 12, continuation: true }, ctxOf({ issue: unsized })).ok, true);
+  assert.equal(admit({ role: "implementer", issue: 12, attempt: 2 }, ctxOf({ issue: unsized })).ok, true);
   assert.equal(admit({ role: "implementer", issue: 12 }, ctxOf({ issue: { labels: ["Size:S"], body: "" } })).ok, true);
   assert.equal(admit({ role: "implementer", issue: 12 }, ctxOf({ issue: { labels: ["Explore"], body: "" } })).ok, true);
   // Manual alone neither sizes nor dispatches.

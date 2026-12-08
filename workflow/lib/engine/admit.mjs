@@ -85,7 +85,9 @@ export function admit(job, ctx) {
   if (!force) {
     if (hasManualLabel(ctx.issue)) reasons.push(`manual: #${ctx.issue.number ?? job.issue} is managed manually`);
     else if (hasManualLabel(ctx.pr)) reasons.push(`manual: #${ctx.pr.number ?? job.pr} is managed manually`);
-    if (role === "implementer" && !job.pr && job.phase !== "revise" && (config.dispatch?.unsized ?? "wait") === "wait" && ctx.issue && needsSize(ctx.issue, config.labels || [])) {
+    // Sizing gates the start of new work only: a continuation, retry or resume of started work is never stranded
+    // behind a size the engine only asks for before admission.
+    if (role === "implementer" && !job.pr && job.phase !== "revise" && !job.continuation && (job.attempt ?? 1) <= 1 && (config.dispatch?.unsized ?? "wait") === "wait" && ctx.issue && needsSize(ctx.issue, config.labels || [])) {
       reasons.push(`unsized: #${ctx.issue.number ?? job.issue} has no Size label (waiting for sizing decision)`);
     }
   }

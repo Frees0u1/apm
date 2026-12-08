@@ -232,16 +232,20 @@ test("overseer: the tick starts one idle overseer once creation is approved, and
   assert.equal(t2.overseer.created, true, "the approved overseer starts idle");
   assert.deepEqual(t2.overseer.briefed, []);
   const ovId = mem.list({ labels: { "apm.role": "overseer" } })[0].handle.agentId;
-  const r2 = t2.started.find((s) => s.job.issue === 12).run;
+  // The lost run raises an agent-create decision; once approved, its replacement starts and is lost too.
+  decisions.decide(dir, decisions.openDecisions(dir).find((d) => d.run === r1).id, "approve-create-agent", { by: "alice" });
+  advance(30_000);
+  const r2 = (await tick(engine)).started.find((s) => s.job.issue === 12).run;
   mem.remove(r2);
   advance(30_000);
   mem.agents.get(ovId).status = "idle";
+  const custom = ask(dir, "run:other:needs-user", engine.now());
   const r = await tick(engine);
-  const open = decisions.openDecisions(dir);
-  assert.equal(open.length, 1);
+  const open = decisions.openDecisions(dir).filter((d) => d.key !== "overseer:create");
+  assert.equal(open.length, 2, "the agent-create decision and the custom one");
   assert.equal(r.overseer.created, false, "no second overseer for the decision");
   assert.equal(r.overseer.agentId, ovId);
-  assert.deepEqual(r.overseer.briefed, [open[0].id]);
+  assert.deepEqual(r.overseer.briefed, [custom.id], "only the overseer-notified decision is briefed");
   assert.equal(mem.list({ labels: { "apm.role": "overseer" } }).length, 1);
 });
 
