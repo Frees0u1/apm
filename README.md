@@ -86,6 +86,4 @@ Install and upgrade from a release tag (a directory install is for developing th
 | Design review and Figma | [Design review](docs/figma-design-review.md) |
 | Feedback, development and releases | [Development](docs/development.md) |
 
-Formal releases use plain `0.6.x` versions by default. Only the repository owner can authorize the next minor. CI and the Release workflow verify that the board installs from Git and reaches `running` before a release is tagged. Builds after a release tag include a commit hash.
-
-When contributing a user-visible change, update both READMEs, the relevant docs and spec, and the changelog in the same PR. See [Contributing](CONTRIBUTING.md), [agent instructions](AGENTS.md) and [Security](SECURITY.md).
+See [Contributing](CONTRIBUTING.md), [agent instructions](AGENTS.md) and [Security](SECURITY.md).

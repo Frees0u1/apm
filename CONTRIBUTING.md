@@ -26,7 +26,7 @@ This repository uses its own workflow ([.github/apm.example.yml](.github/apm.exa
 
 ## Changing a skill safely
 
-Skills and the verifier agent are installed into other people's agents, so a change there is a release-level change.
+Skills and the verifier agent are installed into other people's agents. Users pick up changes with `apm-flow skills update`, and doctor tells them when they need to.
 
 1. Edit the source in `skills/<name>/SKILL.md` or `agents/<name>.md`. Never add `metadata.version`; `skills install` stamps it.
 2. Keep the wording provider-neutral. Use `[<agent>]`, never a literal prefix, and put provider details into the adapter table in `workflow/lib/providers.mjs`.
@@ -34,13 +34,12 @@ Skills and the verifier agent are installed into other people's agents, so a cha
 4. Mention every new `apm-flow` command in `CLI_COMMANDS` (`workflow/lib/lint.mjs`) and the help text.
 5. Run `node bin/apm-flow.mjs lint` and `npm test`.
 6. Try it: `apm-flow skills install --provider <name> --scope project` in a scratch repository, then `apm-flow doctor`.
-7. Update the relevant page in `docs/` and `workflow/spec/` for anything a user sees (commands, flags, config keys, skill behavior, the workflow, CI, install, release) in the same pull request. Keep `README.md` and `README.zh-CN.md` concise — update them only when top-level capabilities, quick-start/installation, or an existing statement in the README changes.
-8. Add a CHANGELOG entry under "Unreleased". Users pick the change up with `apm-flow skills update`, and doctor tells them when they need to.
+7. Update the relevant page in `docs/` and `workflow/spec/` for anything a user sees (commands, flags, config keys, skill behavior, the workflow, CI, install, release) in the same pull request.
 
 ## Release
 
-**Builds from `main`.** The tagged release commit packs as its plain release version. Later commits pack as `<major>.<minor>.<x>-<short hash>`, for example `0.6.13-0211f54`, where `x` counts commits since the release tag. The pack step stamps a copy. `apm-flow version`, installed skills and doctor report that build version.
+**Builds from `main`.** After CI passes on an ordinary merge, it publishes a GitHub prerelease tagged `vX.Y.Z.<github.run_number>.<short-hash>`, for example `v1.2.4.128.0211f54`. Its npm archive uses the SemVer version `1.2.4-ci.128.g0211f54`. See [Development](docs/development.md#release) for installation details.
 
-**Choose the version.** Default to the next patch in the latest released series, starting from `0.6.0`. Only the repository owner can authorize the next minor by approving the release PR with the exact review body `/release-minor X.Y.0` (for example `/release-minor 0.7.0`). This approval must cover the proposed release head under the usual landing rules.
+**Choose the version.** For an explicitly requested formal release, default to the next patch in the latest released series, starting from `0.6.0`. Reserve the next minor for substantial changes. Only the repository owner can authorize it by approving the release PR with the exact review body `/release-minor X.Y.0` (for example `/release-minor 0.7.0`). This approval must cover the proposed release head under the usual landing rules.
 
-In one PR, bump `version` in `package.json` (SemVer, `npm version <x.y.z> --no-git-tag-version`) and move the CHANGELOG entries under a new `## [<version>] - <date>` heading. When it merges, the Release workflow tags `v<version>` on that commit and publishes a GitHub Release with that CHANGELOG section; it fails if the section is missing, and skips a version already released (run it by hand from the Actions tab to retry). Never tag by hand. There is no npm publish; users install with `npm i -g github:<owner>/apm#v<version>`.
+In the release PR, bump the npm version with `npm version <x.y.z> --no-git-tag-version` and summarize notable changes since the last formal release in `CHANGELOG.md` under `## [<version>] - <date>`. Include any existing Unreleased notes in that section and review both READMEs for concise updates to capabilities, quick start or installation. Ordinary PRs leave these files out of their release checklist. When the release PR merges, the Release workflow tags `v<version>` on that commit and publishes a GitHub Release with that CHANGELOG section. The section is required. Rerun the workflow from Actions to retry. Never tag by hand. Users install with `npm i -g github:<owner>/apm#v<version>`.
