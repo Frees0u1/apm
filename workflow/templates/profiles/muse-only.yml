@@ -1,0 +1,13 @@
+# Recommended profile "muse-only": every role on Muse, with the quota guard on. No other provider receives work.
+dispatch:
+  provider: muse
+  providers: [muse]
+  roles: {}
+  maxImplementers: 2
+quota:
+  enabled: true
+  pausePercent: 90
+  startWorkPercent: 75
+review:
+  providers: [muse]
+  maxReviewers: 1

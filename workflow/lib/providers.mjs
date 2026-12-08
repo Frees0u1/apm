@@ -147,6 +147,25 @@ export const PROVIDERS = {
     },
     skillsDir: { user: () => path.join(home(), ".gemini", "skills"), project: ".gemini/skills" },
   },
+  muse: {
+    // Muse Code (`muse exec`): Meta's automation posture — approvals off with the OS sandbox on — and the
+    // workspace trusted, without which project skills are skipped. `--yolo` (approval and sandbox off) is an
+    // explicit opt-in in the profile, never a default. Tiers mirror Claude's: Ember is priced like Haiku 5.5,
+    // Spark 1.3 is the coding workhorse like Sonnet, Wonder is the flagship like Opus.
+    command: ["muse", "exec", "--model={model}", "--effort={effort}", "--disable-approval", "--trust-workspace", "{prompt}"],
+    tiers: { light: "muse-ember-1.0", standard: "muse-spark-1.3", deep: "muse-wonder-1.0" },
+    // Unsized work (no Size label) runs as M: medium effort, not the deepest setting. Size picks the model list,
+    // efforts picks the reasoning depth.
+    models: { S: "standard", M: ["standard", "deep"], L: "deep", Design: "deep", default: "M" },
+    roles: { verifier: "standard", lander: "light" },
+    efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
+    review: {
+      skill: null,
+      command: ["muse", "exec", "--model={model}", "--effort={effort}", "--disable-approval", "--trust-workspace", "Review the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done."],
+    },
+    // Muse reads skills from .agents/skills (repository) and ~/.agents/skills (user), like Codex.
+    skillsDir: { user: () => path.join(home(), ".agents", "skills"), project: ".agents/skills" },
+  },
 };
 
 export const providerNames = (config = { providers: {} }) => [...new Set([...Object.keys(PROVIDERS), ...Object.keys(config.providers || {})])];
