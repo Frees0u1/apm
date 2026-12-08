@@ -66,6 +66,11 @@ test("local provider profiles are shared by worktrees and isolated from other cl
   for (const rule of ["Bash(git push:*)", "Bash(gh pr create:*)", "Bash(npm test:*)", "Bash(apm-flow pr-label:*)"]) assert.ok(claude.permissions.allow.includes(rule), rule);
   assert.ok(!claude.permissions.allow.includes("Bash(gh pr merge:*)"));
   assert.equal(JSON.parse(fs.readFileSync(apm(repo, "init", "codex", "--example"))).networkAccess, true);
+  // Muse's example profile is compiled from the implement policy too: network on, sandbox off (its .git is read-only).
+  assert.deepEqual(JSON.parse(fs.readFileSync(apm(other, "init", "muse", "--example"))), { sandboxNetwork: "enabled", disableSandbox: true });
+  fs.copyFileSync(path.join(bin, "claude"), path.join(bin, "muse"));
+  fs.chmodSync(path.join(bin, "muse"), 0o700);
+  assert.deepEqual(JSON.parse(apm(other, "run", "muse", "--", "exec", "--disable-approval", "go")), ["exec", "--disable-sandbox", "--disable-approval", "go"]);
 
   fs.writeFileSync(agy, JSON.stringify({ roles: { implementer: { allow: ["command(npm run apm-local-test)"], deny: ["command(git push)"] } } }));
   const agyModule = new URL("../workflow/lib/agysettings.mjs", import.meta.url).href;
@@ -115,4 +120,13 @@ test("provider options preserve sandbox mode and explicit overrides", () => {
   const codebuddyProfile = readPermissions(root, "codebuddy", () => '{"permissions":{"allow":["Bash(npm test:*)"]}}');
   assert.deepEqual(applyLocalPermissions(codebuddy, "codebuddy", codebuddyProfile), ["codebuddy", "--settings", codebuddyProfile.file, ...codebuddy.slice(1)]);
   assert.equal(applyLocalPermissions(codebuddy, "codebuddy", { ...codebuddyProfile, settings: { permissions: { allow: [] } } }), codebuddy);
+
+  const muse = ["muse", "exec", "--disable-approval", "--trust-workspace", "implement"];
+  const museProfile = readPermissions(root, "muse", () => '{"sandboxNetwork":"enabled"}');
+  assert.deepEqual(applyLocalPermissions(muse, "muse", museProfile), ["muse", "exec", "--sandbox-network", "enabled", ...muse.slice(2)]);
+  const museOff = readPermissions(root, "muse", () => '{"disableSandbox":true}');
+  assert.deepEqual(applyLocalPermissions(muse, "muse", museOff), ["muse", "exec", "--disable-sandbox", ...muse.slice(2)]);
+  const museExplicit = ["muse", "exec", "--sandbox-network", "restricted", "implement"];
+  assert.equal(applyLocalPermissions(museExplicit, "muse", museProfile), museExplicit);
+  assert.throws(() => readPermissions(root, "muse", () => '{"sandboxNetwork":"off"}'), (err) => err.message.includes("sandboxNetwork"));
 });

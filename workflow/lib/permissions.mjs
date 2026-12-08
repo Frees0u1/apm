@@ -6,8 +6,8 @@ import { gitCommonDir } from "./config.mjs";
 import { exampleProfile } from "./policy.mjs";
 import { isUnsandboxed } from "./providers.mjs";
 
-export const PERMISSION_PROVIDERS = ["agy", "claude", "codex", "codebuddy"];
-const native = { claude: "claude", codex: "codex", codebuddy: "codebuddy" };
+export const PERMISSION_PROVIDERS = ["agy", "claude", "codex", "codebuddy", "muse"];
+const native = { claude: "claude", codex: "codex", codebuddy: "codebuddy", muse: "muse" };
 export const AGY_LOCAL_ROLES = ["implementer", "lander"];
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -59,14 +59,17 @@ export function readPermissions(root, provider, read = readFile) {
     Object.entries(value).every(([key, rules]) => keys.includes(key) && isRuleList(rules));
   const valid = isObject(settings) && (provider === "codex"
     ? Object.entries(settings).every(([key, value]) => booleanKeys.includes(key) && typeof value === "boolean")
-    : Object.keys(settings).length === 1 && (provider === "agy"
-      ? isObject(settings.roles) && Object.entries(settings.roles).every(([role, value]) =>
-        AGY_LOCAL_ROLES.includes(role) && lists(value, ["allow", "deny"]))
-      : lists(settings.permissions, ["allow", "deny", "ask"])));
+    : provider === "muse"
+      ? Object.entries(settings).every(([key, value]) => (key === "sandboxNetwork" && ["enabled", "unrestricted", "proxy-only", "restricted"].includes(value)) || (key === "disableSandbox" && typeof value === "boolean"))
+      : Object.keys(settings).length === 1 && (provider === "agy"
+        ? isObject(settings.roles) && Object.entries(settings.roles).every(([role, value]) =>
+          AGY_LOCAL_ROLES.includes(role) && lists(value, ["allow", "deny"]))
+        : lists(settings.permissions, ["allow", "deny", "ask"])));
   if (!valid) {
     const expected = provider === "codex" ? "networkAccess and allowGitMetadata booleans"
-      : provider === "agy" ? "roles.implementer or roles.lander with allow or deny lists of strings"
-        : "permissions with allow, deny or ask lists of strings";
+      : provider === "muse" ? "a sandboxNetwork mode (enabled, unrestricted, proxy-only or restricted) and a disableSandbox boolean"
+        : provider === "agy" ? "roles.implementer or roles.lander with allow or deny lists of strings"
+          : "permissions with allow, deny or ask lists of strings";
     throw new Error(`${location.file}: expected ${expected}`);
   }
   return { ...location, settings };
@@ -97,13 +100,23 @@ export function supportsLocalPermissions(command, provider) {
     const exec = options.indexOf("exec");
     return exec > 0 && options[exec + 1] !== "review" && hasValue(options, ["--sandbox", "-s"], "workspace-write");
   }
+  if (provider === "muse") {
+    // Only a headless `muse exec` run without its own sandbox flags takes the profile's.
+    return options.includes("exec") && !hasOption(options, ["--sandbox-network", "--permission-profile", "--disable-sandbox", "--yolo"]);
+  }
   return !hasOption(options, ["--settings"]);
 }
 
 export function applyLocalPermissions(command, provider, profile) {
   if (!profile || !supportsLocalPermissions(command, provider)) return command;
   const args = [];
-  if (provider !== "codex") {
+  if (provider === "muse") {
+    if (profile.settings.disableSandbox) args.push("--disable-sandbox");
+    else if (profile.settings.sandboxNetwork) args.push("--sandbox-network", profile.settings.sandboxNetwork);
+    // Muse takes its safety flags after the `exec` subcommand, not as root options.
+    const exec = command.indexOf("exec");
+    return args.length && exec > 0 ? [...command.slice(0, exec + 1), ...args, ...command.slice(exec + 1)] : command;
+  } else if (provider !== "codex") {
     if (Object.values(profile.settings.permissions).some((rules) => rules.length)) args.push("--settings", profile.file);
   } else {
     if (Object.hasOwn(profile.settings, "networkAccess")) args.push("-c", `sandbox_workspace_write.network_access=${profile.settings.networkAccess}`);

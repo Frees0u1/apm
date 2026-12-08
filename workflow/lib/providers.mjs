@@ -149,8 +149,10 @@ export const PROVIDERS = {
   },
   muse: {
     // Muse Code (`muse exec`): Meta's automation posture — approvals off with the OS sandbox on — and the
-    // workspace trusted, without which project skills are skipped. `--yolo` (approval and sandbox off) is an
-    // explicit opt-in in the profile, never a default. Tiers mirror Claude's: Ember is priced like Haiku 5.5,
+    // workspace trusted, without which project skills are skipped. The role's compiled sandbox flags
+    // (policy.mjs) and the local profile (`apm-flow permissions init muse`) set the sandbox per role; the
+    // sandbox refuses writes outside the worktree, so APM state writes need the profile's disableSandbox
+    // opt-in, and `--yolo` (approval and sandbox off) stays an explicit opt-in, never a default. Tiers mirror Claude's: Ember is priced like Haiku 5.5,
     // Spark 1.3 is the coding workhorse like Sonnet, Wonder is the flagship like Opus.
     command: ["muse", "exec", "--model={model}", "--effort={effort}", "--disable-approval", "--trust-workspace", "{prompt}"],
     tiers: { light: "muse-ember-1.0", standard: "muse-spark-1.3", deep: "muse-wonder-1.0" },
@@ -309,5 +311,15 @@ export const HEADLESS_ACCESS = {
     // The section runs up to the next header line; values such as `writable_roots = [...]` may contain brackets.
     const section = /^\[sandbox_workspace_write\][ \t]*(?:#.*)?$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(config)?.[1] ?? "";
     return (local.networkAccess ?? /^\s*network_access\s*=\s*true\b/m.test(section)) ? [] : ["the workspace-write sandbox has no network, so push and gh fail (networkAccess: true in the local profile, or [sandbox_workspace_write] network_access = true in Codex settings)"];
+  },
+  muse(read, root, local = {}) {
+    // Muse's sandbox fails at the OS level, before any approval or broker decision. In-worktree git and gh
+    // work through it, but writes outside the worktree (the APM state directory, the local profiles) are refused,
+    // so an agent-run `apm-flow` command that writes state fails instead of asking the broker.
+    if (local.disableSandbox) return [];
+    return [
+      ...(local.sandboxNetwork === "restricted" ? ["the sandbox network is restricted, so `gh` and `git push` fail (sandboxNetwork: \"enabled\" in the local profile)"] : []),
+      "the sandbox keeps the filesystem outside the worktree read-only, so APM state writes (~/.local/state/apm) and other outside-worktree writes fail (disableSandbox: true in the local profile; never a kit default)",
+    ];
   },
 };

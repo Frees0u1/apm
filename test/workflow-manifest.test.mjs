@@ -101,6 +101,10 @@ test("compile: codex gets sandbox arguments, agy action rules; a profile overrid
   assert.match(compile({ permissions: { policies: { read: ["read", "fly"] } } }, "planner", "claude", vars).problems.join(), /unknown capabilities: fly/);
   assert.match(compile({}, "implementer", "gemini", vars).problems.join(), /no compiler for provider "gemini"/);
   assert.deepEqual(policyProblems({}, ["claude", "codebuddy", "codex", "agy"], vars), []);
+  // Muse compiles to sandbox flags: read-only roles get the read-only profile, network follows the gh/push caps.
+  assert.deepEqual(compile({}, "planner", "muse", vars).args, ["--disable-write", "--sandbox-network", "enabled"]);
+  assert.deepEqual(compile({}, "implementer", "muse", vars).args, ["--sandbox-network", "enabled"]);
+  assert.deepEqual(policyProblems({}, ["muse"], vars), []);
   assert.match(policyProblems({ permissions: { policies: { land: ["merge", "nope"] } } }, ["claude"], vars).join(), /lander on claude: policy land names unknown capabilities: nope/);
   assert.equal(isWildcard("Bash(*)"), true);
   assert.equal(isWildcard("command(*)"), true);
@@ -116,6 +120,7 @@ test("generated templates: the kit's agy rules and the example profiles come fro
   assert.ok(exampleProfile("claude").permissions.allow.every((r) => r.startsWith("Bash(")));
   assert.ok(exampleProfile("codebuddy").permissions.allow.includes("Bash(gh pr create:*)"));
   assert.deepEqual(exampleProfile("codex"), { networkAccess: true, allowGitMetadata: true });
+  assert.deepEqual(exampleProfile("muse"), { sandboxNetwork: "enabled", disableSandbox: true });
   // No hand-written permission template is left in the kit.
   assert.equal(fs.existsSync(path.join(ROOT, "workflow", "templates", "permissions")), false);
   assert.equal(fs.existsSync(path.join(ROOT, "workflow", "templates", "agy-settings.json")), false);
