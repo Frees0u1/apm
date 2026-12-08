@@ -509,8 +509,8 @@ export const webhookStatus = defineRpc({
 });
 
 // Which board lists a burst of webhook events may have changed. `issues` fires for issues only; `issue_comment` also
-// fires on pull requests, and a label may sit on either, so those refresh both; check and status events only move PR
-// cards and their summaries; anything unknown refreshes both, so a new event type never leaves a list stale.
+// fires on pull requests, and label changes show on both boards, so those refresh both; check and status events only
+// move PR cards and their summaries; anything unknown refreshes both, so a new event type never leaves a list stale.
 const ISSUE_ONLY_EVENTS = new Set(["issues"]);
 const PR_ONLY_EVENTS = new Set(["check_run", "check_suite", "status", "workflow_run"]);
 export function webhookScopes(events: string[]): { issues: boolean; prs: boolean } {

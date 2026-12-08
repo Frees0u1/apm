@@ -130,7 +130,9 @@ export default function contribute(server: PluginServerContext) {
     onChange: (repo, events) => {
       version++;
       engines.nudge(repo, { refreshGithub: true });
-      for (const fn of watchers) fn({ version, live: true, repo, events });
+      // Read live at fire time: the listener may have stopped inside the coalescing window, and a stuck live flag
+      // would slow the board to 10-minute polling with no deliveries coming.
+      for (const fn of watchers) fn({ version, live: webhook.status().listening, repo, events });
     },
     now: Date.now,
     log: (m) => console.warn(m),
