@@ -492,10 +492,37 @@ export const repoFormats = defineRpc({
 });
 // Live list of requests; each event is the whole list. The server also reconciles when a subscriber arrives.
 export const requestsFeed = defineSubscription({ name: "apm.requests", input: z.object({}), event: z.object({ requests: z.array(requestRowSchema) }) });
-// GitHub webhook deliveries (server/webhook.ts). One event on subscribing (version 0) and one per delivery that touches
-// a board repository; the board refetches its lists then. live: the listener is up, so polling can slow down.
-export const boardChanges = defineSubscription({ name: "apm.board.changes", input: z.object({}), event: z.object({ version: z.number(), live: z.boolean() }) });
-// What the settings panel shows under the webhook fields: whether the listener is up and when GitHub last reached it.
-export const webhookStatus = defineRpc({ name: "apm.webhook.status", input: z.object({}), output: z.object({ listening: z.boolean(), address: z.string().nullable(), error: z.string().nullable(), lastDelivery: z.number().nullable() }) });
+// GitHub webhook deliveries (server/webhook.ts). One event on subscribing (version 0, no repo) and one per coalesced
+// burst for a board repository; the board refetches its lists then. live: the listener is up, so polling can slow
+// down. repo/events name the burst so the client refetches only the lists those events can change (webhookScopes).
+export const boardChanges = defineSubscription({ name: "apm.board.changes", input: z.object({}), event: z.object({ version: z.number(), live: z.boolean(), repo: z.string().nullable(), events: z.array(z.string()) }) });
+// What the settings panel shows under the webhook fields: whether the listener is up, when GitHub last reached it,
+// each board repository's delivery health, and the newest verified deliveries (newest first).
+export const webhookStatus = defineRpc({
+  name: "apm.webhook.status",
+  input: z.object({}),
+  output: z.object({
+    listening: z.boolean(), address: z.string().nullable(), error: z.string().nullable(), lastDelivery: z.number().nullable(),
+    repos: z.array(z.object({ repo: z.string(), lastDelivery: z.number().nullable(), lastEvent: z.string().nullable() })),
+    recent: z.array(z.object({ repo: z.string(), event: z.string(), target: z.number().nullable(), at: z.number() })),
+  }),
+});
+
+// Which board lists a burst of webhook events may have changed. `issues` fires for issues only; `issue_comment` also
+// fires on pull requests, and a label may sit on either, so those refresh both; check and status events only move PR
+// cards and their summaries; anything unknown refreshes both, so a new event type never leaves a list stale.
+const ISSUE_ONLY_EVENTS = new Set(["issues"]);
+const PR_ONLY_EVENTS = new Set(["check_run", "check_suite", "status", "workflow_run"]);
+export function webhookScopes(events: string[]): { issues: boolean; prs: boolean } {
+  let issues = false;
+  let prs = false;
+  for (const event of events) {
+    if (ISSUE_ONLY_EVENTS.has(event)) issues = true;
+    else if (PR_ONLY_EVENTS.has(event)) prs = true;
+    else { issues = true; prs = true; }
+  }
+  if (!issues && !prs) { issues = true; prs = true; }
+  return { issues, prs };
+}
 // Refreshes the Requests list and syncs submitted issues' type, GitHub status and APM state from GitHub.
 export const refreshRequests = defineRpc({ name: "apm.requests.refresh", input: z.object({}), output: z.object({ ok: z.literal(true) }) });
