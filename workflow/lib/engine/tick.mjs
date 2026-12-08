@@ -42,7 +42,7 @@ import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests } from "./permissions.mjs";
 import { approvalOf } from "./launcher.mjs";
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
-import { dispatchContinuation, expireQuotaProbes, messageId, previousImplementer, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, reusableImplementer, sessionPolicy, suspendRun } from "./recovery.mjs";
+import { dispatchContinuation, expireQuotaProbes, handoffImplementer, messageId, previousImplementer, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, reusableImplementer, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
@@ -668,7 +668,7 @@ export async function launch(engine, job, decision, snap = null) {
   try {
     const built = await engine.launcher.build(job, decision, record);
     const policy = sessionPolicy(engine.config, decision, record.role);
-    const previous = job.freshAgent ? null : reusableImplementer(engine, { ...record, sessionPolicy: policy }, built, backend);
+    const previous = job.freshAgent ? null : await reusableImplementer(engine, { ...record, sessionPolicy: policy }, built, backend);
     const provenance = { sessionPolicy: policy, worktreeKey: built.worktreeKey ?? null };
     if (previous) {
       const bound = updateRun(engine.dir, record.run, {
@@ -677,11 +677,20 @@ export async function launch(engine, job, decision, snap = null) {
       }, now);
       return await dispatchContinuation(engine, bound, backend);
     }
-    const intent = { job, decision };
+    // No live reusable session: a revise still carries the latest implementer conversation via forkContext, so the
+    // replacement agent continues with prior context instead of re-reading everything. Fresh restarts opt out.
+    let startJob = job;
+    if (!job.freshAgent && !job.handoffFrom && record.role === "implementer") {
+      const handoff = handoffImplementer(listRuns(engine.dir), record.repo, record.ref, record.run);
+      if (handoff?.backend?.agentId) {
+        startJob = { ...job, handoffFrom: { kind: handoff.backend.kind, agentId: handoff.backend.agentId, run: handoff.run } };
+      }
+    }
+    const intent = { job: startJob, decision };
     const auth = authorizeAgentCreation(engine, {
       role: record.role,
       ref: record.ref,
-      job,
+      job: startJob,
       priorRuns: listRuns(engine.dir).filter((x) => x.run !== record.run),
       targetHead: record.targetHead ?? null,
       targetApproval: record.targetApproval ?? null,
