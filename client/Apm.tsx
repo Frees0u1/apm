@@ -292,7 +292,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   const pause = useRpc(providerPause);
   const start = useRpc(overseerStart);
   const [setup, setSetup] = useState(false);
-  const [menu, setMenu] = useState<"closed" | "menu" | "drain" | "stop" | "resume">("closed");
+  const [menu, setMenu] = useState<"closed" | "menu" | "no-new" | "drain" | "stop" | "resume">("closed");
   const [reason, setReason] = useState("");
   const [dropped, setDropped] = useState<Record<string, boolean>>({});
   if (!p.data) return <Skeleton h={72} />;
@@ -321,7 +321,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   };
   const actions: ReactNode[] = [];
   if (canControl) {
-    const label = h.state === "draining" ? "Draining" : isOffOrDraining ? "Resume" : "Turn off";
+    const label = h.state === "no-new" ? "No new work" : h.state === "draining" ? "Draining" : isOffOrDraining ? "Resume" : "Turn off";
     actions.push(
       <Btn key="engine-ctl" kind="secondary" iconRight="ChevronDown" label={label} a11y="Engine on/off menu" expanded={menu !== "closed"} disabled={!!busy} onPress={openControl} />,
     );
@@ -333,6 +333,10 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   const failed = p.data.panel?.preflight?.failed ?? [];
   const host = p.data.panel?.health?.host;
   const keptCount = stoppedRuns.filter((r) => !dropped[r.run]).length;
+  const runNoNew = () => {
+    const r = reason.trim() || undefined;
+    void p.a.act("no-new", () => pause({ repo: p.repo, pause: true, noNew: true, reason: r })).then((ok) => ok && closeControl());
+  };
   const runDrain = () => {
     const r = reason.trim() || undefined;
     void p.a.act("drain", () => pause({ repo: p.repo, pause: true, reason: r })).then((ok) => ok && closeControl());
@@ -372,14 +376,18 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
           </View>
         </View>
       </Group>
-      <Sheet title={menu === "stop" ? "Stop now (hard off)" : menu === "drain" ? "Drain (graceful off)" : menu === "resume" ? "Resume engine" : "Engine control"} open={menu !== "closed"} onOpenChange={(o) => { if (!o) closeControl(); }} contentContainerStyle={{ gap: 12 }}>
+      <Sheet title={menu === "stop" ? "Stop now (hard off)" : menu === "drain" ? "Drain (graceful off)" : menu === "no-new" ? "Finish in-flight (no new work)" : menu === "resume" ? "Resume engine" : "Engine control"} open={menu !== "closed"} onOpenChange={(o) => { if (!o) closeControl(); }} contentContainerStyle={{ gap: 12 }}>
         {menu === "menu" ? (
           <View style={{ gap: 8 }}>
             {!isOffOrDraining ? (
+              <PickRow label="Finish in-flight (no new work)" current={false} onPress={() => setMenu("no-new")}
+                detail={<Text style={{ fontSize: 12, color: c.foregroundMuted }}>in-flight PRs finish</Text>} />
+            ) : null}
+            {!isOffOrDraining || allPause?.noNew ? (
               <PickRow label="Drain (graceful off)" current={false} onPress={() => setMenu("drain")}
                 detail={<Text style={{ fontSize: 12, color: c.foregroundMuted }}>live runs finish</Text>} />
             ) : null}
-            {!allPause?.hard && !(isOffOrDraining && liveCount === 0) ? (
+            {!allPause?.hard && !(isOffOrDraining && !allPause?.noNew && liveCount === 0) ? (
               <PickRow label="Stop now (hard off)" current={false} onPress={() => setMenu("stop")}
                 detail={<Text style={{ fontSize: 12, color: c.statusDanger }}>{liveCount ? `stops ${plural(liveCount, "run")}` : "stops engine"}</Text>} />
             ) : null}
@@ -388,6 +396,18 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
                 onPress={() => (stoppedRuns.length ? setMenu("resume") : runResume(false))}
                 detail={stoppedRuns.length ? <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{plural(stoppedRuns.length, "stopped run")}</Text> : undefined} />
             ) : null}
+          </View>
+        ) : null}
+        {menu === "no-new" ? (
+          <View style={{ gap: 12 }}>
+            <Text style={{ fontSize: 13, color: c.foreground }}>
+              No new issues will be picked from PendingPick or Backlog. In-flight issues and open PRs continue through revise, verify and land.
+            </Text>
+            <TextInput defaultValue={reason} onChangeText={setReason} placeholder="Reason (optional, e.g. winding down for release)" accessibilityLabel="Finish in-flight reason" />
+            <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+              <Btn kind="quiet" label="Back" a11y="Back to menu" onPress={() => setMenu("menu")} />
+              <Btn kind="primary" label="Finish in-flight" a11y="Stop taking new work and finish in-flight" disabled={!!busy} onPress={runNoNew} />
+            </View>
           </View>
         ) : null}
         {menu === "drain" ? (

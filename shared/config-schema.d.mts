@@ -46,6 +46,7 @@ export interface RuntimeEntry {
   value?: unknown;
   provider?: string;
   drain?: boolean;
+  noNew?: boolean;
   hard?: boolean;
   stopped?: StoppedRun[];
   run?: string;

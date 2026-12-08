@@ -187,6 +187,7 @@ export const providerPause = defineRpc({
     provider: z.string().optional(),
     pause: z.boolean(),
     now: z.boolean().optional(),
+    noNew: z.boolean().optional(),
     reason: z.string().optional(),
     restartStopped: z.boolean().optional(),
     dropRuns: z.array(z.string()).optional(),

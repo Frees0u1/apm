@@ -92,10 +92,12 @@ Setup
   override add <key> <value> [--for <dur>|--until <time>] --reason <text>
                                             change a run-policy value for a while (runtime layer)
   override ls [--json] | rm <id>            list or remove overrides
-  pause [--now] [--provider <p>] [--for <dur>|--until <time>] [--reason <text>]
+  pause [--no-new | --now] [--provider <p>] [--for <dur>|--until <time>] [--reason <text>]
                                             graceful off (drain: live runs finish and report, nothing new starts);
-                                            --now is hard off (cancel and archive live runs, keeping worktrees and
-                                            queue); --provider pauses one provider (admit refuses it and falls back)
+                                            --no-new stops picking new issues from PendingPick/Backlog while letting
+                                            in-flight issues and PRs finish revise, verify and land; --now is hard off
+                                            (cancel and archive live runs, keeping worktrees and queue); --provider
+                                            pauses one provider (admit refuses it and falls back)
   resume [--provider <p>] [--all] [--restart-stopped | --drop-stopped] [--drop <run,...>]
                                             lift the off state or provider pause; after a hard off, stopped runs are
                                             requeued as continuations unless --drop-stopped (or --drop) is passed
@@ -345,7 +347,7 @@ const FLAGS = {
   "profile save": { "--force": false, "--by": true },
   "profile edit": { "--changes": true, "--by": true },
   override: { "--for": true, "--until": true, "--reason": true, "--by": true, "--json": false },
-  pause: { "--now": false, "--provider": true, "--for": true, "--until": true, "--reason": true, "--by": true },
+  pause: { "--now": false, "--no-new": false, "--provider": true, "--for": true, "--until": true, "--reason": true, "--by": true },
   resume: { "--provider": true, "--all": false, "--restart-stopped": false, "--drop-stopped": false, "--drop": true, "--by": true },
   defer: { "--reason": true, "--for": true, "--until": true, "--until-label": true, "--by": true },
   undefer: { "--by": true },
@@ -1126,9 +1128,10 @@ async function main() {
         return;
       }
       const now = flag("--now");
+      const noNew = flag("--no-new");
       let res;
       try {
-        res = v2.pause(store, { provider, ...timing(), reason: option("--reason"), by, now });
+        res = v2.pause(store, { provider, ...timing(), reason: option("--reason"), by, now, noNew });
       } catch (e) {
         if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${usage(cmd)}`);
         console.error(e.message);
@@ -1448,20 +1451,23 @@ async function main() {
       } catch {}
       const off = dispatchPause
         ? {
-            state: !dispatchPause.hard && live.length > 0 ? "draining" : "off",
+            state: dispatchPause.noNew ? "no-new" : !dispatchPause.hard && live.length > 0 ? "draining" : "off",
             since: dispatchPause.at,
             by: dispatchPause.by,
             reason: dispatchPause.reason ?? null,
             hard: Boolean(dispatchPause.hard),
+            noNew: Boolean(dispatchPause.noNew),
             until: dispatchPause.until ?? null,
             drainingRuns: !dispatchPause.hard ? live.length : 0,
             stopped: Array.isArray(dispatchPause.stopped) ? dispatchPause.stopped : [],
           }
         : { state: "on", stopped: [] };
       const dispatchLine = dispatchPause
-        ? off.state === "draining"
-          ? `dispatch: draining (${live.length} ${live.length === 1 ? "run" : "runs"} left, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
-          : `dispatch: off since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.hard ? " (hard off)" : ""}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""}`
+        ? off.state === "no-new"
+          ? `dispatch: no new work (finishing in-flight${live.length ? `, ${live.length} ${live.length === 1 ? "run" : "runs"} active` : ""}, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
+          : off.state === "draining"
+            ? `dispatch: draining (${live.length} ${live.length === 1 ? "run" : "runs"} left, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
+            : `dispatch: off since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.hard ? " (hard off)" : ""}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""}`
         : gates.paused.all
           ? `dispatch: ${gates.paused.all}`
           : null;
