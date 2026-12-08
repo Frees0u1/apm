@@ -4,7 +4,7 @@
 import { EFFORT_LEVELS } from "../protocol.mjs";
 import { parseTarget } from "../providers.mjs";
 
-export const PASEO_PROVIDER = { claude: "claude", codex: "codex", agy: "antigravity", codebuddy: "codebuddy-code" };
+export const PASEO_PROVIDER = { claude: "claude", codex: "codex", agy: "antigravity", codebuddy: "codebuddy-code", muse: "muse" };
 // Claude aliases Paseo does not list (it lists `opus`, but not `haiku` or `sonnet`): resolved to full ids.
 const CLAUDE_ALIASES = { haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-5", opus: "claude-opus-5-5" };
 const SUFFIX = new RegExp(`^(.*)-(${EFFORT_LEVELS.join("|")})$`, "i");
@@ -38,6 +38,12 @@ export function toPaseo(target, model = "", effort = "") {
       const mapped = ["high", "xhigh", "max"].includes(thinking) ? "high" : "enabled";
       if (mapped !== thinking) notes.push(`codebuddy effort ${thinking} runs as thinking ${mapped}`);
       thinking = mapped;
+    }
+  } else if (base === "muse") {
+    // Muse models offer no thinking option through Paseo; effort only applies to headless `muse exec`.
+    if (thinking) {
+      notes.push(`muse effort ${thinking} runs as the model's default thinking`);
+      thinking = null;
     }
   }
   return { provider, model: m, thinking, notes };

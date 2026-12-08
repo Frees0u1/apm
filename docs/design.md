@@ -382,6 +382,7 @@ Three things identify an agent, each with its own cue: the **provider** by the a
 | `codebuddy` | Rounded square (corner radius 36%) | Two tall pill eyes and a short flat mouth | Violet |
 | `opencode` | Leaf: top corners fully round, bottom corners 10% | Angle brackets `< >` of four slanted strokes | Rose |
 | `gemini` | Inverted helmet: top corners 18%, bottom corners fully round | Two diamond eyes (rotated squares) | Cyan |
+| `muse` | Softened top, round bottom: top corners 36%, bottom corners fully round | Two dot eyes and a diamond spark | Amber |
 | anything else, or unknown | Circle | Two dot eyes, no mouth | Neutral gray |
 
 The provider comes from the Paseo snapshot (`provider`) or the ledger's `provider:` field (2.6.1). A pool name is cut at the colon, so `agy:gemini` and `agy:claude-gpt` are both `agy`: the model is in the list's second line, not in the avatar. A ledger line without a provider (lines written before the kit change, checklist item 25) draws the neutral avatar.

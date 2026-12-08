@@ -30,7 +30,11 @@ export function requestDecision(dir, req, now = Date.now()) {
     const seq = all.reduce((m, d) => Math.max(m, d.seq || 0), 0) + 1;
     const decision = {
       id: `d-${seq}`, seq, key: req.key, question: req.question.trim(), options, ref: req.ref ?? null, run: req.run ?? null,
-      notifyOverseer: req.notifyOverseer !== false,
+      ...(req.kind ? { kind: req.kind } : {}),
+      ...(req.maintainerOnly ? { maintainerOnly: true } : {}),
+      ...(req.priorAgentId !== undefined ? { priorAgentId: req.priorAgentId } : {}),
+      ...(req.reasonCode ? { reasonCode: req.reasonCode } : {}),
+      notifyOverseer: req.maintainerOnly ? false : req.notifyOverseer !== false,
       status: "open", at: new Date(now).toISOString(), answer: null,
     };
     fs.mkdirSync(path.join(dir, DECISIONS), { recursive: true });
@@ -46,14 +50,17 @@ export const describeDecision = (d) =>
 
 // Answers an open decision. Option ids match case-insensitively. Throws on an unknown id, an answered decision or an
 // option it does not offer.
-export function decide(dir, id, option, { note = null, by = null, now = Date.now() } = {}) {
+export function decide(dir, id, option, { note = null, by = null, fromAgent = false, now = Date.now() } = {}) {
   return locked(dir, MUTEX, () => {
     const d = readDecision(dir, id);
     if (!d) throw Object.assign(new Error(`no decision ${id}`), { code: "NO_DECISION" });
     if (d.status !== "open") throw Object.assign(new Error(`decision ${id} is already ${d.status} (${d.answer?.option ?? "-"})`), { code: "ANSWERED" });
+    if (d.maintainerOnly && fromAgent) {
+      throw Object.assign(new Error(`decision ${id} is maintainer-only and cannot be answered by an agent`), { code: "MAINTAINER_ONLY" });
+    }
     const o = d.options.find((x) => x.id.toLowerCase() === String(option || "").toLowerCase());
     if (!o) throw Object.assign(new Error(`decision ${id} offers ${d.options.map((x) => x.id).join(", ")}, not ${option}`), { code: "BAD_OPTION" });
-    const next = { ...d, status: "answered", answer: { option: o.id, note: note || null, by, at: new Date(now).toISOString(), applied: null } };
+    const next = { ...d, status: "answered", answer: { option: o.id, note: note || null, by, ...(fromAgent ? { fromAgent: true } : {}), at: new Date(now).toISOString(), applied: null } };
     writeJson(fileOf(dir, id), next);
     appendEvent(dir, { kind: "decision.answer", id, option: o.id, by, ...(note ? { note } : {}) }, now);
     return next;
@@ -72,10 +79,10 @@ export function markApplied(dir, id, what, now = Date.now()) {
   });
 }
 
-export function dismissRunQuotaDecisions(dir, run, reason, now = Date.now()) {
+export function dismissRunQuotaDecisions(dir, run, reason, now = Date.now(), keys = [`run:${run}:quota:`]) {
   return locked(dir, MUTEX, () => {
     const dismissed = [];
-    for (const decision of allDecisions(dir).filter((item) => item.status === "open" && item.run === run && item.key?.startsWith(`run:${run}:quota:`))) {
+    for (const decision of allDecisions(dir).filter((item) => item.status === "open" && item.run === run && keys.some((k) => item.key?.startsWith(k)))) {
       writeJson(fileOf(dir, decision.id), { ...decision, status: "dismissed", dismissed: { reason, at: new Date(now).toISOString() } });
       dismissed.push(decision.id);
     }

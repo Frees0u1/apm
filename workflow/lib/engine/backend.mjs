@@ -8,6 +8,12 @@
 //                               engine reads the outbox, delivery.mjs). spec: { run, title, cwd, worktree?,
 //                               worktreeKey?, provider, model, thinking, mode, prompt, attachments?, outputSchema?,
 //                               labels, metadata, idempotencyKey } (idempotencyKey = run id: a retried create returns the same agent)
+//                               preConfine?: a callback the backend MUST invoke with the agent's worktree directory
+//                               BEFORE the agent starts (the engine passes it on every create; a backend that makes
+//                               the worktree calls it with the directory it just created, a backend that does not
+//                               calls it with spec.cwd). The callback writes the role's confinement settings into the
+//                               worktree so the agent's first turn is already confined; a backend that starts the
+//                               agent first leaves the first turn unconfined.
 //   list({ labels, runs })   -> [{ handle, labels, status, pendingPermissions, archived }], every agent carrying the
 //                               labels (Paseo: agents.list by label over the engine's own daemon connection).
 //                               status: "initializing" | "running" | "idle" | "error" | "closed"

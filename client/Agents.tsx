@@ -89,6 +89,7 @@ const SHAPES: Record<AgentProvider, Shape> = {
   codebuddy: { radius: (s) => corners(s * 0.36, s * 0.36) },
   opencode: { radius: (s) => corners(s / 2, s * 0.1) },
   gemini: { radius: (s) => corners(s * 0.18, s / 2) },
+  muse: { radius: (s) => corners(s * 0.36, s / 2) },
   other: { radius: (s) => corners(s / 2, s / 2) },
 };
 const grow = (r: ReturnType<Shape["radius"]>, by: number) =>
@@ -146,6 +147,14 @@ function Face({ provider, size: s, fill }: { provider: AgentProvider; size: numb
         <>
           <View style={{ ...dot(s, 0.26, 0.33, 0.16, 0.16, 0.02), transform: [{ rotate: "45deg" }] }} />
           <View style={{ ...dot(s, 0.58, 0.33, 0.16, 0.16, 0.02), transform: [{ rotate: "45deg" }] }} />
+        </>
+      );
+    case "muse": // dot eyes and a diamond spark: a flash of inspiration
+      return (
+        <>
+          <View style={dot(s, 0.25, 0.3, 0.16, 0.16, 0.08)} />
+          <View style={dot(s, 0.59, 0.3, 0.16, 0.16, 0.08)} />
+          <View style={{ ...dot(s, 0.44, 0.6, 0.12, 0.12, 0.02), transform: [{ rotate: "45deg" }] }} />
         </>
       );
     default:

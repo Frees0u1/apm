@@ -292,8 +292,9 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   const pause = useRpc(providerPause);
   const start = useRpc(overseerStart);
   const [setup, setSetup] = useState(false);
-  const [menu, setMenu] = useState<"closed" | "menu" | "drain" | "stop" | "resume">("closed");
+  const [menu, setMenu] = useState<"closed" | "menu" | "no-new" | "drain" | "stop" | "resume">("closed");
   const [reason, setReason] = useState("");
+  const [autoResumeOnQuota, setAutoResumeOnQuota] = useState(true);
   const [dropped, setDropped] = useState<Record<string, boolean>>({});
   if (!p.data) return <Skeleton h={72} />;
   const now = Date.now();
@@ -311,17 +312,19 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   const canControl = h.state === "running" || h.state === "quota" || h.state === "paused" || h.state === "overseer-missing" || isOffOrDraining;
   const openControl = () => {
     setReason("");
+    setAutoResumeOnQuota(true);
     setDropped({});
     setMenu("menu");
   };
   const closeControl = () => {
     setMenu("closed");
     setReason("");
+    setAutoResumeOnQuota(true);
     setDropped({});
   };
   const actions: ReactNode[] = [];
   if (canControl) {
-    const label = h.state === "draining" ? "Draining" : isOffOrDraining ? "Resume" : "Turn off";
+    const label = h.state === "no-new" ? "No new work" : h.state === "draining" ? "Draining" : isOffOrDraining ? "Resume" : "Turn off";
     actions.push(
       <Btn key="engine-ctl" kind="secondary" iconRight="ChevronDown" label={label} a11y="Engine on/off menu" expanded={menu !== "closed"} disabled={!!busy} onPress={openControl} />,
     );
@@ -333,13 +336,17 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   const failed = p.data.panel?.preflight?.failed ?? [];
   const host = p.data.panel?.health?.host;
   const keptCount = stoppedRuns.filter((r) => !dropped[r.run]).length;
+  const runNoNew = () => {
+    const r = reason.trim() || undefined;
+    void p.a.act("no-new", () => pause({ repo: p.repo, pause: true, noNew: true, autoResumeOnQuota, reason: r })).then((ok) => ok && closeControl());
+  };
   const runDrain = () => {
     const r = reason.trim() || undefined;
-    void p.a.act("drain", () => pause({ repo: p.repo, pause: true, reason: r })).then((ok) => ok && closeControl());
+    void p.a.act("drain", () => pause({ repo: p.repo, pause: true, autoResumeOnQuota, reason: r })).then((ok) => ok && closeControl());
   };
   const runStopNow = () => {
     const r = reason.trim() || undefined;
-    void p.a.act("stop-now", () => pause({ repo: p.repo, pause: true, now: true, reason: r })).then((ok) => ok && closeControl());
+    void p.a.act("stop-now", () => pause({ repo: p.repo, pause: true, now: true, autoResumeOnQuota, reason: r })).then((ok) => ok && closeControl());
   };
   const runResume = (dropAll = false) => {
     const dropIds = dropAll ? stoppedRuns.map((r) => r.run) : stoppedRuns.filter((r) => dropped[r.run]).map((r) => r.run);
@@ -372,14 +379,18 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
           </View>
         </View>
       </Group>
-      <Sheet title={menu === "stop" ? "Stop now (hard off)" : menu === "drain" ? "Drain (graceful off)" : menu === "resume" ? "Resume engine" : "Engine control"} open={menu !== "closed"} onOpenChange={(o) => { if (!o) closeControl(); }} contentContainerStyle={{ gap: 12 }}>
+      <Sheet title={menu === "stop" ? "Stop now (hard off)" : menu === "drain" ? "Drain (graceful off)" : menu === "no-new" ? "Finish in-flight (no new work)" : menu === "resume" ? "Resume engine" : "Engine control"} open={menu !== "closed"} onOpenChange={(o) => { if (!o) closeControl(); }} contentContainerStyle={{ gap: 12 }}>
         {menu === "menu" ? (
           <View style={{ gap: 8 }}>
             {!isOffOrDraining ? (
+              <PickRow label="Finish in-flight (no new work)" current={false} onPress={() => setMenu("no-new")}
+                detail={<Text style={{ fontSize: 12, color: c.foregroundMuted }}>in-flight PRs finish</Text>} />
+            ) : null}
+            {!isOffOrDraining || allPause?.noNew ? (
               <PickRow label="Drain (graceful off)" current={false} onPress={() => setMenu("drain")}
                 detail={<Text style={{ fontSize: 12, color: c.foregroundMuted }}>live runs finish</Text>} />
             ) : null}
-            {!allPause?.hard && !(isOffOrDraining && liveCount === 0) ? (
+            {!allPause?.hard && !(isOffOrDraining && !allPause?.noNew && liveCount === 0) ? (
               <PickRow label="Stop now (hard off)" current={false} onPress={() => setMenu("stop")}
                 detail={<Text style={{ fontSize: 12, color: c.statusDanger }}>{liveCount ? `stops ${plural(liveCount, "run")}` : "stops engine"}</Text>} />
             ) : null}
@@ -390,12 +401,34 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
             ) : null}
           </View>
         ) : null}
+        {menu === "no-new" ? (
+          <View style={{ gap: 12 }}>
+            <Text style={{ fontSize: 13, color: c.foreground }}>
+              No new issues will be picked from PendingPick or Backlog. In-flight issues and open PRs continue through revise, verify and land.
+            </Text>
+            <TextInput defaultValue={reason} onChangeText={setReason} placeholder="Reason (optional, e.g. winding down for release)" accessibilityLabel="Finish in-flight reason" />
+            <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: autoResumeOnQuota }} onPress={() => setAutoResumeOnQuota((v) => !v)}
+              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Icon name={autoResumeOnQuota ? "SquareCheck" : "Square"} size={16} color={autoResumeOnQuota ? c.accent : c.foregroundMuted} />
+              <Text style={{ fontSize: 13, color: c.foreground }}>Resume automatically when quota recovers</Text>
+            </Pressable>
+            <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+              <Btn kind="quiet" label="Back" a11y="Back to menu" onPress={() => setMenu("menu")} />
+              <Btn kind="primary" label="Finish in-flight" a11y="Stop taking new work and finish in-flight" disabled={!!busy} onPress={runNoNew} />
+            </View>
+          </View>
+        ) : null}
         {menu === "drain" ? (
           <View style={{ gap: 12 }}>
             <Text style={{ fontSize: 13, color: c.foreground }}>
               No new agents will start. {liveCount ? `${plural(liveCount, "live run")} will finish and report, and nothing their reports route to will start.` : "No live runs are active; the engine will go off immediately."}
             </Text>
             <TextInput defaultValue={reason} onChangeText={setReason} placeholder="Reason (optional, e.g. before release)" accessibilityLabel="Drain reason" />
+            <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: autoResumeOnQuota }} onPress={() => setAutoResumeOnQuota((v) => !v)}
+              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Icon name={autoResumeOnQuota ? "SquareCheck" : "Square"} size={16} color={autoResumeOnQuota ? c.accent : c.foregroundMuted} />
+              <Text style={{ fontSize: 13, color: c.foreground }}>Resume automatically when quota recovers</Text>
+            </Pressable>
             <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
               <Btn kind="quiet" label="Back" a11y="Back to menu" onPress={() => setMenu("menu")} />
               <Btn kind="primary" label="Drain" a11y="Drain repository engine" disabled={!!busy} onPress={runDrain} />
@@ -424,6 +457,11 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
               </Group>
             ) : null}
             <TextInput defaultValue={reason} onChangeText={setReason} placeholder="Reason (optional, e.g. release freeze)" accessibilityLabel="Stop now reason" />
+            <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: autoResumeOnQuota }} onPress={() => setAutoResumeOnQuota((v) => !v)}
+              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Icon name={autoResumeOnQuota ? "SquareCheck" : "Square"} size={16} color={autoResumeOnQuota ? c.accent : c.foregroundMuted} />
+              <Text style={{ fontSize: 13, color: c.foreground }}>Resume automatically when quota recovers</Text>
+            </Pressable>
             <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
               <Btn kind="quiet" label="Back" a11y="Back to menu" onPress={() => setMenu("menu")} />
               <Btn kind="accent" label="Stop now" a11y="Confirm stop now" disabled={!!busy || (runsLoading && liveCount > 0)} onPress={runStopNow} />
@@ -556,13 +594,16 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
     }
     if (it.kind === "decision") {
       const d = it.decision;
+      const isAgentCreate = d.kind === "agent-create";
       return (
         <Row key={it.key} first={i === 0}>
-          {head("CircleHelp", c.foreground, strong(d.question), `decision ${d.id} · ${ago(d.at, now)}`)}
+          {head(isAgentCreate ? "ShieldAlert" : "CircleHelp", isAgentCreate ? c.statusWarning : c.foreground, strong(d.question),
+            [isAgentCreate ? "New Agent Approval" : null, `decision ${d.id}`, d.priorAgentId ? `prior ${d.priorAgentId.slice(0, 8)}` : null, ago(d.at, now)].filter(Boolean).join(" · "))}
           {actions(<>
             {d.options.map((o) => <Btn key={o.id} kind="secondary" label={`${o.id} · ${o.label}`} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy}
               onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />)}
-            {d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
+            {d.priorAgentId && p.openAgent ? <Btn kind="quiet" label="Prior agent" a11y={`Open prior agent for ${d.id}`} onPress={() => p.openAgent!(d.priorAgentId!)} /> : null}
+            {d.agentId && d.agentId !== d.priorAgentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
           </>)}
         </Row>
       );
@@ -614,9 +655,9 @@ function DangerBtn(p: { label: string; a11y: string; onPress(): void; disabled?:
 }
 
 // The run state pill (06 section 6.3): word plus icon; waiting and running take client/tint.ts families.
-export function StatePill({ state }: { state: string }) {
+export function StatePill({ state, run }: { state: string; run?: RunRow | null }) {
   const { c, base } = useUi();
-  const pill = runPill(state);
+  const pill = runPill(state, run);
   const tone = pill.family ? cachedTone(base, stateFamily(pill.family)) : null;
   const fg = pill.outline ? c[pill.outline] : tone ? c.foreground : c.foregroundMuted;
   return (
@@ -632,7 +673,7 @@ export function StatePill({ state }: { state: string }) {
 function RunAvatar({ r }: { r: RunRow }) {
   const { c } = useUi();
   const name = (r.provider ?? "?").split(":")[0];
-  const initials = name === "codebuddy" ? "CB" : name === "claude" ? "CL" : name === "agy" ? "AG" : name === "codex" ? "CX" : name === "opencode" ? "OC" : name === "gemini" ? "GM" : name.slice(0, 2).toUpperCase();
+  const initials = name === "codebuddy" ? "CB" : name === "claude" ? "CL" : name === "agy" ? "AG" : name === "codex" ? "CX" : name === "opencode" ? "OC" : name === "gemini" ? "GM" : name === "muse" ? "MU" : name.slice(0, 2).toUpperCase();
   const pill = runPill(r.state);
   const color = pill.outline ? c[pill.outline] : pill.family === "blocked" ? c.statusDanger : pill.family === "working" ? c.statusSuccess : c.border;
   return (
@@ -681,16 +722,16 @@ function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; 
             </View>
           )}
           {shown.map((r, i) => (
-            <Row key={r.run} first={compact && i === 0} onPress={() => onOpen(r)} label={`${runTitle(r)}, ${runPill(r.state).word}. Open details`}>
+            <Row key={r.run} first={compact && i === 0} onPress={() => onOpen(r)} label={`${runTitle(r)}, ${runPill(r.state, r).word}. Open details`}>
               {compact ? (
                 <View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}>
                   <RunAvatar r={r} />
                   <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                       <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, fontWeight: "600", color: c.foreground }}>{runTitle(r)}</Text>
-                      <StatePill state={r.state} />
+                      <StatePill state={r.state} run={r} />
                     </View>
-                    <Meta text={[r.provider, r.model, runAge(r, now), startedByText(r, me)].filter(Boolean).join(" · ")} />
+                    <Meta text={[r.queueReason?.detail, r.provider, r.model, runAge(r, now), startedByText(r, me)].filter(Boolean).join(" · ")} />
                   </View>
                 </View>
               ) : (
@@ -701,7 +742,7 @@ function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; 
                     {runSub(r) ? <Text numberOfLines={1} style={{ fontSize: 12, color: c.foregroundMuted }}>{runSub(r)}</Text> : null}
                   </View>
                   <Text numberOfLines={1} style={{ flex: 2, fontSize: 13, color: c.foregroundMuted }}>{[r.provider, r.model].filter(Boolean).join(" · ")}</Text>
-                  <View style={{ flex: 2 }}><StatePill state={r.state} /></View>
+                  <View style={{ flex: 2 }}><StatePill state={r.state} run={r} /></View>
                   <Text style={{ flex: 1, fontSize: 13, color: c.foregroundMuted, fontVariant: TABULAR }}>{runAge(r, now)}</Text>
                   <Text numberOfLines={1} style={{ flex: 1.4, fontSize: 13, color: c.foregroundMuted }}>{startedByText(r, me)}</Text>
                 </View>
@@ -748,7 +789,7 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <RunAvatar r={r} />
             <View style={{ flex: 1 }}><Text selectable style={{ fontFamily: MONO, fontSize: 12, color: c.foregroundMuted }}>{`run ${r.run} · ${[r.provider, r.model].filter(Boolean).join(" · ")} · attempt ${r.attempt} · started by ${startedByText(r, p.me)} ${runAge(r, now)} ago`}</Text></View>
-            <StatePill state={r.state} />
+            <StatePill state={r.state} run={r} />
           </View>
           <View style={{ gap: 4 }}>
             {detail?.error ? <InlineError text={`Couldn't read the run: ${detail.error}`} /> : !detail?.data ? <View style={{ height: 48, borderRadius: 8, backgroundColor: c.surface2 }} /> :

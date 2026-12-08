@@ -33,7 +33,7 @@ function scratch(t) {
   };
   const run = (...args) => runWith(args);
   const dir = run("state").stdout.trim();
-  return { repo, dir, run, runWith, store, slug: `local/${path.basename(repo)}` };
+  return { repo, dir, run, runWith, store, slug: `local/${path.basename(repo)}`, env };
 }
 
 test("cli: admit prints the decision and exits 3 when refused; it writes nothing", (t) => {
@@ -78,6 +78,18 @@ test("cli: decide on a sizing decision applies the Size label", (t) => {
   assert.match(r.stdout, /^d-1: M; applied Size:M to #12/);
   assert.equal(decisions.readDecision(dir, "d-1").status, "applied");
   assert.match(r.calls, /issue edit 12 --add-label Size:M/);
+});
+
+test("cli: decide from an agent session (PASEO_AGENT_ID) cannot answer a maintainer-only decision", (t) => {
+  const { repo, dir, run, env } = scratch(t);
+  const { decision } = decisions.requestDecision(dir, { key: "run:r1:lost", question: "lander for PR #7 was lost.", options: [{ id: "A", label: "retry" }, { id: "B", label: "ask the maintainer" }], run: "r1", maintainerOnly: true });
+  assert.equal(decision.maintainerOnly, true);
+  // The wiring under test: bin/apm-flow.mjs computes fromAgent from PASEO_AGENT_ID and refuses before decide().
+  const agent = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "decide", decision.id, "A"], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "paseo-agent-12345678" } });
+  assert.equal(agent.status, 2, agent.stderr);
+  assert.match(agent.stderr, /maintainer-only and cannot be answered from an agent session/);
+  assert.equal(decisions.readDecision(dir, decision.id).status, "open", "the refusal leaves the decision unanswered");
+  assert.match(run("decide", "list").stdout, /Decision d-1: lander for PR #7 was lost\./);
 });
 
 test("cli: engine status, runs, signals and ack read the registry; engine tick without refresh writes engine.json", (t) => {

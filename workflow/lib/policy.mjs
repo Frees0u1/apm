@@ -5,6 +5,7 @@
 //   claude, codebuddy  a settings object { permissions: { allow, deny } } of tool rules, plus a permission mode
 //   codex              sandbox arguments (read-only or workspace-write, network, git metadata), plus a mode
 //   agy                a settings object { permissions: { allow, deny } } of action(target) rules, plus a mode
+//   muse               sandbox arguments (writes off without `write`, network by capability)
 // The apm-flow commands a role may run come from the command manifest (manifest.mjs), so no allowlist names an
 // apm-flow command by hand. Rule paths are placeholders filled in per run ({worktree}, {repo}, ...): an allow rule
 // whose placeholder is empty on this machine is left out, a deny rule never is (compiling fails instead).
@@ -47,7 +48,7 @@ export const POLICY_ROLES = Object.keys(ROLE_POLICY);
 // files, an implementer merging). Anything else outside the policy is left for the maintainer.
 export const FORBIDDEN_UNLESS_GRANTED = ["write", "git", "push", "gh-write", "merge", "primary"];
 
-export const COMPILED_PROVIDERS = ["claude", "codebuddy", "codex", "agy"];
+export const COMPILED_PROVIDERS = ["claude", "codebuddy", "codex", "agy", "muse"];
 export const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "gitcommon", "test", "setup"];
 
 const bash = (...cmds) => cmds.map((c) => `Bash(${c}:*)`);
@@ -59,7 +60,7 @@ const TOOL_RULES = {
   git: bash("git add", "git commit", "git fetch", "git pull", "git merge", "git rebase", "git cherry-pick", "git stash", "git checkout", "git switch", "git reset", "git restore", "git rm", "git mv", "git branch", "git worktree"),
   push: bash("git push"),
   "gh-read": bash("gh pr view", "gh pr diff", "gh pr checks", "gh pr list", "gh issue view", "gh issue list", "gh run view", "gh run list", "gh repo view"),
-  "gh-write": bash("gh api", "gh pr create", "gh pr edit", "gh pr comment", "gh pr ready", "gh issue create", "gh issue edit", "gh issue comment", "gh issue close", "gh run rerun"),
+  "gh-write": bash("gh pr create", "gh pr edit", "gh pr comment", "gh issue create", "gh issue edit", "gh issue comment", "gh run rerun"),
   merge: bash("gh pr merge"),
   state: [],
   primary: ["Edit(/{repo}/**)", "Write(/{repo}/**)", "MultiEdit(/{repo}/**)"],
@@ -73,7 +74,7 @@ const TOOL_RULES = {
 export const TIER0_TOOL_DENY = [
   ...["main", "master"].flatMap((b) => bash(`git push origin ${b}`, `git push origin HEAD:${b}`, `git push origin +${b}`, `git push origin --delete ${b}`)),
   ...bash("git push --mirror", "git push --all"),
-  "Read(~/.config/apm/**)", "Read(~/.paseo/local-credential)", "Edit(~/.config/apm/**)", "Write(~/.config/apm/**)",
+  "Read(~/.config/apm/**)", "Read(~/.paseo/**)", "Edit(~/.paseo/**)", "Write(~/.paseo/**)", "Edit(~/.config/apm/**)", "Write(~/.config/apm/**)",
   ...[".claude", ".codebuddy"].flatMap((d) => [`Edit(**/${d}/settings.local.json)`, `Write(**/${d}/settings.local.json)`]),
   "Read(**/.git/hooks/**)", "Edit(**/.git/hooks/**)", "Write(**/.git/hooks/**)", "Edit(**/.git/config)", "Write(**/.git/config)",
 ];
@@ -106,7 +107,7 @@ const AGY_RULES = {
     "command(regex:gh run view [0-9]+( --log-failed| --log| --job [0-9]+)*)",
     "command(regex:gh run list( --branch [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --limit [0-9]+| --workflow [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --status [a-z_]+)*)",
   ],
-  "gh-write": ["command(gh api)", "command(gh pr create)", "command(gh pr edit)", "command(gh pr comment)", "command(gh pr ready)", "command(gh issue create)", "command(gh issue edit)", "command(gh issue comment)", "command(gh issue close)", "command(gh run rerun)"],
+  "gh-write": ["command(gh pr create)", "command(gh pr edit)", "command(gh pr comment)", "command(gh issue create)", "command(gh issue edit)", "command(gh issue comment)", "command(gh run rerun)"],
   merge: ["command(gh pr merge)"],
   state: [],
   primary: ["write_file({repo})"],
@@ -120,7 +121,7 @@ const AGY_RULES = {
 const writes = (caps) => caps.includes("write");
 export function modeFor(provider, caps) {
   if (writes(caps)) return "accept-edits";
-  return provider === "agy" ? "plan" : "auto";
+  return "plan";
 }
 
 // The capabilities of a policy, with the active profile's override (permissions.policies.<policy>) when it has one.
@@ -181,6 +182,17 @@ export function compile(config, role, provider, vars = {}) {
     out.args = args;
     return out;
   }
+  if (provider === "muse") {
+    // Muse Code has no tool-rule settings file: its OS sandbox is set by flags. A role without `write` gets
+    // file writes off (the built-in :read-only profile refuses to combine with --disable-approval, so a headless
+    // run cannot use it); network follows the gh/push capabilities, because the default proxy-only mode can stop
+    // for an approval that a headless run (approvals off) can never give, which would strand `gh` and `git push`
+    // instead of asking the broker.
+    const network = known.some((c) => ["push", "gh-read", "gh-write", "merge"].includes(c));
+    const args = [...(writes(known) ? [] : ["--disable-write"]), "--sandbox-network", network ? "enabled" : "restricted"];
+    out.args = args;
+    return out;
+  }
   const table = provider === "agy" ? AGY_RULES : TOOL_RULES;
   if (!COMPILED_PROVIDERS.includes(provider)) {
     problems.push(`no compiler for provider "${provider}" (compiled: ${COMPILED_PROVIDERS.join(", ")})`);
@@ -230,6 +242,9 @@ export function agyKitSpec(config = {}) {
 // implement policy instead of a hand-written file.
 export function exampleProfile(provider, config = {}) {
   if (provider === "codex") return { networkAccess: true, allowGitMetadata: true };
+  // Muse's sandbox keeps .git and everything outside the worktree read-only, so the implement policy's git and
+  // gh work needs the sandbox off in the local profile (the maintainer's reviewed opt-in, never a kit default).
+  if (provider === "muse") return { sandboxNetwork: "enabled", disableSandbox: true };
   if (provider === "agy") return { roles: { implementer: { allow: [] }, lander: { allow: [], deny: [] } } };
   const { settings } = compile(config, "implementer", provider, { test: config.commands?.test || "npm test", setup: config.commands?.setup || "" });
   // Path rules need a run's worktree, so the example keeps only the command rules.

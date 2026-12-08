@@ -122,6 +122,10 @@ test("models: APM words map to Paseo ids (spike S4)", () => {
   assert.equal(toPaseo("codebuddy", "hy4std", "medium").thinking, "enabled");
   assert.equal(toPaseo("codebuddy", "hy4std", "high").thinking, "high");
   assert.equal(toPaseo("codebuddy", "hy4std", "").provider, "codebuddy-code");
+  assert.deepEqual(toPaseo("muse", "muse-spark-1.3", ""), { provider: "muse", model: "muse-spark-1.3", thinking: null, notes: [] });
+  const museDefault = toPaseo("muse", "muse-spark-1.3", "medium");
+  assert.equal(museDefault.thinking, null, "Muse models take no thinking option through Paseo");
+  assert.match(museDefault.notes[0], /default thinking/);
 });
 
 test("capacity per role comes from dispatch.capacity, then maxImplementers and the kit defaults", () => {

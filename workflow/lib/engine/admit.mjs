@@ -17,8 +17,10 @@ import { activeByRole, listRuns, ownsTarget, refOf, ROLE_PHASE, RUN_ROLES } from
 // Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the implementer cap is
 // dispatch.maxImplementers and the other roles take these kit defaults.
 export const DEFAULT_CAPACITY = { planner: 2, verifier: 3, reviewer: 4, lander: 1, setup: 1 };
-// The roles that start work on an issue (dependencies and deferrals apply to them).
+// The roles that start work on an issue (dependencies, deferrals and no-new-work drain apply to them).
 const STARTS_WORK = ["implementer", "planner"];
+// A new-issue start (not a revise, PR-attached run, or continuation of in-flight work).
+export const isNewWork = (job) => STARTS_WORK.includes(job.role) && job.phase !== "revise" && !job.pr && !job.continuation;
 
 export const capacityFor = (config, role) => config.dispatch?.capacity?.[role] ?? (role === "implementer" ? config.dispatch?.maxImplementers ?? 5 : DEFAULT_CAPACITY[role] ?? 1);
 
@@ -54,8 +56,9 @@ export function admit(job, ctx) {
   const role = job.role;
   const force = Boolean(job.force);
 
-  // 1. A dispatch-wide pause.
+  // 1. A dispatch-wide pause (or no-new-work drain for new issue starts).
   if (ctx.paused?.all) reasons.push(`paused: ${ctx.paused.all}`);
+  else if (ctx.paused?.noNew && isNewWork(job)) reasons.push(`paused (no new work): ${ctx.paused.noNew}`);
 
   // 2. One live run per role and target.
   const ref = refOf({ ref: { issue: job.issue ?? null, pr: job.pr ?? null } });
@@ -153,7 +156,7 @@ export function admit(job, ctx) {
 // reason }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts
 // (#139). An unreadable runtime.json refuses everything: a pause written there must never be skipped.
 export function runtimeGates(store, { issue = null } = {}) {
-  const out = { paused: { all: null, providers: {} }, held: [], deferred: new Map() };
+  const out = { paused: { all: null, noNew: null, providers: {} }, held: [], deferred: new Map() };
   if (!store) return out;
   let entries;
   try {
@@ -164,7 +167,10 @@ export function runtimeGates(store, { issue = null } = {}) {
   }
   const why = (e) => `${e.reason || "no reason"}${typeof e.until === "string" ? ` until ${e.until}` : ""}, by ${e.by}`;
   for (const e of entries) {
-    if (e.kind === "pause" && !e.provider) out.paused.all ??= why(e);
+    if (e.kind === "pause" && !e.provider) {
+      if (e.noNew) out.paused.noNew ??= why(e);
+      else out.paused.all ??= why(e);
+    }
     else if (e.kind === "pause") out.paused.providers[e.provider] ??= why(e);
     else if (e.kind === "hold") out.held.push({ issue: e.issue ?? null, pr: e.pr ?? null, reason: why(e) });
     else if (e.kind === "defer") {

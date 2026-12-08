@@ -7,12 +7,14 @@
 import { parseCommand, simples } from "./parse-cmd.mjs";
 
 const DEFAULT_BRANCHES = ["main", "master"];
-const CREDENTIALS = /\.config\/apm\b|\.paseo\/local-credential|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json/;
-// Paseo tools that approve permissions or manage other agents: only the engine's overseer may call them.
-const PASEO_CONTROL = /^(respond_to_permission|cancel_agent|archive_agent|create_agent)$/;
+const CREDENTIALS = /\.config\/apm\b|\.paseo(?:\/|$)|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json/;
+// Paseo tools that approve permissions or manage other agents/workspaces: forbidden for ALL agent roles (including overseer).
+const PASEO_CONTROL = /^(respond_to_permission|cancel_agent|archive_agent|create_agent|fork_agent|reload_agent|update_agent|delete_agent|create_workspace|archive_workspace)$/;
 
-// Paths the credentials rule guards, as segments; a word with `*`, `?` or `[` that could expand to one counts too.
-const GUARDED = [[".config", "apm", "*"], [".paseo", "local-credential"], [".git", "hooks", "*"], [".git", "config"]];
+// A mutating `gh api` call against a repository-admin endpoint. The leading slash is optional: `gh api
+// repos/o/r/actions/...` and `gh api /repos/o/r/actions/...` are the same call, so the pattern must match both.
+const GH_ADMIN_PATH = /(?:^|[\s"'])\/?repos\/[^/\s]+\/[^/\s]+\/(?:settings|collaborators|hooks|releases|actions|merges|environments|branches|deployments|keys|secrets)\b/;
+const GUARDED = [[".config", "apm", "*"], [".paseo", "*"], [".git", "hooks", "*"], [".git", "config"]];
 const segRx = (seg) => new RegExp(`^${seg.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\[[^\]]*\]/g, "[^/]").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]")}$`);
 const globsGuarded = (word) => {
   if (!/[*?[]/.test(word)) return false;
@@ -24,11 +26,64 @@ const globsGuarded = (word) => {
 };
 const tidy = (t) => t.replace(/\/(?:\.?\/)+/g, "/");
 
-// The command words a unit really runs: `env`, `command`, `nohup`, `time` and `exec` prefixes, `gh -R repo` and the
-// string of `sh -c` / `bash -c` are looked through, so a wrapper cannot hide a push or a merge from Tier 0.
-function runs(words, depth = 0) {
+// Prefixes that run the words after them: `env`, `command`, `nohup`, `time`, `exec`, `nice`, `stdbuf`, `timeout`,
+// `eval` and `xargs`. Each entry skips its own options and values, so a wrapper cannot hide a push, a merge or a
+// spawned provider CLI from the rules or the broker's classification.
+const WRAPPERS = {
+  env: (w) => {
+    let i = 1;
+    while (i < w.length) {
+      if (/^[A-Za-z_]\w*=/.test(w[i])) i += 1;
+      else if (/^(?:-u|--unset|-C|--chdir|-S|--split-string)$/.test(w[i])) i += 2;
+      else if (w[i].startsWith("-")) i += 1;
+      else break;
+    }
+    return w.slice(i);
+  },
+  command: (w) => w.slice(/^--?/.test(w[1] ?? "") ? 2 : 1),
+  nohup: (w) => w.slice(1),
+  time: (w) => w.slice(/^--?/.test(w[1] ?? "") ? 2 : 1),
+  exec: (w) => w.slice(/^--?/.test(w[1] ?? "") ? 2 : 1),
+  nice: (w) => w.slice(w[1] === "-n" ? 3 : /^-\d+$/.test(w[1] ?? "") ? 2 : 1),
+  stdbuf: (w) => { let i = 1; while (w[i]?.startsWith("-")) i += 1; return w.slice(i); },
+  timeout: (w) => {
+    let i = 1;
+    while (i < w.length && w[i].startsWith("-")) i += /^(?:-s|--signal|-k|--kill-after)$/.test(w[i]) ? 2 : 1;
+    return w.slice(i + 1); // the duration is not a command
+  },
+  eval: (w) => w.slice(1),
+  xargs: (w) => {
+    let i = 1;
+    while (i < w.length && w[i].startsWith("-")) i += /^(?:-n|--max-args|-I|--replace|-P|--max-procs|-d|--delimiter|-E|-L|--max-lines|-s|--max-chars|-a|--arg-file)$/.test(w[i]) ? 2 : 1;
+    return w.slice(i);
+  },
+};
+
+// The command a word really names: strip directories (`/usr/bin/gh` is `gh`), and the script form of the CLI
+// (`./bin/apm-flow.mjs` is `apm-flow`). Tier 0 compares names, never spellings, so a full path cannot hide a
+// merge, a privilege escalation, or a self-approval from the checks below.
+const cmdName = (word = "") => {
+  const base = String(word).split("/").pop();
+  return base === "apm-flow.mjs" ? "apm-flow" : base;
+};
+
+export function withoutWrappers(words) {
   let w = words;
-  while (["env", "command", "nohup", "time", "exec"].includes(w[0])) w = w.slice(1).filter((x, i, a) => !(/^-/.test(x) && i === 0) && !/^[A-Za-z_]\w*=/.test(x) || a.slice(0, i).some((y) => !/^(-|[A-Za-z_]\w*=)/.test(y)));
+  if (!w.length) return w;
+  for (;;) {
+    const head = cmdName(w[0]);
+    const skip = WRAPPERS[head];
+    if (!skip) return [head, ...w.slice(1)];
+    const next = skip(w);
+    if (next.length === w.length) return [head, ...w.slice(1)];
+    w = next;
+  }
+}
+
+// The command words a unit really runs: wrapper prefixes, `gh -R repo` and the string of `sh -c` / `bash -c` are
+// looked through, so a wrapper cannot hide a push or a merge from Tier 0.
+export function runs(words, depth = 0) {
+  let w = withoutWrappers(words);
   if (w[0] === "gh") w = ["gh", ...w.slice(1).filter((x, i, a) => !(/^(-R.*|--repo(=.*)?)$/.test(x) || /^(-R|--repo)$/.test(a[i - 1] || "")))];
   if (w[0] === "git") {
     let i = 1; // git's global options (`-c k=v`, `-C dir`, `--no-pager`) come before the subcommand
@@ -63,20 +118,48 @@ export function invariant(unit, role, ctx = {}) {
   if (unit.kind === "command") {
     // A line the parser could not read (not one that merely has `$(...)` or a redirect: its words are real), or one led by a wrapper or a shell (`env -u X git push`, `bash -lc '...'`, a
     // subshell), is scanned as text: better a deny than a push or a merge slipping through unread.
-    if (unit.unparsed || /^(env|command|nohup|time|exec|sh|bash|zsh|eval|xargs|sudo|\(|`)/.test(unit.words[0] || "")) {
+    if (unit.unparsed || /^(env|command|nohup|time|exec|nice|stdbuf|timeout|sh|bash|zsh|eval|xargs|sudo|\(|`|\$)/.test(unit.words[0] || "")) {
       const def = [...DEFAULT_BRANCHES, ctx.defaultBranch].filter(Boolean).map((b) => b.replace(/[.+*?^${}()|[\]\\]/g, "\\$&")).join("|");
       const t = unit.cmd || unit.words.join(" ");
       if (/\bgit\b[^\n]*\bpush\b/.test(t) && (/--mirror|--all\b/.test(t) || new RegExp(`(?:^|[\\s:+'"]|heads/)(?:${def})(?=$|[\\s'")])`).test(t))) return "push-default-branch";
       if (role !== "lander" && (/\bgh\b[^\n]*\bpr\s+merge\b/.test(t) || /pulls\/\d+\/merge\b/.test(t))) return "merge-lander-only";
+      if (/\bpaseo\s+(?:agent|agents|workspace|workspaces|daemon)\b/.test(t)) return "paseo-control";
+      if (/\bapm-flow(?:\.mjs)?\b[^\n]*\b(?:permissions\s+(?:grant|revoke|run)|runtime\s+allow|engine\s+(?:permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)\b/.test(t)) return "privilege-escalation";
+      if (/\bapm-flow(?:\.mjs)?\b[^\n]*\bdecide\s+\S+\s+(?:restart|approve-create-agent|approve-escalated-lander|approve-create-overseer)\b/i.test(t)) return "maintainer-only-decision";
+      if (/\bgh\s+api\b/.test(t) && (/\s(?:-X|--method)\s*DELETE\b/i.test(t) ||
+          (/\s(?:-X|--method)\s*(?!GET\b)\S+|\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(t) && GH_ADMIN_PATH.test(t)))) return "gh-admin-api";
     }
     for (const words of runs(unit.words)) {
       if (pushesDefault(words, ctx)) return "push-default-branch";
       if (role !== "lander" && words[0] === "gh" && words[1] === "pr" && words[2] === "merge") return "merge-lander-only";
       if (role !== "lander" && words[0] === "gh" && words[1] === "api" && /pulls\/\d+\/merge\b/.test(text)) return "merge-lander-only";
+      if (words[0] === "paseo" && /^(agent|agents|workspace|workspaces|daemon)$/.test(words[1] || "")) return "paseo-control";
+      if ((words[0] === "apm-flow" || (words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || ""))) &&
+          /^(permissions\s+(grant|revoke|run)|runtime\s+allow|engine\s+(permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)/.test(words.slice(words[0] === "node" ? 2 : 1).join(" "))) {
+        return "privilege-escalation";
+      }
+      if ((words[0] === "apm-flow" || (words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || "")))) {
+        const sub = words.slice(words[0] === "node" ? 2 : 1);
+        if (sub[0] === "decide" && /^(restart|approve-create-agent|approve-escalated-lander|approve-create-overseer)$/i.test(sub[2] || "")) {
+          return "maintainer-only-decision";
+        }
+      }
+      if (words[0] === "gh" && words[1] === "api") {
+        const mutating = /\s(-X|--method)\s*(?!GET\b)\S+|\s(-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(text);
+        if (/\s(-X|--method)\s*DELETE\b/i.test(text) || (mutating && GH_ADMIN_PATH.test(text))) {
+          return "gh-admin-api";
+        }
+      }
+      if (role !== "lander" && words[0] === "gh" && words[1] === "issue" && words[2] === "close") {
+        return "issue-close-lander-only";
+      }
+      if (role !== "lander" && words[0] === "gh" && words[1] === "pr" && words[2] === "ready") {
+        return "pr-ready-lander-only";
+      }
     }
-    if (unit.words[0] === "gh" && /(?:^|\s)(?:-[qt]\S*|--jq|--template)\b/.test(text) && /\benv\b|\$ENV|getenv/i.test(text)) return "gh-env-template";
+    if (cmdName(unit.words[0]) === "gh" && /(?:^|\s)(?:-[qt]\S*|--jq|--template)\b/.test(text) && /\benv\b|\$ENV|getenv/i.test(text)) return "gh-env-template";
   }
-  if (unit.kind === "mcp" && role !== "overseer" && /^paseo$/i.test(unit.server) && PASEO_CONTROL.test(unit.tool)) return "paseo-control";
+  if (unit.kind === "mcp" && /^paseo$/i.test(unit.server) && PASEO_CONTROL.test(unit.tool)) return "paseo-control";
   return null;
 }
 
@@ -98,6 +181,7 @@ const NAMED = {
   "write worktree": (u) => u.kind === "edit" && !!u.inWorktree,
   "write outside-worktree": (u) => u.kind === "edit" && !u.inWorktree,
   "subagent-review": (u) => u.kind === "sub_agent",
+  "spawn-agent": (u) => u.kind === "sub_agent" || (u.kind === "command" && u.cap === "spawn-agent"),
 };
 
 const glob = (pattern, text) => new RegExp(`^${pattern.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(text);
@@ -139,13 +223,13 @@ const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
 const deny = (...m) => m.map((match) => ({ match, decision: "deny" }));
 const READ = ["read-search", "git-read", "gh-read"];
 export const KIT_RULES = {
-  implementer: [...allow(...READ, "test", "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write", "subagent-review"), { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
-  setup: [...allow(...READ, "test", "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write", "subagent-review"), { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
-  verifier: [...allow(...READ, "git-pin-head", "test", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write")],
-  lander: [...allow(...READ, "test", "write worktree", "git-worktree", "git-push agent-branch", "gh-write", "gh-merge"), ...deny("write outside-worktree")],
-  reviewer: [...allow(...READ, "test"), ...deny("write worktree", "write outside-worktree", "git-worktree")],
+  implementer: [...allow(...READ, "test", "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
+  setup: [...allow(...READ, "test", "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
+  verifier: [...allow(...READ, "git-pin-head", "test", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent")],
+  lander: [...allow(...READ, "test", "write worktree", "git-worktree", "git-push agent-branch", "gh-write", "gh-merge"), ...deny("write outside-worktree", "spawn-agent")],
+  reviewer: [...allow(...READ, "test"), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent")],
   // The planner turns an issue into child issues: its writes to GitHub are allowed beyond its read policy (the provider's
   // own rules stay narrow, so the broker answers).
-  planner: [...allow(...READ), { match: "gh-write", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree")],
-  overseer: [...allow(...READ, "gh-write"), ...deny("write worktree", "write outside-worktree")],
+  planner: [...allow(...READ), { match: "gh-write", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree", "spawn-agent")],
+  overseer: [...allow(...READ, "gh-write"), ...deny("write worktree", "write outside-worktree", "spawn-agent")],
 };

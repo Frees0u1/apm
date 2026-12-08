@@ -5,7 +5,7 @@ export const AGENT_ROLES = ["planner", "implementer", "verifier", "lander", "set
 export type AgentRole = (typeof AGENT_ROLES)[number];
 export const isAgentRole = (s: string): s is AgentRole => (AGENT_ROLES as readonly string[]).includes(s);
 
-export const AGENT_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "gemini"] as const;
+export const AGENT_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "gemini", "muse"] as const;
 export type AgentProvider = (typeof AGENT_PROVIDERS)[number] | "other";
 // A pool name is cut at the colon (agy:gemini is agy); anything else is "other", which draws the neutral avatar.
 export const providerOf = (p: string | null | undefined): AgentProvider => {
@@ -23,6 +23,7 @@ export const AGENT_COLORS: Record<AgentProvider, Record<AgentRole, string>> = {
   codebuddy: { planner: "#8A4DD0", implementer: "#9453CC", verifier: "#9E59C6", lander: "#A860C0", setup: "#8A6AA6" },
   opencode: { planner: "#C03F80", implementer: "#C4457F", verifier: "#C84B80", lander: "#CC5282", setup: "#94607C" },
   gemini: { planner: "#0F7A99", implementer: "#14829E", verifier: "#1A8AA2", lander: "#2292A5", setup: "#4B7F8E" },
+  muse: { planner: "#9C7300", implementer: "#A86E00", verifier: "#B07600", lander: "#B57E00", setup: "#8A6D2B" },
   other: { planner: "#6E6E6E", implementer: "#777777", verifier: "#808080", lander: "#888888", setup: "#717171" },
 };
 export const ROLE_LABEL: Record<AgentRole, string> = { planner: "Planner", implementer: "Implementer", verifier: "Verifier", lander: "Lander", setup: "Setup" };
