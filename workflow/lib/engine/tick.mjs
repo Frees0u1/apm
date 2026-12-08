@@ -41,7 +41,7 @@ import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { brokerRequests } from "./permissions.mjs";
 import { approvalOf } from "./launcher.mjs";
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
-import { dispatchContinuation, messageId, previousImplementer, quotaRejection, recoveryProviderStatus, resumeSuspended, reusableImplementer, sessionPolicy, suspendRun } from "./recovery.mjs";
+import { dispatchContinuation, handoffImplementer, messageId, previousImplementer, quotaRejection, recoveryProviderStatus, resumeSuspended, reusableImplementer, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { readSnapshot, snapshotGh } from "./snapshot.mjs";
@@ -530,7 +530,7 @@ export async function launch(engine, job, decision, snap = null) {
   try {
     const built = await engine.launcher.build(job, decision, record);
     const policy = sessionPolicy(engine.config, decision, record.role);
-    const previous = job.freshAgent ? null : reusableImplementer(engine, { ...record, sessionPolicy: policy }, built, backend);
+    const previous = job.freshAgent ? null : await reusableImplementer(engine, { ...record, sessionPolicy: policy }, built, backend);
     const provenance = { sessionPolicy: policy, worktreeKey: built.worktreeKey ?? null };
     if (previous) {
       const bound = updateRun(engine.dir, record.run, {
@@ -539,7 +539,16 @@ export async function launch(engine, job, decision, snap = null) {
       }, now);
       return await dispatchContinuation(engine, bound, backend);
     }
-    const intent = { job, decision };
+    // No live reusable session: a revise still carries the latest implementer conversation via forkContext, so the
+    // replacement agent continues with prior context instead of re-reading everything. Fresh restarts opt out.
+    let startJob = job;
+    if (!job.freshAgent && !job.handoffFrom && record.role === "implementer") {
+      const handoff = handoffImplementer(listRuns(engine.dir), record.repo, record.ref, record.run);
+      if (handoff?.backend?.agentId) {
+        startJob = { ...job, handoffFrom: { kind: handoff.backend.kind, agentId: handoff.backend.agentId, run: handoff.run } };
+      }
+    }
+    const intent = { job: startJob, decision };
     const starting = updateRun(engine.dir, record.run, { ...provenance, startIntent: intent }, now);
     return await createAgent(engine, starting, backend, built);
   } catch (e) {

@@ -1027,6 +1027,60 @@ test("a revision reuses its implementer, rejects the previous turn, and reconcil
   assert.equal(runs.readRun(dir, revision).result.run, revision);
 });
 
+test("a revise falls back to an earlier reusable implementer when the latest attempt failed (#243)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])], prs: [bare(55, 12)] });
+  const build = engine.launcher.build;
+  engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "review" }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  // A later attempt that failed to start (no handle) must not block reuse of the earlier session.
+  const bad = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 55, role: "implementer", phase: "revise", run: "bad1" }, engine.now()), engine.now());
+  runs.transition(dir, bad.run, "failed", { note: "start failed" }, engine.now());
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
+  const revision = (await tick(engine)).started[0].run;
+  assert.equal(runs.readRun(dir, revision).backend.agentId, runs.readRun(dir, first).backend.agentId);
+  assert.equal(mem.agents.size, 1);
+});
+
+test("a revise without a reusable session still forks the prior conversation via handoff (#243)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])], prs: [bare(55, 12)] });
+  engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: { implementer: ["claude", "codex"] } };
+  const build = engine.launcher.build;
+  engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
+  const first = (await tick(engine)).started[0].run;
+  assert.equal(runs.readRun(dir, first).provider, "claude");
+  mem.finish(first, "Edited parser.mjs for #12", new Date(engine.now()).toISOString());
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "review" }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  // A different provider cannot reuse the session (sessionPolicy differs) but must fork its context.
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise", provider: "codex" }], engine.now());
+  const revision = (await tick(engine)).started[0].run;
+  assert.notEqual(runs.readRun(dir, revision).backend.agentId, runs.readRun(dir, first).backend.agentId);
+  assert.equal(mem.agents.size, 2);
+  const agent = mem.byRun(revision);
+  assert.equal(agent.spec.attachments.length, 1);
+  assert.match(agent.spec.attachments[0].text, /Edited parser\.mjs/);
+});
+
+test("a revise whose previous agent is gone starts fresh immediately instead of going lost (#243)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])], prs: [bare(55, 12)] });
+  const build = engine.launcher.build;
+  engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "review" }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  mem.remove(first);
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
+  const started = (await tick(engine)).started[0];
+  assert.equal(started.state, "running");
+  assert.equal(runs.readRun(dir, started.run).state, "running");
+  assert.equal(mem.agents.size, 1);
+});
+
 test("a quota rejection while sending a reused continuation waits for Resume and reuses the same run", async (t) => {
   const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])], prs: [bare(55, 12)] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
