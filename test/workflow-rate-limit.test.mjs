@@ -14,9 +14,9 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "apm-rl-"));
 
 const baseConfig = (root) => ({
   root,
-  maintainers: ["Frees0u1"],
+  maintainers: ["alice"],
   identity: "app",
-  appSlug: "apm-bot-frees0u1",
+  appSlug: "apm-bot-acme",
   branchPrefix: "agent/issue-",
   dispatch: {
     provider: "agy:gemini",
@@ -27,14 +27,14 @@ const baseConfig = (root) => ({
 });
 
 test("isRateLimitError recognizes GitHub GraphQL and REST rate-limit errors", () => {
-  assert.equal(isRateLimitError(new Error("GraphQL: API rate limit already exceeded for user ID 24204426")), true);
+  assert.equal(isRateLimitError(new Error("GraphQL: API rate limit already exceeded for user ID 123456")), true);
   assert.equal(isRateLimitError(new Error("HTTP 429: secondary rate limit")), true);
   assert.equal(isRateLimitError(new Error("network timeout")), false);
 });
 
 test("fetchSnapshot captures rateLimit and identity from GraphQL response", () => {
   const snap = fetchSnapshot({
-    repo: "Frees0u1/apm",
+    repo: "acme/widgets",
     identity: "app",
     now: () => Date.parse("2026-12-08T00:00:00Z"),
     graphql: () => ({
@@ -65,22 +65,22 @@ test("tick backs off exponentially on rate-limit errors, skips refresh while bac
   // Seed an existing snapshot with a PendingPick issue so fill() would normally start a run.
   writeSnapshot(dir, {
     v: 1,
-    repo: "Frees0u1/apm",
+    repo: "acme/widgets",
     at: new Date(t - 30_000).toISOString(),
     defaultBranch: "main",
-    issues: [{ number: 42, title: "Test", body: "", labels: [{ name: "PendingPick" }], user: { login: "Frees0u1", type: "User" }, type: null, created_at: new Date(t).toISOString(), updated_at: new Date(t).toISOString(), items: [], complete: true }],
+    issues: [{ number: 42, title: "Test", body: "", labels: [{ name: "PendingPick" }], user: { login: "alice", type: "User" }, type: null, created_at: new Date(t).toISOString(), updated_at: new Date(t).toISOString(), items: [], complete: true }],
     prs: [],
   });
   const engine = {
     dir,
     config: baseConfig(dir),
-    repo: "Frees0u1/apm",
+    repo: "acme/widgets",
     now: () => t,
     gh: { openIssues: () => [], openPrs: () => [], defaultBranch: () => "main", issueItems: () => [], prItems: () => [], headAt: () => null },
     github: {
       refresh: () => {
         refreshCalls++;
-        throw new Error("GraphQL: API rate limit already exceeded for user ID 24204426");
+        throw new Error("GraphQL: API rate limit already exceeded for user ID 123456");
       },
     },
     launcher: {
@@ -120,7 +120,7 @@ test("tick backs off exponentially on rate-limit errors, skips refresh while bac
   // Fourth tick after 120s -> succeeds, clears backoff, records rateLimit.
   t += 121_000;
   engine.github.refresh = () => ({
-    v: 1, repo: "Frees0u1/apm", at: new Date(t).toISOString(), defaultBranch: "main",
+    v: 1, repo: "acme/widgets", at: new Date(t).toISOString(), defaultBranch: "main",
     rateLimit: { limit: 5000, remaining: 4950, resetAt: new Date(t + 1800_000).toISOString(), cost: 1, identity: "app" },
     issues: [], prs: [],
   });
@@ -147,12 +147,12 @@ test("githubRateLimitCheck warns below threshold", () => {
 
 test("repoSnapshot reads fresh snapshot.json and rejects stale ones", () => {
   const base = tmp();
-  const dir = path.join(base, "Frees0u1-apm");
+  const dir = path.join(base, "acme-widgets");
   fs.mkdirSync(dir, { recursive: true });
   const now = Date.parse("2026-12-08T00:10:00Z");
   fs.writeFileSync(path.join(dir, "snapshot.json"), JSON.stringify({
-    v: 1, repo: "Frees0u1/apm", at: "2026-12-08T00:05:00Z", issues: [], prs: [],
+    v: 1, repo: "acme/widgets", at: "2026-12-08T00:05:00Z", issues: [], prs: [],
   }));
-  assert.ok(repoSnapshot("Frees0u1/apm", 15 * 60_000, base, now));
-  assert.equal(repoSnapshot("Frees0u1/apm", 60_000, base, now), null);
+  assert.ok(repoSnapshot("acme/widgets", 15 * 60_000, base, now));
+  assert.equal(repoSnapshot("acme/widgets", 60_000, base, now), null);
 });
