@@ -72,7 +72,7 @@ The engine applies this table to each collected report once. It is generated fro
 | verifier | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
 | lander | `done` | none | The engine records the `merged` event and archives the issue's agents; the issue is done. |
 | lander | `awaiting-approval` | verify | The lander changed the PR after approval, so the approval no longer counts: the engine starts the verifier again and the maintainer approves anew. |
-| lander | `escalate` | escalate | The light-tier lander hit a large rebase conflict (>5 files): the engine queues an escalated lander on the implementer's model, or opens a decision request if already escalated. |
+| lander | `escalate` | escalate | The light-tier lander hit a rebase conflict it could not resolve mechanically: the engine queues an escalated lander on the implementer's model, or opens a decision request if already escalated. |
 | lander | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (landing needs approval or a decision); the worker left the issue in Blocked. |
 | lander | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
 | planner | `planned` | dispatch | The child issues are ready work: the engine starts them as capacity allows. |

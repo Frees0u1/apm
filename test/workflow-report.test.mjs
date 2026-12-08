@@ -58,7 +58,7 @@ test("routing: the spec carries the exact table from code", () => {
   assert.equal(ROUTES.implementer["awaiting-approval"].next, "verify");
   // A lander that changed the PR after approval sends it back through verification and approval.
   assert.equal(ROUTES.lander["awaiting-approval"].next, "verify");
-  // A light-tier lander hitting >5 conflicted files escalates to the implementer's model.
+  // A light-tier lander hitting a rebase conflict it cannot resolve mechanically escalates to the implementer's model.
   assert.equal(ROUTES.lander.escalate.next, "escalate");
   assert.ok(NEXTS.includes("escalate"));
 });

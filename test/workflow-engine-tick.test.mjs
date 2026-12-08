@@ -1151,7 +1151,7 @@ test("tick: light-tier lander escalate queues an escalated lander on the latest 
   assert.equal(firstRun.escalated, undefined);
   assert.equal(firstRun.attempt, 1);
 
-  // Light-tier lander hits >5 conflicted files and reports `escalate`.
+  // Light-tier lander hits a rebase conflict it cannot resolve mechanically and reports `escalate`.
   mem.finish(firstRunId, report({ role: "lander", issue: 12, pr: 30, status: "escalate", next: "escalate", summary: "7 files conflicted on rebase" }));
   advance(30_000);
   const t2 = await tick(engine);
