@@ -4,7 +4,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { devVersion, SEMVER } from "../workflow/lib/devversion.mjs";
+import { ciVersion, devVersion, SEMVER } from "../workflow/lib/devversion.mjs";
+
+test("CI version preserves the patch, run number and hash in both formats", () => {
+  const input = { packageVersion: "1.2.4", runNumber: "128", hash: "0123456" };
+  assert.deepEqual(ciVersion(input), {
+    tag: "v1.2.4.128.0123456",
+    version: "1.2.4-ci.128.g0123456",
+  });
+  assert.throws(() => ciVersion({ ...input, runNumber: "0128" }), /run number/);
+});
 
 test("dev version: major.minor of the latest release tag, commits since it, then the short hash", () => {
   assert.equal(devVersion({ tag: "v0.5.0", packageVersion: "0.5.0", count: 13, hash: "0211f54" }), "0.5.13-0211f54");
@@ -47,9 +56,19 @@ test("pack-main: stamps a copy of HEAD and leaves the working tree and package.j
   git("commit", "-qam", "three");
   const hash = git("rev-parse", "--short=7", "HEAD");
   const script = path.resolve(import.meta.dirname, "..", "scripts", "pack-main.mjs");
-  const pack = () => execFileSync(process.execPath, [script], {
+  const pack = (...args) => execFileSync(process.execPath, [script, ...args], {
     cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
   }).trim();
+  const ci = JSON.parse(pack("--run-number", "128"));
+  try {
+    assert.equal(ci.tag, `v0.5.0.128.${hash}`);
+    assert.equal(path.basename(ci.archive), `demo-0.5.0-ci.128.g${hash}.tgz`);
+    const packed = execFileSync("tar", ["-xOf", ci.archive, "package/package.json"], { encoding: "utf8" });
+    assert.equal(JSON.parse(packed).version, `0.5.0-ci.128.g${hash}`);
+    git("tag", ci.tag);
+  } finally {
+    fs.rmSync(path.dirname(path.dirname(ci.archive)), { recursive: true, force: true });
+  }
   const tgz = pack();
   try {
     assert.match(tgz, new RegExp(`demo-0\\.5\\.2-${hash}\\.tgz$`));

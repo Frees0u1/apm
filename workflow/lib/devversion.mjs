@@ -4,6 +4,18 @@
 // minor; nothing is committed per merge, so concurrent PRs never conflict on package.json.
 // At the release commit itself, use the stable version. scripts/pack-main.mjs supplies the tag and commit count.
 
+export function ciVersion({ packageVersion, runNumber, hash }) {
+  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(packageVersion)) {
+    throw new Error(`expected a release version X.Y.Z, got ${packageVersion}`);
+  }
+  if (!/^[1-9]\d*$/.test(runNumber)) throw new Error(`expected a CI run number, got ${runNumber}`);
+  if (!/^[0-9a-f]{7,40}$/.test(hash)) throw new Error(`expected a short git hash, got ${hash}`);
+  return {
+    tag: `v${packageVersion}.${runNumber}.${hash}`,
+    version: `${packageVersion}-ci.${runNumber}.g${hash}`,
+  };
+}
+
 // A numeric prerelease identifier with a leading zero is not valid semver, and a short hash can be all digits.
 const identifier = (hash) => (/^0\d+$/.test(hash) ? `g${hash}` : hash);
 
