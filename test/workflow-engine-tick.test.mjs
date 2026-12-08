@@ -1321,6 +1321,7 @@ test("tick: light-tier lander escalate opens a maintainer-only agent-create deci
   assert.deepEqual(t1.errors, []);
   const firstRunId = t1.started[0].run;
 
+  // Light-tier lander hits a rebase conflict it cannot resolve mechanically and reports `escalate`.
   mem.finish(firstRunId, report({ role: "lander", issue: 12, pr: 30, status: "escalate", next: "escalate", summary: "7 files conflicted on rebase" }));
   advance(30_000);
   const t2 = await tick(engine);
