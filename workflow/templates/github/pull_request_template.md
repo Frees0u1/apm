@@ -4,7 +4,7 @@
 
 ## Verification
 
-<!-- Tests only, or seen in a real environment? -->
+<!-- CI only, or seen in a real environment? -->
 
 ## Known limits
 

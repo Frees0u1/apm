@@ -20,7 +20,7 @@ const ownFile = read(path.join(PACKAGE_ROOT, AGY_SETTINGS_PATH));
 const shipped = { kit: agyKitSpec(), repository: mergeSettings(agyKitSpec(), ownFile) };
 const vars = { repo: "/r", worktree: "/r/.worktrees/issue-1", state: "/s", skills: "/k", test: "npm test", setup: "npm ci", deploy: "" };
 
-test("agy settings: the kit's defaults and this repository's file are valid, narrow, and keep the verifier read-only", () => {
+test("agy settings: the kit's defaults and this repository's file are valid, narrow, and no role runs code", () => {
   for (const [name, spec] of Object.entries(shipped)) {
     assert.deepEqual(validateSettings(spec), [], name);
     assert.deepEqual(wildcardRules(spec), [], name);
@@ -30,13 +30,13 @@ test("agy settings: the kit's defaults and this repository's file are valid, nar
       // Prefix rules that would also allow writes or running commands are not in the read set.
       for (const wide of ["command(gh api)", "command(git diff)", "command(git show)", "command(git log)", "command(git grep)"]) assert.ok(!allow.includes(wide), `${name} ${role} ${wide}`);
       assert.ok(!allow.some((r) => r.startsWith("write_file(")), `${name} ${role} writes`);
-      // The kit's review policy (verifier, reviewer) runs the repository's tests; nothing else runs code or writes.
-      const tests = role !== "planner" ? ["command(npm test)", "command(npm ci)"] : [];
-      assert.ok(!allow.some((r) => !tests.includes(r) && /^command\((npm|node|git (push|commit)|gh pr (create|merge))\b/.test(r)), `${name} ${role} runs code or writes`);
+      // No kit policy includes test: nothing runs code or writes.
+      assert.ok(!allow.some((r) => /^command\((npm|node|git (push|commit)|gh pr (create|merge))\b/.test(r)), `${name} ${role} runs code or writes`);
     }
     for (const role of ["implementer", "lander"]) {
       const { allow } = renderRules(spec, role, vars);
-      assert.ok(allow.includes("write_file(/r/.worktrees/issue-1)") && allow.includes("command(git push)") && allow.some((r) => r.startsWith("command(npm test")), `${name} ${role}`);
+      assert.ok(allow.includes("write_file(/r/.worktrees/issue-1)") && allow.includes("command(git push)"), `${name} ${role}`);
+      assert.ok(!allow.some((r) => r.startsWith("command(npm test") || r.startsWith("command(node ")), `${name} ${role} runs no tests`);
       assert.ok(!allow.includes("write_file(/r)"), `${name} ${role} writes only its worktree`);
     }
     assert.ok(!renderRules(spec, "implementer", vars).allow.includes("command(gh pr merge)"), `${name}: only the lander merges`);
@@ -44,10 +44,12 @@ test("agy settings: the kit's defaults and this repository's file are valid, nar
     // quota set writes: the verifier never gets it (the kit allows `quota` reads and denies `quota set`).
     const vq = renderRules(spec, "verifier", vars);
     assert.ok(!vq.allow.includes("command(apm-flow quota)") || vq.deny.includes("command(apm-flow quota set)"), `${name}: quota set writes`);
-    // An implementer runs its setup and starts the round-two reviewers review plan returns; the lander deploys.
+    // No role runs its setup: GitHub CI runs the suite and agents read the PR's check status.
     const impl = renderRules(spec, "implementer", vars).allow;
-    assert.ok(impl.includes("command(npm ci)"), `${name}: setup`);
+    assert.ok(!impl.includes("command(npm ci)"), `${name}: setup`);
     assert.ok(!impl.includes("command(gh api)"), `${name}: mutating gh api routes through the broker`);
+    // Waiting on CI is the maintainer's: no role runs `apm-flow ci`.
+    for (const role of ["implementer", "lander", "verifier", "reviewer", "planner"]) assert.ok(!renderRules(spec, role, vars).allow.includes("command(apm-flow ci)"), `${name}: ${role} runs ci`);
     // Starting headless agents would also allow their permission-bypass flags: no role has the review group by default
     // (the repository's file defines it for a maintainer who opts in; the kit's rules have none).
     for (const role of Object.keys(spec.roles)) assert.ok(!spec.roles[role].includes("review"), `${name}: ${role} has review`);
@@ -175,7 +177,7 @@ test("agy settings: written per role and directory with real absolute paths, fro
     const { permissions } = read(file);
     assert.ok(permissions.allow.includes(`read_file(${real})`));
     assert.ok(permissions.allow.includes(`write_file(${path.join(real, ".worktrees", "issue-1")})`));
-    assert.ok(permissions.allow.includes("command(npm test)"));
+    assert.ok(!permissions.allow.includes("command(npm test)"), "no kit policy includes test");
     assert.ok(permissions.allow.every((r) => !/\{(repo|worktree|state|skills|test|setup|deploy)\}/.test(r))); // a regex rule keeps its literal \{owner\}
     // The kit's only deny rules are the apm-flow sub-commands the command manifest keeps from the role.
     assert.ok((permissions.deny || []).every((r) => r.startsWith("command(apm-flow ")));
@@ -269,14 +271,15 @@ test("agy settings: command rules and filesystem rules are separate groups, and 
   }
 });
 
-test("agy settings: this repository's file adds only its checks, and every apm-flow command it grants is the manifest's", () => {
+test("agy settings: this repository's file grants no role any check command, and every apm-flow command it grants is the manifest's", () => {
   assert.deepEqual(additionProblems(ownFile, agyKitSpec()), []);
   // Nothing of the kit's is named again: no kit group, no apm-flow command by hand.
   assert.ok(Object.keys(ownFile.groups).every((g) => !Object.hasOwn(agyKitSpec().groups, g)));
   assert.doesNotMatch(JSON.stringify(ownFile.groups), /command\(apm-flow /);
-  for (const role of ["implementer", "lander"]) {
+  // In-flow agents run no tests or checks: CI runs them.
+  for (const role of ["implementer", "lander", "verifier", "reviewer", "planner"]) {
     const allow = renderRules(shipped.repository, role, vars).allow;
-    for (const r of ["command(npm test)", "command(npm run typecheck)", "command(node bin/apm-flow.mjs lint)"]) assert.ok(allow.includes(r), `${role} ${r}`);
+    for (const r of ["command(npm test)", "command(npm ci)", "command(npm run typecheck)", "command(node bin/apm-flow.mjs lint)"]) assert.ok(!allow.includes(r), `${role} ${r}`);
     // Workers never post their own report (the engine publishes it).
     assert.ok(!allow.includes("command(apm-flow report post)") && !allow.includes("command(apm-flow report)"), role);
   }

@@ -22,7 +22,7 @@ Four sections, in this order. Each entry is one line, `- YYYY-MM-DD: <rule> (<so
 | Section | Holds |
 |---|---|
 | `## Invariants` | What must always be true of the code or data (a single source of truth, a forbidden pattern, a contract). |
-| `## Always check` | Commands and checks to run on every PR beyond `commands.test` (typecheck, lint, a build, a version bump). |
+| `## Always check` | Checks that run on every PR beyond `commands.test` (typecheck, lint, a build, a version bump). GitHub CI runs them; the verifier confirms the diff-visible ones from the diff and runs none. |
 | `## Recurring pitfalls` | Mistakes that reached review more than once. |
 | `## Intentional (not bugs)` | Things that look wrong but are deliberate, so the verifier does not flag them. |
 

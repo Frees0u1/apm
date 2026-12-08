@@ -23,7 +23,9 @@ test("broker: inside the policy approves, clearly forbidden denies with the rule
   assert.equal(view.decision, "pending");
   assert.equal(view.response, null);
   assert.equal(ask("implementer", bash("git push origin HEAD:agent/issue-1")).decision, "approve");
-  assert.equal(ask("implementer", bash("npm test -- --grep x")).rule, "rule:test");
+  // In-flow agents never run tests: the suite is denied outright, with the rule named.
+  assert.deepEqual([ask("implementer", bash("npm test -- --grep x")).decision, ask("implementer", bash("npm test -- --grep x")).rule], ["deny", "policy:implement/no-test"]);
+  assert.equal(ask("verifier", bash("npm test")).decision, "deny");
   // A verifier editing files, an implementer merging: denied, with the rule and a deny response for Paseo.
   const v = ask("verifier", edit("/r/.worktrees/issue-1/a.js"));
   assert.deepEqual([v.decision, v.rule], ["deny", "rule:write worktree"]);
@@ -232,16 +234,18 @@ test("broker: ~ is the home directory, and the repository's checks are tests (li
   assert.equal(d("implementer", "cat ~/.codebuddy/skills/apm-polish-pr/SKILL.md"), "approve");
   assert.equal(d("implementer", "cat ~/.config/apm/key.pem"), "deny");
   assert.equal(d("implementer", "cat ~root/.ssh/id_rsa"), "pending");
-  for (const cmd of ["npm run typecheck", "npm test", "npm run lint:skills", "npm run build"]) assert.equal(d("lander", cmd), "approve", cmd);
+  for (const cmd of ["npm run typecheck", "npm test", "npm run lint:skills", "npm run build"]) assert.equal(d("lander", cmd), "deny", cmd);
   for (const cmd of ["npm run release", "npm run deploy", "npm publish"]) assert.notEqual(d("lander", cmd), "approve", cmd);
-  assert.equal(d("planner", "npm run typecheck"), "pending");
+  assert.equal(d("planner", "npm run typecheck"), "deny");
 });
 
 test("broker: a POSIX-aware parser judges each part of a line; quotes protect operators (design 7.2)", () => {
   assert.equal(ask("lander", bash('apm-flow merge-lock acquire --pr 207; echo "exit=$?"')).decision, "approve");
-  const ok = ["npm run typecheck 2>&1 | tail -5", 'rg "a|b" src/', "GIT_EDITOR=true git rebase --continue",
+  const ok = ['rg "a|b" src/', "GIT_EDITOR=true git rebase --continue",
     "git -C /r/.worktrees/issue-1 status", "git --no-pager log -1", "gh pr comment 5 --body 'see `/approve` | x; $y'", "gh pr view 5 --json body | head -3 && git status"];
   for (const cmd of ok) assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  // A test command poisons its whole line, however it is joined.
+  assert.equal(ask("implementer", bash("npm run typecheck 2>&1 | tail -5")).decision, "deny");
   const no = ["git log | sh", "NODE_OPTIONS=--require=x npm test", "LD_PRELOAD=x git status", "git -c core.fsmonitor=x status", "git -C /etc status", "echo $(id)", "echo 'x", "(ls)", "cat {a,/etc/passwd}", "cat <<EOF\n$(id)\nEOF"];
   for (const cmd of no) assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
   // Strictest part wins: a deny beats a wait.
@@ -335,8 +339,8 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   // The verifier pins the PR head; the implementer's fetch is still a plain git command.
   for (const cmd of ["git fetch origin", "git checkout --detach 1a2b3c4"]) assert.equal(ask("verifier", bash(cmd)).rule, "rule:git-pin-head", cmd);
   assert.equal(ask("verifier", bash("git checkout main")).decision, "deny");
-  // Single-file test runs, and scratch media under <worktree>/.apm/tmp.
-  assert.equal(ask("implementer", bash("node --test test/workflow-broker.test.mjs")).decision, "approve");
+  // Single-file test runs are denied like the suite; scratch media under <worktree>/.apm/tmp stays free.
+  assert.equal(ask("implementer", bash("node --test test/workflow-broker.test.mjs")).decision, "deny");
   assert.notEqual(ask("implementer", bash("node -e 'process.exit()'")).decision, "approve");
   for (const cmd of ["mkdir -p .apm/tmp/shots", "cp a.png .apm/tmp/a.png", "rm -rf .apm/tmp/shots"]) assert.equal(ask("implementer", bash(cmd)).rule, "rule:scratch-media", cmd);
   assert.notEqual(ask("implementer", bash("rm -rf src")).decision, "approve");
@@ -395,7 +399,9 @@ test("confine: a run's compiled policy lands in its worktree as the provider's l
   const s = JSON.parse(fs.readFileSync(r.file, "utf8"));
   assert.equal(s.theme, "x");
   // Other keys stay; the allow list is the role's own, so a rule left by a previous run does not survive.
-  assert.ok(s.permissions.allow.includes("Bash(npm test:*)") && !s.permissions.allow.includes("Bash(ls:*)"));
+  // No kit policy includes test, so the suite is nowhere in the compiled allow list.
+  assert.ok(!s.permissions.allow.includes("Bash(npm test:*)") && !s.permissions.allow.includes("Bash(ls:*)"));
+  assert.ok(s.permissions.allow.includes("Bash(git push:*)"));
   // Tier 0 and the role's missing capabilities are deny rules of the provider itself.
   for (const rule of ["Bash(git push origin main:*)", "Bash(git push --mirror:*)", "Bash(gh pr merge:*)", "Read(~/.config/apm/**)"]) assert.ok(s.permissions.deny.includes(rule), rule);
   assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }), "");

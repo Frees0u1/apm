@@ -223,11 +223,11 @@ const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
 const deny = (...m) => m.map((match) => ({ match, decision: "deny" }));
 const READ = ["read-search", "git-read", "gh-read"];
 export const KIT_RULES = {
-  implementer: [...allow(...READ, "test", "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
-  setup: [...allow(...READ, "test", "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
-  verifier: [...allow(...READ, "git-pin-head", "test", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent")],
-  lander: [...allow(...READ, "test", "write worktree", "git-worktree", "git-push agent-branch", "gh-write", "gh-merge"), ...deny("write outside-worktree", "spawn-agent")],
-  reviewer: [...allow(...READ, "test"), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent")],
+  implementer: [...allow(...READ, "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
+  setup: [...allow(...READ, "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
+  verifier: [...allow(...READ, "git-pin-head", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent")],
+  lander: [...allow(...READ, "write worktree", "git-worktree", "git-push agent-branch", "gh-write", "gh-merge"), ...deny("write outside-worktree", "spawn-agent")],
+  reviewer: [...allow(...READ), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent")],
   // The planner turns an issue into child issues: its writes to GitHub are allowed beyond its read policy (the provider's
   // own rules stay narrow, so the broker answers).
   planner: [...allow(...READ), { match: "gh-write", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree", "spawn-agent")],

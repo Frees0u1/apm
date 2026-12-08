@@ -11,6 +11,8 @@ npm test                       # board and kit tests
 node bin/apm-flow.mjs lint     # skills and agents; `npm run lint:skills` runs the same check
 ```
 
+People working here run the commands above. In-flow APM agents skip them: they push and GitHub CI judges on the PR.
+
 Board: `paseo plugin install ./`, then `paseo plugin reload apm` after edits. Kit: run `node bin/apm-flow.mjs <command>` in any checkout, or `npm install -g .` to get `apm-flow` on your PATH.
 
 Leave a test for non-trivial logic. Keep personal data out of code, docs and tests: use placeholders such as `acme/widgets` and `octocat`.
@@ -32,7 +34,7 @@ Skills and the verifier agent are installed into other people's agents. Users pi
 2. Keep the wording provider-neutral. Use `[<agent>]`, never a literal prefix, and put provider details into the adapter table in `workflow/lib/providers.mjs`.
 3. If the change touches the protocol (states, markers, signals, the report envelope, the routing table), change `workflow/spec/` and the code constants in the same pull request. The routing table in the overseer skill and in `workflow/spec/report.md` is generated: paste `routingTable()` from `workflow/lib/report.mjs`, and regenerate `workflow/spec/report.schema.json` from `reportSchema()`. Tests fail until both match.
 4. Mention every new `apm-flow` command in `CLI_COMMANDS` (`workflow/lib/lint.mjs`) and the help text.
-5. Run `node bin/apm-flow.mjs lint` and `npm test`.
+5. Run `node bin/apm-flow.mjs lint` and `npm test` (people; in-flow agents push and let CI judge).
 6. Try it: `apm-flow skills install --provider <name> --scope project` in a scratch repository, then `apm-flow doctor`.
 7. Update the relevant page in `docs/` and `workflow/spec/` for anything a user sees (commands, flags, config keys, skill behavior, the workflow, CI, install, release) in the same pull request.
 
