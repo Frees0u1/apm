@@ -91,6 +91,7 @@ Routine quota suspensions no longer require `manualRequested` in `resumeSuspende
    - Sibling `suspended` runs and queued jobs on that `pool` remain `queued: quota` (`detail: "waiting for quota recovery probe"`).
    - When the probe run completes a turn without quota rejection (or transitions to `reported`), `clearQuotaRejection(dir, pool)` removes the pool cooldown so remaining runs on that pool auto-resume on the next tick.
    - If the probe is quota-rejected again, `suspendRun()` increments `failures`, updates `retryAt`, and re-suspends silently without opening a decision.
+   - A probe that never ends must not hold its pool for ever: after `PROBE_TIMEOUT_MINUTES` (20) the claim (`run.quotaProbe`) is cleared, `run.quota_probe_expired` is logged, and the next eligible run may probe.
 
 ### Multi-provider rules and strict session preservation
 
@@ -127,11 +128,13 @@ Extend `pause` runtime entries (`workflow/lib/config/commands.mjs`, `shared/pane
 
 1. **Run reconciliation (`reconcileHistoricalQuotaRuns`, idempotent on tick startup):**
    - Inspect terminal `no_report` and `failed` runs on still-open issues/PRs where no newer run owns `{role, target}` and no job is queued in `queue.json` for `{role, target}`.
-   - If `delivery.backendFailure`, `delivery.backendError`, `result?.failure`, or `backend.lastTurn(r.backend)` is a confirmed quota rejection and `backend.status(r.backend)` confirms the original Paseo agent is still unarchived with matching `providerSessionKey`:
+   - The probe (a `lastTurn` timeline read, sometimes a status) is bounded: a run is looked at at most twice, and only within 24 hours of its end, so an old run cannot cost a timeline read on every tick.
+   - If `delivery.backendFailure`, `delivery.backendError`, `result?.failure`, or `backend.lastTurn(r.backend)` is a confirmed quota rejection and `backend.status(r.backend)` confirms the original Paseo agent is still unarchived with a matching (or unreported) `providerSessionKey`:
      - Transition the run to `suspended` (`autoResume: true`, `quotaReconciledAt: <iso>`), dismiss any open `run:<id>:no_report` / `run:<id>:failed` decision (`ignored-reconciled-quota`) without replaying already-applied decisions, and log `run.quota_reconciled`.
-2. **GitHub `Blocked` restoration (`reconcileQuotaBlockedIssues` + `apm-flow audit`):**
-   - Identify open `Blocked` issues whose transition to `Blocked` was written by `publisher.mjs` on a confirmed quota-wall run (or `retry` report caused solely by quota), with **no** maintainer `<!-- apm:blocked -->` comment and **no** non-quota `needs-user` / `failed` report since the prior state.
-   - Upon quota recovery (or `apm-flow audit --fix`), restore the issue state label to its prior working state (`PendingReview` when an open non-draft agent PR exists, `PendingDesign` for a design draft PR, else `Working`) and record `issue.quota_unblocked`. Ambiguous histories remain `Blocked` and are listed by `apm-flow audit` for maintainer review.
+2. **GitHub `Blocked` restoration (`reconcileQuotaBlockedIssues` + `apm-flow audit`, and the tick after a resume):**
+   - The run to judge is the **newest `failed`/`needs-user` report of an implementer, planner or lander**, and the issue is restored only when that run is quota-caused (reconciled, a suspended pool, a structured backend failure, or an anchored provider banner as its one-line summary). A later non-quota `failed`/`needs-user` report keeps the issue `Blocked`.
+   - Only the engine's own block is restored: one of those reports must carry a publish outcome of `state: "Blocked"`, otherwise the label was set by hand. A maintainer `<!-- apm:blocked -->` comment also leaves the issue alone.
+   - Restore the issue state label to its prior working state (`PendingReview` when an open non-draft agent PR exists, `PendingDesign` for a design draft PR, else `Working`) and record `issue.quota_unblocked`. The tick does this once for the issues in its snapshot after a `suspended` run resumes; `apm-flow audit --fix` still sweeps historical cases. Ambiguous histories remain `Blocked` and are listed by `apm-flow audit` for maintainer review.
 
 ---
 

@@ -6,8 +6,9 @@
 // - create: labels apm.repo / apm.issue / apm.pr / apm.role / apm.run (and apm.worktree), metadata { "apm.run", "apm.repo" } (the board's hooks nudge only that repository),
 //   idempotencyKey = run id, never autoArchive (S5: the engine archives after publishing). Returns the agent's cwd (its
 //   worktree), where the engine reads the outbox. One worktree per issue: an
-//   earlier run's live workspace with the same apm.worktree key is reused (workspaceId, S5); otherwise Paseo makes
-//   the worktree (checkout-branch, branch-off or checkout-pr) and its workspace. outputSchema only for Codex (S3).
+//   earlier run's live workspace with the same apm.worktree key is reused (workspaceId, S5); otherwise
+//   `api.workspaces.create` makes the worktree (checkout-branch, branch-off or checkout-pr) and its workspace *before*
+//   the agent starts, so preConfine writes the first turn's deny list first. outputSchema only for Codex (S3).
 // - list: agents by label (per run for reconcile), archived ones included, so the engine reconciles every tick without
 //   hook events (S1).
 // - lastTurn: the final turn's assistant text from the timeline (S3/S5).
@@ -99,7 +100,17 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
   const models = new Map();
   const modes = new Map();
   const failures = new Map();
+  // The durable failure of an idle agent's newest turn, per agent id and updatedAt: an idle agent that did not change
+  // costs no timeline read on the next list/status.
+  const history = new Map();
   const subscriptions = new Map();
+  // The Paseo workspace source for a launcher worktree spec. Paseo makes the worktree before the first agent, so the
+  // engine can confine it before the agent's first turn (see create).
+  const workspaceSource = (spec, cwd) => {
+    if (spec.mode === "checkout-pr") return { kind: "worktree", cwd, action: "checkout", githubPrNumber: spec.prNumber, checkoutSource: { kind: "change_request", number: spec.prNumber } };
+    if (spec.mode === "checkout-branch") return { kind: "worktree", cwd, action: "checkout", refName: spec.branch };
+    return { kind: "worktree", cwd, action: "branch-off", branchName: spec.newBranch, ...(spec.base ? { baseBranch: spec.base } : {}) };
+  };
   const watch = (agentId) => {
     if (subscriptions.has(agentId)) return;
     const timeline = api.agents.ref(agentId).timeline;
@@ -115,6 +126,7 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
       subscriptions.get(agent.id)?.();
       subscriptions.delete(agent.id);
       failures.delete(agent.id);
+      history.delete(agent.id);
     } else watch(agent.id);
     return agentView(agent, failures.has(agent.id) ? failures.get(agent.id) : undefined);
   };
@@ -124,16 +136,26 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     // report idle or a generic lastError; tail-turn timeline error entries are the durable fallback.
     if (failures.has(agent.id)) return result;
     if (result.status !== "error" && (result.archived || result.status !== "idle")) return result;
+    const key = agent.updatedAt ?? null;
+    const cached = history.get(agent.id);
+    if (cached && cached.key === key) {
+      if (cached.failure) result.lastFailure = cached.failure;
+      return result;
+    }
+    let failure = null;
     try {
       const page = await api.agents.ref(agent.id).timeline.refetch({ direction: "tail", limit: 25, wholeTurns: true });
       const entries = Array.isArray(page) ? page : page.entries ?? [];
       const tailId = [...entries].reverse().find((item) => item.turnId)?.turnId ?? null;
       const turnEntries = tailId ? entries.filter((item) => item.turnId === tailId) : entries;
       const entry = [...turnEntries].reverse().find((item) => item.item?.type === "error" || (item.item?.type === "notification" && item.item.level === "error"));
-      if (entry) result.lastFailure = { provider: agent.runtimeInfo?.provider ?? null, error: entry.item.message, diagnostic: null, turnId: entry.turnId ?? null };
+      if (entry) failure = { provider: agent.runtimeInfo?.provider ?? null, error: entry.item.message, diagnostic: null, turnId: entry.turnId ?? null };
     } catch (e) {
       log(`failure history ${agent.id}: ${e.message}`);
     }
+    history.set(agent.id, { key, failure });
+    if (history.size > 500) history.delete(history.keys().next().value);
+    if (failure) result.lastFailure = failure;
     return result;
   };
   const cached = async (map, key, load) => {
@@ -232,8 +254,21 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
         ...(spec.outputSchema && spec.provider === "codex" ? { outputSchema: spec.outputSchema } : {}),
       };
       const reused = await reusableWorkspace(spec.labels?.["apm.repo"], spec.worktreeKey);
-      const workspaceId = reused?.workspaceId ?? null;
-      const preTargetDir = reused?.workspaceDirectory ?? (!spec.worktree ? spec.cwd : null);
+      let workspaceId = reused?.workspaceId ?? null;
+      let preTargetDir = reused?.workspaceDirectory ?? (!spec.worktree ? spec.cwd : null);
+      // A new worktree must exist before the agent starts, so preConfine can write its deny list before the first turn.
+      // Paseo's workspace creation makes the worktree (branch-off / checkout-branch / checkout-pr); the agent is then
+      // started in that workspace, never with the worktree option that would create it in the same call.
+      if (!preTargetDir && spec.worktree) {
+        if (typeof api.workspaces?.create !== "function") throw new Error("Paseo cannot create a workspace before the agent; refusing an unconfined first turn");
+        const ws = await api.workspaces.create({
+          source: workspaceSource(spec.worktree, spec.cwd),
+          ...(spec.idempotencyKey ? { idempotencyKey: `${spec.idempotencyKey}:workspace` } : {}),
+        });
+        workspaceId = ws?.id ?? ws?.workspaceId ?? null;
+        preTargetDir = ws?.directory ?? (await ws?.refresh?.())?.workspaceDirectory ?? null;
+        if (!workspaceId || !preTargetDir) throw new Error("Paseo created no workspace directory for the new worktree");
+      }
       if (preTargetDir && typeof spec.preConfine === "function") {
         await spec.preConfine(preTargetDir);
       }

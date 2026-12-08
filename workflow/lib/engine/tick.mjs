@@ -38,10 +38,11 @@ import { collect, excludeOutbox, pendingReviewJobs, verifierTimeouts } from "./d
 import { answeredDecisions, dismissRunQuotaDecisions, markApplied, migrateLegacyDecisions, requestDecision } from "./decisions.mjs";
 import { archiveAgents, recordLandings } from "./landing.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
+import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests } from "./permissions.mjs";
 import { approvalOf } from "./launcher.mjs";
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
-import { dispatchContinuation, messageId, previousImplementer, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, reusableImplementer, sessionPolicy, suspendRun } from "./recovery.mjs";
+import { dispatchContinuation, expireQuotaProbes, messageId, previousImplementer, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, reusableImplementer, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { readSnapshot, snapshotGh } from "./snapshot.mjs";
@@ -735,6 +736,8 @@ async function createAgent(engine, run, backend, built) {
   excludeOutbox(cwd);
   const confined = confineWorktree(engine.config, run, cwd);
   if (confined?.problems?.length) {
+    // The pre-confined path makes this rare, but never leave a live agent running under a broken confinement.
+    try { await backend.archive(handle); } catch {}
     return transition(engine.dir, run.run, "failed", { backend: { ...handle, kind: backend.kind }, cwd, note: `confinement failed: ${confined.problems.join("; ")}` }, engine.now());
   }
   if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems }, engine.now());
@@ -1040,9 +1043,20 @@ async function tickOnce(engine) {
   // Quota from the backend's usage report: cached for admission, provider pauses written and cleared (quota.mjs).
   result.quota = await step("quota", () => refreshQuota(engine), null);
   result.quotaReconciled = await step("quota-reconcile", () => reconcileHistoricalQuotaRuns(engine, snap, engine.now()), []);
+  result.quotaProbesExpired = await step("quota-probe-timeout", () => expireQuotaProbes(engine), []);
   result.orphans = await step("orphans", () => adoptOrphans(engine, snap, listRuns(engine.dir)), []);
   result.stopped = await step("closed-work", () => stopClosedWork(engine, snap, listRuns(engine.dir)), []);
   result.resumed = await step("resume", () => resumeSuspended(engine, snap, (run, backend) => createAgent(engine, run, backend)), []);
+  // A quota-reconciled run that resumes also restores the Blocked label the engine set for it. Only issues in the
+  // tick's snapshot are considered, and only the run that actually caused the label restores it.
+  if (snap && result.resumed.some((r) => ["running", "starting"].includes(r.to))) {
+    const gh = engine.gh ?? (engine.quotaGh ? await step("quota-unblock-gh", () => engine.quotaGh(), null) : null);
+    if (gh) {
+      result.quotaUnblocked = await step("quota-unblock", () => reconcileQuotaBlockedIssues(engine.config, gh, engine.dir, {
+        fix: true, now: started, issues: snap.issues ?? [], prs: snap.prs ?? [], runs: listRuns(engine.dir),
+      }), []);
+    }
+  }
   result.manualStopped = await step("manual-work", () => stopManualWork(engine, snap, listRuns(engine.dir)), []);
   // 3. Route.
   const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [], approvedRuns: [] });

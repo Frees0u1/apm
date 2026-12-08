@@ -24,11 +24,54 @@ const globsGuarded = (word) => {
 };
 const tidy = (t) => t.replace(/\/(?:\.?\/)+/g, "/");
 
-// The command words a unit really runs: `env`, `command`, `nohup`, `time` and `exec` prefixes, `gh -R repo` and the
-// string of `sh -c` / `bash -c` are looked through, so a wrapper cannot hide a push or a merge from Tier 0.
-function runs(words, depth = 0) {
+// Prefixes that run the words after them: `env`, `command`, `nohup`, `time`, `exec`, `nice`, `stdbuf`, `timeout`,
+// `eval` and `xargs`. Each entry skips its own options and values, so a wrapper cannot hide a push, a merge or a
+// spawned provider CLI from the rules or the broker's classification.
+const WRAPPERS = {
+  env: (w) => {
+    let i = 1;
+    while (i < w.length) {
+      if (/^[A-Za-z_]\w*=/.test(w[i])) i += 1;
+      else if (/^(?:-u|--unset|-C|--chdir|-S|--split-string)$/.test(w[i])) i += 2;
+      else if (w[i].startsWith("-")) i += 1;
+      else break;
+    }
+    return w.slice(i);
+  },
+  command: (w) => w.slice(/^--?/.test(w[1] ?? "") ? 2 : 1),
+  nohup: (w) => w.slice(1),
+  time: (w) => w.slice(/^--?/.test(w[1] ?? "") ? 2 : 1),
+  exec: (w) => w.slice(/^--?/.test(w[1] ?? "") ? 2 : 1),
+  nice: (w) => w.slice(w[1] === "-n" ? 3 : /^-\d+$/.test(w[1] ?? "") ? 2 : 1),
+  stdbuf: (w) => { let i = 1; while (w[i]?.startsWith("-")) i += 1; return w.slice(i); },
+  timeout: (w) => {
+    let i = 1;
+    while (i < w.length && w[i].startsWith("-")) i += /^(?:-s|--signal|-k|--kill-after)$/.test(w[i]) ? 2 : 1;
+    return w.slice(i + 1); // the duration is not a command
+  },
+  eval: (w) => w.slice(1),
+  xargs: (w) => {
+    let i = 1;
+    while (i < w.length && w[i].startsWith("-")) i += /^(?:-n|--max-args|-I|--replace|-P|--max-procs|-d|--delimiter|-E|-L|--max-lines|-s|--max-chars|-a|--arg-file)$/.test(w[i]) ? 2 : 1;
+    return w.slice(i);
+  },
+};
+
+export function withoutWrappers(words) {
   let w = words;
-  while (["env", "command", "nohup", "time", "exec"].includes(w[0])) w = w.slice(1).filter((x, i, a) => !(/^-/.test(x) && i === 0) && !/^[A-Za-z_]\w*=/.test(x) || a.slice(0, i).some((y) => !/^(-|[A-Za-z_]\w*=)/.test(y)));
+  for (;;) {
+    const skip = WRAPPERS[w[0]];
+    if (!skip) return w;
+    const next = skip(w);
+    if (next.length === w.length) return w;
+    w = next;
+  }
+}
+
+// The command words a unit really runs: wrapper prefixes, `gh -R repo` and the string of `sh -c` / `bash -c` are
+// looked through, so a wrapper cannot hide a push or a merge from Tier 0.
+export function runs(words, depth = 0) {
+  let w = withoutWrappers(words);
   if (w[0] === "gh") w = ["gh", ...w.slice(1).filter((x, i, a) => !(/^(-R.*|--repo(=.*)?)$/.test(x) || /^(-R|--repo)$/.test(a[i - 1] || "")))];
   if (w[0] === "git") {
     let i = 1; // git's global options (`-c k=v`, `-C dir`, `--no-pager`) come before the subcommand
@@ -63,11 +106,16 @@ export function invariant(unit, role, ctx = {}) {
   if (unit.kind === "command") {
     // A line the parser could not read (not one that merely has `$(...)` or a redirect: its words are real), or one led by a wrapper or a shell (`env -u X git push`, `bash -lc '...'`, a
     // subshell), is scanned as text: better a deny than a push or a merge slipping through unread.
-    if (unit.unparsed || /^(env|command|nohup|time|exec|sh|bash|zsh|eval|xargs|sudo|\(|`)/.test(unit.words[0] || "")) {
+    if (unit.unparsed || /^(env|command|nohup|time|exec|nice|stdbuf|timeout|sh|bash|zsh|eval|xargs|sudo|\(|`|\$)/.test(unit.words[0] || "")) {
       const def = [...DEFAULT_BRANCHES, ctx.defaultBranch].filter(Boolean).map((b) => b.replace(/[.+*?^${}()|[\]\\]/g, "\\$&")).join("|");
       const t = unit.cmd || unit.words.join(" ");
       if (/\bgit\b[^\n]*\bpush\b/.test(t) && (/--mirror|--all\b/.test(t) || new RegExp(`(?:^|[\\s:+'"]|heads/)(?:${def})(?=$|[\\s'")])`).test(t))) return "push-default-branch";
       if (role !== "lander" && (/\bgh\b[^\n]*\bpr\s+merge\b/.test(t) || /pulls\/\d+\/merge\b/.test(t))) return "merge-lander-only";
+      if (/\bpaseo\s+(?:agent|agents|workspace|workspaces|daemon)\b/.test(t)) return "paseo-control";
+      if (/\bapm-flow(?:\.mjs)?\b[^\n]*\b(?:permissions\s+(?:grant|revoke)|runtime\s+allow|engine\s+(?:permission|retry))\b/.test(t)) return "privilege-escalation";
+      if (/\bapm-flow(?:\.mjs)?\b[^\n]*\bdecide\s+\S+\s+(?:restart|approve-create-agent|approve-escalated-lander|approve-create-overseer)\b/i.test(t)) return "maintainer-only-decision";
+      if (/\bgh\s+api\b/.test(t) && (/\s(?:-X|--method)\s*DELETE\b/i.test(t) ||
+          (/\s(?:-X|--method)\s*(?!GET\b)\S+|\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(t) && /\/repos\/[^/\s]+\/[^/\s]+\/(?:settings|collaborators|hooks|releases)\b/.test(t)))) return "gh-admin-api";
     }
     for (const words of runs(unit.words)) {
       if (pushesDefault(words, ctx)) return "push-default-branch";

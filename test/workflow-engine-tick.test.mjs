@@ -1407,6 +1407,56 @@ test("Slice 4: single-run pool probing and multi-provider isolation", async (t) 
   assert.deepEqual(t4.resumed, [{ run: sibling, to: "running" }]);
 });
 
+test("Slice 4: a quota probe that never ends expires after 20 minutes and clears the claim", async (t) => {
+  const { expireQuotaProbes } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine, advance } = setup(t, { issues: [] });
+  const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", run: "probe" }, engine.now()), engine.now());
+  const h = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.run": r.run }, prompt: "work" });
+  runs.transition(dir, r.run, "starting", {}, engine.now());
+  runs.transition(dir, r.run, "running", { backend: h }, engine.now());
+  runs.updateRun(dir, r.run, { quotaProbe: "claude" }, engine.now());
+  advance(19 * 60_000);
+  assert.deepEqual(expireQuotaProbes(engine), [], "the probe may legitimately take a while");
+  advance(2 * 60_000);
+  assert.deepEqual(expireQuotaProbes(engine), [{ run: r.run, pool: "claude" }]);
+  assert.equal(runs.readRun(dir, r.run).quotaProbe, null);
+});
+
+test("quota recovery: a status without a session id is unknown, not a replaced conversation", async () => {
+  const { readyToSend } = await import("../workflow/lib/engine/recovery.mjs");
+  const view = { status: "idle", sessionKey: "s1", archived: false, pendingPermissions: 0 };
+  assert.equal(await readyToSend({}, { agentId: "a" }, view, "s1"), true);
+  assert.equal(await readyToSend({}, { agentId: "a" }, { ...view, sessionKey: null }, "s1"), true);
+  assert.equal(await readyToSend({}, { agentId: "a" }, { ...view, sessionKey: "s2" }, "s1"), false);
+  assert.equal(await readyToSend({}, { agentId: "a" }, { ...view, status: "running" }, "s1"), false);
+});
+
+test("Slice 5: a historical run gets at most two quota probes, and is not probed a day after it ended", async (t) => {
+  const { reconcileHistoricalQuotaRuns } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const snap = { v: 1, repo: "acme/widgets", defaultBranch: "main", issues: [issue(12, ["Working"])], prs: [] };
+  const mk = (id, at) => {
+    const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", run: id }, at), at);
+    const h = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.run": id }, prompt: "work" });
+    runs.transition(dir, r.run, "starting", {}, at);
+    runs.transition(dir, r.run, "running", { backend: h }, at);
+    runs.transition(dir, r.run, "ended", {}, at);
+    runs.transition(dir, r.run, "no_report", {}, at);
+    return r;
+  };
+  const r = mk("hist", engine.now());
+  await reconcileHistoricalQuotaRuns(engine, snap, engine.now());
+  assert.equal(runs.readRun(dir, r.run).quotaChecks, 1);
+  await reconcileHistoricalQuotaRuns(engine, snap, engine.now());
+  assert.equal(runs.readRun(dir, r.run).quotaChecks, 2);
+  await reconcileHistoricalQuotaRuns(engine, snap, engine.now());
+  assert.equal(runs.readRun(dir, r.run).quotaChecks, 2, "a run is not probed for ever");
+  const old = mk("old", engine.now());
+  advance(25 * 60 * 60_000);
+  await reconcileHistoricalQuotaRuns(engine, snap, engine.now());
+  assert.equal(runs.readRun(dir, old.run).quotaChecks, undefined, "a run older than a day is past every quota window");
+});
+
 test("Slice 5: manual pause auto-resumes on quota recovery and respects --no-auto-resume / non-quota pauses", async (t) => {
   const { pause } = await import("../workflow/lib/config/commands.mjs");
   const { normalizeUsage, syncManualQuotaPauses } = await import("../workflow/lib/engine/quota.mjs");
@@ -1441,6 +1491,39 @@ test("Slice 5: manual pause auto-resumes on quota recovery and respects --no-aut
   void mem;
 });
 
+test("Slice 6: a quota probe that resumes restores the Blocked label the engine set, once", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {}, maxImplementers: 1 } };
+  const run = (await tick(engine)).started[0].run;
+  mem.fail(run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1m0s.");
+  advance(10_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "suspended");
+
+  // The report that wrote Blocked was quota-caused.
+  const blocked = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", provider: "agy:gemini", run: "blocked" }, engine.now()), engine.now());
+  runs.transition(dir, blocked.run, "starting", {}, engine.now());
+  runs.transition(dir, blocked.run, "running", { backend: { kind: "memory", agentId: "blocked" } }, engine.now());
+  runs.transition(dir, blocked.run, "ended", { result: { status: "failed", summary: "⚠ Individual quota reached. Please upgrade your subscription to increase your limits." } }, engine.now());
+  runs.transition(dir, blocked.run, "reported", {}, engine.now());
+  runs.transition(dir, blocked.run, "published", { delivery: { published: { published: true, state: "Blocked" } } }, engine.now());
+
+  engine.github.refresh = () => ({ v: 1, repo: "acme/widgets", at: new Date(engine.now()).toISOString(), defaultBranch: "main", issues: [issue(12, ["Blocked"])], prs: [] });
+  const moved = [];
+  engine.quotaGh = () => ({ issueItems: () => [], setState: (n, _states, to) => moved.push([n, to]) });
+  advance(61_000);
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.resumed, [{ run, to: "running" }]);
+  assert.deepEqual(t2.quotaUnblocked, [{ issue: 12, to: "Working", applied: true }]);
+  assert.deepEqual(moved, [[12, "Working"]]);
+  // The label is gone from the snapshot, so a later resume does not write it again.
+  engine.github.refresh = () => ({ v: 1, repo: "acme/widgets", at: new Date(engine.now()).toISOString(), defaultBranch: "main", issues: [issue(12, ["Working"])], prs: [] });
+  advance(30_000);
+  const t3 = await tick(engine);
+  assert.deepEqual(t3.quotaUnblocked ?? [], []);
+  assert.deepEqual(moved, [[12, "Working"]]);
+});
+
 test("Slice 5: reconcileHistoricalQuotaRuns and reconcileQuotaBlockedIssues restore quota-only runs and Blocked issues", async (t) => {
   const { reconcileQuotaBlockedIssues } = await import("../workflow/lib/ops.mjs");
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Blocked"])] });
@@ -1459,15 +1542,32 @@ test("Slice 5: reconcileHistoricalQuotaRuns and reconcileQuotaBlockedIssues rest
   assert.equal(runs.readRun(dir, r.run).state, "suspended");
   assert.equal(decisions.openDecisions(dir).length, 0);
 
-  // Quota-only Blocked issue is restored to Working by audit/reconcileQuotaBlockedIssues.
+  // A published failed report whose one-line summary is the provider banner is what set Blocked. The restore reads
+  // the run that caused the label, not the newest run of the issue.
+  const banner = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.";
+  const publishedRun = (id, issueNo, { status = "failed", summary = banner } = {}) => {
+    const rr = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: issueNo, role: "implementer", provider: "agy:gemini", run: id }, engine.now()), engine.now());
+    runs.transition(dir, rr.run, "starting", {}, engine.now());
+    runs.transition(dir, rr.run, "running", { backend: { kind: "memory", agentId: id } }, engine.now());
+    runs.transition(dir, rr.run, "ended", { result: { status, summary } }, engine.now());
+    runs.transition(dir, rr.run, "reported", {}, engine.now());
+    runs.transition(dir, rr.run, "published", { delivery: { published: { published: true, state: "Blocked" } } }, engine.now());
+    return rr;
+  };
+  publishedRun("block-q", 12);
+  publishedRun("block-x", 13, { summary: "Tests still fail on main." });
+  publishedRun("block-marker", 15);
+  publishedRun("block-q2", 16);
+  advance(1_000);
+  publishedRun("block-x2", 16, { summary: "Tests still fail on main." }); // later: not quota-caused any more
   const moved = [];
   const fakeG = {
-    openIssues: () => [{ number: 12, state: "open", labels: [{ name: "Blocked" }] }],
+    openIssues: () => [12, 13, 15, 16, 17].map((number) => ({ number, state: "open", labels: [{ name: "Blocked" }] })),
     openPrs: () => [],
-    issueItems: () => [],
+    issueItems: (n) => (n === 15 ? [{ body: "<!-- apm:blocked -->" }] : []),
     setState: (n, _states, to) => moved.push([n, to]),
   };
   const restored = reconcileQuotaBlockedIssues(engine.config, fakeG, dir, { fix: true, now: engine.now() });
-  assert.deepEqual(restored, [{ issue: 12, to: "Working", applied: true }]);
+  assert.deepEqual(restored, [{ issue: 12, to: "Working", applied: true }], "a manual label, a manual marker and a later non-quota failure keep Blocked");
   assert.deepEqual(moved, [[12, "Working"]]);
 });

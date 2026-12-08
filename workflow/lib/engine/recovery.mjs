@@ -30,6 +30,14 @@ const MINUTE = 60_000;
 const MAX_RESET_MS = 24 * 60 * MINUTE;
 const FILE = "quota-rejections.json";
 
+// A report's one-line summary may quote a provider banner, but it may also quote a test that mentions quota. Only an
+// anchored banner (the shape a provider shows) counts, never the broad EXPLICIT_QUOTA phrases anywhere in prose.
+export function strictQuotaRejection(target, text, at, now, failures = 0) {
+  const value = String(text ?? "").trim();
+  if (!value || !ASSISTANT_QUOTA_BANNERS.some((pattern) => pattern.test(value))) return null;
+  return quotaRejection(target, value, at, now, failures);
+}
+
 export function quotaRejection(target, signal, at, now, failures = 0) {
   const provider = parseTarget(target ?? "").provider;
   const raw = typeof signal === "string" ? signal : [signal?.error, signal?.diagnostic, signal?.message, signal?.code].filter(Boolean).join("\n");
@@ -100,6 +108,24 @@ export function clearQuotaRejection(dir, pool, now = Date.now()) {
   });
 }
 
+// The quota recovery probe: one resumed run per provider proves the quota is usable before the rest go. A probe that
+// never ends would otherwise hold its provider for ever, so its claim expires and the next run may probe.
+export const PROBE_TIMEOUT_MINUTES = 20;
+
+export function expireQuotaProbes(engine, now = engine.now()) {
+  const timeout = engine.probeTimeoutMs ?? PROBE_TIMEOUT_MINUTES * 60_000;
+  const out = [];
+  for (const run of listRuns(engine.dir)) {
+    if (!run.quotaProbe || (!isActive(run) && run.state !== "ended")) continue;
+    const since = Date.parse(run.times?.started ?? run.delivery?.dispatchedAt ?? run.times?.updated ?? "");
+    if (!Number.isFinite(since) || now - since < timeout) continue;
+    updateRun(engine.dir, run.run, { quotaProbe: null }, now);
+    appendEvent(engine.dir, { kind: "run.quota_probe_expired", run: run.run, pool: run.quotaProbe }, now);
+    out.push({ run: run.run, pool: run.quotaProbe });
+  }
+  return out;
+}
+
 export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now()) {
   const usageData = readUsage(engine.dir);
   const usage = engine.providerStatus ?? usageProviderStatus(engine.config, usageData, now);
@@ -151,7 +177,8 @@ export async function readyToSend(backend, handle, view, expectedSession = null)
   if (!current || current.archived || current.status === "closed" ||
       current.pendingPermissions || current.activeTurn || current.status === "running" || current.status === "initializing") return false;
   const original = expectedSession ?? view.sessionKey;
-  return !original || current.sessionKey === original;
+  // A status that omits the persisted session id is unknown, not changed: the conversation may still be the original.
+  return !original || !current.sessionKey || current.sessionKey === original;
 }
 
 async function sessionModeMatches(backend, run, agent) {
@@ -163,7 +190,11 @@ async function sessionModeMatches(backend, run, agent) {
 export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.now()) {
   const out = [];
   const all = listRuns(engine.dir);
-  const candidates = all.filter((r) => ["no_report", "failed"].includes(r.state) && !r.quotaReconciledAt && !r.goneAt && hasHandle(r.backend));
+  // A run is looked at once, and only while it could still be inside a quota window (a provider reset is at most a day).
+  const HISTORY_MS = 24 * 60 * 60_000;
+  const endedAt = (r) => Date.parse(r.times?.ended ?? r.times?.updated ?? "");
+  const candidates = all.filter((r) => ["no_report", "failed"].includes(r.state) && !r.quotaReconciledAt && (r.quotaChecks ?? 0) < 2 && !r.goneAt && hasHandle(r.backend) &&
+    (!Number.isFinite(endedAt(r)) || now - endedAt(r) <= HISTORY_MS));
   for (const r of candidates) {
     const ownedByNewer = all.some((other) => other.run !== r.run && other.role === r.role &&
       (r.ref?.issue ? other.ref?.issue === r.ref.issue : other.ref?.pr === r.ref?.pr) &&
@@ -187,13 +218,24 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
         quota = assistantQuotaRejection(r.provider, turn, r, now) ?? quotaRejection(r.provider, turn?.text, turn?.at ?? now, now, r.quotaRecoveries);
       } catch {}
     }
-    if (!quota) continue;
+    // The probe is the expensive part (a timeline read, sometimes a status): at most two looks per historical run.
+    const checked = () => updateRun(engine.dir, r.run, { quotaChecks: (r.quotaChecks ?? 0) + 1 }, now);
+    if (!quota) {
+      checked();
+      continue;
+    }
     let agent = null;
     try {
       agent = await backend.status(r.backend);
     } catch {}
-    if (!agent || agent.archived || agent.status === "closed") continue;
-    if (r.providerSessionKey && agent.sessionKey && agent.sessionKey !== r.providerSessionKey) continue;
+    if (!agent || agent.archived || agent.status === "closed") {
+      checked();
+      continue;
+    }
+    if (r.providerSessionKey && agent.sessionKey && agent.sessionKey !== r.providerSessionKey) {
+      checked();
+      continue;
+    }
     const atIso = new Date(now).toISOString();
     recordQuotaRejection(engine.dir, quota, now);
     transition(engine.dir, r.run, "suspended", {
@@ -367,13 +409,13 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
     }
     if (!hold.intent) {
       if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) {
-        if (agent.status === "error" || agent.archived || agent.status === "closed" || run.providerSessionKey && agent.sessionKey !== run.providerSessionKey) {
+        if (agent.status === "error" || agent.archived || agent.status === "closed" || run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
           requestQuotaChoiceAgain(engine, run, "The original agent cannot accept a resume message.", now);
         }
         continue;
       }
       updateRun(engine.dir, run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
-    } else if (run.providerSessionKey && agent.sessionKey !== run.providerSessionKey) {
+    } else if (run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
       requestQuotaChoiceAgain(engine, run, "The provider conversation changed and cannot be safely resumed.", now);
       out.push({ run: run.run, to: "suspended" });
       continue;
@@ -464,7 +506,7 @@ export async function dispatchContinuation(engine, run, backend) {
     const last = await backend.lastTurn(run.backend);
     Object.assign(session, { previousTurn: last?.id ?? last?.at ?? null, dispatchedAt: new Date(now).toISOString() });
     run = updateRun(engine.dir, run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, session }, now);
-  } else if (run.providerSessionKey && agent.sessionKey !== run.providerSessionKey) {
+  } else if (run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
     return run;
   }
   const built = await engine.launcher.build(session.job, decision, run);

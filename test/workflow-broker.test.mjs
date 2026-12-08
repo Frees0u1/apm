@@ -437,6 +437,26 @@ test("Tier 0 sees through path spelling and wrappers: //, globs, env/command/sh 
   assert.equal(ask("implementer", bash("env git push origin HEAD")).decision !== "deny", true);
 });
 
+test("Tier 0 sees through ignoring wrappers: timeout/nice/eval/xargs cannot hide control, escalation or a spawn", () => {
+  for (const cmd of [
+    "timeout 10 paseo agent list",
+    "nice apm-flow permissions grant --role implementer --pattern *",
+    "eval apm-flow runtime allow foo",
+    "$(which apm-flow) permissions grant --role implementer --pattern *",
+    "xargs apm-flow decide d-1 approve-create-agent",
+    "timeout 10 gh api -X DELETE /repos/o/r/releases/1",
+  ]) assert.equal(ask("implementer", bash(cmd)).decision, "deny", cmd);
+  // A wrapped provider CLI is still a spawn: asked for a role that may, denied for one that may not, and never
+  // auto-approved when nobody is watching.
+  for (const cmd of ["timeout 10 claude -p hi", "nice -n 10 codex exec hi", "eval claude -p hi", "xargs -0 claude -p hi"]) {
+    assert.equal(ask("implementer", bash(cmd)).decision, "pending", cmd);
+    assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(cmd), ctx: { ...ctx, unattended: true } }).decision, "pending", cmd);
+    assert.equal(ask("verifier", bash(cmd)).decision, "deny", cmd);
+  }
+  // A substitution names the provider only inside an unreadable line; a role that denies spawning still denies it.
+  assert.equal(ask("verifier", bash("$(which claude) -p hi")).decision, "deny");
+});
+
 test("round-two fixes: &> writes a file, the repo's own default branch, unreadable lines, the provider settings file", () => {
   assert.notEqual(ask("implementer", bash("cat n.txt &>~/.zshrc")).decision, "approve");
   assert.notEqual(ask("implementer", bash("cat n.txt &>>../x")).decision, "approve");

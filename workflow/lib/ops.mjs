@@ -4,7 +4,7 @@ import { branchFor, issueFromBranch, marker, pickIssue, PR_STATES, STATES, tickC
 import { backlogOf } from "./status.mjs";
 import { syncVerdict } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
-import { quotaRejection } from "./engine/recovery.mjs";
+import { quotaRejection, strictQuotaRejection } from "./engine/recovery.mjs";
 import { listRuns } from "./engine/runs.mjs";
 import { appendEvent } from "./engine/store.mjs";
 
@@ -85,28 +85,52 @@ export function syncNativeStatus(config, gh, issues) {
   return out;
 }
 
-// Restores open Blocked issues whose Blocked transition came solely from a confirmed quota-wall run.
-export function reconcileQuotaBlockedIssues(config, gh, dir, { dryRun = false, fix = true, now = Date.now() } = {}) {
+// The engine wrote Blocked only for a published failed/needs-user report of these roles; a label a person added has no
+// such run, and is left alone.
+const BLOCKING_ROLES = new Set(["implementer", "planner", "lander"]);
+const blockingTime = (r) => Date.parse(r.times?.published ?? r.times?.ended ?? r.times?.updated ?? "") || 0;
+
+// The newest report that would block an issue, or null. It is the one to judge, and only when an engine-written Blocked
+// sits behind it: a later non-quota failure is the reason the issue is still blocked, and a hand-set label has no such
+// report at all.
+function blockCause(issueRuns) {
+  const blocking = issueRuns
+    .filter((r) => BLOCKING_ROLES.has(r.role) && ["failed", "needs-user"].includes(r.result?.status))
+    .sort((a, b) => blockingTime(a) - blockingTime(b));
+  const latest = blocking.at(-1) ?? null;
+  return latest && blocking.some((r) => r.delivery?.published?.state === "Blocked") ? latest : null;
+}
+
+// Whether a run was stopped by a quota wall: reconciled, suspended, a structured backend failure, or an anchored
+// provider banner in its report. Never the broad phrases a report might quote from prose or a test.
+function quotaCaused(run, now) {
+  if (!run) return false;
+  if (run.quotaReconciledAt) return true;
+  if (run.state === "suspended" && run.suspension?.pool) return true;
+  const at = run.times?.ended ?? run.times?.updated ?? now;
+  return Boolean(
+    quotaRejection(run.provider, run.delivery?.backendFailure, at, now, run.quotaRecoveries) ||
+    quotaRejection(run.provider, run.delivery?.backendError, at, now, run.quotaRecoveries) ||
+    strictQuotaRejection(run.provider, run.result?.summary, at, now, run.quotaRecoveries),
+  );
+}
+
+// Restores open Blocked issues whose Blocked transition came solely from a confirmed quota-wall run. `issues`/`prs`
+// let the engine pass its snapshot after a quota probe resumes a run, instead of listing GitHub again.
+export function reconcileQuotaBlockedIssues(config, gh, dir, { dryRun = false, fix = true, now = Date.now(), issues = null, prs = null, runs = null } = {}) {
   if (!dir || !gh) return [];
   const out = [];
-  const runs = listRuns(dir);
-  const open = gh.openIssues?.() ?? [];
-  const prs = gh.openPrs?.() ?? [];
+  const allRuns = runs ?? listRuns(dir);
+  const open = issues ?? gh.openIssues?.() ?? [];
+  const openPrs = prs ?? gh.openPrs?.() ?? [];
   for (const i of open) {
     if (!names(i).includes("Blocked")) continue;
-    const issueRuns = runs.filter((r) => r.ref?.issue === i.number);
-    const latest = issueRuns.at(-1);
-    if (!latest) continue;
-    const isQuotaRun = Boolean(
-      latest.quotaReconciledAt ||
-      latest.state === "suspended" ||
-      (latest.result?.status === "failed" && quotaRejection(latest.provider, latest.result.failure || latest.result.summary, now, now)) ||
-      (latest.result?.status === "retry" && quotaRejection(latest.provider, latest.result.failure || latest.result.summary, now, now)),
-    );
-    if (!isQuotaRun) continue;
+    const issueRuns = allRuns.filter((r) => r.ref?.issue === i.number);
+    const cause = blockCause(issueRuns);
+    if (!cause || !quotaCaused(cause, now)) continue;
     const items = typeof gh.issueItems === "function" ? gh.issueItems(i.number) : [];
     if (items.some((c) => /<!--\s*apm:blocked\s*-->/.test(c.body || ""))) continue;
-    const linkedPr = prs.find((p) => issueFromBranch(config.branchPrefix, p.headRefName) === i.number);
+    const linkedPr = openPrs.find((p) => issueFromBranch(config.branchPrefix, p.headRefName) === i.number);
     const targetState = linkedPr ? (linkedPr.isDraft ? "PendingDesign" : "PendingReview") : "Working";
     if (!dryRun && fix) {
       gh.setState(i.number, STATES, targetState);
