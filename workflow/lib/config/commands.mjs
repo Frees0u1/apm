@@ -241,7 +241,7 @@ export function runtimeExtend(store, id, opts = {}) {
   return { out: describeEntry(e) };
 }
 
-export function pause(store, { provider, by, reason, now = false, noNew = false, ...opts } = {}) {
+export function pause(store, { provider, by, reason, now = false, noNew = false, autoResumeOnQuota = true, quotaTargets = [], quotaArmed = false, ...opts } = {}) {
   if (now && noNew) throw usage("pause --now and --no-new cannot both be set");
   if (now && provider) throw usage("pause --now stops the repository engine and cannot be combined with --provider");
   if (noNew && provider) throw usage("pause --no-new applies to the repository engine and cannot be combined with --provider");
@@ -250,12 +250,16 @@ export function pause(store, { provider, by, reason, now = false, noNew = false,
   const prevStopped = !provider
     ? store.runtime({ kind: "pause" }).filter(same).flatMap((e) => (Array.isArray(e.stopped) ? e.stopped : []))
     : [];
+  const targets = [...new Set((quotaTargets || []).filter(Boolean))];
+  const armed = Boolean(quotaArmed || targets.length > 0);
   const fields = {
     kind: "pause",
     provider: provider || undefined,
     until: until(opts, store.now()),
     reason,
     by,
+    autoResumeOnQuota: Boolean(autoResumeOnQuota),
+    ...(armed ? { quotaArmed: true, quotaTargets: targets } : {}),
     ...(provider
       ? {}
       : now

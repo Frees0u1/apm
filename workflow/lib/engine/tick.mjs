@@ -24,7 +24,7 @@ import os from "node:os";
 import path from "node:path";
 import { activeLocks, releaseLock } from "../mergelock.mjs";
 import { conditionMet } from "../config/runtime.mjs";
-import { backlogCandidates, hasManualLabel, issueFromBranch, marker, pickIssue, STATES } from "../protocol.mjs";
+import { backlogCandidates, hasManualLabel, isMaintainer, issueFromBranch, marker, pickIssue, STATES } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
@@ -38,10 +38,11 @@ import { collect, excludeOutbox, pendingReviewJobs, verifierTimeouts } from "./d
 import { answeredDecisions, dismissRunQuotaDecisions, markApplied, migrateLegacyDecisions, requestDecision } from "./decisions.mjs";
 import { archiveAgents, recordLandings } from "./landing.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
+import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests } from "./permissions.mjs";
 import { approvalOf } from "./launcher.mjs";
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
-import { dispatchContinuation, messageId, previousImplementer, quotaRejection, recoveryProviderStatus, resumeSuspended, reusableImplementer, sessionPolicy, suspendRun } from "./recovery.mjs";
+import { dispatchContinuation, expireQuotaProbes, messageId, previousImplementer, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, reusableImplementer, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { readSnapshot, snapshotGh } from "./snapshot.mjs";
@@ -87,7 +88,37 @@ export async function reconcile(engine, runs) {
         const gates = gatherAdmitContext(engine.config, engine.dir, { store: engine.store, job, now, providerStatus: (target, opts) => status(target, { ...opts, resumeRun: r.run }) });
         gates.active[r.role]--;
         const d = admit({ ...job, provider: r.provider, model: r.model, effort: r.thinking, continuation: true, resumeRun: r.run }, gates);
-        if (d.ok && sessionPolicy(engine.config, d, r.role) === r.sessionPolicy) await createAgent(engine, r, backend);
+        if (d.ok && sessionPolicy(engine.config, d, r.role) === r.sessionPolicy) {
+          // A missing agent is recreated only through the creation gate: a replacement agent needs the same
+          // maintainer approval a fresh launch does. An approval already given for this run counts.
+          const auth = authorizeAgentCreation(engine, {
+            role: r.role, ref: r.ref, job,
+            priorRuns: listRuns(engine.dir).filter((x) => x.run !== r.run),
+            targetHead: r.targetHead ?? null, targetApproval: r.targetApproval ?? null,
+            maintainerInitiated: Boolean(r.creationApproval?.approvedBy),
+          });
+          if (!auth.allowed) {
+            const { decision: createDecision } = requestDecision(engine.dir, {
+              key: `run:${r.run}:agent-create`,
+              kind: "agent-create",
+              maintainerOnly: true,
+              notifyOverseer: false,
+              priorAgentId: auth.priorAgentId,
+              reasonCode: auth.reasonCode,
+              question: `Approve creating a new ${r.role} agent for ${r.ref?.pr ? `PR #${r.ref.pr}` : `#${r.ref?.issue ?? r.run}`}: ${auth.reason}.`,
+              options: [{ id: "approve-create-agent", label: "Approve new agent" }, { id: "cancel", label: "Cancel" }],
+              ref: r.ref,
+              run: r.run,
+            }, now);
+            out.push({ run: r.run, from: r.state, to: "awaiting_approval" });
+            transition(engine.dir, r.run, "awaiting_approval", {
+              note: `awaiting approval (new agent: ${auth.reasonCode})`,
+              creationApproval: { decisionId: createDecision.id, reason: auth.reason, reasonCode: auth.reasonCode, required: true },
+            }, now);
+          } else {
+            await createAgent(engine, r, backend);
+          }
+        }
         continue;
       }
       // A run that is still starting may not be listed yet.
@@ -114,11 +145,15 @@ export async function reconcile(engine, runs) {
       if (!to || to === r.state) continue;
       const note = to === "lost" ? "backend gone, no end event" : to === "ended" && agent?.status === "error" ? "agent ended in error" : null;
       const patch = note ? { note } : {};
-      if (to === "ended") patch.delivery = {
-        ...(r.delivery ?? {}), idleObservedAt: new Date(now).toISOString(),
-        backendError: agent?.status === "error" ? agent.lastError ?? null : null,
-        backendFailure: agent?.status === "error" ? agent.lastFailure ?? null : null,
-      };
+      if (to === "ended") {
+        const staleFailure = agent?.lastFailure?.turnId && r.delivery?.previousTurn && agent.lastFailure.turnId === r.delivery.previousTurn;
+        const captureFailure = !staleFailure && (agent?.status === "error" || Boolean(agent?.lastFailure));
+        patch.delivery = {
+          ...(r.delivery ?? {}), idleObservedAt: new Date(now).toISOString(),
+          backendError: captureFailure ? agent?.lastError ?? null : null,
+          backendFailure: captureFailure ? agent?.lastFailure ?? null : null,
+        };
+      }
       transition(engine.dir, r.run, to, patch, now);
       out.push({ run: r.run, from: r.state, to });
     }
@@ -352,19 +387,77 @@ export async function stopManualWork(engine, snap, runsList) {
   return out;
 }
 
-const retryDecision = (r, what) => ({
-  key: `run:${r.run}:${r.state}`,
-  question: `${r.role} for ${r.ref?.pr ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} (run ${r.run}, attempt ${r.attempt}) ${what}.`,
-  options: [{ id: "resume", label: "Resume" }, { id: "restart", label: "Restart" }],
-  ref: r.ref, run: r.run,
-});
+const retryDecision = (r, what) => {
+  const canResume = Boolean(r.backend?.agentId) && r.state !== "lost";
+  return {
+    key: `run:${r.run}:${r.state}`,
+    kind: "agent-create",
+    maintainerOnly: true,
+    notifyOverseer: false,
+    priorAgentId: r.backend?.agentId ?? null,
+    reasonCode: r.state === "reported" ? "retry-report" : r.state,
+    question: `${r.role} for ${r.ref?.pr ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} (run ${r.run}, attempt ${r.attempt}) ${what}.`,
+    options: canResume
+      ? [{ id: "resume", label: "Resume this agent" }, { id: "approve-create-agent", label: "Approve new agent" }, { id: "cancel", label: "Cancel" }]
+      : [{ id: "approve-create-agent", label: "Approve new agent" }, { id: "cancel", label: "Cancel" }],
+    ref: r.ref, run: r.run,
+  };
+};
 
 const escalateDecision = (r, summary) => ({
   key: `run:${r.run}:escalate`,
-  question: `escalated lander for ${r.ref?.pr ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} (run ${r.run}, attempt ${r.attempt}) reported escalate again${summary ? `: ${summary}` : ""}.`,
-  options: [{ id: "A", label: "retry" }, { id: "B", label: "ask the maintainer" }, { id: "C", label: "drop it" }],
+  kind: "agent-create",
+  maintainerOnly: true,
+  notifyOverseer: false,
+  priorAgentId: r.backend?.agentId ?? null,
+  reasonCode: "escalated-lander",
+  question: `lander for ${r.ref?.pr ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} (run ${r.run}, attempt ${r.attempt}) reported escalate${summary ? `: ${summary}` : ""}.`,
+  options: [{ id: "approve-escalated-lander", label: "Approve escalated lander" }, { id: "manual", label: "Handle manually" }],
   ref: r.ref, run: r.run,
 });
+
+const authorizedMaintainer = (engine, answer) => {
+  if (!answer || answer.fromAgent === true) return false;
+  const maintainers = engine.config?.maintainers ?? [];
+  return maintainers.length ? isMaintainer(answer.by, maintainers) : Boolean(answer.by && !/^overseer(?::|$)/i.test(answer.by));
+};
+
+// Central agent-creation gate (docs/architecture-v2/09 §9.4): automatic backend.create() is permitted ONLY for
+// initial new-task dispatch (unless permissions.agentCreation.requireApprovalFor === "all") or explicit maintainer approval.
+export function authorizeAgentCreation(engine, { role, ref = {}, job = {}, priorRuns = [], targetHead = null, targetApproval = null, maintainerInitiated = false } = {}) {
+  if (job?.approvedDecision || job?.approvedBy || maintainerInitiated || job?.force) return { allowed: true };
+  const policy = engine.config?.permissions?.agentCreation?.requireApprovalFor ?? "non-new-task";
+  if (policy === "all") {
+    return { allowed: false, reasonCode: "policy-all", priorAgentId: null, reason: 'permissions.agentCreation.requireApprovalFor is "all"' };
+  }
+  const sameRepo = (r) => !engine.repo || !r.repo || r.repo === engine.repo;
+  if (role === "implementer" || role === "planner") {
+    const prior = priorRuns.filter((r) => sameRepo(r) && r.role === role && r.ref?.issue === ref?.issue && r.backend?.agentId);
+    if (prior.length) {
+      const latest = prior.at(-1);
+      return { allowed: false, reasonCode: "replacement-agent", priorAgentId: latest.backend.agentId, reason: `prior ${role} agent ${latest.backend.agentId} existed for #${ref?.issue}` };
+    }
+  } else if (role === "verifier") {
+    const prior = priorRuns.filter((r) => sameRepo(r) && r.role === "verifier" && r.ref?.pr === ref?.pr && (!targetHead || r.targetHead === targetHead) && r.backend?.agentId);
+    if (prior.length) {
+      const latest = prior.at(-1);
+      return { allowed: false, reasonCode: "retry-verifier", priorAgentId: latest.backend.agentId, reason: `verifier agent ${latest.backend.agentId} already ran for PR #${ref?.pr}` };
+    }
+  } else if (role === "lander") {
+    const prior = priorRuns.filter((r) => sameRepo(r) && r.role === "lander" && r.ref?.pr === ref?.pr && (!targetApproval || r.targetApproval === targetApproval) && r.backend?.agentId);
+    if (prior.length) {
+      const latest = prior.at(-1);
+      return { allowed: false, reasonCode: "retry-lander", priorAgentId: latest.backend.agentId, reason: `lander agent ${latest.backend.agentId} already ran for PR #${ref?.pr}` };
+    }
+  } else {
+    const prior = priorRuns.filter((r) => sameRepo(r) && r.role === role && (job?.attempt > 1 || job?.cause) && r.backend?.agentId);
+    if (prior.length) {
+      const latest = prior.at(-1);
+      return { allowed: false, reasonCode: "replacement-agent", priorAgentId: latest.backend.agentId, reason: `prior ${role} agent ${latest.backend.agentId} existed` };
+    }
+  }
+  return { allowed: true };
+}
 
 // The newest implementer run for a PR or issue that recorded a provider or model (ignores placeholder orphan runs).
 export function latestImplementerRun(runs, { issue = null, pr = null } = {}) {
@@ -401,7 +494,7 @@ export function route(engine, runs) {
   const jobs = [];
   const sigs = [];
   const routed = [];
-  const budget = engine.retryBudget ?? 1;
+  const approvedRuns = [];
   // With a publisher, a report is routed once it is on GitHub (a revise reads it there); without one, once reported.
   const routable = engine.publisher ? ["published"] : ["reported", "published"];
   for (const r of runs) {
@@ -419,25 +512,11 @@ export function route(engine, runs) {
       else if (rt.next === "verify" && res.pr) jobs.push({ role: "verifier", issue: r.ref?.issue ?? res.issue, pr: res.pr, cause: r.run });
       else if (rt.next === "implementer" && (r.ref?.pr || res.pr)) jobs.push({ role: "implementer", phase: "revise", issue: r.ref?.issue ?? res.issue, pr: r.ref?.pr ?? res.pr, cause: r.run });
       else if (rt.next === "escalate") {
-        const pr = r.ref?.pr ?? res.pr ?? null;
-        if (r.escalated || !pr) {
-          requestDecision(engine.dir, escalateDecision(r, res.summary || ""), now);
-          next = "decision";
-        } else {
-          const target = escalatedLanderTarget(engine, runs, r);
-          jobs.push({
-            role: "lander",
-            issue: r.ref?.issue ?? res.issue ?? null,
-            pr,
-            attempt: (r.attempt ?? 1) + 1,
-            cause: r.run,
-            escalated: true,
-            ...target,
-          });
-        }
+        requestDecision(engine.dir, escalateDecision(r, res.summary || ""), now);
+        next = "decision";
       } else if (rt.next === "retry") {
-        if ((r.attempt ?? 1) <= budget) jobs.push(jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: r.run, continuation: true }));
-        else requestDecision(engine.dir, retryDecision(r, `reported failed again: ${res.summary || "no summary"}`), now);
+        requestDecision(engine.dir, retryDecision(r, `reported failed: ${res.summary || "no summary"}`), now);
+        next = "decision";
       }
       if (r.state === "published") transition(engine.dir, r.run, "recorded", { routed: { at: new Date(now).toISOString(), next } }, now);
       else updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next } }, now);
@@ -445,20 +524,75 @@ export function route(engine, runs) {
     } else if (["lost", "no_report", "failed"].includes(r.state)) {
       const what = r.state === "lost" ? "was lost (its agent is gone and no end was seen)" : r.state === "failed" ? `failed to start (${r.note || "no detail"})` : `ended without a report (${r.note || "checked the last turn"})`;
       sigs.push({ key: `run:${r.run}:${r.state}`, kind: "run", text: `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} ${r.role} ${r.state} (run ${r.run})`, ref: r.ref });
-      // An adopted orphan is never retried by itself (adoptOrphans).
-      const retry = (r.attempt ?? 1) <= budget && r.startedBy?.kind !== "orphan";
-      if (retry) jobs.push(jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: r.run, continuation: true }));
-      else requestDecision(engine.dir, retryDecision(r, r.startedBy?.kind === "orphan" ? "is Working on GitHub, but no agent works on it" : what), now);
-      updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next: retry ? "retry" : "decision" } }, now);
-      routed.push({ run: r.run, next: retry ? "retry" : "decision" });
+      requestDecision(engine.dir, retryDecision(r, r.startedBy?.kind === "orphan" ? "is Working on GitHub, but no agent works on it" : what), now);
+      updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next: "decision" } }, now);
+      routed.push({ run: r.run, next: "decision" });
     }
   }
-  // Resume keeps the prior agent/context when it is still recoverable; launch falls back to a fresh agent only when
-  // reuse is impossible. Restart deliberately skips that handoff. Neither answer changes GitHub labels or PR state.
   for (const d of answeredDecisions(engine.dir)) {
+    if (d.key?.startsWith("overseer:")) continue;
     const r = d.run ? runs.find((x) => x.run === d.run) : null;
     const opt = d.answer.option.toLowerCase();
-    if (r && (opt === "resume" || opt === "restart")) {
+    const createsNewAgent = ["restart", "approve-create-agent", "approve-escalated-lander"].includes(opt) || (d.key?.endsWith(":escalate") && opt === "a");
+    if ((createsNewAgent || opt === "resume-original") && !authorizedMaintainer(engine, d.answer)) {
+      markApplied(engine.dir, d.id, "rejected-unauthorized", now);
+      continue;
+    }
+    if (r && opt === "resume-original") {
+      if (r.state === "suspended" && r.suspension) {
+        updateRun(engine.dir, r.run, {
+          note: `resume original requested by ${d.answer.by}`,
+          suspension: { ...r.suspension, manualRequested: true, resumeOriginal: true, decisionId: null },
+        }, now);
+      }
+      markApplied(engine.dir, d.id, "resume-original", now);
+      continue;
+    }
+    if (r && opt === "hold") {
+      engine.store?.addRuntime?.({
+        kind: "hold",
+        ...(r.ref?.issue ? { issue: r.ref.issue } : { pr: r.ref?.pr }),
+        by: d.answer.by || "maintainer",
+        reason: "profile mismatch hold",
+      });
+      markApplied(engine.dir, d.id, "hold", now);
+      continue;
+    }
+    if (r && r.state === "awaiting_approval") {
+      if (opt === "approve-create-agent") {
+        transition(engine.dir, r.run, "starting", {
+          note: `approved by ${d.answer.by}`,
+          creationApproval: { ...(r.creationApproval || {}), decisionId: d.id, approvedBy: d.answer.by, approvedAt: d.answer.at, required: false },
+        }, now);
+        approvedRuns.push(r.run);
+        markApplied(engine.dir, d.id, "approve-create-agent", now);
+      } else if (opt === "cancel") {
+        transition(engine.dir, r.run, "cancelled", { note: `cancelled by ${d.answer.by || "maintainer"}` }, now);
+        markApplied(engine.dir, d.id, "cancel", now);
+      } else {
+        markApplied(engine.dir, d.id, "ignored", now);
+      }
+      continue;
+    }
+    if (r && opt === "approve-escalated-lander") {
+      const pr = r.ref?.pr ?? r.result?.pr ?? null;
+      if (pr) {
+        const target = escalatedLanderTarget(engine, runs, r);
+        jobs.push({
+          role: "lander", issue: r.ref?.issue ?? r.result?.issue ?? null, pr,
+          attempt: (r.attempt ?? 1) + 1, cause: d.id, escalated: true,
+          approvedDecision: d.id, approvedBy: d.answer.by, ...target,
+        });
+      }
+      markApplied(engine.dir, d.id, "approve-escalated-lander", now);
+      continue;
+    }
+    if (r && opt === "cancel") {
+      if (r.state === "suspended") transition(engine.dir, r.run, "cancelled", { note: `cancelled by ${d.answer.by || "maintainer"}` }, now);
+      markApplied(engine.dir, d.id, "cancel", now);
+      continue;
+    }
+    if (r && (opt === "resume" || opt === "restart" || opt === "approve-create-agent")) {
       if (d.key?.startsWith(`run:${r.run}:quota:`)) {
         const restartWasApplied = r.state === "cancelled" && /^quota run restarted by /.test(r.note ?? "");
         if ((!restartWasApplied && r.state !== "suspended") || (!r.suspension && !restartWasApplied)) {
@@ -471,9 +605,9 @@ export function route(engine, runs) {
             suspension: { ...r.suspension, manualRequested: true },
           }, now);
         } else {
-          const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id, freshAgent: true });
+          const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id, freshAgent: true, approvedDecision: d.id, approvedBy: d.answer.by });
           delete job.handoffFrom;
-          enqueueJobs(engine.dir, [job], now); // The decision answer survives a crash before fill() runs.
+          enqueueJobs(engine.dir, [job], now);
           if (r.state === "suspended") transition(engine.dir, r.run, "cancelled", { note: `quota run restarted by ${d.answer.by || "maintainer"}` }, now);
           else if (r.state !== "cancelled") {
             markApplied(engine.dir, d.id, "ignored-stale-quota-decision", now);
@@ -485,15 +619,19 @@ export function route(engine, runs) {
         const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id });
         if (opt === "resume") jobs.push({ ...job, continuation: true });
         else {
-          delete job.handoffFrom;
+          if (opt === "restart") delete job.handoffFrom;
           job.freshAgent = true;
+          job.approvedDecision = d.id;
+          job.approvedBy = d.answer.by;
           jobs.push(job);
         }
       }
+      markApplied(engine.dir, d.id, opt === "resume" ? "resume" : "approve-create-agent", now);
+      continue;
     }
-    markApplied(engine.dir, d.id, opt === "resume" ? "resume" : opt === "restart" ? "restart" : "ignored", now);
+    markApplied(engine.dir, d.id, "ignored", now);
   }
-  return { routed, jobs, signals: sigs };
+  return { routed, jobs, signals: sigs, approvedRuns };
 }
 
 // Ready implementer work from the snapshot: PendingPick issues without a PR, in pick order (scan()'s rule). An issue
@@ -540,6 +678,34 @@ export async function launch(engine, job, decision, snap = null) {
       return await dispatchContinuation(engine, bound, backend);
     }
     const intent = { job, decision };
+    const auth = authorizeAgentCreation(engine, {
+      role: record.role,
+      ref: record.ref,
+      job,
+      priorRuns: listRuns(engine.dir).filter((x) => x.run !== record.run),
+      targetHead: record.targetHead ?? null,
+      targetApproval: record.targetApproval ?? null,
+    });
+    if (!auth.allowed) {
+      const { decision: createDecision } = requestDecision(engine.dir, {
+        key: `run:${record.run}:agent-create`,
+        kind: "agent-create",
+        maintainerOnly: true,
+        notifyOverseer: false,
+        priorAgentId: auth.priorAgentId,
+        reasonCode: auth.reasonCode,
+        question: `Approve creating a new ${record.role} agent for ${record.ref?.pr ? `PR #${record.ref.pr}` : `#${record.ref?.issue ?? record.run}`}: ${auth.reason}.`,
+        options: [{ id: "approve-create-agent", label: "Approve new agent" }, { id: "cancel", label: "Cancel" }],
+        ref: record.ref,
+        run: record.run,
+      }, now);
+      return transition(engine.dir, record.run, "awaiting_approval", {
+        ...provenance,
+        startIntent: intent,
+        note: `awaiting approval (new agent: ${auth.reasonCode})`,
+        creationApproval: { decisionId: createDecision.id, reason: auth.reason, reasonCode: auth.reasonCode, required: true },
+      }, now);
+    }
     const starting = updateRun(engine.dir, record.run, { ...provenance, startIntent: intent }, now);
     return await createAgent(engine, starting, backend, built);
   } catch (e) {
@@ -564,13 +730,24 @@ async function createAgent(engine, run, backend, built) {
       if (attachment) attachments = [attachment];
     } catch {}
   }
+  const preConfine = (targetDir) => {
+    if (!targetDir) return;
+    excludeOutbox(targetDir);
+    const confined = confineWorktree(engine.config, run, targetDir);
+    if (confined?.problems?.length) {
+      throw new Error(`worktree confinement failed: ${confined.problems.join("; ")}`);
+    }
+    if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems }, engine.now());
+  };
   let handle;
   try {
+    if (!built.worktree && built.cwd) preConfine(built.cwd);
     handle = await backend.create({
       run: run.run, title: runTitle(run), workspaceTitle: built.workspaceTitle ?? null, cwd: built.cwd, worktree: built.worktree ?? null, worktreeKey: built.worktreeKey ?? null,
       prompt: built.prompt, ...(attachments ? { attachments } : {}), outputSchema: built.outputSchema ?? null,
       provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
       mode: decision.permission?.mode, preapproved: preapprovedTools(engine.config?.permissions?.rules?.[job.role]), labels: runLabels(run), metadata: { "apm.run": run.run, ...(run.repo ? { "apm.repo": run.repo } : {}) }, idempotencyKey: run.run,
+      preConfine,
     });
   } catch (error) {
     const at = engine.now();
@@ -588,9 +765,14 @@ async function createAgent(engine, run, backend, built) {
   const cwd = handle.cwd ?? (built.worktree ? null : built.cwd ?? null);
   excludeOutbox(cwd);
   const confined = confineWorktree(engine.config, run, cwd);
+  if (confined?.problems?.length) {
+    // The pre-confined path makes this rare, but never leave a live agent running under a broken confinement.
+    try { await backend.archive(handle); } catch {}
+    return transition(engine.dir, run.run, "failed", { backend: { ...handle, kind: backend.kind }, cwd, note: `confinement failed: ${confined.problems.join("; ")}` }, engine.now());
+  }
   if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems }, engine.now());
   appendEvent(engine.dir, { kind: "run.created", run: run.run, role: run.role, provider: decision.provider, model: decision.model }, engine.now());
-  return transition(engine.dir, run.run, "running", { backend: { ...handle, kind: backend.kind }, cwd, startIntent: null, suspension: null, note: null }, engine.now());
+  return transition(engine.dir, run.run, "running", { backend: { ...handle, kind: backend.kind }, providerSessionKey: handle.sessionKey ?? run.providerSessionKey ?? null, cwd, startIntent: null, suspension: null, note: null }, engine.now());
 }
 
 // The durable job queue: jobs routing made (a verifier to start, a retry) survive a refusal (capacity, quota, a hold)
@@ -890,13 +1072,34 @@ async function tickOnce(engine) {
   for (const p of result.published.filter((x) => x.error)) errors.push({ step: "publish", error: `run ${p.run}: ${p.error}` });
   // Quota from the backend's usage report: cached for admission, provider pauses written and cleared (quota.mjs).
   result.quota = await step("quota", () => refreshQuota(engine), null);
+  result.quotaReconciled = await step("quota-reconcile", () => reconcileHistoricalQuotaRuns(engine, snap, engine.now()), []);
+  result.quotaProbesExpired = await step("quota-probe-timeout", () => expireQuotaProbes(engine), []);
   result.orphans = await step("orphans", () => adoptOrphans(engine, snap, listRuns(engine.dir)), []);
   result.stopped = await step("closed-work", () => stopClosedWork(engine, snap, listRuns(engine.dir)), []);
   result.resumed = await step("resume", () => resumeSuspended(engine, snap, (run, backend) => createAgent(engine, run, backend)), []);
+  // A quota-reconciled run that resumes also restores the Blocked label the engine set for it. Only issues in the
+  // tick's snapshot are considered, and only the run that actually caused the label restores it.
+  if (snap && result.resumed.some((r) => ["running", "starting"].includes(r.to))) {
+    const gh = engine.gh ?? (engine.quotaGh ? await step("quota-unblock-gh", () => engine.quotaGh(), null) : null);
+    if (gh) {
+      result.quotaUnblocked = await step("quota-unblock", () => reconcileQuotaBlockedIssues(engine.config, gh, engine.dir, {
+        fix: true, now: started, issues: snap.issues ?? [], prs: snap.prs ?? [], runs: listRuns(engine.dir),
+      }), []);
+    }
+  }
   result.manualStopped = await step("manual-work", () => stopManualWork(engine, snap, listRuns(engine.dir)), []);
   // 3. Route.
-  const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [] });
+  const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [], approvedRuns: [] });
   result.routed = routed.routed;
+  const approvedStarted = [];
+  for (const runId of routed.approvedRuns || []) {
+    const approved = readRun(engine.dir, runId);
+    const backend = approved ? engine.backends?.[approved.backend?.kind] : null;
+    if (approved?.state === "starting" && approved.startIntent && backend) {
+      const launched = await step("approved-create", () => createAgent(engine, approved, backend), null);
+      if (launched) approvedStarted.push({ job: approved.startIntent.job, run: launched.run, state: launched.state });
+    }
+  }
   // A lander's `done`: the merged event, its signal, and the issue's agents archived (landing.mjs).
   result.merged = await step("merged", () => recordLandings(engine, listRuns(engine.dir)), []);
   // Maintainer signals: land an approved PR, revise on feedback, resume a Blocked issue.
@@ -907,7 +1110,7 @@ async function tickOnce(engine) {
   result.reviewJobs = review.map((j) => j.pr);
   // 4. Fill.
   const filled = await step("fill", () => fill(engine, [...routed.jobs, ...signalled, ...review], snap), { started: [], admitted: [], refused: [] });
-  result.started = filled.started;
+  result.started = [...approvedStarted, ...filled.started];
   result.admitted = filled.admitted.map((a) => ({ job: a.job, provider: a.decision.provider }));
   result.refused = filled.refused;
   result.dropped = filled.dropped ?? [];

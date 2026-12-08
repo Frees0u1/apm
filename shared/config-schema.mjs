@@ -125,7 +125,16 @@ export const SCHEMA = obj({
       rules: map(list(obj({ match: str({ min: 1 }), decision: oneOf(RULE_DECISIONS) }, { required: ["match", "decision"] }), { prepend: true }), { keys: RULE_ROLES, default: {}, doc: "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (docs/architecture-v2/07-permissions-design.md)" }),
       askTimeout: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "5m", doc: "notify once when a permission request has waited this long for the maintainer (30s, 5m, 1h; null = never)" }),
       askTimeoutFatal: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "60m", doc: "fail a run whose permission request waited this long, so a stalled run does not hold its slot overnight (null = wait for ever)" }),
-      policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }) },
+      policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }),
+      agentCreation: obj(
+        {
+          requireApprovalFor: oneOf(["non-new-task", "all"], {
+            default: "non-new-task",
+            doc: "non-new-task: initial new-task dispatch auto-creates while replacements/retries/overseer/subagents require maintainer approval; all: every new agent creation waits for maintainer approval",
+          }),
+        },
+        { scope: "policy" },
+      ) },
     { scope: "policy" },
   ),
   labels: list(
@@ -391,6 +400,9 @@ export const RUNTIME_ENTRY = obj({
   provider: str(),
   drain: bool(),
   noNew: bool(),
+  autoResumeOnQuota: bool(),
+  quotaArmed: bool(),
+  quotaTargets: list(str()),
   hard: bool(),
   stopped: list(STOPPED_RUN),
   issue: int({ min: 1 }),

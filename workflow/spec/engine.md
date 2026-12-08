@@ -57,7 +57,8 @@ All in the repository's state directory (`apm-flow state`). They belong to the r
 | `recorded` | routing was applied | terminal |
 | `failed` | the start failed | terminal |
 | `lost` | the backend has no agent for the run and no end was seen | terminal |
-| `suspended` | awaiting quota on its original provider session | owns target only |
+| `suspended` | awaiting quota on its original provider session (`queued: quota`) | owns target only |
+| `awaiting_approval` | awaiting explicit maintainer approval before creating a new agent | owns target only |
 | `no_report` | ended, and no report after every source and re-ask | terminal |
 | `cancelled` | stopped on purpose | terminal |
 
@@ -65,12 +66,16 @@ Rules:
 
 - A run with no backend handle (a backend `kind` and an `agentId`) cannot be `running` or `waiting`.
 - Several runs of one role on one issue coexist. Routing looks at the newest by `attempt`.
-- `lost`, `no_report` and `failed` are never silent: a tick retries them within the retry budget (default 1 retry) or opens a decision request, and queues a `run` signal. Until a tick has routed them, `status` lists them under "Runs needing attention".
+- `lost`, `no_report` and `failed` are never silent: a tick opens a maintainer-only `agent-create` decision (`approve-create-agent` / `cancel`) rather than automatically spawning a replacement agent, and queues a `run` signal. Until a tick has routed them, `status` lists them under "Runs needing attention".
 - Every state change appends one event to `events.jsonl`.
 
 ## Session recovery
 
-A `suspended` run has an explicit provider quota rejection, a persisted retry estimate and an open `Resume` / `Restart` decision. It owns its role and target but consumes no execution slot and is not routed, published or counted against the retry budget. The engine never retries this run when the estimate expires: `Resume` makes one user-authorized attempt on the same agent, while `Restart` durably queues a fresh run before cancelling the old one. A second explicit rejection opens a new decision. Quota decisions are shown to the maintainer and are not sent to the overseer agent. A cancellation, hard stop or closed target still applies. The cooldown is durable in `quota-rejections.json` and keyed by the provider pool. Generic rate limits, transport errors and assistant-authored text are not quota rejections; the engine uses backend diagnostics or a durable failed-turn error. Before resuming verifier/lander work, the engine checks that the PR is still open at the same head and that lander approval still covers that head.
+A `suspended` run has an explicit provider quota rejection (from `create`/`send` errors, structured diagnostics even on `idle` turns, quota-induced `failed` reports, or sanitized non-stale assistant-turn quota banners) and a persisted `queueReason` (`queued: quota`). It owns its role and target, consumes **0** execution slots, **0** re-asks, and **0** `retryBudget`, opens **0** routine decisions, and writes **nothing** to GitHub. When the pool's `retryAt` expires (or fresh `usage.json` confirms availability), `resumeSuspended()` automatically resumes **one** probe run per pool (`quotaProbe`) on its original `agentId` and `providerSessionKey` without `manualRequested`; siblings wait until the probe completes a non-quota turn. A probe that does not finish within 20 minutes (`expireQuotaProbes`) loses its claim with `run.quota_probe_expired`, so a hung turn cannot hold the pool for ever. Historical `no_report`/`failed` runs are probed at most twice, and only within 24 hours of their end. If the profile changes while suspended, the run holds in `suspended` (`paused: profile-mismatch`) with a maintainer-only decision; if the original session is missing, archived, mode-changed, or head-changed, it opens a maintainer-only `agent-create` decision instead of falling back to `createAgent()`. Before resuming verifier/lander work, the engine checks that the PR is still open at the same head and that lander approval still covers that head.
+
+## Agent-creation governance
+
+Automatic `backend.create()` is permitted **only** for initial new-task dispatch (first `implementer`/`planner` on `PendingPick`, first `verifier` per PR `headRefOid`, first `lander` per approved `approvalSha`, or direct maintainer actions), unless `permissions.agentCreation.requireApprovalFor: "all"` is set. Every replacement, retry, unrecoverable-session fallback, escalated lander, and headless `overseer` creation/replacement blocks on a `maintainerOnly: true` (`notifyOverseer: false`) `agent-create` decision enforced at Tier 0, CLI (`decide`), and `route()`.
 
 On the first tick after upgrading, legacy A/B/C decision files are migrated in place: A becomes Resume, B reopens with Resume/Restart, and C is dismissed. This migration is idempotent; no runtime compatibility branch or manual deletion is needed. Back up the APM state directory before upgrading if the legacy decision history must be retained separately.
 
@@ -170,7 +175,7 @@ A block counts only when it is valid and belongs to the run: the run's role, and
 
 1. validates the report against the envelope;
 2. replaces the agent's block with the validated report plus the run id, so a lenient block (without `v` or `next`, which collection completes) is posted complete and every strict reader (verdict labels, the PendingReview rule, a revise) parses it; the comment must parse strictly or nothing is posted. It posts `<!-- apm:report -->`, the details and the block on the PR, or on the issue when there is no PR (a run with neither, `setup`, posts nothing). Details are trimmed to fit one GitHub comment; the block always stays. **Idempotent:** when a trusted report comment (the same rule verdict reads use) naming this run is already there, nothing is posted again;
-3. for a verifier report on a PR, syncs the verdict label for the PR's current head ([report.md](report.md#verdict-labels)); for an implementer, planner or lander report of `needs-user` or `failed`, moves its issue to `Blocked` when it is open and not there yet ([states.md](states.md) section 5), so a worker that stopped before claiming the issue does not leave it `PendingPick` to be started again;
+3. for a verifier report on a PR, syncs the verdict label for the PR's current head ([report.md](report.md#verdict-labels)); for an implementer, planner or lander report of `needs-user` or `failed`, moves its issue to `Blocked` when it is open and not there yet ([states.md](states.md) section 5), so a worker that stopped before claiming the issue does not leave it `PendingPick` to be started again. When a `suspended` run later resumes, the tick also restores the `Blocked` label the engine itself set, but only when the newest `failed`/`needs-user` report of an implementer, planner or lander is quota-caused, an engine-written `state: "Blocked"` stands behind it, and no maintainer `<!-- apm:blocked -->` marker is present; a hand-set label and a later non-quota failure stay `Blocked`.
 4. archives the agent on its backend when the role's policy says so: always for `verifier`, `reviewer` and `lander`; compatible implementers are retained for continuation, and publishing clears their run outbox. Other agents are archived unless the status is `needs-user` or `failed`. Archiving clears the run outbox.
 
 Every GitHub write goes through one injected `gh` layer (`github.mjs` shape); tests use a fake. `apm-flow engine tick` publishes with the bot identity.

@@ -35,6 +35,8 @@ const slimRun = (r) => ({
   delivery: r.delivery ? { source: r.delivery.source ?? null, checked: r.delivery.checked ?? null, lastError: r.delivery.lastError ?? null, publishError: r.delivery.publishError ?? null } : null,
   routed: r.routed ?? null,
   bypass: r.bypass ?? null,
+  queueReason: r.queueReason ?? null,
+  creationApproval: r.creationApproval ?? null,
 });
 
 function runtimeEntries(store, now) {
@@ -103,6 +105,10 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
   const decisions = openDecisions(dir).map((d) => ({
     id: d.id, question: d.question, options: d.options, ref: d.ref, run: d.run, at: d.at,
     agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
+    ...(d.kind ? { kind: d.kind } : {}),
+    ...(d.maintainerOnly ? { maintainerOnly: true } : {}),
+    ...(d.priorAgentId !== undefined ? { priorAgentId: d.priorAgentId } : {}),
+    ...(d.reasonCode ? { reasonCode: d.reasonCode } : {}),
   }));
 
   const permissions = runs.filter(isActive).flatMap((r) =>
