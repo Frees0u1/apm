@@ -17,8 +17,6 @@ Running the delivery loop in December 2026 produced a stream of failures: the ov
 5. [Delivery plan](05-delivery-plan.md): one integration branch, workstreams, acceptance scenarios, open questions.
 6. [Status panel design](06-status-panel-design.md): the board's APM panel with a Status tab and a Settings tab.
 7. [Permissions: declared in config, enforced by tooling](07-permissions-design.md): POSIX-aware command parser and full tool normalizer (shell, file, search, fetch, subagent, MCP), four-tier evaluation (hard invariants, grants and profile rules, repository and kit defaults, capability fallback), worktree settings delivery and `about 50 ms` fast-path brokering, `pr-assets push` and `.apm/tmp/`, broker-managed `unattended-allow`, tooling (`explain`, `replay`), measured asking, and reviewable grants. Tracks issue [#206](https://github.com/Frees0u1/apm/issues/206).
-8. [Session reuse, quota recovery, and usage attribution](08-session-recovery.md): session/run/turn ownership, initial `suspended` quota holding, idempotent message delivery, and provider usage reconciliation.
-9. [Quota-wall queueing, automatic session resume, and strict agent-creation governance](09-quota-queue-and-agent-governance.md): unified quota-wall classification (including assistant-turn quota banners with `null` backend errors), `queued: quota` sub-state, conversation-preserving single-probe auto-resume, `--auto-resume` on maintainer pauses, historical quota reconciliation, mandatory Maintainer-Only approval for all non-new-task agent creation, and hardened permissions/pre-launch confinement for newly created agents. Tracks issue [#248](https://github.com/Frees0u1/apm/issues/248) and [#189](https://github.com/Frees0u1/apm/issues/189).
 
 ## The proposal in one page
 

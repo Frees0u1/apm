@@ -24,8 +24,6 @@
 5. [实施计划](05-delivery-plan.md)：一条集成分支、各工作流、验收场景、待讨论问题。
 6. [状态面板设计](06-status-panel-design.md)：看板上的 APM 面板，分"状态"和"设置"两个 tab。
 7. [权限：配置声明、工具强制](07-permissions-design.md)：POSIX 命令解析器与全量工具归一化（Shell、文件、搜索、网络、子 Agent、MCP）、四层求值模型（硬不变量、个人授权与方案规则、仓库与内置默认规则、能力兜底）、工作树级配置下发与 约 50 ms 快速代理审批、`pr-assets push` 与 `.apm/tmp/` 受控临时目录、Broker 托管应急放行（`unattended-allow`）、工具链（`explain`、`replay`）、可度量的询问与可审查授权。对应 issue [#206](https://github.com/Frees0u1/apm/issues/206)。
-8. [会话复用、配额恢复与用量归因](08-session-recovery.md)：会话/运行/轮次归属、配额挂起（`suspended`）、幂等消息投递与用量对账。
-9. [配额墙排队自动恢复与新 Agent 创建审批及权限收紧方案](09-quota-queue-and-agent-governance.md)：全路径配额墙识别（含后端错误为空时的助手消息配额横幅与配额失败报告拦截）、`queued: quota` 排队子状态、保留原会话的单探针自动续跑、手动暂停 `--auto-resume` 与历史误标 `Blocked` 迁移恢复，以及“除派发新任务外一切新建 Agent 必须经维护者批准”的强制门禁与新建 Agent 权限全面收紧计划。对应 issue [#248](https://github.com/Frees0u1/apm/issues/248) 与 [#189](https://github.com/Frees0u1/apm/issues/189)。
 
 ## 方案概要
 
