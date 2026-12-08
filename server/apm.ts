@@ -278,8 +278,8 @@ export function createApm(deps: ApmDeps) {
       changed(repo);
       return { ok: true as const, message: "The engine ticks within a few seconds." };
     },
-    // "Start overseer" (06 decision 3): the engine creates the overseer agent at its next tick while a decision is
-    // open (workflow/lib/engine/overseer.mjs), on the profile's overseer provider and model; the board ticks it now.
+    // "Start overseer" (06 decision 3): the engine keeps one overseer agent per repository (workflow/lib/engine/overseer.mjs),
+    // on the profile's overseer provider and model; the board ticks it now.
     async startOverseer(repo: string) {
       await deps.checkRepo(repo);
       deps.nudge(repo);

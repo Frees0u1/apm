@@ -46,7 +46,7 @@ import { answerOverseerPermission } from "../workflow/lib/engine/overseer.mjs";
 import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";
 import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
-import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
+import { brokerPass, sizeLabelFor, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
 import { cancelRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
@@ -1468,6 +1468,19 @@ async function main() {
       const pauses = [...(dispatchLine ? [dispatchLine] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
       const openDecisions = engineDecisions.openDecisions(dir);
       const promotions = recentPromotions(dir);
+      const overseerLock = overseer.readOverseer(dir);
+      const overseerClaim = overseer.activeOverseer(dir);
+      const overseerAgent = overseerLock?.agent ?? null;
+      const overseerState = overseerClaim
+        ? "up"
+        : overseerAgent
+          ? (overseerAgent.handoff ? "handed off" : overseerAgent.state || "idle")
+          : "offline";
+      const overseerLine = overseerClaim
+        ? `${overseer.describe(overseerClaim)} (up)`
+        : overseerAgent
+          ? `${String(overseerAgent.agentId).slice(0, 8)} (${overseerState}${overseerAgent.provider ? `, ${overseerAgent.provider}` : ""}${overseerAgent.handoff ? `, from ${String(overseerAgent.handoff.from).slice(0, 8)}` : ""})`
+          : "offline";
       const liveText = live.length ? `\n\nRuns:\n${live.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
       const runsText = attention.length ? `\n\nRuns needing attention:\n${attention.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
       const pausedText = pauses.length ? `\n\nPaused:\n${pauses.map((p) => `  ${p}`).join("\n")}` : "";
@@ -1479,7 +1492,8 @@ async function main() {
       const decisionsText = openDecisions.length ? `\n\nOpen decisions:\n${openDecisions.map((d) => `  ${engineDecisions.describeDecision(d)}`).join("\n")}` : "";
       const promotedText = promotions.length ? `\n\nPromoted from Backlog (24 h):\n${promotions.map((p) => `  ${formatPromotion(p)}`).join("\n")}` : "";
       const snapText = snap ? `\nSnapshot     ${Math.round(snapshotAge(snap) / 1000)}s old (apm-flow engine tick refreshes it)` : "";
-      console.log(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, off, paused: gates.paused, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${liveText}${runsText}${pausedText}${stoppedText}${heldText}${decisionsText}${promotedText}`);
+      const overseerText = `\nOverseer     ${overseerLine}`;
+      console.log(flag("--json") ? JSON.stringify({ ...sum, overseer: { state: overseerState, agentId: overseerClaim?.paseoAgentId ?? overseerAgent?.agentId ?? null, provider: overseerAgent?.provider ?? null, handoff: overseerAgent?.handoff ?? null }, runs: live, attention, off, paused: gates.paused, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${overseerText}${liveText}${runsText}${pausedText}${stoppedText}${heldText}${decisionsText}${promotedText}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
@@ -1552,6 +1566,17 @@ async function main() {
       const by = option("--by", process.env.PASEO_AGENT_ID ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
       try {
         const d = engineDecisions.decide(dir, id, choice, { note, by });
+        if (d.key?.startsWith("issue:") && d.key.endsWith(":size") && d.ref?.issue) {
+          try {
+            const { config, gh } = ctx();
+            const label = sizeLabelFor(config, d.answer.option);
+            gh.gh("issue", "edit", String(d.ref.issue), "--add-label", label);
+            engineDecisions.markApplied(dir, d.id, `label:${label}`);
+            return console.log(`${d.id}: ${d.answer.option}${d.answer.note ? ` (${d.answer.note})` : ""}; applied ${label} to #${d.ref.issue}`);
+          } catch (e) {
+            return console.log(`${d.id}: ${d.answer.option}${d.answer.note ? ` (${d.answer.note})` : ""}; label not applied yet (${String(e?.message || e).split("\n")[0]}); the engine retries on its next tick`);
+          }
+        }
         return console.log(`${d.id}: ${d.answer.option}${d.answer.note ? ` (${d.answer.note})` : ""}; the engine applies it on its next tick`);
       } catch (e) {
         if (["NO_DECISION", "ANSWERED", "BAD_OPTION"].includes(e.code)) fail(e.message);

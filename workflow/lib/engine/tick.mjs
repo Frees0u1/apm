@@ -24,7 +24,7 @@ import os from "node:os";
 import path from "node:path";
 import { activeLocks, releaseLock } from "../mergelock.mjs";
 import { conditionMet } from "../config/runtime.mjs";
-import { backlogCandidates, hasManualLabel, issueFromBranch, marker, pickIssue, STATES } from "../protocol.mjs";
+import { backlogCandidates, hasManualLabel, issueFromBranch, marker, needsSize, pickIssue, STATES } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
@@ -35,7 +35,7 @@ import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree } from "./confine.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, verifierTimeouts } from "./delivery.mjs";
-import { answeredDecisions, dismissRunQuotaDecisions, markApplied, migrateLegacyDecisions, requestDecision } from "./decisions.mjs";
+import { allDecisions, answeredDecisions, dismissRunQuotaDecisions, markApplied, migrateLegacyDecisions, requestDecision } from "./decisions.mjs";
 import { archiveAgents, recordLandings } from "./landing.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { brokerRequests } from "./permissions.mjs";
@@ -458,6 +458,14 @@ export function route(engine, runs) {
   for (const d of answeredDecisions(engine.dir)) {
     const r = d.run ? runs.find((x) => x.run === d.run) : null;
     const opt = d.answer.option.toLowerCase();
+    if (d.key?.startsWith("issue:") && d.key.endsWith(":size") && d.ref?.issue) {
+      const label = sizeLabelFor(engine.config, d.answer.option);
+      if (engine.gh?.gh) {
+        engine.gh.gh("issue", "edit", String(d.ref.issue), "--add-label", label);
+        markApplied(engine.dir, d.id, `label:${label}`, now);
+      }
+      continue;
+    }
     if (r && (opt === "resume" || opt === "restart")) {
       if (d.key?.startsWith(`run:${r.run}:quota:`)) {
         const restartWasApplied = r.state === "cancelled" && /^quota run restarted by /.test(r.note ?? "");
@@ -494,6 +502,49 @@ export function route(engine, runs) {
     markApplied(engine.dir, d.id, opt === "resume" ? "resume" : opt === "restart" ? "restart" : "ignored", now);
   }
   return { routed, jobs, signals: sigs };
+}
+
+// Size label name for a sizing decision option (S -> Size:S, matching config.labels when present).
+export function sizeLabelFor(config, option) {
+  const key = String(option || "").trim().toUpperCase();
+  const sizes = (config?.labels || []).filter((l) => l.group === "size").map((l) => l.name);
+  return sizes.find((n) => n.toUpperCase() === key || n.slice(n.indexOf(":") + 1).toUpperCase() === key) || `Size:${key}`;
+}
+
+// Opens one sizing decision per unsized ready PendingPick issue when dispatch.unsized is "wait". An answered
+// decision is left for route() to apply (it runs earlier in the same tick); an applied one newer than the snapshot
+// means the snapshot predates the label, not that the label is missing. Only a label removed after it was applied
+// re-opens, so an unsized issue produces one decision, not one per tick.
+export function unsizedDecisions(engine, snap, runsList = []) {
+  if (!snap || engine.dryRun || (engine.config?.dispatch?.unsized ?? "wait") !== "wait") return [];
+  const now = engine.now();
+  const snapAt = Date.parse(snap.at) || 0;
+  const prior = new Map();
+  for (const d of allDecisions(engine.dir)) {
+    if (d.status === "open" || d.key == null || !d.key.startsWith("issue:") || !d.key.endsWith(":size")) continue;
+    const cur = prior.get(d.key);
+    if (!cur || (d.seq || 0) > (cur.seq || 0)) prior.set(d.key, d);
+  }
+  const created = [];
+  for (const issue of readyFromSnapshot(snap, engine.config, runsList)) {
+    if (!needsSize(issue, engine.config.labels || [])) continue;
+    const key = `issue:${issue.number}:size`;
+    const p = prior.get(key);
+    if (p?.status === "answered") continue;
+    if (p?.status === "applied" && Date.parse(p.answer?.applied?.at || p.answer?.at || 0) >= snapAt) continue;
+    const res = requestDecision(engine.dir, {
+      key,
+      question: `Issue #${issue.number} ("${issue.title}") has no Size label. Choose its size.`,
+      options: [
+        { id: "S", label: "Size:S (small)" },
+        { id: "M", label: "Size:M (medium)" },
+        { id: "L", label: "Size:L (large, plan first)" },
+      ],
+      ref: { issue: issue.number, pr: null },
+    }, now);
+    if (res.created) created.push(res.decision.id);
+  }
+  return created;
 }
 
 // Ready implementer work from the snapshot: PendingPick issues without a PR, in pick order (scan()'s rule). An issue
@@ -742,9 +793,11 @@ export async function promoteBacklog(engine, snap, filled = null) {
   );
   const skip = new Set([...held, ...deferred, ...justPromoted]);
 
-  // Ready PendingPick work still waiting for a slot keeps Backlog out; dependent, deferred or held issues do not.
+  // Ready PendingPick work still waiting for a slot keeps Backlog out; dependent, deferred, held or (while
+  // dispatch.unsized is "wait") unsized issues do not.
   const admittedIssues = new Set((filled?.admitted || []).filter((a) => a.job?.role === "implementer" && a.job.issue).map((a) => a.job.issue));
-  const remainingReady = readyFromSnapshot(snap, engine.config, runs).filter((i) => !skip.has(i.number) && !admittedIssues.has(i.number));
+  const sizedOnly = (engine.config?.dispatch?.unsized ?? "wait") === "wait";
+  const remainingReady = readyFromSnapshot(snap, engine.config, runs).filter((i) => !skip.has(i.number) && !admittedIssues.has(i.number) && !(sizedOnly && needsSize(i, engine.config.labels || [])));
   const maxPerRun = engine.config.dispatch.backlog.maxPerRun ?? cap;
   const room = Math.min(maxPerRun, free - remainingReady.length - justPromoted.size);
   if (room <= 0) return [];
@@ -905,6 +958,8 @@ async function tickOnce(engine) {
   // Every PendingReview PR has a verdict for its head or a live verifier; otherwise a verifier job (admit decides).
   const review = await step("pending-review", () => pendingReviewJobs(engine, snap, listRuns(engine.dir), [...readQueue(engine.dir).map((q) => q.job), ...routed.jobs]), []);
   result.reviewJobs = review.map((j) => j.pr);
+  // Every unsized PendingPick issue opens one sizing decision before admission when dispatch.unsized is "wait".
+  result.sizeDecisions = await step("unsized-decisions", () => unsizedDecisions(engine, snap, listRuns(engine.dir)), []);
   // 4. Fill.
   const filled = await step("fill", () => fill(engine, [...routed.jobs, ...signalled, ...review], snap), { started: [], admitted: [], refused: [] });
   result.started = filled.started;

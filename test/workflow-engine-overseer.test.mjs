@@ -41,36 +41,64 @@ function setup(t, { quota = {}, issues = [] } = {}) {
 
 const overseers = (mem) => mem.list({ labels: { "apm.role": "overseer" } });
 
-test("overseer: the first open decision starts one overseer agent; later ones are sent to it once, while it is idle", async (t) => {
-  const { dir, mem, engine, store } = setup(t);
-  assert.equal(await briefOverseer(engine), null, "nothing to send");
-  store.addRuntime({ kind: "rule", text: "Never land on Fridays", by: "alice" });
-  const d1 = ask(dir, "run:r1:lost");
+test("overseer: the engine starts one idle overseer at start, in the fixed overseer workspace; the next tick reuses it", async (t) => {
+  const { dir, mem, engine } = setup(t);
   const first = await briefOverseer(engine);
   assert.equal(first.created, true);
-  assert.deepEqual(first.briefed, [d1.id]);
+  assert.deepEqual(first.briefed, []);
   const [agent] = overseers(mem);
   assert.deepEqual(agent.labels, { "apm.repo": "acme/widgets", "apm.role": "overseer" });
   const spec = mem.agents.get(agent.handle.agentId).spec;
   assert.equal(spec.provider, overseerChoice(engine.config).paseo.provider);
   assert.equal(spec.cwd, dir);
+  assert.equal(spec.workspaceTitle, "overseer");
+  assert.equal(spec.worktreeKey, "overseer");
   assert.match(spec.prompt, /You are the APM overseer for acme\/widgets/);
-  assert.match(spec.prompt, /Never land on Fridays/);
-  assert.match(spec.prompt, /apm-flow decide d-1 <A\|B>/);
-  assert.deepEqual(readOverseer(dir).agent, { kind: "memory", agentId: agent.handle.agentId, provider: "claude", at: new Date(T0).toISOString() });
-  assert.equal(decisions.readDecision(dir, d1.id).briefed.agentId, agent.handle.agentId);
+  assert.match(spec.prompt, /No open decision requests right now\. Idle until the engine sends one/);
+  assert.deepEqual(readOverseer(dir).agent, { kind: "memory", agentId: agent.handle.agentId, provider: "claude", at: new Date(T0).toISOString(), state: "idle" });
+  // The next tick reuses the live overseer: no second agent.
+  mem.agents.get(agent.handle.agentId).status = "idle";
+  assert.equal(await briefOverseer(engine), null, "nothing new to send");
+  assert.equal(overseers(mem).length, 1, "one overseer agent per repository");
+  assert.deepEqual(readOverseer(dir).agent.agentId, agent.handle.agentId);
+  assert.equal(readOverseer(dir).agent.state, "idle");
+  // A replacement after a loss keeps the workspace name and records the handoff.
+  mem.agents.get(agent.handle.agentId).archived = true;
+  const next = await briefOverseer(engine);
+  assert.equal(next.created, true);
+  assert.notEqual(next.agentId, agent.handle.agentId);
+  assert.equal(mem.agents.get(next.agentId).spec.workspaceTitle, "overseer");
+  assert.equal(mem.agents.get(next.agentId).spec.worktreeKey, "overseer");
+  assert.equal(readOverseer(dir).agent.handoff.from, agent.handle.agentId);
+});
+
+test("overseer: open decisions are sent to the overseer once, while it is idle", async (t) => {
+  const { dir, mem, engine, store } = setup(t);
+  const idle = await briefOverseer(engine);
+  assert.equal(idle.created, true, "the overseer starts idle with no decision open");
+  mem.agents.get(idle.agentId).status = "idle";
+  store.addRuntime({ kind: "rule", text: "Never land on Fridays", by: "alice" });
+  const d1 = ask(dir, "run:r1:lost");
+  const first = await briefOverseer(engine);
+  assert.deepEqual([first.created, first.agentId, first.briefed], [false, idle.agentId, [d1.id]]);
+  const sent1 = mem.sent.filter((s) => s.text);
+  assert.equal(sent1.length, 1);
+  assert.match(sent1[0].text, /Never land on Fridays/);
+  assert.match(sent1[0].text, /apm-flow decide d-1 <A\|B>/);
+  assert.deepEqual(readOverseer(dir).agent, { kind: "memory", agentId: idle.agentId, provider: "claude", at: new Date(T0).toISOString(), state: "idle" });
+  assert.equal(decisions.readDecision(dir, d1.id).briefed.agentId, idle.agentId);
   assert.equal(await briefOverseer(engine), null, "a decision is briefed once");
 
   // A busy overseer gets the next decision on a later pass.
   const d2 = ask(dir, "run:r2:no_report");
-  assert.deepEqual(await briefOverseer(engine), { waiting: agent.handle.agentId });
-  mem.agents.get(agent.handle.agentId).status = "idle";
+  assert.deepEqual(await briefOverseer(engine), { waiting: idle.agentId });
+  mem.agents.get(idle.agentId).status = "idle";
   const second = await briefOverseer(engine);
-  assert.deepEqual([second.created, second.agentId, second.briefed], [false, agent.handle.agentId, [d2.id]]);
+  assert.deepEqual([second.created, second.agentId, second.briefed], [false, idle.agentId, [d2.id]]);
   const sent = mem.sent.filter((s) => s.text);
-  assert.equal(sent.length, 1);
-  assert.match(sent[0].text, /Decision d-2:/);
-  assert.doesNotMatch(sent[0].text, /Decision d-1:/);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1].text, /Decision d-2:/);
+  assert.doesNotMatch(sent[1].text, /Decision d-1:/);
   assert.equal(overseers(mem).length, 1, "one overseer agent per repository");
 });
 
@@ -138,18 +166,26 @@ test("overseer: the engine's overseer agent's requests are brokered under the ov
   assert.equal(mem.sent.filter((x) => x.permission === "m1").length, 0);
 });
 
-test("overseer: the tick briefs a decision it raised", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
-  for (let i = 0; i < 2; i++) {
-    const run = (await tick(engine)).started.find((s) => s.job.issue === 12).run;
-    mem.remove(run);
-    advance(30_000);
-  }
+test("overseer: the tick starts one idle overseer and briefs a decision it raised to it", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick", "Size:M"])] });
+  const t1 = await tick(engine);
+  assert.equal(t1.overseer.created, true, "the first tick starts the idle overseer");
+  assert.deepEqual(t1.overseer.briefed, []);
+  const ovId = mem.list({ labels: { "apm.role": "overseer" } })[0].handle.agentId;
+  const r1 = t1.started.find((s) => s.job.issue === 12).run;
+  mem.remove(r1);
+  advance(30_000);
+  const r2 = (await tick(engine)).started.find((s) => s.job.issue === 12).run;
+  mem.remove(r2);
+  advance(30_000);
+  mem.agents.get(ovId).status = "idle";
   const r = await tick(engine);
   const open = decisions.openDecisions(dir);
   assert.equal(open.length, 1);
-  assert.equal(r.overseer.created, true);
+  assert.equal(r.overseer.created, false, "no second overseer for the decision");
+  assert.equal(r.overseer.agentId, ovId);
   assert.deepEqual(r.overseer.briefed, [open[0].id]);
+  assert.equal(mem.list({ labels: { "apm.role": "overseer" } }).length, 1);
 });
 
 const usage = (claude, { at = T0, resetsAt = "2026-12-06T15:00:00Z" } = {}) => ({
@@ -162,7 +198,7 @@ const usage = (claude, { at = T0, resetsAt = "2026-12-06T15:00:00Z" } = {}) => (
 });
 
 test("quota: usage over the threshold pauses the provider (by engine) until the reset; under it again, the pause goes", async (t) => {
-  const { dir, mem, engine, store, advance } = setup(t, { quota: { enabled: true, pausePercent: 90 }, issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, store, advance } = setup(t, { quota: { enabled: true, pausePercent: 90 }, issues: [issue(12, ["PendingPick", "Size:M"])] });
   mem.setUsage(usage(95));
   const r = await tick(engine);
   assert.deepEqual(r.quota.pauses, [{ provider: "claude", action: "pause", detail: "5h 95% >= 90%, resets 2026-12-06T15:00:00Z" }]);

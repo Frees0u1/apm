@@ -70,6 +70,16 @@ test("cli: decide answers an open decision once; decide list shows them", (t) =>
   assert.match(run("decide", "list", "--all").stdout, /d-1 answered: A \(try once more\)/);
 });
 
+test("cli: decide on a sizing decision applies the Size label", (t) => {
+  const { dir, run } = scratch(t);
+  decisions.requestDecision(dir, { key: "issue:12:size", question: 'Issue #12 ("x") has no Size label. Choose its size.', options: [{ id: "S", label: "Size:S (small)" }, { id: "M", label: "Size:M (medium)" }, { id: "L", label: "Size:L (large, plan first)" }], ref: { issue: 12, pr: null } });
+  const r = run("decide", "d-1", "m");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^d-1: M; applied Size:M to #12/);
+  assert.equal(decisions.readDecision(dir, "d-1").status, "applied");
+  assert.match(r.calls, /issue edit 12 --add-label Size:M/);
+});
+
 test("cli: engine status, runs, signals and ack read the registry; engine tick without refresh writes engine.json", (t) => {
   const { dir, run } = scratch(t);
   assert.match(run("engine", "status").stdout, /Engine {7}no tick yet/);
@@ -112,6 +122,7 @@ test("cli: status reads a fresh snapshot instead of listing GitHub, and lists ru
   assert.equal(st.status, 0, st.stderr);
   assert.match(st.stdout, /Ready {8}1 \(next: issue #4 Ready one\)/);
   assert.match(st.stdout, /Snapshot {5}\d+s old/);
+  assert.match(st.stdout, /Overseer {5}offline/);
   assert.match(st.stdout, /Runs:\n {2}i7 {2}#7 implementer running · claude · agent a7/);
   assert.match(st.stdout, /Runs needing attention:\n {2}i8 {2}#8 implementer no_report/);
   assert.match(st.stdout, /Paused:\n {2}codex: rate limited until/);

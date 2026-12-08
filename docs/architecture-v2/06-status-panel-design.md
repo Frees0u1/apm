@@ -135,5 +135,5 @@ The plugin bundle cannot import the engine or `ConfigStore` (`test/plugin-bounda
 
 1. **Entry.** Both: the engine chip on each lane and the fourth toolbar segment `APM` with a repository picker.
 2. **Answering permissions from the board.** "Always allow" applies to every profile: it writes a grant to the repository's local `permissions.yml`, not into the active profile (4.3, 3.6).
-3. **Overseer start button.** The board creates the overseer agent itself ("Start overseer" in the Overseer missing header). Since W6 the engine creates and briefs the overseer agent while a decision is open, so the button ticks the engine to do it now.
+3. **Overseer start button.** The board creates the overseer agent itself ("Start overseer" in the Overseer missing header). Since W6 the engine keeps one overseer agent per repository from engine start and briefs it on open decisions, so the button ticks the engine to do it now.
 4. **Dark theme.** No dark frames. The implementation derives dark from the Paseo tokens and `client/tint.ts`, as the board does today.

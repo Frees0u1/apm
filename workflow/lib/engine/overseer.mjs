@@ -18,7 +18,6 @@ import { modeFor, rolePolicy } from "../policy.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { answeredDecisions, describeDecision, markApplied, markBriefed, openDecisions, requestDecision } from "./decisions.mjs";
-import { NO_ISSUE_KEY, workspaceTitle } from "./backend.mjs";
 import { toPaseo } from "./models.mjs";
 import { kitReadPaths } from "../skills.mjs";
 import { profileProviders } from "./quota.mjs";
@@ -27,6 +26,7 @@ import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 import { appendEvent } from "./store.mjs";
 
+export const OVERSEER_WORKSPACE = "overseer";
 export const overseerLabels = (repo) => ({ "apm.repo": repo, "apm.role": "overseer" });
 const usable = (a) => a && !a.archived && a.status !== "closed";
 const busy = (a) => a.activeTurn || ["running", "initializing"].includes(a.status) || a.pendingPermissions > 0;
@@ -99,12 +99,20 @@ export function overseerBrief({ repo, rules = [], decisions = [], pause = null, 
   ].join("\n\n");
 }
 
-// The first prompt of a new overseer agent: its role, then the brief.
-export function overseerPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0 }) {
+// The first prompt of a new overseer agent: its role, then either the open decisions brief or an idle notice.
+export function overseerPrompt({ repo, root, rules = [], decisions = [], pause = null, liveRuns = 0 }) {
+  const notice = pauseNotice(pause, liveRuns);
+  const body = decisions.length
+    ? overseerBrief({ repo, rules, decisions, pause, liveRuns })
+    : [
+        ...(notice ? [notice] : []),
+        rules.length ? `Rules in force:\n${rules.map(ruleLine).join("\n")}` : "No standing rules.",
+        "No open decision requests right now. Idle until the engine sends one or the maintainer talks with you.",
+      ].join("\n\n");
   return [
     `You are the APM overseer for ${repo}, working in ${root}. Use the apm-overseer skill.`,
     "The APM engine runs the delivery loop: it starts every worker, collects and publishes their reports, routes them and fills capacity. You start no worker and post no report. You answer the engine's decision requests with `apm-flow decide`, talk with the maintainer, and record their standing instructions with `apm-flow rules add`. Run each command as its own shell call.",
-    overseerBrief({ repo, rules, decisions, pause, liveRuns }),
+    body,
   ].join("\n\n");
 }
 
@@ -222,9 +230,25 @@ export async function briefOverseer(engine) {
     lock = readOverseer(engine.dir);
   }
   const open = openDecisions(engine.dir).filter((decision) => decision.notifyOverseer !== false);
-  if (!open.length) return null;
   const found = await findOverseer(engine, backend, now);
   if (found) found.view = { ...found.view, pendingPermissions: await brokerOverseer(engine, found, backend) };
+  if (found && !found.isClaim) {
+    const agentState = busy(found.view) ? "busy" : "idle";
+    if (lock?.agent?.agentId !== found.handle.agentId || lock?.agent?.state !== agentState) {
+      editOverseer(engine.dir, (cur) => ({
+        ...(cur || {}),
+        agent: {
+          ...(cur?.agent?.agentId === found.handle.agentId ? cur.agent : {}),
+          kind: backend.kind,
+          agentId: found.handle.agentId,
+          provider: cur?.agent?.agentId === found.handle.agentId ? (cur.agent.provider ?? null) : null,
+          at: cur?.agent?.agentId === found.handle.agentId ? (cur.agent.at ?? new Date(now).toISOString()) : new Date(now).toISOString(),
+          state: agentState,
+        },
+      }), now);
+      lock = readOverseer(engine.dir);
+    }
+  }
   const currentProvider = found && !found.isClaim && lock?.agent?.agentId === found.handle.agentId ? lock.agent.provider ?? null : null;
   const priorQuota = lock?.quota?.agentId === found?.handle.agentId ? lock?.quota : null;
   let quota = priorQuota;
@@ -249,7 +273,7 @@ export async function briefOverseer(engine) {
   const pending = !found ? open : open.filter((d) => intent
     ? intent.ids.includes(d.id)
     : d.briefed?.agentId !== found.handle.agentId || (quota && d.briefed.at <= quota.observedAt));
-  if (!pending.length) {
+  if (found && !pending.length) {
     if (intent) editOverseer(engine.dir, (cur) => ({ ...cur, briefIntent: null }), now);
     return null;
   }
@@ -292,7 +316,7 @@ export async function briefOverseer(engine) {
   } else {
     const previous = lock?.agent?.agentId ?? "none";
     const handle = await backend.create({
-      run: null, title: `Overseer · ${engine.repo}`, workspaceTitle: workspaceTitle(), cwd: engine.config.root, worktree: null, worktreeKey: NO_ISSUE_KEY,
+      run: null, title: `Overseer · ${engine.repo}`, workspaceTitle: OVERSEER_WORKSPACE, cwd: engine.config.root, worktree: null, worktreeKey: OVERSEER_WORKSPACE,
       prompt: overseerPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns }),
       outputSchema: null,
       provider: choice.paseo.provider, model: choice.paseo.model, thinking: choice.paseo.thinking, mode: choice.mode,
@@ -301,14 +325,26 @@ export async function briefOverseer(engine) {
     });
     agentId = handle.agentId;
     created = true;
-    editOverseer(engine.dir, (cur) => ({ ...cur, briefIntent: null, quota: null, agent: { kind: backend.kind, agentId, provider: choice.provider, at: new Date(now).toISOString() } }), now);
     if (previous !== "none") {
       const fromProvider = lock.agent.provider ?? null;
       handoff = { from: previous, fromProvider, toProvider: choice.provider, hasContext: false };
       appendEvent(engine.dir, { kind: "overseer.handoff", fromAgentId: previous, toAgentId: agentId, fromProvider, toProvider: choice.provider, hasContext: false, reason: "original unavailable" }, now);
     }
+    editOverseer(engine.dir, (cur) => ({
+      ...cur,
+      briefIntent: null,
+      quota: null,
+      agent: {
+        kind: backend.kind,
+        agentId,
+        provider: choice.provider,
+        at: new Date(now).toISOString(),
+        state: pending.length ? "busy" : "idle",
+        ...(handoff ? { handoff: { ...handoff, at: new Date(now).toISOString() } } : {}),
+      },
+    }), now);
   }
-  const briefed = markBriefed(engine.dir, pending.map((d) => d.id), agentId, now);
+  const briefed = pending.length ? markBriefed(engine.dir, pending.map((d) => d.id), agentId, now) : [];
   if (found) editOverseer(engine.dir, (cur) => ({ ...cur, briefIntent: null }), now);
   return { agentId, briefed, created, ...(handoff ? { handoff } : {}) };
 }

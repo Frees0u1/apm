@@ -200,6 +200,18 @@ export function modelFor(issue, models, catalog, tiers = {}) {
   return modelListFor(issue, models, catalog, tiers)[0] || "";
 }
 
+// True when the catalog defines size labels and the issue carries neither a size label nor a non-Manual mode label.
+// Anything that is not an issue object (null, or an unreadable read) counts as sized: callers only wait when they
+// know the size is missing.
+export function needsSize(issue, catalog) {
+  if (!issue || typeof issue !== "object" || Array.isArray(issue) || !Array.isArray(catalog)) return false;
+  const sizes = catalog.filter((l) => l.group === "size").map((l) => l.name);
+  if (!sizes.length) return false;
+  const modes = catalog.filter((l) => l.group === "mode" && l.name !== MANUAL_LABEL).map((l) => l.name);
+  const decided = new Set([...sizes, ...modes]);
+  return !labelNames(issue).some((n) => decided.has(n));
+}
+
 // Which entry of `models` decides an issue's model, and why: { entry, from, label }. from is "mode" (a mode label
 // decides alone: its entry, else the default), "label" (a size label with an entry) or "default" (no size label, or
 // none with an entry; label then names the size label without an entry, else null). A `default` that names another

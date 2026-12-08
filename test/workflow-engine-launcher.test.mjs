@@ -19,7 +19,7 @@ const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const config = { ...base, root: "/repo", dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 2 } };
 const snap = (extra = {}) => ({
   v: 1, repo: "acme/widgets", at: "2026-12-06T10:00:00Z", defaultBranch: "main",
-  issues: [{ number: 12, title: "Export button", body: "", labels: [{ name: "Working" }], items: [], complete: true }],
+  issues: [{ number: 12, title: "Export button", body: "", labels: [{ name: "Working" }, { name: "Size:M" }], items: [], complete: true }],
   prs: [{ number: 30, title: "Add export", headRefName: "agent/issue-12", labels: [], comments: [], complete: true }],
   ...extra,
 });

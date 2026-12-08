@@ -23,13 +23,13 @@ Run `apm-flow overseer start`. It is one command and returns in seconds:
 - it claims the repository (one overseer session at a time; only `overseer.json` changes, nothing is archived);
 - it prints the active profile, the engine's health, preflight problems, quota per provider, the rules in force, other runtime entries (pauses, holds, deferrals, overrides), open decisions, live runs and runs needing attention, and a summary from the engine's snapshot.
 
-If it refuses because another session is online, tell the maintainer who and since when; take over with `--force` only when they say so. Keep the id it prints. Refresh the claim with `apm-flow overseer claim --id <id>` when you come back after a pause; release it with `apm-flow overseer release <id>` when the maintainer ends the session. Inside Paseo the claim records your own agent, so the engine sends its decision briefs to you. Without a session, the engine starts its own overseer agent at the first decision.
+If it refuses because another session is online, tell the maintainer who and since when; take over with `--force` only when they say so. Keep the id it prints. Refresh the claim with `apm-flow overseer claim --id <id>` when you come back after a pause; release it with `apm-flow overseer release <id>` when the maintainer ends the session. Inside Paseo the claim records your own agent, so the engine sends its decision briefs to you. Without a session, the engine starts its own overseer agent at engine start; with no open decision it idles until the engine sends one.
 
 If preflight shows a failure, tell the maintainer to run the apm-setup skill; do not work around it. If the engine has not ticked, nothing moves: tell the maintainer to check that Paseo runs with the APM plugin (`apm-flow doctor` names the fix).
 
 ## 2. Decision requests
 
-A brief looks like `Decision d-17: <question> Options: A retry, B ask the maintainer. Answer with apm-flow decide d-17 <A|B> [--note ...]`. The engine asks only when a rule cannot settle it: a run lost or without a report past its retry budget, a failed start, a verifier that keeps failing.
+A brief looks like `Decision d-17: <question> Options: A retry, B ask the maintainer. Answer with apm-flow decide d-17 <A|B> [--note ...]`. The engine asks only when a rule cannot settle it: a run lost or without a report past its retry budget, a failed start, a verifier that keeps failing, or an issue without a `Size:` label (a sizing decision, `S`, `M` or `L`).
 
 1. Read the rules in force (the brief lists them; `apm-flow rules ls`). A rule that settles it decides it.
 2. Check the facts with cheap commands: `apm-flow engine runs`, `apm-flow status`, the issue and its maintainer comments (`gh api repos/{owner}/{repo}/issues/<n>/comments --paginate`). Maintainer comments outrank the issue body.
@@ -57,7 +57,7 @@ A setting the whole repository shares goes through an issue and a PR into `.gith
 
 ## 4. Judgment the engine leaves to you
 
-- **Sizing.** `apm-flow pool` marks an issue without a size `[no Size label]`. Read its body and the files it would touch, label it S, M or L (`gh issue edit <n> --add-label Size:<S|M|L>`), and say so in your next report. An L is planned first (section 5): start a planner with `apm-flow start planner <n>`.
+- **Sizing.** An issue without a size arrives as a sizing decision (`issue:<n>:size`, options `S`, `M`, `L`), not as something to poll for: `apm-flow pool` marks it `[no Size label; waiting for sizing decision]` until you answer. Read its body and the files it would touch, answer with `apm-flow decide <id> <S|M|L> --note "<why, in one line>"` (the answer applies the `Size:` label), and say so in your next report. An L is planned first (section 5): start a planner with `apm-flow start planner <n>`.
 - **Backlog.** `apm-flow pool` lists ranked `Backlog` candidates `(from Backlog)` when capacity and quota allow. Promote one with `apm-flow promote <n>` (the engine never promotes, so without a maintainer-led session `Backlog` waits); never move a Backlog issue by hand or pick one `pool` did not list. File follow-ups to `Backlog`; file work whose scope the maintainer must decide in `Triage` and say what they need to decide.
 - **Quota.** The engine pauses a provider whose Paseo usage is over `quota.pausePercent` and lifts the pause when the window resets (`apm-flow quota` shows usage and pauses). Explain quota in the chat, never on GitHub issues.
 - **States.** Change an issue's state only with `apm-flow issue-state <issue> <state>` and a PR's with `apm-flow pr-label <pr> <state>`. Blocked means waiting on a maintainer, with a `<!-- apm:blocked -->` comment giving **Reason** and **Needed**. `apm-flow audit` fixes the mechanical drift and reports the rest.

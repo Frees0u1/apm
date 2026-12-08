@@ -1,6 +1,6 @@
 // Repository operations behind the CLI: label sync/check, audit, native Status, pool, PR state.
 import { checkIssues, describeStep, labelDrift, planSync } from "./labels.mjs";
-import { branchFor, issueFromBranch, marker, pickIssue, PR_STATES, STATES, tickChecklist } from "./protocol.mjs";
+import { branchFor, issueFromBranch, marker, needsSize, pickIssue, PR_STATES, STATES, tickChecklist } from "./protocol.mjs";
 import { backlogOf } from "./status.mjs";
 import { syncVerdict } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
@@ -111,13 +111,10 @@ export function audit(config, gh, { dryRun = false } = {}) {
   return out;
 }
 
-// " [no Size label]" for an issue without a label of the size group or the mode group (a mode label picks the model
-// alone): its model comes from models.default, so the overseer sizes it before dispatching.
-export const sizeMark = (issue, catalog) => {
-  const group = (g) => new Set((catalog || []).filter((l) => l.group === g).map((l) => l.name));
-  const sizes = group("size");
-  const decided = new Set([...sizes, ...group("mode")]);
-  return sizes.size && !names(issue).some((n) => decided.has(n)) ? " [no Size label]" : "";
+// " [no Size label]" (or waiting note when dispatch.unsized is "wait") for an issue without a size or mode label.
+export const sizeMark = (issue, catalog, unsized = "default-m") => {
+  if (!needsSize(issue, catalog)) return "";
+  return unsized === "wait" ? " [no Size label; waiting for sizing decision]" : " [no Size label]";
 };
 
 // What the overseer may dispatch: PendingPick issues not yet dispatched or deferred, then, with capacity left over
@@ -126,11 +123,12 @@ export function pool(config, gh, budget) {
   const issues = gh.openIssues();
   // Deferrals are runtime entries (apm-flow defer); a deferral whose label condition is met no longer counts.
   const skip = new Set(deferredIssues(config.root, { issues }));
+  const unsizedMode = config.dispatch?.unsized ?? "wait";
   const pending = issues.filter((i) => names(i).includes("PendingPick") && !skip.has(i.number));
-  const picks = pending.map((i) => `#${i.number} ${i.title}${sizeMark(i, config.labels)}`);
-  // Only dispatchable PendingPick issues hold capacity; one waiting on an open issue does not keep Backlog out.
+  const picks = pending.map((i) => `#${i.number} ${i.title}${sizeMark(i, config.labels, unsizedMode)}`);
+  // Only dispatchable PendingPick issues hold capacity; one waiting on an open issue or a sizing decision does not keep Backlog out.
   const open = new Set(issues.map((i) => i.number));
-  const ready = pending.filter((i) => pickIssue([i], open, config.dependsPattern, config.labels)).length;
+  const ready = pending.filter((i) => !(unsizedMode === "wait" && needsSize(i, config.labels)) && pickIssue([i], open, config.dependsPattern, config.labels)).length;
   const cap = config.dispatch.maxImplementers;
   const working = issues.filter((i) => names(i).includes("Working")).length;
   const free = Math.max(0, cap - working);
@@ -142,7 +140,7 @@ export function pool(config, gh, budget) {
     const linked = new Set(gh.openPrs().map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
     const found = backlogOf(config, gh, issues, linked).slice(0, room);
     notes.push(`Backlog: up to ${room}, ${budget.note}${found.length ? "" : "; no eligible issue"}`);
-    for (const c of found) picks.push(`#${c.issue.number} (from Backlog${c.plan ? ", plan and split first" : ""}: ${c.why}) ${c.issue.title}${sizeMark(c.issue, config.labels)}`);
+    for (const c of found) picks.push(`#${c.issue.number} (from Backlog${c.plan ? ", plan and split first" : ""}: ${c.why}) ${c.issue.title}${sizeMark(c.issue, config.labels, unsizedMode)}`);
   }
   return { items: picks, notes };
 }

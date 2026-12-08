@@ -13,7 +13,7 @@ const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.y
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: ["claude", "codex"], roles: {}, maxImplementers: 2 } };
 const ok = () => ({ available: true, detail: "ok" });
-const ctxOf = (extra = {}) => ({ config, active: {}, activeRuns: [], providerStatus: ok, deferred: new Map(), held: [], issue: { labels: [], body: "" }, openIssues: new Set(), ...extra });
+const ctxOf = (extra = {}) => ({ config, active: {}, activeRuns: [], providerStatus: ok, deferred: new Map(), held: [], issue: { labels: ["Size:M"], body: "" }, openIssues: new Set(), ...extra });
 
 test("admit: a free slot on the primary provider is ok, with model, thinking, permission and Paseo ids", () => {
   const d = admit({ role: "implementer", issue: 12 }, ctxOf());
@@ -34,7 +34,7 @@ test("admit: every gate that refuses is listed, not just the first", () => {
   }));
   assert.equal(d.ok, false);
   const all = d.reasons.join("\n");
-  for (const re of [/paused: maintainer paused/, /already running: #12 implementer \(run x\)/, /capacity: 2 of 2 implementer/, /depends on open #3/, /deferred: #12 \(no size\)/, /held: #12 \(waiting\)/]) assert.match(all, re);
+  for (const re of [/paused: maintainer paused/, /already running: #12 implementer \(run x\)/, /capacity: 2 of 2 implementer/, /depends on open #3/, /deferred: #12 \(no size\)/, /held: #12 \(waiting\)/, /unsized: #12 has no Size label/]) assert.match(all, re);
   assert.doesNotMatch(all, /fleet|merge lock|handled/);
   assert.match(formatAdmit(d), /refused[\s\S]*- capacity/);
 });
@@ -89,6 +89,22 @@ test("admit: provider policy, quota fallback, a named provider is never swapped,
   assert.match(none.reasons.join(), /no implementer provider available/);
   const paused = admit({ role: "implementer", issue: 1 }, ctxOf({ paused: { all: null, providers: { claude: "until reset", codex: "x" } } }));
   assert.match(paused.reasons.join(), /no implementer provider available \(claude paused \(until reset\)/);
+});
+
+test("admit: an unsized implementer waits for the sizing decision; revise, sized, mode-labeled and default-m pass", () => {
+  const unsized = { labels: [], body: "" };
+  assert.match(admit({ role: "implementer", issue: 12 }, ctxOf({ issue: unsized })).reasons.join(), /unsized: #12 has no Size label \(waiting for sizing decision\)/);
+  // A revise is already sized work on a PR; a size or mode label decides the model.
+  assert.equal(admit({ role: "implementer", issue: 12, pr: 30, phase: "revise" }, ctxOf({ issue: unsized })).ok, true);
+  assert.equal(admit({ role: "implementer", issue: 12 }, ctxOf({ issue: { labels: ["Size:S"], body: "" } })).ok, true);
+  assert.equal(admit({ role: "implementer", issue: 12 }, ctxOf({ issue: { labels: ["Explore"], body: "" } })).ok, true);
+  // Manual alone neither sizes nor dispatches.
+  const manual = admit({ role: "implementer", issue: 12 }, ctxOf({ issue: { labels: ["Manual"], body: "" } })).reasons.join();
+  assert.match(manual, /manual: #12 is managed manually/);
+  assert.match(manual, /unsized: #12 has no Size label/);
+  // dispatch.unsized "default-m" keeps today's behavior: unsized work runs on models.default.
+  const legacy = { ...config, dispatch: { ...config.dispatch, unsized: "default-m" } };
+  assert.equal(admit({ role: "implementer", issue: 12 }, ctxOf({ config: legacy, issue: unsized })).ok, true);
 });
 
 test("admit: dependencies come from the body by dependsPattern, without the issue itself", () => {
@@ -152,7 +168,7 @@ test("gatherAdmitContext: counts registry runs only and reads pauses, holds and 
   const d = admit({ role: "implementer", issue: 9 }, ctx);
   assert.match(d.reasons.join("\n"), /paused: release day[\s\S]*deferred: #9 \(no size/);
   // A provider pause skips that provider; the next allowed one takes the work. A named paused provider is refused.
-  const fb = admit({ role: "implementer", issue: 11 }, { ...ctx, active: {}, paused: { all: null, providers: ctx.paused.providers } });
+  const fb = admit({ role: "implementer", issue: 11 }, { ...ctx, issue: { number: 11, labels: ["Size:M"] }, active: {}, paused: { all: null, providers: ctx.paused.providers } });
   assert.equal(fb.ok, true, fb.reasons.join());
   assert.equal(fb.provider, "codex");
   assert.match(fb.notes.join(), /fallback to codex: claude paused \(rate limited/);

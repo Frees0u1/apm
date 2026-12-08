@@ -29,8 +29,8 @@ const read = (file: string) => {
   }
 };
 
-// The engine's overseer agent (overseer.json agent, written by workflow/lib/engine/overseer.mjs when it creates one to
-// answer its decisions); null when it has none.
+// The engine's overseer agent (overseer.json agent, written by workflow/lib/engine/overseer.mjs, which keeps one per
+// repository from engine start); null when it has none.
 export function overseerAgent(lock: unknown): string | null {
   const id = (lock as { agent?: { agentId?: unknown } } | null)?.agent?.agentId;
   return typeof id === "string" && id ? id : null;

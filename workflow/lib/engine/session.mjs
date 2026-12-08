@@ -23,7 +23,10 @@ export function overseerStart({ config, dir, store, claim, gh = null, preflight 
   const runs = listRuns(dir);
   out.push(formatEngineStatus(dir, runs, now));
   const lock = readOverseer(dir);
-  out.push(`Briefs       ${lock?.paseoAgentId ? `to this session's agent ${String(lock.paseoAgentId).slice(0, 8)}` : lock?.agent ? `to the engine's overseer agent ${String(lock.agent.agentId).slice(0, 8)}` : "to an overseer agent the engine starts at the first decision"}`);
+  const agentDesc = lock?.agent
+    ? `to the engine's overseer agent ${String(lock.agent.agentId).slice(0, 8)} (${lock.agent.handoff ? `handed off from ${String(lock.agent.handoff.from).slice(0, 8)}` : lock.agent.state || "idle"})`
+    : "to an overseer agent the engine starts at engine start";
+  out.push(`Briefs       ${lock?.paseoAgentId ? `to this session's agent ${String(lock.paseoAgentId).slice(0, 8)} (up)` : agentDesc}`);
   if (preflight) {
     const bad = preflight.results.filter((r) => !r.ok);
     out.push(bad.length ? section("Preflight", bad.map((r) => `${r.level === "warn" ? "warn" : "FAIL"} ${r.id}: ${r.detail}${r.fix ? ` (fix: ${r.fix})` : ""}`), "") : "Preflight    ok");

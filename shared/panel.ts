@@ -68,7 +68,7 @@ export const panelSchema = z.object({
   at: z.string(),
   health: z.object({ host: z.string().optional(), lastTick: z.string().optional(), durationMs: z.number().optional(), error: z.string().nullable().optional(), intervalSeconds: z.number().optional() }).passthrough().nullable(),
   stale: z.boolean().nullable(),
-  overseer: z.object({ id: z.string().nullable(), host: z.string().nullable(), since: z.string().nullable(), seen: z.string().nullable(), agentId: z.string().nullable(), online: z.boolean() }).nullable(),
+  overseer: z.object({ id: z.string().nullable(), host: z.string().nullable(), since: z.string().nullable(), seen: z.string().nullable(), agentId: z.string().nullable(), online: z.boolean(), state: z.string().optional(), handoff: z.object({ from: z.string(), fromProvider: z.string().nullable().optional(), toProvider: z.string().nullable().optional(), at: z.string().optional() }).nullable().optional() }).nullable(),
   preflight: z.object({ at: z.string().nullable(), failed: z.array(z.object({ id: z.string(), level: z.string(), detail: z.string(), fix: z.string().nullable() })) }).nullable(),
   profile: z.object({ name: z.string().nullable(), overrides: z.number() }),
   runtime: z.array(runtimeEntrySchema),
@@ -160,7 +160,11 @@ export const untilText = (u: RuntimeEntry["until"], now: number) => (u == null ?
 export function engineHeader(s: EngineStatus, now: number): { state: EngineState; line: string } {
   const p = s.panel;
   const tick = p?.health?.lastTick ? `tick ${ago(p.health.lastTick, now)}` : null;
-  const overseer = p?.overseer ? (p.overseer.online ? "overseer idle" : `overseer seen ${ago(p.overseer.seen, now)}`) : "no overseer";
+  const overseer = p?.overseer
+    ? (p.overseer.online
+        ? (p.overseer.state === "handed-off" ? "overseer handed off" : p.overseer.state === "busy" ? "overseer busy" : p.overseer.state === "up" ? "overseer up" : "overseer idle")
+        : `overseer seen ${ago(p.overseer.seen, now)}`)
+    : "no overseer";
   if (!s.host?.checkout && !p?.health) return { state: "unset", line: s.error ?? "no APM engine for this repository on this host" };
   const failed = s.host?.error || p?.health?.error || s.error;
   if (!p?.health && !failed) return { state: "unset", line: "the engine has not ticked in this repository yet" };

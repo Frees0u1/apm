@@ -15,8 +15,8 @@ export const PROVIDERS = {
     permissionModes: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" },
     // Tiers name models, so models and roles can say how much model a job needs; any value may also be a model id.
     tiers: { light: "haiku", standard: "sonnet", deep: "opus" },
-    // Unsized work (no Size label) runs as M: medium effort, not the deepest setting. Size picks the model list,
-    // efforts picks the reasoning depth.
+    // Unsized work (no Size label) runs as M under dispatch.unsized "default-m": medium effort, not the deepest
+    // setting. Size picks the model list, efforts picks the reasoning depth.
     models: { S: "standard", M: ["standard", "deep"], L: "deep", Design: "deep", default: "M" },
     roles: { verifier: "standard", lander: "light" },
     efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
@@ -102,8 +102,8 @@ export const PROVIDERS = {
     permissionModes: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" },
     // Tiers name models, so models and roles can say how much model a job needs; any value may also be a model id.
     tiers: { light: "hy4flash", standard: "hy4std", deep: "deepseek-v4-pro" },
-    // Unsized work (no Size label) runs as M: medium effort, not the deepest setting. Size picks the model list,
-    // efforts picks the reasoning depth.
+    // Unsized work (no Size label) runs as M under dispatch.unsized "default-m": medium effort, not the deepest
+    // setting. Size picks the model list, efforts picks the reasoning depth.
     models: { S: "standard", M: ["standard", "deep"], L: "deep", Design: "deep", default: "M" },
     roles: { verifier: "standard", lander: "light" },
     efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },

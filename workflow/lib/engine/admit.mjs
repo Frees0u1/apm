@@ -7,7 +7,7 @@
 //   { ok, provider, model, thinking, permission, reasons[], notes[], paseo, job }
 // where reasons[] lists every gate that refused (all of them, not just the first) and notes[] what the caller should
 // know without refusing (a fallback provider, a thinking level mapped down).
-import { hasManualLabel, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
+import { hasManualLabel, issueFromBranch, modelChoice, modelForRole, effortForRole, needsSize } from "../protocol.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
 import { conditionMet } from "../config/runtime.mjs";
@@ -82,6 +82,9 @@ export function admit(job, ctx) {
   if (!force) {
     if (hasManualLabel(ctx.issue)) reasons.push(`manual: #${ctx.issue.number ?? job.issue} is managed manually`);
     else if (hasManualLabel(ctx.pr)) reasons.push(`manual: #${ctx.pr.number ?? job.pr} is managed manually`);
+    if (role === "implementer" && !job.pr && job.phase !== "revise" && (config.dispatch?.unsized ?? "wait") === "wait" && ctx.issue && needsSize(ctx.issue, config.labels || [])) {
+      reasons.push(`unsized: #${ctx.issue.number ?? job.issue} has no Size label (waiting for sizing decision)`);
+    }
   }
 
   // 5. Provider policy and availability: a provider pause (a rate-limit cooldown is one), and quota when the caller

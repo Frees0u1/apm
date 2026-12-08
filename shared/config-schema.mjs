@@ -94,6 +94,7 @@ export const SCHEMA = obj({
       providers: list(str({ min: 1 }), { default: [] }),
       roles: map(strOrList, { keys: DISPATCH_ROLES, default: {} }),
       permissionMode: oneOf(PERMISSION_MODES, { default: "accept-edits" }),
+      unsized: oneOf(["wait", "default-m"], { default: "wait" }),
       maxImplementers: int({ default: 5, min: 1 }),
       capacity: map(int({ min: 0 }), { keys: DISPATCH_ROLES, doc: "running agents allowed per role" }),
       backlog: obj({

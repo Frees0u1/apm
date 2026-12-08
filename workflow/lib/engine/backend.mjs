@@ -52,8 +52,9 @@ export function runTitle(run) {
   return parts.join(" · ");
 }
 
-// The workspace's name: one workspace per issue, `#183 <issue title>`; a PR without an issue `PR #198 <title>`; the rest
-// (the overseer, a run for neither) `No issue`. A title that changed upstream is set again on the next run.
+// The workspace's name: one workspace per issue, `#183 <issue title>`; a PR without an issue `PR #198 <title>`; any
+// other run `No issue`. The overseer is not a run and keeps its own fixed workspace, `overseer` (overseer.mjs). A title
+// that changed upstream is set again on the next run.
 export const NO_ISSUE_KEY = "no-issue";
 export function workspaceTitle({ issue = null, pr = null, title = "" } = {}) {
   if (issue) return `#${issue}${title ? ` ${title}` : ""}`;

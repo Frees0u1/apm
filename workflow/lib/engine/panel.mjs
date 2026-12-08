@@ -136,6 +136,8 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     overseer: lock ? {
       id: lock.id ?? null, host: lock.host ?? null, since: lock.since ?? null, seen: lock.seen ?? null,
       agentId: (online ? online.paseoAgentId : null) || lock.agent?.agentId || null, online: Boolean(online || lock.agent?.agentId),
+      state: online ? "up" : lock.agent?.agentId ? (lock.agent.handoff ? "handed-off" : lock.agent.state || "idle") : "offline",
+      handoff: lock.agent?.handoff ?? null,
     } : null,
     preflight: preflight ? { at: preflight.at ?? null, failed: (preflight.results || []).filter((c) => !c.ok).map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null })) } : null,
     profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },

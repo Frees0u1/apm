@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  agyEffortProblem, blockedReply, branchFor, commandPassesEffort, defaultDepthProblem, describeSize, effortForIssue, effortFromModel, modelChoice, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, isBlockerNote, pickIssue, phaseOf, resumeSignal, stateAfter, tickChecklist, userSignal,
+  agyEffortProblem, blockedReply, branchFor, commandPassesEffort, defaultDepthProblem, describeSize, effortForIssue, effortFromModel, modelChoice, needsSize, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, isBlockerNote, pickIssue, phaseOf, resumeSignal, stateAfter, tickChecklist, userSignal,
 } from "../workflow/lib/protocol.mjs";
 
 const opts = { maintainers: ["alice"], agents: ["claude", "codex"] };
@@ -208,6 +208,19 @@ test("models.default may name another entry: unsized work runs as M, at M's effo
     assert.equal(modelChoice({ labels: [] }, a, catalog).entry, "M", target);
     assert.equal(modelChoice({ labels: [] }, a, catalog).effort, "medium", target);
   }
+});
+
+test("needsSize: true without a size or mode label; Manual and unreadable reads never wait", () => {
+  assert.equal(needsSize({ labels: [] }, catalog), true);
+  assert.equal(needsSize({ labels: ["Size:S"] }, catalog), false);
+  assert.equal(needsSize({ labels: [{ name: "Size:M" }] }, catalog), false);
+  assert.equal(needsSize({ labels: ["Explore"] }, catalog), false, "a mode label decides alone");
+  assert.equal(needsSize({ labels: ["Manual"] }, catalog), true, "Manual is not a size");
+  assert.equal(needsSize({ labels: ["Explore", "Size:S"] }, catalog), false);
+  assert.equal(needsSize(null, catalog), false);
+  assert.equal(needsSize([], catalog), false, "an unreadable read never waits");
+  assert.equal(needsSize({ labels: [] }, []), false, "no size group in the catalog");
+  assert.equal(needsSize({ labels: [] }, [{ name: "Explore", group: "mode" }]), false);
 });
 
 test("doctor's depth check: a models.default deeper than the M entry is a problem", () => {

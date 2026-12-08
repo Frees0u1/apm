@@ -315,6 +315,13 @@
           ],
           "default": "accept-edits"
         },
+        "unsized": {
+          "enum": [
+            "wait",
+            "default-m"
+          ],
+          "default": "wait"
+        },
         "maxImplementers": {
           "type": "integer",
           "minimum": 1,

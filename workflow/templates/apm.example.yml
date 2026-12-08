@@ -69,6 +69,9 @@ dispatch:
   roles: {}
   # Permission mode for headless runs: accept-edits (default), auto, plan.
   permissionMode: accept-edits
+  # A PendingPick issue without a Size label (and no mode label): wait opens one sizing decision and holds the
+  # issue until it is answered; default-m starts it on models.default as today.
+  unsized: wait
   maxImplementers: 5
   # Backlog issues `apm-flow pool` may offer when PendingPick is empty
   # (workflow/spec/states.md, section 1.1).
@@ -121,8 +124,9 @@ review:
 # prints the model an agent starts with; an implementer revising a PR uses the issue's model, while a lander uses
 # roles.lander. Built in for claude: these tiers, models {S: standard, M: [standard, deep], L: deep, Design: deep,
 # default: M}, efforts {M: medium, ...}, roles {verifier: standard, lander: light}. Size picks the implementer model
-# list, efforts the depth: unsized work runs as M (default: M names that entry), and doctor warns when models.default
-# is deeper than M. Tiers are usually a personal choice: copy what you want into your local profile.
+# list, efforts the depth: unsized work waits for its sizing decision (dispatch.unsized: wait), or runs as M under
+# dispatch.unsized "default-m" (default: M names that entry), and doctor warns when models.default is deeper than M.
+# Tiers are usually a personal choice: copy what you want into your local profile.
 providers: {}
 #  claude:
 #    tiers: {light: haiku, standard: sonnet, deep: opus}

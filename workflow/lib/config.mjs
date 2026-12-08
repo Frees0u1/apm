@@ -51,7 +51,7 @@ const DEFAULTS = {
   report: { language: "en" },
   verifierMemory: ".github/apm/verifier-memory.md",
   board: { unblockTo: "PendingPick", verdictPattern: "verdict|review", blockedTemplate: "" },
-  dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxImplementers: 5, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
+  dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", unsized: "wait", maxImplementers: 5, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
   quota: { enabled: false, pausePercent: 90, startWorkPercent: null, providers: {} },
   // apm-flow stats: model id -> USD per million tokens, over the built-in Claude list (workflow/lib/stats.mjs).
   stats: { prices: {} },
@@ -173,6 +173,7 @@ export function validateConfig(raw) {
   if (!strList(c.schedule.jobs) || c.schedule.jobs.some((j) => !SCHEDULE_JOBS.includes(j))) errors.push(`schedule.jobs: any of ${SCHEDULE_JOBS.join(", ")}`);
   if (!Number.isInteger(c.schedule.intervalMinutes) || c.schedule.intervalMinutes < 1) errors.push("schedule.intervalMinutes: a whole number of minutes");
   if (!PERMISSION_MODES.includes(c.dispatch.permissionMode)) errors.push(`dispatch.permissionMode: one of ${PERMISSION_MODES.join(", ")}`);
+  if (!["wait", "default-m"].includes(c.dispatch.unsized)) errors.push("dispatch.unsized: one of wait, default-m");
   if (isObj(c.providers) && !knownTarget(c.dispatch.provider)) errors.push(`dispatch.provider: "${c.dispatch.provider}" needs providers.${c.dispatch.provider}.command`);
   if (!strList(c.dispatch.providers)) errors.push("dispatch.providers: a list of provider names");
   else for (const p of c.dispatch.providers) if (!knownTarget(p)) errors.push(`dispatch.providers: "${p}" needs providers.${p}`);

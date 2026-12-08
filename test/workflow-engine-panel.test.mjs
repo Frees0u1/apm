@@ -153,9 +153,24 @@ test("panel: a provider over its quota gate reports what admission sees, from Pa
 test("panel: without a fresh claim, the overseer is the agent the engine created (overseer.json agent)", (t) => {
   const { dir, store, config } = setup(t);
   writeJson(path.join(dir, "overseer.json"), { id: "abc", host: "mira", since: new Date(T0 - 3 * 3600_000).toISOString(), seen: new Date(T0 - 2 * 3600_000).toISOString(), paseoAgentId: "old-session", agent: { kind: "paseo", agentId: "engine-o", at: new Date(T0).toISOString() } });
-  assert.deepEqual(((o) => [o.agentId, o.online])(panelState({ config, dir, store, now: T0 }).overseer), ["engine-o", true]);
+  assert.deepEqual(((o) => [o.agentId, o.online, o.state, o.handoff])(panelState({ config, dir, store, now: T0 }).overseer), ["engine-o", true, "idle", null]);
   writeJson(path.join(dir, "overseer.json"), { id: "abc", host: "mira", since: new Date(T0).toISOString(), seen: new Date(T0 - 2 * 3600_000).toISOString() });
-  assert.deepEqual(((o) => [o.agentId, o.online])(panelState({ config, dir, store, now: T0 }).overseer), [null, false]);
+  assert.deepEqual(((o) => [o.agentId, o.online, o.state])(panelState({ config, dir, store, now: T0 }).overseer), [null, false, "offline"]);
+});
+
+test("panel: the overseer state is up, busy, idle or handed-off", (t) => {
+  const { dir, store, config } = setup(t);
+  const at = new Date(T0).toISOString();
+  // A fresh claim: the session's agent is up.
+  writeJson(path.join(dir, "overseer.json"), { id: "abc", host: "mira", since: at, seen: at, paseoAgentId: "session-o", agent: { kind: "paseo", agentId: "engine-o", at, state: "busy" } });
+  assert.deepEqual(((o) => [o.agentId, o.state])(panelState({ config, dir, store, now: T0 }).overseer), ["session-o", "up"]);
+  // A stale claim: the engine's agent with its recorded state.
+  writeJson(path.join(dir, "overseer.json"), { id: "abc", host: "mira", since: at, seen: new Date(T0 - 2 * 3600_000).toISOString(), paseoAgentId: "old-session", agent: { kind: "paseo", agentId: "engine-o", at, state: "busy" } });
+  assert.deepEqual(((o) => [o.agentId, o.state])(panelState({ config, dir, store, now: T0 }).overseer), ["engine-o", "busy"]);
+  // A handoff: handed-off with the previous agent.
+  const handoff = { from: "prev-o", fromProvider: "claude", toProvider: "codex", hasContext: false, at };
+  writeJson(path.join(dir, "overseer.json"), { id: "abc", host: "mira", since: at, seen: new Date(T0 - 2 * 3600_000).toISOString(), agent: { kind: "paseo", agentId: "engine-o", at, state: "idle", handoff } });
+  assert.deepEqual(((o) => [o.state, o.handoff])(panelState({ config, dir, store, now: T0 }).overseer), ["handed-off", handoff]);
 });
 
 test("runs: a run id from the board cannot name a file outside runs/", (t) => {

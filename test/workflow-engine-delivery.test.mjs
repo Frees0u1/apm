@@ -94,7 +94,7 @@ test("contract: the prompt carries the schema, the run id and the outbox; the re
 });
 
 test("collect: a report in the last message is taken first", async (t) => {
-  const s = setup(t, { issues: [{ number: 12, title: "x", body: "", labels: names(["PendingPick"]), items: [], complete: true }] });
+  const s = setup(t, { issues: [{ number: 12, title: "x", body: "", labels: names(["PendingPick", "Size:M"]), items: [], complete: true }] });
   const started = (await tick(s.engine)).started[0].run;
   assert.equal(s.mem.byRun(started).spec.prompt, "verify it", "the prompt is the launcher's (it carries the contract)");
   assert.equal(runs.readRun(s.dir, started).cwd, s.wt, "the worktree is recorded for the outbox");

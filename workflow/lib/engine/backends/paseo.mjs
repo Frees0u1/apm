@@ -236,8 +236,8 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
       // the snapshot; a handle without one is refreshed once.
       const cwd = handle.cwd ?? (await handle.refresh?.().catch(() => null))?.agent?.cwd ?? null;
       const wsId = handle.workspaceId ?? workspaceId ?? null;
-      // One workspace per issue, named after it (`No issue` for the rest). Set on every create, so a renamed issue
-      // renames its workspace; a failure only costs the name.
+      // One workspace per issue, named after it (`No issue` for runs without one, `overseer` for the overseer). Set
+      // on every create, so a renamed issue renames its workspace; a failure only costs the name.
       if (wsId && spec.workspaceTitle) await api.workspaces.ref(wsId).setTitle(spec.workspaceTitle).catch((e) => log(`workspace ${wsId}: could not set its title: ${e.message}`));
       return { kind: PASEO_KIND, agentId: handle.id, workspaceId: wsId, cwd };
     },

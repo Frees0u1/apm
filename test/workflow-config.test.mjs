@@ -18,6 +18,13 @@ test("config: the template and this repository's own config are valid", () => {
   assert.deepEqual(config.schedule.jobs, []);
 });
 
+test("config: dispatch.unsized waits for a sizing decision by default, default-m keeps today's behavior", () => {
+  assert.equal(parseConfig(template).config.dispatch.unsized, "wait");
+  assert.equal(parseConfig("maintainers: [alice]\nlabels: []\n").config.dispatch.unsized, "wait");
+  assert.equal(parseConfig("maintainers: [alice]\nlabels: []\ndispatch: {unsized: default-m}\n").config.dispatch.unsized, "default-m");
+  assert.match(parseConfig("maintainers: [alice]\nlabels: []\ndispatch: {unsized: sometimes}\n").errors.join(), /dispatch\.unsized: one of wait, default-m/);
+});
+
 test("config: every problem is listed, including protocol states and unquoted colors", () => {
   const { errors } = parseConfig("maintainers: []\nidentity: robot\ndependsPattern: '#'\nschedule: {jobs: [nightly]}\nlabels:\n  - {name: Backlog, group: state, color: 000000}\n  - {name: backlog, group: kind, color: 'zzz'}\n");
   const text = errors.join("\n");

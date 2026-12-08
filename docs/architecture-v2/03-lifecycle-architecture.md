@@ -166,8 +166,8 @@ One tick runs every `engine.intervalSeconds` (default 30 s, faster right after a
 
 **Overseer as a decision agent:**
 
-- The engine creates or reuses one overseer Paseo agent per repository, labelled `apm.role=overseer`, on the profile's overseer model (a small model is enough).
-- When a decision is needed, the engine sends a short, self-contained request. Example: "Decision d-17: lander for PR #137 returned needs-user: checks failed after rebase. Options: A retry the landing, B send back to the implementer, C ask maintainer. Answer with `apm-flow decide d-17 <A|B|C> [--note …]`."
+- The engine keeps one overseer Paseo agent per repository from engine start, labelled `apm.role=overseer`, on the profile's overseer model (a small model is enough). With no open decision the agent idles in its fixed `overseer` workspace; the engine wakes it with `send`. A handoff after a loss keeps the workspace name.
+- When a decision is needed, the engine sends a short, self-contained request. Example: "Decision d-17: lander for PR #137 returned needs-user: checks failed after rebase. Options: A retry the landing, B send back to the implementer, C ask maintainer. Answer with `apm-flow decide d-17 <A|B|C> [--note …]`." Sizing is a decision too: a `PendingPick` issue without a `Size:` label opens one sizing decision (`S`, `M`, `L`), and no implementer starts until it is answered.
 - The answer is applied by the engine. Pending decisions are visible on the board, and the maintainer can answer them there too.
 - Spoken maintainer instructions become `apm-flow rules add …` entries (4.4), which the engine applies (priority, pauses) and includes in every brief.
 - **Closing a turn:** `apm-flow overseer checkpoint` fails while decisions are unanswered. Everything else (ended runs, free slots, missing verdicts) is the engine's job, so no LLM can forget it.
