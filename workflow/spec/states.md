@@ -125,7 +125,7 @@ Only two changes keep an approval, and only the lander makes them, right before 
 - rebasing the approved commits onto the default branch;
 - resolving the conflicts of that rebase without changing behavior: both sides' changes kept, nothing else edited.
 
-Any other change after an approval needs a new one. That includes a fix for a test the rebase broke, a review finding, and a conflict whose resolution changes behavior. The agent pushes the change, lists it in an `<!-- apm:awaiting-approval -->` comment (a phase marker, so the old approval no longer counts either way), and the PR goes back through verification and approval. A conflict it cannot resolve without a decision ends in `needs-user`.
+Any other change after an approval needs a new one. That includes a fix for a check the rebase broke, a review finding, and a conflict whose resolution changes behavior. The agent pushes the change, lists it in an `<!-- apm:awaiting-approval -->` comment (a phase marker, so the old approval no longer counts either way), and the PR goes back through verification and approval. A conflict it cannot resolve without a decision ends in `needs-user`.
 
 ### 3.2 Acting on signals: the engine
 
