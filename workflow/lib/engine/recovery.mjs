@@ -511,14 +511,34 @@ export function sessionPolicy(config, decision, role) {
 
 // Verifiers retain independent reviews. A compatible implementer can carry implementation context into revision.
 // Choose the most recent session for the target, so a late retry cannot rewind to an older conversation.
+// Skips runs that cannot supply a session (no handle, archived, lost/cancelled, or still open), falling back to an
+// earlier reusable run instead of spawning fresh when the latest attempt failed to start.
 export function previousImplementer(runs, repo, ref, current = null) {
-  const previous = runs.findLast((r) => r.run !== current && r.role === "implementer" && r.repo === repo &&
-    (ref.issue ? r.ref?.issue === ref.issue : r.ref?.pr === ref.pr));
-  if (!previous || !hasHandle(previous.backend) || previous.archived || ["lost", "cancelled"].includes(previous.state)) return null;
-  return isTerminal(previous) || (previous.state === "reported" && previous.routed) ? previous : null;
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const r = runs[i];
+    if (r.run === current || r.role !== "implementer" || r.repo !== repo) continue;
+    if (!(ref.issue ? r.ref?.issue === ref.issue : r.ref?.pr === ref.pr)) continue;
+    if (!hasHandle(r.backend) || r.archived || ["lost", "cancelled"].includes(r.state)) continue;
+    if (isTerminal(r) || r.state === "published" || (r.state === "reported" && r.routed)) return r;
+  }
+  return null;
 }
 
-export function reusableImplementer(engine, record, built, backend) {
+// Latest implementer run that can supply conversation context via forkContext when session reuse is impossible.
+// Broader than previousImplementer: any run with a handle whose agent may still exist, even if its report never
+// routed (e.g. sessionPolicy changed, worktree guard failed). Lost/cancelled/archived runs never qualify.
+export function handoffImplementer(runs, repo, ref, current = null) {
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const r = runs[i];
+    if (r.run === current || r.role !== "implementer" || r.repo !== repo) continue;
+    if (!(ref.issue ? r.ref?.issue === ref.issue : r.ref?.pr === ref.pr)) continue;
+    if (!hasHandle(r.backend) || r.archived || ["lost", "cancelled"].includes(r.state)) continue;
+    return r;
+  }
+  return null;
+}
+
+export async function reusableImplementer(engine, record, built, backend) {
   if (record.role !== "implementer" || !built.worktreeKey) return null;
   const previous = previousImplementer(listRuns(engine.dir), record.repo, record.ref, record.run);
   if (!previous || previous.backend.kind !== backend.kind ||
@@ -534,6 +554,19 @@ export function reusableImplementer(engine, record, built, backend) {
       return null;
     }
   }
+  // The run is reusable only when its Paseo agent still exists and can accept the continuation. A gone, archived
+  // or closed agent, a changed permission mode, or a replaced provider conversation falls back to a fresh agent
+  // (with handoffFrom) instead of marking the new run lost. Busyness and quota wait in dispatchContinuation.
+  let agent = null;
+  try {
+    agent = await backend.status(previous.backend);
+  } catch {
+    return null;
+  }
+  if (!agent || agent.archived || agent.status === "closed") return null;
+  if (!await sessionModeMatches(backend, record, agent)) return null;
+  const expected = previous.providerSessionKey ?? null;
+  if (expected && agent.sessionKey && agent.sessionKey !== expected) return null;
   return previous;
 }
 
