@@ -82,7 +82,7 @@ test("launcher: the lander only merges and cleans up, says who authorized the me
   assert.match(p, /more than 5 files conflict/);
   assert.match(p, /hand back `escalate`/);
   assert.match(p, /apm-flow merge-lock release --pr 30/);
-  assert.match(p, /"role": "lander".*status is one of done, awaiting-approval, escalate, needs-user, failed/);
+  assert.match(p, /"role": "lander".*status is one of done, awaiting-approval, escalate, needs-user, waiting-ci, failed/);
   // Escalated lander is told it is already on the implementer's model and may resolve >5 mechanical conflicts.
   const esc = rolePrompt({ role: "lander", issue: 12, pr: 30, escalated: true }, "run-10", config, s);
   assert.match(esc, /escalated lander for PR #30 \(issue #12\), running on the implementer's model/);
@@ -96,10 +96,23 @@ test("launcher: the lander only merges and cleans up, says who authorized the me
   // Nothing sends it to a skill phase that deploys, runs repository steps or posts its own report.
   assert.doesNotMatch(p, /apm-work-issue/);
   assert.doesNotMatch(p, /merge-lock acquire[^`]*--fleet/);
-  // The lander never runs the suite or the ci waiter: it reads check status until the required checks pass.
+  // The lander never runs the suite or the ci waiter, and never waits on checks: one read, then merge,
+  // treat red as a change beyond the rebase, or park with a waiting-ci report for the engine to resume.
   assert.doesNotMatch(p, /Run the tests/);
   assert.match(p, /never run `apm-flow ci`/);
-  assert.match(p, /gh pr checks 30.*required checks pass/);
+  assert.match(p, /gh pr checks 30` once; never run `apm-flow ci` and never wait or poll/);
+  assert.match(p, /waiting-ci` report naming the pushed head/);
+  assert.doesNotMatch(p, /until the required checks pass|up to ~30 minutes/);
+  // A CI continuation resumes the parked head: it merges only that head, under the original approval.
+  const resume = rolePrompt({ role: "lander", issue: 12, pr: 30, ciResume: { head, outcome: "pass" } }, "run-11", config, s);
+  assert.match(resume, /continuation lander for PR #30/);
+  assert.match(resume, new RegExp(`head must still be ${head}`));
+  assert.match(resume, new RegExp(`gh pr merge 30 --squash --match-head-commit ${head}`));
+  const resumeRed = rolePrompt({ role: "lander", issue: 12, pr: 30, ciResume: { head, outcome: "fail" } }, "run-12", config, s);
+  assert.match(resumeRed, /change beyond the rebase/);
+  assert.match(resumeRed, /Do not merge/);
+  // The lander envelope for Codex carries head so waiting-ci can name the parked head.
+  assert.ok("head" in ls.properties);
   // Only a maintainer's approval of the current head names the approver; otherwise it is said generically.
   assert.equal(approvalOf(s.prs[0], ["alice"]).by, "alice");
   assert.equal(approvalOf({ ...s.prs[0], reviewItems: [{ login: "mallory", approved: true, commit: head }] }, ["alice"]), null);

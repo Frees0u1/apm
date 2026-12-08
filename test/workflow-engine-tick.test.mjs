@@ -22,7 +22,7 @@ import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { attentionRuns } from "../workflow/lib/engine/cli.mjs";
 import { lostRunsFromLedger } from "../workflow/lib/config/migrate.mjs";
 import { quotaRejection } from "../workflow/lib/engine/recovery.mjs";
-import { acquireLease, engineStale, enqueueJobs, GONE_GRACE_MS, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick, brokerPass } from "../workflow/lib/engine/tick.mjs";
+import { acquireLease, ciWaitJobs, engineStale, enqueueJobs, GONE_GRACE_MS, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick, brokerPass } from "../workflow/lib/engine/tick.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -1998,4 +1998,43 @@ test("a hold answer on profile mismatch unparks the run once the profile matches
   const resumed = await tick(engine);
   assert.deepEqual(resumed.resumed, [{ run: originalRun, to: "running" }]);
   assert.equal(store.runtime({ kind: "hold" }).length, 0, "the profile-mismatch hold is lifted with the profile fix");
+});
+
+test("ci-wait: a parked lander resumes once per terminal state and never while pending", (t2) => {
+  const { dir, engine } = setup(t2, { issues: [issue(12, ["Working"])], prs: [bare(30, 12)] });
+  const head = "c".repeat(40);
+  const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "lander", run: "lwait" }, engine.now()), engine.now());
+  runs.updateRun(dir, r.run, { ciWait: { pr: 30, head, since: new Date(engine.now()).toISOString(), resolvedAt: null, outcome: null } }, engine.now());
+  const parked = () => runs.listRuns(dir).filter((x) => x.ciWait && !x.ciWait.resolvedAt);
+  // Still pending (and a fetch error): no job, the wait survives for the next tick (the periodic fallback).
+  engine.ciFetch = () => ({ sha: head, state: "pending", checks: [] });
+  assert.deepEqual(ciWaitJobs(engine, parked()), { jobs: [], signals: [] });
+  engine.ciFetch = () => { throw new Error("gh down"); };
+  assert.deepEqual(ciWaitJobs(engine, parked()), { jobs: [], signals: [] });
+  // Green: exactly one continuation lander, and the wait is resolved so no tick queues a second.
+  engine.ciFetch = () => ({ sha: head, state: "pass", checks: [] });
+  const green = ciWaitJobs(engine, parked());
+  assert.equal(green.jobs.length, 1);
+  assert.deepEqual(green.jobs[0].ciResume, { head, outcome: "pass" });
+  assert.equal(green.jobs[0].role, "lander");
+  assert.deepEqual(ciWaitJobs(engine, parked()), { jobs: [], signals: [] });
+});
+
+test("ci-wait: red resumes as a failing continuation, a moved head goes to the verifier", (t2) => {
+  const { dir, engine } = setup(t2, { issues: [issue(12, ["Working"])], prs: [bare(30, 12)] });
+  const head = "c".repeat(40);
+  const mk = (run) => {
+    const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "lander", run }, engine.now()), engine.now());
+    runs.updateRun(dir, r.run, { ciWait: { pr: 30, head, since: new Date(engine.now()).toISOString(), resolvedAt: null, outcome: null } }, engine.now());
+    return r;
+  };
+  mk("lred");
+  engine.ciFetch = () => ({ sha: head, state: "fail", checks: [] });
+  const red = ciWaitJobs(engine, runs.listRuns(dir));
+  assert.deepEqual(red.jobs[0].ciResume, { head, outcome: "fail" });
+  mk("lmoved");
+  engine.ciFetch = () => ({ sha: "d".repeat(40), state: "pass", checks: [] });
+  const moved = ciWaitJobs(engine, runs.listRuns(dir).filter((x) => x.run === "lmoved"));
+  assert.equal(moved.jobs[0].role, "verifier");
+  assert.equal(moved.jobs[0].ciResume, undefined);
 });

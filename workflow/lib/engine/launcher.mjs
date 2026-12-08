@@ -113,6 +113,22 @@ function landTask(job, config, snap) {
   const rebaseStep = job.escalated
     ? `4. If origin/${base} moved, \`git rebase origin/${base}\`. You are already running on the implementer's model, so you may resolve more than 5 mechanical conflicts where both sides can be kept and nothing else changes (do not hand back \`escalate\` for file count alone); if any conflict needs a behavioral decision, \`git rebase --abort\`, run \`${lock}\`, and hand back \`needs-user\`. Never run the test suite. A change beyond the rebase is not merged: push it with a lease, post \`<!-- apm:awaiting-approval -->\` listing it, and hand back \`awaiting-approval\`.`
     : `4. If origin/${base} moved, \`git rebase origin/${base}\`. If more than 5 files conflict, do not resolve them: \`git rebase --abort\`, run \`${lock}\`, and hand back \`escalate\` listing the conflicted file count and paths in your details/summary so the engine automatically starts an escalated lander on the implementer's model. Otherwise resolve a conflict only when both sides can be kept and nothing else changes; if it needs a decision, \`git rebase --abort\`, run \`${lock}\`, and hand back \`needs-user\`. Never run the test suite. A change beyond the rebase is not merged: push it with a lease, post \`<!-- apm:awaiting-approval -->\` listing it, and hand back \`awaiting-approval\`.`;
+  if (job.ciResume) {
+    const head = job.ciResume.head;
+    const outcomeLine = job.ciResume.outcome === "fail"
+      ? `The checks on that head are red. That is a change beyond the rebase: read the failed run (\`gh run view <run id> --log-failed\`), fix the cause, push with \`git push --force-with-lease=${branch}:${head} origin HEAD:${branch}\`, restore the maintainer's review request, post \`<!-- apm:awaiting-approval -->\` listing the change, and hand back \`awaiting-approval\`. Do not merge.`
+      : `The checks on that head are green (or the repository has none). Re-read \`gh pr checks ${job.pr}\` once: still green means merge with \`gh pr merge ${job.pr} --squash --match-head-commit ${head}\` (no \`--delete-branch\`); turned red means treat it as the red case in the step above on a fresh run — fix nothing here, hand back \`awaiting-approval\` after posting it; still running means end again with a \`waiting-ci\` report naming the same head.`;
+    return [
+      `You are the continuation lander for ${target(job)}. A previous lander verified the maintainer approval, rebased, pushed the rebased head ${head} and parked the landing for CI; the engine resumed you now that the checks on that head are terminal. Landing only merges and cleans up; deploying is a separate flow.`,
+      `${ok?.by || "A maintainer"} approved PR #${job.pr}${ok ? ` at ${ok.sha}` : ""}; that approval covers that commit plus its mechanical rebase, so it covers the parked head below.`,
+      "",
+      `1. You are in this ${job.issue ? "issue" : "PR"}'s worktree. \`git status --porcelain\` must print nothing. \`git fetch origin\`, then \`git reset --hard origin/${branch}\`. The head must still be ${head}: if it moved, someone else pushed — post \`<!-- apm:awaiting-approval -->\` for the new head and hand back \`awaiting-approval\` without merging.`,
+      `2. \`apm-flow merge-lock acquire --pr ${job.pr}\`. Exit 3: hand back \`failed\`. From here on, run \`${lock}\` whenever this run ends, merged or not.`,
+      `3. ${outcomeLine}`,
+      `4. After a merge, clean up: \`git push origin --delete ${branch}\` if the branch is still there${job.issue ? `; close issue #${job.issue} if the merge did not, then remove its state label` : ""}. Leave the worktree and the agents to the engine.`,
+      `5. \`${lock}\`, then hand back \`done\`.`,
+    ];
+  }
   return [
     intro,
     // Said plainly, so a provider's permission check sees who authorized the merge (landing.md).
@@ -122,8 +138,8 @@ function landTask(job, config, snap) {
     `2. Check the approval: origin/${branch} is a commit a maintainer approved (an Approve review on that commit, or a maintainer's \`/approve\` newer than it), and no maintainer asked for a change after it. Otherwise do not merge: hand back \`awaiting-approval\` when the head moved, else \`needs-user\`.`,
     `3. \`apm-flow merge-lock acquire --pr ${job.pr}\`. Exit 3: hand back \`failed\`. From here on, run \`${lock}\` whenever this run ends, merged or not.`,
     rebaseStep,
-    `5. If the rebase moved the head, \`git push --force-with-lease=${branch}:<approved commit> origin HEAD:${branch}\`. Read \`gh pr checks ${job.pr}\` until the required checks pass on the head (re-read while they run, up to ~30 minutes); never run \`apm-flow ci\`. A failed check is a change beyond the rebase (fix, push, hand back \`awaiting-approval\`); checks still running at the bound mean hand back \`failed\`. Then \`gh pr merge ${job.pr} --squash --match-head-commit <head>\` (no \`--delete-branch\`). A pushed rebase that cannot merge: post \`<!-- apm:awaiting-approval -->\` and hand back \`awaiting-approval\`.`,
-    `6. Clean up: \`git push origin --delete ${branch}\` if the branch is still there${job.issue ? `; close issue #${job.issue} if the merge did not, then remove its state label` : ""}. Leave the worktree and the agents to the engine.`,
+    `5. If the rebase moved the head, \`git push --force-with-lease=${branch}:<approved commit> origin HEAD:${branch}\`. Read \`gh pr checks ${job.pr}\` once; never run \`apm-flow ci\` and never wait or poll. Green (or no checks): merge in step 6. A failed check is a change beyond the rebase (fix, push, hand back \`awaiting-approval\`). Still running: release the lock (step 7's command) and end with a \`waiting-ci\` report naming the pushed head in \"head\" — the engine parks the landing with no agent running and starts a continuation lander when the checks on that head turn terminal, which then merges or treats a failure as a change beyond the rebase. A pushed rebase that cannot merge: post \`<!-- apm:awaiting-approval -->\` and hand back \`awaiting-approval\`.`,
+    `6. Merge with \`gh pr merge ${job.pr} --squash --match-head-commit <head>\` (no \`--delete-branch\`), then clean up: \`git push origin --delete ${branch}\` if the branch is still there${job.issue ? `; close issue #${job.issue} if the merge did not, then remove its state label` : ""}. Leave the worktree and the agents to the engine.`,
     `7. \`${lock}\`, then hand back \`done\`.`,
   ];
 }
@@ -142,7 +158,7 @@ function task(job, config, snap) {
     case "verifier":
       return [verifierRules(), "", `Verify ${target(job)}. You are in this ${job.issue ? "issue" : "PR"}'s worktree, which may be behind the PR: pin the head as the rules say (\`git fetch origin\`, then check out the PR head).`];
     case "planner":
-      return [`Plan issue #${job.issue}: turn it into a tracker of child issues (a checklist of \`- [ ] #n\`, dependencies and acceptance criteria), as the "Planning a large issue" section of the apm-overseer skill describes. Create the child issues; start no worker: the engine starts ready children.`];
+      return [`Plan issue #${job.issue}: read the issue, every maintainer comment and the code it touches. Create one child issue per piece that fits a single PR (clear title, acceptance criteria, \`Depends on #<n>\` only for real dependencies, its Size label, \`Backlog\` — or \`PendingPick\` when the maintainer asked for the whole tracker now; children needing interaction design share one design draft). Edit this issue's body into a tracker: a checklist \`- [ ] #<child>\` per child in dependency order, with the acceptance criteria of the whole. Start no worker: the engine starts ready children. Report \`planned\`, or \`needs-user\` with one question when the scope is the maintainer's to decide.`];
     default:
       throw new Error(`the engine has no report envelope for the ${job.role} role`);
   }
@@ -184,7 +200,7 @@ export function codexOutputSchema(job, run) {
     needs: nullable("string"),
     summary: { type: "string" },
     run: job.role === "implementer" ? { type: "string" } : { type: "string", enum: [run] },
-    ...(job.role === "verifier" ? { head: nullable("string") } : {}),
+    ...(job.role === "verifier" || job.role === "lander" ? { head: nullable("string") } : {}),
   };
   return { type: "object", additionalProperties: false, required: Object.keys(properties), properties };
 }

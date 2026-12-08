@@ -32,6 +32,7 @@ export const ROUTES = {
     "awaiting-approval": { next: "verify", action: "The lander changed the PR after approval, so the approval no longer counts: the engine starts the verifier again and the maintainer approves anew." },
     escalate: { next: "escalate", action: "The light-tier lander hit a large rebase conflict (>5 files): the engine queues an escalated lander on the implementer's model, or opens a decision request if already escalated." },
     "needs-user": MAINTAINER("landing needs approval or a decision"),
+    "waiting-ci": { next: "ci", action: "The engine parks the landing with no agent running and no retry budget spent. Every tick (webhook-nudged when live updates are on, the periodic tick otherwise) it re-reads the PR's checks on the reported head: green or no CI starts a continuation lander that merges, red starts one that treats it as a change beyond the rebase, and a moved head starts a verifier instead." },
     failed: RETRY,
   },
   planner: {
@@ -48,15 +49,17 @@ export const ROUTES = {
 export const ROLES = Object.keys(ROUTES);
 export const NEXTS = [...new Set(Object.values(ROUTES).flatMap((r) => Object.values(r).map((x) => x.next)))];
 const KEYS = ["v", "role", "issue", "pr", "status", "next", "needs", "summary"];
-// The verifier's `head`: the PR head commit it checked, so its verdict labels that commit only (workflow/lib/verdict.mjs).
-// Required on its pass and fail, allowed on its other statuses, and no other role has it.
+// `head`: the verifier's checked PR head (its verdict labels that commit only, workflow/lib/verdict.mjs), required
+// on pass and fail and allowed on its other statuses; also a lander's waiting-ci head (the rebased commit the
+// engine watches), required there. No other role or status has it.
 // The optional `run`: the id of the engine run that wrote the report (the launcher names it in the prompt), so a report
 // is matched to its run and concurrent or back-to-back runs of one role are told apart. Any role may carry it.
 const OPTIONAL = ["head", "run"];
 export const RUN_ID = /^[\w.:-]{1,64}$/;
 export const HEAD_STATUSES = ["pass", "fail"];
 const SHA = /^[0-9a-f]{40}$/;
-export const needsHead = (r) => r?.role === "verifier" && HEAD_STATUSES.includes(r.status);
+export const needsHead = (r) => (r?.role === "verifier" && HEAD_STATUSES.includes(r.status)) || (r?.role === "lander" && r.status === "waiting-ci");
+const headAllowed = (r) => r?.role === "verifier" || (r?.role === "lander" && r.status === "waiting-ci");
 
 // What the engine does when a report is missing or invalid (workflow/spec/engine.md, "Delivery").
 export const MISSING = {
@@ -83,8 +86,8 @@ export function validateReport(r) {
   if (r.status === "needs-user" ? typeof r.needs !== "string" || !r.needs.trim() : r.needs !== null) errors.push("needs is the maintainer question when status is needs-user, otherwise null");
   if (typeof r.summary !== "string" || !r.summary.trim() || r.summary.length > SUMMARY_MAX || /\n/.test(r.summary)) errors.push(`summary is one line of 1-${SUMMARY_MAX} characters`);
   if ("run" in r && (typeof r.run !== "string" || !RUN_ID.test(r.run))) errors.push("run is the run id: 1-64 letters, digits, . : _ -");
-  if ("head" in r && r.role !== "verifier") errors.push("head is only for the verifier");
-  else if ("head" in r ? typeof r.head !== "string" || !SHA.test(r.head) : needsHead(r)) errors.push("head is the full SHA of the PR head commit the verifier checked (lowercase hex)");
+  if ("head" in r && !headAllowed(r)) errors.push("head is only for the verifier, or a lander reporting waiting-ci");
+  else if ("head" in r ? typeof r.head !== "string" || !SHA.test(r.head) : needsHead(r)) errors.push("head is the full SHA of the PR head commit checked or waited on (lowercase hex)");
   return errors;
 }
 
@@ -105,7 +108,7 @@ export function reportTemplate(role, status, { issue = null, pr = null, head = n
   const route = ROUTES[role]?.[status];
   if (!route) throw new Error(ROUTES[role] ? `status for ${role} must be one of ${Object.keys(ROUTES[role]).join(", ")}` : `role must be one of ${ROLES.join(", ")}`);
   const r = { v: 1, role, issue, pr, status, next: route.next, needs: status === "needs-user" ? "<the question for the maintainer>" : null, summary: "<one line: what happened>" };
-  if (head !== null && role !== "verifier") throw new Error("--head is only for the verifier");
+  if (head !== null && !headAllowed({ role, status })) throw new Error("--head is only for the verifier, or a lander reporting waiting-ci");
   if (head !== null || needsHead(r)) r.head = head ?? HEAD_PLACEHOLDER;
   const errors = validateReport(r.head === HEAD_PLACEHOLDER ? { ...r, head: "0".repeat(40) } : r);
   if (errors.length) throw new Error(errors.join("; "));
@@ -243,10 +246,10 @@ export function reportSchema() {
     allOf: ROLES.map((role) => ({
       if: { properties: { role: { const: role } } },
       then: {
-        ...(role === "verifier" ? {} : { not: { required: ["head"] } }),
+        ...(role === "verifier" || role === "lander" ? {} : { not: { required: ["head"] } }),
         oneOf: Object.entries(ROUTES[role]).map(([status, r]) => ({
           properties: { status: { const: status }, next: { const: r.next }, needs: status === "needs-user" ? { type: "string", minLength: 1 } : { type: "null" } },
-          ...(needsHead({ role, status }) ? { required: ["head"] } : {}),
+          ...(needsHead({ role, status }) ? { required: ["head"] } : role === "lander" ? { not: { required: ["head"] } } : {}),
         })),
       },
     })),

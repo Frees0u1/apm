@@ -24,9 +24,9 @@ The agent's final message ends with exactly one fenced block. Readers take the *
 | `needs` | the question for the maintainer when `status` is `needs-user`, otherwise `null` |
 | `summary` | one line, at most 120 characters |
 | `run` | the id of the run that wrote the report (1-64 characters of letters, digits, `.`, `:`, `_`, `-`), from the worker's prompt. The publisher puts it into the posted block. A block that names another run does not count for this one. Reports without it, posted before run ids existed, stay valid to read |
-| `head` | the verifier only: the full SHA (40 lowercase hex characters) of the PR head commit it checked. Required on its `pass` and `fail`, optional on its other statuses, and not allowed for other roles |
+| `head` | the verifier's checked PR head (full 40-hex SHA), required on its `pass` and `fail` and optional on its other statuses; also a lander `waiting-ci` head (the rebased commit the engine watches), required there and not allowed for other roles or statuses |
 
-No other keys. A verifier gets the head from `gh pr view <pr> --json headRefOid`; its verdict label is set for that commit only (below). `apm-flow report template --role <role> --status <status> --issue <n>` (or `--pr <n>`, and `--head <sha>` for a verifier) prints a valid block to fill in; without `--head`, a verifier's `pass` or `fail` gets a placeholder to replace. The JSON Schema is [report.schema.json](report.schema.json), generated from the table in `workflow/lib/report.mjs`. Text above the block is for the GitHub trail, not for routing.
+No other keys. A verifier gets the head from `gh pr view <pr> --json headRefOid`; its verdict label is set for that commit only (below). A lander reporting `waiting-ci` names the rebased head it pushed, and the engine watches that commit (see the routing table). `apm-flow report template --role <role> --status <status> --issue <n>` (or `--pr <n>`, and `--head <sha>` for a verifier) prints a valid block to fill in; without `--head`, a verifier's `pass` or `fail` gets a placeholder to replace. The JSON Schema is [report.schema.json](report.schema.json), generated from the table in `workflow/lib/report.mjs`. Text above the block is for the GitHub trail, not for routing.
 
 ## Delivery and the GitHub trail
 
@@ -74,6 +74,7 @@ The engine applies this table to each collected report once. It is generated fro
 | lander | `awaiting-approval` | verify | The lander changed the PR after approval, so the approval no longer counts: the engine starts the verifier again and the maintainer approves anew. |
 | lander | `escalate` | escalate | The light-tier lander hit a large rebase conflict (>5 files): the engine queues an escalated lander on the implementer's model, or opens a decision request if already escalated. |
 | lander | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (landing needs approval or a decision); the worker left the issue in Blocked. |
+| lander | `waiting-ci` | ci | The engine parks the landing with no agent running and no retry budget spent. Every tick (webhook-nudged when live updates are on, the periodic tick otherwise) it re-reads the PR's checks on the reported head: green or no CI starts a continuation lander that merges, red starts one that treats it as a change beyond the rebase, and a moved head starts a verifier instead. |
 | lander | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
 | planner | `planned` | dispatch | The child issues are ready work: the engine starts them as capacity allows. |
 | planner | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (scope decision); the worker left the issue in Blocked. |

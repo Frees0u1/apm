@@ -21,7 +21,7 @@ APM (Agent Program Manager) takes on the coordination work of a technical progra
 ![Delivery flow from the GitHub queue through dispatch, implementation, review and revision, maintainer approval, and merge with follow-up.](docs/assets/readme-delivery-flow-en.png)
 
 1. **Dispatch and implement.** The APM engine, running inside Paseo, picks eligible issues using the queue, dependencies, available worker slots and the providers' usage as Paseo reports it, and starts each worker as a Paseo agent. Different issues can run in parallel, each in its own Git worktree. Larger work can go to a planner first.
-2. **Review and verify.** An implementer runs three rounds of review and checks CI on the pushed head. A separate verifier checks the PR against the task and sends it back for revision when needed. Each agent run carries a unique run id, and a report from an earlier run is not read as the current one.
+2. **Review and verify.** An implementer runs one self-review and pushes; GitHub CI judges the head. A separate verifier audits the PR against the maintainer's comments and the claimed work, and sends it back for revision when needed. Each agent run carries a unique run id, and a report from an earlier run is not read as the current one.
 3. **Approve and land.** A maintainer approves a specific commit. The lander takes the merge lock for the PR's base, rebases, waits for the checks, merges and cleans up; it never waits for other agents, and the engine records each merge as a `merged` event. Agents surface blockers that require a decision so other work can continue.
 
 ## Get more out of your AI subscriptions

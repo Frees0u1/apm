@@ -16,6 +16,8 @@
 //   github: { refresh() -> snapshot } | null                 null: the cached snapshot is used
 //   gh: the live gh helper (for scan() on the snapshot) | null
 //   mergedFacts(pr) -> { merged, sha, base, files } | null   (landing.mjs; without it a lander's done waits)
+//   ciFetch(pr) -> { sha, state, checks } | null   (ci waits; default fetchCi on gh. The webhook-nudged tick is the
+//                                    live path, the periodic tick is the fallback: both simply call this again)
 //   retryBudget (default 1), startGraceMs (default 120 s), reasks (default 2), now()
 // Delivery (collect, the verifier timeout, the PendingReview rule) lives in delivery.mjs.
 // }
@@ -27,6 +29,7 @@ import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, hasManualLabel, isMaintainer, issueFromBranch, marker, pickIssue, STATES } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { formatLine, pidAlive, routeOf } from "../report.mjs";
+import { fetchCi } from "../ci.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, capacityFor, gatherAdmitContext, runtimeGates } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
@@ -518,8 +521,9 @@ export function route(engine, runs) {
         requestDecision(engine.dir, retryDecision(r, `reported failed: ${res.summary || "no summary"}`), now);
         next = "decision";
       }
-      if (r.state === "published") transition(engine.dir, r.run, "recorded", { routed: { at: new Date(now).toISOString(), next } }, now);
-      else updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next } }, now);
+      const waitPatch = res.status === "waiting-ci" && res.head ? { ciWait: { pr: r.ref?.pr ?? res.pr, head: res.head, since: new Date(now).toISOString(), resolvedAt: null, outcome: null } } : {};
+      if (r.state === "published") transition(engine.dir, r.run, "recorded", { routed: { at: new Date(now).toISOString(), next }, ...waitPatch }, now);
+      else updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next }, ...waitPatch }, now);
       routed.push({ run: r.run, next });
     } else if (["lost", "no_report", "failed"].includes(r.state)) {
       const what = r.state === "lost" ? "was lost (its agent is gone and no end was seen)" : r.state === "failed" ? `failed to start (${r.note || "no detail"})` : `ended without a report (${r.note || "checked the last turn"})`;
@@ -632,6 +636,36 @@ export function route(engine, runs) {
     markApplied(engine.dir, d.id, "ignored", now);
   }
   return { routed, jobs, signals: sigs, approvedRuns };
+}
+
+// CI waits: a lander that reported `waiting-ci` parked the landing (no agent, no retry budget). Each tick
+// re-reads the checks on the parked head — webhook deliveries nudge an early tick (live updates), and the
+// periodic tick is the fallback when a delivery is missed. Exactly one continuation is queued per wait: the
+// wait is marked resolved before its job goes out, so a later tick never queues a second one. A fetch error
+// simply leaves the wait for the next tick. Returns { jobs, signals }.
+export function ciWaitJobs(engine, runs) {
+  const fetch = engine.ciFetch ?? (engine.gh?.json ? (pr) => fetchCi(engine.gh, pr) : null);
+  if (!fetch) return { jobs: [], signals: [] };
+  const now = engine.now();
+  const jobs = [];
+  const signals = [];
+  for (const r of runs) {
+    const w = r.ciWait;
+    if (!w || w.resolvedAt) continue;
+    const pr = w.pr ?? r.ref?.pr;
+    if (!pr) continue;
+    let v;
+    try { v = fetch(pr); } catch { continue; }
+    if (!v || v.state === "pending") continue;
+    const moved = Boolean(v.sha && v.sha !== w.head);
+    const outcome = moved ? "moved" : v.state === "fail" ? "fail" : "pass";
+    updateRun(engine.dir, r.run, { ciWait: { ...w, resolvedAt: new Date(now).toISOString(), outcome, state: v.state } }, now);
+    const ref = { issue: r.ref?.issue ?? null, pr };
+    if (moved) jobs.push({ role: "verifier", issue: r.ref?.issue, pr, cause: r.run });
+    else jobs.push({ role: "lander", issue: r.ref?.issue, pr, cause: r.run, ciResume: { head: w.head, outcome } });
+    signals.push({ key: `ci:pr-${pr}:${outcome}:${w.head.slice(0, 7)}`, kind: "engine", text: `CI ${outcome} on PR #${pr} at ${w.head.slice(0, 7)}: ${outcome === "moved" ? "the head moved, so a verifier re-checks it" : outcome === "fail" ? "a continuation lander treats it as a change beyond the rebase" : "a continuation lander resumes the merge"} (parked by run ${r.run})`, ref });
+  }
+  return { jobs, signals };
 }
 
 // Ready implementer work from the snapshot: PendingPick issues without a PR, in pick order (scan()'s rule). An issue
@@ -1106,10 +1140,13 @@ async function tickOnce(engine) {
   const signalled = await step("maintainer-signals", () => maintainerJobs(engine, snap, listRuns(engine.dir)), []);
   result.signalJobs = signalled.map((j) => ({ role: j.role, phase: j.phase ?? null, issue: j.issue ?? null, pr: j.pr ?? null }));
   // Every PendingReview PR has a verdict for its head or a live verifier; otherwise a verifier job (admit decides).
+  // Parked CI waits (above): a terminal check state starts the one continuation lander (or verifier).
+  const ciWaited = await step("ci-wait", () => ciWaitJobs(engine, listRuns(engine.dir)), { jobs: [], signals: [] });
+  result.ciJobs = ciWaited.jobs.map((j) => ({ role: j.role, issue: j.issue ?? null, pr: j.pr ?? null, outcome: j.ciResume?.outcome ?? "moved" }));
   const review = await step("pending-review", () => pendingReviewJobs(engine, snap, listRuns(engine.dir), [...readQueue(engine.dir).map((q) => q.job), ...routed.jobs]), []);
   result.reviewJobs = review.map((j) => j.pr);
   // 4. Fill.
-  const filled = await step("fill", () => fill(engine, [...routed.jobs, ...signalled, ...review], snap), { started: [], admitted: [], refused: [] });
+  const filled = await step("fill", () => fill(engine, [...routed.jobs, ...signalled, ...ciWaited.jobs, ...review], snap), { started: [], admitted: [], refused: [] });
   result.started = [...approvedStarted, ...filled.started];
   result.admitted = filled.admitted.map((a) => ({ job: a.job, provider: a.decision.provider }));
   result.refused = filled.refused;
@@ -1131,6 +1168,7 @@ async function tickOnce(engine) {
   }] : [];
   const sigs = [
     ...routed.signals,
+    ...ciWaited.signals,
     ...pauseSignals,
     ...result.published.filter((p) => p.error && p.failures >= PUBLISH_SIGNAL_AFTER).map((p) => ({ key: `run:${p.run}:publish-failing`, kind: "run", text: `${p.role} report of run ${p.run} could not be published (${p.failures} tries): ${p.error}`, ref: p.ref ?? null })),
     ...filled.admitted.map((a) => ({ key: readyKey(a.job), kind: "ready", text: `${a.job.role} for ${a.job.issue ? `#${a.job.issue}` : `PR #${a.job.pr}`} can start on ${a.decision.provider} (a slot is free)`, ref: { issue: a.job.issue ?? null, pr: a.job.pr ?? null } })),

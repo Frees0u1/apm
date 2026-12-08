@@ -75,6 +75,22 @@ test("report: lander escalate envelope validation", () => {
   assert.match(extractReport(msg({ ...esc, role: "implementer" })).errors.join("; "), /status for implementer must be one of/);
 });
 
+test("report: lander waiting-ci envelope validation", () => {
+  const head = "c".repeat(40);
+  const wait = { v: 1, role: "lander", issue: 12, pr: 34, status: "waiting-ci", next: "ci", needs: null, summary: "checks still running on the rebased head", head };
+  const ok = extractReport(msg(wait));
+  assert.deepEqual(ok.errors, []);
+  assert.equal(routeOf(ok.report).next, "ci");
+  assert.equal(needsHead(ok.report), true);
+  // head is required, must be a SHA, and no other role or lander status may carry it.
+  const noHead = { ...wait }; delete noHead.head;
+  assert.match(extractReport(msg(noHead)).errors.join("; "), /head is the full SHA/);
+  assert.match(extractReport(msg({ ...wait, head: "xyz" })).errors.join("; "), /head is the full SHA/);
+  assert.match(extractReport(msg({ ...wait, role: "implementer", status: "awaiting-approval", next: "verify" })).errors.join("; "), /head is only for the verifier/);
+  assert.match(extractReport(msg({ v: 1, role: "lander", issue: 12, pr: 34, status: "done", next: "none", needs: null, summary: "merged", head })).errors.join("; "), /head is only for the verifier/);
+  assert.match(reportTemplate("lander", "waiting-ci", { issue: 12, pr: 34, head }), new RegExp(head));
+});
+
 test("report comment: marker first, message after", () => {
   assert.ok(reportComment(msg(base)).startsWith("<!-- apm:report -->\nDetails"));
 });

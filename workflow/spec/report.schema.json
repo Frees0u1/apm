@@ -59,7 +59,8 @@
         "retry",
         "implementer",
         "none",
-        "escalate"
+        "escalate",
+        "ci"
       ]
     },
     "needs": {
@@ -254,11 +255,6 @@
         }
       },
       "then": {
-        "not": {
-          "required": [
-            "head"
-          ]
-        },
         "oneOf": [
           {
             "properties": {
@@ -271,6 +267,11 @@
               "needs": {
                 "type": "null"
               }
+            },
+            "not": {
+              "required": [
+                "head"
+              ]
             }
           },
           {
@@ -284,6 +285,11 @@
               "needs": {
                 "type": "null"
               }
+            },
+            "not": {
+              "required": [
+                "head"
+              ]
             }
           },
           {
@@ -297,6 +303,11 @@
               "needs": {
                 "type": "null"
               }
+            },
+            "not": {
+              "required": [
+                "head"
+              ]
             }
           },
           {
@@ -311,7 +322,28 @@
                 "type": "string",
                 "minLength": 1
               }
+            },
+            "not": {
+              "required": [
+                "head"
+              ]
             }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "waiting-ci"
+              },
+              "next": {
+                "const": "ci"
+              },
+              "needs": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "head"
+            ]
           },
           {
             "properties": {
@@ -324,6 +356,11 @@
               "needs": {
                 "type": "null"
               }
+            },
+            "not": {
+              "required": [
+                "head"
+              ]
             }
           }
         ]
