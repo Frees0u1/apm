@@ -14,9 +14,9 @@ import { apmRules } from "./manifest.mjs";
 
 export { CAPABILITY_NAMES, POLICY_NAMES };
 
-// What a run may do. The kit's policies use read, test, write, git, push, gh-read, gh-write, merge and state; primary,
-// install, paseo-plugin and admin are never in a kit policy, so only a profile override or a grant gives them. Only the
-// implement policy has test: the implementer runs the local checks in its worktree; every other role reads GitHub CI.
+// What a run may do. The kit's policies use read, test, write, git, push, gh-read, gh-write and state; merge, primary,
+// install, paseo-plugin and admin are never in a kit policy. No agent merges: the engine process does (Tier 0, rules.mjs).
+// Only the implement policy has test: the implementer runs the local checks in its worktree; every other role reads CI.
 export const CAPABILITIES = {
   read: "read files in the repository, its worktrees and the APM state; read-only git",
   test: "run the repository's checks in the run's worktree: commands.test, commands.setup, npm test, npm run typecheck, node --test ... (implement policy only)",
@@ -25,7 +25,7 @@ export const CAPABILITIES = {
   push: "push the run's branch",
   "gh-read": "read issues, pull requests, checks and runs on GitHub",
   "gh-write": "write to GitHub: comments, labels, pull requests, issues",
-  merge: "merge a pull request",
+  merge: "merge a pull request (never an agent's: only the engine process merges)",
   state: "change the APM state: locks, decisions, runtime entries",
   primary: "edit files in the primary checkout",
   install: "install packages globally",
@@ -39,12 +39,11 @@ export const POLICIES = {
   implement: ["read", "test", "write", "git", "push", "gh-read", "gh-write"],
   // The apm-setup agent: the implementer's writes without test (only the implementer runs the checks).
   setup: ["read", "write", "git", "push", "gh-read", "gh-write"],
-  land: ["read", "write", "git", "push", "gh-read", "gh-write", "merge", "state"],
   overseer: ["read", "gh-read", "gh-write", "state"],
 };
 
 // Every role an agent can have, and its policy.
-export const ROLE_POLICY = { planner: "read", reviewer: "review", verifier: "review", implementer: "implement", setup: "setup", lander: "land", overseer: "overseer" };
+export const ROLE_POLICY = { planner: "read", reviewer: "review", verifier: "review", implementer: "implement", setup: "setup", overseer: "overseer" };
 export const POLICY_ROLES = Object.keys(ROLE_POLICY);
 
 // Capabilities a broker denies outright when the role's policy lacks them ("clearly forbidden": a verifier editing
@@ -242,7 +241,7 @@ export function agyKitSpec(config = {}) {
   const groups = {};
   for (const c of CAPABILITY_NAMES) if (AGY_RULES[c].length) groups[c] = { description: CAPABILITIES[c], allow: [...AGY_RULES[c]] };
   const roles = {};
-  for (const role of ["implementer", "lander", "verifier", "reviewer", "planner"]) {
+  for (const role of ["implementer", "verifier", "reviewer", "planner"]) {
     const { caps } = rolePolicy(config, role);
     const own = `apm-${role}`;
     const apm = apmRules(role);
@@ -259,7 +258,7 @@ export function exampleProfile(provider, config = {}) {
   // Muse's sandbox keeps .git and everything outside the worktree read-only, so the implement policy's git and
   // gh work needs the sandbox off in the local profile (the maintainer's reviewed opt-in, never a kit default).
   if (provider === "muse") return { sandboxNetwork: "enabled", disableSandbox: true };
-  if (provider === "agy") return { roles: { implementer: { allow: [] }, lander: { allow: [], deny: [] } } };
+  if (provider === "agy") return { roles: { implementer: { allow: [] } } };
   const { settings } = compile(config, "implementer", provider, { test: config.commands?.test || "npm test", setup: config.commands?.setup || "" });
   // Path rules need a run's worktree, so the example keeps only the command rules.
   return { permissions: { allow: settings.permissions.allow.filter((r) => r.startsWith("Bash(")) } };

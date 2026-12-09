@@ -11,8 +11,8 @@
 
 export const LAYERS = ["kit", "repo", "profile", "runtime"];
 export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "gemini", "muse"];
-export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "lander", "setup"];
-export const MODEL_ROLES = ["verifier", "reviewer", "planner", "lander", "setup"];
+export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "setup"];
+export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
 export const SCHEDULE_JOBS = ["report", "audit"];
@@ -22,8 +22,8 @@ export const MANUAL_LABEL_DEF = { name: MANUAL_LABEL, group: "mode", color: "531
 export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule", "unattended-allow"];
 // Permission policies and capabilities (03 section 3.6; the kit's lists and the compiler: workflow/lib/policy.mjs).
 export const RULE_DECISIONS = ["allow", "ask", "deny"];
-export const RULE_ROLES = ["implementer", "setup", "verifier", "lander", "reviewer", "planner", "overseer"];
-export const POLICY_NAMES = ["read", "review", "implement", "setup", "land", "overseer"];
+export const RULE_ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "overseer"];
+export const POLICY_NAMES = ["read", "review", "implement", "setup", "overseer"];
 export const CAPABILITY_NAMES = ["read", "test", "write", "git", "push", "gh-read", "gh-write", "merge", "state", "primary", "install", "paseo-plugin", "admin"];
 
 // Review slices by domain; the first domain whose globs match a file takes it (workflow/lib/review.mjs).

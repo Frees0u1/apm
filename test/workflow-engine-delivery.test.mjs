@@ -13,6 +13,7 @@ import { cliEngine } from "../workflow/lib/engine/cli.mjs";
 import { excludeOutbox, outboxDir, outboxReport, pendingReviewJobs, readOutbox, reask, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
 import { reportContract } from "../workflow/lib/engine/launcher.mjs";
 import { archiveAfterPublish, botGh, COMMENT_MAX, commentBody, makePublisher, targetOf } from "../workflow/lib/engine/publisher.mjs";
+import * as impl from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
@@ -432,20 +433,41 @@ test("publisher: an implementer's needs-user or failed moves its open issue to B
   await pub(run(172, "needs-user"));
   await pub(run(173, "failed"));
   await pub({ ...run(171, "needs-user", "verifier"), run: "v171" });
-  // A lander's escalate leaves the open issue unblocked (the engine queues an escalated lander instead).
-  const esc = await pub({ run: "l171esc", role: "lander", ref: { issue: 171, pr: 30 }, result: { v: 1, role: "lander", issue: 171, pr: 30, status: "escalate", next: "escalate", summary: "7 conflicted files", needs: null }, delivery: { text: "" } });
-  assert.equal(esc.published, true);
-  assert.equal(esc.state, undefined);
-  assert.equal(moved.length, 1, "already Blocked, closed, verifier, or lander escalate: no move");
+  assert.equal(moved.length, 1, "already Blocked, closed, or a verifier: no move");
 });
 
-test("pending review: no verifier starts on a PR a lander is merging or queued to land (live acceptance)", async () => {
-  const { pendingReviewJobs } = await import("../workflow/lib/engine/delivery.mjs");
-  const snap = { issues: [{ number: 5, labels: [{ name: "PendingReview" }] }], prs: [{ number: 9, headRefName: "agent/issue-5", headRefOid: "abc", labels: [{ name: "PendingReview" }], comments: [] }] };
-  const engine = { config: { branchPrefix: "agent/issue-" } };
-  assert.equal(pendingReviewJobs(engine, snap, []).length, 1);
-  assert.equal(pendingReviewJobs(engine, snap, [{ role: "lander", ref: { pr: 9 }, state: "running" }]).length, 0);
-  assert.equal(pendingReviewJobs(engine, snap, [], [{ role: "lander", pr: 9, escalated: true }]).length, 0);
+test("pending review: a verifier starts only on a green head whose implementer handed over; red CI stops a live one (section 3)", async (t) => {
+  const { pendingReviewJobs, stopRedVerifiers, verifierHold } = await import("../workflow/lib/engine/delivery.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-ci-gate-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const check = (conclusion, status = "COMPLETED") => ({ __typename: "CheckRun", name: "test", status, conclusion });
+  const prOf = (checks) => ({ number: 9, headRefName: "agent/issue-5", headRefOid: "a".repeat(40), labels: [{ name: "PendingReview" }], comments: [], statusCheckRollup: checks });
+  const snapOf = (checks) => ({ issues: [{ number: 5, labels: [{ name: "PendingReview" }] }], prs: [prOf(checks)] });
+  const archived = [];
+  const engine = { dir, config: { branchPrefix: "agent/issue-" }, now: () => Date.parse("2026-12-06T10:00:00Z"), backends: { memory: { archive: async (h) => archived.push(h.agentId) } } };
+  // Green (or no checks at all): a verifier job.
+  assert.equal(pendingReviewJobs(engine, snapOf([check("SUCCESS")]), []).length, 1);
+  assert.equal(pendingReviewJobs(engine, snapOf([]), []).length, 1);
+  // Pending: it waits. Red: no verifier on that head; the implementer's ci-fix comes first.
+  assert.deepEqual(pendingReviewJobs(engine, snapOf([check(null, "IN_PROGRESS")]), []), []);
+  assert.match(verifierHold(engine, snapOf([check(null, "IN_PROGRESS")]), 9).why, /CI is still running/);
+  assert.deepEqual(pendingReviewJobs(engine, snapOf([check("FAILURE")]), []), []);
+  assert.equal(verifierHold(engine, snapOf([check("FAILURE")]), 9).red, true);
+  // The issue's implementer is mid-turn: its handover is not final, no verifier yet.
+  impl.bindAgent(dir, 5, { agent: { kind: "memory", agentId: "i5" } }, "test", engine.now());
+  impl.beginTurn(dir, 5, { run: "t1", kind: "revise", head: null, events: [] }, engine.now());
+  assert.match(verifierHold(engine, snapOf([check("SUCCESS")]), 9).why, /in a revise turn/);
+  assert.deepEqual(pendingReviewJobs(engine, snapOf([check("SUCCESS")]), []), []);
+  // A live verifier on a head that turned red is cancelled and its agent archived; one on a green head is left alone.
+  const live = runs.newRun({ repo: "acme/widgets", issue: 5, pr: 9, role: "verifier", startedBy: { kind: "engine" }, backend: { kind: "memory" } }, engine.now());
+  runs.createRun(dir, live, engine.now());
+  runs.transition(dir, live.run, "starting", {}, engine.now());
+  runs.updateRun(dir, live.run, { state: "running", backend: { kind: "memory", agentId: "v9" }, targetHead: "a".repeat(40) }, engine.now());
+  assert.deepEqual(await stopRedVerifiers(engine, snapOf([check("SUCCESS")]), runs.listRuns(dir)), []);
+  const out = await stopRedVerifiers(engine, snapOf([check("FAILURE")]), runs.listRuns(dir));
+  assert.deepEqual(out.map((o) => o.run), [live.run]);
+  assert.equal(runs.readRun(dir, live.run).state, "cancelled");
+  assert.deepEqual(archived, ["v9"]);
 });
 
 test("collect: AGY assistant-turn quota banner with idle status and null backend errors suspends immediately (#189)", async (t) => {

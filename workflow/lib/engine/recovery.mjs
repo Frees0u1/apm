@@ -491,20 +491,13 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
       }
       const continuation = run.session?.job && engine.launcher ? run.session : null;
       const intent = hold.intent ?? { id: continuation?.messageId ?? messageId(run.run, `quota:${hold.failures}`), at: new Date(now).toISOString() };
-      if (run.role === "verifier" || run.role === "lander") {
+      if (run.role === "verifier") {
         // A failed snapshot is a one-tick GitHub hiccup, not a moved PR: skip this run and retry on the next tick
         // instead of parking it behind a maintainer decision that stays open until answered.
         if (!snap) continue;
         const pr = snap.prs.find((item) => item.number === run.ref?.pr);
         if (!pr || !run.targetHead || pr.headRefOid !== run.targetHead) {
           requestQuotaChoiceAgain(engine, run, "The PR head changed or cannot be verified; restart to review the current head.", now);
-          out.push({ run: run.run, to: "suspended" });
-          continue;
-        }
-        const approved = pr.reviewItems?.some((review) => review.approved && review.commit === pr.headRefOid &&
-          (!engine.config.maintainers?.length || engine.config.maintainers.includes(review.login)));
-        if (run.role === "lander" && !approved) {
-          requestQuotaChoiceAgain(engine, run, "The PR no longer has maintainer approval for its current head.", now);
           out.push({ run: run.run, to: "suspended" });
           continue;
         }

@@ -60,7 +60,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
       const headAt = isMaintainer(pr.author, config.maintainers) ? gh.headAt(pr.number) : null;
       return { ...pr, signal: prSignal(items, { ...pr, headAt }, opts) };
     })
-    .filter((pr) => pr.issue || pr.signal?.action === "land");
+    .filter((pr) => pr.issue || pr.signal?.action === "approve");
   const prByIssue = new Map(prs.filter((p) => p.issue).map((p) => [p.issue, p]));
   const blocked = issues
     .filter((i) => names(i).includes("Blocked") && !isManualIssue(i.number))

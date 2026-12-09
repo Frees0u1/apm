@@ -84,7 +84,7 @@ test("local provider profiles are shared by worktrees and isolated from other cl
   assert.ok(active.allow.includes("command(npm test)"), "the implement policy includes test");
   assert.ok(active.allow.includes("command(npm run apm-local-test)"));
   assert.ok(active.deny.includes("command(git push)"));
-  for (const role of ["lander", "verifier", "reviewer", "planner"]) {
+  for (const role of ["verifier", "reviewer", "planner"]) {
     const run = render(role);
     assert.equal(run.status, 0, run.stderr);
     assert.ok(!JSON.parse(fs.readFileSync(run.stdout.trim())).permissions.allow.includes("command(npm run apm-local-test)"));

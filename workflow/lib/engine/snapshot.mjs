@@ -36,7 +36,7 @@ export function snapshotQuery({ withType = true } = {}) {
         labels(first:50){nodes{name}}
         comments(last:${COMMENTS}){${COMMENT}}
         reviews(last:${REVIEWS}){totalCount nodes{state submittedAt body ${AUTHOR} commit{oid} comments(last:${REVIEW_COMMENTS}){${COMMENT}}}}
-        commits(last:1){nodes{commit{committedDate statusCheckRollup{contexts(last:20){nodes{__typename ... on CheckRun{name status conclusion databaseId completedAt} ... on StatusContext{context state createdAt}}}}}}}}
+        commits(last:1){nodes{commit{committedDate statusCheckRollup{state contexts(last:50){nodes{__typename ... on CheckRun{name status conclusion databaseId completedAt} ... on StatusContext{context state createdAt}}}}}}}}
     }
   }
 }`;
@@ -73,11 +73,30 @@ export function normalizePr(n) {
     ].sort(byAt),
     headAt: headCommit?.committedDate ?? null,
     statusCheckRollup: headCommit?.statusCheckRollup?.contexts?.nodes || [],
+    checkState: headCommit?.statusCheckRollup?.state ?? null,
     complete:
       (n.comments?.totalCount ?? 0) <= (n.comments?.nodes?.length ?? 0) &&
       (n.reviews?.totalCount ?? 0) <= (n.reviews?.nodes?.length ?? 0) &&
       (n.reviews?.nodes || []).every((r) => (r.comments?.totalCount ?? 0) <= (r.comments?.nodes?.length ?? 0)),
   };
+}
+
+// The checks on a PR's head as the engine gates on them (docs/architecture-v3 section 3): "red" when a check failed,
+// "pending" while one has not finished (or GitHub's rollup still says so), "green" when all passed, "none" when the head
+// has no checks at all. The engine judges every check, not only the ones a ruleset marks required: it depends on no
+// GitHub setting, and GitHub still enforces its own required checks when the engine merges.
+const RED = ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"];
+const PASSED = ["SUCCESS", "NEUTRAL", "SKIPPED"];
+const outcome = (c) => String(c.conclusion ?? c.state ?? "").toUpperCase();
+export const redChecks = (pr) => (pr?.statusCheckRollup || []).filter((c) => RED.includes(outcome(c)));
+export const failedChecks = (pr) => redChecks(pr).map((c) => c.name ?? c.context ?? "check");
+export function ciState(pr) {
+  const checks = pr?.statusCheckRollup || [];
+  const rollup = String(pr?.checkState ?? "").toUpperCase();
+  if (redChecks(pr).length || rollup === "FAILURE" || rollup === "ERROR") return "red";
+  if (!checks.length) return rollup && rollup !== "SUCCESS" ? "pending" : rollup ? "green" : "none";
+  if (checks.some((c) => !PASSED.includes(outcome(c))) || ["PENDING", "EXPECTED"].includes(rollup)) return "pending";
+  return "green";
 }
 
 // True when an error from gh / GitHub API indicates a GraphQL or REST rate limit.

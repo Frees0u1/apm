@@ -4,7 +4,7 @@ import { allDecisions, describeDecision, openDecisions } from "./decisions.mjs";
 import { ACTIVE_STATES } from "./runs.mjs";
 import { botGh, makePublisher } from "./publisher.mjs";
 import { pendingSignals } from "./signals.mjs";
-import { ghMergedFacts } from "./landing.mjs";
+import { ghMergedFacts } from "./merge.mjs";
 import { createLauncher } from "./launcher.mjs";
 import { freshSnapshot, refreshSnapshot } from "./snapshot.mjs";
 import { readEvents } from "./store.mjs";
@@ -12,8 +12,8 @@ import { DEFAULT_INTERVAL_SECONDS, engineStale, readHealth, readQueue } from "./
 
 // The engine `apm-flow engine tick` runs. Without a backend it starts nothing: admitted work becomes a `ready` signal.
 // With one (`engine tick --paseo`, how the board's engine host runs every tick) the launcher starts admitted work on
-// it. The publisher posts reports with the bot identity (botGh, or `publishGh` when given) and archives agents on the
-// backend. The runtime layer comes from store; the snapshot is refreshed from GitHub unless refresh is false or
+// it, and the engine merges approved PRs with the bot identity (merge.mjs). The publisher posts reports with the bot
+// identity (botGh, or `publishGh` when given) and archives agents on the backend. The runtime layer comes from store; the snapshot is refreshed from GitHub unless refresh is false or
 // snapshotMaxAgeMs > 0 and the cached snapshot.json is still within that age.
 export function cliEngine(config, gh, dir, { store = null, refresh = true, snapshotMaxAgeMs = 0, readIdentity = null, now = () => Date.now(), backend = null, launcherDeps = {}, publishGh = null } = {}) {
   const backends = backend ? { [backend.kind]: backend } : {};
@@ -27,6 +27,8 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
     // The gh layer the engine uses for the quota Blocked restore; resolved lazily, only after a run resumes.
     quotaGh: publishGh ?? (() => botGh(config)),
     promoteGh: backend ? (publishGh ?? (() => botGh(config))) : null,
+    // The engine merges only when it runs work (the engine host's ticks): a bare `engine tick` changes no PR.
+    mergeGh: backend ? (publishGh ?? (() => botGh(config))) : null,
     github: refresh ? {
       refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now, identity }),
     } : null,

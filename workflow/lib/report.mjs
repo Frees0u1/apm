@@ -15,23 +15,16 @@ const READY = { next: "dispatch", action: "The child issues are ready work: the 
 // role -> status -> { next, action }. `next` is fixed by the status; the action is what the engine does with it.
 export const ROUTES = {
   implementer: {
-    "awaiting-approval": { next: "verify", action: "The engine records the report's `head` as the issue's handover head (where the next incremental self-review starts; without one, the head the verifier then checks) and starts a verifier on the PR." },
+    "awaiting-approval": { next: "verify", action: "The engine records the report's `head` as the issue's handover head (where the next incremental self-review starts; without one, the head the verifier then checks) and starts a verifier on the PR once the head's checks are green (none while they are red or running)." },
     "design-review": { next: "maintainer", action: "A run signal: the design draft PR waits for the maintainer." },
     split: { ...READY, action: `${READY.action} The parent is a tracker: once it has no open PR, the engine archives its implementer session and removes the binding.` },
     "needs-user": MAINTAINER("implementation question"),
     failed: { next: "retry", action: "The engine records a stall for the issue: its bound implementer session stays, no agent is created; the maintainer's next comment on the issue or its PR lifts the stall and goes to the same session." },
   },
   verifier: {
-    pass: { next: "maintainer", action: "The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval." },
+    pass: { next: "maintainer", action: "The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval. Once the maintainer approves that head and its checks are green, the engine merges it (workflow/spec/merge.md)." },
     fail: { next: "implementer", action: "The publisher posts the report on the PR and sets `Verdict:Fail`; the engine sends a revise turn about the checked head to the issue's bound implementer session, which fixes every blocking item and nit in that report." },
     "needs-user": MAINTAINER("the verdict needs a decision"),
-    failed: RETRY,
-  },
-  lander: {
-    done: { next: "none", action: "The engine records the `merged` event and archives the issue's agents; the issue is done." },
-    "awaiting-approval": { next: "verify", action: "The lander changed the PR after approval, so the approval no longer counts: the engine starts the verifier again and the maintainer approves anew." },
-    escalate: { next: "escalate", action: "The light-tier lander hit a rebase conflict it could not resolve mechanically: the engine queues an escalated lander on the implementer's model, or opens a decision request if already escalated." },
-    "needs-user": MAINTAINER("landing needs approval or a decision"),
     failed: RETRY,
   },
   planner: {

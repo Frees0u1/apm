@@ -31,22 +31,22 @@ test("signals: only maintainers count; strangers, bots and agents never do", () 
 
 test("signals: only input after the newest phase marker; note markers do not move the line", () => {
   const items = [c(1, "old feedback"), c(2, `${marker("awaiting-approval")}\nready`), c(3, "", "alice", { approved: true }), c(4, `${marker("note")}\nverdict: pass`)];
-  assert.equal(userSignal(items, opts).action, "land");
-  assert.equal(userSignal(items, opts).by, "alice"); // the dispatcher tells the lander who approved
+  assert.equal(userSignal(items, opts).action, "approve");
+  assert.equal(userSignal(items, opts).by, "alice"); // the merge names who approved
   assert.equal(userSignal(items.slice(0, 2), opts), null);
 });
 
 test("signals: reject wins, Approve beats feedback, Request changes without text is feedback", () => {
   const m = c(1, marker("awaiting-approval"));
   assert.equal(userSignal([m, c(2, "", "alice", { approved: true }), c(3, "/reject")], opts).action, "reject");
-  assert.equal(userSignal([m, c(2, "nit: rename"), c(3, "", "alice", { approved: true })], opts).action, "land");
+  assert.equal(userSignal([m, c(2, "nit: rename"), c(3, "", "alice", { approved: true })], opts).action, "approve");
   assert.equal(userSignal([m, c(2, "", "alice", { changes: true })], opts).action, "revise");
 });
 
 test("signals: /approve counts only on a maintainer's own PR and only after the head commit", () => {
   const m = c(1, marker("awaiting-approval"));
   const own = { ...opts, prAuthor: "alice", headAt: c(3).at };
-  assert.equal(userSignal([m, c(5, " /approve ")], own).action, "land");
+  assert.equal(userSignal([m, c(5, " /approve ")], own).action, "approve");
   // Stale: older than the head commit; neither approval nor feedback.
   assert.equal(userSignal([m, c(2, "/approve")], own), null);
   // Not exactly /approve: feedback.
@@ -54,23 +54,23 @@ test("signals: /approve counts only on a maintainer's own PR and only after the 
   // A bot-authored PR has a real Approve button; a bare /approve comment there is ignored, not feedback.
   assert.equal(userSignal([m, c(5, "/approve")], { ...opts, prAuthor: "agent-app[bot]", headAt: c(3).at }), null);
   // The command is configurable (approveCommand in .github/apm.yml).
-  assert.equal(userSignal([m, c(5, "/ship")], { ...own, approveCommand: "/ship" }).action, "land");
+  assert.equal(userSignal([m, c(5, "/ship")], { ...own, approveCommand: "/ship" }).action, "approve");
   assert.equal(userSignal([m, c(5, "/approve")], { ...own, approveCommand: "/ship" }).action, "revise");
 });
 
 test("signals: an Approve review covers the commit it was given on; a later push needs a new approval", () => {
   const m = c(1, marker("awaiting-approval"));
   const head = { ...opts, headSha: "bbb" };
-  assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: "bbb" })], head).action, "land");
+  assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: "bbb" })], head).action, "approve");
   // Stale: given on an older commit; neither approval nor feedback, even with a review body.
   assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: "aaa" })], head), null);
   assert.equal(userSignal([m, c(2, "LGTM", "alice", { approved: true, commit: "aaa" })], head), null);
-  assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: "aaa" }), c(3, "", "alice", { approved: true, commit: "bbb" })], head).action, "land");
+  assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: "aaa" }), c(3, "", "alice", { approved: true, commit: "bbb" })], head).action, "approve");
   // Feedback next to a stale approval is still feedback.
   assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: "aaa" }), c(3, "rename X")], head).action, "revise");
   // Without the head or the review's commit (older callers), an approval counts as before.
-  assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: "aaa" })], opts).action, "land");
-  assert.equal(userSignal([m, c(2, "", "alice", { approved: true })], head).action, "land");
+  assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: "aaa" })], opts).action, "approve");
+  assert.equal(userSignal([m, c(2, "", "alice", { approved: true })], head).action, "approve");
   // GitHub reports no commit (null): it cannot be shown to be the head, so it is stale.
   assert.equal(userSignal([m, c(2, "", "alice", { approved: true, commit: null })], head), null);
   // A changed PR posts a new phase marker, which also moves the line past the old approval.
@@ -152,21 +152,19 @@ test("model tiers: labels and roles name a tier or a model id; they resolve thro
   assert.equal(resolveTier("toString", tiers), "toString", "only own keys are tiers");
   assert.equal(modelFor({ labels: ["Size:S"] }, { S: "standard", default: "deep" }, catalog, tiers), "sonnet");
   assert.equal(modelFor({ labels: ["Explore"] }, { S: "standard", Explore: "deep" }, catalog, tiers), "opus");
-  // Built-in claude: S and M start on standard (sonnet); L and Design stay on deep (opus); verifier on standard, lander on light.
+  // Built-in claude: S and M start on standard (sonnet); L and Design stay on deep (opus); verifier on standard.
   const claude = resolveProvider({ providers: {} }, "claude");
   assert.equal(modelFor({ labels: ["Size:S"] }, claude.models, catalog, claude.tiers), "sonnet");
   assert.equal(modelFor({ labels: ["Size:M"] }, claude.models, catalog, claude.tiers), "sonnet");
   assert.equal(modelForRole(claude, "verifier"), "sonnet");
-  assert.equal(modelForRole(claude, "lander"), "haiku");
   assert.equal(modelForRole(claude, "planner"), "");
   // A personal override merges: a new tier, a role on it, the rest kept.
   const mine = resolveProvider({ providers: { claude: { tiers: { deep: "opus-next" }, roles: { planner: "deep", setup: "light" } } } }, "claude");
   assert.equal(modelForRole(mine, "planner"), "opus-next");
   assert.equal(modelForRole(mine, "setup"), "haiku");
   assert.equal(modelForRole(mine, "verifier"), "sonnet");
-  assert.equal(modelForRole(mine, "lander"), "haiku");
-  assert.deepEqual(MODEL_ROLES, ["verifier", "reviewer", "planner", "lander", "setup"]);
-  // The dispatcher: implementers (including revise) use the issue's model; landers use roles.lander.
+  assert.deepEqual(MODEL_ROLES, ["verifier", "reviewer", "planner", "setup"]);
+  // The dispatcher: implementers (including revise) use the issue's model.
 });
 
 test("models.default may name another entry: unsized work runs as M, at M's effort, and says where its size came from", async () => {
@@ -242,18 +240,18 @@ test("built-in providers: an M-sized issue resolves to a model matching the dept
       if (suffix) assert.equal(suffix, p.efforts.M, `${target}: resolved M model ${mChoice.model} must match efforts.M (${p.efforts.M})`);
     }
   }
-  // Gemini defaults specifically: M starts with medium, fallback high; L keeps xhigh first; lander is light.
+  // Gemini defaults specifically: M starts with medium, fallback high; L keeps xhigh first; setup is light.
   for (const target of ["agy", "agy:gemini"]) {
     const p = resolveProvider({ providers: {} }, target);
     assert.deepEqual(modelChoice({ labels: ["Size:M"] }, p, full).models, ["gemini-4-neon-medium", "gemini-4-neon-high"], target);
     assert.deepEqual(modelChoice({ labels: [] }, p, full).models, ["gemini-4-neon-medium", "gemini-4-neon-high"], target);
     assert.equal(modelChoice({ labels: ["Size:L"] }, p, full).model, "gemini-4-neon-xhigh", target);
     assert.equal(modelChoice({ labels: ["Size:L"] }, p, full).effort, "xhigh", target);
-    assert.equal(modelForRole(p, "lander"), "gemini-4-carbon-low", target);
+    assert.equal(modelForRole(p, "setup"), "gemini-4-carbon-low", target);
   }
   const cg = resolveProvider({ providers: {} }, "agy:claude-gpt");
   assert.deepEqual(modelChoice({ labels: ["Size:M"] }, cg, full).models, ["claude-sonnet-5-5-medium", "claude-sonnet-5-5-high"]);
-  assert.equal(modelForRole(cg, "lander"), "claude-sonnet-5-5-low");
+  assert.equal(modelForRole(cg, "setup"), "claude-sonnet-5-5-low");
 });
 
 test("agyEffortProblem: flags --effort with depth-suffixed models and allows clean configs", async () => {

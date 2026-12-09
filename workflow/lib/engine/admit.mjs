@@ -17,7 +17,7 @@ import { listBindings } from "./implementers.mjs";
 
 // Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the implementer cap is
 // dispatch.maxImplementers and the other roles take these kit defaults.
-export const DEFAULT_CAPACITY = { planner: 2, verifier: 3, reviewer: 4, lander: 1, setup: 1 };
+export const DEFAULT_CAPACITY = { planner: 2, verifier: 3, reviewer: 4, setup: 1 };
 // The roles that start work on an issue (dependencies, deferrals and no-new-work drain apply to them).
 const STARTS_WORK = ["implementer", "planner"];
 // A new-issue start (not a turn of a bound implementer, a PR-attached run, or a continuation of in-flight work).
@@ -35,7 +35,7 @@ export function jobProblems(job) {
   if (job.issue != null && !(job.issue > 0)) p.push("issue: a number");
   if (job.pr != null && !(job.pr > 0)) p.push("pr: a number");
   if (!job.issue && !job.pr && job.role !== "setup") p.push("an issue or a PR is required");
-  if (["lander", "verifier", "reviewer"].includes(job.role) && !job.pr) p.push(`the ${job.role} works on a PR: pr is required`);
+  if (["verifier", "reviewer"].includes(job.role) && !job.pr) p.push(`the ${job.role} works on a PR: pr is required`);
   return p;
 }
 
@@ -100,12 +100,10 @@ export function admit(job, ctx) {
   // passes providerStatus. A named provider must be one the role allows (unless forced, or pinned: a bound implementer
   // keeps the model it started with, so a profile change affects new issues only) and is never swapped; without one,
   // the first available in the role's list wins. --force ignores quota, never a pause.
-  const allowed = role === "lander" && job.escalated
-    ? [...new Set([...roleProviders(config, "implementer"), ...roleProviders(config, "lander")])]
-    : roleProviders(config, role);
+  const allowed = roleProviders(config, role);
   const pauseOf = (t) => ctx.paused?.providers?.[t] ?? ctx.paused?.providers?.[parseTarget(t).provider] ?? null;
   const statusOf = (t) => {
-    const status = ctx.providerStatus?.(t, { role, land: role === "lander", startWork: role === "implementer" && isNewWork(job) });
+    const status = ctx.providerStatus?.(t, { role, startWork: role === "implementer" && isNewWork(job) });
     return force && !status?.hard ? { available: true } : status ?? { available: true };
   };
   let provider = null;
@@ -140,10 +138,6 @@ export function admit(job, ctx) {
         const choice = modelChoice(ctx.issue || {}, p, config.labels || [], job.effort ?? "");
         model = job.model ?? choice.model ?? "";
         thinking = choice.effort || "";
-      } else if (role === "lander" && job.escalated) {
-        const choice = modelChoice(ctx.issue || {}, p, config.labels || [], job.effort ?? "");
-        model = job.model ?? choice.model ?? "";
-        thinking = job.effort === null ? "" : (job.effort || choice.effort || "");
       } else {
         model = job.model ?? modelForRole(p, role);
         thinking = effortForRole(p, role, job.effort ?? "");

@@ -87,7 +87,7 @@ export function syncNativeStatus(config, gh, issues) {
 
 // The engine wrote Blocked only for a published failed/needs-user report of these roles; a label a person added has no
 // such run, and is left alone.
-const BLOCKING_ROLES = new Set(["implementer", "planner", "lander"]);
+const BLOCKING_ROLES = new Set(["implementer", "planner"]);
 const blockingTime = (r) => Date.parse(r.times?.published ?? r.times?.ended ?? r.times?.updated ?? "") || 0;
 
 // The runs that blocked an issue, judged from the start of the current Blocked period: the latest run that

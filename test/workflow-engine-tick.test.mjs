@@ -13,7 +13,7 @@ import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { pause as pauseCmd, resume as resumeCmd } from "../workflow/lib/config/commands.mjs";
 import { requeueStoppedRuns } from "../workflow/lib/engine/control.mjs";
-import { archiveAgents } from "../workflow/lib/engine/landing.mjs";
+import { archiveAgents } from "../workflow/lib/engine/merge.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as signals from "../workflow/lib/engine/signals.mjs";
@@ -65,7 +65,6 @@ test("backend: the interface is checked; labels, title and agent status mapping"
   assert.equal(runTitle(r), "Verifier");
   assert.equal(runTitle({ ...r, role: "implementer" }), "Implementer");
   assert.equal(runTitle({ ...r, role: "implementer", phase: "revise", attempt: 2 }), "Implementer · revise · attempt 2");
-  assert.equal(runTitle({ role: "lander", ref: { pr: 198 } }), "Lander · PR #198");
   assert.equal(runTitle({ role: "planner", ref: { issue: 88 } }), "Planner");
   assert.equal(workspaceTitle({ issue: 12, pr: 30, title: "Add export" }), "#12 Add export");
   assert.equal(workspaceTitle({ pr: 198, title: "Release 0.7.0" }), "PR #198 Release 0.7.0");
@@ -386,7 +385,7 @@ test("tick: one engine at a time (the lease); a dead holder's lease is taken ove
   assert.equal(acquireLease(dir, { now: now + LEASE_MS + 1, host: "h3", pid: 1, alive: () => true }).ok, true);
 });
 
-test("tick: an approval lands the PR, feedback revises it, a reply resumes a Blocked issue; one job per signal", async (t) => {
+test("tick: an approval starts no agent (the engine merges), feedback revises the PR, a reply resumes a Blocked issue; one job per signal", async (t) => {
   const HEAD = "a".repeat(40);
   const marker = (at, m) => ({ at, body: `<!-- apm:${m} -->\n[claude] ready`, login: "alice", bot: false });
   const pr = (number, issueNo, items) => ({ number, title: `PR ${number}`, isDraft: false, author: { login: "bot" }, headRefName: `agent/issue-${issueNo}`, baseRefName: "main", isCrossRepository: false, headRefOid: HEAD, labels: [{ name: "PendingReview" }], comments: items, reviewItems: [], headAt: "2026-12-06T08:00:00Z", complete: true });
@@ -401,34 +400,33 @@ test("tick: an approval lands the PR, feedback revises it, a reply resumes a Blo
   engine.config = { ...config, dispatch: { ...config.dispatch, maxImplementers: 5 } };
   const t1 = await tick(engine);
   assert.deepEqual(t1.signalJobs, [
-    { role: "lander", phase: null, issue: 12, pr: 30 },
     { role: "implementer", phase: "revise", issue: 13, pr: 31 },
     { role: "implementer", phase: "implement", issue: 14, pr: null },
   ]);
   const started = t1.started.map((s) => [s.job.role, s.job.phase ?? null, s.job.pr ?? s.job.issue]);
-  assert.ok(started.some(([role, , n]) => role === "lander" && n === 30), JSON.stringify(started));
+  assert.ok(!started.some(([role, , n]) => role !== "verifier" && n === 30), JSON.stringify(started));
   assert.ok(started.some(([role, phase, n]) => role === "implementer" && phase === "revise" && n === 31));
   // The signals still show on the next tick, but their runs took them: nothing new starts for them.
   for (const s of t1.started) mem.finish(s.run, "still working");
   advance(30_000);
   const t2 = await tick(engine);
   assert.deepEqual(t2.signalJobs, []);
-  assert.ok(runs.listRuns(dir).filter((r) => r.role === "lander").length === 1);
+  assert.ok(runs.listRuns(dir).every((r) => r.ref?.pr !== 30 || r.role === "verifier"));
 });
 
-test("tick: queued jobs of closed work start nothing and are dropped; a v1 lander finds its issue's open PR (A12)", async (t) => {
+test("tick: queued jobs of closed work start nothing and are dropped; a PR role queued by issue finds its open PR (A12)", async (t) => {
   const openPr = { number: 70, title: "PR 70", isDraft: false, author: { login: "bot" }, headRefName: "agent/issue-7", baseRefName: "main", isCrossRepository: false, headRefOid: "a".repeat(40), labels: [{ name: "PendingReview" }], comments: [], reviewItems: [], complete: true };
   const { dir, engine, built, advance } = setup(t, { issues: [issue(7, ["Working"])], prs: [openPr] });
   engine.config = { ...config, dispatch: { ...config.dispatch, maxImplementers: 3 } };
   enqueueJobs(dir, [
     { role: "implementer", issue: 64, phase: "implement", continuation: true },
-    { role: "lander", issue: 43, phase: "land", continuation: true },
-    { role: "lander", issue: 7, phase: "land", continuation: true },
+    { role: "verifier", issue: 43, continuation: true },
+    { role: "verifier", issue: 7, continuation: true },
   ], engine.now());
   const t1 = await tick(engine);
   assert.deepEqual(t1.errors, []);
-  // Only the open work starts: #7's lander on its PR (and PR 70's verifier, from the PendingReview rule).
-  assert.deepEqual(t1.started.map((s) => [s.job.role, s.job.pr]).sort(), [["lander", 70], ["verifier", 70]]);
+  // Only the open work starts: #7's verifier on its PR (the PendingReview rule then has nothing to add).
+  assert.deepEqual(t1.started.map((s) => [s.job.role, s.job.pr]).sort(), [["verifier", 70]]);
   assert.ok(built.every((b) => b.job.issue === 7));
   assert.deepEqual(readQueue(dir).map((q) => q.reasons[0].split(" (")[0]).sort(), ["#43 has no open PR", "#64 is not open"]);
   advance(GONE_GRACE_MS);
@@ -489,9 +487,8 @@ test("tick: a Working issue without a run takes no slot; it is adopted as a lost
   assert.equal(decisions.openDecisions(dir).length, 1);
 });
 
-test("closed work: a live verifier and lander on a merged PR are stopped after the grace, releasing lock and workspace (live acceptance)", async () => {
+test("closed work: a live verifier on a merged PR is stopped after the grace, releasing its workspace (live acceptance)", async () => {
   const { stopClosedWork } = await import("../workflow/lib/engine/tick.mjs");
-  const { activeLocks, takeLock } = await import("../workflow/lib/mergelock.mjs");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-gone-"));
   let clock = Date.parse("2026-12-06T14:44:00Z");
   const archived = [];
@@ -516,31 +513,24 @@ test("closed work: a live verifier and lander on a merged PR are stopped after t
     return r.run;
   };
   const verifier = mk("verifier", { issue: 183, pr: 186 }, "v1", "ws-183");
-  const lander = mk("lander", { issue: 183, pr: 186 }, "l1", "ws-186");
   const live = mk("implementer", { issue: 7, pr: null }, "i1", "ws-7");
-  takeLock(dir, { pr: 186, now: clock });
-  assert.equal(activeLocks(dir, clock).length, 1);
   const snap = (at) => ({ at: new Date(at).toISOString(), issues: [issue(7, ["Working"])], prs: [] });
   assert.deepEqual(await stopClosedWork(engine, snap(clock), runs.listRuns(dir)), []);
   assert.ok(runs.readRun(dir, verifier).goneAt);
-  assert.ok(runs.readRun(dir, lander).goneAt);
   clock += GONE_GRACE_MS;
   const out = await stopClosedWork(engine, snap(clock), runs.listRuns(dir));
-  assert.deepEqual(out.map((x) => x.run).sort(), [verifier, lander].sort());
+  assert.deepEqual(out.map((x) => x.run), [verifier]);
   assert.equal(runs.readRun(dir, verifier).state, "cancelled");
   assert.match(runs.readRun(dir, verifier).note, /PR #186 is not open/);
-  assert.equal(runs.readRun(dir, lander).state, "cancelled");
-  assert.match(runs.readRun(dir, lander).note, /PR #186 is not open/);
-  assert.deepEqual([...archived].sort(), ["l1", "v1"]);
-  assert.deepEqual([...archivedWorkspaces].sort(), ["ws-183", "ws-186"]);
-  assert.deepEqual(activeLocks(dir, clock), []);
+  assert.deepEqual(archived, ["v1"]);
+  assert.deepEqual(archivedWorkspaces, ["ws-183"]);
   assert.equal(runs.readRun(dir, live).state, "running");
 });
 
 test("fill: a job queued before the snapshot whose PR has merged waits, then is dropped, and never starts (live acceptance)", async (t) => {
   const { dir, engine, built, advance } = setup(t, { prs: [] });
-  // The maintainer approved release PR 198 and the engine queued a lander; the PR merged before the lander started.
-  enqueueJobs(dir, [{ role: "lander", issue: null, pr: 198, cause: "signal:pr-198" }], engine.now());
+  // The engine queued a verifier for release PR 198; the PR merged before the verifier started.
+  enqueueJobs(dir, [{ role: "verifier", issue: null, pr: 198, cause: "pending-review" }], engine.now());
   advance(30_000);
   const t1 = await tick(engine);
   assert.equal(built.length, 0);
@@ -1374,163 +1364,6 @@ test("a quota rejection during Create suspends and auto-resumes the same run ide
   assert.equal(runs.listRuns(dir).length, 1);
 });
 
-test("tick: light-tier lander escalate opens a maintainer-only agent-create decision and starts on approval (#227)", async (t) => {
-  const { dir, mem, engine, built, advance } = setup(t, { issues: [issue(12, ["PendingReview", "Size:L"])], prs: [bare(30, 12)] });
-  engine.config = { ...config, dispatch: { ...config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: { implementer: ["claude"], lander: ["codex"] }, maxImplementers: 2 } };
-  const t0 = Date.parse("2026-12-06T09:00:00Z");
-  const impl1 = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: null, role: "implementer", phase: "implement", provider: "claude", model: "sonnet", thinking: "medium", run: "i1" }, t0), t0);
-  runs.transition(dir, impl1.run, "cancelled", { routed: { at: new Date(t0).toISOString(), next: "none" } }, t0);
-  const impl2 = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "implementer", phase: "revise", provider: "claude", model: "opus", thinking: "high", run: "i2" }, t0 + 60_000), t0 + 60_000);
-  runs.transition(dir, impl2.run, "cancelled", { routed: { at: new Date(t0 + 60_000).toISOString(), next: "none" } }, t0 + 60_000);
-  const orphan = runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "implementer", phase: "revise", startedBy: { kind: "orphan" }, run: "iorph" }, t0 + 120_000);
-  orphan.state = "lost";
-  orphan.routed = { at: new Date(t0 + 120_000).toISOString(), next: "decision" };
-  runs.createRun(dir, orphan, t0 + 120_000);
-
-  enqueueJobs(dir, [{ role: "lander", issue: 12, pr: 30, cause: "approved" }], engine.now());
-  const t1 = await tick(engine);
-  assert.deepEqual(t1.errors, []);
-  const firstRunId = t1.started[0].run;
-
-  // Light-tier lander hits a rebase conflict it cannot resolve mechanically and reports `escalate`.
-  mem.finish(firstRunId, report({ role: "lander", issue: 12, pr: 30, status: "escalate", next: "escalate", summary: "7 files conflicted on rebase" }));
-  advance(30_000);
-  const t2 = await tick(engine);
-  assert.deepEqual(t2.errors, []);
-  assert.equal(runs.readRun(dir, firstRunId).routed.next, "decision");
-  assert.equal(t2.started.length, 0);
-  const open = decisions.openDecisions(dir);
-  assert.equal(open.length, 1);
-  assert.equal(open[0].maintainerOnly, true);
-  assert.equal(open[0].reasonCode, "escalated-lander");
-
-  decisions.decide(dir, open[0].id, "approve-escalated-lander", { by: "alice" });
-  advance(30_000);
-  const t3 = await tick(engine);
-  assert.equal(t3.started.length, 1);
-  const escRun = runs.readRun(dir, t3.started[0].run);
-  assert.equal(escRun.role, "lander");
-  assert.equal(escRun.escalated, true);
-  assert.equal(escRun.attempt, 2);
-  assert.equal(escRun.provider, "claude");
-  assert.equal(escRun.model, "opus");
-  assert.equal(escRun.thinking, "high");
-  assert.equal(built.at(-1).job.escalated, true);
-});
-
-test("tick: lander escalate falls back to implementer modelChoice for stand-alone PRs, issue labels without a run, and disallowed prior provider (#227)", async (t) => {
-  {
-    const standalone = { number: 99, title: "Stand-alone PR", isDraft: false, author: { login: "alice" }, headRefName: "feat/x", baseRefName: "main", isCrossRepository: false, headRefOid: "e".repeat(40), labels: [], comments: [], reviewItems: [], complete: true };
-    const { dir, mem, engine, advance } = setup(t, { issues: [], prs: [standalone] });
-    enqueueJobs(dir, [{ role: "lander", issue: null, pr: 99, cause: "approved" }], engine.now());
-    const t1 = await tick(engine);
-    const first = t1.started[0].run;
-    mem.finish(first, report({ role: "lander", issue: null, pr: 99, status: "escalate", next: "escalate", summary: "6 conflicted files" }));
-    advance(30_000);
-    await tick(engine);
-    decisions.decide(dir, decisions.openDecisions(dir)[0].id, "approve-escalated-lander", { by: "alice" });
-    advance(30_000);
-    const t2 = await tick(engine);
-    assert.equal(t2.started.length, 1);
-    const esc = runs.readRun(dir, t2.started[0].run);
-    assert.equal(esc.escalated, true);
-    assert.equal(esc.provider, "claude");
-    assert.equal(esc.model, "sonnet");
-    assert.equal(esc.thinking, "medium");
-    assert.equal(esc.attempt, 2);
-  }
-  {
-    const { dir, mem, engine, advance } = setup(t, { issues: [issue(25, ["PendingReview", "Size:L"])], prs: [bare(50, 25)] });
-    enqueueJobs(dir, [{ role: "lander", issue: 25, pr: 50, cause: "approved" }], engine.now());
-    const first = (await tick(engine)).started[0].run;
-    mem.finish(first, report({ role: "lander", issue: 25, pr: 50, status: "escalate", next: "escalate", summary: "8 conflicted files" }));
-    advance(30_000);
-    await tick(engine);
-    decisions.decide(dir, decisions.openDecisions(dir)[0].id, "approve-escalated-lander", { by: "alice" });
-    advance(30_000);
-    const t2 = await tick(engine);
-    const esc = runs.readRun(dir, t2.started[0].run);
-    assert.equal(esc.escalated, true);
-    assert.equal(esc.provider, "claude");
-    assert.equal(esc.model, "opus");
-    assert.equal(esc.thinking, "high");
-  }
-  {
-    const { dir, mem, engine, advance } = setup(t, { issues: [issue(26, ["PendingReview", "Size:L"])], prs: [bare(51, 26)] });
-    const t0 = Date.parse("2026-12-06T09:00:00Z");
-    const oldImpl = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 26, pr: 51, role: "implementer", provider: "agy", model: "gemini-4-neon-high", thinking: "high", run: "iold" }, t0), t0);
-    runs.transition(dir, oldImpl.run, "cancelled", { routed: { at: new Date(t0).toISOString(), next: "none" } }, t0);
-    enqueueJobs(dir, [{ role: "lander", issue: 26, pr: 51, cause: "approved" }], engine.now());
-    const first = (await tick(engine)).started[0].run;
-    mem.finish(first, report({ role: "lander", issue: 26, pr: 51, status: "escalate", next: "escalate", summary: "6 conflicted files" }));
-    advance(30_000);
-    await tick(engine);
-    decisions.decide(dir, decisions.openDecisions(dir)[0].id, "approve-escalated-lander", { by: "alice" });
-    advance(30_000);
-    const t2 = await tick(engine);
-    assert.equal(t2.started.length, 1);
-    const esc = runs.readRun(dir, t2.started[0].run);
-    assert.equal(esc.escalated, true);
-    assert.equal(esc.provider, "claude");
-    assert.equal(esc.model, "opus");
-    assert.equal(esc.thinking, "high");
-  }
-  // 4. Fallback without a prior implementer run respects multi-provider quota/pause fallback in admit().
-  {
-    const standalone = { number: 100, title: "Stand-alone PR", isDraft: false, author: { login: "alice" }, headRefName: "feat/y", baseRefName: "main", isCrossRepository: false, headRefOid: "f".repeat(40), labels: [], comments: [], reviewItems: [], complete: true };
-    const { dir, mem, engine, advance } = setup(t, { issues: [], prs: [standalone] });
-    engine.config = { ...config, dispatch: { ...config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: { implementer: ["claude", "codex"], lander: ["codex"] } } };
-    engine.providerStatus = (target) => (target === "claude" ? { available: false, detail: "over quota" } : { available: true });
-    enqueueJobs(dir, [{ role: "lander", issue: null, pr: 100, cause: "approved" }], engine.now());
-    const first = (await tick(engine)).started[0].run;
-    mem.finish(first, report({ role: "lander", issue: null, pr: 100, status: "escalate", next: "escalate", summary: "6 conflicted files" }));
-    advance(30_000);
-    await tick(engine);
-    decisions.decide(dir, decisions.openDecisions(dir)[0].id, "approve-escalated-lander", { by: "alice" });
-    advance(30_000);
-    const t2 = await tick(engine);
-    assert.equal(t2.started.length, 1);
-    const esc = runs.readRun(dir, t2.started[0].run);
-    assert.equal(esc.escalated, true);
-    assert.equal(esc.provider, "codex", "falls back to next available implementer provider when first is unavailable");
-  }
-});
-
-test("control: retryRun and requeueStoppedRuns preserve escalated lander target, and escalate without PR opens a decision (#227)", async (t) => {
-  const { retryRun } = await import("../workflow/lib/engine/control.mjs");
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(30, ["PendingReview", "Size:L"])], prs: [bare(60, 30)] });
-  const t0 = engine.now();
-  const esc = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 30, pr: 60, role: "lander", attempt: 2, escalated: true, provider: "claude", model: "opus", thinking: "high", run: "lesc" }, t0), t0);
-  runs.transition(dir, esc.run, "failed", { note: "start failed" }, t0);
-  const retriedJob = retryRun(dir, esc.run, { by: "alice", now: t0 });
-  assert.equal(retriedJob.escalated, true);
-  assert.equal(retriedJob.provider, "claude");
-  assert.equal(retriedJob.model, "opus");
-  assert.equal(retriedJob.effort, "high");
-
-  // Hard-off stop + requeueStoppedRuns preserves escalated target from the run record without modifying STOPPED_RUN.
-  const esc2 = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 30, pr: 61, role: "lander", attempt: 2, escalated: true, provider: "claude", model: "opus", thinking: "high", run: "lesc2" }, t0), t0);
-  runs.transition(dir, esc2.run, "cancelled", { note: "hard off" }, t0);
-  const { queued } = requeueStoppedRuns(dir, [{ run: "lesc2", role: "lander", phase: "land", issue: 30, pr: 61, attempt: 2, provider: "claude", agentId: null, backendKind: null }], { by: "alice", now: t0 });
-  assert.equal(queued.length, 1);
-  assert.equal(queued[0].escalated, true);
-  assert.equal(queued[0].provider, "claude");
-  assert.equal(queued[0].model, "opus");
-  assert.equal(queued[0].effort, "high");
-
-  // Escalate report with no PR raises a decision instead of dropping silently.
-  const noPr = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 30, pr: null, role: "lander", run: "lnopr" }, t0), t0);
-  runs.transition(dir, noPr.run, "starting", {}, t0);
-  runs.transition(dir, noPr.run, "ended", {}, t0);
-  runs.transition(dir, noPr.run, "reported", { result: { v: 1, role: "lander", issue: 30, pr: null, status: "escalate", next: "escalate", needs: null, summary: "no pr" } }, t0);
-  advance(30_000);
-  await tick(engine);
-  assert.equal(runs.readRun(dir, "lnopr").routed.next, "decision");
-  assert.ok(decisions.openDecisions(dir).some((d) => d.run === "lnopr"));
-  void mem;
-
-});
-
 test("tick: failing gh keeps exit code and redacted stderr without repeating query text", async (t) => {
   const { makeGh } = await import("../workflow/lib/github.mjs");
   const { formatEngineStatus } = await import("../workflow/lib/engine/cli.mjs");
@@ -1550,7 +1383,7 @@ test("tick: failing gh keeps exit code and redacted stderr without repeating que
   assert.match(statusOut, /exit 1/);
 });
 
-test("pause --no-new blocks new issues and Backlog promotion while allowing revise, verifier, lander and continuations (#219)", async (t) => {
+test("pause --no-new blocks new issues and Backlog promotion while allowing revise, verifier and continuations (#219)", async (t) => {
   const { admit, runtimeGates } = await import("../workflow/lib/engine/admit.mjs");
   const { pause } = await import("../workflow/lib/config/commands.mjs");
   const { dir, mem, engine, advance } = setup(t, {
@@ -1577,7 +1410,7 @@ test("pause --no-new blocks new issues and Backlog promotion while allowing revi
   assert.equal(gates.paused.all, null);
   assert.match(gates.paused.noNew, /wind down, by alice/);
 
-  // Direct admission checks: new implementer/planner blocked; revise, verifier, lander, continuation allowed.
+  // Direct admission checks: new implementer/planner blocked; revise, verifier, continuation allowed.
   const baseCtx = { config: engine.config, now: engine.now(), activeRuns: [], active: {}, ...gates, issue: null, openIssues: new Set([10, 11, 12]), providerStatus: null };
   assert.equal(admit({ role: "implementer", issue: 10, phase: "implement" }, baseCtx).ok, false);
   assert.match(admit({ role: "implementer", issue: 10, phase: "implement" }, baseCtx).reasons[0], /^paused \(no new work\):/);
@@ -1585,10 +1418,9 @@ test("pause --no-new blocks new issues and Backlog promotion while allowing revi
   assert.equal(admit({ role: "implementer", issue: 12, pr: 50, phase: "revise" }, baseCtx).ok, true);
   assert.equal(admit({ role: "implementer", issue: 12, phase: "implement", continuation: true }, baseCtx).ok, true);
   assert.equal(admit({ role: "verifier", issue: 12, pr: 50 }, baseCtx).ok, true);
-  assert.equal(admit({ role: "lander", issue: 12, pr: 50 }, baseCtx).ok, true);
 
-  // Tick with store + queued verifier and lander: new PendingPick #10 and Backlog #11 do not start/promote,
-  // while queued in-flight verifier and lander start normally.
+  // Tick with store + a queued verifier: new PendingPick #10 and Backlog #11 do not start/promote, while the queued
+  // in-flight verifier starts normally.
   const promoted = [];
   const eng = {
     ...engine,
@@ -1597,11 +1429,10 @@ test("pause --no-new blocks new issues and Backlog promotion while allowing revi
   };
   enqueueJobs(dir, [
     { role: "verifier", issue: 12, pr: 50 },
-    { role: "lander", issue: 12, pr: 50 },
   ], engine.now());
   advance(1000);
   const t1 = await tick(eng);
-  assert.deepEqual(t1.started.map((s) => `${s.job.role}:${s.job.pr ?? s.job.issue}`).sort(), ["lander:50", "verifier:50"]);
+  assert.deepEqual(t1.started.map((s) => `${s.job.role}:${s.job.pr ?? s.job.issue}`).sort(), ["verifier:50"]);
   assert.equal(t1.started.some((s) => s.job.issue === 10), false, "new PendingPick issue #10 must not start");
   assert.deepEqual(t1.promoted, [], "Backlog promotion must be blocked under --no-new");
   assert.deepEqual(promoted, []);

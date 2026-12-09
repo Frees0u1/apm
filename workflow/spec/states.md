@@ -16,7 +16,7 @@ Every **open** issue carries exactly one state label. A **closed** issue carries
 | `PendingReview` | A PR waits for approval, or a merged change is being verified | The implementing agent |
 | `Blocked` | Waiting on a maintainer's input: a decision, a definition, access, configuration | Anyone, with a blocker comment (section 4) |
 
-Pull requests carry at most one of `Working`, `PendingDesign`, `PendingReview`, `Blocked` (set via `apm-flow pr-label <pr> <state|none>`), and none once merged or closed. A `Blocked` issue's open PR is labeled `Blocked` too (`apm-flow pr-label <pr> Blocked`), and the board shows a `Blocked` PR in `Working`, not `Pending merge` (even if approved). The board also treats an open PR as blocked, label or not, when an issue it links to is `Blocked`, and shows an approved PR queued behind another landing's merge lock on the same base with a "Queued" chip. When the maintainer unblocks the issue, the engine sends a revise turn to the issue's bound implementer session, whose first step moves the open PR from `Blocked` to `Working` (`apm-flow pr-label <pr> Working`), and back to `PendingReview` / `PendingDesign` when it hands back; `apm-flow audit` and `apm-flow labels check` report an open PR still labeled `Blocked` while its issue is not. Next to its state, an open PR may carry one verdict label, `Verdict:Pass` or `Verdict:Fail`: the verifier's verdict on its current head, set by the workflow and cleared when the head moves ([report.md](report.md#verdict-labels)).
+Pull requests carry at most one of `Working`, `PendingDesign`, `PendingReview`, `Blocked` (set via `apm-flow pr-label <pr> <state|none>`), and none once merged or closed. A `Blocked` issue's open PR is labeled `Blocked` too (`apm-flow pr-label <pr> Blocked`), and the board shows a `Blocked` PR in `Working`, not `Pending merge` (even if approved). The board also treats an open PR as blocked, label or not, when an issue it links to is `Blocked`. When the maintainer unblocks the issue, the engine sends a revise turn to the issue's bound implementer session, whose first step moves the open PR from `Blocked` to `Working` (`apm-flow pr-label <pr> Working`), and back to `PendingReview` / `PendingDesign` when it hands back; `apm-flow audit` and `apm-flow labels check` report an open PR still labeled `Blocked` while its issue is not. Next to its state, an open PR may carry one verdict label, `Verdict:Pass` or `Verdict:Fail`: the verifier's verdict on its current head, set by the workflow and cleared when the head moves ([report.md](report.md#verdict-labels)).
 
 **The review request.** An agent names the first maintainer as reviewer when it creates a PR, draft or not (`gh pr create --reviewer <login>`), and checks that GitHub recorded it (`reviewRequests`). If not, it requests it through `POST repos/{owner}/{repo}/pulls/<pr>/requested_reviewers` and puts any refusal from GitHub in the PR body. GitHub never accepts a PR's author as its reviewer, so a PR opened under the maintainer's own login (`identity: human`) has no request, and the maintainer approves with `/approve`. The request does not make a PR ready: CI, `PendingReview` and the `apm:awaiting-approval` marker still decide that. A maintainer's review removes their request, so whenever a PR waits on them again (`apm:awaiting-approval` or `apm:design-review`) the agent restores a missing one (`ensureReviewer` in [`ops.mjs`](../lib/ops.mjs) is the check).
 
@@ -49,12 +49,12 @@ stateDiagram-v2
 | `Backlog` → `PendingPick` on its own | engine, overseer | engine Backlog step (`backlog.promote` event) or `apm-flow promote <n>`, which posts `apm:promoted` (section 1.1) |
 | → `Working` | implementer | add `Working`, remove every other state; a revise moves its PR to `Working` too |
 | `Working` → `PendingDesign` | design agent | after updating the draft PR description per [design-review.md](design-review.md) and posting `apm:design-review` |
-| `Working` → `PendingReview` | implementer | after pushing the PR head and posting `apm:awaiting-approval`; GitHub CI judges on the PR and the branch ruleset blocks merging red. The same after a revise, for the issue and the PR (a revised design draft posts `apm:design-review` and goes back to `PendingDesign` instead). As a safety net, the overseer moves both after a verifier `pass`. Until then the PR is labeled `Working` and is not listed for the maintainer's review (the board lists it once it carries `Verdict:Pass`, a verifier pass on its current head); if its agent dies there, the issue stays `Working` and the engine's run timeout recovers it like any stalled run |
+| `Working` → `PendingReview` | implementer | after pushing the PR head and posting `apm:awaiting-approval`; GitHub CI judges on the PR, and the engine merges no head whose checks are red. The same after a revise, for the issue and the PR (a revised design draft posts `apm:design-review` and goes back to `PendingDesign` instead). As a safety net, the overseer moves both after a verifier `pass`. Until then the PR is labeled `Working` and is not listed for the maintainer's review (the board lists it once it carries `Verdict:Pass`, a verifier pass on its current head); if its agent dies there, the issue stays `Working` and the engine's run timeout recovers it like any stalled run |
 | any → `Blocked` | anyone | **first** post a blocker comment, then swap the label (`apm-flow issue-state <n> Blocked`), and label its open PR `Blocked` (`apm-flow pr-label <pr> Blocked`) so the board shows it in `Working`, not `Pending merge` |
 | `Blocked` → resume | engine | a maintainer replied after the newest `apm:blocked`: the engine sends the issue's bound implementer its next turn (implement without a PR, revise with one), and lifts a stall; revise moves the open PR off `Blocked` first (`apm-flow pr-label <pr> Working`) |
 | `Blocked` → resume | engine | a maintainer replied after the newest `apm:needs-user` (an agent's phase marker): as above |
 | `/reject` on a PR | maintainer, overseer | close the PR, delete the branch, issue to `Triage` (the maintainer decides what next) |
-| close | lander | remove every state label |
+| close | engine | after its merge: close the issue, remove every state label ([merge.md](merge.md) section 3) |
 
 **On the board.** The Tasks tab moves an issue only along this diagram, plus three steps: any state to `Blocked` (with the blocker comment, section 4), `PendingReview` to `Triage` (as `/reject` does), and `Blocked` to `PendingPick` (marking an unblocked issue ready for the engine). An issue with no state can go to `Backlog`, `Triage`, `PendingPick` or `Blocked`. Moves to or from a state label outside these seven are not restricted, and a repository whose state labels do not include all seven moves freely. `PendingDesign` shows inside the `Working` column, so the board does not offer `Working` → `PendingDesign` (the design agent sets it); Move still offers `PendingDesign` → `Working`. The server checks the step on the issue's current labels, except for an issue with two state labels, which the move repairs. **Reply & unblock** moves to `board.unblockTo` as configured, without this check. Each card in a kit-workflow state also shows a one-click primary button (**Ready** for no state/`Triage`/`Backlog`/unblocked `Blocked` → `PendingPick`, **Start now** for `PendingPick` via `apm-flow admit` + `apm-flow start implementer <n>` — switching to **Open agent** when an active implementer run is already in the engine snapshot, or opening a confirmation dialog to jump to the agent's conversation when `admit` finds it already running, **Open agent** for `Working`, **Review design** for `PendingDesign`, **Review** for `PendingReview`, **Answer** for `Blocked` with something waiting), never setting `Working` or `PendingReview` by hand; custom states and custom workflows show no primary button. Code: `canMove`, `moveRefusal` in `shared/contracts.ts`, and `issuePrimaryAction` in `shared/cards.ts`.
 
@@ -84,9 +84,9 @@ An agent comment starts with a marker: an HTML comment on the first line. A comm
 |---|---|---|---|
 | `<!-- apm:plan -->` | implementer | yes | The plan before implementation |
 | `<!-- apm:design-review -->` | design agent | yes | The draft PR is ready for design review ([design-review.md](design-review.md)) |
-| `<!-- apm:awaiting-approval -->` | implementer, or a lander that changed the PR after approval | yes | The PR is ready; approve, comment or `/reject` |
+| `<!-- apm:awaiting-approval -->` | implementer | yes | The PR is ready; approve, comment or `/reject` |
 | `<!-- apm:needs-user -->` | implementer, engine | yes | Stuck mid-phase; the next reply resumes that phase |
-| `<!-- apm:done -->` | lander | yes | Merged and cleaned up ([landing.md](landing.md)) |
+| `<!-- apm:done -->` | engine | yes | Merged and cleaned up ([merge.md](merge.md)) |
 | `<!-- apm:rejected -->` | maintainer, overseer | yes | Closed after `/reject` |
 | `<!-- apm:blocked -->` | people, overseer, planner, the board | no | Manual block before work started |
 | `<!-- apm:promoted -->` | engine, overseer (`apm-flow promote`) | no | Picked from `Backlog` on its own; the line gives the rank inputs |
@@ -109,8 +109,8 @@ Comments by anyone else (bots, strangers on a public repository, agents) are nev
 | Signal (newest maintainer input after the newest phase marker) | Action |
 |---|---|
 | `/reject` anywhere in a comment | `reject` |
-| an **Approve** review on the head commit (section 3.1) | `land` |
-| on a PR whose author is a maintainer (GitHub forbids self-approval): a comment that is exactly `/approve`, newer than the head commit | `land` |
+| an **Approve** review on the head commit (section 3.1) | `approve` |
+| on a PR whose author is a maintainer (GitHub forbids self-approval): a comment that is exactly `/approve`, newer than the head commit | `approve` |
 | a draft PR whose newest phase marker is `apm:design-review` is no longer a draft | `design-ok`, implement on the same PR |
 | any other text, a Request changes review, an inline comment | `revise` |
 
@@ -120,16 +120,11 @@ A `/approve` older than the head commit is stale. It is ignored, and a new `/app
 
 An approval covers the commit it was given on: an Approve review the commit GitHub records for it, a `/approve` the head commit it is newer than. An Approve review on an older commit than the head is stale like an old `/approve`: neither approval nor feedback. Its text is not acted on either, since approval text is mostly assent; a change request on a moved head is a comment or a Request changes review. A review GitHub reports without a commit counts as stale. Code: `userSignal` in [`protocol.mjs`](../lib/protocol.mjs), and the board's Pending merge column.
 
-Only two changes keep an approval, and only the lander makes them, right before merging ([landing.md](landing.md)); what an approval authorizes is [landing.md section 4](landing.md):
-
-- rebasing the approved commits onto the default branch;
-- resolving the conflicts of that rebase without changing behavior: both sides' changes kept, nothing else edited.
-
-Any other change after an approval needs a new one. That includes a fix for a check the rebase broke, a review finding, and a conflict whose resolution changes behavior. The agent pushes the change, lists it in an `<!-- apm:awaiting-approval -->` comment (a phase marker, so the old approval no longer counts either way), and the PR goes back through verification and approval. A conflict it cannot resolve without a decision ends in `needs-user`.
+Approval is strict: it covers exactly that commit, and no change keeps it. Any new head (a catch-up merge after a refused merge, a CI fix, a review finding) needs a new approval; nothing carries over. The engine merges only the approved head ([merge.md](merge.md)); what an approval authorizes is [merge.md section 4](merge.md). After a change the implementer pushes, lists it in an `<!-- apm:awaiting-approval -->` comment (a phase marker), and the PR goes back through verification and approval. A conflict it cannot resolve without a decision ends in `needs-user`.
 
 ### 3.2 Acting on signals: the engine
 
-The engine reads the signals above from its snapshot every tick (`maintainerJobs` in [`engine/tick.mjs`](../lib/engine/tick.mjs)): `land` starts a lander, `revise` and `design-ok` an implementer phase, and a maintainer's reply on a `Blocked` issue resumes it. A signal is acted on once: a run of the same role on the same target admitted after the signal's time covers it, so no acknowledgement is written. A maintainer or the overseer keeps the engine away from an issue or PR with a runtime `hold` (`apm-flow hold <n> --reason <text> [--for <dur>]`, lifted by `apm-flow hold release <n>`); `apm-flow runtime ls` lists every entry with its expiry. For a persistent, GitHub-visible takeover without CLI holds, add the `Manual` mode label (on the issue or its PR, or with the board card's one-click **Take over manually** / **Hand back to APM** toggle): the engine never auto-promotes, auto-implements, auto-revises, auto-verifies or auto-lands a `Manual` item (or a PR linked to a `Manual` issue), cancels any active non-forced run on it, and `admit()` refuses automatic jobs with `manual: #<n> is managed manually` unless `--force` is passed explicitly (for example `apm-flow start verifier <pr> --force`). When the engine cannot settle something by its rules, it raises a decision request and sends it to the overseer ([engine.md](engine.md#overseer)).
+The engine reads the signals above from its snapshot every tick (`maintainerJobs` in [`engine/tick.mjs`](../lib/engine/tick.mjs)): `approve` starts no agent (the engine's merge step reads the approval, [merge.md](merge.md)), `revise` and `design-ok` an implementer turn, and a maintainer's reply on a `Blocked` issue resumes it. A signal is acted on once: a run of the same role on the same target admitted after the signal's time covers it, so no acknowledgement is written. A maintainer or the overseer keeps the engine away from an issue or PR with a runtime `hold` (`apm-flow hold <n> --reason <text> [--for <dur>]`, lifted by `apm-flow hold release <n>`); `apm-flow runtime ls` lists every entry with its expiry. For a persistent, GitHub-visible takeover without CLI holds, add the `Manual` mode label (on the issue or its PR, or with the board card's one-click **Take over manually** / **Hand back to APM** toggle): the engine never auto-promotes, auto-implements, auto-revises, auto-verifies or auto-merges a `Manual` item (or a PR linked to a `Manual` issue), cancels any active non-forced run on it, and `admit()` refuses automatic jobs with `manual: #<n> is managed manually` unless `--force` is passed explicitly (for example `apm-flow start verifier <pr> --force`). When the engine cannot settle something by its rules, it raises a decision request and sends it to the overseer ([engine.md](engine.md#overseer)).
 
 ### 3.3 Read by the board
 
@@ -156,24 +151,23 @@ An agent stuck mid-phase writes `<!-- apm:needs-user -->` instead, with the same
 
 ## 5. Agent hand-back
 
-Every agent run ends with the report envelope defined in [report.md](report.md): one `apm-report` block with `role`, `status` and `next` from closed lists. The issue state after an implementer or lander run follows its `status`:
+Every agent run ends with the report envelope defined in [report.md](report.md): one `apm-report` block with `role`, `status` and `next` from closed lists. The issue state after an implementer run follows its `status`:
 
 | `status` | Issue state afterwards |
 |---|---|
 | `awaiting-approval`, `split` | `PendingReview` |
 | `design-review` | `PendingDesign` |
-| `done` | closed, no state |
-| `needs-user`, `failed`, or no valid report | `Blocked`, except that an issue the land run's merge closed stays closed without a state ([landing.md](landing.md) §2) |
+| `needs-user`, `failed`, or no valid report | `Blocked` |
 
-An implementer's session stays bound to its issue through every hand-back, until the issue is closed: each follow-up (a verifier fail, a red CI, a maintainer comment) is a new turn of the same session, on the same model ([engine.md](engine.md#implementer-binding)). Reviewer findings and a failed merge are not routed to it yet: the lander still rebases and pushes the branch at landing time ([landing.md](landing.md)). A `failed` implementer report or a missing report stalls the issue instead of starting another agent; the maintainer's next comment on the issue or its PR, whatever its label, lifts the stall (a label change alone does not). After `split`, the parent is a tracker: once it has no open PR, its session is archived and the binding removed.
+After the engine merges the PR, the issue is closed without a state ([merge.md](merge.md) section 3).
+
+An implementer's session stays bound to its issue through every hand-back, until the issue is closed: each follow-up (a verifier fail, a red CI, a maintainer comment) is a new turn of the same session, on the same model ([engine.md](engine.md#implementer-binding)). A merge GitHub refused comes back to it as a `sync-main` turn with GitHub's words ([merge.md](merge.md)); reviewer findings are not routed to it yet. A `failed` implementer report or a missing report stalls the issue instead of starting another agent; the maintainer's next comment on the issue or its PR, whatever its label, lifts the stall (a label change alone does not). After `split`, the parent is a tracker: once it has no open PR, its session is archived and the binding removed.
 
 ## 6. Branches and worktrees
 
 An implementer works in `<worktreeDir>/issue-<n>` on branch `<branchPrefix><n>` (defaults `.worktrees` and `agent/issue-`). The branch name is how a PR maps back to its issue, so agents never rename it. While a PR is worked on and reviewed, its pushed branch is never rebased or force-pushed: reviewers and the verifier refer to its commits. To catch up with the default branch, merge it.
 
-A ready, approved, same-repository PR targeting the default branch without an issue branch enters the land queue by PR number. The lander follows [the stand-alone landing flow](landing.md#stand-alone-approved-prs).
-
-The one exception is landing. Every PR is rebased onto the default branch right before it merges, and pushed with `--force-with-lease` against the approved commit, so the push fails if anything else arrived. The rebased head is what the tests ran on and what is merged ([landing.md](landing.md)).
+There is no exception: the engine squash-merges the approved head as it is, pinned with `--match-head-commit` ([merge.md](merge.md)). A ready, approved, same-repository PR targeting the default branch without an issue branch is merged by the same gate; when GitHub refuses it, it goes to `Blocked` for the maintainer.
 
 ## 7. Agent prefix
 

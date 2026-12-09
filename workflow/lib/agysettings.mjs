@@ -24,7 +24,7 @@ import { stateDir } from "./state.mjs";
 export const AGY_SETTINGS_PATH = ".github/apm/agy-settings.json";
 const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "gitcommon", "test", "setup", "deploy"];
 // Every role an agy run can have: a file without one would stop that run only once it starts.
-export const AGY_ROLES = ["implementer", "lander", "verifier", "reviewer", "planner"];
+export const AGY_ROLES = ["implementer", "verifier", "reviewer", "planner"];
 
 // The repository's additions when it has the file, else the kit's rules alone. { file, source: "repository" } or
 // { file: null, source: "kit", text } (the kit's rules are generated, not a file).

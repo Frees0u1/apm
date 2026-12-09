@@ -10,6 +10,7 @@
 //   queue.json        jobs routing made that could not start yet (tick.mjs): retried on every tick
 //   implementers/     one binding per issue: its implementer session, inbox and budgets (implementers.mjs)
 //   stalls.json       stall facts the engine recorded (stalls.mjs)
+//   merges.json       the engine's merges in flight: intent, backoff, a head GitHub refused (merge.mjs)
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -23,8 +24,8 @@ export const DECISIONS = "decisions";
 export const SNAPSHOT = "snapshot.json";
 export const ENGINE = "engine.json";
 export const QUEUE = "queue.json";
-// Everything the engine owns (implementers/ and stalls.json: implementers.mjs, stalls.mjs).
-export const ENGINE_FILES = [RUNS, EVENTS, SIGNALS, DECISIONS, SNAPSHOT, ENGINE, QUEUE, "implementers", "stalls.json"];
+// Everything the engine owns (implementers/, stalls.json, merges.json: implementers.mjs, stalls.mjs, merge.mjs).
+export const ENGINE_FILES = [RUNS, EVENTS, SIGNALS, DECISIONS, SNAPSHOT, ENGINE, QUEUE, "implementers", "stalls.json", "merges.json"];
 
 export { readJson, writeJson };
 

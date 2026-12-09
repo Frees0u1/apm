@@ -49,7 +49,7 @@ commands:
   # No other agent runs it. Empty means nothing. The cache stays in the (git-ignored) .apm/ of the worktree, because a
   # provider sandbox refuses writes to ~/.npm.
   setup: npm ci --cache .apm/npm-cache
-  # For a separate deploy flow; landing never runs it (workflow/spec/landing.md). Empty means none.
+  # For a separate deploy flow; the engine's merge never runs it (workflow/spec/merge.md). Empty means none.
   deploy: ""
 
 # Design skills recommended for Design work: one primary that leads, and up to two secondary ones for a second
@@ -93,14 +93,14 @@ review:
 # Model tiers (suggested; copy what you want into your local profile): `apm-flow model <issue|role>` prints the
 # model an agent starts with. Built in for claude: tiers light/standard/deep = haiku/sonnet/opus, models
 # {S: standard, M: [standard, deep], L: deep, Design: deep, default: M}, efforts {M: medium, ...}, roles
-# {verifier: standard, lander: light}. Size picks the implementer model list, efforts the depth; unsized work runs
+# {verifier: standard}. Size picks the implementer model list, efforts the depth; unsized work runs
 # as M (default: M names that entry), and doctor warns when models.default is deeper than M.
 providers: {}
 #  claude:
 #    tiers: {light: haiku, standard: sonnet, deep: opus}
 #    models: {S: standard, M: standard, Explore: standard, Design: deep, default: M}
 #    efforts: {M: medium}
-#    roles: {verifier: standard, reviewer: standard, planner: deep, lander: light, setup: light}
+#    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
 #    review: {skill: code-review, command: [claude, -p, "--model={model}", "Review {base}...{head}, files {files}, focus {focus}"]}
 #  codex: {}        # list a provider here to make it a reviewer too
 

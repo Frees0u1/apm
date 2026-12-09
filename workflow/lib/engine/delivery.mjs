@@ -6,17 +6,21 @@
 // When neither holds a valid report of the run, the agent is re-asked (backend.send) at most `reasks` times (default 2);
 // after that the run is `no_report`, with the sources checked. The publisher (publisher.mjs) puts the report on GitHub.
 //
-// Also here, the verifier rules: a verifier-specific timeout (config verifier.timeoutMinutes, default 20), and "every
-// PendingReview PR has a verdict for its head or a live verifier run; otherwise the engine queues one" (subject to
-// admit(), like every job).
+// Also here, the verifier rules: a verifier-specific timeout (config verifier.timeoutMinutes, default 20), the CI gate
+// (a verifier starts on a head whose checks are green and whose implementer is not mid-turn; a red head stops a live
+// one), and "every PendingReview PR has a verdict for its head or a live verifier run; otherwise the engine queues one"
+// (subject to admit(), like every job).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { hasManualLabel } from "../protocol.mjs";
+import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { extractReport, FENCE, reportText } from "../report.mjs";
 import { verifiedFor, COMPLETED } from "../verdict.mjs";
 import { assistantQuotaRejection, clearQuotaRejection, deliverMessage, messageId, quotaRejection, suspendRun } from "./recovery.mjs";
-import { ACTIVE_STATES, OPEN_STATES, transition, updateRun } from "./runs.mjs";
+import { readBinding } from "./implementers.mjs";
+import { ACTIVE_STATES, hasHandle, OPEN_STATES, transition, updateRun } from "./runs.mjs";
+import { ciState } from "./snapshot.mjs";
+import { appendEvent } from "./store.mjs";
 
 export const OUTBOX = path.join(".apm", "outbox");
 export const outboxDir = (cwd, run) => path.join(cwd, OUTBOX, run);
@@ -215,6 +219,48 @@ export async function verifierTimeouts(engine, runs) {
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
+// Why a verifier may not start on PR `prNumber` now (docs/architecture-v3 section 3), or null: { red: true, why } when
+// the head's checks failed (the implementer fixes them first; no verifier on that head), { why } while they run or while
+// the issue's implementer is in a turn (its handover is not final). A PR the snapshot does not show is left to admit().
+export function verifierHold(engine, snap, prNumber) {
+  const pr = snap?.prs?.find((p) => p.number === prNumber);
+  if (!pr) return null;
+  const head = String(pr.headRefOid ?? "").slice(0, 12);
+  const ci = ciState(pr);
+  if (ci === "red") return { red: true, why: `CI is red on head ${head}` };
+  if (ci === "pending") return { why: `CI is still running on head ${head}` };
+  const issue = engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null;
+  const turn = issue && engine.dir ? readBinding(engine.dir, issue)?.turn : null;
+  if (turn) return { why: `the implementer of #${issue} is in a ${turn.kind} turn` };
+  return null;
+}
+
+// A live verifier on a head whose checks turned red is stopped: its verdict could not merge that head, and the
+// implementer's ci-fix makes a new one. The agent is archived and the run cancelled.
+export async function stopRedVerifiers(engine, snap, runs) {
+  if (!snap) return [];
+  const now = engine.now();
+  const out = [];
+  for (const r of runs.filter((x) => x.role === "verifier" && [...ACTIVE_STATES, "suspended"].includes(x.state) && x.ref?.pr)) {
+    const pr = snap.prs.find((p) => p.number === r.ref.pr);
+    if (!pr || (r.targetHead && r.targetHead !== pr.headRefOid) || ciState(pr) !== "red") continue;
+    const reason = `CI is red on head ${String(pr.headRefOid).slice(0, 12)}`;
+    let note = `stopped by the engine: ${reason}`;
+    const backend = engine.backends?.[r.backend?.kind];
+    if (backend && hasHandle(r.backend)) {
+      try {
+        await backend.archive(r.backend);
+      } catch (e) {
+        note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
+      }
+    }
+    transition(engine.dir, r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+    appendEvent(engine.dir, { kind: "run.cancel", run: r.run, by: "engine", reason }, now);
+    out.push({ run: r.run, pr: r.ref.pr, reason });
+  }
+  return out;
+}
+
 // "Every PendingReview PR has a verdict for its head or a live verifier run": verifier jobs for the open, non-draft
 // PRs in PendingReview (the PR's label, or its agent issue's) that have neither. A PR is left alone when:
 //   - a verifier run for it is live or still being delivered (queued .. published);
@@ -232,9 +278,6 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     const issue = n ? (snap.issues || []).find((i) => i.number === n) : null;
     if (hasManualLabel(pr) || (issue && hasManualLabel(issue))) continue;
     if (!names(pr).includes("PendingReview") && !(issue && names(issue).includes("PendingReview"))) continue;
-    // A PR a lander is on is being merged: no new verifier (the lander's rebase pushes a new head).
-    if (runs.some((r) => r.role === "lander" && r.ref?.pr === pr.number && [...ACTIVE_STATES, ...OPEN_STATES].includes(r.state))) continue;
-    if (pending.some((j) => j.role === "lander" && j.pr === pr.number)) continue;
     const mine = runs.filter((r) => r.role === "verifier" && r.ref?.pr === pr.number);
     if (mine.some((r) => [...ACTIVE_STATES, ...OPEN_STATES].includes(r.state))) continue;
     if (mine.some((r) => r.result?.head === pr.headRefOid && COMPLETED.includes(r.result.status))) continue;
@@ -243,6 +286,7 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     if (latest?.routed?.next === "decision" && (!pr.headAt || String(latest.times?.admitted) > pr.headAt)) continue;
     const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
     if (verifiedFor(items, pr.headRefOid, engine.config)) continue;
+    if (verifierHold(engine, snap, pr.number)) continue;
     jobs.push({ role: "verifier", issue: n, pr: pr.number, cause: "pending-review" });
   }
   return jobs;

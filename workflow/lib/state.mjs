@@ -1,6 +1,6 @@
 // Runtime state per repository, outside any checkout: ${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<repo>/.
 // Files: the engine's (engine/store.mjs: runs/, events.jsonl, signals/, decisions/, queue.json, snapshot.json,
-// engine.json, usage.json), overseer.json, preflight.json, report.json, merge-lock.json, logs/. Config and runtime
+// engine.json, usage.json, merges.json), overseer.json, preflight.json, report.json, logs/. Config and runtime
 // entries live in the config directory instead (workflow/spec/config.md).
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";

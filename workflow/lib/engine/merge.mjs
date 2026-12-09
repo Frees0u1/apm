@@ -1,0 +1,432 @@
+// The engine merge (docs/architecture-v3 section 8, spec: workflow/spec/merge.md). The engine process is the only
+// merger: no agent runs `gh pr merge` or the merge API (Tier 0, rules.mjs). A PR merges when all of these hold on its
+// current head, checked by the engine itself and never by a GitHub setting:
+//   - a maintainer approved exactly that commit (an Approve review whose commit is the head and no later change request
+//     on it, or the approve command after the head commit on a PR a maintainer opened): strict approval, a new head
+//     needs a new approval;
+//   - the verifier passed that head, or no verifier verdict exists for it (the maintainer approved anyway); a Fail or a
+//     needs-user verdict on the head holds it;
+//   - every check on the head is green (snapshot ciState); pending checks wait, red ones are the implementer's ci-fix.
+// Then `gh pr merge <pr> --squash --match-head-commit <head>` with the App identity, and the cleanup: remote branch,
+// issue closed and its state labels cleared, verifier memory collected, the implementer's agents and workspace archived,
+// the binding removed, one `merged` event. A refused merge (a conflict, a branch GitHub wants up to date) goes to the
+// issue's implementer as a sync-main event with GitHub's own words; a stand-alone PR goes to Blocked. A head that moved
+// is not merged: it is verified and approved anew. A rate limit or a network error backs off.
+//
+//   merges.json  { v: 1, prs: { "<pr>": { pr, issue, head, branch, base, state, attempts, until, error, facts, at } } }
+//   state: merging (intent written before `gh pr merge`), merged (cleanup under way), waiting (backing off after a
+//   transient error), refused (GitHub refused this head; not tried again on it)
+import fs from "node:fs";
+import path from "node:path";
+import { isTracked, memoryFile } from "../config.mjs";
+import { collectProposals } from "../memory.mjs";
+import { hasManualLabel, isMaintainer, issueFromBranch, marker, STATES } from "../protocol.mjs";
+import { latestReport } from "../report.mjs";
+import { verifiedFor } from "../verdict.mjs";
+import { runtimeGates } from "./admit.mjs";
+import { postEvent, readBinding, unbind } from "./implementers.mjs";
+import { listRuns, ownsTarget, updateRun } from "./runs.mjs";
+import { enqueue } from "./signals.mjs";
+import { ciState, isRateLimitError } from "./snapshot.mjs";
+import { recordStall } from "./stalls.mjs";
+import { appendEvent, locked, readEvents, readJson, writeJson } from "./store.mjs";
+
+export const MERGES = "merges.json";
+// Transient failures in a row before the merge is recorded as a stall (it keeps backing off).
+export const MERGE_ATTEMPTS = 5;
+// Ticks a merge whose outcome GitHub does not show yet is looked at again before it counts as not merged.
+export const MERGE_CHECKS = 3;
+const BACKOFF_MAX_MS = 15 * 60_000;
+const MUTEX = "merges.lock";
+const names = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
+const short = (sha) => String(sha ?? "").slice(0, 12);
+const firstLine = (e) => String(e?.message || e).split("\n")[0];
+
+const file = (dir) => path.join(dir, MERGES);
+export const readMerges = (dir) => readJson(file(dir), { v: 1, prs: {} }).prs || {};
+export const readMerge = (dir, pr) => readMerges(dir)[String(pr)] ?? null;
+// Edits one PR's record under the mutex: fn(record | null) returns the next record, or null to remove it.
+export function editMerge(dir, pr, fn) {
+  return locked(dir, MUTEX, () => {
+    const prs = readMerges(dir);
+    const next = fn(prs[String(pr)] ? structuredClone(prs[String(pr)]) : null);
+    if (next) prs[String(pr)] = next;
+    else delete prs[String(pr)];
+    writeJson(file(dir), { v: 1, prs });
+    return next;
+  });
+}
+
+// The maintainer's approval of the PR's current head: { by, sha, at } or null. An Approve review counts on the commit it
+// was given on; a later change request by a maintainer on the same commit takes it back. On a PR a maintainer opened
+// (GitHub does not let them approve it), the approve command posted after the head commit counts.
+export function approvalOf(pr, config) {
+  const head = pr?.headRefOid;
+  const maintainers = config?.maintainers ?? [];
+  if (!head) return null;
+  const byAt = (a, b) => String(a.at).localeCompare(String(b.at));
+  const last = (pr.reviewItems || []).filter((r) => (r.approved || r.changes) && r.commit === head && isMaintainer(r.login, maintainers)).sort(byAt).at(-1);
+  if (last) return last.approved ? { by: last.login, sha: head, at: last.at } : null;
+  if (!isMaintainer(pr.author?.login, maintainers) || !pr.headAt) return null;
+  const command = (config.approveCommand || "/approve").toLowerCase();
+  const said = (pr.comments || []).filter((c) => !c.bot && isMaintainer(c.login, maintainers) && String(c.body || "").trim().toLowerCase() === command && c.at > pr.headAt).sort(byAt).at(-1);
+  return said ? { by: said.login, sha: head, at: said.at } : null;
+}
+
+// The PR's issue (from its branch) in the snapshot, or null; and its number even when the issue is not open.
+const issueNumberOf = (pr, config) => (config?.branchPrefix ? issueFromBranch(config.branchPrefix, pr.headRefName) : null);
+
+// Whether the engine merges this PR now: { ok: true, approval, verdict } | { ok: false, wait?: true, why }.
+// items: the PR's comment items (the verifier reports); snap: for the issue and the default branch.
+export function mergeGate(pr, { config, snap = null, items = pr?.comments || [] }) {
+  const no = (why, wait = false) => ({ ok: false, ...(wait ? { wait: true } : {}), why });
+  if (!pr?.headRefOid) return no("no head");
+  if (pr.isDraft) return no("draft");
+  if (pr.isCrossRepository) return no("a fork's PR");
+  if (snap?.defaultBranch && pr.baseRefName && pr.baseRefName !== snap.defaultBranch) return no(`targets ${pr.baseRefName}, not ${snap.defaultBranch}`);
+  const n = issueNumberOf(pr, config);
+  const issue = n ? (snap?.issues || []).find((i) => i.number === n) ?? null : null;
+  if (hasManualLabel(pr) || hasManualLabel(issue)) return no("managed manually");
+  if (names(pr).includes("Blocked") || names(issue).includes("Blocked")) return no("Blocked");
+  if (names(pr).includes("Working") || names(issue).includes("Working")) return no("still Working");
+  const approval = approvalOf(pr, config);
+  if (!approval) return no(`no maintainer approval of head ${short(pr.headRefOid)}`);
+  const verdict = verifiedFor(items, pr.headRefOid, config);
+  if (verdict === "fail") return no(`the verifier failed head ${short(pr.headRefOid)}`);
+  if (verdict === "needs-user") return no("the verifier asked the maintainer");
+  const ci = ciState(pr);
+  if (ci === "red") return no(`checks failed on head ${short(pr.headRefOid)}`);
+  if (ci === "pending") return no("checks pending", true);
+  return { ok: true, approval, verdict: verdict ?? "approved without a verdict" };
+}
+
+// The gh layer that merges (the App identity), resolved once per call.
+async function mergerOf(engine) {
+  const g = typeof engine.mergeGh === "function" ? await engine.mergeGh() : engine.mergeGh;
+  if (!g) throw new Error("no GitHub identity to merge with");
+  return g;
+}
+
+// The facts of a merged PR from gh: { merged, sha, base, files } (merged false while it is open or closed unmerged).
+// `gh pr view --json files` stops at 100 files; a larger PR's files come from the paginated REST list.
+export function ghMergedFacts(gh) {
+  return (pr) => {
+    const p = gh.json("pr", "view", String(pr), "--json", "state,mergeCommit,baseRefName,files,changedFiles");
+    let files = (p.files || []).map((f) => f.path);
+    if (p.state === "MERGED" && p.changedFiles > files.length) {
+      const pages = gh.json("api", `repos/{owner}/{repo}/pulls/${pr}/files?per_page=100`, "--paginate", "--slurp") || [];
+      files = pages.flat().map((f) => f.filename);
+    }
+    return { merged: p.state === "MERGED", sha: p.mergeCommit?.oid ?? null, base: p.baseRefName ?? null, files };
+  };
+}
+const factsOf = async (engine, gh, pr) => (engine.mergedFacts ? engine.mergedFacts(pr) : ghMergedFacts(gh)(pr));
+
+// How a failed `gh pr merge` is handled: "transient" (rate limit, network: back off), "moved" (the head is no longer
+// the approved one: nothing to do, the new head is verified and approved anew) or "refused" (GitHub refused this head).
+export function mergeFailure(error) {
+  const text = String(error?.stderr || error?.message || error || "");
+  if (isRateLimitError(error) || /ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|timed? ?out|connection (?:reset|refused)|could not resolve|HTTP 5\d\d|\b50[234]\b|Bad Gateway|Service Unavailable/i.test(text)) return "transient";
+  if (/head branch was modified|match-head-commit|expected head|head (?:sha|commit) (?:does not|didn't) match/i.test(text)) return "moved";
+  return "refused";
+}
+
+// The archives of a merged or closed issue: the agents of its (or its PR's) runs that are no longer live (a live run is
+// left alone: the engine reconciles it as usual), then the issue's workspace once none of its runs is live. Returns the
+// archived run ids; one failing archive does not stop the others.
+export async function archiveAgents(engine, { issue = null, pr = null }) {
+  const out = [];
+  const spaces = new Map();
+  const live = new Set();
+  const runs = listRuns(engine.dir);
+  const ownedAgents = new Set(runs.filter(ownsTarget).map((run) => run.backend?.agentId).filter(Boolean));
+  const archivedAgents = new Set();
+  for (const r of runs) {
+    const mine = (issue && r.ref?.issue === issue) || (pr && r.ref?.pr === pr);
+    if (!mine) continue;
+    if (ownsTarget(r)) {
+      if (r.backend?.workspaceId) live.add(r.backend.workspaceId);
+      continue;
+    }
+    if (r.archived || !r.backend?.agentId || ownedAgents.has(r.backend.agentId)) continue;
+    const backend = engine.backends?.[r.backend.kind];
+    if (!backend) continue;
+    try {
+      if (!archivedAgents.has(r.backend.agentId)) await backend.archive(r.backend);
+      archivedAgents.add(r.backend.agentId);
+      updateRun(engine.dir, r.run, { archived: new Date(engine.now()).toISOString() }, engine.now());
+      out.push(r.run);
+      if (r.backend.workspaceId) spaces.set(r.backend.workspaceId, backend);
+    } catch {
+      // left for the maintainer; never stops the cleanup
+    }
+  }
+  for (const [id, backend] of spaces) {
+    if (live.has(id) || typeof backend.archiveWorkspace !== "function") continue;
+    try {
+      await backend.archiveWorkspace(id);
+    } catch {
+      // only leaves the workspace listed
+    }
+  }
+  return out;
+}
+
+// Retires an issue's implementer binding: its agents and workspace archived (the bound session too, when no run
+// archived it), the binding removed. Returns the archived run ids.
+export async function retireBinding(engine, issue, pr, why) {
+  const b = readBinding(engine.dir, issue);
+  const archived = await archiveAgents(engine, { issue, pr: pr ?? b?.pr ?? null });
+  const backend = engine.backends?.[b?.agent?.kind];
+  if (backend && b?.agent?.agentId && !archived.length) {
+    try {
+      await backend.archive(b.agent);
+    } catch {}
+  }
+  if (b) unbind(engine.dir, issue, engine.now(), why);
+  return archived;
+}
+
+// One `merged` event { repo, pr, issue, base, sha, files } and its signal, once per PR and merged commit: the only hook
+// for anything that follows a merge (a deploy); nothing in the kit consumes it.
+export function recordMerged(engine, { pr, issue, facts }) {
+  const now = engine.now();
+  if (readEvents(engine.dir, { kind: "merged" }).some((e) => e.pr === pr && e.sha === facts.sha)) return false;
+  appendEvent(engine.dir, { kind: "merged", repo: engine.repo ?? null, pr, issue, base: facts.base, sha: facts.sha, files: facts.files || [] }, now);
+  enqueue(engine.dir, { key: `merged:pr-${pr}`, kind: "merged", text: `PR #${pr}${issue ? ` (#${issue})` : ""} merged into ${facts.base} at ${short(facts.sha)}`, ref: { issue, pr } }, now);
+  return true;
+}
+
+// The verifier's lessons from its latest report on the PR, into a local (untracked) verifier memory that exists. A
+// tracked memory changes only through a PR, so the engine leaves it alone.
+export function collectMemory(engine, items) {
+  const rel = engine.config?.verifierMemory;
+  const root = engine.config?.root;
+  if (!rel || !root) return { added: 0, skipped: "no verifier memory configured" };
+  const target = memoryFile(root, rel);
+  if (!fs.existsSync(target)) return { added: 0, skipped: "no verifier memory file" };
+  if (target === path.join(root, rel) && isTracked(root, rel)) return { added: 0, skipped: "the memory is tracked: it changes through a PR" };
+  const { text, added } = collectProposals(fs.readFileSync(target, "utf8"), latestReport(items, engine.config));
+  if (added.length) fs.writeFileSync(target, text);
+  return { added: added.length };
+}
+
+// The cleanup after GitHub merged the PR; every step is tried once, a failure is a leftover named in the event and the
+// signal, never a reason to undo or retry the merge.
+async function cleanUp(engine, gh, rec, facts) {
+  const leftovers = [];
+  const step = async (what, fn) => {
+    try {
+      await fn();
+    } catch (e) {
+      leftovers.push(`${what}: ${firstLine(e)}`);
+    }
+  };
+  if (rec.branch && !rec.crossRepository) {
+    await step(`delete branch ${rec.branch}`, () => {
+      try {
+        gh.gh("api", "-X", "DELETE", `repos/{owner}/{repo}/git/refs/heads/${rec.branch}`);
+      } catch (e) {
+        if (!/Reference does not exist|Not Found|HTTP 404|HTTP 422/i.test(firstLine(e))) throw e;
+      }
+    });
+  }
+  if (rec.issue) {
+    await step(`close issue #${rec.issue}`, () => {
+      const i = gh.json("api", `repos/{owner}/{repo}/issues/${rec.issue}`);
+      if (i?.state === "open") {
+        gh.comment(rec.issue, `${marker("done")}\nMerged in PR #${rec.pr} at ${facts.sha ?? "(unknown)"} by the APM engine.`);
+        gh.gh("issue", "close", String(rec.issue));
+      }
+      gh.setState(rec.issue, STATES, null);
+    });
+  }
+  await step(`clear the state of PR #${rec.pr}`, () => gh.setState(rec.pr, STATES, null));
+  let memory = null;
+  await step("collect verifier memory", () => {
+    memory = collectMemory(engine, gh.issueItems(rec.pr));
+  });
+  let archived = [];
+  await step("archive agents", async () => {
+    archived = rec.issue ? await retireBinding(engine, rec.issue, rec.pr, `PR #${rec.pr} merged`) : await archiveAgents(engine, { pr: rec.pr });
+  });
+  return { leftovers, memory, archived };
+}
+
+// Finishes a merge GitHub reports done (or may: the outcome of `merging` is checked): the cleanup, the event, the
+// record removed. Returns the outcome.
+async function finish(engine, gh, rec) {
+  const now = engine.now();
+  let facts = rec.facts ?? null;
+  if (!facts) {
+    facts = await factsOf(engine, gh, rec.pr);
+    if (!facts?.merged) {
+      // GitHub may not show the merge yet (API lag); after MERGE_CHECKS looks, the intent is dropped and the gate
+      // decides again.
+      const checks = (rec.checks ?? 0) + 1;
+      if (checks < MERGE_CHECKS) {
+        editMerge(engine.dir, rec.pr, (r) => (r ? { ...r, checks } : null));
+        return { pr: rec.pr, state: "checking" };
+      }
+      editMerge(engine.dir, rec.pr, () => null);
+      appendEvent(engine.dir, { kind: "merge.unknown", pr: rec.pr, head: rec.head }, now);
+      return { pr: rec.pr, state: "not-merged" };
+    }
+    editMerge(engine.dir, rec.pr, (r) => ({ ...(r ?? rec), state: "merged", facts }));
+  }
+  const { leftovers, memory, archived } = await cleanUp(engine, gh, rec, facts);
+  recordMerged(engine, { pr: rec.pr, issue: rec.issue ?? null, facts });
+  appendEvent(engine.dir, { kind: "merge.done", pr: rec.pr, issue: rec.issue ?? null, sha: facts.sha, leftovers, memory, archived }, now);
+  if (leftovers.length) enqueue(engine.dir, { key: `merge:pr-${rec.pr}:leftovers`, kind: "engine", text: `PR #${rec.pr} merged; cleanup left: ${leftovers.join("; ")}`, ref: { issue: rec.issue ?? null, pr: rec.pr } }, now);
+  editMerge(engine.dir, rec.pr, () => null);
+  return { pr: rec.pr, issue: rec.issue ?? null, state: "merged", sha: facts.sha, leftovers, archived };
+}
+
+// A failed `gh pr merge`, by mergeFailure(): backs off, drops the intent, or routes GitHub's refusal (raw text) to the
+// issue's implementer as a sync-main event about this head; a stand-alone PR goes to Blocked for the maintainer.
+async function failed(engine, gh, rec, error) {
+  const now = engine.now();
+  const raw = String(error?.stderr || error?.message || error).trim();
+  const kind = mergeFailure(error);
+  appendEvent(engine.dir, { kind: "merge.failed", pr: rec.pr, head: rec.head, failure: kind, error: firstLine(raw) }, now);
+  if (kind === "moved") {
+    editMerge(engine.dir, rec.pr, () => null);
+    return { pr: rec.pr, state: "moved", error: firstLine(raw) };
+  }
+  if (kind === "transient") {
+    const attempts = (rec.attempts ?? 0) + 1;
+    const until = new Date(now + Math.min(BACKOFF_MAX_MS, 60_000 * 2 ** (attempts - 1))).toISOString();
+    editMerge(engine.dir, rec.pr, (r) => ({ ...(r ?? rec), state: "waiting", attempts, until, error: firstLine(raw) }));
+    if (attempts === MERGE_ATTEMPTS) recordStall(engine.dir, { key: `merge:${rec.pr}`, kind: "merge", issue: rec.issue ?? null, pr: rec.pr, reason: `the merge of PR #${rec.pr} failed ${attempts} times in a row: ${firstLine(raw)}` }, now);
+    return { pr: rec.pr, state: "waiting", attempts, until, error: firstLine(raw) };
+  }
+  editMerge(engine.dir, rec.pr, (r) => ({ ...(r ?? rec), state: "refused", error: raw, at: new Date(now).toISOString() }));
+  if (rec.issue) {
+    postEvent(engine.dir, rec.issue, {
+      key: `sync-main:${rec.head}`, kind: "sync-main", head: rec.head, source: "engine", pr: rec.pr,
+      text: `The engine could not merge PR #${rec.pr} at head ${short(rec.head)}. GitHub said:\n\n${raw}\n\nBring the branch up to date with ${rec.base ?? "the default branch"} (merge it in and resolve any conflict; never rebase or force-push), run the tests, push, and hand back awaiting-approval: the new head is verified and approved anew.`,
+    }, now);
+    return { pr: rec.pr, issue: rec.issue, state: "refused", routed: "sync-main", error: firstLine(raw) };
+  }
+  try {
+    gh.setState(rec.pr, STATES, "Blocked");
+    gh.comment(rec.pr, `${marker("blocked")}\n**Reason**\n\nThe APM engine could not merge this PR at ${short(rec.head)}. GitHub said:\n\n${raw}\n\n**Needed**\n\nUpdate the branch or the repository settings, then approve the new head (or run \`apm-flow merge ${rec.pr}\`).\n`);
+  } catch {
+    // the signal below still tells the maintainer
+  }
+  enqueue(engine.dir, { key: `merge:pr-${rec.pr}:refused@${short(rec.head)}`, kind: "engine", text: `PR #${rec.pr} could not be merged and is Blocked: ${firstLine(raw)}`, ref: { issue: null, pr: rec.pr } }, now);
+  return { pr: rec.pr, state: "refused", routed: "blocked", error: firstLine(raw) };
+}
+
+// Merges one PR whose gate passed (or that a maintainer asked for by hand): the intent first, then `gh pr merge`, then
+// finish() or failed(). pr: the snapshot's (or a live read's) PR.
+export async function mergePr(engine, pr, { gh = null } = {}) {
+  gh ??= await mergerOf(engine);
+  const now = engine.now();
+  const rec = editMerge(engine.dir, pr.number, (r) => ({
+    pr: pr.number, issue: issueNumberOf(pr, engine.config), head: pr.headRefOid, branch: pr.headRefName ?? null, base: pr.baseRefName ?? null,
+    crossRepository: Boolean(pr.isCrossRepository), state: "merging", attempts: r?.head === pr.headRefOid ? r.attempts ?? 0 : 0, at: new Date(now).toISOString(),
+  }));
+  appendEvent(engine.dir, { kind: "merge.start", pr: rec.pr, issue: rec.issue, head: rec.head }, now);
+  try {
+    gh.gh("pr", "merge", String(rec.pr), "--squash", "--match-head-commit", rec.head);
+  } catch (error) {
+    // gh may fail after GitHub merged (a local step, a lost reply): the PR's state decides.
+    let merged = null;
+    try {
+      merged = await factsOf(engine, gh, rec.pr);
+    } catch {}
+    if (merged?.merged) {
+      editMerge(engine.dir, rec.pr, (r) => ({ ...(r ?? rec), state: "merged", facts: merged }));
+      return finish(engine, gh, { ...rec, facts: merged });
+    }
+    return failed(engine, gh, rec, error);
+  }
+  return finish(engine, gh, rec);
+}
+
+// The tick's merge step. First the merges a tick left unfinished (an intent whose outcome is unknown, a cleanup cut
+// short), then at most one PR whose gate passes: GitHub settles one merge before the next PR is judged against the new
+// default branch. Nothing merges while a dispatch-wide pause holds, or for a held PR or issue. Returns the outcomes,
+// with the PRs that wait (checks pending, backing off).
+export async function mergeStep(engine, snap) {
+  if (!snap || !engine.mergeGh || engine.dryRun) return [];
+  const gates = runtimeGates(engine.store ?? null);
+  if (gates.paused.all) return [];
+  const now = engine.now();
+  const out = [];
+  let gh = null;
+  const merger = async () => (gh ??= await mergerOf(engine));
+  for (const rec of Object.values(readMerges(engine.dir))) {
+    if (rec.state === "merging" || rec.state === "merged") out.push(await finish(engine, await merger(), rec));
+  }
+  const open = new Set(snap.prs.map((p) => p.number));
+  // A refused or waiting record of a PR that is gone, or whose head moved, has nothing left to say.
+  for (const rec of Object.values(readMerges(engine.dir))) {
+    const pr = snap.prs.find((p) => p.number === rec.pr);
+    if (["refused", "waiting"].includes(rec.state) && (!open.has(rec.pr) || pr?.headRefOid !== rec.head)) editMerge(engine.dir, rec.pr, () => null);
+  }
+  if (out.some((o) => o.state === "merged")) return out;
+  const held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
+  for (const pr of snap.prs) {
+    if (held.has(pr.number) || held.has(issueNumberOf(pr, engine.config))) continue;
+    const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
+    const gate = mergeGate(pr, { config: engine.config, snap, items });
+    if (!gate.ok) {
+      if (gate.wait) out.push({ pr: pr.number, state: "waiting", why: gate.why });
+      continue;
+    }
+    // The issue's implementer is in a turn: it may push a new head, so the merge waits for its handover.
+    const turn = readBinding(engine.dir, issueNumberOf(pr, engine.config))?.turn;
+    if (turn) {
+      out.push({ pr: pr.number, state: "waiting", why: `the implementer is in a ${turn.kind} turn` });
+      continue;
+    }
+    const rec = readMerge(engine.dir, pr.number);
+    if (rec?.state === "refused" && rec.head === pr.headRefOid) continue;
+    if (rec?.state === "waiting" && rec.head === pr.headRefOid && Date.parse(rec.until) > now) {
+      out.push({ pr: pr.number, state: "waiting", why: `backing off until ${rec.until}` });
+      continue;
+    }
+    out.push({ ...(await mergePr(engine, pr, { gh: await merger() })), approvedBy: gate.approval.by, verdict: gate.verdict });
+    break;
+  }
+  return out;
+}
+
+// `apm-flow merge <pr>`: the same gate and merge for one PR, read live from GitHub (gh), by a maintainer or the
+// polish-pr skill in a maintainer's session. A refused head may be tried again by hand. Returns the outcome, or
+// { state: "not-ready", why } when the gate does not pass.
+export async function mergeNow(engine, prNumber, { gh, read = gh }) {
+  const pr = readPr(read, prNumber);
+  if (!pr) return { pr: prNumber, state: "not-ready", why: "not an open PR" };
+  const snap = { defaultBranch: read.defaultBranch?.() ?? null, issues: [] };
+  const n = issueNumberOf(pr, engine.config);
+  if (n) {
+    try {
+      const i = read.json("api", `repos/{owner}/{repo}/issues/${n}`);
+      if (i?.state === "open") snap.issues.push({ number: n, labels: i.labels || [] });
+    } catch {}
+  }
+  const gate = mergeGate(pr, { config: engine.config, snap, items: read.issueItems(prNumber) });
+  if (!gate.ok) return { pr: prNumber, state: "not-ready", why: gate.why };
+  return { ...(await mergePr(engine, pr, { gh })), approvedBy: gate.approval.by, verdict: gate.verdict };
+}
+
+// One open PR from gh in the snapshot's shape (snapshot.mjs normalizePr), or null.
+export function readPr(gh, n) {
+  const p = gh.json("pr", "view", String(n), "--json", "number,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,author,labels,commits,statusCheckRollup");
+  if (!p || p.state !== "OPEN") return null;
+  const items = gh.prItems(n);
+  return {
+    number: p.number, isDraft: p.isDraft, headRefName: p.headRefName, headRefOid: p.headRefOid, baseRefName: p.baseRefName,
+    isCrossRepository: p.isCrossRepository, author: { login: p.author?.login ?? "" }, labels: p.labels || [],
+    headAt: (p.commits || []).at(-1)?.committedDate ?? null,
+    statusCheckRollup: (p.statusCheckRollup || []).map((c) => ({ name: c.name, context: c.context, status: c.status, conclusion: c.conclusion || null, state: c.state })),
+    comments: items.filter((i) => i.approved === undefined),
+    reviewItems: items.filter((i) => i.approved !== undefined),
+  };
+}
+
+// One line per outcome, for the CLI.
+export const describeMerge = (o) => `PR #${o.pr}: ${o.state}${o.sha ? ` at ${short(o.sha)}` : ""}${o.why ? ` (${o.why})` : ""}${o.error ? `: ${o.error}` : ""}${o.leftovers?.length ? `; leftovers: ${o.leftovers.join("; ")}` : ""}`;

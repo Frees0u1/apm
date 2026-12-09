@@ -23,14 +23,13 @@ import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissio
 import { audit, issueState, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
 import { discoverableProviders, parseTarget, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
 import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, isMaintainer, MODEL_ROLES, modelChoice, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
-import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
+import { addEntry, checkMemory, collectProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
 import * as mcp from "../workflow/lib/mcp.mjs";
 import * as repos from "../workflow/lib/repos.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
-import * as mergelock from "../workflow/lib/mergelock.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
 import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
@@ -39,6 +38,7 @@ import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
 import { attentionRuns, cliEngine, formatDecisions, formatEngineStatus, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { botGh } from "../workflow/lib/engine/publisher.mjs";
+import { describeMerge, mergeNow } from "../workflow/lib/engine/merge.mjs";
 import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
 import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
@@ -96,7 +96,7 @@ Setup
   pause [--no-new | --now] [--provider <p>] [--for <dur>|--until <time>] [--reason <text>]
                                             graceful off (drain: live runs finish and report, nothing new starts);
                                             --no-new stops picking new issues from PendingPick/Backlog while letting
-                                            in-flight issues and PRs finish revise, verify and land; --now is hard off
+                                            in-flight issues and PRs finish revise, verify and merge; --now is hard off
                                             (cancel and archive live runs, keeping worktrees and queue); --provider
                                             pauses one provider (admit refuses it and falls back)
   resume [--provider <p>] [--all] [--restart-stopped | --drop-stopped] [--drop <run,...>]
@@ -124,7 +124,7 @@ Setup
                                             inventory MCP servers across APM repositories and providers with auth state
   model [<issue>|<role>] [--provider <name>] [--effort <level>] [--json]
                                             the model to start an agent with: for an issue (its implementer) or
-                                            a role (verifier, reviewer, planner, lander, setup); "(default)" when none.
+                                            a role (verifier, reviewer, planner, setup); "(default)" when none.
                                             Without an argument, the tiers, efforts, permissionMode and roles.
                                             --json includes the resolved effort and permissionMode
   doctor [--json] [--offline]               check every requirement, including the engine's preflight (Paseo version,
@@ -135,7 +135,7 @@ Setup
                                             implement policy (--example)
   permissions path <agy|claude|codex|muse>   locate this repository's local permission profile
   permissions policy [<role>] [--provider <name>] [--cwd <dir>] [--json]
-                                            a role's permission policy (read, review, implement, land, overseer)
+                                            a role's permission policy (read, review, implement, overseer)
                                             compiled for a provider: its capabilities, mode and the settings or
                                             sandbox arguments; without <role>, one line per role. Exit 1 on a problem
   permissions explain <role> '<command>' | <role> --tool <name> [--input <json>] [--provider <name>] [--cwd <dir>] [--json]
@@ -202,17 +202,15 @@ Work
   overseer claim [--id <yours>] [--force] | release <id> | status
                                             refresh (--id), take or release the claim; status names the holder and the
                                             overseer agent the engine briefs
-  merge-lock acquire --pr <n> [--base <branch>] [--timeout <minutes>] | release --pr <n> [--base <branch>] | status
-                                            orders landers on the same base branch (default main): a lander acquires
-                                            before its rebase (waiting for another lander's turn) and releases after
-                                            the merge and its cleanup, or whenever it stops. It never waits for other
-                                            runs. Exit 3 on timeout (default 30); a lock not refreshed for 2 hours is
-                                            ignored
+  merge <pr> [--paseo] [--json]             merge an approved PR the way the engine does: only when a maintainer
+                                            approved its head, no verifier Fail is on it and its checks are green;
+                                            then the cleanup (branch, issue, labels, memory, the merged event; with
+                                            --paseo the issue's agents are archived too). Exit 3 when not ready
   start <role> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>]
         [--force] [--json]
                                             ask the engine to start a run: queues the job, which the engine admits
                                             and starts on its next tick (it starts no process itself). <n> is the
-                                            issue for implementer and planner, the PR for verifier and lander;
+                                            issue for implementer and planner, the PR for verifier;
                                             an implementer with --pr is a revise
   admit --role <role> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>]
         [--force] [--continue] [--json] [--dry-run]
@@ -378,7 +376,7 @@ const FLAGS = {
   "hold ls": { "--json": false },
   "hold list": { "--json": false },
   overseer: { "--force": false, "--id": true },
-  "merge-lock": { "--pr": true, "--base": true, "--timeout": true },
+  merge: { "--paseo": false, "--json": false },
   admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
   decide: { "--note": true, "--by": true },
   "decide list": { "--all": false, "--json": false },
@@ -1223,7 +1221,7 @@ async function main() {
 
     case "model": {
       // The model to start an agent with: by an issue's labels (an implementer, including revise runs), or by role
-      // (verifier, reviewer, planner, lander, setup). Printed as a model id; "" means the provider's or agent's own default.
+      // (verifier, reviewer, planner, setup). Printed as a model id; "" means the provider's or agent's own default.
       const config = loadRepoConfig();
       const json = flag("--json");
       const effortOver = option("--effort", "");
@@ -1389,35 +1387,31 @@ async function main() {
       }
       return fail("overseer start [--force] | checkpoint | claim [--id <yours>] [--force] | release <id> | status");
     }
-    case "merge-lock": {
-      const dir = stateDir(repoRoot());
-      const usageLine = "merge-lock acquire --pr <n> [--base <branch>] [--timeout <minutes>] | release --pr <n> [--base <branch>] | status";
-      const num = (name) => {
-        const v = option(name, null);
-        if (v != null && !/^\d+$/.test(v)) fail(`${name} takes a number\n${usageLine}`);
-        return v == null ? null : Number(v);
-      };
-      const base = option("--base", null) ?? mergelock.defaultBase(repoRoot());
-      if (sub === "status" || !sub) {
-        const locks = mergelock.activeLocks(dir);
-        return console.log(locks.length ? locks.map(mergelock.describeLock).join("\n") : "no landing holds the merge lock");
+    case "merge": {
+      // The engine's merge for one PR, by hand (workflow/spec/merge.md): the same gate (the maintainer approved the
+      // head, no Fail verdict on it, green checks) and the same merge and cleanup, with the bot identity.
+      if (!/^\d+$/.test(sub || "")) fail("merge <pr> [--paseo] [--json]");
+      const { config, gh } = ctx();
+      const dir = stateDir(primaryRoot(config.root));
+      let paseo = null;
+      if (flag("--paseo")) {
+        try {
+          paseo = await connectEngine();
+        } catch (e) {
+          console.error(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
+          return process.exit(1);
+        }
       }
-      const pr = num("--pr");
-      if (!pr) fail(usageLine);
-      if (sub === "release") {
-        const err = mergelock.releaseLock(dir, pr, base);
-        if (err) fail(err);
-        return console.log(`merge lock on ${base} released by PR #${pr}`);
+      let r;
+      try {
+        const engine = cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null });
+        r = await mergeNow(engine, Number(sub), { gh: await botGh(config), read: gh });
+      } finally {
+        await paseo?.close();
       }
-      if (sub === "acquire") {
-        const timeout = Number(option("--timeout", "30"));
-        if (!(timeout > 0)) fail(usageLine);
-        const r = await mergelock.acquire(dir, { pr, base, timeoutMs: timeout * 60_000, log: (l) => console.error(l) });
-        if (r.ok) return console.log(`merge lock on ${base} held by PR #${pr}`);
-        console.error(`still waiting after ${timeout} min: ${mergelock.describeLock(r.other)}. Do not merge; hand back and land later.`);
-        return process.exit(3);
-      }
-      return fail(usageLine);
+      if (flag("--json")) console.log(JSON.stringify(r, null, 2));
+      else console.log(describeMerge(r));
+      return process.exit(r.state === "merged" ? 0 : r.state === "not-ready" ? 3 : 1);
     }
     case "start": {
       const { config } = ctx();
@@ -2049,13 +2043,7 @@ async function main() {
         const n = option("--pr") || option("--issue");
         if (!/^\d+$/.test(n || "")) fail("memory collect --pr <n>|--issue <n>");
         const { config, gh } = ctx();
-        const body = envelope.latestReport(gh.issueItems(Number(n)), config);
-        let next = text;
-        const added = extractProposals(body).filter((p) => {
-          const out = addEntry(next, p.section, p.entry);
-          next = out.text;
-          return out.added;
-        });
+        const { text: next, added } = collectProposals(text, envelope.latestReport(gh.issueItems(Number(n)), config));
         if (added.length) fs.writeFileSync(file, next);
         console.log(added.length ? `added ${added.length} to ${rel}${isTracked(root, rel) ? "; land it in a PR" : ""}` : "nothing new to add");
         return process.exit(checkMemory(next).length ? 1 : 0);

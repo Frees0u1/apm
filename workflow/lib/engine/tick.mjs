@@ -11,18 +11,19 @@
 //   publisher: async (run) -> { published: true, ... } | null   (publisher.mjs; without one, reports stay `reported` and
 //                                    are routed as they are)
 //   store: the ConfigStore (runtime layer: pauses, holds, deferrals) | null
-//   providerStatus(target, {role, land, startWork}) -> { available, detail } | null   (null: from the cached Paseo
+//   providerStatus(target, {role, startWork}) -> { available, detail } | null   (null: from the cached Paseo
 //                                    usage report, quota.mjs)
 //   github: { refresh() -> snapshot } | null                 null: the cached snapshot is used
 //   gh: the live gh helper (for scan() on the snapshot) | null
-//   mergedFacts(pr) -> { merged, sha, base, files } | null   (landing.mjs; without it a lander's done waits)
+//   mergeGh: the gh layer (or an async function returning it) the engine merges with, the App identity; null: the
+//                                    engine merges nothing (merge.mjs)
+//   mergedFacts(pr) -> { merged, sha, base, files } | null   (merge.mjs; default: read with mergeGh)
 //   retryBudget (default 1), startGraceMs (default 120 s), reasks (default 2), now()
 // Delivery (collect, the verifier timeout, the PendingReview rule) lives in delivery.mjs.
 // }
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { activeLocks, releaseLock } from "../mergelock.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, marker, pickIssue, STATES } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
@@ -34,19 +35,18 @@ import { requeueStoppedRuns, stopRunsForHardOff } from "./control.mjs";
 import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree } from "./confine.mjs";
-import { collect, excludeOutbox, pendingReviewJobs, verifierTimeouts } from "./delivery.mjs";
+import { collect, excludeOutbox, pendingReviewJobs, stopRedVerifiers, verifierHold, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions, dismissRunQuotaDecisions, markApplied, migrateLegacyDecisions, requestDecision } from "./decisions.mjs";
-import { archiveAgents, recordLandings } from "./landing.mjs";
+import { mergeStep, retireBinding } from "./merge.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests } from "./permissions.mjs";
-import { approvalOf } from "./launcher.mjs";
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
 import { alignMode, dispatchContinuation, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, OPEN_STATES, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
-import { beginTurn, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, readBinding, recordHandover, repinBinding, requeueTurn, settleHandover, stallBinding, TURN_KINDS, unbind } from "./implementers.mjs";
+import { beginTurn, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, readBinding, recordHandover, repinBinding, requeueTurn, settleHandover, stallBinding, TURN_KINDS } from "./implementers.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
-import { isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
+import { failedChecks, isRateLimitError, readSnapshot, redChecks, snapshotGh } from "./snapshot.mjs";
 import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, writeJson } from "./store.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
@@ -57,10 +57,8 @@ const LIVE = ["starting", "running", "waiting"];
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
 const handoffOf = (r) => (r.backend?.agentId ? { kind: r.backend.kind, agentId: r.backend.agentId, run: r.run } : null);
-export const escalatedFields = (r) => (r.escalated ? { escalated: true, ...(r.provider ? { provider: r.provider } : {}), ...(r.model ? { model: r.model } : {}), effort: r.thinking ?? null } : {});
 const jobOf = (r, extra = {}) => ({
   role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase,
-  ...escalatedFields(r),
   ...(handoffOf(r) ? { handoffFrom: handoffOf(r) } : {}),
   ...extra,
 });
@@ -110,7 +108,7 @@ export async function reconcile(engine, runs) {
           const auth = impl ? { allowed: true } : authorizeAgentCreation(engine, {
             role: r.role, ref: r.ref, job,
             priorRuns: listRuns(engine.dir).filter((x) => x.run !== r.run),
-            targetHead: r.targetHead ?? null, targetApproval: r.targetApproval ?? null,
+            targetHead: r.targetHead ?? null,
             maintainerInitiated: Boolean(r.creationApproval?.approvedBy),
           });
           if (!auth.allowed) {
@@ -228,7 +226,7 @@ export async function publish(engine, runs) {
     try {
       const res = await engine.publisher(r);
       if (res?.published) {
-        // archived: the publisher archived the agent (its role's policy), so landing cleanup does not archive it again.
+        // archived: the publisher archived the agent (its role's policy), so the merge cleanup does not archive it again.
         transition(engine.dir, r.run, "published", { delivery: { ...(r.delivery || {}), published: res, publishError: null, publishFailures: 0 }, ...(res.archived ? { archived: new Date(now).toISOString() } : {}) }, now);
         out.push({ run: r.run, to: "published", target: res.target ?? null });
       }
@@ -296,11 +294,9 @@ export async function enforceHardOff(engine) {
 }
 
 // A live run whose work closed under it (its PR merged or closed, its issue closed) is stopped: it can no longer
-// deliver anything, and a verifier on a merged PR, an implementer on a closed issue, or a lander whose PR already
-// merged/closed only spends quota or holds its slot/worktree. The snapshot must show it gone for GONE_GRACE_MS
-// (`goneAt` on the run), so a snapshot that lags behind a new PR cannot stop a fresh run (and a normal lander has
-// time to finish cleanup and report). The agent and workspace are archived, any merge lock is released, and the run
-// becomes `cancelled`.
+// deliver anything, and a verifier on a merged PR or an implementer on a closed issue only spends quota or holds its
+// slot/worktree. The snapshot must show it gone for GONE_GRACE_MS (`goneAt` on the run), so a snapshot that lags
+// behind a new PR cannot stop a fresh run. The agent and workspace are archived, and the run becomes `cancelled`.
 export async function stopClosedWork(engine, snap, runsList) {
   if (!snap) return [];
   const now = engine.now();
@@ -336,22 +332,14 @@ export async function stopClosedWork(engine, snap, runsList) {
         }
       }
     }
-    if (r.role === "lander" && r.ref?.pr) {
-      try {
-        for (const lock of activeLocks(engine.dir, now)) {
-          if (lock.pr === r.ref.pr) releaseLock(engine.dir, r.ref.pr, lock.base);
-        }
-      } catch (e) {
-        note += ` (releasing merge lock failed: ${String(e?.message || e).split("\n")[0]})`;
-      }
-    }
     transition(engine.dir, r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
     dismissRunQuotaDecisions(engine.dir, r.run, gone, now);
     appendEvent(engine.dir, { kind: "run.cancel", run: r.run, by: "engine", reason: gone }, now);
     out.push({ run: r.run, role: r.role, ref: r.ref, gone });
   }
-  // A bound implementer stays (standby) until its issue closes, or, after a split, until the tracker has no open PR:
-  // then, after the same grace, the issue's agents and workspace are archived and the binding removed.
+  // A bound implementer stays (standby) until its issue closes (the engine's own merge retires it at once, merge.mjs),
+  // or, after a split, until the tracker has no open PR: then, after the same grace, the issue's agents and workspace
+  // are archived and the binding removed.
   const prefix = engine.config?.branchPrefix || "";
   for (const b of listBindings(engine.dir)) {
     if (listRuns(engine.dir).some((r) => ownsTarget(r) && r.role === "implementer" && r.ref?.issue === b.issue)) continue;
@@ -366,14 +354,7 @@ export async function stopClosedWork(engine, snap, runsList) {
       continue;
     }
     if (at - Date.parse(b.goneAt) < GONE_GRACE_MS) continue;
-    const archived = await archiveAgents(engine, { issue: b.issue, pr: b.pr });
-    const backend = engine.backends?.[b.agent?.kind];
-    if (backend && b.agent?.agentId && !archived.length) {
-      try {
-        await backend.archive(b.agent);
-      } catch {}
-    }
-    unbind(engine.dir, b.issue, now, gone);
+    const archived = await retireBinding(engine, b.issue, b.pr, gone);
     out.push({ runs: archived, role: "implementer", ref: { issue: b.issue, pr: b.pr }, gone, archived: true });
   }
   return out;
@@ -425,18 +406,6 @@ const retryDecision = (r, what) => {
   };
 };
 
-const escalateDecision = (r, summary) => ({
-  key: `run:${r.run}:escalate`,
-  kind: "agent-create",
-  maintainerOnly: true,
-  notifyOverseer: false,
-  priorAgentId: r.backend?.agentId ?? null,
-  reasonCode: "escalated-lander",
-  question: `lander for ${r.ref?.pr ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} (run ${r.run}, attempt ${r.attempt}) reported escalate${summary ? `: ${summary}` : ""}.`,
-  options: [{ id: "approve-escalated-lander", label: "Approve escalated lander" }, { id: "manual", label: "Handle manually" }],
-  ref: r.ref, run: r.run,
-});
-
 const authorizedMaintainer = (engine, answer) => {
   if (!answer || answer.fromAgent === true) return false;
   const maintainers = engine.config?.maintainers ?? [];
@@ -447,7 +416,7 @@ const authorizedMaintainer = (engine, answer) => {
 // initial new-task dispatch (unless permissions.agentCreation.requireApprovalFor === "all") or explicit maintainer approval.
 // An implementer's replacement session never comes here: the binding recovers it automatically on the same model
 // (implementers.mjs), so this gate only sees an issue's first implementer.
-export function authorizeAgentCreation(engine, { role, ref = {}, job = {}, priorRuns = [], targetHead = null, targetApproval = null, maintainerInitiated = false } = {}) {
+export function authorizeAgentCreation(engine, { role, ref = {}, job = {}, priorRuns = [], targetHead = null, maintainerInitiated = false } = {}) {
   if (job?.approvedDecision || job?.approvedBy || maintainerInitiated || job?.force) return { allowed: true };
   const policy = engine.config?.permissions?.agentCreation?.requireApprovalFor ?? "non-new-task";
   if (policy === "all") {
@@ -467,12 +436,6 @@ export function authorizeAgentCreation(engine, { role, ref = {}, job = {}, prior
       const latest = prior.at(-1);
       return { allowed: false, reasonCode: "retry-verifier", priorAgentId: latest.backend.agentId, reason: `verifier agent ${latest.backend.agentId} already ran for PR #${ref?.pr}` };
     }
-  } else if (role === "lander") {
-    const prior = priorRuns.filter((r) => sameRepo(r) && r.role === "lander" && r.ref?.pr === ref?.pr && (!targetApproval || r.targetApproval === targetApproval) && r.backend?.agentId);
-    if (prior.length) {
-      const latest = prior.at(-1);
-      return { allowed: false, reasonCode: "retry-lander", priorAgentId: latest.backend.agentId, reason: `lander agent ${latest.backend.agentId} already ran for PR #${ref?.pr}` };
-    }
   } else {
     const prior = priorRuns.filter((r) => sameRepo(r) && r.role === role && (job?.attempt > 1 || job?.cause) && r.backend?.agentId);
     if (prior.length) {
@@ -481,34 +444,6 @@ export function authorizeAgentCreation(engine, { role, ref = {}, job = {}, prior
     }
   }
   return { allowed: true };
-}
-
-// The newest implementer run for a PR or issue that recorded a provider or model (ignores placeholder orphan runs).
-export function latestImplementerRun(runs, { issue = null, pr = null } = {}) {
-  const matched = runs.filter(
-    (x) =>
-      x.role === "implementer" &&
-      (x.provider || x.model) &&
-      ((issue != null && x.ref?.issue === issue) || (pr != null && (x.ref?.pr === pr || x.result?.pr === pr))),
-  );
-  return matched.sort((a, b) => String(a.times?.admitted || "").localeCompare(String(b.times?.admitted || "")) || a.run.localeCompare(b.run)).at(-1) ?? null;
-}
-
-// Provider, model and effort for an escalated lander: the PR/issue's latest implementer run when its provider is still
-// allowed; otherwise empty so admit() picks the first available implementer provider and resolves modelChoice.
-export function escalatedLanderTarget(engine, runs, run) {
-  const issue = run.ref?.issue ?? run.result?.issue ?? null;
-  const pr = run.ref?.pr ?? run.result?.pr ?? null;
-  const allowed = new Set([...roleProviders(engine.config, "implementer"), ...roleProviders(engine.config, "lander")]);
-  const impl = latestImplementerRun(runs, { issue, pr });
-  if (impl?.provider && allowed.has(impl.provider)) {
-    return {
-      provider: impl.provider,
-      ...(impl.model ? { model: impl.model } : {}),
-      effort: impl.thinking ?? null,
-    };
-  }
-  return {};
 }
 
 // 3. Route: apply the routing table to reported results; lost, no_report and failed runs are retried within the budget
@@ -556,9 +491,6 @@ export function route(engine, runs) {
           head: res.head ?? null, source: "verifier",
           text: `The verifier failed head ${res.head ? res.head.slice(0, 12) : "(unknown)"}: ${res.summary}. Fix every blocking item and nit in its report on the PR.`,
         });
-      } else if (rt.next === "escalate") {
-        requestDecision(engine.dir, escalateDecision(r, res.summary || ""), now);
-        next = "decision";
       } else if (rt.next === "retry" && bound) {
         stallBinding(engine.dir, bound, `the implementer reported failed (run ${r.run}): ${res.summary || "no summary"}`, now);
         next = "stall";
@@ -592,7 +524,7 @@ export function route(engine, runs) {
     if (d.key?.startsWith("overseer:")) continue;
     const r = d.run ? runs.find((x) => x.run === d.run) : null;
     const opt = d.answer.option.toLowerCase();
-    const createsNewAgent = ["restart", "approve-create-agent", "approve-escalated-lander", "handoff", "start-fresh"].includes(opt) || (d.key?.endsWith(":escalate") && opt === "a");
+    const createsNewAgent = ["restart", "approve-create-agent", "handoff", "start-fresh"].includes(opt);
     if ((createsNewAgent || ["resume-original", "update-resume", "cancel-requeue", "cancel-stop", "overseer-diagnose"].includes(opt)) && !authorizedMaintainer(engine, d.answer)) {
       markApplied(engine.dir, d.id, "rejected-unauthorized", now);
       continue;
@@ -698,19 +630,6 @@ export function route(engine, runs) {
       }
       continue;
     }
-    if (r && opt === "approve-escalated-lander") {
-      const pr = r.ref?.pr ?? r.result?.pr ?? null;
-      if (pr) {
-        const target = escalatedLanderTarget(engine, runs, r);
-        jobs.push({
-          role: "lander", issue: r.ref?.issue ?? r.result?.issue ?? null, pr,
-          attempt: (r.attempt ?? 1) + 1, cause: d.id, escalated: true,
-          approvedDecision: d.id, approvedBy: d.answer.by, ...target,
-        });
-      }
-      markApplied(engine.dir, d.id, "approve-escalated-lander", now);
-      continue;
-    }
     if (r && opt === "cancel") {
       if (r.state === "suspended") transition(engine.dir, r.run, "cancelled", { note: `cancelled by ${d.answer.by || "maintainer"}` }, now);
       markApplied(engine.dir, d.id, "cancel", now);
@@ -781,17 +700,13 @@ export async function launch(engine, job, decision, snap = null) {
   const phase = turnOf ? (job.turn?.kind ?? (TURN_KINDS.includes(job.phase) ? job.phase : job.pr ? "revise" : "implement")) : decision.job.phase;
   let record = newRun({
     repo: engine.repo, issue: job.issue, pr: job.pr, role: job.role, phase, attempt: job.attempt ?? 1,
-    ...(job.escalated ? { escalated: true } : {}),
     provider: decision.provider, model: decision.model, thinking: decision.thinking, permission: decision.permission, profile: engine.store?.active?.() ?? null,
     startedBy: { kind: "engine", cause: job.cause ?? null, ...(job.force ? { force: true } : {}) }, backend: { kind: backend.kind },
   }, now);
   createRun(engine.dir, record, now);
   transition(engine.dir, record.run, "starting", {}, now);
   const targetPr = job.pr ? snap?.prs.find((pr) => pr.number === job.pr) : null;
-  if (targetPr) record = updateRun(engine.dir, record.run, {
-    targetHead: targetPr.headRefOid ?? null,
-    ...(job.role === "lander" ? { targetApproval: approvalOf(targetPr, engine.config.maintainers)?.sha ?? null } : {}),
-  }, now);
+  if (targetPr) record = updateRun(engine.dir, record.run, { targetHead: targetPr.headRefOid ?? null }, now);
   try {
     if (turnOf) {
       // The turn's intent first (section 11.1): its events leave the inbox and the budgets count it, on the binding.
@@ -810,7 +725,6 @@ export async function launch(engine, job, decision, snap = null) {
       job,
       priorRuns: listRuns(engine.dir).filter((x) => x.run !== record.run),
       targetHead: record.targetHead ?? null,
-      targetApproval: record.targetApproval ?? null,
     });
     if (!auth.allowed) return awaitCreationApproval(engine, record, auth, { ...provenance, startIntent: intent });
     const starting = updateRun(engine.dir, record.run, { ...provenance, startIntent: intent }, now);
@@ -981,9 +895,9 @@ async function createAgent(engine, run, backend, built) {
 
 // The durable job queue: jobs routing made (a verifier to start, a retry) survive a refusal (capacity, quota, a hold)
 // and are tried again every tick. A job refused because the same run is already live is dropped.
-const PR_ROLES = ["lander", "verifier", "reviewer"];
+const PR_ROLES = ["verifier", "reviewer"];
 // A queued job (a retry, or any job queued before the snapshot) whose issue or PR is still missing from a snapshot taken
-// this long after it was queued is dropped: the work was closed meanwhile (a lander queued for a PR that has merged), or
+// this long after it was queued is dropped: the work was closed meanwhile (a verifier queued for a PR that has merged), or
 // it is a migrated v1 run of closed work (A12). Until then it waits, so a snapshot that lags behind GitHub drops nothing.
 export const GONE_GRACE_MS = 2 * 60_000;
 const jobKey = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}:${j.phase ?? "-"}:${j.attempt ?? 1}`;
@@ -1010,8 +924,8 @@ export function enqueueJobs(dir, jobs, now = Date.now()) {
   });
 }
 
-// A queued job's target against the open snapshot. A PR role queued with only its issue (a v1 lander line imported by
-// migrate) takes the issue's open PR from its branch. Returns { job, gone }: gone names why the work is no longer open.
+// A queued job's target against the open snapshot. A PR role queued with only its issue takes the issue's open PR from
+// its branch. Returns { job, gone }: gone names why the work is no longer open.
 export function openTarget(job, snap, config) {
   if (PR_ROLES.includes(job.role) && !job.pr && job.issue) {
     const pr = snap.prs.find((p) => p.headRefName === `${config.branchPrefix}${job.issue}`);
@@ -1068,7 +982,7 @@ export async function fill(engine, jobs, snap) {
     const providerStatus = recoveryProviderStatus(engine);
     let { job } = entry;
     // A retry, or any job queued before this snapshot was taken (its target must show in it if the work is still open):
-    // a lander queued on approval of a PR that has since merged must not start. A job queued this tick is taken as is.
+    // a verifier queued for a PR that has since merged must not start. A job queued this tick is taken as is.
     if (snap && key && (job.continuation || Date.parse(entry.at ?? snap.at) < Date.parse(snap.at))) {
       const t = openTarget(job, snap, engine.config);
       if (t.gone) {
@@ -1080,6 +994,17 @@ export async function fill(engine, jobs, snap) {
       }
       job = t.job;
     }
+    // A verifier starts only on a green head whose implementer handed over (section 3): a red head drops the job (the
+    // ci-fix and the next handover make a new one); pending checks or a running turn keep it waiting.
+    const hold = job.role === "verifier" && snap ? verifierHold(engine, snap, job.pr) : null;
+    if (hold) {
+      out.refused.push({ job, reasons: [hold.why] });
+      if (key && hold.red) {
+        done.add(key);
+        out.dropped.push({ job, reason: hold.why });
+      } else if (key) why.set(key, [hold.why]);
+      continue;
+    }
     const pr = snap
       ? (job.pr
           ? snap.prs.find((p) => p.number === job.pr) ?? null
@@ -1089,14 +1014,6 @@ export async function fill(engine, jobs, snap) {
       : undefined;
     const issueNum = job.issue ?? (pr && engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null);
     const issue = snap && issueNum ? snap.issues.find((i) => i.number === issueNum) ?? null : undefined;
-    // Single writer: a lander waits while the issue's implementer turn runs in the same worktree.
-    const turn = job.role === "lander" && issueNum ? readBinding(engine.dir, issueNum)?.turn : null;
-    if (turn && !turnOver(readRun(engine.dir, turn.run))) {
-      const reasons = [`waiting: the implementer turn ${turn.run} of #${issueNum} is running`];
-      out.refused.push({ job, reasons });
-      if (key) why.set(key, reasons);
-      continue;
-    }
     const ctx = gatherAdmitContext(engine.config, engine.dir, { store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, providerStatus });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     const d = admit(job, ctx);
@@ -1151,13 +1068,6 @@ async function dispatchTurns(engine, snap, out, extra, open) {
       turn: { kind: plan.kind, head, events: plan.events },
       ...(b.provider ? { provider: b.provider, model: b.model, effort: b.thinking ?? null, pinned: true } : {}),
     };
-    // Single writer until the engine merges (slice 3 removes the lander): a live lander of the issue works in the same
-    // worktree, so the turn waits for it.
-    const lander = listRuns(engine.dir).find((r) => r.role === "lander" && ownsTarget(r) && (r.ref?.issue === b.issue || (job.pr && r.ref?.pr === job.pr)));
-    if (lander) {
-      out.refused.push({ job, reasons: [`waiting: lander run ${lander.run} works in #${b.issue}'s worktree`] });
-      continue;
-    }
     const issue = snap ? snap.issues.find((i) => i.number === b.issue) ?? null : undefined;
     const ctx = gatherAdmitContext(engine.config, engine.dir, { store: engine.store ?? null, job, now, issue, pr: prObj, openIssues: open, providerStatus: recoveryProviderStatus(engine) });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
@@ -1250,7 +1160,7 @@ export async function promoteBacklog(engine, snap, filled = null) {
     const avail = roleProviders(engine.config, "implementer").find((t) => {
       const paused = gates.paused.providers[t] ?? gates.paused.providers[parseTarget(t).provider] ?? null;
       if (paused) return false;
-      return engine.providerStatus(t, { role: "implementer", land: false, startWork: true })?.available !== false;
+      return engine.providerStatus(t, { role: "implementer", startWork: true })?.available !== false;
     });
     if (!avail) budget = { ok: false, note: "no implementer provider available" };
   }
@@ -1278,10 +1188,10 @@ export async function promoteBacklog(engine, snap, filled = null) {
   return out;
 }
 
-// Maintainer signals the snapshot shows, as jobs (03 section 3.5, route): an approval lands the PR, feedback revises it,
-// an accepted design draft goes on to implementation, and a reply on a Blocked issue resumes its phase (states.md
-// section 3). One job per signal: none while a run of that role on the target was admitted at or after the signal.
-// `/reject` starts nothing; it stays a GitHub signal for the maintainer.
+// Maintainer signals the snapshot shows, as jobs (03 section 3.5, route): feedback revises the PR, an accepted design
+// draft goes on to implementation, and a reply on a Blocked issue resumes its phase (states.md section 3). One job per
+// signal: none while an implementer run on the target was admitted at or after the signal. An approval starts nothing:
+// the engine's merge step reads it (merge.mjs). `/reject` starts nothing; it stays a GitHub signal for the maintainer.
 export function maintainerJobs(engine, snap, runsList = []) {
   if (!snap || !engine.gh) return [];
   const s = scan(engine.config, snapshotGh(engine.gh, snap));
@@ -1290,16 +1200,16 @@ export function maintainerJobs(engine, snap, runsList = []) {
   const isManualTarget = (issue, pr) => (issue != null && manualIssues.has(issue)) || (pr != null && manualPrs.has(pr));
   const jobs = [];
   const add = (phase, issue, pr, at) => {
-    const role = phase === "land" ? "lander" : "implementer";
-    const job = { role, ...(issue ? { issue } : {}), ...(pr ? { pr } : {}), ...(role === "implementer" ? { phase } : {}) };
-    const taken = runsList.some((r) => r.role === role && (pr ? r.ref?.pr === pr : r.ref?.issue === issue) && !(Date.parse(r.times?.admitted) < Date.parse(at)));
+    const job = { role: "implementer", ...(issue ? { issue } : {}), ...(pr ? { pr } : {}), phase };
+    const taken = runsList.some((r) => r.role === "implementer" && (pr ? r.ref?.pr === pr : r.ref?.issue === issue) && !(Date.parse(r.times?.admitted) < Date.parse(at)));
     if (!taken) jobs.push({ ...job, cause: `signal:${pr ? `pr-${pr}` : `issue-${issue}`}@${at}` });
   };
-  const phaseOf = (action) => (action === "design-ok" ? "implement" : action);
+  // An approval of a PR whose issue is Blocked is a reply too: the implementer resumes (the merge waits for Blocked to clear).
+  const phaseOf = (action) => (action === "design-ok" ? "implement" : action === "approve" ? "revise" : action);
   for (const p of s.prs) {
     if (isManualTarget(p.issue, p.number)) continue;
     const a = p.signal?.action;
-    if (a === "land" || (p.issue && ["revise", "design-ok"].includes(a))) add(phaseOf(a), p.issue, p.number, p.signal.at);
+    if (p.issue && ["revise", "design-ok"].includes(a)) add(phaseOf(a), p.issue, p.number, p.signal.at);
   }
   for (const b of s.blocked) {
     if (isManualTarget(b.number, b.pr)) continue;
@@ -1312,10 +1222,7 @@ export function maintainerJobs(engine, snap, runsList = []) {
   return jobs;
 }
 
-// Check conclusions that make a head red (a CheckRun's conclusion, a commit status's state).
-const RED = ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"];
-const redChecks = (pr) => (pr?.statusCheckRollup || []).filter((c) => RED.includes(String(c.conclusion ?? c.state ?? "").toUpperCase()));
-export const failedChecks = (pr) => redChecks(pr).map((c) => c.name ?? c.context ?? "check");
+export { failedChecks };
 // One failure of a check: a CheckRun by its id (a re-run is a new one), a commit status by its name and time.
 const failureId = (c) => String(c.databaseId ?? `${c.name ?? c.context ?? "check"}@${c.completedAt ?? c.createdAt ?? ""}`);
 
@@ -1473,6 +1380,7 @@ async function tickOnce(engine) {
   result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engine.dir)), []);
   result.hardStopped = await step("hard-off", () => enforceHardOff(engine), []);
   result.timedOut = await step("verifier-timeout", () => verifierTimeouts(engine, listRuns(engine.dir)), []);
+  result.redStopped = await step("verifier-red", () => stopRedVerifiers(engine, snap, listRuns(engine.dir)), []);
   result.collected = await step("collect", () => collect(engine, listRuns(engine.dir)), []);
   result.published = await step("publish", () => publish(engine, listRuns(engine.dir)), []);
   for (const p of result.published.filter((x) => x.error)) errors.push({ step: "publish", error: `run ${p.run}: ${p.error}` });
@@ -1510,9 +1418,10 @@ async function tickOnce(engine) {
       if (launched) approvedStarted.push({ job: approved.startIntent.job, run: launched.run, state: launched.state });
     }
   }
-  // A lander's `done`: the merged event, its signal, and the issue's agents archived (landing.mjs).
-  result.merged = await step("merged", () => recordLandings(engine, listRuns(engine.dir)), []);
-  // Maintainer signals: land an approved PR, revise on feedback, resume a Blocked issue.
+  // The engine merge: an approved, verified, green head is merged and cleaned up (merge.mjs); a refusal goes to the
+  // issue's implementer. Not while GitHub is rate limited.
+  result.merged = rateLimited ? [] : await step("merge", () => mergeStep(engine, snap), []);
+  // Maintainer signals: revise on feedback, resume a Blocked issue.
   const signalled = await step("maintainer-signals", () => maintainerJobs(engine, snap, listRuns(engine.dir)), []);
   result.signalJobs = signalled.map((j) => ({ role: j.role, phase: j.phase ?? null, issue: j.issue ?? null, pr: j.pr ?? null }));
   // Every PendingReview PR has a verdict for its head or a live verifier; otherwise a verifier job (admit decides).

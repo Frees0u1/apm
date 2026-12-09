@@ -21,7 +21,6 @@
       "enum": [
         "implementer",
         "verifier",
-        "lander",
         "planner",
         "setup"
       ]
@@ -58,8 +57,7 @@
         "dispatch",
         "retry",
         "implementer",
-        "none",
-        "escalate"
+        "none"
       ]
     },
     "needs": {
@@ -209,90 +207,6 @@
             "required": [
               "head"
             ]
-          },
-          {
-            "properties": {
-              "status": {
-                "const": "needs-user"
-              },
-              "next": {
-                "const": "maintainer"
-              },
-              "needs": {
-                "type": "string",
-                "minLength": 1
-              }
-            }
-          },
-          {
-            "properties": {
-              "status": {
-                "const": "failed"
-              },
-              "next": {
-                "const": "retry"
-              },
-              "needs": {
-                "type": "null"
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "role": {
-            "const": "lander"
-          }
-        }
-      },
-      "then": {
-        "not": {
-          "required": [
-            "head"
-          ]
-        },
-        "oneOf": [
-          {
-            "properties": {
-              "status": {
-                "const": "done"
-              },
-              "next": {
-                "const": "none"
-              },
-              "needs": {
-                "type": "null"
-              }
-            }
-          },
-          {
-            "properties": {
-              "status": {
-                "const": "awaiting-approval"
-              },
-              "next": {
-                "const": "verify"
-              },
-              "needs": {
-                "type": "null"
-              }
-            }
-          },
-          {
-            "properties": {
-              "status": {
-                "const": "escalate"
-              },
-              "next": {
-                "const": "escalate"
-              },
-              "needs": {
-                "type": "null"
-              }
-            }
           },
           {
             "properties": {

@@ -437,28 +437,6 @@ test("stalls: an update to a PendingPick issue never lifts a stall; the maintain
   assert.equal(b.counts.turns, 1, "the budgets started over");
 });
 
-test("single writer: an issue's turn waits while a lander of its PR is live", async (t) => {
-  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
-  const first = (await tick(engine)).started[0].run;
-  snapshot.prs.push(pr(30, 12, H1));
-  mem.finish(first, report({ role: "implementer", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which API?" }));
-  advance(30_000);
-  await tick(engine);
-  const lander = runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "lander", phase: "land", startedBy: { kind: "engine" }, backend: { kind: "memory" } }, engine.now());
-  runs.createRun(dir, lander, engine.now());
-  runs.transition(dir, lander.run, "starting", {}, engine.now());
-  impl.postEvent(dir, 12, { key: "m1", kind: "revise", source: "maintainer", text: "Rename it." }, engine.now());
-  advance(30_000);
-  const t2 = await tick(engine);
-  assert.equal(t2.started.filter((s) => s.job.role === "implementer").length, 0);
-  assert.ok(t2.refused.some((r) => r.job.issue === 12 && r.reasons.some((x) => x.includes(`lander run ${lander.run}`))));
-  assert.deepEqual(impl.readBinding(dir, 12).inbox.map((e) => e.key), ["m1"], "the event waits");
-  runs.transition(dir, lander.run, "cancelled", { note: "test" }, engine.now());
-  advance(30_000);
-  const t3 = await tick(engine);
-  assert.equal(t3.started.filter((s) => s.job.role === "implementer").length, 1, "the turn goes once the lander is done");
-});
-
 test("split: the parent's binding is released and its session archived once it has no open PR", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])], dispatch: { maxOpenIssues: 1 } });
   const first = (await tick(engine)).started[0].run;

@@ -25,7 +25,7 @@ export const RECENT_MS = 24 * 3600_000;
 // Expired runtime entries stay this long, struck through, then drop (06 section 6.3).
 export const EXPIRED_SHOWN_MS = 10 * 60_000;
 // The roles the Capacity line always shows; others only while one runs.
-const CAPACITY_ROLES = ["implementer", "verifier", "lander", "reviewer"];
+const CAPACITY_ROLES = ["implementer", "verifier", "reviewer"];
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
 const slimRun = (r) => ({

@@ -219,9 +219,9 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   })();
   add(designSkillsCheck(dispatcher, [ds.primary, ...ds.secondary].filter(Boolean), (n) => (n.includes(":") || !dirs.length ? null : dirs.some((d) => p.exists(path.join(d, n, "SKILL.md"))))));
 
-  // Check the actual dispatch and landing targets, including their fallbacks. Review commands stay read-only.
+  // Check the actual dispatch targets, including their fallbacks. Review commands stay read-only.
   const implementerTargets = new Set(roleProviders(config, "implementer"));
-  const workerTargets = new Set([...implementerTargets, ...roleProviders(config, "lander")]);
+  const workerTargets = implementerTargets;
   // Unsized work runs on models.default: warn when that is deeper than the M entry (it once ran everything on the
   // deepest tier).
   for (const target of implementerTargets) {

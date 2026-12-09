@@ -8,7 +8,7 @@ import { isUnsandboxed } from "./providers.mjs";
 
 export const PERMISSION_PROVIDERS = ["agy", "claude", "codex", "codebuddy", "muse"];
 const native = { claude: "claude", codex: "codex", codebuddy: "codebuddy", muse: "muse" };
-export const AGY_LOCAL_ROLES = ["implementer", "lander"];
+export const AGY_LOCAL_ROLES = ["implementer"];
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 export function permissionLocation(root, provider) {
@@ -68,7 +68,7 @@ export function readPermissions(root, provider, read = readFile) {
   if (!valid) {
     const expected = provider === "codex" ? "networkAccess and allowGitMetadata booleans"
       : provider === "muse" ? "a sandboxNetwork mode (enabled, unrestricted, proxy-only or restricted) and a disableSandbox boolean"
-        : provider === "agy" ? "roles.implementer or roles.lander with allow or deny lists of strings"
+        : provider === "agy" ? "roles.implementer with allow or deny lists of strings"
           : "permissions with allow, deny or ask lists of strings";
     throw new Error(`${location.file}: expected ${expected}`);
   }

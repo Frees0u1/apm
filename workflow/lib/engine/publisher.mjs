@@ -6,7 +6,7 @@
 //      `<!-- apm:report -->` comment on the PR (or the issue without one), unless a trusted report comment naming this
 //      run is already there: a re-run never posts twice;
 //   3. for a verifier report on a PR, syncs the verdict label for the PR's head (verdict.mjs);
-//   3b. for an implementer, planner or lander report of `needs-user` or `failed`, moves its open issue to Blocked
+//   3b. for an implementer or planner report of `needs-user` or `failed`, moves its open issue to Blocked
 //      (states.md section 5) unless it is there already: a worker that stopped before claiming the issue left it in
 //      PendingPick, where the engine would start it again and again;
 //   4. archives the agent when the role's policy says so (ARCHIVE), and then removes its outbox folder.
@@ -40,7 +40,7 @@ const blockedCommentBody = (template, report) => {
 // When the agent is archived after its report is published: always for the read-only and one-shot roles; never for the
 // implementer, whose session stays bound to the issue until it is merged or closed (implementers.mjs); for the others
 // unless the report hands a question or a failure to someone (the maintainer may want to look at the agent).
-export const ARCHIVE = { verifier: "always", reviewer: "always", lander: "always", implementer: "never", planner: "done", setup: "done" };
+export const ARCHIVE = { verifier: "always", reviewer: "always", implementer: "never", planner: "done", setup: "done" };
 export const archiveAfterPublish = (role, status) => (ARCHIVE[role] === "always" ? true : ARCHIVE[role] === "done" ? !["needs-user", "failed"].includes(status) : false);
 
 // The comment body: marker, details, then the block holding `report` (the validated report with its run id); details
@@ -84,7 +84,7 @@ export function makePublisher({ config, gh, backends = {} }) {
       if (!posted) g.comment(target, body);
       out.comment = posted ? "already posted" : "posted";
       const issue = run.ref?.issue ?? report.issue;
-      if (BLOCKS.includes(report.status) && ["implementer", "planner", "lander"].includes(run.role) && issue) {
+      if (BLOCKS.includes(report.status) && ["implementer", "planner"].includes(run.role) && issue) {
         try {
           const i = g.json("api", `repos/{owner}/{repo}/issues/${issue}`);
           if (i?.state === "open" && !(i.labels || []).some((l) => (l.name ?? l) === "Blocked")) {

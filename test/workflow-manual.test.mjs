@@ -95,12 +95,12 @@ test("maintainerJobs: skips Manual issues and PRs for approve, feedback, design-
       { number: 11, title: "PR 11", isDraft: false, headRefName: "agent/issue-2", headRefOid: SHA, baseRefName: "main", isCrossRepository: false, reviewDecision: "", author: { login: "bot" }, labels: [{ name: "PendingReview" }, { name: "Manual" }], comments: [{ body: "Please rename foo", at: "2026-12-06T09:10:00Z", login: "alice", bot: false }], reviewItems: [], headAt: "2026-12-06T09:00:00Z", complete: true },
       // Accepted design draft linked to Manual issue #4 -> skipped
       { number: 12, title: "PR 12", isDraft: false, headRefName: "agent/issue-4", headRefOid: SHA, baseRefName: "main", isCrossRepository: false, reviewDecision: "", author: { login: "bot" }, labels: [{ name: "PendingDesign" }], comments: [{ body: "<!-- apm:design-review -->\ndraft", at: "2026-12-06T09:00:00Z", login: "bot[bot]", bot: true }], reviewItems: [], headAt: "2026-12-06T09:00:00Z", complete: true },
-      // Standalone non-manual approved PR -> still queued for lander
+      // Standalone non-manual approved PR -> no job either: an approval starts no agent, the engine merges
       { number: 13, title: "PR 13", isDraft: false, headRefName: "fix-typo", headRefOid: SHA, baseRefName: "main", isCrossRepository: false, reviewDecision: "APPROVED", author: { login: "bot" }, labels: [{ name: "PendingReview" }], comments: [], reviewItems: [{ body: "LGTM", at: "2026-12-06T09:10:00Z", login: "alice", bot: false, approved: true, commit: SHA }], headAt: "2026-12-06T09:00:00Z", complete: true },
     ],
   };
   const jobs = maintainerJobs({ config, gh: {} }, snap, []);
-  assert.deepEqual(jobs.map((j) => ({ role: j.role, pr: j.pr ?? null, issue: j.issue ?? null })), [{ role: "lander", pr: 13, issue: null }]);
+  assert.deepEqual(jobs, []);
 });
 
 test("pendingReviewJobs: skips PRs carrying Manual or linked to a Manual issue", () => {

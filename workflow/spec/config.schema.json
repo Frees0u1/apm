@@ -301,7 +301,6 @@
               "planner",
               "verifier",
               "reviewer",
-              "lander",
               "setup"
             ]
           },
@@ -345,7 +344,6 @@
               "planner",
               "verifier",
               "reviewer",
-              "lander",
               "setup"
             ]
           },
@@ -531,7 +529,6 @@
                 "verifier",
                 "reviewer",
                 "planner",
-                "lander",
                 "setup"
               ]
             }
@@ -652,7 +649,6 @@
                       "verifier",
                       "reviewer",
                       "planner",
-                      "lander",
                       "setup"
                     ]
                   }
@@ -803,7 +799,6 @@
               "implementer",
               "setup",
               "verifier",
-              "lander",
               "reviewer",
               "planner",
               "overseer"
@@ -866,7 +861,6 @@
               "review",
               "implement",
               "setup",
-              "land",
               "overseer"
             ]
           },

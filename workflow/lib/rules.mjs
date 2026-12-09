@@ -122,17 +122,20 @@ export function invariant(unit, role, ctx = {}) {
       const def = [...DEFAULT_BRANCHES, ctx.defaultBranch].filter(Boolean).map((b) => b.replace(/[.+*?^${}()|[\]\\]/g, "\\$&")).join("|");
       const t = unit.cmd || unit.words.join(" ");
       if (/\bgit\b[^\n]*\bpush\b/.test(t) && (/--mirror|--all\b/.test(t) || new RegExp(`(?:^|[\\s:+'"]|heads/)(?:${def})(?=$|[\\s'")])`).test(t))) return "push-default-branch";
-      if (role !== "lander" && (/\bgh\b[^\n]*\bpr\s+merge\b/.test(t) || /pulls\/\d+\/merge\b/.test(t))) return "merge-lander-only";
+      if (/\bgh\b[^\n]*\bpr\s+merge\b/.test(t) || /pulls\/\d+\/merge\b/.test(t) || /\bapm-flow(?:\.mjs)?\s+merge\b/.test(t)) return "merge-engine-only";
       if (/\bpaseo\s+(?:agent|agents|workspace|workspaces|daemon)\b/.test(t)) return "paseo-control";
       if (/\bapm-flow(?:\.mjs)?\b[^\n]*\b(?:permissions\s+(?:grant|revoke|run)|runtime\s+allow|engine\s+(?:permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)\b/.test(t)) return "privilege-escalation";
-      if (/\bapm-flow(?:\.mjs)?\b[^\n]*\bdecide\s+\S+\s+(?:restart|approve-create-agent|approve-escalated-lander|approve-create-overseer|update-resume|handoff|start-fresh|cancel-requeue|cancel-stop|overseer-diagnose)\b/i.test(t)) return "maintainer-only-decision";
+      if (/\bapm-flow(?:\.mjs)?\b[^\n]*\bdecide\s+\S+\s+(?:restart|approve-create-agent|approve-create-overseer|update-resume|handoff|start-fresh|cancel-requeue|cancel-stop|overseer-diagnose)\b/i.test(t)) return "maintainer-only-decision";
       if (/\bgh\s+api\b/.test(t) && (/\s(?:-X|--method)\s*DELETE\b/i.test(t) ||
           (/\s(?:-X|--method)\s*(?!GET\b)\S+|\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(t) && GH_ADMIN_PATH.test(t)))) return "gh-admin-api";
     }
     for (const words of runs(unit.words)) {
       if (pushesDefault(words, ctx)) return "push-default-branch";
-      if (role !== "lander" && words[0] === "gh" && words[1] === "pr" && words[2] === "merge") return "merge-lander-only";
-      if (role !== "lander" && words[0] === "gh" && words[1] === "api" && /pulls\/\d+\/merge\b/.test(text)) return "merge-lander-only";
+      // Only the engine process merges, with the App identity (docs/architecture-v3 section 12): no agent role runs
+      // `gh pr merge`, the merge API or `apm-flow merge`, whatever its policy or grants.
+      if (words[0] === "gh" && words[1] === "pr" && words[2] === "merge") return "merge-engine-only";
+      if (words[0] === "gh" && words[1] === "api" && /pulls\/\d+\/merge\b/.test(text)) return "merge-engine-only";
+      if ((words[0] === "apm-flow" && words[1] === "merge") || (words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || "") && words[2] === "merge")) return "merge-engine-only";
       if (words[0] === "paseo" && /^(agent|agents|workspace|workspaces|daemon)$/.test(words[1] || "")) return "paseo-control";
       if ((words[0] === "apm-flow" || (words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || ""))) &&
           /^(permissions\s+(grant|revoke|run)|runtime\s+allow|engine\s+(permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)/.test(words.slice(words[0] === "node" ? 2 : 1).join(" "))) {
@@ -140,7 +143,7 @@ export function invariant(unit, role, ctx = {}) {
       }
       if ((words[0] === "apm-flow" || (words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || "")))) {
         const sub = words.slice(words[0] === "node" ? 2 : 1);
-        if (sub[0] === "decide" && /^(restart|approve-create-agent|approve-escalated-lander|approve-create-overseer|update-resume|handoff|start-fresh|cancel-requeue|cancel-stop|overseer-diagnose)$/i.test(sub[2] || "")) {
+        if (sub[0] === "decide" && /^(restart|approve-create-agent|approve-create-overseer|update-resume|handoff|start-fresh|cancel-requeue|cancel-stop|overseer-diagnose)$/i.test(sub[2] || "")) {
           return "maintainer-only-decision";
         }
       }
@@ -150,12 +153,9 @@ export function invariant(unit, role, ctx = {}) {
           return "gh-admin-api";
         }
       }
-      if (role !== "lander" && words[0] === "gh" && words[1] === "issue" && words[2] === "close") {
-        return "issue-close-lander-only";
-      }
-      if (role !== "lander" && words[0] === "gh" && words[1] === "pr" && words[2] === "ready") {
-        return "pr-ready-lander-only";
-      }
+      // The engine closes a merged PR's issue; a draft becomes ready only by the maintainer.
+      if (words[0] === "gh" && words[1] === "issue" && words[2] === "close") return "issue-close-engine-only";
+      if (words[0] === "gh" && words[1] === "pr" && words[2] === "ready") return "pr-ready-maintainer-only";
     }
     if (cmdName(unit.words[0]) === "gh" && /(?:^|\s)(?:-[qt]\S*|--jq|--template)\b/.test(text) && /\benv\b|\$ENV|getenv/i.test(text)) return "gh-env-template";
   }
@@ -226,7 +226,6 @@ export const KIT_RULES = {
   implementer: [...allow(...READ, "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
   setup: [...allow(...READ, "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
   verifier: [...allow(...READ, "git-pin-head", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent")],
-  lander: [...allow(...READ, "write worktree", "git-worktree", "git-push agent-branch", "gh-write", "gh-merge"), ...deny("write outside-worktree", "spawn-agent")],
   reviewer: [...allow(...READ), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent")],
   // The planner turns an issue into child issues: its writes to GitHub are allowed beyond its read policy (the provider's
   // own rules stay narrow, so the broker answers).

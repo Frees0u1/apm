@@ -1,6 +1,6 @@
 # Agent reports and routing
 
-Every worker the engine starts (implementer, verifier, lander, planner, setup) ends its run with the same report envelope. The engine reads only the envelope and acts by the routing table below ([engine.md](engine.md)). Nothing judges a result by opening an agent's transcript, log or diff: a doubt about quality goes to the verifier. Why: [docs/research/orchestrator-discipline.md](../../docs/research/orchestrator-discipline.md).
+Every worker the engine starts (implementer, verifier, planner, setup) ends its run with the same report envelope. The engine reads only the envelope and acts by the routing table below ([engine.md](engine.md)). Nothing judges a result by opening an agent's transcript, log or diff: a doubt about quality goes to the verifier. Why: [docs/research/orchestrator-discipline.md](../../docs/research/orchestrator-discipline.md).
 
 ## Envelope
 
@@ -17,7 +17,7 @@ The agent's final message ends with exactly one fenced block. Readers take the *
 | Key | Value |
 |---|---|
 | `v` | `1` |
-| `role` | `implementer`, `verifier`, `lander`, `planner`, `setup` |
+| `role` | `implementer`, `verifier`, `planner`, `setup` |
 | `issue`, `pr` | positive integers or `null`; at least one is set except for `setup` |
 | `status` | closed list per role (table below) |
 | `next` | fixed by `role` and `status` (table below); a mismatch is invalid |
@@ -61,20 +61,15 @@ The engine applies this table to each collected report once. It is generated fro
 
 | Role | Status | Next | Engine action |
 |---|---|---|---|
-| implementer | `awaiting-approval` | verify | The engine records the report's `head` as the issue's handover head (where the next incremental self-review starts; without one, the head the verifier then checks) and starts a verifier on the PR. |
+| implementer | `awaiting-approval` | verify | The engine records the report's `head` as the issue's handover head (where the next incremental self-review starts; without one, the head the verifier then checks) and starts a verifier on the PR once the head's checks are green (none while they are red or running). |
 | implementer | `design-review` | maintainer | A run signal: the design draft PR waits for the maintainer. |
 | implementer | `split` | dispatch | The child issues are ready work: the engine starts them as capacity allows. The parent is a tracker: once it has no open PR, the engine archives its implementer session and removes the binding. |
 | implementer | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (implementation question); the worker left the issue in Blocked. |
 | implementer | `failed` | retry | The engine records a stall for the issue: its bound implementer session stays, no agent is created; the maintainer's next comment on the issue or its PR lifts the stall and goes to the same session. |
-| verifier | `pass` | maintainer | The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval. |
+| verifier | `pass` | maintainer | The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval. Once the maintainer approves that head and its checks are green, the engine merges it (workflow/spec/merge.md). |
 | verifier | `fail` | implementer | The publisher posts the report on the PR and sets `Verdict:Fail`; the engine sends a revise turn about the checked head to the issue's bound implementer session, which fixes every blocking item and nit in that report. |
 | verifier | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (the verdict needs a decision); the worker left the issue in Blocked. |
 | verifier | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
-| lander | `done` | none | The engine records the `merged` event and archives the issue's agents; the issue is done. |
-| lander | `awaiting-approval` | verify | The lander changed the PR after approval, so the approval no longer counts: the engine starts the verifier again and the maintainer approves anew. |
-| lander | `escalate` | escalate | The light-tier lander hit a rebase conflict it could not resolve mechanically: the engine queues an escalated lander on the implementer's model, or opens a decision request if already escalated. |
-| lander | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (landing needs approval or a decision); the worker left the issue in Blocked. |
-| lander | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
 | planner | `planned` | dispatch | The child issues are ready work: the engine starts them as capacity allows. |
 | planner | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (scope decision); the worker left the issue in Blocked. |
 | planner | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
@@ -84,7 +79,7 @@ The engine applies this table to each collected report once. It is generated fro
 | any | missing or invalid block, first time | resend | The engine re-asks the agent for its block (at most twice), naming the outbox file. |
 | any | missing or invalid block, second time | no_report | The run is `no_report`, with the sources checked. An implementer's issue stalls (the same session keeps it, never a new agent); another role is retried within the budget, else a decision request. |
 
-"The worker left the issue in Blocked": when an implementer, planner or lander stopped before moving it (for example before claiming it), the publisher moves the open issue to `Blocked` ([engine.md](engine.md#delivery), the publisher).
+"The worker left the issue in Blocked": when an implementer or planner stopped before moving it (for example before claiming it), the publisher moves the open issue to `Blocked` ([engine.md](engine.md#delivery), the publisher).
 
 Any doubt about the quality of a result is not in the table on purpose: the verifier judges, and its report is routed like any other. A situation no rule settles becomes a decision request for the overseer ([engine.md](engine.md#decision-requests)).
 

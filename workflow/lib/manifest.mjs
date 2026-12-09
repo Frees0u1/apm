@@ -5,9 +5,9 @@
 // table, so no permission template lists apm-flow commands by hand. test/workflow-manifest.test.mjs fails when a
 // command of bin/apm-flow.mjs has no entry, or when a role's policy lacks a capability its commands need.
 
-const WORKERS = ["implementer", "lander", "verifier", "reviewer", "planner", "setup"];
+const WORKERS = ["implementer", "verifier", "reviewer", "planner", "setup"];
 const ALL = [...WORKERS, "overseer"];
-const WRITERS = ["implementer", "lander", "setup"];
+const WRITERS = ["implementer", "setup"];
 const OVERSEER = ["overseer"];
 const NONE = [];
 
@@ -51,19 +51,20 @@ export const MANIFEST = {
   admit: read,
   decide: e(["state"], OVERSEER, { list: read }),
   engine: e(["read"], ALL, { tick: e(["state", "gh-read"], OVERSEER), ack: e(["state"], OVERSEER), cancel: admin, retry: admin, permission: admin }),
-  "merge-lock": e(["read"], ALL, { acquire: e(["state"], ["lander"]), release: e(["state"], ["lander"]) }),
+  // The engine merges; by hand only the maintainer (Tier 0 denies it to every agent).
+  merge: e(["merge", "gh-read"], NONE),
   "pr-label": e(["gh-write"], [...WRITERS, "overseer"]),
   "issue-state": e(["gh-write"], [...WRITERS, "overseer"]),
   // Screenshots to the pr-assets branch (the design draft's Before/After images); no shell script of the agent's own.
   "pr-assets": e(["push"], ["implementer"]),
-  verdict: e(["gh-write"], ["lander", "overseer"]),
+  verdict: e(["gh-write"], OVERSEER),
   // Maintainers wait on CI by hand; in-flow agents read `gh pr checks` instead and never run this.
   ci: e(["read", "gh-read"], NONE),
   audit: e(["gh-write"], OVERSEER),
   // Workers never post their own report: the engine collects and publishes it. `report` alone is the scheduled notice.
   report: e(["state", "gh-read"], NONE, { parse: read, template: read }),
   quota: e(["read"], ALL, { set: admin }),
-  review: e(["read", "gh-read"], ALL, { plan: e(["read", "gh-read"], ["implementer", "lander"]) }),
+  review: e(["read", "gh-read"], ALL, { plan: e(["read", "gh-read"], ["implementer"]) }),
   "agy-settings": e(["state"], NONE),
   state: read,
   stats: read,

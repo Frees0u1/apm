@@ -44,7 +44,7 @@ export const TRANSITIONS = {
   cancelled: [],
 };
 
-export const ROLE_PHASE = { implementer: "implement", lander: "land", verifier: "verify", planner: "plan", reviewer: "review", setup: "setup" };
+export const ROLE_PHASE = { implementer: "implement", verifier: "verify", planner: "plan", reviewer: "review", setup: "setup" };
 export const RUN_ROLES = Object.keys(ROLE_PHASE);
 const TIME_OF = { queued: "admitted", starting: "starting", running: "started", ended: "ended", reported: "reported", published: "published", recorded: "recorded", failed: "ended", lost: "ended", no_report: "ended", cancelled: "ended" };
 const RUN_ID = /^[\w.:-]{1,64}$/;
@@ -75,7 +75,6 @@ export function newRun(fields, now = Date.now()) {
     role,
     phase: fields.phase ?? ROLE_PHASE[role],
     attempt: fields.attempt ?? 1,
-    ...(fields.escalated ? { escalated: true } : {}),
     state: "queued",
     startedBy: fields.startedBy ?? { kind: "engine" },
     backend: fields.backend ?? null,

@@ -54,7 +54,7 @@ export function runLabels(run) {
 // An agent's name in Paseo: the role first, as its workspace already names the issue (workspaceTitle): `Verifier`,
 // `Implementer · revise`, `Implementer · attempt 2`. A run with a PR but no issue says which PR. The machine-readable
 // facts are the apm.* labels, never the name.
-const ROLE_NAMES = { implementer: "Implementer", verifier: "Verifier", lander: "Lander", planner: "Planner", reviewer: "Reviewer", setup: "Setup", overseer: "Overseer" };
+const ROLE_NAMES = { implementer: "Implementer", verifier: "Verifier", planner: "Planner", reviewer: "Reviewer", setup: "Setup", overseer: "Overseer" };
 export function runTitle(run) {
   const parts = [ROLE_NAMES[run.role] ?? run.role];
   if (run.role === "implementer" && run.phase === "revise") parts.push("revise");
