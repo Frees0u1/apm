@@ -19,7 +19,7 @@ test("admit: a free slot on the primary provider is ok, with model, thinking, pe
   const d = admit({ role: "implementer", issue: 12 }, ctxOf());
   assert.equal(d.ok, true, d.reasons.join("; "));
   assert.equal(d.provider, "claude");
-  assert.deepEqual(d.permission, { policy: "implement", caps: ["read", "write", "git", "push", "gh-read", "gh-write"], mode: "accept-edits" });
+  assert.deepEqual(d.permission, { policy: "implement", caps: ["read", "test", "write", "git", "push", "gh-read", "gh-write"], mode: "accept-edits" });
   assert.equal(d.paseo.provider, "claude");
   assert.equal(d.job.phase, "implement");
   assert.match(formatAdmit(d), /^admit #12 implementer: ok on claude/);

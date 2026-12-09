@@ -20,9 +20,9 @@ With `agentPrefix: true` in `apm-flow config`, every title, body and comment on 
 ## 0. Commit and open the PR
 
 - On the default branch? Create a branch first, using a worktree if the primary checkout has someone else's changes.
-- Never run the test suite or CI tooling locally: no `commands.test`, typecheck, lint, build or `apm-flow ci`. Push, and GitHub CI judges on the PR. Follow the repository's own release steps (e.g. asset version bumps) from its `AGENTS.md`.
+- You implement, so you run the local checks in your worktree: before each push the typecheck (`npm run typecheck` or the repository's equivalent) and the tests related to the change, and the full `commands.test` before handing the PR to the maintainer. The PR body names the commands, their results and the head they ran on. Never run `apm-flow ci` (maintainer-only); GitHub CI judges on the PR as well. Follow the repository's own release steps (e.g. asset version bumps) from its `AGENTS.md`.
 - After every push, CI runs on the PR. A failed check is fixed like a review finding: read it with `gh pr checks <n>` and `gh run view <run id> --log-failed`, fix the cause, commit and push. Never weaken or skip a check to make it pass.
-- The PR body has four parts: what users will notice, how it works, how far it is verified (CI on the PR vs. a real environment), and known limits. Reuse the existing PR if there is one.
+- The PR body has four parts: what users will notice, how it works, how far it is verified (the local checks with their head, CI on the PR, a real environment), and known limits. Reuse the existing PR if there is one.
 - Open it with its human reviewer, the first entry of `maintainers` in `apm-flow config`: `gh pr create … --reviewer <login>` (with `--draft` too). Check GitHub recorded it with `gh pr view <pr> --json author,reviewRequests`; if not, request it with `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/requested_reviewers -f 'reviewers[]=<login>'`. GitHub refuses the PR's own author as reviewer: when you are signed in as that maintainer, leave it out and say so in the PR body. Put any other refusal's exact message in the PR body.
 
 ## 1. Round one: self-review with ponytail-review
@@ -65,7 +65,7 @@ After everything is pushed and **before** merging, run ponytail-review again on 
 
 ## After every round
 
-1. One commit per round, describing what it fixed, pushed; CI judges on the PR (fix red checks flagged there, never run the suite locally).
+1. One commit per round, describing what it fixed, with the typecheck and related tests run before the push; CI judges on the PR as well (fix red checks flagged there).
 2. One line to the maintainer: found N, fixed M, and what was not fixed and why.
 
 ## 4. Merge and clean up (stand-alone use only)

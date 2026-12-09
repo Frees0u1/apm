@@ -60,7 +60,9 @@ test("policies: the kit's five policies, a policy for every run role, and the ca
   assert.deepEqual(Object.keys(CAPABILITIES), CAPABILITY_NAMES);
   for (const r of [...RUN_ROLES, "overseer"]) assert.ok(ROLE_POLICY[r], r);
   // Never in a kit policy: only a profile override or a grant gives them.
-  for (const c of ["test", "primary", "install", "paseo-plugin", "admin"]) for (const p of POLICY_NAMES) assert.ok(!POLICIES[p].includes(c), `${p} ${c}`);
+  for (const c of ["primary", "install", "paseo-plugin", "admin"]) for (const p of POLICY_NAMES) assert.ok(!POLICIES[p].includes(c), `${p} ${c}`);
+  // Only the implementer runs the local checks; every other role reads CI.
+  assert.deepEqual(POLICY_NAMES.filter((p) => POLICIES[p].includes("test")), ["implement"]);
   assert.ok(!POLICIES.implement.includes("merge") && POLICIES.land.includes("merge"));
   assert.ok(!POLICIES.review.includes("write") && !POLICIES.read.includes("test"));
   // A profile replaces a policy's list, e.g. to let a role run tests again.
@@ -86,11 +88,13 @@ test("compile: claude and codebuddy get tool allowlists and deny rules from the 
     const land = compile({}, "lander", provider, vars).settings.permissions;
     assert.ok(land.allow.includes("Bash(gh pr merge:*)") && !(land.deny || []).includes("Bash(gh pr merge:*)"));
   }
-  // An allow rule whose placeholder is empty is left out (no test command: no test rule), and a profile
-  // that restores test brings the rule back.
-  const withTest = { permissions: { policies: { implement: [...POLICIES.implement, "test"] } } };
-  assert.ok(compile(withTest, "implementer", "claude", vars).settings.permissions.allow.includes("Bash(npm test:*)"));
-  assert.ok(!compile(withTest, "implementer", "claude", { ...vars, test: "" }).settings.permissions.allow.some((r) => r === "Bash(:*)"));
+  // The implementer's checks: commands.test, commands.setup and the npm check scripts. An allow rule whose
+  // placeholder is empty is left out (no setup command: no setup rule), and a profile that drops test drops them all.
+  const checks = compile({}, "implementer", "claude", { ...vars, test: "make check" }).settings.permissions.allow;
+  for (const r of ["Bash(make check:*)", "Bash(npm ci:*)", "Bash(npm test:*)", "Bash(npm run typecheck:*)"]) assert.ok(checks.includes(r), r);
+  assert.ok(!compile({}, "implementer", "claude", { ...vars, setup: "" }).settings.permissions.allow.some((r) => r === "Bash(:*)"));
+  const noTest = { permissions: { policies: { implement: POLICIES.implement.filter((c) => c !== "test") } } };
+  assert.ok(!compile(noTest, "implementer", "claude", vars).settings.permissions.allow.some((r) => /^Bash\(npm /.test(r)));
 });
 
 test("compile: codex gets sandbox arguments, agy action rules; a profile override changes the result; problems are named", () => {
@@ -150,7 +154,10 @@ test("cli: permissions policy prints a role's compiled policy; merge-lock takes 
   assert.ok(c.settings.permissions.allow.includes("Bash(npm test:*)"), "the profile's override gave the tests back");
   const kit = cli("permissions", "policy", "implementer", "--provider", "codebuddy", "--json");
   assert.equal(kit.status, 0, kit.stderr);
-  assert.ok(!JSON.parse(kit.stdout).settings.permissions.allow.includes("Bash(npm test:*)"), "the kit gives no role the tests");
+  assert.ok(JSON.parse(kit.stdout).settings.permissions.allow.includes("Bash(npm test:*)"), "the kit gives the implementer the tests");
+  const planner = cli("permissions", "policy", "planner", "--provider", "codebuddy", "--json");
+  assert.equal(planner.status, 0, planner.stderr);
+  assert.ok(!JSON.parse(planner.stdout).settings.permissions.allow.includes("Bash(npm test:*)"), "and not a role the profile leaves alone");
   const all = cli("permissions", "policy", "--provider", "codex");
   assert.equal(all.status, 0, all.stderr);
   assert.match(all.stdout, /^lander: policy land \(.*merge.*\) on codex, mode accept-edits$/m);

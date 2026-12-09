@@ -863,7 +863,7 @@ test("broker pass: requests are answered from local state with no GitHub call, a
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const run = (await tick(engine)).started[0].run;
   const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
-  mem.ask(run, bash("p1", "npm test"));
+  mem.ask(run, bash("p1", "gh pr merge 12 --squash"));
   mem.ask(run, bash("p2", "npm view left-pad version"));
   let refreshed = 0;
   const local = { ...engine, github: { refresh: () => (refreshed++, null) } };

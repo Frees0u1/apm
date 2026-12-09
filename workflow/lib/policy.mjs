@@ -14,12 +14,12 @@ import { apmRules } from "./manifest.mjs";
 
 export { CAPABILITY_NAMES, POLICY_NAMES };
 
-// What a run may do. The kit's policies use read, write, git, push, gh-read, gh-write, merge and state; test,
-// primary, install, paseo-plugin and admin are never in a kit policy, so only a profile override or a grant gives
-// them. In-flow agents never run tests: GitHub CI is the single place tests run.
+// What a run may do. The kit's policies use read, test, write, git, push, gh-read, gh-write, merge and state; primary,
+// install, paseo-plugin and admin are never in a kit policy, so only a profile override or a grant gives them. Only the
+// implement policy has test: the implementer runs the local checks in its worktree; every other role reads GitHub CI.
 export const CAPABILITIES = {
   read: "read files in the repository, its worktrees and the APM state; read-only git",
-  test: "run the repository's test and setup commands (commands.test, commands.setup); no kit policy includes this",
+  test: "run the repository's checks in the run's worktree: commands.test, commands.setup, npm test, npm run typecheck, node --test ... (implement policy only)",
   write: "edit files in the run's own worktree",
   git: "git commands that change the worktree's branch: add, commit, rebase, merge, reset ...",
   push: "push the run's branch",
@@ -36,7 +36,7 @@ export const CAPABILITIES = {
 export const POLICIES = {
   read: ["read", "gh-read"],
   review: ["read", "gh-read"],
-  implement: ["read", "write", "git", "push", "gh-read", "gh-write"],
+  implement: ["read", "test", "write", "git", "push", "gh-read", "gh-write"],
   land: ["read", "write", "git", "push", "gh-read", "gh-write", "merge", "state"],
   overseer: ["read", "gh-read", "gh-write", "state"],
 };
@@ -46,7 +46,7 @@ export const ROLE_POLICY = { planner: "read", reviewer: "review", verifier: "rev
 export const POLICY_ROLES = Object.keys(ROLE_POLICY);
 
 // Capabilities a broker denies outright when the role's policy lacks them ("clearly forbidden": a verifier editing
-// files, an implementer merging, any in-flow agent running tests). Anything else outside the policy is left for the
+// files, an implementer merging, a reviewer or verifier running tests). Anything else outside the policy is left for the
 // maintainer.
 export const FORBIDDEN_UNLESS_GRANTED = ["write", "git", "push", "gh-write", "merge", "primary", "test"];
 
@@ -54,10 +54,14 @@ export const COMPILED_PROVIDERS = ["claude", "codebuddy", "codex", "agy", "muse"
 export const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "gitcommon", "test", "setup"];
 
 const bash = (...cmds) => cmds.map((c) => `Bash(${c}:*)`);
+// The repository's checks the test capability runs besides commands.test and commands.setup: the npm forms the broker
+// also classifies as test (broker.mjs; `npm run lint` covers `npm run lint:skills`). `node --test <files>` is left to
+// the broker, which refuses its other flags (`-e`).
+const CHECKS = ["npm test", "npm run test", "npm run typecheck", "npm run lint", "npm run check", "npm run build"];
 // Tool rules (Claude Code, CodeBuddy Code: the same settings format).
 const TOOL_RULES = {
   read: ["Read", "Grep", "Glob", "LS", ...bash("git status", "git diff", "git log", "git show", "git rev-parse", "git merge-base", "git ls-files", "git ls-remote", "git diff-tree")],
-  test: bash("{test}", "{setup}"),
+  test: bash("{test}", "{setup}", ...CHECKS),
   write: ["Edit(/{worktree}/**)", "Write(/{worktree}/**)", "MultiEdit(/{worktree}/**)", "NotebookEdit(/{worktree}/**)"],
   git: bash("git add", "git commit", "git fetch", "git pull", "git merge", "git rebase", "git cherry-pick", "git stash", "git checkout", "git switch", "git reset", "git restore", "git rm", "git mv", "git branch", "git worktree"),
   push: bash("git push"),
@@ -92,7 +96,7 @@ const AGY_RULES = {
     `command(regex:git (diff|show|log|diff-tree)( (--|${WORD}|-${WORD}|--[A-Za-np-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*|--o[A-Za-tv-z0-9_./:@~%+-][A-Za-z0-9_./:@~%=+-]*|--ou[A-Za-su-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*))*)`,
     "command(git status)", "command(git rev-parse)", "command(git merge-base)", "command(git ls-files)", "command(git ls-remote)",
   ],
-  test: ["command({test})", "command({setup})"],
+  test: ["command({test})", "command({setup})", ...CHECKS.map((c) => `command(${c})`)],
   write: ["write_file({worktree})"],
   git: [
     ...["add", "commit", "fetch", "pull", "merge", "rebase", "cherry-pick", "stash", "checkout", "switch", "reset", "restore", "rm", "mv", "branch", "worktree"].map((c) => `command(git ${c})`),

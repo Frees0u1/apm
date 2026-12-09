@@ -9,7 +9,7 @@ A policy is a list of capabilities:
 | Capability | Means |
 | --- | --- |
 | `read` | read files in the repository, its worktrees and the APM state; read-only git |
-| `test` | run `commands.test` and `commands.setup`, and the repository's checks: `npm test`, `npm run` with `test`, `typecheck`, `lint`, `check` or `build` (with a `:suffix`, such as `lint:skills`); other scripts (release, deploy) are not tests. No kit policy includes it: GitHub CI runs tests and agents read the PR's check status |
+| `test` | run `commands.test` and `commands.setup`, and the repository's checks: `npm test`, `npm run` with `test`, `typecheck`, `lint`, `check` or `build` (with a `:suffix`, such as `lint:skills`); other scripts (release, deploy) are not tests; and `node --test <files>` (with `--import`/`--experimental-*` flags, never `-e`). Only the `implement` policy includes it: the implementer runs the local checks in its worktree (section 1a); every other role reads the PR's check status |
 | `write` | edit files in the run's own worktree |
 | `git` | git commands that change the worktree's branch |
 | `push` | push the run's branch |
@@ -28,11 +28,17 @@ The kit's policies, and the roles that use them:
 | --- | --- | --- |
 | `read` | read, gh-read | planner |
 | `review` | read, gh-read | reviewer, verifier |
-| `implement` | read, write, git, push, gh-read, gh-write | implementer, setup |
-| `land` | implement + merge, state | lander |
+| `implement` | read, test, write, git, push, gh-read, gh-write | implementer, setup |
+| `land` | read, write, git, push, gh-read, gh-write, merge, state | lander |
 | `overseer` | read, gh-read, gh-write, state | overseer |
 
-`test`, `primary`, `install`, `paseo-plugin` and `admin` are in no kit policy. A local profile replaces a policy's list with `permissions.policies.<policy>: [capabilities]` ([config.md](config.md)); a grant (section 4) allows one kind of request.
+`primary`, `install`, `paseo-plugin` and `admin` are in no kit policy. A local profile replaces a policy's list with `permissions.policies.<policy>: [capabilities]` ([config.md](config.md)); a grant (section 4) allows one kind of request.
+
+### 1a. Local tests
+
+Only the implementer runs tests, in its own worktree: before each push the typecheck and the tests related to the change, before each handover to the maintainer the full `commands.test` (`commands.setup` first in a fresh worktree), with the commands, results and head in the PR body. The compiled rules allow `commands.test`, `commands.setup` and the npm checks (`npm test`, `npm run test|typecheck|lint|check|build`) up front; the broker approves the same commands and `node --test <files>` for the `implement` policy and denies them (`policy:<policy>/no-test`) for every role without `test`. Reviewers, verifiers, the lander and the overseer read CI (`gh pr checks`, `gh run view --log-failed`). `apm-flow ci` stays maintainer-only.
+
+The suite runs inside a provider's sandbox because `test/setup.mjs` (loaded before every test file) keeps it in the worktree and off the machine's setup: `TMPDIR` (so every `os.tmpdir()` caller) points at `<worktree>/.apm/tmp/test-<pid>` (git-excluded, removed when the run ends), git reads an empty `GIT_CONFIG_GLOBAL` of its own with `GIT_CONFIG_NOSYSTEM=1`, a fixed author and committer, and `GIT_CEILING_DIRECTORIES` above that folder (so a test's "outside any repository" folder does not find the worktree), and the APM config and state homes are fresh folders there. A test that listens on a port binds `127.0.0.1`.
 
 ## 2. The command manifest
 
