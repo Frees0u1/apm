@@ -55,8 +55,8 @@ export const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "g
 
 const bash = (...cmds) => cmds.map((c) => `Bash(${c}:*)`);
 // The repository's checks the test capability runs besides commands.test and commands.setup: the npm forms the broker
-// also classifies as test (broker.mjs; `npm run lint` covers `npm run lint:skills`). `node --test <files>` is left to
-// the broker, which refuses its other flags (`-e`).
+// also classifies as test (broker.mjs; `npm run lint` covers `npm run lint:skills`). For tool rules `node --test <files>`
+// is left to the broker, which refuses its other flags (`-e`); agy cannot ask, so its rules spell both out (AGY_RULES).
 const CHECKS = ["npm test", "npm run test", "npm run typecheck", "npm run lint", "npm run check", "npm run build"];
 // Tool rules (Claude Code, CodeBuddy Code: the same settings format).
 const TOOL_RULES = {
@@ -96,7 +96,13 @@ const AGY_RULES = {
     `command(regex:git (diff|show|log|diff-tree)( (--|${WORD}|-${WORD}|--[A-Za-np-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*|--o[A-Za-tv-z0-9_./:@~%+-][A-Za-z0-9_./:@~%=+-]*|--ou[A-Za-su-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*))*)`,
     "command(git status)", "command(git rev-parse)", "command(git merge-base)", "command(git ls-files)", "command(git ls-remote)",
   ],
-  test: ["command({test})", "command({setup})", ...CHECKS.map((c) => `command(${c})`)],
+  // agy matches word by word (`lint:skills` is not the word `lint`) and a headless run cannot ask, so the broker's test
+  // classifiers are regex rules here, every word limited to plain characters (no shell operators, quotes or globs).
+  test: [
+    "command({test})", "command({setup})",
+    `command(regex:npm (test|run (test|typecheck|lint|check|build)(:[A-Za-z0-9_-]+)?)( ${WORD})*)`,
+    `command(regex:node( --[A-Za-z0-9-]+(=${WORD})?| --import ${WORD})* --test( ${WORD})+)`,
+  ],
   write: ["write_file({worktree})"],
   git: [
     ...["add", "commit", "fetch", "pull", "merge", "rebase", "cherry-pick", "stash", "checkout", "switch", "reset", "restore", "rm", "mv", "branch", "worktree"].map((c) => `command(git ${c})`),

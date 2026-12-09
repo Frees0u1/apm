@@ -31,17 +31,18 @@ test("agy settings: the kit's defaults and this repository's file are valid, nar
       for (const wide of ["command(gh api)", "command(git diff)", "command(git show)", "command(git log)", "command(git grep)"]) assert.ok(!allow.includes(wide), `${name} ${role} ${wide}`);
       assert.ok(!allow.some((r) => r.startsWith("write_file(")), `${name} ${role} writes`);
       // Only the implement policy has test: a read-only role runs no code and writes nothing.
-      assert.ok(!allow.some((r) => /^command\((npm|node|git (push|commit)|gh pr (create|merge))\b/.test(r)), `${name} ${role} runs code or writes`);
+      assert.ok(!allow.some((r) => /^command\((regex:)?(npm|node|git (push|commit)|gh pr (create|merge))\b/.test(r)), `${name} ${role} runs code or writes`);
     }
     for (const role of ["implementer", "lander"]) {
       const { allow } = renderRules(spec, role, vars);
       assert.ok(allow.includes("write_file(/r/.worktrees/issue-1)") && allow.includes("command(git push)"), `${name} ${role}`);
       assert.ok(!allow.includes("write_file(/r)"), `${name} ${role} writes only its worktree`);
     }
-    // The implementer runs the local checks (commands.test, commands.setup, typecheck); the lander does not.
+    // The implementer runs the local checks (commands.test, commands.setup; the npm checks and node --test are regex
+    // rules, tested below); the lander does not.
     const checks = renderRules(spec, "implementer", vars).allow;
-    for (const r of ["command(npm test)", "command(npm ci)", "command(npm run typecheck)"]) assert.ok(checks.includes(r), `${name} implementer ${r}`);
-    assert.ok(!renderRules(spec, "lander", vars).allow.some((r) => r.startsWith("command(npm ") || r.startsWith("command(node ")), `${name} lander runs no tests`);
+    for (const r of ["command(npm test)", "command(npm ci)"]) assert.ok(checks.includes(r), `${name} implementer ${r}`);
+    assert.ok(!renderRules(spec, "lander", vars).allow.some((r) => /^command\((regex:)?(npm|node)\b/.test(r)), `${name} lander runs no tests`);
     assert.ok(!renderRules(spec, "implementer", vars).allow.includes("command(gh pr merge)"), `${name}: only the lander merges`);
     assert.ok(renderRules(spec, "lander", vars).allow.includes("command(gh pr merge)"), name);
     // quota set writes: the verifier never gets it (the kit allows `quota` reads and denies `quota set`).
@@ -100,6 +101,19 @@ test("agy settings: the read rules for git history and gh api refuse their write
     const expands = ["gh api repos/o/r --jq {.a,-XPOST}", "gh api repos/{o,-XPOST}/r", "gh api repos/o/r/* --paginate", "gh pr view {66,--web}"];
     const writes = ["gh api -X POST repos/o/r/issues/1/comments", "gh api repos/o/r/issues/1/comments -f body=x", "gh api repos/o/r/pulls/1/merge --method PUT", "gh api repos/o/r/issues/1 --input f.json", "gh api graphql -f query=x", "gh api repos/o/r;rm x", "gh api repos/../user", "gh api repos/o/r/../../user", "gh pr view 66 > /tmp/y"];
     for (const no of [...leaks, ...expands, ...writes]) assert.ok(!anyGh(no), `${name}: ${no}`);
+  }
+});
+
+test("agy settings: only the implementer runs the related tests and the npm checks, as one plain command", () => {
+  const lineRules = (allow) => allow.filter((r) => r.startsWith("command(regex:")).map((r) => new RegExp(`^(?:${r.slice("command(regex:".length, -1)})$`));
+  const runs = ["node --experimental-strip-types --import ./test/setup.mjs --test test/x.test.mjs", "node --test test/a.test.mjs test/b.test.ts", "npm run lint:skills", "npm run typecheck", "npm test"];
+  for (const [name, spec] of Object.entries(shipped)) {
+    for (const role of ["implementer", "lander", "verifier", "reviewer", "planner"]) {
+      const rules = lineRules(renderRules(spec, role, vars).allow);
+      for (const line of runs) assert.equal(rules.some((re) => re.test(line)), role === "implementer", `${name} ${role}: ${line}`);
+    }
+    const rules = lineRules(renderRules(spec, "implementer", vars).allow);
+    for (const no of ["node -e 'x' --test a", "node --test test/x.mjs; rm -rf x", "node --test $(rm x)", "node --test test/*.mjs", "npm run lint:skills && rm x", "npm run release", "npm run lint-fix", "npm test | sh", "npm test > /tmp/x"]) assert.ok(!rules.some((re) => re.test(no)), `${name}: ${no}`);
   }
 });
 

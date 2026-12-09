@@ -46,8 +46,9 @@ commands:
   # typecheck and related tests before each push); every other agent reads the PR's check status instead.
   test: npm test
   # Run once in a fresh checkout, e.g. npm ci: by a human, CI, or the implementer before its first local test run.
-  # No other agent runs it. Empty means nothing.
-  setup: npm ci
+  # No other agent runs it. Empty means nothing. The cache stays in the (git-ignored) .apm/ of the worktree, because a
+  # provider sandbox refuses writes to ~/.npm.
+  setup: npm ci --cache .apm/npm-cache
   # For a separate deploy flow; landing never runs it (workflow/spec/landing.md). Empty means none.
   deploy: ""
 
