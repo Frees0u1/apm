@@ -94,7 +94,10 @@ export function pickMode(modes = [], wanted) {
 // Mode ids that differ from the APM word or its camelCase form: OpenCode's editing agent is `build` (it has no
 // accept-edits mode). Gemini CLI's `autoEdit` is deliberately not used: Gemini refuses it in an untrusted folder, which
 // every worktree is, so accept-edits runs in its default mode and the permission broker answers the requests.
-const MODE_ALIASES = { opencode: { "accept-edits": "build" } };
+// Muse's modes are approval postures: a writer asks when no rule covers the action (the broker answers), a
+// read-only role denies what no rule covers. Without this mapping the expected mode resolved to null, which
+// sessionModeMatches then compared against the agent's live `onRequest` and resume could never pass.
+const MODE_ALIASES = { opencode: { "accept-edits": "build" }, muse: { "accept-edits": "promptUnmatched", plan: "denyUnmatched" } };
 
 export function paseoBackend(api, { client = null, log = () => {} } = {}) {
   const models = new Map();
@@ -232,6 +235,14 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     kind: PASEO_KIND,
     async sessionModeId(target, mode) {
       return (await modeOf(toPaseo(target).provider, mode)).modeId;
+    },
+    // Switches a live agent to a mode id (the maintainer-approved align step of an "Update & resume" answer).
+    // Null when this backend has no client that can do it.
+    async setMode(handle, modeId) {
+      if (!client || typeof client.setAgentMode !== "function" || !handle?.agentId || !modeId) return null;
+      await client.setAgentMode(handle.agentId, modeId);
+      const r = await api.agents.ref(handle.agentId).refresh().catch(() => null);
+      return r?.agent ? view(r.agent) : null;
     },
     async create(spec) {
       const model = await modelOf(spec.provider, spec.model);

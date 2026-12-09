@@ -220,6 +220,9 @@ test("paseo: helpers for turns, modes and agent views", () => {
   assert.equal(pickMode([{ id: "accept-edits" }], "accept-edits"), "accept-edits");
   assert.equal(pickMode([{ id: "plan" }], "auto"), null);
   assert.equal(pickMode([{ id: "plan" }], null), null);
+  // Muse modes are approval postures, mapped like OpenCode's build (see MODE_ALIASES in paseo.mjs).
+  const museModes = [{ id: "allowAll" }, { id: "promptUnmatched" }, { id: "onRequest" }, { id: "denyUnmatched" }];
+  assert.equal(pickMode(museModes, "promptUnmatched"), "promptUnmatched");
   assert.equal(agentView({ id: "a", status: "idle" }).pendingPermissions, 0);
 });
 
@@ -236,6 +239,20 @@ test("paseo: accept-edits becomes OpenCode's build mode; Gemini CLI stays in its
   const b = paseoBackend(api);
   for (const [provider, mode] of [["gemini", "accept-edits"], ["opencode", "accept-edits"], ["gemini", "plan"]]) await b.create({ provider, mode, prompt: "x", title: "t", labels: {}, metadata: {}, cwd: "/w" }).catch(() => {});
   assert.deepEqual(created.map((c) => c.modeId), [undefined, "build", "plan"]);
+});
+
+test("paseo: muse modes map to its approval postures, so an expected mode exists", async () => {
+  const api = {
+    providers: {
+      listModels: async () => ({ models: [{ id: "muse-spark-1.3", isDefault: true }] }),
+      listModes: async () => ({ modes: [{ id: "allowAll" }, { id: "promptUnmatched" }, { id: "onRequest" }, { id: "denyUnmatched" }] }),
+    },
+    agents: { create: async () => ({ id: "a", cwd: "/w", workspaceId: "w" }), list: async () => ({ entries: [], pageInfo: {} }) },
+    workspaces: { ref: () => ({ refresh: async () => null }) },
+  };
+  const b = paseoBackend(api);
+  assert.equal(await b.sessionModeId("muse", "accept-edits"), "promptUnmatched");
+  assert.equal(await b.sessionModeId("muse", "plan"), "denyUnmatched");
 });
 
 test("paseo connection: the local credential is read on every connect and never required to exist", async (t) => {

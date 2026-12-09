@@ -61,6 +61,11 @@ export function memoryBackend({ kind = "memory" } = {}) {
       const a = get(h);
       if (a) a.archived = true;
     },
+    setMode(h, modeId) {
+      const a = get(h);
+      if (a) a.modeId = modeId;
+      return a ? view(a) : null;
+    },
     forkContext(h) {
       const a = get(h);
       if (!a) return null;
