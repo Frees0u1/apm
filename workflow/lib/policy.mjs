@@ -37,12 +37,14 @@ export const POLICIES = {
   read: ["read", "gh-read"],
   review: ["read", "gh-read"],
   implement: ["read", "test", "write", "git", "push", "gh-read", "gh-write"],
+  // The apm-setup agent: the implementer's writes without test (only the implementer runs the checks).
+  setup: ["read", "write", "git", "push", "gh-read", "gh-write"],
   land: ["read", "write", "git", "push", "gh-read", "gh-write", "merge", "state"],
   overseer: ["read", "gh-read", "gh-write", "state"],
 };
 
 // Every role an agent can have, and its policy.
-export const ROLE_POLICY = { planner: "read", reviewer: "review", verifier: "review", implementer: "implement", setup: "implement", lander: "land", overseer: "overseer" };
+export const ROLE_POLICY = { planner: "read", reviewer: "review", verifier: "review", implementer: "implement", setup: "setup", lander: "land", overseer: "overseer" };
 export const POLICY_ROLES = Object.keys(ROLE_POLICY);
 
 // Capabilities a broker denies outright when the role's policy lacks them ("clearly forbidden": a verifier editing
@@ -100,7 +102,7 @@ const AGY_RULES = {
   // classifiers are regex rules here, every word limited to plain characters (no shell operators, quotes or globs).
   test: [
     "command({test})", "command({setup})",
-    `command(regex:npm (test|run (test|typecheck|lint|check|build)(:[A-Za-z0-9_-]+)?)( ${WORD})*)`,
+    `command(regex:npm (test|run (test|typecheck|lint|check|build)(:[A-Za-z0-9_-]+)?)( (--|-?-?${WORD}))*)`,
     `command(regex:node( --[A-Za-z0-9-]+(=${WORD})?| --import ${WORD})* --test( ${WORD})+)`,
   ],
   write: ["write_file({worktree})"],

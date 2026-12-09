@@ -23,7 +23,7 @@ export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule", "una
 // Permission policies and capabilities (03 section 3.6; the kit's lists and the compiler: workflow/lib/policy.mjs).
 export const RULE_DECISIONS = ["allow", "ask", "deny"];
 export const RULE_ROLES = ["implementer", "setup", "verifier", "lander", "reviewer", "planner", "overseer"];
-export const POLICY_NAMES = ["read", "review", "implement", "land", "overseer"];
+export const POLICY_NAMES = ["read", "review", "implement", "setup", "land", "overseer"];
 export const CAPABILITY_NAMES = ["read", "test", "write", "git", "push", "gh-read", "gh-write", "merge", "state", "primary", "install", "paseo-plugin", "admin"];
 
 // Review slices by domain; the first domain whose globs match a file takes it (workflow/lib/review.mjs).

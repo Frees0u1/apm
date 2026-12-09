@@ -55,7 +55,7 @@ test("manifest: lookup takes the sub-command's entry, else the command's; apmRul
   assert.ok(apmRules("overseer").allow.includes("decide"));
 });
 
-test("policies: the kit's five policies, a policy for every run role, and the capability lists agree with the schema", () => {
+test("policies: the kit's six policies, a policy for every run role, and the capability lists agree with the schema", () => {
   assert.deepEqual(Object.keys(POLICIES), POLICY_NAMES);
   assert.deepEqual(Object.keys(CAPABILITIES), CAPABILITY_NAMES);
   for (const r of [...RUN_ROLES, "overseer"]) assert.ok(ROLE_POLICY[r], r);
@@ -63,6 +63,9 @@ test("policies: the kit's five policies, a policy for every run role, and the ca
   for (const c of ["primary", "install", "paseo-plugin", "admin"]) for (const p of POLICY_NAMES) assert.ok(!POLICIES[p].includes(c), `${p} ${c}`);
   // Only the implementer runs the local checks; every other role reads CI.
   assert.deepEqual(POLICY_NAMES.filter((p) => POLICIES[p].includes("test")), ["implement"]);
+  // The apm-setup agent has the implementer's writes but configures the checks without running them.
+  assert.deepEqual(POLICY_ROLES.filter((r) => rolePolicy({}, r).caps.includes("test")), ["implementer"]);
+  assert.deepEqual(POLICIES.setup, POLICIES.implement.filter((c) => c !== "test"));
   assert.ok(!POLICIES.implement.includes("merge") && POLICIES.land.includes("merge"));
   assert.ok(!POLICIES.review.includes("write") && !POLICIES.read.includes("test"));
   // A profile replaces a policy's list, e.g. to let a role run tests again.

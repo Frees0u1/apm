@@ -1,8 +1,9 @@
 // Loaded before every test file (package.json "test": node --import ./test/setup.mjs), in the runner and in each test
 // file's own process. Keeps the suite inside the repository so it runs in a provider's sandbox (an implementer runs it in
 // its worktree) and never touches the machine:
-//   - temporary files go to <repo>/.apm/tmp/test-<pid> (TMPDIR, so every os.tmpdir() caller follows; .apm/ is
-//     git-ignored), removed when the process that made it exits; test file processes reuse the runner's directory;
+//   - temporary files go to a fresh <repo>/.apm/tmp/test-XXXXXX (TMPDIR, so every os.tmpdir() caller follows; .apm/ is
+//     git-ignored), made unique by mkdtemp so a leftover folder is never reused, and removed when the process that made
+//     it exits or is interrupted (SIGINT, SIGTERM); test file processes reuse the runner's directory;
 //   - git reads an empty global config of its own and no system config, and commits with a fixed identity, so no test
 //     depends on (or changes) the machine's git setup, and never looks above the temporary directory for a repository;
 //   - the personal config home and the state home are fresh directories there, so no test reads or writes the real
@@ -13,10 +14,18 @@ import { fileURLToPath } from "node:url";
 
 if (!process.env.APM_TEST_TMP) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const dir = path.join(root, ".apm", "tmp", `test-${process.pid}`);
-  fs.mkdirSync(dir, { recursive: true });
+  const base = path.join(root, ".apm", "tmp");
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, "test-"));
   process.env.APM_TEST_TMP = dir;
-  process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
+  const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
+  process.on("exit", cleanup);
+  // Node skips "exit" handlers when a signal kills the process: clean up, then die of the same signal.
+  for (const signal of ["SIGINT", "SIGTERM"])
+    process.once(signal, () => {
+      cleanup();
+      process.kill(process.pid, signal);
+    });
 }
 const tmp = process.env.APM_TEST_TMP;
 process.env.TMPDIR = process.env.TMP = process.env.TEMP = tmp;

@@ -106,14 +106,14 @@ test("agy settings: the read rules for git history and gh api refuse their write
 
 test("agy settings: only the implementer runs the related tests and the npm checks, as one plain command", () => {
   const lineRules = (allow) => allow.filter((r) => r.startsWith("command(regex:")).map((r) => new RegExp(`^(?:${r.slice("command(regex:".length, -1)})$`));
-  const runs = ["node --experimental-strip-types --import ./test/setup.mjs --test test/x.test.mjs", "node --test test/a.test.mjs test/b.test.ts", "npm run lint:skills", "npm run typecheck", "npm test"];
+  const runs = ["node --experimental-strip-types --import ./test/setup.mjs --test test/x.test.mjs", "node --test test/a.test.mjs test/b.test.ts", "npm run lint:skills", "npm run typecheck", "npm test", "npm test -- --grep x", "npm test -- test/workflow-broker.test.mjs", "npm run typecheck -- --pretty"];
   for (const [name, spec] of Object.entries(shipped)) {
     for (const role of ["implementer", "lander", "verifier", "reviewer", "planner"]) {
       const rules = lineRules(renderRules(spec, role, vars).allow);
       for (const line of runs) assert.equal(rules.some((re) => re.test(line)), role === "implementer", `${name} ${role}: ${line}`);
     }
     const rules = lineRules(renderRules(spec, "implementer", vars).allow);
-    for (const no of ["node -e 'x' --test a", "node --test test/x.mjs; rm -rf x", "node --test $(rm x)", "node --test test/*.mjs", "npm run lint:skills && rm x", "npm run release", "npm run lint-fix", "npm test | sh", "npm test > /tmp/x"]) assert.ok(!rules.some((re) => re.test(no)), `${name}: ${no}`);
+    for (const no of ["node -e 'x' --test a", "node --test test/x.mjs; rm -rf x", "node --test $(rm x)", "node --test test/*.mjs", "npm run lint:skills && rm x", "npm run release", "npm run lint-fix", "npm test | sh", "npm test > /tmp/x", "npm test -- --grep x; rm x", "npm test -- $(rm x)", "npm test -- '--grep' x", "npm test -- test/*.mjs"]) assert.ok(!rules.some((re) => re.test(no)), `${name}: ${no}`);
   }
 });
 
