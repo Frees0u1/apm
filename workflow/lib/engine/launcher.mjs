@@ -187,7 +187,7 @@ export function codexOutputSchema(job, run) {
     needs: nullable("string"),
     summary: { type: "string" },
     run: job.role === "implementer" ? { type: "string" } : { type: "string", enum: [run] },
-    ...(job.role === "verifier" ? { head: nullable("string") } : {}),
+    ...(job.role === "verifier" || job.role === "implementer" ? { head: nullable("string") } : {}),
   };
   return { type: "object", additionalProperties: false, required: Object.keys(properties), properties };
 }

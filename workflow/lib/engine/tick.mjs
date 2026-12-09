@@ -42,9 +42,9 @@ import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests } from "./permissions.mjs";
 import { approvalOf } from "./launcher.mjs";
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
-import { dispatchContinuation, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionPolicy, suspendRun } from "./recovery.mjs";
+import { alignMode, dispatchContinuation, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, OPEN_STATES, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
-import { beginTurn, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, overBudget, planTurn, postEvent, readBinding, recordHandover, requeueTurn, stallBinding, TURN_KINDS, unbind } from "./implementers.mjs";
+import { beginTurn, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, overBudget, planTurn, postEvent, readBinding, recordHandover, requeueTurn, settleHandover, stallBinding, TURN_KINDS, unbind } from "./implementers.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
 import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, writeJson } from "./store.mjs";
@@ -502,7 +502,7 @@ export function escalatedLanderTarget(engine, runs, run) {
 // records the handover head; a lost or failed turn goes back to the inbox (the recovery order sends it again, on the same
 // model, without asking); no report after the re-asks, or a failed report, stalls the binding. None of them opens a
 // decision or creates an agent by itself.
-export function route(engine, runs, snap = readSnapshot(engine.dir)) {
+export function route(engine, runs) {
   const now = engine.now();
   const jobs = [];
   const sigs = [];
@@ -524,8 +524,12 @@ export function route(engine, runs, snap = readSnapshot(engine.dir)) {
       const bound = r.role === "implementer" ? r.ref?.issue ?? res.issue ?? null : null;
       if (bound) {
         endTurn(engine.dir, bound, r.run, res.status, now);
+        // The head the implementer reports handing over; without one, the verifier's checked head settles it.
+        if (res.status === "awaiting-approval") recordHandover(engine.dir, bound, res.head ?? null, now);
+      } else if (r.role === "verifier" && res.head) {
         const pr = r.ref?.pr ?? res.pr ?? null;
-        if (res.status === "awaiting-approval") recordHandover(engine.dir, bound, snap?.prs?.find((p) => p.number === pr)?.headRefOid ?? null, now);
+        const issue = r.ref?.issue ?? res.issue ?? (pr ? listBindings(engine.dir).find((b) => b.pr === pr)?.issue : null);
+        if (issue) settleHandover(engine.dir, issue, res.head, now);
       }
       if (rt.next === "verify" && r.ref?.pr) jobs.push({ role: "verifier", issue: r.ref.issue, pr: r.ref.pr, cause: r.run });
       else if (rt.next === "verify" && res.pr) jobs.push({ role: "verifier", issue: r.ref?.issue ?? res.issue, pr: res.pr, cause: r.run });
@@ -577,6 +581,18 @@ export function route(engine, runs, snap = readSnapshot(engine.dir)) {
       markApplied(engine.dir, d.id, "rejected-unauthorized", now);
       continue;
     }
+    // An implementer's work goes on only through its issue's binding: whatever new-agent answer a decision about an
+    // implementer run got (an orphan's "Approve new agent"), it is the maintainer's go-ahead, an event for the binding's
+    // next turn, which takes the recovery order (the bound session, else a same-model replacement). It lifts a stall.
+    if (r && r.role === "implementer" && r.ref?.issue && r.state !== "awaiting_approval" && ["resume", "restart", "approve-create-agent", "handoff", "start-fresh", "cancel-requeue"].includes(opt)) {
+      if (r.state === "suspended") transition(engine.dir, r.run, "cancelled", { note: `${opt} by ${d.answer.by || "maintainer"}: the work goes on through the issue's implementer binding` }, now);
+      postEvent(engine.dir, r.ref.issue, {
+        key: `decision:${d.id}`, kind: r.ref.pr ? "revise" : "implement", source: "maintainer", pr: r.ref.pr ?? null,
+        text: `The maintainer answered "${opt}" about run ${r.run}: continue the work on #${r.ref.issue} from its current GitHub state.`,
+      }, now);
+      markApplied(engine.dir, d.id, opt, now);
+      continue;
+    }
     if (r && opt === "resume-original") {
       if (r.state === "suspended" && r.suspension) {
         updateRun(engine.dir, r.run, {
@@ -611,7 +627,7 @@ export function route(engine, runs, snap = readSnapshot(engine.dir)) {
     if (r && (opt === "cancel-requeue" || opt === "cancel-stop")) {
       if (r.state === "suspended") transition(engine.dir, r.run, "cancelled", { note: `${opt} by ${d.answer.by || "maintainer"}` }, now);
       if (opt === "cancel-requeue") {
-        const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id, freshAgent: true, approvedDecision: d.id, approvedBy: d.answer.by });
+        const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id, approvedDecision: d.id, approvedBy: d.answer.by });
         delete job.handoffFrom;
         enqueueJobs(engine.dir, [job], now);
         jobs.push(job);
@@ -677,7 +693,7 @@ export function route(engine, runs, snap = readSnapshot(engine.dir)) {
           }, now);
         } else {
           // Handoff keeps the original conversation (jobOf carries handoffFrom); Start fresh drops it.
-          const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id, freshAgent: true, approvedDecision: d.id, approvedBy: d.answer.by });
+          const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id, approvedDecision: d.id, approvedBy: d.answer.by });
           if (opt !== "handoff") delete job.handoffFrom;
           enqueueJobs(engine.dir, [job], now);
           if (r.state === "suspended") transition(engine.dir, r.run, "cancelled", { note: `quota run restarted by ${d.answer.by || "maintainer"}` }, now);
@@ -692,7 +708,6 @@ export function route(engine, runs, snap = readSnapshot(engine.dir)) {
         if (opt === "resume") jobs.push({ ...job, continuation: true });
         else {
           if (opt === "restart" || opt === "start-fresh") delete job.handoffFrom;
-          job.freshAgent = true;
           job.approvedDecision = d.id;
           job.approvedBy = d.answer.by;
           jobs.push(job);
@@ -797,16 +812,25 @@ function awaitCreationApproval(engine, record, auth, patch) {
 }
 
 // One turn of an issue's implementer, through the recovery order (section 5): the bound session when it is still there
-// (its permission mode is switched when the policy changed: dispatchContinuation); else a replacement on the same model
-// that carries the old conversation (forkContext), else one that reads its context from GitHub (run.handoff
-// {context: "github"}); both automatic. Only the issue's first session can need a creation approval (policy "all").
+// and in (or switchable to) the run's permission mode; else a replacement on the pinned model that carries the old
+// conversation (forkContext), else one that reads its context from GitHub (run.handoff {context: "github"}); both
+// automatic, and the replaced agent is archived once the replacement is bound. Only the issue's first session can need a
+// creation approval (policy "all").
 async function launchTurn(engine, job, decision, record, built, backend) {
   const now = engine.now();
   const b = readBinding(engine.dir, record.ref.issue);
-  const prior = b?.agent?.agentId && b.agent.kind === backend.kind ? b.agent : null;
+  // The bound agent's backend handle (the binding also notes the provider and model it runs on).
+  const handle = { ...(b?.agent ?? {}) };
+  delete handle.provider;
+  delete handle.model;
+  const prior = handle.agentId && handle.kind === backend.kind ? handle : null;
   const provenance = { worktreeKey: built.worktreeKey ?? b?.worktreeKey ?? null };
   const lastRun = [...(b?.history ?? [])].reverse().find((h) => h.what === "turn" && h.run !== record.run)?.run ?? null;
-  if (prior && await liveSession(engine, b, backend)) {
+  const agent = prior ? await liveSession(engine, b, backend) : null;
+  // The session takes the turn only in the run's permission mode: switched when the role policy changed; a mode that
+  // cannot be switched makes it unusable, and the recovery order goes on with a replacement.
+  const usable = agent && (await sessionModeMatches(backend, { ...record, backend: prior }, agent) || await alignMode(engine, backend, { ...record, backend: prior }));
+  if (usable) {
     const bound = updateRun(engine.dir, record.run, {
       ...provenance, backend: prior, cwd: b.worktree, providerSessionKey: prior.sessionKey ?? null,
       session: { originRun: prior.run ?? lastRun, previousRun: lastRun, messageId: messageId(record.run, "start"), job },
@@ -921,7 +945,8 @@ export function enqueueJobs(dir, jobs, now = Date.now()) {
       const key = jobKey(job);
       const at = next.findIndex((entry) => entry.key === key);
       if (at < 0) next.push({ key, job, at: new Date(now).toISOString(), reasons: [] });
-      else if (job.freshAgent && !next[at].job.freshAgent) next[at] = { ...next[at], job: { ...next[at].job, ...job }, reasons: [] };
+      // A maintainer-approved job replaces the same job still waiting without approval.
+      else if (job.approvedDecision && !next[at].job.approvedDecision) next[at] = { ...next[at], job: { ...next[at].job, ...job }, reasons: [] };
     }
     return next;
   });
@@ -1063,6 +1088,10 @@ async function dispatchTurns(engine, snap, out, extra, open) {
     const d = admit(job, ctx);
     if (!d.ok) {
       out.refused.push({ job, reasons: d.reasons });
+      // A pinned provider the config no longer defines cannot come back by waiting: a stall, for the maintainer to
+      // re-pin (capacity, pauses, holds and quota wait instead).
+      const gone = b.provider && d.reasons.find((r) => r.startsWith("provider: "));
+      if (gone && !engine.dryRun) stallBinding(engine.dir, b.issue, `the pinned provider ${b.provider} cannot be used (${gone.slice("provider: ".length)})`, now);
       continue;
     }
     if (engine.launcher && !engine.dryRun) {
@@ -1190,10 +1219,20 @@ export function maintainerJobs(engine, snap, runsList = []) {
 
 // Check conclusions that make a head red (a CheckRun's conclusion, a commit status's state).
 const RED = ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"];
-export const failedChecks = (pr) => (pr?.statusCheckRollup || []).filter((c) => RED.includes(String(c.conclusion ?? c.state ?? "").toUpperCase())).map((c) => c.name ?? c.context ?? "check");
+const redChecks = (pr) => (pr?.statusCheckRollup || []).filter((c) => RED.includes(String(c.conclusion ?? c.state ?? "").toUpperCase()));
+export const failedChecks = (pr) => redChecks(pr).map((c) => c.name ?? c.context ?? "check");
+// One failure of a check: a CheckRun by its id (a re-run is a new one), a commit status by its name and time.
+const failureId = (c) => String(c.databaseId ?? `${c.name ?? c.context ?? "check"}@${c.completedAt ?? c.createdAt ?? ""}`);
 
-// For every bound issue whose PR head has a failed check, one ci-fix event about that head (once per head: the event
-// key names it). The implementer reads the logs and fixes; a head that moved on drops the event.
+// For every bound issue whose PR head has failed checks, one ci-fix event about that head per set of failures: the event
+// key names the head and the failed check runs, so a check that fails again on the same head after a re-run raises a
+// new event, and the CI fix budget per head applies. The implementer reads the logs and fixes; a head that moved on
+// drops the event.
+const stillRedAfterTurn = (b, snap) => {
+  const end = [...(b.history || [])].reverse().find((h) => h.what === "turn.end");
+  return Boolean(end) && end.outcome !== "needs-user" && Date.parse(snap.at) > Date.parse(end.at);
+};
+
 export function ciRedEvents(engine, snap) {
   if (!snap || engine.dryRun) return [];
   const prefix = engine.config?.branchPrefix || "";
@@ -1202,11 +1241,19 @@ export function ciRedEvents(engine, snap) {
     const pr = snap.prs.find((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue));
     const failed = failedChecks(pr);
     if (!pr?.headRefOid || !failed.length) continue;
+    const key = `ci-fix:${pr.headRefOid}:${redChecks(pr).map(failureId).sort().join(",")}`;
     const { added } = postEvent(engine.dir, b.issue, {
-      key: `ci-fix:${pr.headRefOid}`, kind: "ci-fix", head: pr.headRefOid, source: "ci", pr: pr.number,
+      key, kind: "ci-fix", head: pr.headRefOid, source: "ci", pr: pr.number,
       text: `CI failed on head ${pr.headRefOid.slice(0, 12)} (${failed.join(", ")}): read the failing logs (gh pr checks ${pr.number}, gh run view <id> --log-failed) and fix them.`,
     }, engine.now());
     if (added) out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid, failed });
+    // The same failures were already sent in a ci-fix turn that ended without a push or a re-run (seen in a snapshot
+    // taken after the turn ended): the head stays red with nobody on it, a stall (unless the session asked the
+    // maintainer something).
+    else if (!b.turn && !b.stall && (b.seen || []).includes(key) && stillRedAfterTurn(b, snap)) {
+      stallBinding(engine.dir, b.issue, `CI is still red on head ${pr.headRefOid.slice(0, 12)} (${failed.join(", ")}) after a ci-fix turn`, engine.now());
+      out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid, failed, stalled: true });
+    }
   }
   return out;
 }
@@ -1328,7 +1375,7 @@ async function tickOnce(engine) {
   }
   result.manualStopped = await step("manual-work", () => stopManualWork(engine, snap, listRuns(engine.dir)), []);
   // 3. Route.
-  const routed = await step("route", () => route(engine, listRuns(engine.dir), snap), { routed: [], jobs: [], signals: [], approvedRuns: [] });
+  const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [], approvedRuns: [] });
   // A red CI on a bound PR's head: a ci-fix event for its implementer.
   result.ciRed = await step("ci-red", () => ciRedEvents(engine, snap), []);
   result.routed = routed.routed;

@@ -15,7 +15,7 @@ const READY = { next: "dispatch", action: "The child issues are ready work: the 
 // role -> status -> { next, action }. `next` is fixed by the status; the action is what the engine does with it.
 export const ROUTES = {
   implementer: {
-    "awaiting-approval": { next: "verify", action: "The engine records the PR head as the issue's handover head (where the next incremental self-review starts) and starts a verifier on the PR." },
+    "awaiting-approval": { next: "verify", action: "The engine records the report's `head` as the issue's handover head (where the next incremental self-review starts; without one, the head the verifier then checks) and starts a verifier on the PR." },
     "design-review": { next: "maintainer", action: "A run signal: the design draft PR waits for the maintainer." },
     split: READY,
     "needs-user": MAINTAINER("implementation question"),
@@ -49,7 +49,8 @@ export const ROLES = Object.keys(ROUTES);
 export const NEXTS = [...new Set(Object.values(ROUTES).flatMap((r) => Object.values(r).map((x) => x.next)))];
 const KEYS = ["v", "role", "issue", "pr", "status", "next", "needs", "summary"];
 // The verifier's `head`: the PR head commit it checked, so its verdict labels that commit only (workflow/lib/verdict.mjs).
-// Required on its pass and fail, allowed on its other statuses, and no other role has it.
+// Required on its pass and fail, allowed on its other statuses. The implementer's optional `head`: the PR head it handed
+// over, which the engine records as the issue's handover head. No other role has it.
 // The optional `run`: the id of the engine run that wrote the report (the launcher names it in the prompt), so a report
 // is matched to its run and concurrent or back-to-back runs of one role are told apart. Any role may carry it.
 const OPTIONAL = ["head", "run"];
@@ -57,6 +58,7 @@ export const RUN_ID = /^[\w.:-]{1,64}$/;
 export const HEAD_STATUSES = ["pass", "fail"];
 const SHA = /^[0-9a-f]{40}$/;
 export const needsHead = (r) => r?.role === "verifier" && HEAD_STATUSES.includes(r.status);
+export const HEAD_ROLES = ["verifier", "implementer"];
 
 // What the engine does when a report is missing or invalid (workflow/spec/engine.md, "Delivery").
 export const MISSING = {
@@ -83,8 +85,8 @@ export function validateReport(r) {
   if (r.status === "needs-user" ? typeof r.needs !== "string" || !r.needs.trim() : r.needs !== null) errors.push("needs is the maintainer question when status is needs-user, otherwise null");
   if (typeof r.summary !== "string" || !r.summary.trim() || r.summary.length > SUMMARY_MAX || /\n/.test(r.summary)) errors.push(`summary is one line of 1-${SUMMARY_MAX} characters`);
   if ("run" in r && (typeof r.run !== "string" || !RUN_ID.test(r.run))) errors.push("run is the run id: 1-64 letters, digits, . : _ -");
-  if ("head" in r && r.role !== "verifier") errors.push("head is only for the verifier");
-  else if ("head" in r ? typeof r.head !== "string" || !SHA.test(r.head) : needsHead(r)) errors.push("head is the full SHA of the PR head commit the verifier checked (lowercase hex)");
+  if ("head" in r && !HEAD_ROLES.includes(r.role)) errors.push("head is only for the verifier and the implementer");
+  else if ("head" in r ? typeof r.head !== "string" || !SHA.test(r.head) : needsHead(r)) errors.push("head is the full SHA of the PR head commit the verifier checked or the implementer handed over (lowercase hex)");
   return errors;
 }
 
@@ -105,7 +107,7 @@ export function reportTemplate(role, status, { issue = null, pr = null, head = n
   const route = ROUTES[role]?.[status];
   if (!route) throw new Error(ROUTES[role] ? `status for ${role} must be one of ${Object.keys(ROUTES[role]).join(", ")}` : `role must be one of ${ROLES.join(", ")}`);
   const r = { v: 1, role, issue, pr, status, next: route.next, needs: status === "needs-user" ? "<the question for the maintainer>" : null, summary: "<one line: what happened>" };
-  if (head !== null && role !== "verifier") throw new Error("--head is only for the verifier");
+  if (head !== null && !HEAD_ROLES.includes(role)) throw new Error("--head is only for the verifier and the implementer");
   if (head !== null || needsHead(r)) r.head = head ?? HEAD_PLACEHOLDER;
   const errors = validateReport(r.head === HEAD_PLACEHOLDER ? { ...r, head: "0".repeat(40) } : r);
   if (errors.length) throw new Error(errors.join("; "));
@@ -243,7 +245,7 @@ export function reportSchema() {
     allOf: ROLES.map((role) => ({
       if: { properties: { role: { const: role } } },
       then: {
-        ...(role === "verifier" ? {} : { not: { required: ["head"] } }),
+        ...(HEAD_ROLES.includes(role) ? {} : { not: { required: ["head"] } }),
         oneOf: Object.entries(ROUTES[role]).map(([status, r]) => ({
           properties: { status: { const: status }, next: { const: r.next }, needs: status === "needs-user" ? { type: "string", minLength: 1 } : { type: "null" } },
           ...(needsHead({ role, status }) ? { required: ["head"] } : {}),

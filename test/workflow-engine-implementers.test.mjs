@@ -115,10 +115,10 @@ test("tick: a verifier fail goes to the same session as a revise turn, on the pi
   const first = (await tick(engine)).started[0].run;
   const agentId = mem.byRun(first).handle.agentId;
   snapshot.prs.push(pr(30, 12, H1));
-  mem.finish(first, report({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" }));
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify", head: H1 }));
   advance(30_000);
   await tick(engine);
-  assert.equal(impl.readBinding(dir, 12).lastHandoverHead, H1, "the handover head is recorded");
+  assert.equal(impl.readBinding(dir, 12).lastHandoverHead, H1, "the handover head the report names is recorded");
   const verifier = runs.listRuns(dir, { role: "verifier" })[0];
   // The profile moves to another provider and the agent's mode drifts: neither replaces the issue's session.
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "codex", providers: ["codex"] } };
@@ -180,4 +180,163 @@ test("tick: a standby implementer takes no slot; dispatch.maxOpenIssues bounds t
   const t3 = await tick(engine);
   assert.deepEqual(t3.started.map((s) => s.job.issue), [13]);
   assert.deepEqual(impl.listBindings(dir).map((b) => b.issue), [12, 13]);
+});
+
+test("budgets: a recovered turn counts once; a lost revise turn plus 3 verifier fails stalls only on the 4th fail", (t) => {
+  const dir = tmp(t);
+  const fail = (n) => impl.postEvent(dir, 12, { key: `v${n}`, kind: "revise", head: H1, source: "verifier", text: `fail ${n}` }, T0);
+  const turn = (run) => {
+    const b = impl.readBinding(dir, 12);
+    const plan = impl.planTurn(b, H1);
+    const over = impl.overBudget(b, { events: plan.events, head: H1 });
+    if (over) return over;
+    impl.beginTurn(dir, 12, { run, kind: plan.kind, head: H1, events: plan.events }, T0);
+    return null;
+  };
+  fail(1);
+  assert.equal(turn("r1"), null);
+  // The session is lost: the turn goes back to the inbox with the budgets it used, and is sent again.
+  impl.requeueTurn(dir, { run: "r1", role: "implementer", phase: "revise", ref: { issue: 12, pr: 30 } }, "lost", T0);
+  assert.deepEqual(impl.readBinding(dir, 12).counts.revisions, 0);
+  assert.equal(turn("r1b"), null);
+  impl.endTurn(dir, 12, "r1b", "awaiting-approval", T0);
+  assert.equal(impl.readBinding(dir, 12).counts.revisions, 1, "one real revision");
+  assert.equal(impl.readBinding(dir, 12).counts.turns, 1);
+  for (const n of [2, 3]) {
+    fail(n);
+    assert.equal(turn(`r${n}`), null, `fail ${n} gets its revision`);
+    impl.endTurn(dir, 12, `r${n}`, "awaiting-approval", T0);
+  }
+  fail(4);
+  assert.match(turn("r4"), /revision budget spent \(3 revisions/);
+});
+
+test("ci red: a new failure on the same head is a new event; failures left red after a ci-fix turn stall the issue", (t) => {
+  const dir = tmp(t);
+  let clock = T0;
+  const engine = { dir, config, now: () => clock };
+  impl.postEvent(dir, 12, { key: "s", kind: "implement", source: "engine" }, clock);
+  impl.beginTurn(dir, 12, { run: "r1", kind: "implement", events: impl.readBinding(dir, 12).inbox, pr: 30 }, clock);
+  const snap = (checks) => ({ at: new Date(clock).toISOString(), issues: [issue(12, ["Working"])], prs: [pr(30, 12, H1, { statusCheckRollup: checks })] });
+  const red = (id) => [{ name: "test", conclusion: "FAILURE", databaseId: id, completedAt: new Date(clock).toISOString() }];
+  assert.equal(ciRedEvents(engine, snap(red(1))).length, 1);
+  impl.endTurn(dir, 12, "r1", "awaiting-approval", clock);
+  // The ci-fix turn runs and ends without a push; the failure is still the same check run.
+  const plan = impl.planTurn(impl.readBinding(dir, 12), H1);
+  impl.beginTurn(dir, 12, { run: "r2", kind: plan.kind, head: H1, events: plan.events }, clock);
+  assert.deepEqual(ciRedEvents(engine, snap(red(1))), [], "the turn runs: nothing to add");
+  clock += 60_000;
+  impl.endTurn(dir, 12, "r2", "awaiting-approval", clock);
+  // A re-run of the check that fails again is a new failure: a new event, and the per-head budget counts it.
+  clock += 60_000;
+  assert.equal(ciRedEvents(engine, snap(red(2))).length, 1);
+  assert.equal(impl.readBinding(dir, 12).inbox.length, 1);
+  const again = impl.planTurn(impl.readBinding(dir, 12), H1);
+  impl.beginTurn(dir, 12, { run: "r3", kind: again.kind, head: H1, events: again.events }, clock);
+  assert.equal(impl.readBinding(dir, 12).counts.ciFix[H1], 2);
+  clock += 60_000;
+  impl.endTurn(dir, 12, "r3", "awaiting-approval", clock);
+  // The same failure still red in a snapshot after that turn ended: nobody is on it, a recorded stall.
+  clock += 60_000;
+  const stalled = ciRedEvents(engine, snap(red(2)));
+  assert.equal(stalled[0].stalled, true);
+  assert.match(impl.readBinding(dir, 12).stall.reason, /CI is still red on head 111111111111 \(test\) after a ci-fix turn/);
+  assert.deepEqual(readStalls(dir).map((s) => s.key), ["implementer:12"]);
+});
+
+test("tick: a session whose permission mode cannot be switched is replaced on the same model with its conversation, no stall", async (t) => {
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  const agentId = mem.byRun(first).handle.agentId;
+  snapshot.prs.push(pr(30, 12, H1));
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify", head: H1 }));
+  advance(30_000);
+  await tick(engine);
+  const verifier = runs.listRuns(dir, { role: "verifier" })[0];
+  // The agent's mode drifted and the backend cannot switch it back.
+  mem.setMode({ agentId }, "plan");
+  mem.setMode = () => null;
+  mem.finish(verifier.run, report({ role: "verifier", issue: null, pr: 30, status: "fail", next: "implementer", head: H1 }));
+  advance(30_000);
+  const t3 = await tick(engine);
+  const turn = t3.started.find((s) => s.job.role === "implementer");
+  assert.ok(turn, "the revise turn starts");
+  const next = runs.readRun(dir, turn.run);
+  assert.equal(next.state, "running");
+  assert.notEqual(next.backend.agentId, agentId, "a replacement session");
+  assert.equal(next.provider, "claude", "on the same model");
+  const replacement = mem.agents.get(next.backend.agentId);
+  assert.equal(replacement.spec.attachments?.length, 1, "it carries the old conversation (forkContext)");
+  assert.equal(mem.agents.get(agentId).archived, true, "the replaced session is archived: one writer");
+  assert.ok(readEvents(dir, { run: next.run }).some((e) => e.kind === "run.handoff" && e.context === "fork"));
+  const b = impl.readBinding(dir, 12);
+  assert.equal(b.agent.agentId, next.backend.agentId);
+  assert.equal(b.stall, null);
+  assert.deepEqual(decisions.openDecisions(dir), []);
+});
+
+test("handover head: from the implementer's report, else settled by the verifier's checked head; never a guessed one", async (t) => {
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  // The snapshot still shows an older head than the one the implementer handed over.
+  snapshot.prs.push(pr(30, 12, H0));
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" }));
+  advance(30_000);
+  await tick(engine);
+  let b = impl.readBinding(dir, 12);
+  assert.equal(b.lastHandoverHead, null, "no head guessed from the snapshot");
+  assert.equal(b.handoverPending, true);
+  assert.match(impl.turnText({ kind: "revise", head: H1, previousHandoverHead: null, handoverPending: true, events: [] }).join("\n"), /Previous handover head: not recorded/);
+  const verifier = runs.listRuns(dir, { role: "verifier" })[0];
+  mem.finish(verifier.run, report({ role: "verifier", issue: 12, pr: 30, status: "fail", next: "implementer", head: H1 }));
+  advance(30_000);
+  await tick(engine);
+  b = impl.readBinding(dir, 12);
+  assert.equal(b.lastHandoverHead, H1, "the verifier's checked head");
+  assert.equal(b.handoverPending, false);
+});
+
+test("pinned model: a maintainer re-pin moves the next turn to a replacement on the new model; an unusable pinned provider stalls", async (t) => {
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  const agentId = mem.byRun(first).handle.agentId;
+  snapshot.prs.push(pr(30, 12, H1));
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which API?" }));
+  advance(30_000);
+  await tick(engine);
+  impl.repinBinding(dir, 12, { provider: "codex", model: null }, "alice", engine.now());
+  impl.postEvent(dir, 12, { key: "m1", kind: "revise", source: "maintainer", text: "Use the new API." }, engine.now());
+  advance(30_000);
+  const t2 = await tick(engine);
+  const next = runs.readRun(dir, t2.started.find((s) => s.job.role === "implementer").run);
+  assert.equal(next.provider, "codex");
+  assert.notEqual(next.backend.agentId, agentId, "a replacement on the new model");
+  assert.equal(mem.agents.get(agentId).archived, true);
+  assert.equal(impl.readBinding(dir, 12).agent.provider, "codex");
+  mem.finish(next.run, report({ role: "implementer", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Again?" }));
+  advance(30_000);
+  await tick(engine);
+  // The pinned provider is no longer defined: waiting cannot fix it, so the issue stalls with a recorded reason.
+  impl.repinBinding(dir, 12, { provider: "nosuch" }, "alice", engine.now());
+  impl.postEvent(dir, 12, { key: "m2", kind: "revise", source: "maintainer", text: "Go on." }, engine.now());
+  advance(30_000);
+  const t4 = await tick(engine);
+  assert.ok(t4.refused.some((r) => r.job.issue === 12 && r.reasons.some((x) => /Unknown provider "nosuch"/.test(x))));
+  assert.match(impl.readBinding(dir, 12).stall.reason, /pinned provider nosuch cannot be used/);
+  assert.deepEqual(readStalls(dir).map((s) => s.key), ["implementer:12"]);
+});
+
+test("decisions: a new-agent answer about an implementer run goes to the issue's binding as the maintainer's event", async (t) => {
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Working"])] });
+  const t1 = await tick(engine);
+  const orphan = t1.orphans?.[0]?.run ?? runs.listRuns(dir, { role: "implementer" })[0].run;
+  const d = decisions.openDecisions(dir).find((x) => x.run === orphan);
+  assert.ok(d, "an orphan asks whether the work goes on");
+  decisions.decide(dir, d.id, "approve-create-agent", { by: "alice", now: engine.now() });
+  const t2 = await tick(engine);
+  const started = t2.started.find((s) => s.job.role === "implementer");
+  assert.ok(started, "the binding's first turn starts");
+  assert.equal(started.job.turn.events[0].source, "maintainer");
+  assert.equal(started.job.approvedDecision, undefined, "no fresh-agent job of its own");
+  assert.equal(decisions.readDecision(dir, d.id).status, "applied");
 });

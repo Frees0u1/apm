@@ -190,10 +190,11 @@ test("report template prints a valid block for every role and status", () => {
   assert.ok(filled.includes(HEAD_PLACEHOLDER));
   assert.match(extractReport(filled).errors.join(), /head is the full SHA/);
   assert.ok(!reportTemplate("verifier", "needs-user", { pr: 4 }).includes('"head"'));
-  assert.throws(() => reportTemplate("implementer", "awaiting-approval", { issue: 1, head: "c".repeat(40) }), /only for the verifier/);
+  assert.ok(reportTemplate("implementer", "awaiting-approval", { issue: 1, head: "c".repeat(40) }).includes("c".repeat(40)), "the implementer may name its handover head");
+  assert.throws(() => reportTemplate("lander", "done", { pr: 1, head: "c".repeat(40) }), /only for the verifier and the implementer/);
 });
 
-test("report head: required on a verifier's pass and fail, a full lowercase SHA, and only for the verifier", () => {
+test("report head: required on a verifier's pass and fail, optional for the implementer, a full lowercase SHA, never for other roles", () => {
   const block = (r) => "```apm-report\n" + JSON.stringify(r) + "\n```";
   const v = { v: 1, role: "verifier", issue: null, pr: 4, next: "maintainer", needs: null, summary: "ok" };
   const sha = "0123456789abcdef0123456789abcdef01234567";
@@ -206,7 +207,10 @@ test("report head: required on a verifier's pass and fail, a full lowercase SHA,
   assert.deepEqual(extractReport(block({ ...v, status: "needs-user", needs: "which?", head: sha })).errors, []);
   assert.deepEqual(extractReport(block({ ...v, status: "failed", next: "retry" })).errors, []);
   const impl = { v: 1, role: "implementer", issue: 1, pr: 4, status: "awaiting-approval", next: "verify", needs: null, summary: "ok" };
-  assert.match(extractReport(block({ ...impl, head: sha })).errors.join(), /head is only for the verifier/);
+  assert.deepEqual(extractReport(block({ ...impl, head: sha })).errors, [], "the implementer's handover head");
+  assert.deepEqual(extractReport(block(impl)).errors, [], "optional for the implementer");
+  const land = { v: 1, role: "lander", issue: 1, pr: 4, status: "done", next: "none", needs: null, summary: "ok" };
+  assert.match(extractReport(block({ ...land, head: sha })).errors.join(), /head is only for the verifier and the implementer/);
 });
 
 test("isReportComment: apm:report among the leading marker lines, not further down", () => {

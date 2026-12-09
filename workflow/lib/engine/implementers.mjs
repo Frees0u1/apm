@@ -5,9 +5,10 @@
 //
 //   implementers/<issue>.json
 //   { v: 1, issue, pr,
-//     agent: { kind, agentId, sessionKey, workspaceId? } | null    the bound session (null until the first turn starts)
+//     agent: { kind, agentId, sessionKey, workspaceId?, run, provider, model } | null   the bound session (null until the
+//                                                                  first turn starts) and the model it runs on
 //     provider, model, thinking                                    pinned when the session is first created
-//     worktree, worktreeKey, since, lastHandoverHead, handovers,
+//     worktree, worktreeKey, since, lastHandoverHead, handoverPending, handovers,
 //     inbox: [event], turn: { run, kind, head, events, previousHandoverHead, at } | null,
 //     counts: { turns, revisions, syncMain, ciFix: { <head>: n }, recoveries },
 //     stall: { reason, at } | null, seen: [event key], history: [{ at, what, ... }] }
@@ -131,6 +132,17 @@ export function dropStale(dir, issue, keys, now = Date.now()) {
   }, now);
 }
 
+// The budgets a turn's events use (sign 1), or give back (sign -1: the turn is sent again, so it counts once).
+function countTurn(counts, events, head, sign) {
+  const c = { ...emptyCounts(), ...(counts || {}) };
+  const at = head ?? "-";
+  c.turns = Math.max(0, c.turns + sign);
+  if (events.some((e) => e.kind === "revise" && e.source === "verifier")) c.revisions = Math.max(0, c.revisions + sign);
+  if (events.some((e) => e.kind === "ci-fix")) c.ciFix = { ...c.ciFix, [at]: Math.max(0, (c.ciFix[at] ?? 0) + sign) };
+  if (events.some((e) => e.kind === "sync-main")) c.syncMain = Math.max(0, c.syncMain + sign);
+  return c;
+}
+
 // Records the intent of a turn before anything is sent: the run, its kind, head and events leave the inbox, and the
 // budgets count it. A turn that fails before its report goes back to the inbox (requeueTurn).
 export function beginTurn(dir, issue, { run, kind, head = null, events = [], pr = null }, now = Date.now()) {
@@ -139,13 +151,8 @@ export function beginTurn(dir, issue, { run, kind, head = null, events = [], pr 
     b.inbox = b.inbox.filter((e) => !keys.includes(e.key));
     b.seen = [...(b.seen || []), ...keys].slice(-SEEN_MAX);
     if (pr && !b.pr) b.pr = pr;
-    const c = { ...emptyCounts(), ...(b.counts || {}) };
-    c.turns += 1;
-    if (events.some((e) => e.kind === "revise" && e.source === "verifier")) c.revisions += 1;
-    if (events.some((e) => e.kind === "ci-fix")) c.ciFix = { ...c.ciFix, [head ?? "-"]: (c.ciFix[head ?? "-"] ?? 0) + 1 };
-    if (events.some((e) => e.kind === "sync-main")) c.syncMain += 1;
-    b.counts = c;
-    b.turn = { run, kind, head, events, previousHandoverHead: b.lastHandoverHead ?? null, at: new Date(now).toISOString() };
+    b.counts = countTurn(b.counts, events, head, 1);
+    b.turn = { run, kind, head, events, previousHandoverHead: b.lastHandoverHead ?? null, ...(b.handoverPending ? { handoverPending: true } : {}), at: new Date(now).toISOString() };
     remember(b, "turn", now, { run, kind, head });
     return b;
   }, now);
@@ -163,18 +170,22 @@ export function endTurn(dir, issue, run, outcome, now = Date.now()) {
 }
 
 // The turn of `run` could not finish (its session was lost, or it could not start): its events go back to the front of
-// the inbox, so the next turn sends them again through the recovery order. Past LIMITS.recoveries in a row, a stall.
+// the inbox, with the budgets they used, so the next turn sends them again through the recovery order and counts them
+// once. Past LIMITS.recoveries in a row, a stall.
 // A run that was not the binding's turn (an adopted or hand-made run) leaves an event of its phase instead.
 export function requeueTurn(dir, run, reason, now = Date.now()) {
   const issue = run.ref?.issue;
   if (!issue) return null;
   let stalled = null;
   const b = editBinding(dir, issue, (b) => {
-    const events = b.turn?.run === run.run ? b.turn.events : [{ key: `retry:${run.run}`, kind: TURN_KINDS.includes(run.phase) ? run.phase : run.ref?.pr ? "revise" : "implement", head: null, source: "engine", text: `Continue the ${run.phase ?? "implement"} work of run ${run.run}.`, at: new Date(now).toISOString() }];
+    const own = b.turn?.run === run.run;
+    // The turn's events are sent again: they give back the budgets they used, so a recovered turn counts once.
+    if (own) b.counts = countTurn(b.counts, b.turn.events, b.turn.head, -1);
+    const events = own ? b.turn.events : [{ key: `retry:${run.run}`, kind: TURN_KINDS.includes(run.phase) ? run.phase : run.ref?.pr ? "revise" : "implement", head: null, source: "engine", text: `Continue the ${run.phase ?? "implement"} work of run ${run.run}.`, at: new Date(now).toISOString() }];
     const keys = events.map((e) => e.key);
     b.inbox = [...events, ...b.inbox.filter((e) => !keys.includes(e.key))];
     b.seen = (b.seen || []).filter((k) => !keys.includes(k));
-    if (b.turn?.run === run.run) b.turn = null;
+    if (own) b.turn = null;
     if (run.ref?.pr && !b.pr) b.pr = run.ref.pr;
     b.counts = { ...emptyCounts(), ...b.counts, recoveries: (b.counts?.recoveries ?? 0) + 1 };
     remember(b, "turn.requeue", now, { run: run.run, reason });
@@ -188,12 +199,12 @@ export function requeueTurn(dir, run, reason, now = Date.now()) {
   return b;
 }
 
-// Binds a (new) session to the issue: the agent, and on the first binding the pinned provider, model and thinking.
-// how: "create" (the first session), "fork" (a replacement carrying the conversation) or "github" (a replacement that
-// reads its context from GitHub).
+// Binds a (new) session to the issue: the agent (with the provider and model it runs on), and on the first binding the
+// pinned provider, model and thinking. how: "create" (the first session), "fork" (a replacement carrying the
+// conversation) or "github" (a replacement that reads its context from GitHub).
 export function bindAgent(dir, issue, { agent, provider, model, thinking, worktree = null, worktreeKey = null, pr = null }, how, now = Date.now()) {
   return editBinding(dir, issue, (b) => {
-    b.agent = agent;
+    b.agent = { ...agent, provider: provider ?? null, model: model ?? null };
     if (!b.provider) Object.assign(b, { provider: provider ?? null, model: model ?? null, thinking: thinking ?? null });
     if (worktree) b.worktree = worktree;
     if (worktreeKey) b.worktreeKey = worktreeKey;
@@ -203,15 +214,43 @@ export function bindAgent(dir, issue, { agent, provider, model, thinking, worktr
   }, now);
 }
 
-// The head the implementer handed over to the verifier: the start of the next incremental self-review.
+// The head the implementer handed over to the verifier: the start of the next incremental self-review. It comes from
+// the implementer's report (`head`); a report without one leaves the handover pending until the verifier reports the
+// head it checked (settleHandover), never a head guessed from an older snapshot.
 export function recordHandover(dir, issue, head, now = Date.now()) {
   return editBinding(dir, issue, (b, cur) => {
     if (!cur) return null;
-    b.lastHandoverHead = head ?? b.lastHandoverHead;
+    if (head) b.lastHandoverHead = head;
+    b.handoverPending = !head;
     b.handovers = (b.handovers ?? 0) + 1;
-    remember(b, "handover", now, { head });
+    remember(b, "handover", now, { head: head ?? null });
     return b;
   }, now);
+}
+
+// A verifier's report about the issue's PR: the head it checked settles a pending handover.
+export function settleHandover(dir, issue, head, now = Date.now()) {
+  if (!head || !readBinding(dir, issue)?.handoverPending) return null;
+  return editBinding(dir, issue, (b, cur) => {
+    if (!cur || !b.handoverPending) return null;
+    b.lastHandoverHead = head;
+    b.handoverPending = false;
+    remember(b, "handover.settled", now, { head });
+    return b;
+  }, now);
+}
+
+// Changes the issue's pinned provider, model and thinking: only on the maintainer's decision (recovery step 4). The
+// next turn goes to a replacement on the new model, carrying the old conversation where the backend can fork it.
+export function repinBinding(dir, issue, { provider, model = null, thinking = null }, by, now = Date.now()) {
+  if (!provider) throw new Error("a re-pin names the provider");
+  const b = editBinding(dir, issue, (b, cur) => {
+    if (!cur) return null;
+    remember(b, "repin", now, { by, from: { provider: b.provider, model: b.model }, to: { provider, model } });
+    return Object.assign(b, { provider, model, thinking });
+  }, now);
+  if (b) appendEvent(dir, { kind: "implementer.repin", issue, by, provider, model }, now);
+  return b;
 }
 
 // Stalls the binding (no turn is sent until the maintainer's next event) and records the fact in stalls.json.
@@ -238,14 +277,18 @@ const short = (sha) => (sha ? String(sha).slice(0, 12) : null);
 // previous handover, where the next incremental self-review starts.
 export function turnText(turn) {
   if (!turn) return [];
-  const prev = turn.previousHandoverHead;
+  const prev = turn.handoverPending
+    ? "not recorded (the head of your last apm:awaiting-approval)"
+    : turn.previousHandoverHead ?? "none (the first handover reviews the whole PR)";
   return [
     `## This turn: ${turn.kind}`,
     "",
-    `Current head: ${turn.head ?? "no PR yet"}. Previous handover head: ${prev ?? "none (the first handover reviews the whole PR)"}.`,
+    `Current head: ${turn.head ?? "no PR yet"}. Previous handover head: ${prev}.`,
     "Start by reading the current GitHub state, even if you remember it: the plan, every open maintainer comment, the latest reviewer and verifier reports, CI, and the PR head. Another session may have worked on this issue before you.",
     "",
     "Handle:",
     ...(turn.events || []).map((e) => `- [${e.source}${e.head ? `, head ${short(e.head)}` : ""}] ${e.text || e.kind}`),
+    "",
+    "When you hand back `awaiting-approval`, set `head` in your report to the full SHA of the PR head you handed over: the engine records it as this issue's handover head.",
   ];
 }

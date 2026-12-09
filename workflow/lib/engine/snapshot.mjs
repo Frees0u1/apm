@@ -36,7 +36,7 @@ export function snapshotQuery({ withType = true } = {}) {
         labels(first:50){nodes{name}}
         comments(last:${COMMENTS}){${COMMENT}}
         reviews(last:${REVIEWS}){totalCount nodes{state submittedAt body ${AUTHOR} commit{oid} comments(last:${REVIEW_COMMENTS}){${COMMENT}}}}
-        commits(last:1){nodes{commit{committedDate statusCheckRollup{contexts(last:20){nodes{__typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}}
+        commits(last:1){nodes{commit{committedDate statusCheckRollup{contexts(last:20){nodes{__typename ... on CheckRun{name status conclusion databaseId completedAt} ... on StatusContext{context state createdAt}}}}}}}}
     }
   }
 }`;

@@ -98,11 +98,6 @@
         }
       },
       "then": {
-        "not": {
-          "required": [
-            "head"
-          ]
-        },
         "oneOf": [
           {
             "properties": {

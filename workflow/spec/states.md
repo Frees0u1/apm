@@ -165,7 +165,7 @@ Every agent run ends with the report envelope defined in [report.md](report.md):
 | `done` | closed, no state |
 | `needs-user`, `failed`, or no valid report | `Blocked`, except that an issue the land run's merge closed stays closed without a state ([landing.md](landing.md) §2) |
 
-An implementer's session stays bound to its issue through every hand-back, until the issue is closed: each follow-up (a verifier fail, a red CI, a maintainer comment, reviewer findings, a failed merge) is a new turn of the same session, on the same model ([engine.md](engine.md#implementer-binding)). A `failed` implementer report or a missing report stalls the issue instead of starting another agent; the maintainer's next reply lifts the stall.
+An implementer's session stays bound to its issue through every hand-back, until the issue is closed: each follow-up (a verifier fail, a red CI, a maintainer comment) is a new turn of the same session, on the same model ([engine.md](engine.md#implementer-binding)). Reviewer findings and a failed merge are not routed to it yet: the lander still rebases and pushes the branch at landing time ([landing.md](landing.md)). A `failed` implementer report or a missing report stalls the issue instead of starting another agent; the maintainer's next reply lifts the stall.
 
 ## 6. Branches and worktrees
 

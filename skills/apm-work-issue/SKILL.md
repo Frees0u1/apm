@@ -12,7 +12,7 @@ One issue runs in three phases. The implement and revise phases belong to one im
 | Phase | Starts when | Ends with |
 |---|---|---|
 | `implement #<issue>` | the issue is `PendingPick`, or a design draft was accepted | a PR, issue `PendingReview` (or `PendingDesign`), or `Blocked` |
-| `revise #<pr>` | a follow-up turn: a maintainer's feedback, a verifier fail, a red CI, reviewer findings or a failed merge | pushed changes, issue and PR back in `PendingReview` (`PendingDesign` for a design draft) |
+| `revise #<pr>` | a follow-up turn: a maintainer's feedback, a verifier fail or a red CI | pushed changes, issue and PR back in `PendingReview` (`PendingDesign` for a design draft) |
 | `land #<pr>` | a maintainer approved the head commit: an Approve review on it, or `/approve` after it on a PR they authored | merged and cleaned up, issue closed without a state; or a change that needs approval again (`PendingReview`); or `Blocked` |
 
 ## 0. Preflight
@@ -36,11 +36,12 @@ Run `apm-flow doctor --offline`. If it exits non-zero, stop and end with a `need
 
 ## Turns
 
-As an implementer you stay bound to the issue: the same session gets every follow-up as a new turn, and a turn may also go to a replacement session on the same model that has never seen the issue. The turn section of the prompt names the turn's kind (`implement`, `review-fix`, `revise`, `ci-fix`, `sync-main`), the **current head**, what to handle (each item with its source and head; several follow-ups that arrived while you worked come merged in one turn), and the **previous handover head** (none before the first handover).
+As an implementer you stay bound to the issue: the same session gets every follow-up as a new turn, and a turn may also go to a replacement session on the same model that has never seen the issue. The turn section of the prompt names the turn's kind (`implement`, `revise`, `ci-fix`; `review-fix` and `sync-main` are reserved and not sent yet), the **current head**, what to handle (each item with its source and head; several follow-ups that arrived while you worked come merged in one turn), and the **previous handover head** (none before the first handover).
 
 - **Every turn starts by reading the GitHub state**, even if you remember it: the plan, every open maintainer comment, the latest reviewer and verifier reports, CI on the PR, and the PR head (`gh pr view <pr> --json headRefOid`). Continue from there; never start over without reading it.
-- Handle everything the turn lists, then hand back as in the revise phase. The incremental self-review before a handover starts at the previous handover head: review only what changed since it (the whole PR on the first handover).
-- `ci-fix`: read the failing logs, fix, rerun the failing tests locally, push. `sync-main`: `git fetch origin`, then `git merge origin/<default>`, resolve the conflicts, run the checks, push.
+- Handle everything the turn lists, then hand back as in the revise phase. The incremental self-review before a handover starts at the previous handover head: review only what changed since it (the whole PR on the first handover). When the turn says it is not recorded, use the head of your last `apm:awaiting-approval`.
+- When you hand back `awaiting-approval`, set `head` in the report to the full SHA of the PR head you handed over (`gh pr view <pr> --json headRefOid`): the engine records it as the next turn's previous handover head.
+- `ci-fix`: read the failing logs, fix, rerun the failing tests locally, push. If the failure is not caused by the change (a flaky check), re-run it (`gh run rerun <id> --failed`) and say so; a turn that ends with the same failures still red and nothing pushed or re-run stalls the issue. `sync-main` (reserved): `git fetch origin`, then `git merge origin/<default>`, resolve the conflicts, run the checks, push.
 - Do not hand back `failed` to get a fresh start: a `failed` report stalls the issue until the maintainer answers, and no other agent takes over.
 
 ## Blocked: stop instead of guessing

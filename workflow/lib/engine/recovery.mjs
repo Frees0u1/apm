@@ -9,7 +9,7 @@ import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { readUsage, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, isTerminal, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
 import { answeredDecisions, dismissRunQuotaDecisions, requestDecision } from "./decisions.mjs";
-import { requeueTurn } from "./implementers.mjs";
+import { requeueTurn, stallBinding } from "./implementers.mjs";
 import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
 
 const AGY_LIMIT = /(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.)?/i;
@@ -188,7 +188,7 @@ export async function readyToSend(backend, handle, view, expectedSession = null)
   return !original || !current.sessionKey || current.sessionKey === original;
 }
 
-async function sessionModeMatches(backend, run, agent) {
+export async function sessionModeMatches(backend, run, agent) {
   if (typeof backend.sessionModeId !== "function") return true;
   const expected = await backend.sessionModeId(run.provider, run.permission?.mode);
   // No resolvable expected mode is unknown, not a mismatch: a provider without a mode mapping (muse before its
@@ -443,8 +443,14 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
         const compiled = compile(engine.config, run.role, parseTarget(run.provider).provider, {});
         const problems = (compiled.problems ?? []).filter((p) => !/no compiler for provider/.test(p));
         if (problems.length) {
-          // A compile problem is not a silent stall: open a new maintainer decision with the problem as the reason,
-          // so the run the maintainer approved to resume is not parked for ever with nothing on screen.
+          // A compile problem is not a silent stall. An implementer's turn goes back to its inbox and the issue stalls
+          // (a recorded fact; no new agent would compile either); another role gets a new maintainer decision with the
+          // problem as the reason, so the run the maintainer approved to resume is not parked for ever.
+          if (impl) {
+            out.push(handBack(engine, run, `The role policy no longer compiles: ${problems.join("; ")}`, now));
+            stallBinding(engine.dir, run.ref.issue, `the implementer role policy no longer compiles: ${problems.join("; ")}`, now);
+            continue;
+          }
           requestQuotaChoiceAgain(engine, run, `The role policy no longer compiles: ${problems.join("; ")}`, now);
           out.push({ run: run.run, to: "suspended" });
           continue;
@@ -568,9 +574,10 @@ export function sessionPolicy(config, decision, role) {
 }
 
 // The bound implementer session of binding `b` when it can take the next turn: its agent still exists (not archived or
-// closed), its provider conversation is the one bound, and (Paseo) its workspace still has the issue's branch. Busyness,
-// quota and the permission mode are handled when the turn is sent (dispatchContinuation). Null otherwise: the recovery
-// order goes on with a replacement on the same model.
+// closed), its provider conversation is the one bound, it runs on the pinned provider and model (a maintainer re-pin
+// changes them), and (Paseo) its workspace still has the issue's branch. The permission mode is checked by the caller
+// (launchTurn); busyness and quota wait when the turn is sent (dispatchContinuation). Null otherwise: the recovery order
+// goes on with a replacement.
 export async function liveSession(engine, b, backend) {
   let agent = null;
   try {
@@ -580,6 +587,7 @@ export async function liveSession(engine, b, backend) {
   }
   if (!agent || agent.archived || agent.status === "closed") return null;
   if (b.agent.sessionKey && agent.sessionKey && agent.sessionKey !== b.agent.sessionKey) return null;
+  if (b.agent.provider && (b.agent.provider !== b.provider || (b.agent.model ?? null) !== (b.model ?? null))) return null;
   // A Paseo workspace can be switched in its UI. Confirm it still has the issue's branch before sending.
   if (backend.kind === "paseo" && b.worktree) {
     try {

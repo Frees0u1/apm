@@ -24,9 +24,9 @@ The agent's final message ends with exactly one fenced block. Readers take the *
 | `needs` | the question for the maintainer when `status` is `needs-user`, otherwise `null` |
 | `summary` | one line, at most 120 characters |
 | `run` | the id of the run that wrote the report (1-64 characters of letters, digits, `.`, `:`, `_`, `-`), from the worker's prompt. The publisher puts it into the posted block. A block that names another run does not count for this one. Reports without it, posted before run ids existed, stay valid to read |
-| `head` | the verifier only: the full SHA (40 lowercase hex characters) of the PR head commit it checked. Required on its `pass` and `fail`, optional on its other statuses, and not allowed for other roles |
+| `head` | the full SHA (40 lowercase hex characters) of a PR head commit. The verifier: the head it checked, required on its `pass` and `fail`, optional on its other statuses. The implementer: the head it handed over, optional (set it on `awaiting-approval`; the engine records it as the issue's handover head). Not allowed for other roles |
 
-No other keys. A verifier gets the head from `gh pr view <pr> --json headRefOid`; its verdict label is set for that commit only (below). `apm-flow report template --role <role> --status <status> --issue <n>` (or `--pr <n>`, and `--head <sha>` for a verifier) prints a valid block to fill in; without `--head`, a verifier's `pass` or `fail` gets a placeholder to replace. The JSON Schema is [report.schema.json](report.schema.json), generated from the table in `workflow/lib/report.mjs`. Text above the block is for the GitHub trail, not for routing.
+No other keys. A verifier or implementer gets the head from `gh pr view <pr> --json headRefOid`; a verifier's verdict label is set for that commit only (below), and only a verifier's report sets one. `apm-flow report template --role <role> --status <status> --issue <n>` (or `--pr <n>`, and `--head <sha>` for a verifier or implementer) prints a valid block to fill in; without `--head`, a verifier's `pass` or `fail` gets a placeholder to replace. The JSON Schema is [report.schema.json](report.schema.json), generated from the table in `workflow/lib/report.mjs`. Text above the block is for the GitHub trail, not for routing.
 
 ## Delivery and the GitHub trail
 
@@ -61,7 +61,7 @@ The engine applies this table to each collected report once. It is generated fro
 
 | Role | Status | Next | Engine action |
 |---|---|---|---|
-| implementer | `awaiting-approval` | verify | The engine records the PR head as the issue's handover head (where the next incremental self-review starts) and starts a verifier on the PR. |
+| implementer | `awaiting-approval` | verify | The engine records the report's `head` as the issue's handover head (where the next incremental self-review starts; without one, the head the verifier then checks) and starts a verifier on the PR. |
 | implementer | `design-review` | maintainer | A run signal: the design draft PR waits for the maintainer. |
 | implementer | `split` | dispatch | The child issues are ready work: the engine starts them as capacity allows. |
 | implementer | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (implementation question); the worker left the issue in Blocked. |
