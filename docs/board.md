@@ -47,7 +47,6 @@ intake:
 - Approved at its head, it is in **Pending merge** whatever its verdict.
 - Drafts, `Blocked` and an accepted design keep their columns.
 - A PR is **blocked** when it carries the repository's blocked label or when an issue it links to (its branch name or `Closes #n`) is in the blocked state, so an implementer that stopped with `needs-user` keeps an approved PR out of Pending merge even when nobody moved the PR's label. It stays in **Working**, in the Blocked color, with a **Waiting on maintainer** chip and the "Needed" part of the issue's newest blocker comment (or "No reason given").
-- An approved PR in Pending merge shows a **Queued: …** chip when another PR holds the merge lock on this host (`merge-lock.json` in the repository's `apm-flow` state directory, the file `apm-flow merge-lock` writes): "PR #N is landing". The lock is per base branch, so only a lock on the PR's own base counts. A lock the PR holds itself, a lock not refreshed for two hours and a missing lock show nothing. Another host's lock is not visible.
 
 **Manual mode (`Manual` label).** Both Tasks issue cards and Reviews PR cards display a purple **Manual** badge when the item (or a PR's linked issue) carries the `Manual` mode label, and offer a one-click **Take over** / **Take over manually** and **Hand back** / **Hand back to APM** toggle that adds or removes `Manual` on GitHub and nudges the engine immediately. Handing a PR back to APM removes `Manual` from both the PR and any linked issue carrying it.
 

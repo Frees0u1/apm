@@ -52,10 +52,10 @@ export function userSignal(items, opts) {
   // An item without a commit key (older callers) counts as before; GitHub's null commit (unknown) is stale.
   const current = (i) => !opts.headSha || i.commit === undefined || i.commit === opts.headSha;
   const approved = fresh.filter((i) => (i.approved && current(i)) || (selfPr && approveComment(i) && opts.headAt && i.at > opts.headAt));
-  if (approved.length) return { action: "approve", at: approved.at(-1).at, by: approved.at(-1).login };
   // A stale approval (a /approve older than the head commit, an Approve review on an older commit) is neither
-  // approval nor feedback.
+  // approval nor feedback. Feedback after the newest approval wins over it: the implementer answers it first.
   const said = fresh.filter((i) => i.changes || (!i.approved && text(i) && !approveComment(i)));
+  if (approved.length && !(said.length && said.at(-1).at > approved.at(-1).at)) return { action: "approve", at: approved.at(-1).at, by: approved.at(-1).login };
   return said.length ? { action: "revise", at: said.at(-1).at } : null;
 }
 

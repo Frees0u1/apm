@@ -46,7 +46,7 @@ import { alignMode, dispatchContinuation, expireQuotaProbes, liveSession, messag
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, OPEN_STATES, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { beginTurn, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, readBinding, recordHandover, repinBinding, requeueTurn, settleHandover, stallBinding, TURN_KINDS } from "./implementers.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
-import { failedChecks, isRateLimitError, readSnapshot, redChecks, snapshotGh } from "./snapshot.mjs";
+import { ciState, failedChecks, isRateLimitError, readSnapshot, redChecks, snapshotGh } from "./snapshot.mjs";
 import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, writeJson } from "./store.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
@@ -354,7 +354,8 @@ export async function stopClosedWork(engine, snap, runsList) {
       continue;
     }
     if (at - Date.parse(b.goneAt) < GONE_GRACE_MS) continue;
-    const archived = await retireBinding(engine, b.issue, b.pr, gone);
+    const { archived, retired } = await retireBinding(engine, b.issue, b.pr, gone);
+    if (!retired) continue;
     out.push({ runs: archived, role: "implementer", ref: { issue: b.issue, pr: b.pr }, gone, archived: true });
   }
   return out;
@@ -1241,12 +1242,15 @@ export function ciRedEvents(engine, snap) {
   const out = [];
   for (const b of listBindings(engine.dir)) {
     const pr = snap.prs.find((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue));
-    const failed = failedChecks(pr);
-    if (!pr?.headRefOid || !failed.length) continue;
-    const key = `ci-fix:${pr.headRefOid}:${redChecks(pr).map(failureId).sort().join(",")}`;
+    if (!pr?.headRefOid || ciState(pr) !== "red") continue;
+    // GitHub's rollup may say FAILURE while no listed check is red (a failing check beyond the snapshot's page): the
+    // ci-fix still goes out, naming no check.
+    const listed = failedChecks(pr);
+    const failed = listed.length ? listed : ["a check GitHub reports failed (see gh pr checks)"];
+    const key = `ci-fix:${pr.headRefOid}:${listed.length ? redChecks(pr).map(failureId).sort().join(",") : `rollup-${String(pr.checkState ?? "red").toLowerCase()}`}`;
     const { added } = postEvent(engine.dir, b.issue, {
       key, kind: "ci-fix", head: pr.headRefOid, source: "ci", pr: pr.number,
-      text: `CI failed on head ${pr.headRefOid.slice(0, 12)} (${failed.join(", ")}): read the failing logs (gh pr checks ${pr.number}, gh run view <id> --log-failed) and fix them.`,
+      text: `CI failed on head ${pr.headRefOid.slice(0, 12)} (${failed.join(", ")}): read the failing logs (gh pr checks ${pr.number}, gh run view <id> --log-failed) and fix them; a cancelled or stale check is re-run (gh run rerun <id>).`,
     }, engine.now());
     if (added) out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid, failed });
     // The same failures were already sent in a ci-fix turn that ended without a push or a re-run (seen in a snapshot

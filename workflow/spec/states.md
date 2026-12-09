@@ -110,11 +110,11 @@ Comments by anyone else (bots, strangers on a public repository, agents) are nev
 |---|---|
 | `/reject` anywhere in a comment | `reject` |
 | an **Approve** review on the head commit (section 3.1) | `approve` |
-| on a PR whose author is a maintainer (GitHub forbids self-approval): a comment that is exactly `/approve`, newer than the head commit | `approve` |
+| on a PR whose author is a maintainer (GitHub forbids self-approval): a comment that is exactly `/approve`, newer than the head (the time the engine first saw it; the commit date without a snapshot) | `approve` |
 | a draft PR whose newest phase marker is `apm:design-review` is no longer a draft | `design-ok`, implement on the same PR |
 | any other text, a Request changes review, an inline comment | `revise` |
 
-A `/approve` older than the head commit is stale. It is ignored, and a new `/approve` is needed. Agents never convert their own draft PRs to Ready for review, and they never approve. Before accepting a design draft, the reviewer reads its rendered description: inline **Before** and **After** screenshots of the current proposal (hosted on the `pr-assets` branch, or GitHub attachments), no review-only screenshot files in the diff, and a Figma link or the reason there is none ([design-review.md](design-review.md) section 1). On the board, a maintainer accepts a design with **Accept** (Reviews, To review), which marks the draft Ready for review at the head commit they saw.
+A `/approve` older than the head is stale. It is ignored, and a new `/approve` is needed. Feedback (any other text, a Request changes review) newer than the newest approval wins over it: the signal is `revise`, and the engine does not merge ([merge.md](merge.md)). Agents never convert their own draft PRs to Ready for review, and they never approve. Before accepting a design draft, the reviewer reads its rendered description: inline **Before** and **After** screenshots of the current proposal (hosted on the `pr-assets` branch, or GitHub attachments), no review-only screenshot files in the diff, and a Figma link or the reason there is none ([design-review.md](design-review.md) section 1). On the board, a maintainer accepts a design with **Accept** (Reviews, To review), which marks the draft Ready for review at the head commit they saw.
 
 ### 3.1 What an approval covers
 

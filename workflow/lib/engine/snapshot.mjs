@@ -81,22 +81,45 @@ export function normalizePr(n) {
   };
 }
 
-// The checks on a PR's head as the engine gates on them (docs/architecture-v3 section 3): "red" when a check failed,
-// "pending" while one has not finished (or GitHub's rollup still says so), "green" when all passed, "none" when the head
-// has no checks at all. The engine judges every check, not only the ones a ruleset marks required: it depends on no
-// GitHub setting, and GitHub still enforces its own required checks when the engine merges.
-const RED = ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"];
+// The checks on a PR's head as the engine gates on them (docs/architecture-v3 section 3): "red" when a check finished
+// without passing (failed, timed out, cancelled, stale, waiting for an action) or GitHub's rollup says FAILURE/ERROR,
+// "pending" while one has not finished (or the rollup still says so), "green" when all passed, "none" when the head has
+// no checks at all (the merge gate waits CHECKS_GRACE_MS after the engine first saw such a head, since CI may not have
+// registered its runs yet: merge.mjs). The engine judges every check, not only the ones a ruleset marks required: it depends on no GitHub
+// setting, and GitHub still enforces its own required checks when the engine merges.
+export const CHECKS_GRACE_MS = 5 * 60_000;
 const PASSED = ["SUCCESS", "NEUTRAL", "SKIPPED"];
-const outcome = (c) => String(c.conclusion ?? c.state ?? "").toUpperCase();
-export const redChecks = (pr) => (pr?.statusCheckRollup || []).filter((c) => RED.includes(outcome(c)));
+const RED_STATES = ["FAILURE", "ERROR"];
+// One check: "pass", "red" or "pending". A CheckRun's conclusion decides once it has one (anything but a pass is red);
+// a commit status (StatusContext) by its state.
+function checkOutcome(c) {
+  const conclusion = String(c.conclusion ?? "").toUpperCase();
+  if (conclusion) return PASSED.includes(conclusion) ? "pass" : "red";
+  if (c.__typename === "CheckRun" || c.status) return "pending";
+  const state = String(c.state ?? "").toUpperCase();
+  return state === "SUCCESS" ? "pass" : RED_STATES.includes(state) ? "red" : "pending";
+}
+export const redChecks = (pr) => (pr?.statusCheckRollup || []).filter((c) => checkOutcome(c) === "red");
 export const failedChecks = (pr) => redChecks(pr).map((c) => c.name ?? c.context ?? "check");
 export function ciState(pr) {
   const checks = pr?.statusCheckRollup || [];
   const rollup = String(pr?.checkState ?? "").toUpperCase();
-  if (redChecks(pr).length || rollup === "FAILURE" || rollup === "ERROR") return "red";
-  if (!checks.length) return rollup && rollup !== "SUCCESS" ? "pending" : rollup ? "green" : "none";
-  if (checks.some((c) => !PASSED.includes(outcome(c))) || ["PENDING", "EXPECTED"].includes(rollup)) return "pending";
+  if (redChecks(pr).length || RED_STATES.includes(rollup)) return "red";
+  if (!checks.length) return rollup ? (rollup === "SUCCESS" ? "green" : "pending") : "none";
+  if (checks.some((c) => checkOutcome(c) !== "pass") || ["PENDING", "EXPECTED"].includes(rollup)) return "pending";
   return "green";
+}
+
+// When the engine first saw each open PR's current head: carried over from the previous snapshot while the head is the
+// same, else this snapshot's time. Both the merge gate's no-checks grace and the approve command (merge.mjs approvalOf) count
+// from it, since a commit's own date says nothing about when it was pushed.
+export function markHeadsSeen(snap, prev) {
+  const before = new Map(prev && prev.repo === snap.repo ? (prev.prs || []).map((p) => [p.number, p]) : []);
+  for (const p of snap.prs) {
+    const old = before.get(p.number);
+    p.headSeenAt = old?.headSeenAt && old.headRefOid === p.headRefOid ? old.headSeenAt : snap.at;
+  }
+  return snap;
 }
 
 // True when an error from gh / GitHub API indicates a GraphQL or REST rate limit.
@@ -181,7 +204,7 @@ export function freshSnapshot(dir, { repo = null, maxAgeMs = SNAPSHOT_MAX_AGE_MS
 
 // Refreshes snapshot.json from GitHub for the repository at root. Returns the snapshot.
 export function refreshSnapshot(dir, gh, root, opts = {}) {
-  const snap = fetchSnapshot({ graphql: opts.graphql || ghGraphql(gh), repo: opts.repo || repoSlug(root), now: opts.now, identity: opts.identity ?? null });
+  const snap = markHeadsSeen(fetchSnapshot({ graphql: opts.graphql || ghGraphql(gh), repo: opts.repo || repoSlug(root), now: opts.now, identity: opts.identity ?? null }), readSnapshot(dir));
   writeSnapshot(dir, snap);
   return snap;
 }
@@ -195,7 +218,7 @@ export function snapshotGh(gh, snap) {
     ...gh,
     snapshot: snap,
     openIssues: () => snap.issues.map(strip),
-    openPrs: () => snap.prs.map(({ comments, reviewItems, headAt, complete, ...rest }) => rest),
+    openPrs: () => snap.prs.map(({ comments, reviewItems, headAt, headSeenAt, complete, ...rest }) => rest),
     defaultBranch: () => snap.defaultBranch ?? gh.defaultBranch(),
     issueItems: (n) => {
       const i = issues.get(n);
@@ -208,6 +231,7 @@ export function snapshotGh(gh, snap) {
       const p = prs.get(n);
       return p?.complete ? [...p.comments, ...p.reviewItems] : gh.prItems(n);
     },
-    headAt: (n) => prs.get(n)?.headAt ?? gh.headAt(n),
+    // The approve command counts after the engine first saw the head (markHeadsSeen), not after its commit date.
+    headAt: (n) => prs.get(n)?.headSeenAt ?? prs.get(n)?.headAt ?? gh.headAt(n),
   };
 }

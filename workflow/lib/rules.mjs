@@ -174,7 +174,6 @@ const NAMED = {
   "git-push agent-branch": (u) => u.kind === "command" && u.cap === "push",
   "gh-read": (u) => u.kind === "command" && u.cap === "gh-read",
   "gh-write": (u) => u.kind === "command" && u.cap === "gh-write",
-  "gh-merge": (u) => u.kind === "command" && u.cap === "merge",
   test: (u) => u.kind === "command" && u.cap === "test",
   "scratch-media": (u) => u.kind === "command" && !!u.scratch,
   install: (u) => u.kind === "command" && u.cap === "install",

@@ -846,7 +846,6 @@
                 "push",
                 "gh-read",
                 "gh-write",
-                "merge",
                 "state",
                 "primary",
                 "install",

@@ -24,7 +24,7 @@ export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule", "una
 export const RULE_DECISIONS = ["allow", "ask", "deny"];
 export const RULE_ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "overseer"];
 export const POLICY_NAMES = ["read", "review", "implement", "setup", "overseer"];
-export const CAPABILITY_NAMES = ["read", "test", "write", "git", "push", "gh-read", "gh-write", "merge", "state", "primary", "install", "paseo-plugin", "admin"];
+export const CAPABILITY_NAMES = ["read", "test", "write", "git", "push", "gh-read", "gh-write", "state", "primary", "install", "paseo-plugin", "admin"];
 
 // Review slices by domain; the first domain whose globs match a file takes it (workflow/lib/review.mjs).
 export const DEFAULT_DOMAINS = [

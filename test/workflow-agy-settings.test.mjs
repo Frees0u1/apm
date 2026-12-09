@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import YAML from "yaml";
-import { agyKitSpec } from "../workflow/lib/policy.mjs";
+import { AGY_TIER0_DENY, agyKitSpec } from "../workflow/lib/policy.mjs";
 import { additionProblems, AGY_SETTINGS_PATH, gitDirs, mergeSettings, isAgy, removeDirSettings, renderProblems, renderRules, settingsFor, settingsSource, validateSettings, wildcardRules, withSettings, writeRoleSettings } from "../workflow/lib/agysettings.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { agySettingsCheck } from "../workflow/lib/doctor.mjs";
@@ -193,8 +193,9 @@ test("agy settings: written per role and directory with real absolute paths, fro
     assert.ok(permissions.allow.includes(`write_file(${path.join(real, ".worktrees", "issue-1")})`));
     assert.ok(permissions.allow.includes("command(npm test)"), "the implement policy includes test");
     assert.ok(permissions.allow.every((r) => !/\{(repo|worktree|state|skills|test|setup|deploy)\}/.test(r))); // a regex rule keeps its literal \{owner\}
-    // The kit's only deny rules are the apm-flow sub-commands the command manifest keeps from the role.
-    assert.ok((permissions.deny || []).every((r) => r.startsWith("command(apm-flow ")));
+    // The kit's deny rules: Tier 0's merge (no role merges) and the apm-flow sub-commands the manifest keeps from the role.
+    assert.ok((permissions.deny || []).every((r) => r.startsWith("command(apm-flow ") || AGY_TIER0_DENY.includes(r)));
+    for (const r of AGY_TIER0_DENY) assert.ok(permissions.deny.includes(r), r);
     assert.ok(permissions.deny.includes("command(apm-flow profile use)"));
     // No role merges: `apm-flow merge` is the maintainer's.
     assert.ok(!permissions.allow.includes("command(apm-flow merge)"));

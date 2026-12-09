@@ -205,7 +205,8 @@ Work
   merge <pr> [--paseo] [--json]             merge an approved PR the way the engine does: only when a maintainer
                                             approved its head, no verifier Fail is on it and its checks are green;
                                             then the cleanup (branch, issue, labels, memory, the merged event; with
-                                            --paseo the issue's agents are archived too). Exit 3 when not ready
+                                            --paseo the issue's agents are archived too; without it the engine
+                                            host archives them once the issue is closed). Exit 3 when not ready
   start <role> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>]
         [--force] [--json]
                                             ask the engine to start a run: queues the job, which the engine admits

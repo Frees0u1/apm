@@ -14,8 +14,9 @@ import { apmRules } from "./manifest.mjs";
 
 export { CAPABILITY_NAMES, POLICY_NAMES };
 
-// What a run may do. The kit's policies use read, test, write, git, push, gh-read, gh-write and state; merge, primary,
-// install, paseo-plugin and admin are never in a kit policy. No agent merges: the engine process does (Tier 0, rules.mjs).
+// What a run may do. The kit's policies use read, test, write, git, push, gh-read, gh-write and state; primary, install,
+// paseo-plugin and admin are never in a kit policy. There is no merge capability: no agent merges, whatever its policy
+// or grants; the engine process does (Tier 0: rules.mjs and the deny rules below).
 // Only the implement policy has test: the implementer runs the local checks in its worktree; every other role reads CI.
 export const CAPABILITIES = {
   read: "read files in the repository, its worktrees and the APM state; read-only git",
@@ -25,7 +26,6 @@ export const CAPABILITIES = {
   push: "push the run's branch",
   "gh-read": "read issues, pull requests, checks and runs on GitHub",
   "gh-write": "write to GitHub: comments, labels, pull requests, issues",
-  merge: "merge a pull request (never an agent's: only the engine process merges)",
   state: "change the APM state: locks, decisions, runtime entries",
   primary: "edit files in the primary checkout",
   install: "install packages globally",
@@ -47,9 +47,9 @@ export const ROLE_POLICY = { planner: "read", reviewer: "review", verifier: "rev
 export const POLICY_ROLES = Object.keys(ROLE_POLICY);
 
 // Capabilities a broker denies outright when the role's policy lacks them ("clearly forbidden": a verifier editing
-// files, an implementer merging, a reviewer or verifier running tests). Anything else outside the policy is left for the
+// files, an implementer editing the primary checkout, a reviewer or verifier running tests). Anything else outside the policy is left for the
 // maintainer.
-export const FORBIDDEN_UNLESS_GRANTED = ["write", "git", "push", "gh-write", "merge", "primary", "test"];
+export const FORBIDDEN_UNLESS_GRANTED = ["write", "git", "push", "gh-write", "primary", "test"];
 
 export const COMPILED_PROVIDERS = ["claude", "codebuddy", "codex", "agy", "muse"];
 export const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "gitcommon", "test", "setup"];
@@ -68,7 +68,6 @@ const TOOL_RULES = {
   push: bash("git push"),
   "gh-read": bash("gh pr view", "gh pr diff", "gh pr checks", "gh pr list", "gh issue view", "gh issue list", "gh run view", "gh run list", "gh repo view"),
   "gh-write": bash("gh pr create", "gh pr edit", "gh pr comment", "gh issue create", "gh issue edit", "gh issue comment", "gh run rerun"),
-  merge: bash("gh pr merge"),
   state: [],
   primary: ["Edit(/{repo}/**)", "Write(/{repo}/**)", "MultiEdit(/{repo}/**)"],
   install: bash("npm install -g", "npm i -g"),
@@ -84,8 +83,12 @@ export const TIER0_TOOL_DENY = [
   "Read(~/.config/apm/**)", "Read(~/.paseo/**)", "Edit(~/.paseo/**)", "Write(~/.paseo/**)", "Edit(~/.config/apm/**)", "Write(~/.config/apm/**)",
   ...[".claude", ".codebuddy"].flatMap((d) => [`Edit(**/${d}/settings.local.json)`, `Write(**/${d}/settings.local.json)`]),
   "Read(**/.git/hooks/**)", "Edit(**/.git/hooks/**)", "Write(**/.git/hooks/**)", "Edit(**/.git/config)", "Write(**/.git/config)",
+  // Only the engine process merges (merge-engine-only).
+  ...bash("gh pr merge", "apm-flow merge", "node bin/apm-flow.mjs merge"),
 ];
-const TOOL_DENY = { write: ["Edit", "Write", "MultiEdit", "NotebookEdit"], push: bash("git push"), merge: bash("gh pr merge") };
+// The same merge invariant for agy, in every role's group of the kit's agy settings.
+export const AGY_TIER0_DENY = ["command(gh pr merge)", "command(apm-flow merge)", "command(node bin/apm-flow.mjs merge)"];
+const TOOL_DENY = { write: ["Edit", "Write", "MultiEdit", "NotebookEdit"], push: bash("git push") };
 
 // agy (Antigravity CLI) rules: action(target); a command rule matches word by word from the start, a regex rule the
 // whole raw command line. The read rules refuse write flags and anything the shell could expand (see the git and gh
@@ -121,7 +124,6 @@ const AGY_RULES = {
     "command(regex:gh run list( --branch [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --limit [0-9]+| --workflow [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --status [a-z_]+)*)",
   ],
   "gh-write": ["command(gh pr create)", "command(gh pr edit)", "command(gh pr comment)", "command(gh issue create)", "command(gh issue edit)", "command(gh issue comment)", "command(gh run rerun)"],
-  merge: ["command(gh pr merge)"],
   state: [],
   primary: ["write_file({repo})"],
   install: ["command(npm install -g)", "command(npm i -g)"],
@@ -186,7 +188,7 @@ export function compile(config, role, provider, vars = {}) {
   const out = { provider, role, policy, caps: known, mode: modeFor(provider, known), problems };
   const apm = apmRules(role);
   if (provider === "codex") {
-    const network = known.some((c) => ["push", "gh-read", "gh-write", "merge"].includes(c));
+    const network = known.some((c) => ["push", "gh-read", "gh-write"].includes(c));
     const args = ["--sandbox", writes(known) ? "workspace-write" : "read-only"];
     if (writes(known)) {
       args.push("-c", `sandbox_workspace_write.network_access=${network}`);
@@ -201,7 +203,7 @@ export function compile(config, role, provider, vars = {}) {
     // run cannot use it); network follows the gh/push capabilities, because the default proxy-only mode can stop
     // for an approval that a headless run (approvals off) can never give, which would strand `gh` and `git push`
     // instead of asking the broker.
-    const network = known.some((c) => ["push", "gh-read", "gh-write", "merge"].includes(c));
+    const network = known.some((c) => ["push", "gh-read", "gh-write"].includes(c));
     const args = [...(writes(known) ? [] : ["--disable-write"]), "--sandbox-network", network ? "enabled" : "restricted"];
     out.args = args;
     return out;
@@ -213,7 +215,7 @@ export function compile(config, role, provider, vars = {}) {
   }
   const apmRule = (c) => (provider === "agy" ? `command(apm-flow ${c})` : `Bash(apm-flow ${c}:*)`);
   const allowRaw = [...known.flatMap((c) => table[c] || []), ...apm.allow.map(apmRule)];
-  const denyRaw = [...(provider === "agy" ? [] : TIER0_TOOL_DENY), ...(provider === "agy" ? [] : Object.entries(TOOL_DENY).filter(([c]) => !known.includes(c)).flatMap(([, r]) => r)), ...apm.deny.map(apmRule)];
+  const denyRaw = [...(provider === "agy" ? AGY_TIER0_DENY : TIER0_TOOL_DENY), ...(provider === "agy" ? [] : Object.entries(TOOL_DENY).filter(([c]) => !known.includes(c)).flatMap(([, r]) => r)), ...apm.deny.map(apmRule)];
   const allow = [...new Set(allowRaw.map((r) => fill(r, vars)).filter(Boolean))];
   const deny = [];
   for (const r of new Set(denyRaw)) {
@@ -245,7 +247,8 @@ export function agyKitSpec(config = {}) {
     const { caps } = rolePolicy(config, role);
     const own = `apm-${role}`;
     const apm = apmRules(role);
-    groups[own] = { description: `apm-flow commands the ${role} may run (command manifest)`, allow: apm.allow.map((c) => `command(apm-flow ${c})`), ...(apm.deny.length ? { deny: apm.deny.map((c) => `command(apm-flow ${c})`) } : {}) };
+    const deny = [...new Set([...AGY_TIER0_DENY, ...apm.deny.map((c) => `command(apm-flow ${c})`)])];
+    groups[own] = { description: `apm-flow commands the ${role} may run (command manifest); no role merges`, allow: apm.allow.map((c) => `command(apm-flow ${c})`), deny };
     roles[role] = [...caps.filter((c) => groups[c]), own];
   }
   return { $comment: ["Generated from the kit's role policies (workflow/lib/policy.mjs); do not edit. A local profile changes a policy with permissions.policies.<policy>."], groups, roles };

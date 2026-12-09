@@ -52,7 +52,7 @@ export const MANIFEST = {
   decide: e(["state"], OVERSEER, { list: read }),
   engine: e(["read"], ALL, { tick: e(["state", "gh-read"], OVERSEER), ack: e(["state"], OVERSEER), cancel: admin, retry: admin, permission: admin }),
   // The engine merges; by hand only the maintainer (Tier 0 denies it to every agent).
-  merge: e(["merge", "gh-read"], NONE),
+  merge: e(["gh-read", "gh-write"], NONE),
   "pr-label": e(["gh-write"], [...WRITERS, "overseer"]),
   "issue-state": e(["gh-write"], [...WRITERS, "overseer"]),
   // Screenshots to the pr-assets branch (the design draft's Before/After images); no shell script of the agent's own.
