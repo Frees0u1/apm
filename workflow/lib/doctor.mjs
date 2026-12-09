@@ -2,6 +2,7 @@
 // dispatcher run it first and stop when it fails. Nothing is cached, so a broken setup always shows.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { AGY_SETTINGS_PATH, commandValueWarnings, effectiveSpec, isAgy, renderProblems, settingsSource, wildcardRules } from "./agysettings.mjs";
 import { EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
@@ -99,9 +100,16 @@ export function evaluateSkills(provider, scopes, version, required) {
   return check(`skills.${provider}`, true, `${complete.scope} scope, version ${version}`);
 }
 
-const probeRun = (cmd, args, cwd) => {
-  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: 30_000 });
-  return { ok: r.status === 0, out: `${r.stdout || ""}${r.stderr || ""}`.trim() };
+export const probeRun = (cmd, args, cwd) => {
+  // Some CLIs write a log or cache under the XDG data/cache dirs even for --version; agent sandboxes deny
+  // writes there, so give every probe a scratch home. The real binary still runs and must exit 0.
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "apm-probe-"));
+  try {
+    const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: 30_000, env: { ...process.env, XDG_DATA_HOME: scratch, XDG_CACHE_HOME: scratch } });
+    return { ok: r.status === 0, out: `${r.stdout || ""}${r.stderr || ""}`.trim() };
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 };
 
 // Every apm-flow on PATH, by real path. Agents may run with another PATH than the maintainer's shell (a tool's own
