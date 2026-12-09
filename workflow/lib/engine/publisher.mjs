@@ -37,9 +37,10 @@ const blockedCommentBody = (template, report) => {
   return filled.replace("<!-- apm:blocked -->", `<!-- apm:blocked -->\n${ENGINE_BLOCKED_MARKER}`);
 };
 
-// When the agent is archived after its report is published: always for the read-only and one-shot roles; for the
-// others unless the report hands a question or a failure to someone (the maintainer may want to look at the agent).
-export const ARCHIVE = { verifier: "always", reviewer: "always", lander: "always", implementer: "done", planner: "done", setup: "done" };
+// When the agent is archived after its report is published: always for the read-only and one-shot roles; never for the
+// implementer, whose session stays bound to the issue until it is merged or closed (implementers.mjs); for the others
+// unless the report hands a question or a failure to someone (the maintainer may want to look at the agent).
+export const ARCHIVE = { verifier: "always", reviewer: "always", lander: "always", implementer: "never", planner: "done", setup: "done" };
 export const archiveAfterPublish = (role, status) => (ARCHIVE[role] === "always" ? true : ARCHIVE[role] === "done" ? !["needs-user", "failed"].includes(status) : false);
 
 // The comment body: marker, details, then the block holding `report` (the validated report with its run id); details
@@ -113,7 +114,7 @@ export function makePublisher({ config, gh, backends = {} }) {
       }
     }
     const backend = backends[run.backend?.kind];
-    if (backend && run.backend?.agentId && run.role === "implementer" && run.sessionPolicy && run.worktreeKey) {
+    if (run.role === "implementer") {
       removeOutbox(run);
     } else if (backend && run.backend?.agentId && archiveAfterPublish(run.role, report.status)) {
       try {

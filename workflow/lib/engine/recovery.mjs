@@ -9,6 +9,7 @@ import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { readUsage, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, isTerminal, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
 import { answeredDecisions, dismissRunQuotaDecisions, requestDecision } from "./decisions.mjs";
+import { requeueTurn } from "./implementers.mjs";
 import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
 
 const AGY_LIMIT = /(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.)?/i;
@@ -28,6 +29,8 @@ const ASSISTANT_QUOTA_BANNERS = [
   /^(?:⚠\s*)?(?:额度已用尽|Quota exceeded|Insufficient quota|Billing hard limit reached)\b/im,
 ];
 const MINUTE = 60_000;
+// Modes the engine never switches an agent into.
+const BYPASS = ["full-access", "bypassPermissions", "danger-full-access", "allowAll"];
 const MAX_RESET_MS = 24 * 60 * MINUTE;
 const FILE = "quota-rejections.json";
 
@@ -360,7 +363,18 @@ function requestQuotaChoiceAgain(engine, run, reason, now) {
   return ensureQuotaDecision(engine, next, now);
 }
 
+// A quota-suspended implementer turn whose session cannot resume goes back to the issue's inbox: the next turn takes the
+// recovery order (a replacement on the same model), with no decision (section 5).
+function handBack(engine, run, reason, now) {
+  transition(engine.dir, run.run, "cancelled", { note: `quota resume: ${reason} The turn goes back to the issue's implementer inbox.`, routed: { at: new Date(now).toISOString(), next: "retry", by: "engine" } }, now);
+  dismissRunQuotaDecisions(engine.dir, run.run, reason, now);
+  requeueTurn(engine.dir, run, reason, now);
+  return { run: run.run, to: "cancelled", requeued: true };
+}
+
 // Resume with the same backend handle. A persisted id lets the backend deduplicate a resend after a lost response.
+// An implementer waits in place on its pinned model (never a profile-mismatch question); its permission mode is switched
+// when the policy changed; a session that is gone hands the turn back to its inbox (handBack).
 export async function resumeSuspended(engine, snap, resumeCreate) {
   if (engine.dryRun) return [];
   const out = [];
@@ -368,6 +382,8 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
   for (const run of listRuns(engine.dir, { state: "suspended" })) {
     let hold = run.suspension;
     if (!hold || run.goneAt) continue;
+    const impl = run.role === "implementer" && Boolean(run.ref?.issue);
+    const giveUp = (reason) => (impl ? out.push(handBack(engine, run, reason, now)) : requestQuotaChoiceAgain(engine, run, reason, now));
     if (hold.autoResume === false && !hold.manualRequested) {
       ensureQuotaDecision(engine, run, now);
       continue;
@@ -386,10 +402,10 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
       if (!providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available && !hold.manualRequested) continue;
       const backend = engine.backends?.[run.backend?.kind];
       if (!backend) {
-        requestQuotaChoiceAgain(engine, run, "The original backend is unavailable.", now);
+        giveUp("The original backend is unavailable.");
         continue;
       }
-      const job = { ...run.ref, role: run.role, phase: run.phase, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run };
+      const job = { ...run.ref, role: run.role, phase: run.phase, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run, ...(impl ? { pinned: true } : {}) };
       const ctx = gatherAdmitContext(engine.config, engine.dir, {
         store: engine.store, job, now,
         issue: snap?.issues.find((i) => i.number === job.issue),
@@ -400,7 +416,7 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
       });
       const allowedByProfile = roleProviders(engine.config, run.role).includes(run.provider);
       const decision = admit({ ...job, ...(hold.resumeOriginal ? { force: true } : {}) }, ctx);
-      const policyMismatch = !allowedByProfile || (run.sessionPolicy && decision.ok && sessionPolicy(engine.config, decision, run.role) !== run.sessionPolicy);
+      const policyMismatch = !impl && (!allowedByProfile || (run.sessionPolicy && decision.ok && sessionPolicy(engine.config, decision, run.role) !== run.sessionPolicy));
       if (policyMismatch && !hold.resumeOriginal) {
         if (!hold.profileMismatch) {
           const { decision: pmDecision } = requestDecision(engine.dir, {
@@ -441,23 +457,27 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
           const starting = transition(engine.dir, run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool }, now);
           const created = await resumeCreate(starting, backend);
           out.push({ run: run.run, to: created.state });
-        } else requestQuotaChoiceAgain(engine, run, "This run has no recoverable agent session.", now);
+        } else if (impl) out.push(handBack(engine, run, "This run has no recoverable agent session.", now));
+        else requestQuotaChoiceAgain(engine, run, "This run has no recoverable agent session.", now);
         continue;
       }
       const agent = await backend.status(run.backend);
       if (!agent || agent.archived || agent.status === "closed") {
-        requestQuotaChoiceAgain(engine, run, "The original agent is no longer available.", now);
-        out.push({ run: run.run, to: "suspended" });
+        if (impl) out.push(handBack(engine, run, "The original agent is no longer available.", now));
+        else {
+          requestQuotaChoiceAgain(engine, run, "The original agent is no longer available.", now);
+          out.push({ run: run.run, to: "suspended" });
+        }
         continue;
       }
       if (!await sessionModeMatches(backend, run, agent)) {
-        // "Update & resume": the maintainer approved aligning the agent to the recorded mode first. Only a
-        // non-bypass expected mode may be set; anything else stays a decision, never a silent mode change.
-        const expected = hold.updateResume ? await expectedModeId(backend, run) : null;
-        const aligned = expected && !["full-access", "bypassPermissions", "danger-full-access", "allowAll"].includes(expected) && typeof backend.setMode === "function"
-          ? await backend.setMode(run.backend, expected).catch(() => null)
-          : null;
-        if (!aligned || !await sessionModeMatches(backend, run, aligned)) {
+        // An implementer's mode follows its role policy automatically; for other roles, "Update & resume" is the
+        // maintainer's approval to align it. Only a non-bypass expected mode is ever set.
+        if (!(impl || hold.updateResume) || !await alignMode(engine, backend, run)) {
+          if (impl) {
+            out.push(handBack(engine, run, "The original agent's permission mode could not be switched.", now));
+            continue;
+          }
           requestQuotaChoiceAgain(engine, run, "The original agent's permission mode changed and cannot be safely resumed.", now);
           out.push({ run: run.run, to: "suspended" });
           continue;
@@ -486,14 +506,14 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
       if (!hold.intent) {
         if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) {
           if (agent.status === "error" || agent.archived || agent.status === "closed" || run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
-            requestQuotaChoiceAgain(engine, run, "The original agent cannot accept a resume message.", now);
+            giveUp("The original agent cannot accept a resume message.");
           }
           continue;
         }
         updateRun(engine.dir, run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
       } else if (run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
-        requestQuotaChoiceAgain(engine, run, "The provider conversation changed and cannot be safely resumed.", now);
-        out.push({ run: run.run, to: "suspended" });
+        giveUp("The provider conversation changed and cannot be safely resumed.");
+        if (!impl) out.push({ run: run.run, to: "suspended" });
         continue;
       }
       try {
@@ -547,67 +567,43 @@ export function sessionPolicy(config, decision, role) {
   });
 }
 
-// Verifiers retain independent reviews. A compatible implementer can carry implementation context into revision.
-// Choose the most recent session for the target, so a late retry cannot rewind to an older conversation.
-// Skips runs that cannot supply a session (no handle, archived, lost/cancelled, or still open), falling back to an
-// earlier reusable run instead of spawning fresh when the latest attempt failed to start.
-export function previousImplementer(runs, repo, ref, current = null) {
-  for (let i = runs.length - 1; i >= 0; i--) {
-    const r = runs[i];
-    if (r.run === current || r.role !== "implementer" || r.repo !== repo) continue;
-    if (!(ref.issue ? r.ref?.issue === ref.issue : r.ref?.pr === ref.pr)) continue;
-    if (!hasHandle(r.backend) || r.archived || ["lost", "cancelled"].includes(r.state)) continue;
-    if (isTerminal(r) || r.state === "published" || (r.state === "reported" && r.routed)) return r;
-  }
-  return null;
-}
-
-// Latest implementer run that can supply conversation context via forkContext when session reuse is impossible.
-// Broader than previousImplementer: any run with a handle whose agent may still exist, even if its report never
-// routed (e.g. sessionPolicy changed, worktree guard failed). Lost/cancelled/archived runs never qualify.
-export function handoffImplementer(runs, repo, ref, current = null) {
-  for (let i = runs.length - 1; i >= 0; i--) {
-    const r = runs[i];
-    if (r.run === current || r.role !== "implementer" || r.repo !== repo) continue;
-    if (!(ref.issue ? r.ref?.issue === ref.issue : r.ref?.pr === ref.pr)) continue;
-    if (!hasHandle(r.backend) || r.archived || ["lost", "cancelled"].includes(r.state)) continue;
-    return r;
-  }
-  return null;
-}
-
-export async function reusableImplementer(engine, record, built, backend) {
-  if (record.role !== "implementer" || !built.worktreeKey) return null;
-  const previous = previousImplementer(listRuns(engine.dir), record.repo, record.ref, record.run);
-  if (!previous || previous.backend.kind !== backend.kind ||
-      previous.sessionPolicy !== record.sessionPolicy || previous.worktreeKey !== built.worktreeKey ||
-      (previous.ref?.pr ?? previous.result?.pr) && record.ref.pr && (previous.ref?.pr ?? previous.result?.pr) !== record.ref.pr ||
-      !previous.cwd) return null;
-  // A Paseo workspace can be switched in its UI. Confirm it still has the issue's branch before sending.
-  if (backend.kind === "paseo") {
-    try {
-      const branch = execFileSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: previous.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-      if (!record.ref.issue || branch !== `${engine.config.branchPrefix}${record.ref.issue}`) return null;
-    } catch {
-      return null;
-    }
-  }
-  // The run is reusable only when its Paseo agent still exists and can accept the continuation. A gone, archived
-  // or closed agent, a changed permission mode, or a replaced provider conversation falls back to a fresh agent
-  // (with handoffFrom) instead of marking the new run lost. Busyness and quota wait in dispatchContinuation.
+// The bound implementer session of binding `b` when it can take the next turn: its agent still exists (not archived or
+// closed), its provider conversation is the one bound, and (Paseo) its workspace still has the issue's branch. Busyness,
+// quota and the permission mode are handled when the turn is sent (dispatchContinuation). Null otherwise: the recovery
+// order goes on with a replacement on the same model.
+export async function liveSession(engine, b, backend) {
   let agent = null;
   try {
-    agent = await backend.status(previous.backend);
+    agent = await backend.status(b.agent);
   } catch {
     return null;
   }
   if (!agent || agent.archived || agent.status === "closed") return null;
-  if (!await sessionModeMatches(backend, record, agent)) return null;
-  const expected = previous.providerSessionKey ?? null;
-  if (expected && agent.sessionKey && agent.sessionKey !== expected) return null;
-  return previous;
+  if (b.agent.sessionKey && agent.sessionKey && agent.sessionKey !== b.agent.sessionKey) return null;
+  // A Paseo workspace can be switched in its UI. Confirm it still has the issue's branch before sending.
+  if (backend.kind === "paseo" && b.worktree) {
+    try {
+      const branch = execFileSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: b.worktree, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      if (branch !== `${engine.config.branchPrefix}${b.issue}`) return null;
+    } catch {
+      return null;
+    }
+  }
+  return agent;
 }
 
+// Switches a live agent to the run's permission mode (the role policy changed since the agent started). Never to a
+// bypass mode. Returns the agent's view once it matches, else null.
+export async function alignMode(engine, backend, run) {
+  const expected = await expectedModeId(backend, run);
+  if (!expected || BYPASS.includes(expected) || typeof backend.setMode !== "function") return null;
+  const view = await Promise.resolve(backend.setMode(run.backend, expected)).catch(() => null);
+  if (!view || !await sessionModeMatches(backend, run, view)) return null;
+  appendEvent(engine.dir, { kind: "run.mode", run: run.run, agentId: run.backend?.agentId ?? null, mode: expected }, engine.now());
+  return view;
+}
+// Sends a turn to the bound implementer session: waits while the agent is busy or its provider out of quota, switches
+// its permission mode when the role policy changed, then delivers the turn's prompt (once, by message id).
 export async function dispatchContinuation(engine, run, backend) {
   const now = engine.now();
   const session = run.session;
@@ -615,8 +611,8 @@ export async function dispatchContinuation(engine, run, backend) {
   if (!agent || agent.archived || agent.status === "closed") {
     return transition(engine.dir, run.run, "lost", { note: "continuation: original agent no longer exists" }, now);
   }
-  if (!await sessionModeMatches(backend, run, agent)) {
-    return transition(engine.dir, run.run, "lost", { note: "continuation: original agent permission mode changed" }, now);
+  if (!await sessionModeMatches(backend, run, agent) && !await alignMode(engine, backend, run)) {
+    return transition(engine.dir, run.run, "lost", { note: "continuation: the agent's permission mode could not be switched" }, now);
   }
   const available = recoveryProviderStatus(engine, now);
   if (!available(run.provider, { startWork: false }).available) return run;
@@ -625,8 +621,8 @@ export async function dispatchContinuation(engine, run, backend) {
     providerStatus: available,
   });
   if (isActive(run)) ctx.active[run.role]--;
-  const decision = admit({ ...session.job, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run }, ctx);
-  if (!decision.ok || sessionPolicy(engine.config, decision, run.role) !== run.sessionPolicy) return run;
+  const decision = admit({ ...session.job, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run, pinned: true }, ctx);
+  if (!decision.ok) return run;
   const retry = Boolean(session.dispatchedAt);
   if (!retry) {
     if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) return run;

@@ -7,12 +7,12 @@ compatibility: Requires Node.js 22+, git, GitHub CLI 2.48+, the apm-flow CLI and
 
 # Work an issue
 
-One issue runs in three phases. Each phase is one agent run, which the APM engine starts as a Paseo agent from the state on GitHub. Its prompt names the phase, the run id and where your report goes. The protocol (states, markers, signals) is defined in the kit's `workflow/spec/states.md`, and the report every run ends with in `workflow/spec/report.md`. This skill applies it.
+One issue runs in three phases. The implement and revise phases belong to one implementer session per issue, the single writer of its code until the issue is merged or closed: the APM engine sends it one turn at a time (section "Turns" below). Each turn, and each land run, is one agent run; its prompt names the phase, the run id and where your report goes. The protocol (states, markers, signals) is defined in the kit's `workflow/spec/states.md`, and the report every run ends with in `workflow/spec/report.md`. This skill applies it.
 
 | Phase | Starts when | Ends with |
 |---|---|---|
 | `implement #<issue>` | the issue is `PendingPick`, or a design draft was accepted | a PR, issue `PendingReview` (or `PendingDesign`), or `Blocked` |
-| `revise #<pr>` | a maintainer left feedback on the PR | pushed changes, issue and PR back in `PendingReview` (`PendingDesign` for a design draft) |
+| `revise #<pr>` | a follow-up turn: a maintainer's feedback, a verifier fail, a red CI, reviewer findings or a failed merge | pushed changes, issue and PR back in `PendingReview` (`PendingDesign` for a design draft) |
 | `land #<pr>` | a maintainer approved the head commit: an Approve review on it, or `/approve` after it on a PR they authored | merged and cleaned up, issue closed without a state; or a change that needs approval again (`PendingReview`); or `Blocked` |
 
 ## 0. Preflight
@@ -33,6 +33,15 @@ Run `apm-flow doctor --offline`. If it exits non-zero, stop and end with a `need
 - Follow the repository's own `AGENTS.md` (or equivalent): code style, tests, release steps, and what only people may do.
 - Keep issue state labels exact: add the new state and remove the old one in the same step. For PRs use `apm-flow pr-label <pr> <state|none>`; it also clears a `Verdict:Pass` or `Verdict:Fail` label that a push made stale. Never set or remove verdict labels yourself: the workflow sets them from the verifier's report.
 - When the work turns out more than twice as large as the issue suggests, open a PR for the part that can merge on its own. File the rest as new issues with `PendingPick`, the same `Priority:*`, and dependencies written as `Depends on #<n>`. Set each new issue's native type with `gh api -X PATCH repos/{owner}/{repo}/issues/<new> -f type=<Bug|Feature|Task>` when the repository uses types, then hand back `split`.
+
+## Turns
+
+As an implementer you stay bound to the issue: the same session gets every follow-up as a new turn, and a turn may also go to a replacement session on the same model that has never seen the issue. The turn section of the prompt names the turn's kind (`implement`, `review-fix`, `revise`, `ci-fix`, `sync-main`), the **current head**, what to handle (each item with its source and head; several follow-ups that arrived while you worked come merged in one turn), and the **previous handover head** (none before the first handover).
+
+- **Every turn starts by reading the GitHub state**, even if you remember it: the plan, every open maintainer comment, the latest reviewer and verifier reports, CI on the PR, and the PR head (`gh pr view <pr> --json headRefOid`). Continue from there; never start over without reading it.
+- Handle everything the turn lists, then hand back as in the revise phase. The incremental self-review before a handover starts at the previous handover head: review only what changed since it (the whole PR on the first handover).
+- `ci-fix`: read the failing logs, fix, rerun the failing tests locally, push. `sync-main`: `git fetch origin`, then `git merge origin/<default>`, resolve the conflicts, run the checks, push.
+- Do not hand back `failed` to get a fresh start: a `failed` report stalls the issue until the maintainer answers, and no other agent takes over.
 
 ## Blocked: stop instead of guessing
 
@@ -132,6 +141,6 @@ Every run ends with a report: details for the GitHub trail (per review round: fi
 | implement, revise | `implementer` | `awaiting-approval` -> `verify`, `design-review` -> `maintainer`, `split` -> `dispatch`, `needs-user` -> `maintainer`, `failed` -> `retry` |
 | land | `lander` | `done` -> `none`, `awaiting-approval` -> `verify` (changed after approval, or rebased but not merged; steps 5 and 7), `escalate` -> `escalate` (light-tier lander hit a rebase conflict it could not resolve mechanically, step 3), `needs-user` -> `maintainer`, `failed` -> `retry` (also when the merge lock timed out, step 2) |
 
-`needs` is the question for the maintainer when `status` is `needs-user` (the same as **Needed** in your blocker comment), otherwise `null`. Use `failed` only when you could not finish and a call-back can continue from your checkpoint.
+`needs` is the question for the maintainer when `status` is `needs-user` (the same as **Needed** in your blocker comment), otherwise `null`. Use `failed` only when you could not finish: for an implementer it stalls the issue until the maintainer's next reply, which comes back to the same session; for a lander the call-back continues from your checkpoint.
 
 **Where the report goes.** End your last message with it. When it is too long for a message, or has artifacts (screenshots, logs), write the whole report (details, then the block) to the outbox file your prompt names (`.apm/outbox/<run>/report.md` in your worktree, never committed) and put the artifacts next to it. Never post the report on GitHub, set verdict labels or run report commands yourself: the engine collects the report, posts it with the bot identity and routes it. If the engine asks you to resend it, reply with the block only.

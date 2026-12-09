@@ -95,6 +95,7 @@ export const SCHEMA = obj({
       roles: map(strOrList, { keys: DISPATCH_ROLES, default: {} }),
       permissionMode: oneOf(PERMISSION_MODES, { default: "accept-edits" }),
       maxImplementers: int({ default: 5, min: 1 }),
+      maxOpenIssues: union([int({ min: 1 }), node("null")], { default: null, doc: "issues that may hold a bound implementer (running or standby) at once; null means twice the implementer cap" }),
       capacity: map(int({ min: 0 }), { keys: DISPATCH_ROLES, doc: "running agents allowed per role" }),
       backlog: obj({
         enabled: bool({ default: true }),

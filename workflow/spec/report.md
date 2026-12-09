@@ -61,13 +61,13 @@ The engine applies this table to each collected report once. It is generated fro
 
 | Role | Status | Next | Engine action |
 |---|---|---|---|
-| implementer | `awaiting-approval` | verify | The engine starts a verifier on the PR. |
+| implementer | `awaiting-approval` | verify | The engine records the PR head as the issue's handover head (where the next incremental self-review starts) and starts a verifier on the PR. |
 | implementer | `design-review` | maintainer | A run signal: the design draft PR waits for the maintainer. |
 | implementer | `split` | dispatch | The child issues are ready work: the engine starts them as capacity allows. |
 | implementer | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (implementation question); the worker left the issue in Blocked. |
-| implementer | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
+| implementer | `failed` | retry | The engine records a stall for the issue: its bound implementer session stays, no agent is created; the maintainer's next comment lifts the stall and goes to the same session. |
 | verifier | `pass` | maintainer | The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval. |
-| verifier | `fail` | implementer | The publisher posts the report on the PR and sets `Verdict:Fail`; the engine starts the implementer's revise run, which fixes every blocking item and nit in that report. |
+| verifier | `fail` | implementer | The publisher posts the report on the PR and sets `Verdict:Fail`; the engine sends a revise turn about the checked head to the issue's bound implementer session, which fixes every blocking item and nit in that report. |
 | verifier | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (the verdict needs a decision); the worker left the issue in Blocked. |
 | verifier | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
 | lander | `done` | none | The engine records the `merged` event and archives the issue's agents; the issue is done. |
@@ -82,7 +82,7 @@ The engine applies this table to each collected report once. It is generated fro
 | setup | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim. |
 | setup | `failed` | maintainer | A run signal: setup failed, with the summary, for the maintainer. |
 | any | missing or invalid block, first time | resend | The engine re-asks the agent for its block (at most twice), naming the outbox file. |
-| any | missing or invalid block, second time | no_report | The run is `no_report`, with the sources checked: retried within the budget, else a decision request. |
+| any | missing or invalid block, second time | no_report | The run is `no_report`, with the sources checked. An implementer's issue stalls (the same session keeps it, never a new agent); another role is retried within the budget, else a decision request. |
 
 "The worker left the issue in Blocked": when an implementer, planner or lander stopped before moving it (for example before claiming it), the publisher moves the open issue to `Blocked` ([engine.md](engine.md#delivery), the publisher).
 

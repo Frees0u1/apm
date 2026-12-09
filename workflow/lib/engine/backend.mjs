@@ -25,6 +25,11 @@
 //   archive(handle)          -> archives the agent (after published; never autoArchive, spike S5)
 //   forkContext?(handle)     -> optional: returns a handoff attachment carrying the agent's conversation context for a
 //                               replacement agent (Paseo: client.buildAgentForkContext), or null when unavailable.
+//   sessionModeId?(target, mode) -> optional: the backend's mode id for an APM permission mode on a provider target
+//                               (compared with an agent's modeId), or null when the provider has none.
+//   setMode?(handle, modeId) -> optional: switches a live agent's permission mode (Paseo: set_agent_mode) and returns
+//                               its view, or null when it cannot. The engine switches a bound implementer whose role
+//                               policy changed, instead of replacing it; never into a bypass mode.
 //
 // The engine always collects the report itself (lastTurn); no backend relies on a worker posting its own report.
 // Spike S1: hook events (agent.turn.after, agent.close.after) are hints only; they are lost while the plugin reloads.

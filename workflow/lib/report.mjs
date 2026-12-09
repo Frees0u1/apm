@@ -15,15 +15,15 @@ const READY = { next: "dispatch", action: "The child issues are ready work: the 
 // role -> status -> { next, action }. `next` is fixed by the status; the action is what the engine does with it.
 export const ROUTES = {
   implementer: {
-    "awaiting-approval": { next: "verify", action: "The engine starts a verifier on the PR." },
+    "awaiting-approval": { next: "verify", action: "The engine records the PR head as the issue's handover head (where the next incremental self-review starts) and starts a verifier on the PR." },
     "design-review": { next: "maintainer", action: "A run signal: the design draft PR waits for the maintainer." },
     split: READY,
     "needs-user": MAINTAINER("implementation question"),
-    failed: RETRY,
+    failed: { next: "retry", action: "The engine records a stall for the issue: its bound implementer session stays, no agent is created; the maintainer's next comment lifts the stall and goes to the same session." },
   },
   verifier: {
     pass: { next: "maintainer", action: "The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval." },
-    fail: { next: "implementer", action: "The publisher posts the report on the PR and sets `Verdict:Fail`; the engine starts the implementer's revise run, which fixes every blocking item and nit in that report." },
+    fail: { next: "implementer", action: "The publisher posts the report on the PR and sets `Verdict:Fail`; the engine sends a revise turn about the checked head to the issue's bound implementer session, which fixes every blocking item and nit in that report." },
     "needs-user": MAINTAINER("the verdict needs a decision"),
     failed: RETRY,
   },
@@ -61,7 +61,7 @@ export const needsHead = (r) => r?.role === "verifier" && HEAD_STATUSES.includes
 // What the engine does when a report is missing or invalid (workflow/spec/engine.md, "Delivery").
 export const MISSING = {
   resend: { next: "resend", action: "The engine re-asks the agent for its block (at most twice), naming the outbox file." },
-  stuck: { next: "no_report", action: "The run is `no_report`, with the sources checked: retried within the budget, else a decision request." },
+  stuck: { next: "no_report", action: "The run is `no_report`, with the sources checked. An implementer's issue stalls (the same session keeps it, never a new agent); another role is retried within the budget, else a decision request." },
 };
 
 const isNum = (v) => v === null || (Number.isInteger(v) && v > 0);

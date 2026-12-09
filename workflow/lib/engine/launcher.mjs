@@ -11,6 +11,7 @@ import { reportSchema, ROUTES } from "../report.mjs";
 import { jobProblems } from "./admit.mjs";
 import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
+import { turnText } from "./implementers.mjs";
 import { readSnapshot } from "./snapshot.mjs";
 import { enqueueJobs, readQueue } from "./tick.mjs";
 
@@ -133,9 +134,11 @@ function task(job, config, snap) {
   const branch = job.issue ? branchFor(config.branchPrefix, job.issue) : null;
   switch (job.role) {
     case "implementer":
+      // Every turn but the first implementation is the skill's revise phase; the turn section says what to handle.
       return [
-        `Use the apm-work-issue skill and run its "${job.phase ?? "implement"}" phase for ${target(job)}.`,
+        `Use the apm-work-issue skill and run its "${(job.phase ?? "implement") === "implement" ? "implement" : "revise"}" phase for ${target(job)}.`,
         `You are in this issue's worktree${branch ? ` on branch ${branch}` : ""}. Do not switch the branch of the primary checkout.`,
+        ...(job.turn ? ["", ...turnText(job.turn)] : []),
       ];
     case "lander":
       return landTask(job, config, snap);

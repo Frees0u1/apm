@@ -1,0 +1,183 @@
+// The implementer binding (docs/architecture-v3 section 5): one session per issue, a per-issue inbox, one turn at a
+// time, the pinned model, the permission-mode switch, bounded loops and stall facts.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
+import * as decisions from "../workflow/lib/engine/decisions.mjs";
+import * as runs from "../workflow/lib/engine/runs.mjs";
+import * as impl from "../workflow/lib/engine/implementers.mjs";
+import { readStalls } from "../workflow/lib/engine/stalls.mjs";
+import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
+import { readEvents } from "../workflow/lib/engine/store.mjs";
+import { ciRedEvents, tick } from "../workflow/lib/engine/tick.mjs";
+
+const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
+const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
+const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 1 } };
+const report = (r) => "Done.\n\n```apm-report\n" + JSON.stringify({ v: 1, needs: null, summary: "ok", ...r }) + "\n```\n";
+const issue = (number, labels) => ({ number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), items: [], complete: true });
+const pr = (number, issueNo, head, extra = {}) => ({ number, title: `PR ${number}`, isDraft: false, author: { login: "bot" }, headRefName: `agent/issue-${issueNo}`, baseRefName: "main", isCrossRepository: false, headRefOid: head, labels: [], comments: [], reviewItems: [], complete: true, ...extra });
+const H0 = "0".repeat(40);
+const H1 = "1".repeat(40);
+const T0 = Date.parse("2026-12-06T10:00:00Z");
+
+function tmp(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-impl-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function setup(t, { issues = [], prs = [], dispatch = {} } = {}) {
+  const dir = tmp(t);
+  let clock = T0;
+  const mem = memoryBackend();
+  const snapshot = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues, prs };
+  writeSnapshot(dir, snapshot);
+  const engine = {
+    dir, config: { ...config, dispatch: { ...config.dispatch, ...dispatch } }, repo: "acme/widgets", now: () => clock, backends: { memory: mem },
+    launcher: { backend: "memory", build: (job) => ({ prompt: [`work on ${job.issue}`, ...impl.turnText(job.turn)].join("\n"), cwd: "/tmp/wt", title: "Fix it" }) },
+    github: { refresh: () => ({ ...snapshot, at: new Date(clock).toISOString() }) },
+  };
+  return { dir, mem, engine, snapshot, advance: (ms) => (clock += ms) };
+}
+
+test("inbox: duplicate keys are ignored, stale heads dropped, the merged turn takes the most urgent kind", (t) => {
+  const dir = tmp(t);
+  impl.postEvent(dir, 12, { key: "a", kind: "review-fix", head: H1, source: "reviewer", text: "findings" }, T0);
+  assert.equal(impl.postEvent(dir, 12, { key: "a", kind: "review-fix", head: H1 }, T0).added, false, "same key: once");
+  impl.postEvent(dir, 12, { key: "b", kind: "ci-fix", head: H1, source: "ci", text: "red" }, T0);
+  impl.postEvent(dir, 12, { key: "c", kind: "revise", head: null, source: "maintainer", text: "comment" }, T0);
+  impl.postEvent(dir, 12, { key: "old", kind: "revise", head: H0, source: "verifier", text: "old fail" }, T0);
+  const b = impl.readBinding(dir, 12);
+  const plan = impl.planTurn(b, H1);
+  assert.deepEqual(plan.events.map((e) => e.key), ["a", "b", "c"]);
+  assert.deepEqual(plan.stale.map((e) => e.key), ["old"]);
+  assert.equal(plan.kind, "ci-fix");
+  impl.dropStale(dir, 12, ["old"], T0);
+  assert.equal(impl.postEvent(dir, 12, { key: "old", kind: "revise", head: H0 }, T0).added, false, "a dropped event does not come back");
+  // A turn takes the events out of the inbox; an event that arrives meanwhile waits for the next turn.
+  impl.beginTurn(dir, 12, { run: "r1", kind: plan.kind, head: H1, events: plan.events }, T0);
+  impl.postEvent(dir, 12, { key: "d", kind: "revise", head: H1, source: "maintainer", text: "more" }, T0);
+  const during = impl.readBinding(dir, 12);
+  assert.equal(during.turn.run, "r1");
+  assert.deepEqual(during.inbox.map((e) => e.key), ["d"]);
+  assert.equal(during.counts.ciFix[H1], 1);
+});
+
+test("turn text names the current head, what to handle and the previous handover head", () => {
+  const text = impl.turnText({ kind: "revise", head: H1, previousHandoverHead: H0, events: [{ source: "verifier", head: H1, text: "Fix the blocking items." }] }).join("\n");
+  assert.match(text, new RegExp(`Current head: ${H1}`));
+  assert.match(text, new RegExp(`Previous handover head: ${H0}`));
+  assert.match(text, /Start by reading the current GitHub state/);
+  assert.match(text, /\[verifier, head 111111111111\] Fix the blocking items\./);
+  assert.match(impl.turnText({ kind: "implement", head: null, previousHandoverHead: null, events: [] }).join("\n"), /Previous handover head: none/);
+});
+
+test("budgets: past a bounded loop the binding stalls; the maintainer's next event lifts it", (t) => {
+  const dir = tmp(t);
+  const ci = [{ key: "x", kind: "ci-fix", head: H1, source: "ci" }];
+  for (let i = 0; i < impl.LIMITS.ciFixPerHead; i++) {
+    assert.equal(impl.overBudget(impl.readBinding(dir, 12) ?? impl.newBinding(12), { events: ci, head: H1 }), null);
+    impl.beginTurn(dir, 12, { run: `r${i}`, kind: "ci-fix", head: H1, events: [{ ...ci[0], key: `ci${i}` }] }, T0);
+    impl.endTurn(dir, 12, `r${i}`, "awaiting-approval", T0);
+  }
+  const b = impl.readBinding(dir, 12);
+  assert.match(impl.overBudget(b, { events: ci, head: H1 }), /CI fix budget spent/);
+  assert.equal(impl.overBudget(b, { events: ci, head: H0 }), null, "the CI budget is per head");
+  assert.match(impl.overBudget({ ...b, counts: { ...b.counts, turns: impl.LIMITS.turns } }, { events: [], head: H1 }), /turn budget spent/);
+  assert.match(impl.overBudget({ ...b, counts: { ...b.counts, revisions: 3 } }, { events: [{ kind: "revise", source: "verifier" }], head: H1 }), /revision budget/);
+  assert.match(impl.overBudget({ ...b, counts: { ...b.counts, syncMain: 3 } }, { events: [{ kind: "sync-main" }], head: H1 }), /merge sync budget/);
+  impl.stallBinding(dir, 12, "CI fix budget spent", T0);
+  assert.deepEqual(readStalls(dir).map((s) => [s.key, s.reason]), [["implementer:12", "CI fix budget spent"]]);
+  impl.postEvent(dir, 12, { key: "m", kind: "revise", source: "maintainer", text: "try once more" }, T0);
+  assert.equal(impl.readBinding(dir, 12).stall, null);
+  assert.equal(impl.readBinding(dir, 12).counts.ciFix[H1], undefined, "the budgets start over");
+  assert.deepEqual(readStalls(dir), []);
+});
+
+test("ci red: one ci-fix event per failing head of a bound PR", (t) => {
+  const dir = tmp(t);
+  impl.postEvent(dir, 12, { key: "s", kind: "implement", source: "engine" }, T0);
+  impl.beginTurn(dir, 12, { run: "r1", kind: "implement", events: impl.readBinding(dir, 12).inbox, pr: 30 }, T0);
+  const engine = { dir, config, now: () => T0 };
+  const snap = { issues: [issue(12, ["Working"])], prs: [pr(30, 12, H1, { statusCheckRollup: [{ name: "test", conclusion: "FAILURE" }, { name: "lint", conclusion: "SUCCESS" }] })] };
+  assert.deepEqual(ciRedEvents(engine, snap), [{ issue: 12, pr: 30, head: H1, failed: ["test"] }]);
+  assert.deepEqual(ciRedEvents(engine, snap), [], "once per head");
+  assert.deepEqual(impl.readBinding(dir, 12).inbox.map((e) => [e.kind, e.head, e.source]), [["ci-fix", H1, "ci"]]);
+});
+
+test("tick: a verifier fail goes to the same session as a revise turn, on the pinned model, with the mode switched back", async (t) => {
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  const agentId = mem.byRun(first).handle.agentId;
+  snapshot.prs.push(pr(30, 12, H1));
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" }));
+  advance(30_000);
+  await tick(engine);
+  assert.equal(impl.readBinding(dir, 12).lastHandoverHead, H1, "the handover head is recorded");
+  const verifier = runs.listRuns(dir, { role: "verifier" })[0];
+  // The profile moves to another provider and the agent's mode drifts: neither replaces the issue's session.
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "codex", providers: ["codex"] } };
+  const wanted = mem.agents.get(agentId).modeId;
+  mem.setMode({ agentId }, "plan");
+  mem.finish(verifier.run, report({ role: "verifier", issue: null, pr: 30, status: "fail", next: "implementer", head: H1 }));
+  advance(30_000);
+  const t3 = await tick(engine);
+  const turn = t3.started.find((s) => s.job.role === "implementer");
+  assert.ok(turn, "a revise turn starts");
+  const next = runs.readRun(dir, turn.run);
+  assert.equal(next.provider, "claude", "the model is pinned: the profile change affects new issues only");
+  assert.equal(next.backend.agentId, agentId, "the same session");
+  assert.equal([...mem.agents.values()].filter((a) => a.labels["apm.role"] === "implementer").length, 1, "no new implementer agent");
+  assert.equal(mem.agents.get(agentId).modeId, wanted, "the permission mode is switched, not refused");
+  assert.ok(readEvents(dir, { run: next.run }).some((e) => e.kind === "run.mode"));
+  const sent = mem.sent.filter((m) => m.agentId === agentId && m.text).at(-1).text;
+  assert.match(sent, new RegExp(`Current head: ${H1}\\. Previous handover head: ${H1}`));
+  assert.match(sent, /The verifier failed head 111111111111/);
+  assert.deepEqual(decisions.openDecisions(dir), []);
+  const b = impl.readBinding(dir, 12);
+  assert.equal(b.turn.run, next.run);
+  assert.equal(b.turn.kind, "revise");
+  assert.equal(b.provider, "claude");
+});
+
+test("tick: events arriving while a turn runs wait and merge into one next turn; events for an old head are dropped", async (t) => {
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  snapshot.prs.push(pr(30, 12, H1));
+  impl.postEvent(dir, 12, { key: "m1", kind: "revise", head: null, source: "maintainer", text: "Rename the flag." }, engine.now());
+  impl.postEvent(dir, 12, { key: "ci1", kind: "ci-fix", head: H1, source: "ci", text: "CI red." }, engine.now());
+  impl.postEvent(dir, 12, { key: "v0", kind: "revise", head: H0, source: "verifier", text: "Old fail." }, engine.now());
+  advance(30_000);
+  assert.equal((await tick(engine)).started.length, 0, "one turn at a time");
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which name?" }));
+  advance(30_000);
+  const t3 = await tick(engine);
+  assert.equal(t3.started.length, 1, "one merged turn");
+  const b = impl.readBinding(dir, 12);
+  assert.equal(b.turn.kind, "ci-fix");
+  assert.deepEqual(b.turn.events.map((e) => e.key), ["m1", "ci1"]);
+  assert.deepEqual(b.inbox, []);
+  assert.ok(b.seen.includes("v0"), "the stale event was dropped");
+  assert.equal(runs.readRun(dir, t3.started[0].run).backend.agentId, mem.byRun(first).handle.agentId);
+});
+
+test("tick: a standby implementer takes no slot; dispatch.maxOpenIssues bounds the bound issues", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["PendingPick"])], dispatch: { maxOpenIssues: 1 } });
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }));
+  advance(30_000);
+  const t2 = await tick(engine);
+  assert.equal(t2.started.length, 0);
+  assert.ok(t2.refused.some((r) => r.job.issue === 13 && r.reasons.some((x) => /open issues: 1 of 1/.test(x))));
+  // With room for two bound issues, #13 starts while #12 waits on standby (capacity counts running turns only).
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, maxOpenIssues: null } };
+  advance(30_000);
+  const t3 = await tick(engine);
+  assert.deepEqual(t3.started.map((s) => s.job.issue), [13]);
+  assert.deepEqual(impl.listBindings(dir).map((b) => b.issue), [12, 13]);
+});

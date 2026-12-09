@@ -182,8 +182,8 @@ test("overseer: the engine's overseer agent's requests are brokered under the ov
 
 test("overseer: the tick briefs a decision it raised once overseer creation is approved", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
-  const run = (await tick(engine)).started.find((s) => s.job.issue === 12).run;
-  mem.remove(run);
+  await tick(engine);
+  decisions.requestDecision(dir, { key: "run:x:agent-create", maintainerOnly: true, question: "Approve a new planner agent?", options: [{ id: "approve-create-agent", label: "Approve" }, { id: "cancel", label: "Cancel" }] }, engine.now());
   advance(30_000);
   await tick(engine);
   const dOther = ask(dir, "run:other:needs-user", engine.now());

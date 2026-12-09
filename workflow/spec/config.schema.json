@@ -320,6 +320,19 @@
           "minimum": 1,
           "default": 5
         },
+        "maxOpenIssues": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "issues that may hold a bound implementer (running or standby) at once; null means twice the implementer cap",
+          "default": null
+        },
         "capacity": {
           "type": "object",
           "additionalProperties": {

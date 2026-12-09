@@ -244,7 +244,7 @@ test("publisher: only a trusted comment naming the run counts as already posted"
   assert.equal((await makePublisher({ config, gh, backends: {} })(run)).comment, "already posted");
 });
 
-test("publisher: the outbox folder is removed once the agent is archived, kept when it is not", async (t) => {
+test("publisher: the outbox folder is removed once the agent is archived, kept when it is not; an implementer stays bound", async (t) => {
   const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
   t.after(() => fs.rmSync(wt, { recursive: true, force: true }));
   const mem = memoryBackend();
@@ -253,12 +253,17 @@ test("publisher: the outbox folder is removed once the agent is archived, kept w
     fs.mkdirSync(outboxDir(wt, run), { recursive: true });
     fs.writeFileSync(path.join(outboxDir(wt, run), "shot.png"), "x");
     const handle = mem.create({ labels: { "apm.run": run }, idempotencyKey: run });
-    return { run, role: "implementer", ref: { issue: 12, pr: 30 }, cwd: wt, backend: handle, result: extractReport(block(r)).report, delivery: { text: block(r) } };
+    return { run, role: r.role, ref: { issue: 12, pr: r.pr ?? null }, cwd: wt, backend: handle, result: extractReport(block(r)).report, delivery: { text: block(r) } };
   };
-  assert.equal((await pub(make("i1", { role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" }))).archived, true);
+  assert.equal((await pub(make("p1", { role: "planner", issue: 12, pr: null, status: "planned", next: "dispatch" }))).archived, true);
+  assert.equal(fs.existsSync(outboxDir(wt, "p1")), false);
+  assert.equal((await pub(make("p2", { role: "planner", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }))).archived, false);
+  assert.equal(fs.existsSync(outboxDir(wt, "p2")), true, "the maintainer may still look at it");
+  // The implementer session stays bound to its issue: never archived by the publisher; its run's outbox goes.
+  const i1 = make("i1", { role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" });
+  assert.equal((await pub(i1)).archived, false);
+  assert.equal(mem.status(i1.backend).archived, false);
   assert.equal(fs.existsSync(outboxDir(wt, "i1")), false);
-  assert.equal((await pub(make("i2", { role: "implementer", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which API?" }))).archived, false);
-  assert.equal(fs.existsSync(outboxDir(wt, "i2")), true, "the maintainer may still look at it");
 });
 
 test("publish: a run that keeps failing to publish raises one run signal and keeps being retried", async (t) => {
@@ -314,9 +319,10 @@ test("publisher: target, archive policy, trimming and the bot identity", async (
   assert.equal(targetOf({ ref: { issue: 12, pr: null }, result: { pr: null } }), 12);
   assert.equal(targetOf({ ref: { issue: null, pr: null }, result: { issue: null, pr: null } }), null);
   assert.equal(archiveAfterPublish("verifier", "needs-user"), true);
-  assert.equal(archiveAfterPublish("implementer", "awaiting-approval"), true);
-  assert.equal(archiveAfterPublish("implementer", "needs-user"), false);
-  assert.equal(archiveAfterPublish("implementer", "failed"), false);
+  assert.equal(archiveAfterPublish("implementer", "awaiting-approval"), false, "the bound implementer stays until the issue closes");
+  assert.equal(archiveAfterPublish("planner", "planned"), true);
+  assert.equal(archiveAfterPublish("planner", "needs-user"), false);
+  assert.equal(archiveAfterPublish("planner", "failed"), false);
 
   const long = `${"x".repeat(COMMENT_MAX * 2)}\n\n${block({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" })}`;
   const body = commentBody(long, { ...extractReport(long).report, run: "r1" });
