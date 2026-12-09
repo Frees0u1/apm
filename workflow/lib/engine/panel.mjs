@@ -109,6 +109,7 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     ...(d.maintainerOnly ? { maintainerOnly: true } : {}),
     ...(d.priorAgentId !== undefined ? { priorAgentId: d.priorAgentId } : {}),
     ...(d.reasonCode ? { reasonCode: d.reasonCode } : {}),
+    ...(d.context ? { context: d.context } : {}),
   }));
 
   const permissions = runs.filter(isActive).flatMap((r) =>

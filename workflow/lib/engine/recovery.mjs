@@ -339,6 +339,7 @@ export function ensureQuotaDecision(engine, run, now = engine.now()) {
     key: `run:${run.run}:quota:${hold.failures}:choice:${choice}`,
     ...(unrecoverable ? { kind: "agent-create", maintainerOnly: true, priorAgentId: run.backend?.agentId ?? null, reasonCode: "unrecoverable-session" } : {}),
     question: `${run.role} for ${run.ref?.pr ? `PR #${run.ref.pr}` : `#${run.ref?.issue ?? run.run}`} was rejected because ${hold.pool} quota is exhausted.${hold.resumeUnavailable ? ` ${hold.resumeUnavailable}` : ""} Original model: ${run.provider ?? "?"}/${run.model ?? "?"}. Choose how to continue.`,
+    context: { originalProvider: run.provider ?? null, originalModel: run.model ?? null, originalMode: run.permission?.mode ?? null },
     options: unrecoverable
       ? UNRECOVERABLE_OPTIONS
       : [{ id: "resume", label: "Resume" }, { id: "handoff", label: "Handoff" }, { id: "cancel-requeue", label: "Cancel and requeue" }, { id: "overseer-diagnose", label: "Ask overseer to diagnose" }],
@@ -410,6 +411,7 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
             priorAgentId: run.backend?.agentId ?? null,
             reasonCode: "profile-mismatch",
             question: `${run.role} for ${run.ref?.pr ? `PR #${run.ref.pr}` : `#${run.ref?.issue ?? run.run}`} is suspended on ${run.provider}, which no longer matches the active profile. Original model: ${run.provider ?? "?"}/${run.model ?? "?"}; current profile: ${decision.ok ? `${decision.provider ?? "?"}/${decision.paseo?.model ?? decision.model ?? "?"}` : "not admitted"}. Choose how to continue.`,
+            context: { originalProvider: run.provider ?? null, originalModel: run.model ?? null, originalMode: run.permission?.mode ?? null, ...(decision.ok ? { currentProvider: decision.provider ?? null, currentModel: decision.paseo?.model ?? decision.model ?? null, currentMode: decision.permission?.mode ?? null } : {}) },
             options: SUSPENDED_OPTIONS,
             ref: run.ref, run: run.run,
           }, now);
