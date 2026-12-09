@@ -63,9 +63,9 @@ The engine applies this table to each collected report once. It is generated fro
 |---|---|---|---|
 | implementer | `awaiting-approval` | verify | The engine records the report's `head` as the issue's handover head (where the next incremental self-review starts; without one, the head the verifier then checks) and starts a verifier on the PR. |
 | implementer | `design-review` | maintainer | A run signal: the design draft PR waits for the maintainer. |
-| implementer | `split` | dispatch | The child issues are ready work: the engine starts them as capacity allows. |
+| implementer | `split` | dispatch | The child issues are ready work: the engine starts them as capacity allows. The parent is a tracker: once it has no open PR, the engine archives its implementer session and removes the binding. |
 | implementer | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (implementation question); the worker left the issue in Blocked. |
-| implementer | `failed` | retry | The engine records a stall for the issue: its bound implementer session stays, no agent is created; the maintainer's next comment lifts the stall and goes to the same session. |
+| implementer | `failed` | retry | The engine records a stall for the issue: its bound implementer session stays, no agent is created; the maintainer's next comment on the issue or its PR lifts the stall and goes to the same session. |
 | verifier | `pass` | maintainer | The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval. |
 | verifier | `fail` | implementer | The publisher posts the report on the PR and sets `Verdict:Fail`; the engine sends a revise turn about the checked head to the issue's bound implementer session, which fixes every blocking item and nit in that report. |
 | verifier | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (the verdict needs a decision); the worker left the issue in Blocked. |

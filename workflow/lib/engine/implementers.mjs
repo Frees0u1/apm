@@ -11,7 +11,7 @@
 //     worktree, worktreeKey, since, lastHandoverHead, handoverPending, handovers,
 //     inbox: [event], turn: { run, kind, head, events, previousHandoverHead, at } | null,
 //     counts: { turns, revisions, syncMain, ciFix: { <head>: n }, recoveries },
-//     stall: { reason, at } | null, seen: [event key], history: [{ at, what, ... }] }
+//     stall: { reason, at } | null, split: { at } | null, seen: [event key], history: [{ at, what, ... }] }
 //
 // event = { key, kind (TURN_KINDS), head (the PR head it is about, or null: never stale), source, text, at }
 //
@@ -152,6 +152,7 @@ export function beginTurn(dir, issue, { run, kind, head = null, events = [], pr 
     b.seen = [...(b.seen || []), ...keys].slice(-SEEN_MAX);
     if (pr && !b.pr) b.pr = pr;
     b.counts = countTurn(b.counts, events, head, 1);
+    delete b.split;
     b.turn = { run, kind, head, events, previousHandoverHead: b.lastHandoverHead ?? null, ...(b.handoverPending ? { handoverPending: true } : {}), at: new Date(now).toISOString() };
     remember(b, "turn", now, { run, kind, head });
     return b;
@@ -206,6 +207,8 @@ export function bindAgent(dir, issue, { agent, provider, model, thinking, worktr
   return editBinding(dir, issue, (b) => {
     b.agent = { ...agent, provider: provider ?? null, model: model ?? null };
     if (!b.provider) Object.assign(b, { provider: provider ?? null, model: model ?? null, thinking: thinking ?? null });
+    // A re-pin that named only the provider takes the model its first session resolved.
+    else if (b.provider === provider && b.model == null) Object.assign(b, { model: model ?? null, thinking: thinking ?? null });
     if (worktree) b.worktree = worktree;
     if (worktreeKey) b.worktreeKey = worktreeKey;
     if (pr && !b.pr) b.pr = pr;
@@ -240,8 +243,9 @@ export function settleHandover(dir, issue, head, now = Date.now()) {
   }, now);
 }
 
-// Changes the issue's pinned provider, model and thinking: only on the maintainer's decision (recovery step 4). The
-// next turn goes to a replacement on the new model, carrying the old conversation where the backend can fork it.
+// Changes the issue's pinned provider, model and thinking: only on the maintainer's answer to an implementer-handoff
+// decision (recovery step 4, tick.mjs handoffDecision). The next turn goes to a replacement on the new model, carrying
+// the old conversation where the backend can fork it; without a model, the replacement's resolved model is pinned.
 export function repinBinding(dir, issue, { provider, model = null, thinking = null }, by, now = Date.now()) {
   if (!provider) throw new Error("a re-pin names the provider");
   const b = editBinding(dir, issue, (b, cur) => {
@@ -251,6 +255,18 @@ export function repinBinding(dir, issue, { provider, model = null, thinking = nu
   }, now);
   if (b) appendEvent(dir, { kind: "implementer.repin", issue, by, provider, model }, now);
   return b;
+}
+
+// The implementer split the issue (report `split`): the parent becomes a tracker and gets no more turns, so the binding
+// is released (its session archived, stopClosedWork) once the issue has no open PR; a new turn before that keeps it.
+export function markSplit(dir, issue, pr = null, now = Date.now()) {
+  return editBinding(dir, issue, (b, cur) => {
+    if (!cur) return null;
+    b.split = { at: new Date(now).toISOString() };
+    if (pr && !b.pr) b.pr = pr;
+    remember(b, "split", now, { pr: pr ?? null });
+    return b;
+  }, now);
 }
 
 // Stalls the binding (no turn is sent until the maintainer's next event) and records the fact in stalls.json.

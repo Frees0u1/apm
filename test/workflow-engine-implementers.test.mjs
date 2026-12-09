@@ -340,3 +340,137 @@ test("decisions: a new-agent answer about an implementer run goes to the issue's
   assert.equal(started.job.approvedDecision, undefined, "no fresh-agent job of its own");
   assert.equal(decisions.readDecision(dir, d.id).status, "applied");
 });
+
+test("recovery step 4: a pinned provider that is gone stalls with a maintainer-only model decision; its answer re-pins", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }));
+  advance(30_000);
+  await tick(engine);
+  // The profile no longer defines the provider #12 is pinned to.
+  impl.editBinding(dir, 12, (b) => ({ ...b, provider: "nosuch", model: null }));
+  impl.postEvent(dir, 12, { key: "m1", kind: "implement", source: "maintainer", text: "Use v2." }, engine.now());
+  advance(30_000);
+  await tick(engine);
+  assert.match(impl.readBinding(dir, 12).stall.reason, /pinned provider nosuch cannot be used/);
+  const d = decisions.openDecisions(dir).find((x) => x.kind === "implementer-handoff");
+  assert.ok(d, "the stall offers the model change");
+  assert.deepEqual(d.options.map((o) => o.id), ["model-1", "wait"]);
+  assert.equal(d.maintainerOnly, true);
+  assert.throws(() => decisions.decide(dir, d.id, "model-1", { by: "overseer", fromAgent: true }), /maintainer-only/);
+  decisions.decide(dir, d.id, "model-1", { by: "alice", now: engine.now() });
+  advance(30_000);
+  const t3 = await tick(engine);
+  const turn = t3.started.find((s) => s.job.role === "implementer");
+  assert.ok(turn, "the next turn starts on the chosen model");
+  assert.equal(runs.readRun(dir, turn.run).provider, "claude");
+  const b = impl.readBinding(dir, 12);
+  assert.equal(b.provider, "claude");
+  assert.equal(b.model, runs.readRun(dir, turn.run).model, "the replacement's model is pinned");
+  assert.equal(b.stall, null);
+  assert.ok(b.history.some((h) => h.what === "repin" && h.by === "alice"));
+  assert.equal(decisions.readDecision(dir, d.id).status, "applied");
+});
+
+test("recovery: a backend that cannot tell whether the bound session is alive makes the turn wait, never replaces it", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  const agentId = mem.byRun(first).handle.agentId;
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }));
+  advance(30_000);
+  await tick(engine);
+  const status = mem.status;
+  let failures = 2;
+  mem.status = (h) => {
+    if (h?.agentId === agentId && failures-- > 0) throw new Error("websocket disconnected");
+    return status(h);
+  };
+  impl.postEvent(dir, 12, { key: "m1", kind: "implement", source: "maintainer", text: "Use v2." }, engine.now());
+  advance(30_000);
+  const t2 = await tick(engine);
+  const run = t2.started.find((s) => s.job.role === "implementer").run;
+  let r = runs.readRun(dir, run);
+  assert.equal(r.state, "starting");
+  assert.match(r.note, /cannot tell whether the bound session is alive/);
+  assert.equal(r.startIntent.job.handoffFrom.agentId, agentId);
+  advance(30_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "starting", "still unknown on the next tick: still waiting");
+  advance(30_000);
+  await tick(engine);
+  r = runs.readRun(dir, run);
+  assert.equal(r.state, "running");
+  assert.equal(r.backend.agentId, agentId, "the turn goes to the bound session once the backend answers");
+  assert.equal(r.startIntent, null);
+  assert.equal(mem.agents.get(agentId).archived, false);
+  assert.equal([...mem.agents.values()].filter((a) => a.labels["apm.role"] === "implementer").length, 1, "no replacement");
+  assert.equal(impl.readBinding(dir, 12).agent.agentId, agentId);
+});
+
+test("stalls: an update to a PendingPick issue never lifts a stall; the maintainer's reply on the issue does", async (t) => {
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }));
+  advance(30_000);
+  await tick(engine);
+  impl.stallBinding(dir, 12, "turn budget spent (15 turns on this issue)", engine.now());
+  // Somebody (a bot, a stranger, the engine) changes the issue: it is PendingPick and newer than the last turn.
+  advance(30_000);
+  snapshot.issues[0] = { ...snapshot.issues[0], updated_at: new Date(engine.now()).toISOString(), items: [{ body: "+1", at: new Date(engine.now()).toISOString(), login: "stranger", bot: false }] };
+  advance(30_000);
+  const t2 = await tick(engine);
+  let b = impl.readBinding(dir, 12);
+  assert.ok(b.stall, "still stalled");
+  assert.deepEqual(b.inbox, []);
+  assert.equal(t2.started.length, 0);
+  // The maintainer replies on the issue (whatever its label): the maintainer's event, the stall lifts, a turn starts.
+  snapshot.issues[0] = { ...snapshot.issues[0], labels: [{ name: "Working" }], items: [...snapshot.issues[0].items, { body: "Use v2.", at: new Date(engine.now()).toISOString(), login: "alice", bot: false }] };
+  advance(30_000);
+  const t3 = await tick(engine);
+  b = impl.readBinding(dir, 12);
+  assert.equal(b.stall, null);
+  assert.deepEqual(readStalls(dir), []);
+  const turn = t3.started.find((s) => s.job.role === "implementer");
+  assert.ok(turn);
+  assert.equal(turn.job.turn.events[0].source, "maintainer");
+  assert.match(turn.job.turn.events[0].key, /^reply:12@/);
+  assert.equal(b.counts.turns, 1, "the budgets started over");
+});
+
+test("single writer: an issue's turn waits while a lander of its PR is live", async (t) => {
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  snapshot.prs.push(pr(30, 12, H1));
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which API?" }));
+  advance(30_000);
+  await tick(engine);
+  const lander = runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "lander", phase: "land", startedBy: { kind: "engine" }, backend: { kind: "memory" } }, engine.now());
+  runs.createRun(dir, lander, engine.now());
+  runs.transition(dir, lander.run, "starting", {}, engine.now());
+  impl.postEvent(dir, 12, { key: "m1", kind: "revise", source: "maintainer", text: "Rename it." }, engine.now());
+  advance(30_000);
+  const t2 = await tick(engine);
+  assert.equal(t2.started.filter((s) => s.job.role === "implementer").length, 0);
+  assert.ok(t2.refused.some((r) => r.job.issue === 12 && r.reasons.some((x) => x.includes(`lander run ${lander.run}`))));
+  assert.deepEqual(impl.readBinding(dir, 12).inbox.map((e) => e.key), ["m1"], "the event waits");
+  runs.transition(dir, lander.run, "cancelled", { note: "test" }, engine.now());
+  advance(30_000);
+  const t3 = await tick(engine);
+  assert.equal(t3.started.filter((s) => s.job.role === "implementer").length, 1, "the turn goes once the lander is done");
+});
+
+test("split: the parent's binding is released and its session archived once it has no open PR", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])], dispatch: { maxOpenIssues: 1 } });
+  const first = (await tick(engine)).started[0].run;
+  const agentId = mem.byRun(first).handle.agentId;
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "split", next: "dispatch" }));
+  advance(30_000);
+  await tick(engine);
+  assert.ok(impl.readBinding(dir, 12).split, "the split is recorded");
+  advance(30_000);
+  await tick(engine);
+  advance(3 * 60_000);
+  await tick(engine);
+  assert.equal(impl.readBinding(dir, 12), null, "the tracker no longer holds a binding (nor a dispatch.maxOpenIssues slot)");
+  assert.equal(mem.agents.get(agentId).archived, true);
+});

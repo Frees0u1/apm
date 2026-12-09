@@ -577,14 +577,10 @@ export function sessionPolicy(config, decision, role) {
 // closed), its provider conversation is the one bound, it runs on the pinned provider and model (a maintainer re-pin
 // changes them), and (Paseo) its workspace still has the issue's branch. The permission mode is checked by the caller
 // (launchTurn); busyness and quota wait when the turn is sent (dispatchContinuation). Null otherwise: the recovery order
-// goes on with a replacement.
+// goes on with a replacement. Throws when the backend cannot tell (status failed: a daemon disconnect or a timeout):
+// the session's fate is unknown, so the caller waits instead of replacing a session that may be alive.
 export async function liveSession(engine, b, backend) {
-  let agent = null;
-  try {
-    agent = await backend.status(b.agent);
-  } catch {
-    return null;
-  }
+  const agent = await backend.status(b.agent);
   if (!agent || agent.archived || agent.status === "closed") return null;
   if (b.agent.sessionKey && agent.sessionKey && agent.sessionKey !== b.agent.sessionKey) return null;
   if (b.agent.provider && (b.agent.provider !== b.provider || (b.agent.model ?? null) !== (b.model ?? null))) return null;

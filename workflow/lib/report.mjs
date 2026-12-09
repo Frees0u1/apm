@@ -17,9 +17,9 @@ export const ROUTES = {
   implementer: {
     "awaiting-approval": { next: "verify", action: "The engine records the report's `head` as the issue's handover head (where the next incremental self-review starts; without one, the head the verifier then checks) and starts a verifier on the PR." },
     "design-review": { next: "maintainer", action: "A run signal: the design draft PR waits for the maintainer." },
-    split: READY,
+    split: { ...READY, action: `${READY.action} The parent is a tracker: once it has no open PR, the engine archives its implementer session and removes the binding.` },
     "needs-user": MAINTAINER("implementation question"),
-    failed: { next: "retry", action: "The engine records a stall for the issue: its bound implementer session stays, no agent is created; the maintainer's next comment lifts the stall and goes to the same session." },
+    failed: { next: "retry", action: "The engine records a stall for the issue: its bound implementer session stays, no agent is created; the maintainer's next comment on the issue or its PR lifts the stall and goes to the same session." },
   },
   verifier: {
     pass: { next: "maintainer", action: "The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval." },
