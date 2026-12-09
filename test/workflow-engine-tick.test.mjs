@@ -994,7 +994,7 @@ test("profile mismatch while suspended holds in paused: profile-mismatch and req
   assert.equal(held.suspension.substate, "paused: profile-mismatch");
   const decision = decisions.openDecisions(dir).find((d) => d.run === originalRun);
   assert.equal(decision.maintainerOnly, true);
-  assert.deepEqual(decision.options.map((o) => o.id), ["resume-original", "approve-create-agent", "hold"]);
+  assert.deepEqual(decision.options.map((o) => o.id), ["resume-original", "update-resume", "handoff", "overseer-diagnose"]);
   decisions.decide(dir, decision.id, "resume-original", { by: "alice", now: engine.now() });
   await tick(engine); // route() applies resume-original
   const resumed = await tick(engine); // resumeSuspended() resumes original conversation
@@ -1024,7 +1024,7 @@ test("a resume-original answer with a broken role policy opens a new decision in
   const again = decisions.openDecisions(dir).find((d) => d.run === originalRun);
   assert.ok(again, "a new maintainer decision opens with the compile problem as the reason");
   assert.match(again.question, /no longer compiles: policy implement names unknown capabilities: teleport/);
-  assert.deepEqual(again.options.map((o) => o.id), ["approve-create-agent", "cancel"]);
+  assert.deepEqual(again.options.map((o) => o.id), ["handoff", "start-fresh", "cancel-requeue", "cancel-stop", "overseer-diagnose"]);
 });
 
 test("Resume asks maintainer-only agent-create decision when the quota-suspended agent is gone", async (t) => {
@@ -1042,7 +1042,7 @@ test("Resume asks maintainer-only agent-create decision when the quota-suspended
   const decision = decisions.openDecisions(dir).find((d) => d.run === run);
   assert.equal(decision.maintainerOnly, true);
   assert.match(decision.question, /original agent is no longer available/i);
-  assert.deepEqual(decision.options.map((o) => o.id), ["approve-create-agent", "cancel"]);
+  assert.deepEqual(decision.options.map((o) => o.id), ["handoff", "start-fresh", "cancel-requeue", "cancel-stop", "overseer-diagnose"]);
   assert.equal(mem.agents.size, 1);
 });
 
@@ -1059,8 +1059,8 @@ test("Resume approves a quota-suspension agent-create decision: a replacement ag
   assert.equal(runs.readRun(dir, run).state, "suspended");
   const decision = decisions.openDecisions(dir).find((d) => d.run === run);
   assert.ok(decision, "the agent-create decision opens once the suspended agent is gone");
-  assert.deepEqual(decision.options.map((o) => o.id), ["approve-create-agent", "cancel"]);
-  decisions.decide(dir, decision.id, "approve-create-agent", { by: "alice" });
+  assert.deepEqual(decision.options.map((o) => o.id), ["handoff", "start-fresh", "cancel-requeue", "cancel-stop", "overseer-diagnose"]);
+  decisions.decide(dir, decision.id, "start-fresh", { by: "alice" });
   advance(30_000);
   const t3 = await tick(engine);
   assert.equal(runs.readRun(dir, run).state, "cancelled");
@@ -1073,6 +1073,44 @@ test("Resume approves a quota-suspension agent-create decision: a replacement ag
   assert.equal(replacement.ref.issue, 12);
   assert.equal(mem.agents.size, 2, "the replacement agent, plus the archived original");
   assert.equal(decisions.readDecision(dir, decision.id).status, "applied");
+});
+
+test("a handoff answer on a quota decision starts the replacement with the original conversation attached", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  const run = (await tick(engine)).started[0].run;
+  mem.finish(run, "Halfway through editing parser.mjs", new Date(engine.now()).toISOString());
+  mem.fail(run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
+  await tick(engine);
+  mem.byRun(run).archived = true;
+  advance(61_000);
+  await tick(engine);
+  const decision = decisions.openDecisions(dir).find((d) => d.run === run);
+  decisions.decide(dir, decision.id, "handoff", { by: "alice" });
+  advance(30_000);
+  const t3 = await tick(engine);
+  assert.equal(t3.started.length, 1, "one replacement agent starts");
+  const agents = [...mem.agents.values()];
+  const replacement = agents.find((a) => a.handle.agentId !== mem.byRun(run)?.handle.agentId) ?? agents.at(-1);
+  assert.equal(replacement.spec.attachments.length, 1, "the fork-context attachment rides along");
+  assert.match(replacement.spec.attachments[0].text, /Halfway through editing parser\.mjs/);
+});
+
+test("an update-resume answer marks the suspension for mode alignment before resuming", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  const originalRun = (await tick(engine)).started[0].run;
+  mem.fail(originalRun, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
+  await tick(engine);
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude"], roles: {} } };
+  advance(61_000);
+  await tick(engine);
+  const decision = decisions.openDecisions(dir).find((d) => d.run === originalRun);
+  decisions.decide(dir, decision.id, "update-resume", { by: "alice", now: engine.now() });
+  await tick(engine); // route() applies update-resume
+  const held = runs.readRun(dir, originalRun);
+  assert.equal(held.suspension.updateResume, true);
+  assert.equal(held.suspension.resumeOriginal, true);
 });
 
 test("a failed snapshot skips a suspended verifier for one tick instead of opening a maintainer decision", async (t) => {
@@ -2043,7 +2081,7 @@ test("resume: one run's backend error does not stall its siblings, and a failed 
   mem.send = realSend;
 });
 
-test("a hold answer on profile mismatch unparks the run once the profile matches again", async (t) => {
+test("a parked profile-mismatch run unparks once the profile matches again", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: dir, XDG_STATE_HOME: dir, HOME: "/nonexistent" }, now: engine.now });
   engine.store = store;
@@ -2055,10 +2093,10 @@ test("a hold answer on profile mismatch unparks the run once the profile matches
   advance(61_000);
   await tick(engine);
   const decision = decisions.openDecisions(dir).find((d) => d.run === originalRun);
-  decisions.decide(dir, decision.id, "hold", { by: "alice", now: engine.now() });
-  await tick(engine); // route() applies the hold
-  assert.equal(store.runtime({ kind: "hold" }).length, 1, "the hold answer records a runtime hold");
-  assert.equal(runs.readRun(dir, originalRun).suspension.decisionId, decision.id);
+  assert.ok(!decision.options.some((o) => o.id === "hold"), "no Hold button: leaving the decision unanswered is the parked state");
+  store.addRuntime({ kind: "hold", issue: 12, by: "alice", reason: "profile mismatch hold" });
+  runs.updateRun(dir, originalRun, (cur) => ({ suspension: { ...cur.suspension, decisionId: decision.id } }), engine.now());
+  assert.equal(store.runtime({ kind: "hold" }).length, 1, "a legacy runtime hold still parks the run");
   // The profile is fixed back to the run's provider: the next tick clears the hold and resumes the run.
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   advance(61_000);

@@ -34,6 +34,7 @@ export function requestDecision(dir, req, now = Date.now()) {
       ...(req.maintainerOnly ? { maintainerOnly: true } : {}),
       ...(req.priorAgentId !== undefined ? { priorAgentId: req.priorAgentId } : {}),
       ...(req.reasonCode ? { reasonCode: req.reasonCode } : {}),
+      ...(req.context ? { context: req.context } : {}),
       notifyOverseer: req.maintainerOnly ? false : req.notifyOverseer !== false,
       status: "open", at: new Date(now).toISOString(), answer: null,
     };

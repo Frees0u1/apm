@@ -533,8 +533,8 @@ export function route(engine, runs) {
     if (d.key?.startsWith("overseer:")) continue;
     const r = d.run ? runs.find((x) => x.run === d.run) : null;
     const opt = d.answer.option.toLowerCase();
-    const createsNewAgent = ["restart", "approve-create-agent", "approve-escalated-lander"].includes(opt) || (d.key?.endsWith(":escalate") && opt === "a");
-    if ((createsNewAgent || opt === "resume-original") && !authorizedMaintainer(engine, d.answer)) {
+    const createsNewAgent = ["restart", "approve-create-agent", "approve-escalated-lander", "handoff", "start-fresh"].includes(opt) || (d.key?.endsWith(":escalate") && opt === "a");
+    if ((createsNewAgent || ["resume-original", "update-resume", "cancel-requeue", "cancel-stop", "overseer-diagnose"].includes(opt)) && !authorizedMaintainer(engine, d.answer)) {
       markApplied(engine.dir, d.id, "rejected-unauthorized", now);
       continue;
     }
@@ -546,6 +546,38 @@ export function route(engine, runs) {
         }, now);
       }
       markApplied(engine.dir, d.id, "resume-original", now);
+      continue;
+    }
+    if (r && opt === "update-resume") {
+      // Same agent, new params: resumeSuspended aligns the agent to the recorded mode before resuming.
+      if (r.state === "suspended" && r.suspension) {
+        updateRun(engine.dir, r.run, {
+          note: `update & resume requested by ${d.answer.by}`,
+          suspension: { ...r.suspension, manualRequested: true, resumeOriginal: true, updateResume: true, decisionId: null },
+        }, now);
+      }
+      markApplied(engine.dir, d.id, "update-resume", now);
+      continue;
+    }
+    if (r && opt === "overseer-diagnose") {
+      // Fallback on every case: hand the overseer a structured packet and park the run behind this decision
+      // (decisionId kept) so no second decision opens while the diagnosis is outstanding.
+      const packet = { run: r.run, role: r.role, ref: r.ref, provider: r.provider ?? null, model: r.model ?? null, mode: r.permission?.mode ?? null, agentId: r.backend?.agentId ?? null, state: r.state, note: r.note ?? null };
+      appendEvent(engine.dir, { kind: "decision.diagnose", run: r.run, decision: d.id, by: d.answer.by, packet }, now);
+      sigs.push({ key: `diagnose:${r.run}:${d.id}`, kind: "decision", text: `Diagnose suspended ${r.role} run ${r.run} for ${r.ref?.pr ? `PR #${r.ref.pr}` : `#${r.ref?.issue ?? ""}`}: original ${packet.provider}/${packet.model}, mode ${packet.mode}; classify the case and recommend one of Resume, Update & resume, Handoff, Start fresh.`, ref: r.ref });
+      if (r.state === "suspended" && r.suspension) updateRun(engine.dir, r.run, { note: `diagnosis requested by ${d.answer.by}; parked until the overseer reports`, suspension: { ...r.suspension, decisionId: d.id, diagnosisRequested: true } }, now);
+      markApplied(engine.dir, d.id, "overseer-diagnose", now);
+      continue;
+    }
+    if (r && (opt === "cancel-requeue" || opt === "cancel-stop")) {
+      if (r.state === "suspended") transition(engine.dir, r.run, "cancelled", { note: `${opt} by ${d.answer.by || "maintainer"}` }, now);
+      if (opt === "cancel-requeue") {
+        const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id, freshAgent: true, approvedDecision: d.id, approvedBy: d.answer.by });
+        delete job.handoffFrom;
+        enqueueJobs(engine.dir, [job], now);
+        jobs.push(job);
+      }
+      markApplied(engine.dir, d.id, opt, now);
       continue;
     }
     if (r && opt === "hold") {
@@ -592,7 +624,7 @@ export function route(engine, runs) {
       markApplied(engine.dir, d.id, "cancel", now);
       continue;
     }
-    if (r && (opt === "resume" || opt === "restart" || opt === "approve-create-agent")) {
+    if (r && (opt === "resume" || opt === "restart" || opt === "approve-create-agent" || opt === "handoff" || opt === "start-fresh")) {
       if (d.key?.startsWith(`run:${r.run}:quota:`)) {
         const restartWasApplied = r.state === "cancelled" && /^quota run restarted by /.test(r.note ?? "");
         if ((!restartWasApplied && r.state !== "suspended") || (!r.suspension && !restartWasApplied)) {
@@ -605,8 +637,9 @@ export function route(engine, runs) {
             suspension: { ...r.suspension, manualRequested: true },
           }, now);
         } else {
+          // Handoff keeps the original conversation (jobOf carries handoffFrom); Start fresh drops it.
           const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id, freshAgent: true, approvedDecision: d.id, approvedBy: d.answer.by });
-          delete job.handoffFrom;
+          if (opt !== "handoff") delete job.handoffFrom;
           enqueueJobs(engine.dir, [job], now);
           if (r.state === "suspended") transition(engine.dir, r.run, "cancelled", { note: `quota run restarted by ${d.answer.by || "maintainer"}` }, now);
           else if (r.state !== "cancelled") {
@@ -619,14 +652,14 @@ export function route(engine, runs) {
         const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id });
         if (opt === "resume") jobs.push({ ...job, continuation: true });
         else {
-          if (opt === "restart") delete job.handoffFrom;
+          if (opt === "restart" || opt === "start-fresh") delete job.handoffFrom;
           job.freshAgent = true;
           job.approvedDecision = d.id;
           job.approvedBy = d.answer.by;
           jobs.push(job);
         }
       }
-      markApplied(engine.dir, d.id, opt === "resume" ? "resume" : "approve-create-agent", now);
+      markApplied(engine.dir, d.id, opt === "resume" ? "resume" : opt, now);
       continue;
     }
     markApplied(engine.dir, d.id, "ignored", now);

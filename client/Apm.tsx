@@ -8,7 +8,7 @@ import { Pressable, Text, View } from "react-native";
 import {
   ago, apmView, canCancel, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
   overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
-  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, type EngineStatus, type Inbox, type InboxItem, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
+  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, MODE_LABELS, modeLabel, type EngineStatus, type Inbox, type InboxItem, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { ApmSettingsTab } from "./ApmSettings";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, type PressState } from "./kit";
@@ -552,6 +552,13 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   );
 }
 
+// Short card titles per decision case; the full question stays as the body sentence.
+const CASE_TITLES: Record<string, string> = {
+  "profile-mismatch": "Profile changed",
+  "unrecoverable-session": "Session cannot resume",
+  "agent-create": "New agent approval",
+};
+
 // Waits on you (9.3.1): the lead element. Every row has an icon, one sentence and its action.
 function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus | null; a: Act; openAgent?: (agentId: string) => void; onOpenReviews(): void }) {
   const { c, compact } = useUi();
@@ -560,6 +567,7 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
   const tick = useRpc(engineTickNow);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [more, setMore] = useState(false);
+  const [openMenu, setOpenMenu] = useState<string | null>(null);
   if (!p.data) return <View style={{ gap: 8 }}><Title text="Waits on you" /><Skeleton h={88} /></View>;
   const items = inboxItems(p.data);
   const shown = compact && !more ? items.slice(0, 2) : items;
@@ -604,16 +612,36 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
     if (it.kind === "decision") {
       const d = it.decision;
       const isAgentCreate = d.kind === "agent-create";
+      const cx = d.context;
+      const caseTitle = (d.reasonCode && CASE_TITLES[d.reasonCode]) || (isAgentCreate ? CASE_TITLES["agent-create"] : "Decision");
+      const side = (who: string, provider?: string | null, model?: string | null, mode?: string | null) =>
+        [who, [provider, model].filter(Boolean).join("/") || null, mode ? `mode: ${modeLabel(mode)}${MODE_LABELS[mode] ? ` (${mode})` : ""}` : null].filter(Boolean).join(" · ");
+      const diff = cx ? [
+        side("agent", cx.originalProvider, cx.originalModel, cx.originalMode),
+        cx.currentProvider || cx.currentModel ? side("target", cx.currentProvider, cx.currentModel, cx.currentMode) : null,
+      ].filter(Boolean).join("  →  ") : null;
+      // One primary button plus an "Other actions" menu; the full option list is never spread across the card.
+      const [primary, ...rest] = d.options;
+      const menuOpen = openMenu === it.key;
       return (
         <Row key={it.key} first={i === 0}>
-          {head(isAgentCreate ? "ShieldAlert" : "CircleHelp", isAgentCreate ? c.statusWarning : c.foreground, strong(d.question),
-            [isAgentCreate ? "New Agent Approval" : null, `decision ${d.id}`, d.priorAgentId ? `prior ${d.priorAgentId.slice(0, 8)}` : null, ago(d.at, now)].filter(Boolean).join(" · "))}
+          {head(isAgentCreate ? "ShieldAlert" : "CircleHelp", isAgentCreate ? c.statusWarning : c.foreground, strong(caseTitle),
+            [`decision ${d.id}`, d.priorAgentId ? `prior ${d.priorAgentId.slice(0, 8)}` : null, ago(d.at, now)].filter(Boolean).join(" · "))}
+          <View style={{ paddingLeft: 28, gap: 2 }}>
+            <Text style={{ fontSize: 13, color: c.foreground }}>{d.question}</Text>
+            {diff ? <Meta text={diff} /> : null}
+          </View>
           {actions(<>
-            {d.options.map((o) => <Btn key={o.id} kind="secondary" label={`${o.id} · ${o.label}`} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy}
-              onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />)}
+            {primary ? <Btn kind="accent" label={primary.label} a11y={`Answer ${d.id}: ${primary.label}`} disabled={!!busy}
+              onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: primary.id }), `${d.id}: ${primary.label}`)} /> : null}
+            {rest.length ? <Btn kind="secondary" label={menuOpen ? "Close" : "Other actions"} a11y={`Other actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : it.key)} /> : null}
             {d.priorAgentId && p.openAgent ? <Btn kind="quiet" label="Prior agent" a11y={`Open prior agent for ${d.id}`} onPress={() => p.openAgent!(d.priorAgentId!)} /> : null}
             {d.agentId && d.agentId !== d.priorAgentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
           </>)}
+          {menuOpen ? actions(<>
+            {rest.map((o) => <Btn key={o.id} kind="secondary" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy}
+              onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />)}
+          </>) : null}
         </Row>
       );
     }

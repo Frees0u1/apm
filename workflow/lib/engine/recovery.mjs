@@ -188,7 +188,20 @@ export async function readyToSend(backend, handle, view, expectedSession = null)
 async function sessionModeMatches(backend, run, agent) {
   if (typeof backend.sessionModeId !== "function") return true;
   const expected = await backend.sessionModeId(run.provider, run.permission?.mode);
+  // No resolvable expected mode is unknown, not a mismatch: a provider without a mode mapping (muse before its
+  // aliases existed) must not make resume impossible by comparing a live mode against null.
+  if (!expected) return true;
   return agent.modeId === expected;
+}
+
+// The expected mode id of a run, or null when the provider has none resolvable.
+export async function expectedModeId(backend, run) {
+  if (typeof backend?.sessionModeId !== "function") return null;
+  try {
+    return await backend.sessionModeId(run.provider, run.permission?.mode);
+  } catch {
+    return null;
+  }
 }
 
 export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.now()) {
@@ -300,6 +313,23 @@ export function suspendRun(engine, run, rejection, turn, { autoResume = true } =
   return autoResume ? next : ensureQuotaDecision(engine, next, now);
 }
 
+// The settled action vocabulary for suspended-run decisions (issue #272): Resume, Update & resume, Handoff,
+// Start fresh, Cancel and requeue/stop, and the overseer-diagnosis fallback on every case. No bare "Cancel",
+// no Hold button: doing nothing is the parked state, and exactly one decision per run and cause stays open.
+export const SUSPENDED_OPTIONS = [
+  { id: "resume-original", label: "Resume" },
+  { id: "update-resume", label: "Update & resume" },
+  { id: "handoff", label: "Handoff" },
+  { id: "overseer-diagnose", label: "Ask overseer to diagnose" },
+];
+export const UNRECOVERABLE_OPTIONS = [
+  { id: "handoff", label: "Handoff" },
+  { id: "start-fresh", label: "Start fresh" },
+  { id: "cancel-requeue", label: "Cancel and requeue" },
+  { id: "cancel-stop", label: "Cancel and stop" },
+  { id: "overseer-diagnose", label: "Ask overseer to diagnose" },
+];
+
 export function ensureQuotaDecision(engine, run, now = engine.now()) {
   if (run.state !== "suspended" || !run.suspension || run.suspension.decisionId) return run;
   const hold = run.suspension;
@@ -308,10 +338,11 @@ export function ensureQuotaDecision(engine, run, now = engine.now()) {
   const { decision } = requestDecision(engine.dir, {
     key: `run:${run.run}:quota:${hold.failures}:choice:${choice}`,
     ...(unrecoverable ? { kind: "agent-create", maintainerOnly: true, priorAgentId: run.backend?.agentId ?? null, reasonCode: "unrecoverable-session" } : {}),
-    question: `${run.role} for ${run.ref?.pr ? `PR #${run.ref.pr}` : `#${run.ref?.issue ?? run.run}`} was rejected because ${hold.pool} quota is exhausted.${hold.resumeUnavailable ? ` ${hold.resumeUnavailable}` : ""} Choose when and how to continue.`,
+    question: `${run.role} for ${run.ref?.pr ? `PR #${run.ref.pr}` : `#${run.ref?.issue ?? run.run}`} was rejected because ${hold.pool} quota is exhausted.${hold.resumeUnavailable ? ` ${hold.resumeUnavailable}` : ""} Original model: ${run.provider ?? "?"}/${run.model ?? "?"}. Choose how to continue.`,
+    context: { originalProvider: run.provider ?? null, originalModel: run.model ?? null, originalMode: run.permission?.mode ?? null },
     options: unrecoverable
-      ? [{ id: "approve-create-agent", label: "Approve new agent" }, { id: "cancel", label: "Cancel" }]
-      : [{ id: "resume", label: "Resume this agent" }, { id: "approve-create-agent", label: "Approve new agent" }, { id: "cancel", label: "Cancel" }],
+      ? UNRECOVERABLE_OPTIONS
+      : [{ id: "resume", label: "Resume" }, { id: "handoff", label: "Handoff" }, { id: "cancel-requeue", label: "Cancel and requeue" }, { id: "overseer-diagnose", label: "Ask overseer to diagnose" }],
     notifyOverseer: false,
     ref: run.ref, run: run.run,
   }, now);
@@ -320,6 +351,8 @@ export function ensureQuotaDecision(engine, run, now = engine.now()) {
 
 function requestQuotaChoiceAgain(engine, run, reason, now) {
   const hold = run.suspension;
+  // One open decision per run and cause: a re-ask supersedes every earlier open decision for this run.
+  dismissRunQuotaDecisions(engine.dir, run.run, "superseded by a newer decision", now, [`run:${run.run}:quota:`, `run:${run.run}:profile-mismatch`]);
   const next = updateRun(engine.dir, run.run, {
     note: `cannot resume the original agent: ${reason}`,
     suspension: { ...hold, manualRequested: false, decisionId: null, choiceAttempts: (hold.choiceAttempts ?? 0) + 1, resumeUnavailable: reason },
@@ -377,12 +410,9 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
             notifyOverseer: false,
             priorAgentId: run.backend?.agentId ?? null,
             reasonCode: "profile-mismatch",
-            question: `${run.role} for ${run.ref?.pr ? `PR #${run.ref.pr}` : `#${run.ref?.issue ?? run.run}`} is suspended on ${run.provider}, which no longer matches the active profile. Choose how to continue.`,
-            options: [
-              { id: "resume-original", label: "Resume original conversation" },
-              { id: "approve-create-agent", label: "Approve new agent" },
-              { id: "hold", label: "Hold" },
-            ],
+            question: `${run.role} for ${run.ref?.pr ? `PR #${run.ref.pr}` : `#${run.ref?.issue ?? run.run}`} is suspended on ${run.provider}, which no longer matches the active profile. Original model: ${run.provider ?? "?"}/${run.model ?? "?"}; current profile: ${decision.ok ? `${decision.provider ?? "?"}/${decision.paseo?.model ?? decision.model ?? "?"}` : "not admitted"}. Choose how to continue.`,
+            context: { originalProvider: run.provider ?? null, originalModel: run.model ?? null, originalMode: run.permission?.mode ?? null, ...(decision.ok ? { currentProvider: decision.provider ?? null, currentModel: decision.paseo?.model ?? decision.model ?? null, currentMode: decision.permission?.mode ?? null } : {}) },
+            options: SUSPENDED_OPTIONS,
             ref: run.ref, run: run.run,
           }, now);
           updateRun(engine.dir, run.run, {
@@ -421,9 +451,17 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
         continue;
       }
       if (!await sessionModeMatches(backend, run, agent)) {
-        requestQuotaChoiceAgain(engine, run, "The original agent's permission mode changed and cannot be safely resumed.", now);
-        out.push({ run: run.run, to: "suspended" });
-        continue;
+        // "Update & resume": the maintainer approved aligning the agent to the recorded mode first. Only a
+        // non-bypass expected mode may be set; anything else stays a decision, never a silent mode change.
+        const expected = hold.updateResume ? await expectedModeId(backend, run) : null;
+        const aligned = expected && !["full-access", "bypassPermissions", "danger-full-access", "allowAll"].includes(expected) && typeof backend.setMode === "function"
+          ? await backend.setMode(run.backend, expected).catch(() => null)
+          : null;
+        if (!aligned || !await sessionModeMatches(backend, run, aligned)) {
+          requestQuotaChoiceAgain(engine, run, "The original agent's permission mode changed and cannot be safely resumed.", now);
+          out.push({ run: run.run, to: "suspended" });
+          continue;
+        }
       }
       const continuation = run.session?.job && engine.launcher ? run.session : null;
       const intent = hold.intent ?? { id: continuation?.messageId ?? messageId(run.run, `quota:${hold.failures}`), at: new Date(now).toISOString() };

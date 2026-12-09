@@ -55,6 +55,12 @@ export type RunRow = z.infer<typeof runRowSchema>;
 export const decisionSchema = z.object({
   id: z.string(), question: z.string(), options: z.array(z.object({ id: z.string(), label: z.string() })), ref, run: z.string().nullable(), agentId: z.string().nullable().optional(), at: z.string(),
   kind: z.string().nullable().optional(), maintainerOnly: z.boolean().optional(), priorAgentId: z.string().nullable().optional(), reasonCode: z.string().nullable().optional(),
+  // Original vs current provider/model/mode for suspended-run decisions (issue #272); the board renders these
+  // as the diff line instead of repeating them in the question.
+  context: z.object({
+    originalProvider: z.string().nullable().optional(), originalModel: z.string().nullable().optional(), originalMode: z.string().nullable().optional(),
+    currentProvider: z.string().nullable().optional(), currentModel: z.string().nullable().optional(), currentMode: z.string().nullable().optional(),
+  }).nullable().optional(),
 });
 export const askSchema = z.object({
   run: z.string(), request: z.string(), role: z.string(), provider: z.string().nullable(), model: z.string().nullable(), ref, agentId: z.string().nullable(),
@@ -62,6 +68,18 @@ export const askSchema = z.object({
 });
 export type Ask = z.infer<typeof askSchema>;
 export type Decision = z.infer<typeof decisionSchema>;
+
+// Plain-English mode labels (issue #272): one shared set across providers, the native id only in parentheses.
+// An unmapped native mode is shown as Unknown rather than guessed.
+export const MODE_LABELS: Record<string, string> = {
+  plan: "Read only", "read-only": "Sandbox read-only", readOnly: "Sandbox read-only", safe: "Read only",
+  "accept-edits": "Accept edits", acceptEdits: "Accept edits", build: "Accept edits", auto_edit: "Accept edits",
+  auto: "Auto", autoEdit: "Auto", "auto-review": "Auto-review", default: "Ask on request",
+  onRequest: "Ask on risk", promptUnmatched: "Ask if unmatched", denyUnmatched: "Deny if unmatched",
+  allowAll: "Allow all", bypassPermissions: "Allow all", "full-access": "Allow all", "danger-full-access": "Allow all",
+  "workspace-write": "Sandbox workspace-write",
+};
+export const modeLabel = (mode?: string | null) => (mode ? (MODE_LABELS[mode] ?? `Unknown (native: ${mode})`) : null);
 
 const windowSchema = z.object({ name: z.string(), usedPercent: z.number().nullable(), resetsAt: z.string().nullable() });
 export const providerSchema = z.object({

@@ -5,7 +5,7 @@ import test from "node:test";
 import { createApm, partOf, type ApmDeps } from "../server/apm.ts";
 import { configExplain, profileDiff, startWork } from "../shared/contracts.ts";
 import {
-  canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
+  canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, modeLabel, panelSchema, providerWord, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
   type EngineStatus, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
@@ -203,6 +203,14 @@ test("panel view: started by you, the capacity override marker, and only a worki
   assert.equal(capacityOverride("verifier", [o], NOW), null);
   assert.equal(capacityOverride("implementer", [{ ...o, expired: true }], NOW), null);
   assert.deepEqual(["queued", "running", "waiting", "ended", "reported", "published", "lost"].map((state) => canCancel(run({ state }))), [true, true, true, false, false, false, false]);
+});
+
+test("panel view: mode labels are plain English with the native id kept for diagnosis", () => {
+  assert.equal(modeLabel("promptUnmatched"), "Ask if unmatched");
+  assert.equal(modeLabel("onRequest"), "Ask on risk");
+  assert.equal(modeLabel("accept-edits"), "Accept edits");
+  assert.equal(modeLabel("some-new-mode"), "Unknown (native: some-new-mode)");
+  assert.equal(modeLabel(null), null);
 });
 
 test("panel view: inbox order, run filters and pills", () => {
