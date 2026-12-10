@@ -51,11 +51,11 @@ export function userSignal(items, opts) {
   if (fresh.some((i) => /(^|\s)\/reject\b/.test(i.body || ""))) return { action: "reject", at: fresh.at(-1).at };
   // An item without a commit key (older callers) counts as before; GitHub's null commit (unknown) is stale.
   const current = (i) => !opts.headSha || i.commit === undefined || i.commit === opts.headSha;
-  const land = fresh.filter((i) => (i.approved && current(i)) || (selfPr && approveComment(i) && opts.headAt && i.at > opts.headAt));
-  if (land.length) return { action: "land", at: land.at(-1).at, by: land.at(-1).login };
+  const approved = fresh.filter((i) => (i.approved && current(i)) || (selfPr && approveComment(i) && opts.headAt && i.at > opts.headAt));
   // A stale approval (a /approve older than the head commit, an Approve review on an older commit) is neither
-  // approval nor feedback.
+  // approval nor feedback. Feedback after the newest approval wins over it: the implementer answers it first.
   const said = fresh.filter((i) => i.changes || (!i.approved && text(i) && !approveComment(i)));
+  if (approved.length && !(said.length && said.at(-1).at > approved.at(-1).at)) return { action: "approve", at: approved.at(-1).at, by: approved.at(-1).login };
   return said.length ? { action: "revise", at: said.at(-1).at } : null;
 }
 
@@ -129,8 +129,8 @@ export function backlogCandidates(issues, { open, skip = new Set(), linked = new
 }
 
 // Agents other than implementers get their model by role (revisers are implementers, so they still use the issue's model).
-export const MODEL_ROLES = ["verifier", "reviewer", "planner", "lander", "setup"];
-export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "lander", "setup"];
+export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
+export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "setup"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
 

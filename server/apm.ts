@@ -74,7 +74,7 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {
     repo, at: new Date(now).toISOString(), host: host ?? (r.checkout ? { checkout: r.checkout, running: false, lastTick: null, error: null } : null), error: r.error,
-    panel: p ? { health: p.health, stale: p.stale, overseer: p.overseer, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [] } : null,
+    panel: p ? { health: p.health, stale: p.stale, overseer: p.overseer, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [], narrative: p.narrative ?? null, watch: p.watch, models: p.models ?? [] } : null,
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
     overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
     openDecisions: p?.decisions.length ?? 0,
@@ -194,6 +194,7 @@ export function createApm(deps: ApmDeps) {
     permission: (repo: string, run: string, request: string, answer: "deny" | "once" | "always") => write(repo, ["engine", "permission", run, request, answer]),
     retry: (repo: string, run: string) => write(repo, ["engine", "retry", run]),
     cancel: (repo: string, run: string) => write(repo, ["engine", "cancel", run]),
+    handoff: (repo: string, run: string, to?: string) => write(repo, ["engine", "handoff", run, ...(to ? ["--to", to] : [])]),
     pause: (repo: string, { provider, pause, now, noNew, autoResumeOnQuota, reason, restartStopped, dropRuns }: { provider?: string; pause: boolean; now?: boolean; noNew?: boolean; autoResumeOnQuota?: boolean; reason?: string; restartStopped?: boolean; dropRuns?: string[] }) => {
       if (pause) {
         return write(repo, ["pause", ...(provider ? ["--provider", provider] : []), ...(now ? ["--now"] : []), ...(noNew ? ["--no-new"] : []), ...(autoResumeOnQuota === false ? ["--no-auto-resume"] : []), "--reason", reason || (now ? "stopped from the board" : noNew ? "finishing in-flight from the board" : "paused from the board")]);

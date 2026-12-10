@@ -48,13 +48,12 @@ export function errorText(message: string): string {
     .trim() || message;
 }
 
-// The stage chip: what the PR waits on (To review) or what is being done (Working). Pending merge needs none, unless
-// an approved PR is queued behind another landing ("Queued: <reason>", from the merge lock).
+// The stage chip: what the PR waits on (To review) or what is being done (Working). Pending merge needs none: the
+// engine merges an approved head (the progress line says where it stands).
 // In Working the chip says what an agent is doing, so only for a PR in the workflow, and an unlabeled PR is only
 // marked when it is a draft. A blocked PR waits on the maintainer, not on an agent.
-export const stageOf = (pr: Pick<Pr, "column" | "draft" | "state" | "blocked" | "queued">): string | null =>
+export const stageOf = (pr: Pick<Pr, "column" | "draft" | "state" | "blocked">): string | null =>
   pr.column === "review" ? (pr.draft ? "Design review" : "Code review")
-  : pr.column === "merge" ? (pr.queued ? `Queued: ${pr.queued}` : null)
   : pr.column !== "working" ? null
   : pr.blocked ? "Waiting on maintainer"
   : !pr.state ? (pr.draft ? "Draft" : null)

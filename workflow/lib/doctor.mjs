@@ -219,9 +219,9 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   })();
   add(designSkillsCheck(dispatcher, [ds.primary, ...ds.secondary].filter(Boolean), (n) => (n.includes(":") || !dirs.length ? null : dirs.some((d) => p.exists(path.join(d, n, "SKILL.md"))))));
 
-  // Check the actual dispatch and landing targets, including their fallbacks. Review commands stay read-only.
+  // Check the actual dispatch targets, including their fallbacks. Review commands stay read-only.
   const implementerTargets = new Set(roleProviders(config, "implementer"));
-  const workerTargets = new Set([...implementerTargets, ...roleProviders(config, "lander")]);
+  const workerTargets = implementerTargets;
   // Unsized work runs on models.default: warn when that is deeper than the M entry (it once ran everything on the
   // deepest tier).
   for (const target of implementerTargets) {
@@ -400,7 +400,6 @@ export function providerConfineCheck(config, { runs = [], entries = [] } = {}) {
   for (const provider of providers.filter((x) => COMPILED_PROVIDERS.includes(x))) for (const role of POLICY_ROLES) for (const p of compile(config, role, provider, {}).problems.filter((x) => !/empty placeholder/.test(x))) problems.push(`${role} on ${provider}: ${p}`);
   for (const r of runs.filter((x) => x.bypass)) problems.push(`run ${r.run} (${r.role}${r.ref?.issue ? ` #${r.ref.issue}` : ""}) is in native ${r.bypass}: its provider bypasses APM's deny rules; switch it back in Paseo`);
   for (const r of runs.filter((x) => x.permission?.mode && ["full-access", "bypassPermissions", "danger-full-access", "fullAccess"].includes(x.permission.mode))) problems.push(`run ${r.run} (${r.role}) has bypass mode ${r.permission.mode}`);
-  for (const r of runs.filter((x) => x.state === "awaiting_approval")) problems.push(`run ${r.run} (${r.role}${r.ref?.issue ? ` #${r.ref.issue}` : ""}) is awaiting maintainer approval to create a new agent`);
   for (const e of entries.filter((x) => x.kind === "unattended-allow")) problems.push(`unattended-allow ${e.id} for ${e.run ? `run ${e.run}` : `every ${e.role}`} until ${e.until}: the broker approves what would wait for you`);
   return check("provider.confine", !problems.length, problems.length ? problems.join("; ") : `${providers.join(", ") || "no provider"}: policies compile, no bypass`, "restore the run's mode in Paseo, or `apm-flow runtime rm <id>` to end an unattended-allow; fix the policy named", "warn");
 }

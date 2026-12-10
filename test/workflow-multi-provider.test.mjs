@@ -105,7 +105,6 @@ test("config validation: dispatch.providers, dispatch.roles, permissionMode, eff
   assert.deepEqual(ok.errors, []);
   assert.deepEqual(roleProviders(ok.config, "planner"), ["claude", "agy"]);
   assert.deepEqual(roleProviders(ok.config, "implementer"), ["agy", "claude"]);
-  assert.deepEqual(roleProviders(ok.config, "lander"), ["agy", "claude"]);
   assert.deepEqual(roleProviders(ok.config, "reviewer"), ["claude"]);
   assert.deepEqual(reviewProviders(ok.config), ["claude"]);
   assert.deepEqual(allParticipatingProviders(ok.config), ["agy", "claude"]);
@@ -179,15 +178,7 @@ test("cli: quota set edits the active local profile; model --json reports effort
   assert.equal(gemSetup.status, 0, gemSetup.stderr);
   assert.equal(JSON.parse(gemSetup.stdout).effort, "low");
 
-  const claudeLander = run("model", "lander", "--provider", "claude", "--json");
-  assert.equal(claudeLander.status, 0, claudeLander.stderr);
-  assert.equal(JSON.parse(claudeLander.stdout).model, "haiku");
-  assert.equal(JSON.parse(claudeLander.stdout).effort, "low");
-
-  const agyLander = run("model", "lander", "--provider", "agy:claude-gpt", "--json");
-  assert.equal(agyLander.status, 0, agyLander.stderr);
-  assert.equal(JSON.parse(agyLander.stdout).model, "claude-sonnet-5-5-low");
-  assert.equal(JSON.parse(agyLander.stdout).effort, "low");
+  assert.notEqual(run("model", "lander", "--provider", "claude", "--json").status, 0, "no lander role: the engine merges");
 
   const rPool = run("quota", "set", "--provider", "agy:gemini", "--pause", "88");
   assert.equal(rPool.status, 0, rPool.stderr);
@@ -244,7 +235,7 @@ test("codebuddy provider: built-in safe defaults, permission mode mapping and mo
   assert.equal(p.tiers.standard, "hy4std");
   assert.deepEqual(p.models.M, ["standard", "deep"]);
   assert.equal(p.roles.verifier, "standard");
-  assert.equal(p.roles.lander, "light");
+  assert.equal(p.roles.lander, undefined);
   assert.equal(p.skillsDir.project, ".codebuddy/skills");
   assert.match(p.command[0], /^codebuddy$/);
 });

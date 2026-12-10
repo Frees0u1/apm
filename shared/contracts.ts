@@ -1,5 +1,6 @@
 import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { progressSchema } from "./progress.ts";
 import { AGENT_ROLES } from "./agents.ts";
 import { configViewSchema, engineStatusSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema } from "./request.ts";
@@ -181,6 +182,7 @@ export const decideRpc = defineRpc({ name: "apm.decide", input: repoIn.extend({ 
 export const permissionRespond = defineRpc({ name: "apm.permission.respond", input: repoIn.extend({ run: z.string(), request: z.string(), answer: z.enum(["deny", "once", "always"]) }), output: ok });
 export const runRetry = defineRpc({ name: "apm.run.retry", input: repoIn.extend({ run: z.string() }), output: ok });
 export const runCancel = defineRpc({ name: "apm.run.cancel", input: repoIn.extend({ run: z.string() }), output: ok });
+export const runHandoff = defineRpc({ name: "apm.run.handoff", input: repoIn.extend({ run: z.string(), to: z.string().optional() }), output: ok });
 export const providerPause = defineRpc({
   name: "apm.provider.pause",
   input: repoIn.extend({
@@ -327,8 +329,8 @@ export const prSchema = z.object({
   issues: z.array(z.number()).default([]),
   // Blocked PRs: the body of the blocking issue's newest blocker comment (its "Needed" section is shown); null when none.
   blocker: z.string().nullable().default(null),
-  // Pending merge only: why an approved PR is not landing yet (another PR holds the merge lock on this host), else null.
-  queued: z.string().nullable().default(null),
+  // Where the PR stands in the pipeline, from the engine's records on this host (shared/progress.ts); null outside it.
+  progress: progressSchema.nullable().default(null),
   // Agents the engine ran for this PR and its linked issues, from its run registry (docs/design.md 2.6).
   agents: z.array(ledgerAgentSchema).default([]),
   // Maintainer-managed lifecycle: true when the PR or a linked issue carries Manual.

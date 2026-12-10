@@ -6,8 +6,10 @@ import YAML from "yaml";
 import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, VERDICT_LABELS } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
+import { DEFAULT_CRITICAL_PATHS } from "../../shared/config-schema.mjs";
 import { resolveConfig } from "./config/resolve.mjs";
 import { ConfigStore } from "./config/store.mjs";
+import { upgradeProfiles } from "./config/upgrade.mjs";
 
 export const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // The repository config (workflow/spec/config.md): committed, shared by everyone and read by CI and the board. Each
@@ -46,12 +48,12 @@ const DEFAULTS = {
   commands: { test: "npm test", setup: "", deploy: "" },
   designSkills: { primary: "", secondary: [] },
   schedule: { jobs: [], intervalMinutes: 10 },
-  review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS },
+  review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS, criticalPaths: DEFAULT_CRITICAL_PATHS },
   approveCommand: "/approve",
   report: { language: "en" },
   verifierMemory: ".github/apm/verifier-memory.md",
   board: { unblockTo: "PendingPick", verdictPattern: "verdict|review", blockedTemplate: "" },
-  dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxImplementers: 5, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
+  dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxImplementers: 5, maxOpenIssues: null, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
   quota: { enabled: false, pausePercent: 90, startWorkPercent: null, providers: {} },
   // apm-flow stats: model id -> USD per million tokens, over the built-in Claude list (workflow/lib/stats.mjs).
   stats: { prices: {} },
@@ -140,6 +142,8 @@ export function validateConfig(raw) {
   }
   const n = c.dispatch.maxImplementers;
   if (!Number.isInteger(n) || n < 1) errors.push("dispatch.maxImplementers: a whole number of at least 1");
+  const open = c.dispatch.maxOpenIssues;
+  if (open != null && (!Number.isInteger(open) || open < 1)) errors.push("dispatch.maxOpenIssues: a whole number of at least 1, or null for twice the implementer cap");
   const b = c.dispatch.backlog;
   if (typeof b.enabled !== "boolean") errors.push("dispatch.backlog.enabled: true or false");
   if (typeof b.quotaPercent !== "number" || b.quotaPercent <= 0 || b.quotaPercent > 100) errors.push("dispatch.backlog.quotaPercent: 1 to 100");
@@ -191,6 +195,7 @@ export function validateConfig(raw) {
   if (!strList(r.providers)) errors.push("review.providers: a list of provider names");
   else for (const p of r.providers) if (!knownTarget(p)) errors.push(`review.providers: "${p}" needs providers.${p}`);
   if (!Number.isInteger(r.maxReviewers) || r.maxReviewers < 1) errors.push("review.maxReviewers: a whole number of at least 1");
+  if (!strList(r.criticalPaths)) errors.push("review.criticalPaths: a list of globs");
   if (!Array.isArray(r.domains) || r.domains.some((d) => !isObj(d) || typeof d.name !== "string" || !strList(d.paths) || !d.paths.length)) errors.push("review.domains: a list of {name, paths: [globs], focus}");
   if (raw.stats !== undefined && raw.stats !== null && !isObj(raw.stats)) errors.push("stats: a mapping with prices");
   else if (!isObj(c.stats.prices)) errors.push("stats.prices: a mapping of model id to {input, output, cacheRead, cacheWrite, cacheWrite1h} in USD per million tokens");
@@ -337,6 +342,8 @@ export function loadConfig(root = repoRoot()) {
   const profile = activeProfile(root);
   if (!profile) throw Object.assign(new Error(NO_PROFILE), { code: "NO_PROFILE" });
   const store = configStore(root);
+  // Upgrade on restart: keys v3 removed (the lander role, the agent-creation gate) leave the local profiles first.
+  upgradeProfiles(store);
   const r = resolveConfig(store, { includeKit: false });
   const names = [files.example && EXAMPLE_PATH, `profile ${profile}`].filter(Boolean).join(" + ");
   if (r.errors.length) throw new Error(`${names} is invalid:\n- ${r.errors.join("\n- ")}`);

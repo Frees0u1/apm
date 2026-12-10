@@ -170,10 +170,10 @@ export function planMigration(store, { name = "default", primary = null, stateDi
     facts = misplacedKeys(raw, ["policy"]);
     const doc = YAML.parseDocument(fs.readFileSync(legacy, "utf8"));
     for (const k of facts) doc.deleteIn(k.split("."));
-    // The v1 landing hooks are retired (landing only merges and cleans up): never carried into a profile.
+    // The v1 landing hooks are retired (the engine's merge only merges and cleans up): never carried into a profile.
     const retired = RETIRED_KEYS.filter((k) => Object.hasOwn(raw, k));
     for (const k of retired) doc.delete(k);
-    if (retired.length) notes.push(`${retired.join(", ")} dropped: landing in v2 only merges and cleans up (workflow/spec/landing.md); a post-merge file stays as your own checklist`);
+    if (retired.length) notes.push(`${retired.join(", ")} dropped: the merge only merges and cleans up (workflow/spec/merge.md); a post-merge file stays as your own checklist`);
     // The scheduled v1 dispatcher is retired: the engine runs the loop.
     const dropped = RETIRED_DISPATCH_KEYS.filter((k) => raw.dispatch && typeof raw.dispatch === "object" && Object.hasOwn(raw.dispatch, k)).map((k) => `dispatch.${k}`);
     for (const k of dropped) doc.deleteIn(k.split("."));

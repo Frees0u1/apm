@@ -8,18 +8,19 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cliEngine } from "../workflow/lib/engine/cli.mjs";
-import { approvalOf, codexOutputSchema, createLauncher, issueOfPr, queueStart, rolePrompt, startJob, verifierRules, worktreeFor } from "../workflow/lib/engine/launcher.mjs";
+import { codexOutputSchema, createLauncher, issueOfPr, queueStart, rolePrompt, startJob, verifierRules, worktreeFor } from "../workflow/lib/engine/launcher.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { reask, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 import { extractReport, reportSchema } from "../workflow/lib/report.mjs";
+import { planItem } from "./plan-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const config = { ...base, root: "/repo", dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 2 } };
 const snap = (extra = {}) => ({
   v: 1, repo: "acme/widgets", at: "2026-12-06T10:00:00Z", defaultBranch: "main",
-  issues: [{ number: 12, title: "Export button", body: "", labels: [{ name: "Working" }], items: [], complete: true }],
+  issues: [{ number: 12, title: "Export button", body: "", labels: [{ name: "Working" }, { name: "Size:S" }], items: [planItem()], complete: true }],
   prs: [{ number: 30, title: "Add export", headRefName: "agent/issue-12", labels: [], comments: [], complete: true }],
   ...extra,
 });
@@ -30,11 +31,13 @@ test("start: <n> is the issue or the PR by role; a PR's issue comes from its bra
   assert.equal(startJob({ role: "implementer", target: "#12", pr: 30 }).phase, "revise");
   const v = startJob({ role: "verifier", target: "30", snapshot: s });
   assert.deepEqual([v.issue, v.pr, v.phase], [12, 30, undefined]);
-  assert.equal(startJob({ role: "lander", target: "31", snapshot: s }).issue, null);
+  assert.equal(startJob({ role: "verifier", target: "31", snapshot: s }).issue, null);
+  assert.throws(() => startJob({ role: "lander", target: "30" }), /role is one of implementer, planner, verifier, reviewer$/);
   assert.equal(issueOfPr(s, 30), 12);
   assert.throws(() => startJob({ role: "wizard", target: "1" }), { code: "USAGE" });
-  // A reviewer has no report envelope yet: the engine could never collect its report.
-  assert.throws(() => startJob({ role: "reviewer", target: "30" }), /role is one of implementer, planner, verifier, lander/);
+  // A reviewer works on a PR, like the verifier (started by hand it reviews the whole change).
+  const rv = startJob({ role: "reviewer", target: "30", snapshot: s });
+  assert.deepEqual([rv.role, rv.issue, rv.pr], ["reviewer", 12, 30]);
   assert.throws(() => startJob({ role: "verifier" }), /verifier works on a PR/);
   assert.throws(() => startJob({ role: "implementer", target: "12", phase: "revise" }), /a revise needs --pr/);
   assert.throws(() => startJob({ role: "planner", target: "x" }), /is a number/);
@@ -44,7 +47,7 @@ test("launcher: one worktree per issue; checkout-pr for PR roles, checkout-branc
   assert.deepEqual(worktreeFor({ role: "implementer", issue: 12 }, config), { key: "issue-12", spec: { mode: "branch-off", newBranch: "agent/issue-12" } });
   assert.deepEqual(worktreeFor({ role: "implementer", issue: 12 }, config, { branchExists: () => true }), { key: "issue-12", spec: { mode: "checkout-branch", branch: "agent/issue-12" } });
   assert.deepEqual(worktreeFor({ role: "verifier", issue: 12, pr: 30 }, config), { key: "issue-12", spec: { mode: "checkout-pr", prNumber: 30 } });
-  assert.deepEqual(worktreeFor({ role: "lander", issue: null, pr: 31 }, config), { key: "pr-31", spec: { mode: "checkout-pr", prNumber: 31 } });
+  assert.deepEqual(worktreeFor({ role: "verifier", issue: null, pr: 31 }, config), { key: "pr-31", spec: { mode: "checkout-pr", prNumber: 31 } });
 });
 
 test("launcher: the prompt names the role's work and carries the report contract with the run id (S3)", () => {
@@ -59,54 +62,15 @@ test("launcher: the prompt names the role's work and carries the report contract
   assert.match(v, /Verify PR #30 \(issue #12\)/);
   assert.match(v, /status is one of pass, fail, needs-user, failed/);
   assert.match(v, /may be behind the PR: pin the head/);
-  assert.match(rolePrompt({ role: "planner", issue: 12 }, "r", config), /Plan issue #12/);
+  assert.match(rolePrompt({ role: "planner", issue: 12 }, "r", config), /apm-plan-issue skill to plan issue #12/);
   assert.match(rolePrompt({ role: "planner", issue: 12 }, "r", config), /"role": "planner".*status is one of planned, needs-user, failed/);
   // Roles without a report envelope get no prompt: their report could never be collected.
-  assert.throws(() => rolePrompt({ role: "reviewer", issue: 12, pr: 30 }, "r", config), /no report envelope for the reviewer role/);
-});
-
-test("launcher: the lander only merges and cleans up, says who authorized the merge, and starts from the PR head", () => {
-  const head = "a".repeat(40);
-  const s = snap();
-  s.prs[0] = { ...s.prs[0], headRefOid: head, baseRefName: "main", reviewItems: [
-    { login: "mallory", approved: true, commit: head },
-    { login: "alice", approved: true, commit: "b".repeat(40) },
-    { login: "alice", approved: true, commit: head },
-  ] };
-  const p = rolePrompt({ role: "lander", issue: 12, pr: 30 }, "run-9", config, s);
-  assert.match(p, /Landing only merges and cleans up; deploying is a separate flow\./);
-  assert.match(p, new RegExp(`alice approved PR #30 at ${head}; that approval authorizes you to merge it\\.`));
-  assert.match(p, /git reset --hard origin\/agent\/issue-12/);
-  assert.match(p, /apm-flow merge-lock acquire --pr 30`\. Exit 3/);
-  assert.match(p, /gh pr merge 30 --squash --match-head-commit/);
-  assert.match(p, /more than 5 files conflict/);
-  assert.match(p, /or any conflict cannot be resolved that way, do not guess/);
-  assert.match(p, /hand back `escalate`/);
-  assert.match(p, /CHANGELOG\.md and other append-only release-note entries are always kept from both sides/);
-  assert.match(p, /apm-flow merge-lock release --pr 30/);
-  assert.match(p, /"role": "lander".*status is one of done, awaiting-approval, escalate, needs-user, failed/);
-  // Escalated lander is told it is already on the implementer's model and may resolve >5 mechanical conflicts.
-  const esc = rolePrompt({ role: "lander", issue: 12, pr: 30, escalated: true }, "run-10", config, s);
-  assert.match(esc, /escalated lander for PR #30 \(issue #12\), running on the implementer's model/);
-  assert.match(esc, /already running on the implementer's model, so you may resolve more than 5 mechanical conflicts/);
-  assert.match(esc, /do not hand back `escalate` again/);
-  assert.match(esc, /CHANGELOG\.md and other append-only release-note entries are always kept from both sides/);
-  assert.match(esc, /behavioral decision, `git rebase --abort`, run `apm-flow merge-lock release --pr 30`, and hand back `needs-user`/);
-  // Codex flat schema for lander includes escalate in status and next.
-  const ls = codexOutputSchema({ role: "lander", issue: 12, pr: 30 }, "run-9");
-  assert.ok(ls.properties.status.enum.includes("escalate"));
-  assert.ok(ls.properties.next.enum.includes("escalate"));
-  // Nothing sends it to a skill phase that deploys, runs repository steps or posts its own report.
-  assert.doesNotMatch(p, /apm-work-issue/);
-  assert.doesNotMatch(p, /merge-lock acquire[^`]*--fleet/);
-  // The lander never runs the suite or the ci waiter: it reads check status until the required checks pass.
-  assert.doesNotMatch(p, /Run the tests/);
-  assert.match(p, /never run `apm-flow ci`/);
-  assert.match(p, /gh pr checks 30.*required checks pass/);
-  // Only a maintainer's approval of the current head names the approver; otherwise it is said generically.
-  assert.equal(approvalOf(s.prs[0], ["alice"]).by, "alice");
-  assert.equal(approvalOf({ ...s.prs[0], reviewItems: [{ login: "mallory", approved: true, commit: head }] }, ["alice"]), null);
-  assert.match(rolePrompt({ role: "lander", issue: 12, pr: 30 }, "r", config, snap()), /A maintainer approved PR #30; that approval authorizes you to merge it\./);
+  const rv = rolePrompt({ role: "reviewer", issue: 12, pr: 30, review: { focus: "lease handling", paths: ["src/x.mjs"], head: "a".repeat(40), slot: 0 } }, "r", config);
+  assert.match(rv, /Your focus: lease handling \(files: src\/x\.mjs/);
+  assert.match(rv, /Review head a{40} exactly/);
+  assert.match(rv, /Read only/);
+  assert.match(rv, /"role": "reviewer"/);
+  assert.throws(() => rolePrompt({ role: "setup" }, "r", config), /no report envelope for the setup role/);
 });
 
 test("launcher: Codex's schema is the role's flat envelope; a bare JSON answer is read as the report", () => {
@@ -115,7 +79,8 @@ test("launcher: Codex's schema is the role's flat envelope; a bare JSON answer i
   assert.deepEqual(s.required, Object.keys(s.properties));
   assert.deepEqual(s.properties.run, { type: "string", enum: ["run-2"] });
   assert.ok(s.properties.head);
-  assert.equal(codexOutputSchema({ role: "implementer", issue: 1 }, "r").properties.head, undefined);
+  assert.ok(codexOutputSchema({ role: "implementer", issue: 1 }, "r").properties.head, "the implementer's handover head");
+  assert.equal(codexOutputSchema({ role: "planner", issue: 1 }, "r").properties.head, undefined);
   const bare = JSON.stringify({ v: 1, role: "verifier", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which?", summary: "s", run: "run-2", head: null });
   assert.equal(extractReport(bare, { lenient: true }).report.status, "needs-user");
   assert.equal(extractReport(bare).report, null); // strict readers still want the block
@@ -206,22 +171,6 @@ test("engine: a re-asked agent still showing the failed turn is not re-asked aga
   assert.equal(runs.readRun(dir, run).state, "reported");
 });
 
-test("engine: a lander is launched with the land prompt and its report is collected", async (t) => {
-  const { dir, engine, backend, advance } = engineFor(t);
-  queueStart(dir, startJob({ role: "lander", target: "30", snapshot: snap(), force: true }));
-  const r = await tick(engine);
-  assert.deepEqual(r.errors, []);
-  const run = r.started[0].run;
-  const agent = backend.byRun(run);
-  assert.match(agent.spec.prompt, /Landing only merges and cleans up/);
-  assert.equal(agent.spec.outputSchema.properties.role.enum[0], "lander");
-  backend.finish(run, "Merged.\n```apm-report\n" + JSON.stringify({ v: 1, role: "lander", issue: 12, pr: 30, status: "done", next: "none", needs: null, summary: "merged", run }) + "\n```");
-  advance(30_000);
-  await tick(engine);
-  assert.equal(runs.readRun(dir, run).state, "reported");
-  assert.equal(runs.readRun(dir, run).result.status, "done");
-});
-
 test("engine: a run left starting without a handle (the tick died after create) adopts its listed agent's", async (t) => {
   const { dir, engine, backend, advance } = engineFor(t);
   const rec = runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", backend: { kind: "memory" } }, engine.now());
@@ -238,4 +187,27 @@ test("engine: a run left starting without a handle (the tick died after create) 
   advance(30_000);
   await tick(engine);
   assert.equal(runs.readRun(dir, rec.run).state, "reported");
+});
+
+test("verifier prompt: the engine's facts name the handover range and the reviewers planned against returned", async () => {
+  const { bindAgent, recordHandover, handoverRange } = await import("../workflow/lib/engine/implementers.mjs");
+  const { writeJson } = await import("../workflow/lib/engine/store.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-verify-"));
+  const a = "a".repeat(40), b = "b".repeat(40);
+  assert.deepEqual(handoverRange(null), { current: null, previous: null, handovers: 0 });
+  bindAgent(dir, 12, { agent: { agentId: "ag" }, provider: "claude", model: "sonnet" }, "new", Date.parse("2026-12-10T10:00:00Z"));
+  recordHandover(dir, 12, a, Date.parse("2026-12-10T10:10:00Z"));
+  const l = createLauncher(config, dir, { backend: "paseo", branchExists: () => true, snapshot: () => snap() });
+  const job = { role: "verifier", issue: 12, pr: 30 };
+  let p = l.build(job, { job }, { run: "v1" }).prompt;
+  assert.match(p, new RegExp(`Handover head ${a}; this is the first handover`));
+  assert.match(p, /The plan asks for no independent reviewer/);
+  recordHandover(dir, 12, b, Date.parse("2026-12-10T11:00:00Z"));
+  fs.mkdirSync(path.join(dir, "reviews"), { recursive: true });
+  writeJson(path.join(dir, "reviews", "pr-30.json"), { v: 1, pr: 30, issue: 12, planned: 2, h0: a, sent: true, slots: [{ status: "returned" }, { status: "skipped" }] });
+  p = l.build(job, { job }, { run: "v2" }).prompt;
+  assert.match(p, new RegExp(`the latest self-review covers ${a}\\.\\.${b}`));
+  assert.match(p, /Reviewers: 1\/2 returned, 1 skipped by a maintainer approval/);
+  // Other roles get no engine facts.
+  assert.doesNotMatch(l.build({ role: "implementer", issue: 12 }, { job: {} }, { run: "i" }).prompt, /Engine facts/);
 });

@@ -40,6 +40,6 @@ If your GitHub repository was renamed, see the [local migration steps](../workfl
 
 The steps `apm-flow setup` runs, by hand: `apm-flow init`, `apm-flow labels sync`, `apm-flow skills install --provider claude` (and/or `codebuddy`, `codex`, `agy`, `opencode`, `gemini`, `muse`), `apm-flow doctor`.
 
-Keep exactly one `apm-flow` on PATH (`which -a apm-flow`): agents may run with another PATH than your shell, for example with a tool's own Node first, and would pick up an older copy. Doctor warns about extra copies (`cli.copies`). After upgrading, run `apm-flow skills update --provider <name>` and restart agent sessions.
+Keep exactly one `apm-flow` on PATH (`which -a apm-flow`): agents may run with another PATH than your shell, for example with a tool's own Node first, and would pick up an older copy. Doctor warns about extra copies (`cli.copies`). After upgrading, run `apm-flow skills update --provider <name>` and restart agent sessions. Upgrading from a version with a lander needs no migrate command: loading the config removes the keys that version had (a backup of each changed profile stays next to it), the engine's first tick upgrades its state, and the overseer reports both ([engine.md](../workflow/spec/engine.md#upgrade-on-restart)).
 
 The **apm-setup** skill does all of the above idempotently as well, starting with `apm-flow setup`, and finishes when `apm-flow doctor` passes. Settings are documented in [workflow/spec/config.md](../workflow/spec/config.md).

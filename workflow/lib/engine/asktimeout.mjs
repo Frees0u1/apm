@@ -69,8 +69,9 @@ export function askStats(dir, { since = null } = {}) {
   }
   for (const e of [...readEvents(dir, { kind: "permission.answer", since }), ...readEvents(dir, { kind: "permission.resolved", since }), ...readEvents(dir, { kind: "permission.timeout", since })]) if (e.waitMs != null) row(profileOf(e.run)).waits.push(e.waitMs);
   for (const e of readEvents(dir, { kind: "merged", since })) {
-    const lander = [...runs.values()].find((r) => r.role === "lander" && r.ref?.pr === e.pr);
-    row(lander?.profile ?? "(none)").merged++;
+    // The engine merges; the merge counts for the profile the issue's implementer ran under.
+    const impl = [...runs.values()].filter((r) => r.role === "implementer" && (r.ref?.pr === e.pr || (e.issue && r.ref?.issue === e.issue))).at(-1);
+    row(impl?.profile ?? "(none)").merged++;
   }
   return [...rows.values()].map(({ waits, ...r }) => ({ ...r, perMerged: r.merged ? Number((r.asks / r.merged).toFixed(2)) : null, waitTotalMs: waits.reduce((a, b) => a + b, 0), waitMedianMs: median(waits) }));
 }

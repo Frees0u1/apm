@@ -13,13 +13,13 @@ const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.y
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: ["claude", "codex"], roles: {}, maxImplementers: 2 } };
 const ok = () => ({ available: true, detail: "ok" });
-const ctxOf = (extra = {}) => ({ config, active: {}, activeRuns: [], providerStatus: ok, deferred: new Map(), held: [], issue: { labels: [], body: "" }, openIssues: new Set(), ...extra });
+const ctxOf = (extra = {}) => ({ config, active: {}, activeRuns: [], providerStatus: ok, deferred: new Map(), held: [], issue: { labels: [], body: "" }, openIssues: new Set(), plan: { ok: true }, ...extra });
 
 test("admit: a free slot on the primary provider is ok, with model, thinking, permission and Paseo ids", () => {
   const d = admit({ role: "implementer", issue: 12 }, ctxOf());
   assert.equal(d.ok, true, d.reasons.join("; "));
   assert.equal(d.provider, "claude");
-  assert.deepEqual(d.permission, { policy: "implement", caps: ["read", "write", "git", "push", "gh-read", "gh-write"], mode: "accept-edits" });
+  assert.deepEqual(d.permission, { policy: "implement", caps: ["read", "test", "write", "git", "push", "gh-read", "gh-write"], mode: "accept-edits" });
   assert.equal(d.paseo.provider, "claude");
   assert.equal(d.job.phase, "implement");
   assert.match(formatAdmit(d), /^admit #12 implementer: ok on claude/);
@@ -39,38 +39,15 @@ test("admit: every gate that refuses is listed, not just the first", () => {
   assert.match(formatAdmit(d), /refused[\s\S]*- capacity/);
 });
 
-test("admit: landers never wait for another landing; dependencies and deferrals do not apply to them; a hold on the PR does", () => {
-  const land = admit({ role: "lander", issue: 9, pr: 41 }, ctxOf({ active: { lander: 0 }, deferred: new Map([[9, "x"]]), issue: { labels: ["Size:L"], body: "" } }));
-  assert.equal(land.ok, true);
-  // Lander resolves its model by role (roles.lander = light -> haiku), independent of the issue's Size:L label.
-  assert.equal(land.model, "haiku");
-  assert.equal(land.thinking, "low");
-  // Custom providers.<name>.roles.lander overrides the built-in default.
-  const stdLand = admit({ role: "lander", pr: 41 }, ctxOf({ config: { ...config, providers: { claude: { roles: { lander: "standard" } } } } }));
-  assert.equal(stdLand.ok, true);
-  assert.equal(stdLand.model, "sonnet");
-  assert.equal(stdLand.thinking, "medium");
-  assert.match(admit({ role: "lander", issue: 9, pr: 41 }, ctxOf({ held: [{ issue: 41, pr: null, reason: "provider decision" }] })).reasons.join(), /held: #41/);
+test("admit: a verifier needs its PR and takes its model by role; dependencies and deferrals do not apply to it; a hold does; there is no lander", () => {
+  const v = admit({ role: "verifier", issue: 9, pr: 41 }, ctxOf({ deferred: new Map([[9, "x"]]), issue: { labels: ["Size:L"], body: "" } }));
+  assert.equal(v.ok, true, v.reasons.join("; "));
+  // By role (roles.verifier = standard -> sonnet), independent of the issue's Size:L label.
+  assert.equal(v.model, "sonnet");
+  assert.match(admit({ role: "verifier", issue: 9, pr: 41 }, ctxOf({ held: [{ issue: 41, pr: null, reason: "provider decision" }] })).reasons.join(), /held: #41/);
   assert.match(admit({ role: "verifier", issue: 9 }, ctxOf()).reasons.join(), /pr is required/);
-
-  // Escalated lander: allows implementer providers and resolves via implementer modelChoice (or preserves explicit model/effort).
-  const splitCfg = { ...config, dispatch: { ...config.dispatch, roles: { implementer: ["claude"], lander: ["codex"] } } };
-  const escExplicit = admit({ role: "lander", issue: 9, pr: 41, escalated: true, provider: "claude", model: "opus", effort: "high" }, ctxOf({ config: splitCfg, issue: { labels: ["Size:L"], body: "" } }));
-  assert.equal(escExplicit.ok, true, escExplicit.reasons.join("; "));
-  assert.equal(escExplicit.provider, "claude");
-  assert.equal(escExplicit.model, "opus");
-  assert.equal(escExplicit.thinking, "high");
-  // Explicit effort: null preserves null thinking (does not inherit light-tier lander effort).
-  const escNullEffort = admit({ role: "lander", issue: 9, pr: 41, escalated: true, provider: "claude", model: "sonnet", effort: null }, ctxOf({ config: splitCfg }));
-  assert.equal(escNullEffort.ok, true);
-  assert.equal(escNullEffort.model, "sonnet");
-  assert.equal(escNullEffort.thinking, null);
-  // Without explicit model/effort, escalated lander uses implementer modelChoice for the issue.
-  const escFallback = admit({ role: "lander", issue: 9, pr: 41, escalated: true }, ctxOf({ config: splitCfg, issue: { labels: ["Size:L"], body: "" } }));
-  assert.equal(escFallback.ok, true, escFallback.reasons.join("; "));
-  assert.equal(escFallback.provider, "claude");
-  assert.equal(escFallback.model, "opus");
-  assert.equal(escFallback.thinking, "high");
+  // The engine merges: no lander role, no land phase.
+  assert.match(admit({ role: "lander", issue: 9, pr: 41 }, ctxOf()).reasons.join(), /role is one of/);
 });
 
 test("admit: provider policy, quota fallback, a named provider is never swapped, --force ignores quota", () => {
@@ -116,7 +93,7 @@ test("capacity per role comes from dispatch.capacity, then maxImplementers and t
   assert.equal(capacityFor({ dispatch: { capacity: { verifier: 7 }, maxImplementers: 2 } }, "verifier"), 7);
   assert.equal(capacityFor({ dispatch: { maxImplementers: 2 } }, "implementer"), 2);
   assert.equal(capacityFor({ dispatch: { capacity: { implementer: 1 }, maxImplementers: 2 } }, "implementer"), 1);
-  assert.equal(capacityFor({ dispatch: {} }, "lander"), 1);
+  assert.equal(capacityFor({ dispatch: {} }, "setup"), 1);
   const d = admit({ role: "verifier", issue: 1, pr: 2 }, ctxOf({ config: { ...config, dispatch: { ...config.dispatch, capacity: { verifier: 1 } } }, active: { verifier: 1 } }));
   assert.match(d.reasons.join(), /capacity: 1 of 1 verifier/);
 });
@@ -138,7 +115,7 @@ test("gatherAdmitContext: counts registry runs only and reads pauses, holds and 
   const bare = gatherAdmitContext(config, dir, { store, now, issue: null, openIssues: new Set() });
   assert.equal(bare.active.implementer, 1);
   assert.equal(bare.paused.all, null);
-  assert.equal(admit({ role: "implementer", issue: 9 }, { ...bare, active: {} }).ok, true);
+  assert.equal(admit({ role: "implementer", issue: 9 }, { ...bare, active: {}, plan: { ok: true } }).ok, true);
 
   store.addRuntime({ kind: "pause", reason: "release day", by: "alice" });
   store.addRuntime({ kind: "pause", provider: "claude", until: new Date(now + 3600_000).toISOString(), reason: "rate limited", by: "engine" });
@@ -153,15 +130,16 @@ test("gatherAdmitContext: counts registry runs only and reads pauses, holds and 
   assert.ok(!ctx.deferred.has(10));
   // A Working label on GitHub takes no slot: only registry runs do (an orphan becomes a lost run, adoptOrphans).
   assert.equal(gatherAdmitContext(config, dir, { store, now, working: 4, issue: null, openIssues: new Set() }).active.implementer, 1);
+  assert.equal(ctx.plan.state, "missing", "the plan gate's input: #9 has no plan comment");
   const d = admit({ role: "implementer", issue: 9 }, ctx);
-  assert.match(d.reasons.join("\n"), /paused: release day[\s\S]*deferred: #9 \(no size/);
+  assert.match(d.reasons.join("\n"), /paused: release day[\s\S]*deferred: #9 \(no size[\s\S]*plan: #9 has no plan/);
   // A provider pause skips that provider; the next allowed one takes the work. A named paused provider is refused.
-  const fb = admit({ role: "implementer", issue: 11 }, { ...ctx, active: {}, paused: { all: null, providers: ctx.paused.providers } });
+  const fb = admit({ role: "implementer", issue: 11 }, { ...ctx, active: {}, plan: { ok: true }, paused: { all: null, providers: ctx.paused.providers } });
   assert.equal(fb.ok, true, fb.reasons.join());
   assert.equal(fb.provider, "codex");
   assert.match(fb.notes.join(), /fallback to codex: claude paused \(rate limited/);
-  assert.match(admit({ role: "implementer", issue: 11, provider: "claude", force: true }, { ...ctx, active: {}, paused: { all: null, providers: ctx.paused.providers } }).reasons.join(), /paused: claude/);
-  assert.match(admit({ role: "lander", issue: 4, pr: 5 }, ctx).reasons.join(), /held: PR #5/);
+  assert.match(admit({ role: "implementer", issue: 11, provider: "claude", force: true }, { ...ctx, active: {}, plan: { ok: true }, paused: { all: null, providers: ctx.paused.providers } }).reasons.join(), /paused: claude/);
+  assert.match(admit({ role: "verifier", issue: 4, pr: 5 }, ctx).reasons.join(), /held: PR #5/);
   // A deferral whose label condition is met no longer counts.
   const labelled = gatherAdmitContext(config, dir, { store, now, issue: { number: 9, labels: [{ name: "Size:S" }] }, openIssues: new Set(), job: { role: "implementer", issue: 9 } });
   assert.ok(!labelled.deferred.has(9));

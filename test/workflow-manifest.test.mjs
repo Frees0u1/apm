@@ -44,12 +44,12 @@ test("manifest: lookup takes the sub-command's entry, else the command's; apmRul
   assert.equal(lookup("nope"), null);
   const verifier = apmRules("verifier");
   assert.ok(verifier.allow.includes("status") && verifier.allow.includes("identity check") && verifier.allow.includes("profile"));
-  assert.ok(verifier.deny.includes("profile use") && verifier.deny.includes("merge-lock acquire"));
+  assert.ok(verifier.deny.includes("profile use"));
   assert.ok(!verifier.allow.includes("pr-label") && !verifier.allow.includes("report post"));
   // Waiting on CI is the maintainer's: no agent role runs `apm-flow ci`.
   for (const r of [...RUN_ROLES, "overseer"]) assert.ok(!apmRules(r).allow.includes("ci"), r);
-  const lander = apmRules("lander");
-  assert.ok(lander.allow.includes("merge-lock") && !lander.deny.includes("merge-lock acquire"));
+  // Only the engine merges: `apm-flow merge` is no agent role's.
+  for (const r of [...RUN_ROLES, "overseer"]) assert.ok(!apmRules(r).allow.includes("merge"), r);
   // v2 workers never post their own report: the engine publishes it.
   for (const r of RUN_ROLES) assert.ok(!apmRules(r).allow.includes("report post") && !apmRules(r).allow.includes("report"), r);
   assert.ok(apmRules("overseer").allow.includes("decide"));
@@ -60,8 +60,14 @@ test("policies: the kit's five policies, a policy for every run role, and the ca
   assert.deepEqual(Object.keys(CAPABILITIES), CAPABILITY_NAMES);
   for (const r of [...RUN_ROLES, "overseer"]) assert.ok(ROLE_POLICY[r], r);
   // Never in a kit policy: only a profile override or a grant gives them.
-  for (const c of ["test", "primary", "install", "paseo-plugin", "admin"]) for (const p of POLICY_NAMES) assert.ok(!POLICIES[p].includes(c), `${p} ${c}`);
-  assert.ok(!POLICIES.implement.includes("merge") && POLICIES.land.includes("merge"));
+  for (const c of ["primary", "install", "paseo-plugin", "admin"]) for (const p of POLICY_NAMES) assert.ok(!POLICIES[p].includes(c), `${p} ${c}`);
+  // Only the implementer runs the local checks; every other role reads CI.
+  assert.deepEqual(POLICY_NAMES.filter((p) => POLICIES[p].includes("test")), ["implement"]);
+  // The apm-setup agent has the implementer's writes but configures the checks without running them.
+  assert.deepEqual(POLICY_ROLES.filter((r) => rolePolicy({}, r).caps.includes("test")), ["implementer"]);
+  assert.deepEqual(POLICIES.setup, POLICIES.implement.filter((c) => c !== "test"));
+  // No kit policy merges: the engine process does (Tier 0).
+  for (const p of POLICY_NAMES) assert.ok(!POLICIES[p].includes("merge"), p);
   assert.ok(!POLICIES.review.includes("write") && !POLICIES.read.includes("test"));
   // A profile replaces a policy's list, e.g. to let a role run tests again.
   assert.deepEqual(policyCaps({ permissions: { policies: { review: ["read", "gh-read", "test"] } } }, "review"), ["read", "gh-read", "test"]);
@@ -79,18 +85,18 @@ test("compile: claude and codebuddy get tool allowlists and deny rules from the 
     assert.ok(allow.includes("Bash(gh pr diff:*)") && allow.includes("Bash(gh pr checks:*)"));
     assert.ok(!allow.includes("Bash(npm test:*)") && !allow.includes("Bash(apm-flow ci:*)"), `${provider} verifier runs no tests and no ci`);
     assert.ok(!allow.some((r) => /^(Edit|Write)/.test(r)) && !allow.includes("Bash(git push:*)"));
-    for (const r of ["Edit", "Write", "Bash(git push:*)", "Bash(gh pr merge:*)", "Bash(apm-flow merge-lock acquire:*)"]) assert.ok(deny.includes(r), `${provider} verifier denies ${r}`);
+    for (const r of ["Edit", "Write", "Bash(git push:*)", "Bash(gh pr merge:*)"]) assert.ok(deny.includes(r), `${provider} verifier denies ${r}`);
     const impl = compile({}, "implementer", provider, vars).settings.permissions;
     assert.ok(impl.allow.includes("Edit(//r/.worktrees/issue-1/**)") && impl.allow.includes("Bash(git push:*)") && impl.allow.includes("Bash(apm-flow pr-label:*)"));
     assert.ok(impl.deny.includes("Bash(gh pr merge:*)") && !impl.deny.includes("Edit"));
-    const land = compile({}, "lander", provider, vars).settings.permissions;
-    assert.ok(land.allow.includes("Bash(gh pr merge:*)") && !(land.deny || []).includes("Bash(gh pr merge:*)"));
   }
-  // An allow rule whose placeholder is empty is left out (no test command: no test rule), and a profile
-  // that restores test brings the rule back.
-  const withTest = { permissions: { policies: { implement: [...POLICIES.implement, "test"] } } };
-  assert.ok(compile(withTest, "implementer", "claude", vars).settings.permissions.allow.includes("Bash(npm test:*)"));
-  assert.ok(!compile(withTest, "implementer", "claude", { ...vars, test: "" }).settings.permissions.allow.some((r) => r === "Bash(:*)"));
+  // The implementer's checks: commands.test, commands.setup and the npm check scripts. An allow rule whose
+  // placeholder is empty is left out (no setup command: no setup rule), and a profile that drops test drops them all.
+  const checks = compile({}, "implementer", "claude", { ...vars, test: "make check" }).settings.permissions.allow;
+  for (const r of ["Bash(make check:*)", "Bash(npm ci:*)", "Bash(npm test:*)", "Bash(npm run typecheck:*)"]) assert.ok(checks.includes(r), r);
+  assert.ok(!compile({}, "implementer", "claude", { ...vars, setup: "" }).settings.permissions.allow.some((r) => r === "Bash(:*)"));
+  const noTest = { permissions: { policies: { implement: POLICIES.implement.filter((c) => c !== "test") } } };
+  assert.ok(!compile(noTest, "implementer", "claude", vars).settings.permissions.allow.some((r) => /^Bash\(npm /.test(r)));
 });
 
 test("compile: codex gets sandbox arguments, agy action rules; a profile override changes the result; problems are named", () => {
@@ -111,7 +117,7 @@ test("compile: codex gets sandbox arguments, agy action rules; a profile overrid
   assert.deepEqual(compile({}, "planner", "muse", vars).args, ["--disable-write", "--sandbox-network", "enabled"]);
   assert.deepEqual(compile({}, "implementer", "muse", vars).args, ["--sandbox-network", "enabled"]);
   assert.deepEqual(policyProblems({}, ["muse"], vars), []);
-  assert.match(policyProblems({ permissions: { policies: { land: ["merge", "nope"] } } }, ["claude"], vars).join(), /lander on claude: policy land names unknown capabilities: nope/);
+  assert.match(policyProblems({ permissions: { policies: { implement: ["read", "nope"] } } }, ["claude"], vars).join(), /implementer on claude: policy implement names unknown capabilities: nope/);
   assert.equal(isWildcard("Bash(*)"), true);
   assert.equal(isWildcard("command(*)"), true);
   assert.equal(isWildcard("Bash(git push:*)"), false);
@@ -121,8 +127,8 @@ test("compile: codex gets sandbox arguments, agy action rules; a profile overrid
 test("generated templates: the kit's agy rules and the example profiles come from the policies", () => {
   const spec = agyKitSpec();
   assert.deepEqual(validateSettings(spec), []);
-  assert.deepEqual(Object.keys(spec.roles).sort(), ["implementer", "lander", "planner", "reviewer", "verifier"]);
-  assert.ok(spec.roles.lander.includes("merge") && !spec.roles.implementer.includes("merge"));
+  assert.deepEqual(Object.keys(spec.roles).sort(), ["implementer", "planner", "reviewer", "verifier"]);
+  assert.ok(Object.values(spec.roles).every((caps) => !caps.includes("merge")));
   assert.ok(exampleProfile("claude").permissions.allow.every((r) => r.startsWith("Bash(")));
   assert.ok(exampleProfile("codebuddy").permissions.allow.includes("Bash(gh pr create:*)"));
   assert.deepEqual(exampleProfile("codex"), { networkAccess: true, allowGitMetadata: true });
@@ -132,7 +138,7 @@ test("generated templates: the kit's agy rules and the example profiles come fro
   assert.equal(fs.existsSync(path.join(ROOT, "workflow", "templates", "agy-settings.json")), false);
 });
 
-test("cli: permissions policy prints a role's compiled policy; merge-lock takes --base and no --fleet", async () => {
+test("cli: permissions policy prints a role's compiled policy; merge-lock is gone", async () => {
   const { spawnSync } = await import("node:child_process");
   const os = await import("node:os");
   const { useLocalProfile } = await import("./profile-helper.mjs");
@@ -150,15 +156,14 @@ test("cli: permissions policy prints a role's compiled policy; merge-lock takes 
   assert.ok(c.settings.permissions.allow.includes("Bash(npm test:*)"), "the profile's override gave the tests back");
   const kit = cli("permissions", "policy", "implementer", "--provider", "codebuddy", "--json");
   assert.equal(kit.status, 0, kit.stderr);
-  assert.ok(!JSON.parse(kit.stdout).settings.permissions.allow.includes("Bash(npm test:*)"), "the kit gives no role the tests");
+  assert.ok(JSON.parse(kit.stdout).settings.permissions.allow.includes("Bash(npm test:*)"), "the kit gives the implementer the tests");
+  const planner = cli("permissions", "policy", "planner", "--provider", "codebuddy", "--json");
+  assert.equal(planner.status, 0, planner.stderr);
+  assert.ok(!JSON.parse(planner.stdout).settings.permissions.allow.includes("Bash(npm test:*)"), "and not a role the profile leaves alone");
   const all = cli("permissions", "policy", "--provider", "codex");
   assert.equal(all.status, 0, all.stderr);
-  assert.match(all.stdout, /^lander: policy land \(.*merge.*\) on codex, mode accept-edits$/m);
+  assert.match(all.stdout, /^implementer: policy implement \(.*\) on codex, mode accept-edits$/m);
+  assert.doesNotMatch(all.stdout, /^lander:/m);
   assert.equal(cli("permissions", "policy", "deployer").status, 2);
-  assert.match(cli("merge-lock", "acquire", "--pr", "5", "--fleet").stderr, /unknown flag/);
-  const got = cli("merge-lock", "acquire", "--pr", "5", "--base", "release-1", "--timeout", "1");
-  assert.equal(got.status, 0, got.stderr);
-  assert.match(got.stdout, /merge lock on release-1 held by PR #5/);
-  assert.match(cli("merge-lock", "status").stdout, /PR #5 is landing on release-1/);
-  assert.equal(cli("merge-lock", "release", "--pr", "5", "--base", "release-1").status, 0);
+  assert.notEqual(cli("merge-lock", "status").status, 0);
 });

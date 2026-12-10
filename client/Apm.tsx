@@ -6,9 +6,9 @@ import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
-  ago, apmView, canCancel, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
-  overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
-  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, MODE_LABELS, modeLabel, type EngineStatus, type Inbox, type InboxItem, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
+  ago, apmView, canCancel, canHandOff, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
+  overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
+  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, type EngineStatus, type Inbox, type InboxItem, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
 import { ApmSettingsTab } from "./ApmSettings";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, type PressState } from "./kit";
@@ -223,6 +223,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const lost = status.state.status === "error" && !status.data;
   const left = (
     <>
+      <OverseerSays narrative={status.data?.panel?.narrative ?? null} facts={status.data?.panel?.watch?.facts ?? []} />
       <WaitsOnYou repo={p.repo} data={box.data} status={status.data} a={a} openAgent={p.openAgent} onOpenReviews={p.onOpenReviews} />
       <Runs data={runs.data?.runs ?? null} me={me} onOpen={setSheet} />
       <Promotions repo={p.repo} items={status.data?.panel?.promotions ?? null} />
@@ -552,12 +553,8 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   );
 }
 
-// Short card titles per decision case; the full question stays as the body sentence.
-const CASE_TITLES: Record<string, string> = {
-  "profile-mismatch": "Profile changed",
-  "unrecoverable-session": "Session cannot resume",
-  "agent-create": "New agent approval",
-};
+// Card titles per decision kind; the question stays as the body sentence.
+const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled" };
 
 // Waits on you (9.3.1): the lead element. Every row has an icon, one sentence and its action.
 function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus | null; a: Act; openAgent?: (agentId: string) => void; onOpenReviews(): void }) {
@@ -568,6 +565,7 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
   const [confirm, setConfirm] = useState<string | null>(null);
   const [more, setMore] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
   if (!p.data) return <View style={{ gap: 8 }}><Title text="Waits on you" /><Skeleton h={88} /></View>;
   const items = inboxItems(p.data);
   const shown = compact && !more ? items.slice(0, 2) : items;
@@ -611,36 +609,38 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
     }
     if (it.kind === "decision") {
       const d = it.decision;
-      const isAgentCreate = d.kind === "agent-create";
-      const cx = d.context;
-      const caseTitle = (d.reasonCode && CASE_TITLES[d.reasonCode]) || (isAgentCreate ? CASE_TITLES["agent-create"] : "Decision");
-      const side = (who: string, provider?: string | null, model?: string | null, mode?: string | null) =>
-        [who, [provider, model].filter(Boolean).join("/") || null, mode ? `mode: ${modeLabel(mode)}${MODE_LABELS[mode] ? ` (${mode})` : ""}` : null].filter(Boolean).join(" · ");
-      const diff = cx ? [
-        side("agent", cx.originalProvider, cx.originalModel, cx.originalMode),
-        cx.currentProvider || cx.currentModel ? side("target", cx.currentProvider, cx.currentModel, cx.currentMode) : null,
-      ].filter(Boolean).join("  →  ") : null;
-      // One primary button plus an "Other actions" menu; the full option list is never spread across the card.
-      const [primary, ...rest] = d.options;
+      const f = d.facts;
+      const facts = f ? [`original ${f.original ?? "-"}`, `proposed ${f.proposed ?? "-"}`, `quota ${f.quota ?? "unknown"}`].join(" · ") : null;
+      const rec = d.recommendation;
+      // One primary button (the overseer's recommendation when it made one) plus an "Other actions" menu.
+      // Giving the work up is never the one-click answer: it sits under Other actions and asks to confirm.
+      const primary = (rec && rec.option !== "drop" && d.options.find((o) => o.id === rec.option)) || d.options[0];
+      const rest = d.options.filter((o) => o !== primary);
       const menuOpen = openMenu === it.key;
       return (
         <Row key={it.key} first={i === 0}>
-          {head(isAgentCreate ? "ShieldAlert" : "CircleHelp", isAgentCreate ? c.statusWarning : c.foreground, strong(caseTitle),
-            [`decision ${d.id}`, d.priorAgentId ? `prior ${d.priorAgentId.slice(0, 8)}` : null, ago(d.at, now)].filter(Boolean).join(" · "))}
+          {head(d.maintainerOnly ? "ShieldAlert" : "CircleHelp", d.maintainerOnly ? c.statusWarning : c.foreground, strong(KIND_TITLES[d.kind] ?? "Decision"),
+            [`decision ${d.id}`, d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · "))}
           <View style={{ paddingLeft: 28, gap: 2 }}>
             <Text style={{ fontSize: 13, color: c.foreground }}>{d.question}</Text>
-            {diff ? <Meta text={diff} /> : null}
+            {facts ? <Meta text={facts} /> : null}
+            {rec ? <Meta text={`Overseer recommends ${rec.option}: ${rec.why}`} /> : null}
+            {d.options.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}
           </View>
           {actions(<>
             {primary ? <Btn kind="accent" label={primary.label} a11y={`Answer ${d.id}: ${primary.label}`} disabled={!!busy}
               onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: primary.id }), `${d.id}: ${primary.label}`)} /> : null}
             {rest.length ? <Btn kind="secondary" label={menuOpen ? "Close" : "Other actions"} a11y={`Other actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : it.key)} /> : null}
-            {d.priorAgentId && p.openAgent ? <Btn kind="quiet" label="Prior agent" a11y={`Open prior agent for ${d.id}`} onPress={() => p.openAgent!(d.priorAgentId!)} /> : null}
-            {d.agentId && d.agentId !== d.priorAgentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
+            {d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
           </>)}
           {menuOpen ? actions(<>
-            {rest.map((o) => <Btn key={o.id} kind="secondary" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy}
-              onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />)}
+            {rest.map((o) => o.id === "drop" && confirmDrop !== d.id
+              ? <Btn key={o.id} kind="quiet" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy} onPress={() => setConfirmDrop(d.id)} />
+              : o.id === "drop"
+                ? <DangerBtn key={o.id} label={`${o.label}: close and release everything`} a11y={`Confirm ${d.id}: ${o.label}`} disabled={!!busy}
+                  onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />
+                : <Btn key={o.id} kind="secondary" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy}
+                  onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />)}
           </>) : null}
         </Row>
       );
@@ -799,12 +799,14 @@ const eventText = (e: RunDetail["events"][number]) =>
   : e.kind === "permission.answer" ? `${e.by} answered ${e.answer}: ${e.subject ?? ""}`
   : e.kind === "run.cancel" ? `cancelled by ${e.by}` : e.kind === "run.retry" ? `retry queued by ${e.by}` : e.kind ?? "";
 
-// The run sheet (9.3.3): timeline, delivery sources, and Retry / Cancel / Open conversation.
+// The run sheet (9.3.3): timeline, delivery sources, and Retry / Hand off / Cancel / Open conversation. Hand off is
+// the only way a run waiting for quota moves to another provider: the engine itself waits in place.
 function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: Act; toast: ToastApi; openAgent?: (agentId: string) => void; onClose(): void }) {
   const { c } = useUi();
   const get = useRpc(runGet);
   const retry = useRpc(runRetry);
   const cancel = useRpc(runCancel);
+  const handoff = useRpc(runHandoff);
   const [detail, setDetail] = useState<{ key: string; data?: RunDetail; error?: string } | null>(null);
   const [sure, setSure] = useState(false);
   const r = p.run;
@@ -841,6 +843,31 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
             <Text selectable style={{ fontSize: 12, color: needsAttention(r) ? c.statusDanger : c.foregroundMuted }}>
               Delivery: {del?.source ? `report from ${del.source}` : "no report yet"}{checked ? ` · checked ${checked}` : ""}{del?.lastError ? ` · ${del.lastError}` : ""}{del?.publishError ? ` · publish failed: ${del.publishError}` : ""}
             </Text>
+          ) : null}
+          {(del?.evidence ?? []).length ? (
+            <View style={{ gap: 2 }}>
+              <Text style={{ fontSize: 12, color: c.foregroundMuted }}>What its turns left behind (a turn that ends within seconds is usually the provider, not the task):</Text>
+              {(del!.evidence ?? []).map((e, i) => (
+                <Text key={i} selectable style={{ fontSize: 12, fontFamily: MONO, color: c.foreground }}>
+                  {`${e.seconds != null ? `${e.seconds} s` : "?"} · ${e.text ? `“${e.text}”` : "no last message"}${e.error ? ` · ${e.error}` : ""}`}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+          {canHandOff(r) ? (
+            <View style={{ gap: 6 }}>
+              <Text style={{ fontSize: 13, color: c.foregroundMuted }}>
+                {`Waiting for ${r.queueReason?.pool ?? r.provider ?? "its provider"} quota${r.queueReason?.resetsAt ? ` (resets ${clock(r.queueReason.resetsAt, now)})` : ""}. It resumes here by itself, or hand it off to a provider with quota:`}
+              </Text>
+              {(r.handoff ?? []).length ? (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  {(r.handoff ?? []).map((t) => (
+                    <Btn key={t.target} kind={t.available ? "secondary" : "quiet"} label={`Hand off to ${t.target}${t.available ? "" : " (no quota)"}`} a11y={`Hand off ${runTitle(r)} to ${t.target}`} disabled={!!p.a.busy}
+                      onPress={() => void p.a.act(r.run, () => handoff({ repo: p.repo, run: r.run, to: t.target })).then((ok) => ok && p.onClose())} />
+                  ))}
+                </View>
+              ) : <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No other provider in the active profile.</Text>}
+            </View>
           ) : null}
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             {canRetry(r) ? <Btn kind="accent" label="Retry" a11y={`Retry ${runTitle(r)}`} disabled={!!p.a.busy} onPress={() => void p.a.act(r.run, () => retry({ repo: p.repo, run: r.run })).then((ok) => ok && p.onClose())} /> : null}
@@ -976,6 +1003,33 @@ function Runtime({ repo, entries, error, a }: { repo: string; entries: RuntimeEn
           ))}
         </Group>
       )}
+    </View>
+  );
+}
+
+// The standby overseer's status in plain words (apm-flow overseer say), then what the engine sees now (the watch
+// facts the overseer was briefed on). Left out when the overseer said nothing and nothing is stuck.
+function OverseerSays({ narrative, facts }: { narrative: Narrative | null; facts: WatchFact[] }) {
+  const { c } = useUi();
+  if (!narrative && !facts.length) return null;
+  const now = Date.now();
+  const parts = narrative ? [["Now", narrative.now], ["Stuck", narrative.stuck], ["Needs you", narrative.needs]] as const : [];
+  return (
+    <View style={{ gap: 8 }}>
+      <Title text="Overseer" right={narrative ? <Text style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(narrative.at, now)}</Text> : undefined} />
+      <Group>
+        {parts.map(([label, text], i) => (
+          <Row key={label} first={i === 0} label={`${label}: ${text}`}>
+            <Text style={{ fontSize: 12, fontWeight: "600", color: c.foregroundMuted }}>{label}</Text>
+            <Text style={{ fontSize: 13, lineHeight: 18, color: c.foreground }}>{text}</Text>
+          </Row>
+        ))}
+        {facts.map((f, i) => (
+          <Row key={f.key} first={!parts.length && i === 0} label={f.text}>
+            <Meta text={f.text} />
+          </Row>
+        ))}
+      </Group>
     </View>
   );
 }

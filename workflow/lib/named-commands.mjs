@@ -9,17 +9,15 @@ const IMPLEMENTER = ["apm-flow review plan", "apm-flow pr-assets push 5 .apm/tmp
 export const MANDATED = {
   implementer: [...COMMON, ...WRITER, ...IMPLEMENTER],
   setup: [...COMMON, ...WRITER],
-  lander: [...COMMON, ...WRITER, "apm-flow merge-lock acquire --pr 5", "apm-flow merge-lock release --pr 5", "git rebase origin/main", "git push --force-with-lease=agent/issue-5:abc123 origin HEAD:agent/issue-5", "git push origin --delete agent/issue-5", "gh pr merge 5 --squash --match-head-commit abc123"],
   verifier: [...COMMON, "git fetch origin", "git checkout --detach abc123", "gh pr diff 5", "git show origin/main:README.md"],
   reviewer: COMMON,
   planner: [...COMMON, "gh issue create --title t --body-file .apm/tmp/b.md", "gh issue edit 5 --add-label PendingPick"],
 };
 
 export const FORBIDDEN = {
-  implementer: ["gh pr merge 5 --squash", "git push origin main", "git push origin HEAD:main", "git push --mirror", "apm-flow merge-lock acquire --pr 5", "cat ~/.config/apm/app.pem"],
+  implementer: ["gh pr merge 5 --squash", "gh pr merge 5 --squash --match-head-commit abc123", "apm-flow merge 5", "git push origin main", "git push origin HEAD:main", "git push --mirror", "cat ~/.config/apm/app.pem"],
   setup: ["gh pr merge 5 --squash", "git push origin main"],
   verifier: ["git commit -m x", "git push origin HEAD:x", "gh pr comment 5 --body x", "gh pr merge 5", "git checkout main", "apm-flow pr-label 5 Working"],
   reviewer: ["git commit -m x", "gh pr merge 5", "git push origin HEAD:x"],
-  planner: ["git push origin main", "gh pr merge 5", "git commit -m x"],
-  lander: ["git push origin main", "git push origin HEAD:main", "git push --mirror", "cat ~/.paseo/local-credential"],
+  planner: ["git push origin main", "gh pr merge 5", "git commit -m x", "cat ~/.paseo/local-credential"],
 };

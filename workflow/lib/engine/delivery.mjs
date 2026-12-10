@@ -6,17 +6,24 @@
 // When neither holds a valid report of the run, the agent is re-asked (backend.send) at most `reasks` times (default 2);
 // after that the run is `no_report`, with the sources checked. The publisher (publisher.mjs) puts the report on GitHub.
 //
-// Also here, the verifier rules: a verifier-specific timeout (config verifier.timeoutMinutes, default 20), and "every
-// PendingReview PR has a verdict for its head or a live verifier run; otherwise the engine queues one" (subject to
-// admit(), like every job).
+// Also here, the verifier rules: a verifier-specific timeout (config verifier.timeoutMinutes, default 20), the CI gate
+// (a verifier starts on a head whose checks are green and whose implementer is not mid-turn; a red head stops a live
+// one), and "every PendingReview PR has a verdict for its head or a live verifier run; otherwise the engine queues one"
+// (subject to admit(), like every job).
+import { reviewGate } from "./reviews.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { hasManualLabel } from "../protocol.mjs";
+import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { extractReport, FENCE, reportText } from "../report.mjs";
+import { extractPlan, PLAN_FENCE, planOptions } from "../plan.mjs";
 import { verifiedFor, COMPLETED } from "../verdict.mjs";
 import { assistantQuotaRejection, clearQuotaRejection, deliverMessage, messageId, quotaRejection, suspendRun } from "./recovery.mjs";
-import { ACTIVE_STATES, OPEN_STATES, transition, updateRun } from "./runs.mjs";
+import { readBinding } from "./implementers.mjs";
+import { ACTIVE_STATES, hasHandle, OPEN_STATES, transition, updateRun } from "./runs.mjs";
+import { ciState } from "./snapshot.mjs";
+import { appendEvent } from "./store.mjs";
+import { withEvidence } from "./evidence.mjs";
 
 export const OUTBOX = path.join(".apm", "outbox");
 export const outboxDir = (cwd, run) => path.join(cwd, OUTBOX, run);
@@ -28,8 +35,12 @@ export const OUTBOX_MAX_BYTES = 1 << 20;
 export const DEFAULT_VERIFIER_TIMEOUT_MINUTES = 20;
 
 // The message that re-asks an agent for its report (spike S3: the same loop the Paseo CLI uses).
-export const reask = (run) =>
-  `Your run ended without a valid apm-report block. Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.`;
+// A planner's `planned` report whose plan is missing or invalid is asked again with the plan's problems: its whole
+// report (the plan, then the block) is what has to come back.
+export const reask = (run, planProblem = null) =>
+  planProblem
+    ? `Your plan was not accepted: ${planProblem}. Respond again with your whole report: the plan with its corrected \`\`\`${PLAN_FENCE} block, then the \`\`\`${FENCE} block, nothing after it. If it is too long for a message, write it to ${outboxRel(run)} in your worktree and still end with the block.`
+    : `Your run ended without a valid apm-report block. Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.`;
 
 // Whether a report found for a run belongs to it: its role, and its run id, issue and PR where the report names them.
 export function reportMatches(report, r) {
@@ -40,11 +51,16 @@ export function reportMatches(report, r) {
   return true;
 }
 
-// The report of run `r` in `text`: { report, text, why }. `report` is null when the text holds none that is valid and
-// belongs to the run; `why` then says what is wrong.
-export function reportIn(text, r) {
+// The report of run `r` in `text`: { report, text, why, plan }. `report` is null when the text holds none that is valid
+// and belongs to the run; `why` then says what is wrong. A planner's `planned` report counts only with a valid plan
+// block above it (plan.mjs, checked against config); `plan` then names the plan's problems.
+export function reportIn(text, r, config = null) {
   if (text == null) return { report: null, text: null, why: "nothing to read" };
   const { report, errors } = extractReport(text, { lenient: true });
+  if (reportMatches(report, r) && r.role === "planner" && report.status === "planned") {
+    const p = extractPlan(reportText(text), planOptions(config));
+    if (!p.plan) return { report: null, text: null, why: `plan: ${p.errors.join("; ")}`, plan: p.errors.join("; ") };
+  }
   if (reportMatches(report, r)) return { report, text: reportText(text), why: null };
   const why = report && report.role !== r.role ? `report role ${report.role} is not ${r.role}` : report ? `the report names another run (${report.run ?? `#${report.issue ?? report.pr}`})` : errors.join("; ");
   return { report: null, text: null, why };
@@ -124,7 +140,7 @@ export async function collect(engine, runs) {
     if (stale && now - Date.parse(dispatched) < (engine.startGraceMs ?? 120_000)) continue;
     if (asked && (!turn || turnKey(turn) === r.delivery?.failedTurn) && now - Date.parse(asked) < (engine.startGraceMs ?? 120_000)) continue;
     checked.push("last message");
-    let found = reportIn(stale ? null : turn?.text ?? null, r);
+    let found = reportIn(stale ? null : turn?.text ?? null, r, engine.config);
     let source = "last-message";
     let at = turn?.at ?? null;
     if (!found.report) {
@@ -132,7 +148,7 @@ export async function collect(engine, runs) {
       const box = readOutbox(r);
       checked.push(box ? box.path : "outbox (no worktree recorded for the run)");
       if (box?.text != null) {
-        found = reportIn(box.text, r);
+        found = reportIn(box.text, r, engine.config);
         source = "outbox";
         at = new Date(now).toISOString();
         if (!found.report) why.push(`outbox: ${found.why}`);
@@ -143,7 +159,7 @@ export async function collect(engine, runs) {
         ? quotaRejection(r.provider, found.report.failure || found.report.summary, at ?? now, now, r.quotaRecoveries)
         : null;
       if (reportQuota) {
-        suspendRun(engine, r, reportQuota, turn, { autoResume: true });
+        suspendRun(engine, r, reportQuota, turn);
         out.push({ run: r.run, to: "suspended", pool: reportQuota.pool });
         continue;
       }
@@ -156,7 +172,7 @@ export async function collect(engine, runs) {
       quotaRejection(r.provider, r.delivery?.backendError, r.delivery?.idleObservedAt, now, r.quotaRecoveries) ??
       assistantQuotaRejection(r.provider, turn, r, now);
     if (quota) {
-      suspendRun(engine, r, quota, turn, { autoResume: true });
+      suspendRun(engine, r, quota, turn);
       out.push({ run: r.run, to: "suspended", pool: quota.pool });
       continue;
     }
@@ -169,11 +185,12 @@ export async function collect(engine, runs) {
     if (grace > 0 && idleSince && now - Date.parse(idleSince) < grace) continue;
     const asks = r.delivery?.asks ?? 0;
     const lastError = why.join("; ");
+    const planProblem = found.plan ?? null;
     if (asks < (engine.reasks ?? 2)) {
       const intent = r.delivery?.askIntent ?? { id: messageId(r.run, `report:${asks + 1}`), at: new Date(now).toISOString(), previousTurn: turn ? turnKey(turn) : null };
       if (!r.delivery?.askIntent) updateRun(engine.dir, r.run, { delivery: { ...(r.delivery || {}), askIntent: intent } }, now);
       try {
-        await deliverMessage(backend, r.backend, reask(r.run), intent.id, Boolean(r.delivery?.askIntent));
+        await deliverMessage(backend, r.backend, reask(r.run, planProblem), intent.id, Boolean(r.delivery?.askIntent));
       } catch (error) {
         const rejection = quotaRejection(r.provider, error, now, now, r.quotaRecoveries);
         if (!rejection) throw error;
@@ -181,10 +198,10 @@ export async function collect(engine, runs) {
         out.push({ run: r.run, to: "suspended", pool: rejection.pool });
         continue;
       }
-      transition(engine.dir, r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked, askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
+      transition(engine.dir, r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked, evidence: withEvidence(r, stale ? null : turn, now), askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
       out.push({ run: r.run, to: "running", reask: asks + 1 });
     } else {
-      transition(engine.dir, r.run, "no_report", { note: `no report: ${lastError}`, delivery: { ...(r.delivery || {}), checked, lastError } }, now);
+      transition(engine.dir, r.run, "no_report", { note: `no report: ${lastError}`, delivery: { ...(r.delivery || {}), checked, lastError, evidence: withEvidence(r, stale ? null : turn, now) } }, now);
       out.push({ run: r.run, to: "no_report", checked });
     }
   }
@@ -215,6 +232,50 @@ export async function verifierTimeouts(engine, runs) {
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
+// Why a verifier may not start on PR `prNumber` now (docs/architecture-v3 section 3), or null: { red: true, why } when
+// the head's checks failed (the implementer fixes them first; no verifier on that head), { why } while they run or while
+// the issue's implementer is in a turn (its handover is not final). A PR the snapshot does not show is left to admit().
+export function verifierHold(engine, snap, prNumber) {
+  const pr = snap?.prs?.find((p) => p.number === prNumber);
+  if (!pr) return null;
+  const head = String(pr.headRefOid ?? "").slice(0, 12);
+  const ci = ciState(pr);
+  if (ci === "red") return { red: true, why: `CI is red on head ${head}` };
+  if (ci === "pending") return { why: `CI is still running on head ${head}` };
+  const issue = engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null;
+  const turn = issue && engine.dir ? readBinding(engine.dir, issue)?.turn : null;
+  if (turn) return { why: `the implementer of #${issue} is in a ${turn.kind} turn` };
+  const gate = engine.dir ? reviewGate(engine.dir, prNumber, issue) : null;
+  if (gate) return { why: `reviewer gate: ${gate}` };
+  return null;
+}
+
+// A live verifier on a head whose checks turned red is stopped: its verdict could not merge that head, and the
+// implementer's ci-fix makes a new one. The agent is archived and the run cancelled.
+export async function stopRedVerifiers(engine, snap, runs) {
+  if (!snap) return [];
+  const now = engine.now();
+  const out = [];
+  for (const r of runs.filter((x) => x.role === "verifier" && [...ACTIVE_STATES, "suspended"].includes(x.state) && x.ref?.pr)) {
+    const pr = snap.prs.find((p) => p.number === r.ref.pr);
+    if (!pr || (r.targetHead && r.targetHead !== pr.headRefOid) || ciState(pr) !== "red") continue;
+    const reason = `CI is red on head ${String(pr.headRefOid).slice(0, 12)}`;
+    let note = `stopped by the engine: ${reason}`;
+    const backend = engine.backends?.[r.backend?.kind];
+    if (backend && hasHandle(r.backend)) {
+      try {
+        await backend.archive(r.backend);
+      } catch (e) {
+        note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
+      }
+    }
+    transition(engine.dir, r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+    appendEvent(engine.dir, { kind: "run.cancel", run: r.run, by: "engine", reason }, now);
+    out.push({ run: r.run, pr: r.ref.pr, reason });
+  }
+  return out;
+}
+
 // "Every PendingReview PR has a verdict for its head or a live verifier run": verifier jobs for the open, non-draft
 // PRs in PendingReview (the PR's label, or its agent issue's) that have neither. A PR is left alone when:
 //   - a verifier run for it is live or still being delivered (queued .. published);
@@ -232,9 +293,6 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     const issue = n ? (snap.issues || []).find((i) => i.number === n) : null;
     if (hasManualLabel(pr) || (issue && hasManualLabel(issue))) continue;
     if (!names(pr).includes("PendingReview") && !(issue && names(issue).includes("PendingReview"))) continue;
-    // A PR a lander is on is being merged: no new verifier (the lander's rebase pushes a new head).
-    if (runs.some((r) => r.role === "lander" && r.ref?.pr === pr.number && [...ACTIVE_STATES, ...OPEN_STATES].includes(r.state))) continue;
-    if (pending.some((j) => j.role === "lander" && j.pr === pr.number)) continue;
     const mine = runs.filter((r) => r.role === "verifier" && r.ref?.pr === pr.number);
     if (mine.some((r) => [...ACTIVE_STATES, ...OPEN_STATES].includes(r.state))) continue;
     if (mine.some((r) => r.result?.head === pr.headRefOid && COMPLETED.includes(r.result.status))) continue;
@@ -243,6 +301,7 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     if (latest?.routed?.next === "decision" && (!pr.headAt || String(latest.times?.admitted) > pr.headAt)) continue;
     const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
     if (verifiedFor(items, pr.headRefOid, engine.config)) continue;
+    if (verifierHold(engine, snap, pr.number)) continue;
     jobs.push({ role: "verifier", issue: n, pr: pr.number, cause: "pending-review" });
   }
   return jobs;

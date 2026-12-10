@@ -49,7 +49,6 @@ const CLASSIFIERS = [
   [/^git symbolic-ref( (-q|--quiet|--short))* \S+$/, "read"],
   [/^git push\b/, "push"],
   [/^git (add|commit|fetch|pull|merge|rebase|cherry-pick|stash|checkout|switch|reset|restore|rm|mv|branch|worktree|tag)\b/, "git"],
-  [/^gh pr merge\b/, "merge"],
   [/^gh (pr|issue) (view|list|diff|checks|status)\b/, "gh-read"],
   [/^gh (run (view|list)|repo view)\b/, "gh-read"],
   [/^gh api\b/, "gh-api"],

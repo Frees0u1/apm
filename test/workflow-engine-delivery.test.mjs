@@ -13,11 +13,13 @@ import { cliEngine } from "../workflow/lib/engine/cli.mjs";
 import { excludeOutbox, outboxDir, outboxReport, pendingReviewJobs, readOutbox, reask, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
 import { reportContract } from "../workflow/lib/engine/launcher.mjs";
 import { archiveAfterPublish, botGh, COMMENT_MAX, commentBody, makePublisher, targetOf } from "../workflow/lib/engine/publisher.mjs";
+import * as impl from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { PUBLISH_SIGNAL_AFTER, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 import { extractReport, reportSchema } from "../workflow/lib/report.mjs";
+import { planItem, planText } from "./plan-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -94,7 +96,7 @@ test("contract: the prompt carries the schema, the run id and the outbox; the re
 });
 
 test("collect: a report in the last message is taken first", async (t) => {
-  const s = setup(t, { issues: [{ number: 12, title: "x", body: "", labels: names(["PendingPick"]), items: [], complete: true }] });
+  const s = setup(t, { issues: [{ number: 12, title: "x", body: "", labels: names(["PendingPick"]), items: [planItem()], complete: true }] });
   const started = (await tick(s.engine)).started[0].run;
   assert.equal(s.mem.byRun(started).spec.prompt, "verify it", "the prompt is the launcher's (it carries the contract)");
   assert.equal(runs.readRun(s.dir, started).cwd, s.wt, "the worktree is recorded for the outbox");
@@ -128,7 +130,6 @@ test("collect: without a report in the last message the outbox file counts, befo
 
 test("collect: an outbox report of another run or role does not count; re-asked twice, then no_report with both sources (A5)", async (t) => {
   const s = setup(t);
-  s.engine.retryBudget = 0;
   const r = await verifierRun(s);
   fs.mkdirSync(path.dirname(outboxReport(s.wt, r.run)), { recursive: true });
   fs.writeFileSync(outboxReport(s.wt, r.run), report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: "someone-else" }));
@@ -244,7 +245,7 @@ test("publisher: only a trusted comment naming the run counts as already posted"
   assert.equal((await makePublisher({ config, gh, backends: {} })(run)).comment, "already posted");
 });
 
-test("publisher: the outbox folder is removed once the agent is archived, kept when it is not", async (t) => {
+test("publisher: the outbox folder is removed once the agent is archived, kept when it is not; an implementer stays bound", async (t) => {
   const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
   t.after(() => fs.rmSync(wt, { recursive: true, force: true }));
   const mem = memoryBackend();
@@ -253,12 +254,18 @@ test("publisher: the outbox folder is removed once the agent is archived, kept w
     fs.mkdirSync(outboxDir(wt, run), { recursive: true });
     fs.writeFileSync(path.join(outboxDir(wt, run), "shot.png"), "x");
     const handle = mem.create({ labels: { "apm.run": run }, idempotencyKey: run });
-    return { run, role: "implementer", ref: { issue: 12, pr: 30 }, cwd: wt, backend: handle, result: extractReport(block(r)).report, delivery: { text: block(r) } };
+    const text = (r.role === "planner" && r.status === "planned" ? planText() : "") + block(r);
+    return { run, role: r.role, ref: { issue: 12, pr: r.pr ?? null }, cwd: wt, backend: handle, result: extractReport(block(r)).report, delivery: { text } };
   };
-  assert.equal((await pub(make("i1", { role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" }))).archived, true);
+  assert.equal((await pub(make("p1", { role: "planner", issue: 12, pr: null, status: "planned", next: "dispatch" }))).archived, true);
+  assert.equal(fs.existsSync(outboxDir(wt, "p1")), false);
+  assert.equal((await pub(make("p2", { role: "planner", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }))).archived, false);
+  assert.equal(fs.existsSync(outboxDir(wt, "p2")), true, "the maintainer may still look at it");
+  // The implementer session stays bound to its issue: never archived by the publisher; its run's outbox goes.
+  const i1 = make("i1", { role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" });
+  assert.equal((await pub(i1)).archived, false);
+  assert.equal(mem.status(i1.backend).archived, false);
   assert.equal(fs.existsSync(outboxDir(wt, "i1")), false);
-  assert.equal((await pub(make("i2", { role: "implementer", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which API?" }))).archived, false);
-  assert.equal(fs.existsSync(outboxDir(wt, "i2")), true, "the maintainer may still look at it");
 });
 
 test("publish: a run that keeps failing to publish raises one run signal and keeps being retried", async (t) => {
@@ -314,9 +321,10 @@ test("publisher: target, archive policy, trimming and the bot identity", async (
   assert.equal(targetOf({ ref: { issue: 12, pr: null }, result: { pr: null } }), 12);
   assert.equal(targetOf({ ref: { issue: null, pr: null }, result: { issue: null, pr: null } }), null);
   assert.equal(archiveAfterPublish("verifier", "needs-user"), true);
-  assert.equal(archiveAfterPublish("implementer", "awaiting-approval"), true);
-  assert.equal(archiveAfterPublish("implementer", "needs-user"), false);
-  assert.equal(archiveAfterPublish("implementer", "failed"), false);
+  assert.equal(archiveAfterPublish("implementer", "awaiting-approval"), false, "the bound implementer stays until the issue closes");
+  assert.equal(archiveAfterPublish("planner", "planned"), true);
+  assert.equal(archiveAfterPublish("planner", "needs-user"), false);
+  assert.equal(archiveAfterPublish("planner", "failed"), false);
 
   const long = `${"x".repeat(COMMENT_MAX * 2)}\n\n${block({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" })}`;
   const body = commentBody(long, { ...extractReport(long).report, run: "r1" });
@@ -337,7 +345,7 @@ test("publisher: target, archive policy, trimming and the bot identity", async (
   assert.equal(typeof e.publisher, "function");
 });
 
-test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and lost, then opens a maintainer-only agent-create decision", async (t) => {
+test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and lost, then stalls for the maintainer", async (t) => {
   const s = setup(t);
   s.engine.config = { ...config, verifier: { timeoutMinutes: 5 } };
   const r = await verifierRun(s);
@@ -350,8 +358,8 @@ test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and 
   assert.equal(got.state, "lost");
   assert.equal(got.note, "timed out after 5 min");
   assert.equal(s.mem.byRun(r.run).archived, true);
-  assert.equal(got.routed.next, "decision");
-  assert.equal(s.mem.agents.size, 1, "no replacement verifier created without maintainer approval");
+  assert.equal(got.routed.next, "stall");
+  assert.deepEqual(t1.started, [], "no new verifier agent without the maintainer");
   // Other roles have no such timeout; the default is 20 minutes.
   s.engine.config = config;
   const v2 = await verifierRun(s, "v2");
@@ -426,20 +434,41 @@ test("publisher: an implementer's needs-user or failed moves its open issue to B
   await pub(run(172, "needs-user"));
   await pub(run(173, "failed"));
   await pub({ ...run(171, "needs-user", "verifier"), run: "v171" });
-  // A lander's escalate leaves the open issue unblocked (the engine queues an escalated lander instead).
-  const esc = await pub({ run: "l171esc", role: "lander", ref: { issue: 171, pr: 30 }, result: { v: 1, role: "lander", issue: 171, pr: 30, status: "escalate", next: "escalate", summary: "7 conflicted files", needs: null }, delivery: { text: "" } });
-  assert.equal(esc.published, true);
-  assert.equal(esc.state, undefined);
-  assert.equal(moved.length, 1, "already Blocked, closed, verifier, or lander escalate: no move");
+  assert.equal(moved.length, 1, "already Blocked, closed, or a verifier: no move");
 });
 
-test("pending review: no verifier starts on a PR a lander is merging or queued to land (live acceptance)", async () => {
-  const { pendingReviewJobs } = await import("../workflow/lib/engine/delivery.mjs");
-  const snap = { issues: [{ number: 5, labels: [{ name: "PendingReview" }] }], prs: [{ number: 9, headRefName: "agent/issue-5", headRefOid: "abc", labels: [{ name: "PendingReview" }], comments: [] }] };
-  const engine = { config: { branchPrefix: "agent/issue-" } };
-  assert.equal(pendingReviewJobs(engine, snap, []).length, 1);
-  assert.equal(pendingReviewJobs(engine, snap, [{ role: "lander", ref: { pr: 9 }, state: "running" }]).length, 0);
-  assert.equal(pendingReviewJobs(engine, snap, [], [{ role: "lander", pr: 9, escalated: true }]).length, 0);
+test("pending review: a verifier starts only on a green head whose implementer handed over; red CI stops a live one (section 3)", async (t) => {
+  const { pendingReviewJobs, stopRedVerifiers, verifierHold } = await import("../workflow/lib/engine/delivery.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-ci-gate-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const check = (conclusion, status = "COMPLETED") => ({ __typename: "CheckRun", name: "test", status, conclusion });
+  const prOf = (checks) => ({ number: 9, headRefName: "agent/issue-5", headRefOid: "a".repeat(40), labels: [{ name: "PendingReview" }], comments: [], statusCheckRollup: checks });
+  const snapOf = (checks) => ({ issues: [{ number: 5, labels: [{ name: "PendingReview" }] }], prs: [prOf(checks)] });
+  const archived = [];
+  const engine = { dir, config: { branchPrefix: "agent/issue-" }, now: () => Date.parse("2026-12-06T10:00:00Z"), backends: { memory: { archive: async (h) => archived.push(h.agentId) } } };
+  // Green (or no checks at all): a verifier job.
+  assert.equal(pendingReviewJobs(engine, snapOf([check("SUCCESS")]), []).length, 1);
+  assert.equal(pendingReviewJobs(engine, snapOf([]), []).length, 1);
+  // Pending: it waits. Red: no verifier on that head; the implementer's ci-fix comes first.
+  assert.deepEqual(pendingReviewJobs(engine, snapOf([check(null, "IN_PROGRESS")]), []), []);
+  assert.match(verifierHold(engine, snapOf([check(null, "IN_PROGRESS")]), 9).why, /CI is still running/);
+  assert.deepEqual(pendingReviewJobs(engine, snapOf([check("FAILURE")]), []), []);
+  assert.equal(verifierHold(engine, snapOf([check("FAILURE")]), 9).red, true);
+  // The issue's implementer is mid-turn: its handover is not final, no verifier yet.
+  impl.bindAgent(dir, 5, { agent: { kind: "memory", agentId: "i5" } }, "test", engine.now());
+  impl.beginTurn(dir, 5, { run: "t1", kind: "revise", head: null, events: [] }, engine.now());
+  assert.match(verifierHold(engine, snapOf([check("SUCCESS")]), 9).why, /in a revise turn/);
+  assert.deepEqual(pendingReviewJobs(engine, snapOf([check("SUCCESS")]), []), []);
+  // A live verifier on a head that turned red is cancelled and its agent archived; one on a green head is left alone.
+  const live = runs.newRun({ repo: "acme/widgets", issue: 5, pr: 9, role: "verifier", startedBy: { kind: "engine" }, backend: { kind: "memory" } }, engine.now());
+  runs.createRun(dir, live, engine.now());
+  runs.transition(dir, live.run, "starting", {}, engine.now());
+  runs.updateRun(dir, live.run, { state: "running", backend: { kind: "memory", agentId: "v9" }, targetHead: "a".repeat(40) }, engine.now());
+  assert.deepEqual(await stopRedVerifiers(engine, snapOf([check("SUCCESS")]), runs.listRuns(dir)), []);
+  const out = await stopRedVerifiers(engine, snapOf([check("FAILURE")]), runs.listRuns(dir));
+  assert.deepEqual(out.map((o) => o.run), [live.run]);
+  assert.equal(runs.readRun(dir, live.run).state, "cancelled");
+  assert.deepEqual(archived, ["v9"]);
 });
 
 test("collect: AGY assistant-turn quota banner with idle status and null backend errors suspends immediately (#189)", async (t) => {
@@ -454,8 +483,7 @@ test("collect: AGY assistant-turn quota banner with idle status and null backend
   assert.equal(saved.state, "suspended");
   assert.equal(saved.delivery?.asks ?? 0, 0);
   assert.equal(s.mem.sent.length, 0);
-  assert.equal(saved.suspension?.autoResume, true);
-  assert.equal(saved.suspension?.decisionId, undefined);
+  assert.equal(saved.note, "queued: quota on agy:gemini", "a wait in place, no decision");
 });
 
 test("collect: quota-induced failed report is intercepted as suspended rather than published as Blocked (#196)", async (t) => {

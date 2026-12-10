@@ -171,13 +171,13 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 **会话恢复**（禁止"不读状态就从零开始"）：
 
 1. 原会话还在：直接发送；权限模式变了，就用 `set_agent_mode` 改过来，不再因此拒绝复用。
-2. 原会话没了：用 `forkContext` 交接给**同一个模型**，自动进行。
-3. 无法 fork：用同一个模型新开会话，靠上面"先读 GitHub"那条规则补上进度，自动进行，并记录 `run.handoff {context:"github"}`。
+2. 原会话没了：记为卡点，由维护者确认（`retry`，"在同一模型上替换会话"）后，用 `forkContext` 交接给**同一个模型**。替换就是新建 agent，引擎不会自己做（2026-12-10 维护者决定）。
+3. 无法 fork：确认后用同一个模型新开会话，靠上面"先读 GitHub"那条规则补上进度，并记录 `run.handoff {context:"github"}`。
 4. 换模型（例如长时间没有配额）：overseer 给建议，维护者确认。
 
 **模型固定**：issue 用开工时的模型做到底，profile 的改动只影响新 issue。**profile-mismatch 这类决策因此不再存在。**
 
-**配额不足**：原地挂起，配额恢复后自动继续，不开决策。挂起超过 `quota.handoffAfter` 时，记为卡点交给 overseer。
+**配额不足**：原地挂起，配额恢复后自动继续，不管等多久都不记卡点、不开决策（一个 provider 可能一周后才恢复）。要换到有配额的模型，只能由维护者在看板上对这个 run 点 Hand off（或 `apm-flow engine handoff <run> [--to <provider>]`）：implementer 的 issue 改绑到所选 provider，下一轮在那里继续；其他角色的 run 取消，在所选 provider 上新起一个。引擎和 overseer 都不会自己交接。
 
 **拿不到报告**：只对同一个会话追问，最多 2 次，之后记为卡点。**永远不会因为没交报告就新建 agent。**
 
@@ -238,7 +238,7 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 - 每个仓库一个，模型固定。配额不足时排队等待，不换人；只有 agent 确实不存在了才用 fork 交接。
 - **卡点事实**由引擎在每个 tick 确定性地计算，写入 `stalls.json`：
   - 某一轮长时间没有进展；
-  - 配额挂起过久；
+  - 配额挂起过久（只提醒你何时恢复、可以在看板上 Hand off，不开决策）；
   - issue 状态 N 小时没变；
   - 决策或权限请求超时没人处理；
   - CI 红了但 Implementer 没有在跑；
@@ -255,7 +255,7 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 
 - **只剩两类**：
   - `implementer-handoff`：要换模型。
-  - `stalled`：重试次数用完。
+  - `stalled`：重试次数用完。选项：`retry`（同一会话或合并再试）、`fresh`（同模型新开会话，读 GitHub 而不带旧对话，旧会话归档）、`hold`（暂停）、`drop`（放弃：取消 run、释放会话、关闭 PR 保留分支、issue 回 Triage）。overseer 只能答同一会话或合并的 `retry` 和 `hold`；会新建 agent 的选项（reviewer、verifier、planner、孤儿 issue 的 `retry`，以及 `fresh`）和 `drop` 只能由维护者确认，overseer 可以建议。预算内的那一次自动重跑保留。
 
   needs-user 不算决策，走 Blocked，由 overseer 向维护者说明。
 - **删除的决策**：no_report 重试、配额选择、profile-mismatch、escalate、为 lander 或 verifier 新建 agent 的审批。
@@ -268,7 +268,7 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 
 1. **先记意图，再做副作用**：建会话、发消息、合并之前，先把意图写盘。重启后按意图继续，利用幂等键避免重复执行。
 2. **外部故障只是等待**：GitHub 限流、Paseo 断连、配额不足都是等待状态，恢复后自动继续，不算失败，也不开决策。
-3. **失败分三级**：自动重试，最多 N 次，带退避；重试仍失败就记为卡点，交给 overseer 说明；需要换模型或放弃时才问维护者。不会有静默失败，也不会自动丢弃已经做完的工作。
+3. **失败不自动新建 agent**（2026-12-10 维护者决定，先把问题暴露出来）：verifier、planner、reviewer 的 run 丢失、没有报告或失败，以及 implementer 会话没了，都立即记为卡点；重新起 run 或替换会话只能由维护者确认，overseer 可以建议。同一会话内的补救照旧：没交报告时追问两次，会话还在时把丢失的一轮再发给它。每个卡点都附上 run 留下的证据（每轮从发出到结束的秒数、最后一条消息的开头、后端错误），用来分辨是 provider 的问题（没被识别的额度墙、崩溃）还是任务本身的问题。不会有静默失败，也不会自动丢弃已经做完的工作。
 4. **结果按 head 生效**：旧 head 的结果不触发动作。这样不会被迟到的结果打乱，重启后也不会重复处理。
 5. **Implementer 串行处理，事件合并**：同一时间只跑一轮，不会收到互相矛盾的指令。
 6. **不会陷入无限循环**：
@@ -294,7 +294,7 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 |---|---|---|
 | 往工作区外写临时文件 | 43 个测试文件和 `test/setup.mjs` 使用 `os.tmpdir()` | `setup.mjs` 把 `TMPDIR` 指向 `<worktree>/.apm/tmp/test-<pid>`，测试代码本身不用改 |
 | 依赖全局 git 配置 | 23 个测试会启动 git 子进程 | `setup.mjs` 设置 `GIT_CONFIG_GLOBAL`（指向临时文件）、`GIT_CONFIG_NOSYSTEM`，以及作者相关的环境变量 |
-| 监听本地端口 | `webhook.test.ts` | 改为监听 `127.0.0.1:0`。如果 muse 的受限网络连回环都不允许，就在 implement 策略里明确放行回环，而不是跳过测试 |
+| 监听本地端口 | `webhook.test.ts` | 注入 `createServer`，测试用假服务器，不开真实端口（#279）。规则：测试不碰端口、socket 和网络；做不到隔离就不写这个测试 |
 | 测试被策略禁止 | `policy.mjs:51` | 见上面的"权限改动" |
 
 **验收标准**：每个 implementer provider 在 headless 模式下，于 worktree 内跑完 `npm run typecheck` 和 `npm test`，`events.jsonl` 中没有出现权限请求。
@@ -360,20 +360,39 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 
 本方案落地后会过时的 issue：#224、#262、#229、#249 和 #250 的大部分、#272。
 
-## 18. 重启后迁移（待讨论）
+## 18. 重启后迁移
 
-不提供 `migrate` 命令。升级后引擎的第一个 tick 执行 `upgradeState()`：先读 `state.json` 中的版本，按条目幂等迁移，完成后由 overseer 汇报结果。草案要点如下，最后单独讨论：
+不提供 `migrate` 命令。升级后重启引擎即可：加载配置时先清理本机 profile，引擎的第一个 tick 再升级状态目录（`state.json` 记 `{ v: 3 }`，之后跳过），变更列表作为 `upgraded` 事实进入 overseer 的 watch，由它汇报。规格见 `workflow/spec/engine.md` 的 "Upgrade on restart"。
 
-- 运行中的 lander 直接归档并取消。依靠 `--match-head-commit`，这样做不会合错。
-- 每个进行中的 issue：找到最新且仍然存活的 implementer 会话并绑定；没有存活的，就按第 5 节的恢复顺序处理。
-- 挂起的 run 转为等待配额；等待新建 agent 审批的 run 改为由绑定的 Implementer 处理。
-- 已删除类别的未处理决策标为 `superseded`；仍需要人处理的，由 v3 的规则重新开出来。
-- 已经开工的 issue 不受计划准入约束，评审要求按默认值。
-- 删除本机 profile 中已移除的配置项。历史 run 和 GitHub 状态不动。
+### 18.1 本机现状（2026-12-10 盘点）
+
+| 状态 | Frees0u1-apm（与 paseo-apm 同一目录） | Frees0u1-job-manager |
+|---|---|---|
+| run 记录 | 258 个 | 20 个 |
+| 未结束的 lander run | 15 个（no_report 9、lost 4、failed 2），全部已 routed；另有 1 个已 cancelled 但未 routed | 4 个 failed，已 routed |
+| 挂起的 run | implementer #154 一个（suspended，没有 v3 绑定） | 无 |
+| 未处理的决策 | 0 | 0 |
+| `merge-lock.json` | PR #260 的过期锁（12-08） | 空 |
+| profile | 6 个，其中 5 个含 lander 键；`permissions.yml` 有 3 条 lander 授权 | — |
+
+另外：状态根目录里有测试留下的目录（`local-apm-*`、`acme-widgets`、`octo-repo`），来自没有测试沙箱的旧版本测试；v3 的测试已不再写这里。
+
+### 18.2 做法（已实现）
+
+1. **配置**（`workflow/lib/config/upgrade.mjs`，每次加载配置时运行，幂等）：删除 v3 不再接受的 map 键（`lander` 角色和 `land` 策略：`dispatch.roles/capacity.lander`、`providers.<p>.roles.lander`、`providers.<p>.pools.<pool>.roles.lander`、`permissions.rules.lander`）和 `permissions.agentCreation`，以及 `permissions.yml` 里 lander 的授权。改动的文件旁留备份（`.bak-<时间>`），每处改动记 `profile.upgrade` 事件。删除会破坏文件时（别处仍引用的锚点）不动，报告出来由你手改。
+2. **lander run**：已 routed 的不动；未 routed 的标为 routed，未结束的同时改成 `cancelled`（"lander removed in v3"）。
+3. **implementer 绑定**：有未结束 implementer run（活跃或挂起）却没有绑定的 issue，用最新那个 run 的 agent、provider、model、thinking、worktree 建绑定，`since` 取 run 的准入时间，该 run 成为当前 turn。挂起的 run 原地等配额，恢复后继续；去掉 v2 的 profile-mismatch 暂停标记。#154 按此沿用挂起的 run。
+4. **已开 PR 但没有绑定的 issue**：不预先建绑定，下一个事件到来时按正常流程绑定。
+5. **决策**：已删除类别的未处理决策标 `dismissed`；仍有卡点的由 v3 重新开出。
+6. **文件清理**：删除 `merge-lock.json`；`awaiting_approval` 的 run 改回 `queued`。
+7. **汇报**：状态升级的变更（含第 1 步的 profile 清理）记一条 `upgrade` 事件，watch 据此出一个 `upgraded` 事实（保留一天），叫醒 overseer 汇报。没有任何变更（新仓库）时不出事实。
+8. **不动**：历史 run、events、GitHub 上的标签和评论。
+9. **测试残留目录**：不自动删，也不加 doctor 检查；由你手动清一次。
+
+在本机状态和 profile 的副本上试跑的结果：6 个 profile 全部通过 v3 校验；#154 绑定到挂起的 run 3983cb656d62；关闭 1 个未 routed 的 lander run；删除 PR #260 的过期锁；移除 3 条 lander 授权。#154 升级后继续原地等配额；要换模型就在看板上对它点 Hand off。
 
 ## 19. 未决问题
 
 1. `review.criticalPaths` 的初始范围（建议：`workflow/lib/engine/**`、`workflow/lib/permissions.mjs`、`workflow/lib/rules.mjs`、`shared/config-schema.mjs`）。
-2. 第 11 节中各重试和轮数上限的初始值（建议：重试 2 次；verifier fail、ci-fix、sync-main 各 3 次；每个 issue 总轮数 15；配额挂起 6 小时后上报）。
+2. 第 11 节中各重试和轮数上限的初始值（建议：重试 2 次；verifier fail、ci-fix、sync-main 各 3 次；每个 issue 总轮数 15）。
 3. `dispatch.maxOpenIssues` 的默认值（建议：implementer 并发容量的 2 倍）。
-4. 重启后迁移（第 18 节）。

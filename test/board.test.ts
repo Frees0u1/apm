@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { acceptRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, queuedReason, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
+import { acceptRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
 import { BLOCKED_TEMPLATE, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
 import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkFlow.ts";
 import { parseLegacy } from "../server/config.ts";
@@ -435,16 +435,6 @@ test("Tasks moves follow the state machine in workflow/spec/states.md", () => {
   assert.equal(canMoveTo("Triage", "PendingDesign", ["Triage", "PendingDesign"]), true); // no Working: its own column
 });
 
-test("queuedReason: another PR's fresh merge lock on the same base queues an approved PR; its own, a stale one, another base's and none do not", () => {
-  const now = Date.parse("2026-12-06T12:00:00Z");
-  const lock = { pr: 7, base: "main", since: "2026-12-06T11:30:00Z", seen: "2026-12-06T11:59:00Z" };
-  assert.equal(queuedReason([lock], 9, "main", now), "PR #7 is landing");
-  assert.equal(queuedReason([lock], 7, "main", now), null);
-  assert.equal(queuedReason([lock], 9, "release-1", now), null);
-  assert.equal(queuedReason([{ ...lock, seen: "2026-12-06T08:00:00Z" }], 9, "main", now), null);
-  assert.equal(queuedReason([], 9, "main", now), null);
-});
-
 test("a PR whose issue is blocked is not Pending merge once Blocked is among its states", () => {
   const approved = [{ author: { login: "me" }, state: "APPROVED" }];
   assert.equal(prColumn({ isDraft: false, states: ["PendingReview"], reviews: approved }, "me"), "merge");
@@ -475,6 +465,9 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
       attention: 0,
       queue: 0,
       promotions: [],
+      narrative: null,
+      watch: { at: null, digest: null, facts: [] },
+      models: [],
     },
     pauses: [],
     overrides: [],
@@ -544,7 +537,7 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
   // Blocked: Answer when blocker comment, decision, or permission waits; otherwise Ready.
   const blocker = { body: "**Needed**\nChoose A or B", author: "apm-bot", createdAt: "2026-12-06T11:00:00Z", url: "https://github.com/acme/widgets/issues/191#issuecomment-1" };
   assert.deepEqual(issuePrimaryAction(issue("Blocked", { blocker }), K, engine()), { kind: "answer", label: "Answer", target: "blocked" });
-  const decisionInbox: Inbox = { ...emptyInbox, decisions: [{ id: "d1", question: "Split?", options: [{ id: "A", label: "Yes" }], ref: { issue: 191 }, run: "r1", at: "2026-12-06T11:00:00Z" }] };
+  const decisionInbox: Inbox = { ...emptyInbox, decisions: [{ id: "d1", kind: "stalled", question: "Split?", facts: null, options: [{ id: "retry", label: "Retry", effect: "runs again" }], ref: { issue: 191 }, run: "r1", at: "2026-12-06T11:00:00Z", maintainerOnly: false, recommendation: null }] };
   assert.deepEqual(issuePrimaryAction(issue("Blocked"), K, engine({ inbox: decisionInbox })), { kind: "answer", label: "Answer", target: "apm" });
   const permInbox: Inbox = { ...emptyInbox, permissions: [{ run: "r1", request: "req1", role: "implementer", provider: "claude", model: null, ref: { issue: 191 }, agentId: "a1", subject: "git push", rule: "ask", pattern: null, at: "2026-12-06T11:00:00Z" }] };
   assert.deepEqual(issuePrimaryAction(issue("Blocked"), K, engine({ inbox: permInbox })), { kind: "answer", label: "Answer", target: "apm" });
@@ -561,7 +554,7 @@ test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row l
     repo: "acme/widgets", number: 10, title: "PR", url: "https://github.com/acme/widgets/pull/10", author: "bot",
     column: "review", draft: false, changes: false, verdict: "pass", checks: "pass", state: "PendingReview",
     blocked: false, headSha: "abc1234", updatedAt: "2026-12-06T12:00:00Z", mine: false, selfApprove: null,
-    issues: [191], blocker: null, queued: null, agents: [], manual: false, ...over,
+    issues: [191], blocker: null, progress: null, agents: [], manual: false, ...over,
   });
   const draftPr = mkPr({ number: 11, draft: true, state: "PendingDesign" });
   const reviewPr = mkPr({ number: 12, draft: false, column: "review" });

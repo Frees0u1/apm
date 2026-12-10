@@ -11,7 +11,7 @@ npm test                       # board and kit tests
 node bin/apm-flow.mjs lint     # skills and agents; `npm run lint:skills` runs the same check
 ```
 
-People working here run the commands above. In-flow APM agents skip them: they push and GitHub CI judges on the PR.
+People working here run the commands above. Of the in-flow APM agents only the implementer does, in its worktree: the typecheck and the related tests before each push, the full suite before each handover. Every other role reads GitHub CI on the PR. `test/setup.mjs` points temporary files at a fresh `.apm/tmp/test-*` folder and gives git an empty config of its own, so no test writes outside the checkout or depends on the machine's git setup. No test opens a real port or socket or reaches the network: inject the boundary and fake it (the webhook tests pass a fake `createServer`). What cannot be faked gets no test.
 
 Board: `paseo plugin install ./`, then `paseo plugin reload apm` after edits. Kit: run `node bin/apm-flow.mjs <command>` in any checkout, or `npm install -g .` to get `apm-flow` on your PATH.
 
@@ -34,7 +34,7 @@ Skills and the verifier agent are installed into other people's agents. Users pi
 2. Keep the wording provider-neutral. Use `[<agent>]`, never a literal prefix, and put provider details into the adapter table in `workflow/lib/providers.mjs`.
 3. If the change touches the protocol (states, markers, signals, the report envelope, the routing table), change `workflow/spec/` and the code constants in the same pull request. The routing table in the overseer skill and in `workflow/spec/report.md` is generated: paste `routingTable()` from `workflow/lib/report.mjs`, and regenerate `workflow/spec/report.schema.json` from `reportSchema()`. Tests fail until both match.
 4. Mention every new `apm-flow` command in `CLI_COMMANDS` (`workflow/lib/lint.mjs`) and the help text.
-5. Run `node bin/apm-flow.mjs lint` and `npm test` (people; in-flow agents push and let CI judge).
+5. Run `node bin/apm-flow.mjs lint` and `npm test` (people and the in-flow implementer; other agents read CI).
 6. Try it: `apm-flow skills install --provider <name> --scope project` in a scratch repository, then `apm-flow doctor`.
 7. Update the relevant page in `docs/` and `workflow/spec/` for anything a user sees (commands, flags, config keys, skill behavior, the workflow, CI, install, release) in the same pull request.
 

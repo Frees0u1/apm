@@ -23,7 +23,7 @@ paseo plugin install ./     # the board, from this directory
 paseo plugin reload apm     # after edits
 ```
 
-People working here run the commands above. In-flow APM agents skip the test, typecheck and lint runs: they push and GitHub CI judges on the PR.
+People working here run the commands above. Of the in-flow APM agents only the implementer does, in its worktree (typecheck and related tests before each push, the full suite before each handover); every other role reads GitHub CI on the PR. `test/setup.mjs` keeps the suite sandbox-safe: temporary files under a fresh `.apm/tmp/test-*` folder, an empty git config of its own, and fresh APM config and state homes ([permissions.md](../workflow/spec/permissions.md) section 1a).
 
 Layout:
 
@@ -40,7 +40,7 @@ CI runs typecheck, tests, lint, and a Git-source board install check (`.github/s
 
 **CI prereleases.** Once typecheck, tests, lint and the Git-source install check pass on an ordinary merge to `main`, CI publishes a GitHub prerelease tagged `vX.Y.Z.<github.run_number>.<short-hash>` using the merged commit’s `package.json` version. For example, `v1.2.4.128.0211f54` includes the npm archive `apm-1.2.4-ci.128.g0211f54.tgz`. Download the archive from the release and run `npm install -g <archive>` for the CLI, or install the board from Git with `paseo plugin install git:<owner>/apm --ref <tag>`. Rerunning the original CI run keeps the same tag and resumes any draft. Local packing with `node scripts/pack-main.mjs` still uses the commit count when there is no CI run number, as `<base>-<count>.<short hash>` (for example `0.7.1-31.68ec121`).
 
-**Formal version selection.** Start from `0.6.0` and take the next patch in the latest released series by default. Reserve a minor bump for substantial changes. The GitHub repository owner approves the release PR with the exact review body `/release-minor X.Y.0`. PR CI checks the version sequence, and the Release workflow checks the owner’s authorization. A major bump requires changing the [release policy](../workflow/spec/landing.md#5-formal-releases).
+**Formal version selection.** Start from `0.6.0` and take the next patch in the latest released series by default. Reserve a minor bump for substantial changes. The GitHub repository owner approves the release PR with the exact review body `/release-minor X.Y.0`. PR CI checks the version sequence, and the Release workflow checks the owner’s authorization. A major bump requires changing the [release policy](../workflow/spec/merge.md#5-formal-releases).
 
 **Formal release.** Bump the npm version and summarize notable changes since the last formal release under `## [<version>] - <date>` in `CHANGELOG.md`. When the PR merges, the Release workflow verifies the resolved release commit installs from Git and reaches `running` in a throwaway Paseo daemon. It then tags `v<version>` and publishes a GitHub Release with that section. Install the CLI with `npm i -g github:<owner>/apm#v<version>` or the board with `paseo plugin install git:<owner>/apm --ref v<version>`. Never tag by hand. See [Contributing](../CONTRIBUTING.md#release).
 

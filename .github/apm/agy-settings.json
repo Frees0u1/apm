@@ -1,12 +1,12 @@
 {
   "$comment": [
     "This repository's additions to the kit's agy rules. The kit's rules are generated from the role policies and the command manifest (workflow/lib/policy.mjs, `apm-flow permissions policy <role> --provider agy`); this file only adds groups and the groups each role gets on top of the kit's. It never names an apm-flow command and never redefines a kit group: apm-flow doctor refuses both.",
-    "In-flow agents run no tests or checks: GitHub CI runs them. This file grants no role any check commands.",
+    "The kit gives the implementer its local checks (the test group); every other role reads CI. This file grants no role any further check commands.",
     "Rules are action(target); placeholders ({repo}, {worktree}, {state}, {skills}, {gitdir}, {gitcommon}, {test}, {setup}) are filled in on each machine."
   ],
   "groups": {
     "review": {
-      "description": "NOT given to any role by default; adding it is the maintainer's decision. It lets implementers and landers start the round-two reviewers apm-flow review plan returns (headless agy, claude or codex). These rules match by words from the start, so they also allow each CLI's flags that skip its own permission checks: a run that has this group can leave these rules entirely.",
+      "description": "NOT given to any role by default; adding it is the maintainer's decision. It lets implementers start the round-two reviewers apm-flow review plan returns (headless agy, claude or codex). These rules match by words from the start, so they also allow each CLI's flags that skip its own permission checks: a run that has this group can leave these rules entirely.",
       "allow": [
         "command(agy -p)",
         "command(claude -p)",

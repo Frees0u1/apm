@@ -53,12 +53,11 @@ test("error text drops the RPC transport wrapper", () => {
   assert.equal(errorText("Plain reason"), "Plain reason");
 });
 
-test("stageOf: a blocked PR waits on the maintainer, an approved PR behind another landing is queued", () => {
-  const pr = { column: "working", draft: false, state: "Blocked", blocked: true, queued: null } as const;
+test("stageOf: a blocked PR waits on the maintainer; an approved PR has no stage (the engine merges it)", () => {
+  const pr = { column: "working", draft: false, state: "Blocked", blocked: true } as const;
   assert.equal(stageOf(pr), "Waiting on maintainer");
   assert.equal(stageOf({ ...pr, state: "Working", blocked: false }), "Coding");
   assert.equal(stageOf({ ...pr, column: "merge", state: "PendingReview", blocked: false }), null);
-  assert.equal(stageOf({ ...pr, column: "merge", blocked: false, queued: "PR #7 is landing" }), "Queued: PR #7 is landing");
   assert.equal(stageOf({ ...pr, column: "review", blocked: false, state: "PendingReview" }), "Code review");
 });
 
