@@ -33,7 +33,7 @@ Run `apm-flow doctor --offline`. If it exits non-zero, stop and end with a `need
 - Never commit `.github/apm.yml`: it is the maintainer's own git-ignored file. A setting the whole repository shares goes in `.github/apm.example.yml`; a personal one is not an issue for a PR.
 - Follow the repository's own `AGENTS.md` (or equivalent): code style, tests, release steps, and what only people may do.
 - Keep issue state labels exact: add the new state and remove the old one in the same step. For PRs use `apm-flow pr-label <pr> <state|none>`; it also clears a `Verdict:Pass` or `Verdict:Fail` label that a push made stale. Never set or remove verdict labels yourself: the workflow sets them from the verifier's report.
-- When the work turns out more than twice as large as the issue suggests, open a PR for the part that can merge on its own. File the rest as new issues with `PendingPick`, the same `Priority:*`, and dependencies written as `Depends on #<n>` (a planner plans each before an implementer starts). Set each new issue's native type with `gh api -X PATCH repos/{owner}/{repo}/issues/<new> -f type=<Bug|Feature|Task>` when the repository uses types, then hand back `split`.
+- When the work turns out more than twice as large as the issue suggests, open a PR for the part that can merge on its own. File the rest as new issues in `Triage`, with the same `Priority:*` and dependencies written as `Depends on #<n>`: the maintainer approves each follow-up by moving it to `Backlog` or `PendingPick`, and a planner plans it before an implementer starts. Set each new issue's native type with `gh api -X PATCH repos/{owner}/{repo}/issues/<new> -f type=<Bug|Feature|Task>` when the repository uses types, then hand back `split`.
 
 ## Turns
 
