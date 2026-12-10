@@ -1,4 +1,4 @@
-// One engine tick (03 section 3.5): snapshot -> reconcile -> collect -> route -> fill -> signals -> health.
+// One engine tick: snapshot -> reconcile -> collect -> route -> fill -> signals -> health.
 // Deterministic code with no LLM context. Every step catches its own error, so one failing step never stops the
 // others, and the health record says what failed.
 //
@@ -68,7 +68,7 @@ const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.
 // A fresh run of the same role and target (a retry): admission picks its provider.
 const jobOf = (r, extra = {}) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, ...extra });
 
-// 2. Reconcile: list every backend's agents by label and compare with the registry. Events are hints only (spike S1).
+// 2. Reconcile: list every backend's agents by label and compare with the registry. Events are hints only.
 export async function reconcile(engine, runs) {
   const now = engine.now();
   const out = [];
@@ -216,7 +216,7 @@ export async function publish(engine, runs) {
 }
 
 // A Working issue on GitHub that no implementer or planner run of the registry covers (a v1 orphan, such as #88 or
-// #109 when v2 was installed, or a label set by hand) is adopted as one lost implementer run (A12). It is never retried
+// #109 when v2 was installed, or a label set by hand) is adopted as one lost implementer run. It is never retried
 // by itself: routing puts it to the overseer as a decision, because the work may no longer be wanted. Returns the runs.
 export function adoptOrphans(engine, snap, runsList) {
   if (!snap) return [];
@@ -681,7 +681,7 @@ async function createAgent(engine, run, backend, built) {
 const PR_ROLES = ["verifier", "reviewer"];
 // A queued job (a retry, or any job queued before the snapshot) whose issue or PR is still missing from a snapshot taken
 // this long after it was queued is dropped: the work was closed meanwhile (a verifier queued for a PR that has merged), or
-// it is a migrated v1 run of closed work (A12). Until then it waits, so a snapshot that lags behind GitHub drops nothing.
+// it is a migrated v1 run of closed work. Until then it waits, so a snapshot that lags behind GitHub drops nothing.
 export const GONE_GRACE_MS = 2 * 60_000;
 const jobKey = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}:${j.phase ?? "-"}:${j.attempt ?? 1}${j.review ? `:slot-${j.review.slot}` : ""}`;
 export const readQueue = (dir) => readJson(path.join(dir, QUEUE), { v: 1, jobs: [] }).jobs || [];
@@ -953,7 +953,7 @@ export async function promoteBacklog(engine, snap, filled = null) {
   return out;
 }
 
-// Maintainer signals the snapshot shows, as jobs (03 section 3.5, route): feedback revises the PR, an accepted design
+// Maintainer signals the snapshot shows, as jobs (route): feedback revises the PR, an accepted design
 // draft goes on to implementation, and a reply on a Blocked issue resumes its phase (states.md section 3), or plans it
 // again when no implementer was ever bound to it. One job per
 // signal: none while an implementer run on the target was admitted at or after the signal. The target is the PR or its

@@ -1,4 +1,4 @@
-// The run registry (docs/architecture-v2/03 section 3.2, spec: workflow/spec/engine.md). One record per run, keyed by
+// The run registry (spec: workflow/spec/engine.md). One record per run, keyed by
 // run id and owned by the repository: several runs of one role on one issue coexist, a claim moves nothing, and every
 // run ends in an explicit state (published, recorded, failed, lost, no_report, cancelled), never silently.
 //
@@ -125,7 +125,7 @@ export function createRun(dir, record, now = Date.now()) {
 
 // Moves a run to `to`, merging `patch` (shallow; times merge by key). Throws on an unknown run or a transition the state
 // machine does not allow. A transition to the state the run is already in only applies the patch.
-// A run with no backend handle cannot become running or waiting (03 3.2: fixes pid-less verifiers).
+// A run with no backend handle cannot become running or waiting (this fixes pid-less verifiers).
 export function transition(dir, run, to, patch = {}, now = Date.now()) {
   if (!RUN_STATES.includes(to)) throw new Error(`unknown run state ${to}`);
   return locked(dir, RUN_MUTEX(run), () => {

@@ -23,7 +23,7 @@ export function report(config, gh, { force = false, dryRun = false, now = Date.n
   const key = JSON.stringify([sum.toAct, sum.awaitingReview.map((p) => p.number), sum.blocked.map((b) => b.number), sum.unanswered]);
   const lines = [];
   if ((force || key !== last.key) && (force || now - last.at >= 10 * 60_000) && (force || needsUser(sum) || sum.toAct.length)) lines.push(formatSummary(sum));
-  // The engine host ticks every repository; a stale engine.json with ready work means it stopped (03 section 3.5).
+  // The engine host ticks every repository; a stale engine.json with ready work means it stopped.
   const health = readHealth(dir);
   const stalled = sum.readyQueue > 0 && engineStale(health, now);
   if (stalled && now - (last.stallAt || 0) > 3 * 3600_000) lines.push(`The engine has not ticked ${health?.lastTick ? `since ${health.lastTick}` : "yet"} with ${sum.readyQueue} issue(s) ready: open the APM board in Paseo (apm-flow doctor names the fix).`);

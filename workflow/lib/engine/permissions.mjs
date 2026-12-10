@@ -1,6 +1,6 @@
-// The engine's permission hook (03 section 3.6, spec: workflow/spec/permissions.md). Every tick's reconcile calls
+// The engine's permission hook (spec: workflow/spec/permissions.md). Every tick's reconcile calls
 // brokerRequests() for each live run with the pending requests its agent lists (`agent.permission.before` only nudges
-// the board's engine host to tick early; hook events are hints, spike S1). onPermission() decides each new request; an
+// the board's engine host to tick early; hook events are hints). onPermission() decides each new request; an
 // approve or deny is answered on the backend (respondToPermission). A pending request is left for the maintainer: the
 // run is marked `waiting` and a `permission` signal is queued, so the board and the overseer see it; once the
 // maintainer answers in Paseo the agent lists no request and reconcile moves the run back to `running`. The maintainer's "Always allow" calls

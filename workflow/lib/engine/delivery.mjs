@@ -1,4 +1,4 @@
-// Result delivery (docs/architecture-v2/03 section 3.4, spec: workflow/spec/engine.md "Delivery"). The engine collects a
+// Result delivery (spec: workflow/spec/engine.md "Delivery"). The engine collects a
 // run's report itself; the worker only has to produce it. Two sources, in order:
 //   1. the last assistant message: the last ```apm-report block in it;
 //   2. the outbox file <worktree>/.apm/outbox/<run>/report.md (git-ignored, inside every sandbox), for a report too long
@@ -34,7 +34,7 @@ export const outboxRel = (run) => `.apm/outbox/${run}/report.md`;
 export const OUTBOX_MAX_BYTES = 1 << 20;
 export const DEFAULT_VERIFIER_TIMEOUT_MINUTES = 20;
 
-// The message that re-asks an agent for its report (spike S3: the same loop the Paseo CLI uses).
+// The message that re-asks an agent for its report (the same loop the Paseo CLI uses).
 // A planner's `planned` report whose plan is missing or invalid is asked again with the plan's problems: its whole
 // report (the plan, then the block) is what has to come back.
 export const reask = (run, planProblem = null) =>

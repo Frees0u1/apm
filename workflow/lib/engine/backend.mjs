@@ -1,5 +1,5 @@
-// The launcher backend interface (03 sections 3.1 and 3.3). The engine core never imports Paseo: a backend is an
-// object with these methods. Paseo is the only backend v2 implements (W2); the in-memory fake (backends/memory.mjs)
+// The launcher backend interface. The engine core never imports Paseo: a backend is an
+// object with these methods. Paseo is the only backend implemented; the in-memory fake (backends/memory.mjs)
 // stands in for it in tests. Any other backend (a detached CLI process, a subagent inside another host) implements
 // this interface and nothing else: the engine does not change for it.
 //
@@ -22,7 +22,7 @@
 //   send(handle, text, opts?) -> continues the agent with a message (re-ask for a report, overseer briefs)
 //   respondToPermission(handle, requestId, response)
 //                            -> answers a pending permission request ({ behavior: "allow" | "deny", message? })
-//   archive(handle)          -> archives the agent (after published; never autoArchive, spike S5)
+//   archive(handle)          -> archives the agent (after published; never autoArchive)
 //   forkContext?(handle)     -> optional: returns a handoff attachment carrying the agent's conversation context for a
 //                               replacement agent (Paseo: client.buildAgentForkContext), or null when unavailable.
 //   sessionModeId?(target, mode) -> optional: the backend's mode id for an APM permission mode on a provider target
@@ -32,7 +32,7 @@
 //                               policy changed, instead of replacing it; never into a bypass mode.
 //
 // The engine always collects the report itself (lastTurn); no backend relies on a worker posting its own report.
-// Spike S1: hook events (agent.turn.after, agent.close.after) are hints only; they are lost while the plugin reloads.
+// Hook events (agent.turn.after, agent.close.after) are hints only; they are lost while the plugin reloads.
 // The engine reconciles by listing agents by label on every tick, so a missed event costs one tick, not a run.
 export const BACKEND_METHODS = ["create", "list", "status", "lastTurn", "send", "respondToPermission", "archive"];
 
