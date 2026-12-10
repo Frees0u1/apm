@@ -262,7 +262,7 @@ Work
                                             URLs that render inline in the PR description
   webhook secret                            print a random 64-character secret for the board's webhook
   webhook setup --url <payload url> [--repo <owner/name>]... [--secret-stdin]
-                                            create or update the repository webhook with the listener's events and
+                                            create the repository webhook, or rewrite every one with that URL, with the listener's events and
                                             application/json; the secret comes from APM_WEBHOOK_SECRET or stdin
   webhook status [--url <payload url>] [--repo <owner/name>]... [--json]
                                             per repository: its hook, whether it is set up right, the newest delivery;
@@ -1863,7 +1863,7 @@ async function main() {
           const secret = flag("--secret-stdin") ? fs.readFileSync(0, "utf8").trim() : process.env.APM_WEBHOOK_SECRET;
           for (const r of repoList) {
             const done = webhook.setupHook(wgh, r, { url, secret });
-            console.log(`${r}: ${done.action} hook ${done.id}`);
+            for (const a of done.actions) console.log(`${r}: ${a.action} hook ${a.id} (secret written)`);
           }
           return;
         }

@@ -58,26 +58,18 @@ export function hookProblems(hook) {
   return problems;
 }
 
-// create, update or none for the existing hooks with this URL. `url` is the key, so a second hook with the same URL is
-// never created.
-export function planHook(existing, { url, secret }) {
-  const body = { active: true, events: WATCHED_EVENT_LIST, config: { url, content_type: "json", secret } };
-  if (!existing.length) return { action: "create", body: { name: "web", ...body } };
-  const hook = existing[0];
-  // GitHub clears the secret when an update's config omits it, so every body carries one. The secret cannot be read
-  // back: a hook that is otherwise right is left alone, so rotating the secret means deleting the hook first.
-  return hookProblems(hook).length ? { action: "update", id: hook.id, body } : { action: "unchanged", id: hook.id, body };
-}
-
-// Creates or updates the hook. `secret` is required. Returns { repo, action, id } (no secret).
+// Creates the hook, or PATCHes every hook with this URL. `secret` is required. The secret cannot be read back from
+// GitHub, so an existing hook is always rewritten (also when its events already match): that is what makes setup the way
+// to put a new secret in place. GitHub clears a hook's secret when an update's config omits it, so every body carries
+// one. Returns { repo, actions: [{ action: "created"|"updated", id }] } (no secret).
 export function setupHook(gh, repo, { url, secret }) {
   if (!url) throw new Error("setup needs --url <payload url>");
   if (!secret) throw new Error("setup needs the secret: set APM_WEBHOOK_SECRET or pass --secret-stdin (generate one with `apm-flow webhook secret`)");
-  const plan = planHook(findHooks(gh, repo, url), { url, secret });
-  if (plan.action === "unchanged") return { repo, action: "unchanged", id: plan.id };
-  const [method, path] = plan.action === "create" ? ["POST", hooksPath(repo)] : ["PATCH", `${hooksPath(repo)}/${plan.id}`];
-  const out = JSON.parse(api(gh, repo, ["-X", method, path, "--input", "-"], { input: JSON.stringify(plan.body) }) || "{}");
-  return { repo, action: plan.action === "create" ? "created" : "updated", id: out.id ?? plan.id };
+  const body = { active: true, events: WATCHED_EVENT_LIST, config: { url, content_type: "json", secret } };
+  const send = (method, path, payload) => JSON.parse(api(gh, repo, ["-X", method, path, "--input", "-"], { input: JSON.stringify(payload) }) || "{}");
+  const existing = findHooks(gh, repo, url);
+  if (!existing.length) return { repo, actions: [{ action: "created", id: send("POST", hooksPath(repo), { name: "web", ...body }).id ?? null }] };
+  return { repo, actions: existing.map((h) => (send("PATCH", `${hooksPath(repo)}/${h.id}`, body), { action: "updated", id: h.id })) };
 }
 
 // One repository's report: its matching hooks (or all hooks when no url is given), each with problems and its newest delivery.
@@ -93,6 +85,8 @@ export function hookStatus(gh, repo, { url } = {}) {
         id: h.id, url: h.config?.url ?? null, active: Boolean(h.active), contentType: h.config?.content_type ?? null,
         missing: WATCHED_EVENT_LIST.filter((e) => !(h.events || []).includes(e)),
         extra: (h.events || []).filter((e) => !WATCHED_EVENT_LIST.includes(e)),
+        // With no url, a hook that subscribes to none of the watched events is someone else's (Slack, CI): shown, not judged.
+        related: Boolean(url) || (h.events || []).some((e) => e === "*" || WATCHED_EVENT_LIST.includes(e)),
         problems: hookProblems(h),
         lastDelivery: d ? { at: d.delivered_at ?? null, event: d.event ?? null, status: d.status_code ?? null } : null,
       };
@@ -100,8 +94,11 @@ export function hookStatus(gh, repo, { url } = {}) {
   };
 }
 
-// True when every repository has at least one hook and none is set up wrong.
-export const statusOk = (reports) => reports.every((r) => r.hooks.length > 0 && r.hooks.every((h) => !h.problems.length));
+// True when every repository has at least one related hook and none of them is set up wrong.
+export const statusOk = (reports) => reports.every((r) => {
+  const own = r.hooks.filter((h) => h.related);
+  return own.length > 0 && own.every((h) => !h.problems.length);
+});
 
 export function formatStatus(reports) {
   const lines = [];
@@ -109,7 +106,7 @@ export function formatStatus(reports) {
     lines.push(r.repo);
     if (!r.hooks.length) lines.push("  no hook found");
     for (const h of r.hooks) {
-      lines.push(`  hook ${h.id} ${h.url ?? ""}: ${h.active ? "active" : "inactive"}, content type ${h.contentType ?? "unset"}${h.problems.length ? `; PROBLEM: ${h.problems.join("; ")}` : "; ok"}`);
+      lines.push(`  hook ${h.id} ${h.url ?? ""}: ${h.active ? "active" : "inactive"}, content type ${h.contentType ?? "unset"}${!h.related ? "; not the board's hook (shares no watched event)" : h.problems.length ? `; PROBLEM: ${h.problems.join("; ")}` : "; ok"}`);
       const d = h.lastDelivery;
       lines.push(`    last delivery: ${d ? `${d.at ?? "?"} ${d.event ?? "?"} -> ${d.status ?? "?"}` : "none yet"}`);
     }

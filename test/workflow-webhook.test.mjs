@@ -36,7 +36,7 @@ test("webhook secret: 64 hex characters, different each call", () => {
 test("webhook setup: creates when no hook has the url", () => {
   const { gh, calls } = fakeGh({ hooks: [{ id: 1, config: { url: "https://other" }, events: [] }] });
   const r = setupHook(gh, "o/r", { url: URL, secret: SECRET });
-  assert.deepEqual(r, { repo: "o/r", action: "created", id: 99 });
+  assert.deepEqual(r, { repo: "o/r", actions: [{ action: "created", id: 99 }] });
   const post = calls.at(-1);
   assert.deepEqual(post.args, ["api", "-X", "POST", "repos/o/r/hooks", "--input", "-"]);
   assert.deepEqual(JSON.parse(post.input), { name: "web", active: true, events: WATCHED_EVENT_LIST, config: { url: URL, content_type: "json", secret: SECRET } });
@@ -44,7 +44,7 @@ test("webhook setup: creates when no hook has the url", () => {
 
 test("webhook setup: updates a hook that differs, keeping the secret in the body", () => {
   const { gh, calls } = fakeGh({ hooks: [{ ...good, active: false, events: ["issues", "push"], config: { url: URL, content_type: "form" } }] });
-  assert.equal(setupHook(gh, "o/r", { url: URL, secret: SECRET }).action, "updated");
+  assert.equal(setupHook(gh, "o/r", { url: URL, secret: SECRET }).actions[0].action, "updated");
   const patch = calls.at(-1);
   assert.deepEqual(patch.args, ["api", "-X", "PATCH", "repos/o/r/hooks/7", "--input", "-"]);
   const body = JSON.parse(patch.input);
@@ -53,10 +53,18 @@ test("webhook setup: updates a hook that differs, keeping the secret in the body
   assert.deepEqual(body.config, { url: URL, content_type: "json", secret: SECRET });
 });
 
-test("webhook setup: no change when the hook already matches", () => {
+test("webhook setup: a hook that already matches is still rewritten, so a new secret takes effect", () => {
   const { gh, calls } = fakeGh({ hooks: [good] });
-  assert.equal(setupHook(gh, "o/r", { url: URL, secret: SECRET }).action, "unchanged");
-  assert.ok(!calls.some((c) => c.args.includes("-X")));
+  assert.deepEqual(setupHook(gh, "o/r", { url: URL, secret: SECRET }).actions, [{ action: "updated", id: 7 }]);
+  const patch = calls.at(-1);
+  assert.deepEqual(patch.args.slice(0, 4), ["api", "-X", "PATCH", "repos/o/r/hooks/7"]);
+  assert.equal(JSON.parse(patch.input).config.secret, SECRET);
+});
+
+test("webhook setup: every hook with the url is rewritten, not only the first", () => {
+  const { gh, calls } = fakeGh({ hooks: [good, { ...good, id: 8, events: ["issues"] }] });
+  assert.deepEqual(setupHook(gh, "o/r", { url: URL, secret: SECRET }).actions.map((a) => a.id), [7, 8]);
+  assert.deepEqual(calls.filter((c) => c.args.includes("PATCH")).map((c) => c.args[3]), ["repos/o/r/hooks/7", "repos/o/r/hooks/8"]);
 });
 
 test("webhook setup: refuses without a secret or url; the secret stays out of argv and results", () => {
@@ -85,6 +93,18 @@ test("webhook status: reports problems and the newest delivery; exit state", () 
   assert.equal(statusOk([ok]), true);
   assert.equal(ok.hooks[0].lastDelivery, null);
   assert.match(formatStatus([ok]), /last delivery: none yet/);
+});
+
+test("webhook status: without --url an unrelated hook is shown but not judged", () => {
+  const slack = { id: 3, active: true, events: ["push"], config: { url: "https://hooks.slack.example", content_type: "json" } };
+  const rep = hookStatus(fakeGh({ hooks: [good, slack] }).gh, "o/r");
+  assert.equal(rep.hooks.length, 2);
+  assert.equal(statusOk([rep]), true);
+  assert.match(formatStatus([rep]), /not the board's hook/);
+  // Only an unrelated hook: the board has none.
+  assert.equal(statusOk([hookStatus(fakeGh({ hooks: [slack] }).gh, "o/r")]), false);
+  // With --url every matching hook is judged.
+  assert.equal(statusOk([hookStatus(fakeGh({ hooks: [{ ...slack, config: { url: URL, content_type: "json" } }] }).gh, "o/r", { url: URL })]), false);
 });
 
 test("webhook status: no matching hook is not ok", () => {
