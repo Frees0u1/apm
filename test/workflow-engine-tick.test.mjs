@@ -12,7 +12,7 @@ import { assertBackend, runLabels, runTitle, stateFromAgent, workspaceTitle } fr
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { pause as pauseCmd, resume as resumeCmd } from "../workflow/lib/config/commands.mjs";
-import { requeueStoppedRuns } from "../workflow/lib/engine/control.mjs";
+import { handOffRun, handoffTargets, requeueStoppedRuns } from "../workflow/lib/engine/control.mjs";
 import { archiveAgents } from "../workflow/lib/engine/merge.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
@@ -1077,61 +1077,45 @@ test("a suspended verifier whose session is gone is lost and run once more, with
   assert.deepEqual(decisions.openDecisions(dir), []);
 });
 
-test("a quota wait past quota.handoffAfter stalls a verifier: retry replaces the suspended run with a fresh one", async (t) => {
+test("a quota wait is never a stall, however long; the maintainer's Hand off replaces a verifier with a fresh run elsewhere", async (t) => {
   const { dir, engine, advance, verifier } = await suspendedVerifier(t, LONG);
-  engine.config = { ...engine.config, quota: { ...engine.config.quota, handoffAfter: "2h" } };
-  advance(60 * 60_000);
+  // The quota resets in 5 hours: 4 hours on (twice the old two-hour limit) it is still only a wait.
+  advance(4 * 3600_000);
   await tick(engine);
-  assert.deepEqual(readStalls(dir), [], "an hour of waiting is only a wait");
-  advance(61 * 60_000);
-  await tick(engine);
-  assert.deepEqual(readStalls(dir).map((x) => [x.key, x.kind]), [[`quota:${verifier}`, "quota"]]);
-  const [d] = decisions.openDecisions(dir);
-  assert.deepEqual([d.kind, d.target, d.maintainerOnly ?? false], ["stalled", "pr-55", false]);
-  assert.match(d.facts.original, /^agy:gemini\//);
-  assert.match(d.facts.quota, /agy:gemini unavailable/);
-  assert.match(d.options[0].effect, new RegExp(`the suspended run ${verifier} is cancelled and a fresh verifier run for PR #55 starts`));
-  assert.doesNotMatch(d.options.map((o) => o.label).join(" "), /agent/i, "no option reads like creating an agent by hand");
-  assert.match(runs.readRun(dir, verifier).note, new RegExp(`^stalled: decision ${d.id}$`));
-  decisions.decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true });
-  advance(30_000);
-  await tick(engine);
+  assert.equal(runs.readRun(dir, verifier).state, "suspended");
+  assert.deepEqual(readStalls(dir), [], "hours of waiting are only a wait");
+  assert.deepEqual(decisions.openDecisions(dir), []);
+  await assert.rejects(handOffRun(engine, verifier, { by: "alice" }), (e) => e.code === "NO_TARGET", "no other provider in the profile");
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, providers: ["agy:gemini", "claude"] } };
+  assert.deepEqual(handoffTargets(engine, runs.readRun(dir, verifier)).map((x) => [x.target, x.available]), [["claude", true]]);
+  const res = await handOffRun(engine, verifier, { by: "alice" });
+  assert.deepEqual([res.to, res.available], ["claude", true]);
   assert.equal(runs.readRun(dir, verifier).state, "cancelled");
-  assert.ok(readQueue(dir).some((q) => q.job.role === "verifier" && q.job.pr === 55 && q.job.cause === d.id), "a fresh verifier job, waiting for quota");
-  assert.deepEqual(readStalls(dir), []);
+  const t2 = await tick(engine);
+  const next = t2.started.find((x) => x.job.role === "verifier");
+  assert.ok(next, "a fresh verifier run");
+  assert.equal(runs.readRun(dir, next.run).provider, "claude");
+  await assert.rejects(handOffRun(engine, next.run, { by: "alice" }), (e) => e.code === "NOT_WAITING");
 });
 
-test("a quota wait past quota.handoffAfter asks the maintainer to move the implementer; the overseer can only recommend", async (t) => {
+test("Hand off moves an implementer waiting for quota to the chosen provider; the next turn runs there", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "claude"], roles: {} } };
   const run = (await tick(engine)).started[0].run;
   mem.fail(run, LONG);
   await tick(engine);
-  assert.equal(runs.readRun(dir, run).state, "suspended");
-  advance(2 * 3600_000 + 1_000);
+  advance(4 * 3600_000);
   await tick(engine);
-  const [d] = decisions.openDecisions(dir);
-  assert.deepEqual([d.kind, d.target, d.maintainerOnly], ["implementer-handoff", "issue-12", true]);
-  assert.deepEqual(d.options.map((o) => o.id), ["model-1", "wait"]);
-  assert.match(d.facts.original, /^agy:gemini\//);
-  assert.equal(d.facts.proposed, "claude");
-  assert.match(d.facts.quota, /agy:gemini unavailable .*claude available/);
-  assert.match(d.options[1].effect, /resumes by itself on agy:gemini when its quota returns/);
-  // The overseer cannot answer it, but its recommendation is stored and shown.
-  assert.throws(() => decisions.decide(dir, d.id, "model-1", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
-  assert.throws(() => decisions.recommend(dir, d.id, "model-1", { by: "overseer:1" }), (e) => e.code === "NO_WHY");
-  decisions.recommend(dir, d.id, "model-1", { why: "agy resets in hours; claude has quota now", by: "overseer:1" });
-  assert.match(decisions.describeDecision(decisions.readDecision(dir, d.id)), /The overseer recommends model-1: agy resets in hours; claude has quota now\./);
-  // An answer an agent smuggled in past decide() is still refused when applied.
-  decisions.decide(dir, d.id, "model-1", { by: "alice" });
-  advance(30_000);
-  const t2 = await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "suspended");
+  assert.deepEqual(decisions.openDecisions(dir), [], "no decision: the turn waits in place");
+  await assert.rejects(handOffRun(engine, run, { to: "codex", by: "alice" }), (e) => e.code === "NO_TARGET");
+  await handOffRun(engine, run, { to: "claude", by: "alice" });
   assert.equal(runs.readRun(dir, run).state, "cancelled", "the waiting turn gives way");
   assert.equal(implementers.readBinding(dir, 12).provider, "claude");
+  const t2 = await tick(engine);
   const next = t2.started.find((s) => s.job.role === "implementer");
-  assert.ok(next, "the next turn goes to a session on the new model");
+  assert.ok(next, "the next turn goes to a session on the new provider");
   assert.equal(runs.readRun(dir, next.run).provider, "claude");
-  assert.deepEqual(readStalls(dir), []);
 });
 
 test("a verifier run lost twice is retried once, then stalls with a stalled decision; a hold answer holds the PR", async (t) => {

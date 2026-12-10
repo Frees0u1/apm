@@ -4,12 +4,11 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { parseTarget } from "../providers.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
-import { durationMs } from "./asktimeout.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { readUsage, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
 import { requeueTurn } from "./implementers.mjs";
-import { clearStall, readStalls, recordStall } from "./stalls.mjs";
+import { clearStall, readStalls } from "./stalls.mjs";
 import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
 
 const AGY_LIMIT = /(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.)?/i;
@@ -308,7 +307,7 @@ function liftRunStalls(dir, r, now) {
 }
 
 // Quota is a wait in place (docs/architecture-v3 section 9): the run is suspended and resumes by itself once the pool
-// has quota again. Past `quota.handoffAfter` the wait is also a stall fact (resumeSuspended), never a decision by itself.
+// has quota again, however long that takes. Only the maintainer moves it elsewhere (control.mjs handOffRun).
 export function suspendRun(engine, run, rejection, turn) {
   const now = engine.now();
   recordQuotaRejection(engine.dir, rejection, now);
@@ -317,25 +316,6 @@ export function suspendRun(engine, run, rejection, turn) {
   const next = transition(engine.dir, run.run, "suspended", { note: `queued: quota on ${rejection.pool}`, suspension, queueReason }, now);
   appendEvent(engine.dir, { kind: "run.suspended", run: run.run, pool: rejection.pool }, now);
   return next;
-}
-
-export const DEFAULT_HANDOFF_AFTER = "2h";
-
-// A quota wait longer than `quota.handoffAfter` (default 2h) is recorded once as a stall: for an implementer turn it
-// asks for a model change (implementer-handoff), for another role a fresh run on a provider with quota.
-function stallLongWait(engine, run, hold, now) {
-  const setting = engine.config?.quota?.handoffAfter;
-  const limit = durationMs(setting === undefined ? DEFAULT_HANDOFF_AFTER : setting);
-  const since = Date.parse(hold.observedAt ?? run.times?.updated ?? "");
-  if (!limit || hold.stalled || !Number.isFinite(since) || now - since < limit) return;
-  const impl = run.role === "implementer" && Boolean(run.ref?.issue);
-  recordStall(engine.dir, {
-    key: `quota:${run.run}`, kind: "quota", role: run.role, issue: run.ref?.issue ?? null, pr: run.ref?.pr ?? null, run: run.run,
-    provider: run.provider ?? null, model: run.model ?? null,
-    reason: `the ${run.role} run ${run.run} has waited for ${hold.pool} quota since ${hold.observedAt} (longer than quota.handoffAfter ${setting ?? DEFAULT_HANDOFF_AFTER})`,
-    ...(impl ? { ask: "implementer-handoff" } : { retry: { job: { role: run.role, issue: run.ref?.issue ?? null, pr: run.ref?.pr ?? null, phase: run.phase, attempt: run.attempt ?? 1 }, cancelRun: run.run } }),
-  }, now);
-  updateRun(engine.dir, run.run, { suspension: { ...hold, stalled: true } }, now);
 }
 
 // A suspended implementer turn whose session cannot resume goes back to the issue's inbox: the next turn takes the
@@ -367,7 +347,6 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
     const impl = run.role === "implementer" && Boolean(run.ref?.issue);
     const giveUp = (reason) => out.push(impl ? handBack(engine, run, reason, now) : lose(engine, run, reason, now));
     try {
-      stallLongWait(engine, run, hold, now);
       const providerStatus = recoveryProviderStatus(engine, now);
       if (!providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available) continue;
       const backend = engine.backends?.[run.backend?.kind];

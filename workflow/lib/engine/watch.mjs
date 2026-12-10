@@ -70,7 +70,7 @@ export function computeWatch(engine, snap, now = engine.now()) {
   }
   for (const r of runs.filter((x) => x.state === "suspended")) {
     const since = Date.parse(r.suspension?.at ?? r.times?.updated ?? "");
-    if (since && now - since >= lim.quotaHours * HOUR) add({ key: `quota-wait:${r.run}`, kind: "quota-wait", issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, text: `the ${r.role} of ${target(r.ref)} has waited ${ago(now - since)} for ${r.provider ?? "its provider"}'s quota (run ${r.run}); it resumes by itself`, since: new Date(since).toISOString() });
+    if (since && now - since >= lim.quotaHours * HOUR) add({ key: `quota-wait:${r.run}`, kind: "quota-wait", issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, text: `the ${r.role} of ${target(r.ref)} has waited ${ago(now - since)} for ${r.provider ?? "its provider"}'s quota (run ${r.run}); it resumes by itself when the quota returns, or the maintainer can hand it off on the board (Hand off on the run)`, since: new Date(since).toISOString() });
   }
 
   for (const d of openDecisions(dir)) {

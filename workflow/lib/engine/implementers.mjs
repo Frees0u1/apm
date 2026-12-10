@@ -23,6 +23,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { appendEvent, locked, readJson, readRecords, writeJson } from "./store.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
+import { readRun, transition } from "./runs.mjs";
 
 export const IMPLEMENTERS = "implementers";
 export const TURN_KINDS = ["implement", "review-fix", "revise", "ci-fix", "sync-main"];
@@ -264,6 +265,26 @@ export function repinBinding(dir, issue, { provider, model = null, thinking = nu
   }, now);
   if (b) appendEvent(dir, { kind: "implementer.repin", issue, by, provider, model }, now);
   return b;
+}
+
+// Moves the issue's implementer to `target`, on the maintainer's word only (an implementer-handoff answer, or Hand off
+// on a turn waiting for quota): a turn still waiting on quota gives way and its events go back to the inbox, the binding
+// is re-pinned, and the next turn goes to a session on `target` (carrying the old conversation where the backend can
+// fork it, else reading the issue's state on GitHub). Returns the binding, or null when the issue has none.
+export function moveImplementer(dir, issue, target, { by, why, pr = null }, now = Date.now()) {
+  const b = readBinding(dir, issue);
+  if (!b) return null;
+  const turn = b.turn ? readRun(dir, b.turn.run) : null;
+  if (turn?.state === "suspended") {
+    transition(dir, turn.run, "cancelled", { note: `moved to ${target}: ${why}`, routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
+    requeueTurn(dir, turn, `moved to ${target} by ${by}`, now);
+  }
+  repinBinding(dir, issue, { provider: target }, by, now);
+  postEvent(dir, issue, {
+    key: `move:${issue}@${new Date(now).toISOString()}`, kind: (pr ?? b.pr) ? "revise" : "implement", source: "maintainer", pr: pr ?? b.pr ?? null,
+    text: `The maintainer moved #${issue} to ${target}: continue the work from its current GitHub state.`,
+  }, now);
+  return readBinding(dir, issue);
 }
 
 // The implementer split the issue (report `split`): the parent becomes a tracker and gets no more turns, so the binding

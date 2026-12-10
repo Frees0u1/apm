@@ -443,19 +443,6 @@
             }
           },
           "default": {}
-        },
-        "handoffAfter": {
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d+(\\.\\d+)?(s|m|h|d)$"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "a run waiting on quota longer than this becomes a stall: an implementer's asks the maintainer to move it to another model, another role's offers a fresh run (30m, 2h, 1d; null = never)",
-          "default": "2h"
         }
       },
       "x-apm-scope": "policy"

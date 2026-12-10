@@ -48,7 +48,7 @@ import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs"
 import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
 import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
-import { cancelRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
+import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
 import { appendEvent, readEvents } from "../workflow/lib/engine/store.mjs";
@@ -249,6 +249,9 @@ Work
   engine cancel <run> | retry <run> [--by <login>]
                                             cancel a live run (its agent is archived) or queue the next attempt of
                                             a failed, lost, no_report or cancelled run
+  engine handoff <run> [--to <provider>] [--json] [--by <login>]
+                                            hand a run waiting for quota to another provider of the profile (default:
+                                            the first with quota); an implementer's issue is re-pinned there
   engine permission <run> <request> deny|once|always [--by <login>]
                                             answer a permission request the broker left to the maintainer; always
                                             writes a grant applied under every profile
@@ -406,6 +409,7 @@ const FLAGS = {
   "engine run": { "--json": false },
   "engine retry": { "--by": true },
   "engine cancel": { "--by": true },
+  "engine handoff": { "--by": true, "--to": true, "--json": false },
   "engine permission": { "--by": true },
   start: { "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--json": false },
   "identity facts": { "--slug": true },
@@ -1644,7 +1648,7 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--json] | run <id> [--json] | signals [--all] [--json] | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | permission <run|overseer> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--json] | run <id> [--json] | signals [--all] [--json] | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|overseer> <request> deny|once|always [--by <who>]";
       if (sub === "broker") {
         // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
         if (!flag("--paseo")) fail("engine broker --paseo [--agent <id>] [--json]");
@@ -1752,7 +1756,7 @@ async function main() {
           throw e;
         }
       }
-      if (sub === "cancel" || sub === "permission") {
+      if (sub === "cancel" || sub === "permission" || sub === "handoff") {
         // Both act on the run's agent, over the engine's own Paseo connection.
         const root = repoRoot();
         const by = byLogin(root);
@@ -1790,6 +1794,11 @@ async function main() {
         const config = loadConfig(root);
         const engine = { dir, config, store: configStore(root), now: () => Date.now() };
         try {
+          if (sub === "handoff") {
+            const res = await handOffRun(engine, id, { to: option("--to") || null, by, backend });
+            if (flag("--json")) return console.log(JSON.stringify(res));
+            return console.log(`run ${id} handed off to ${res.to}${res.available ? "" : " (it has no quota yet either; the work waits there)"}`);
+          }
           if (sub === "cancel") {
             const next = await cancelRun(engine, id, { by, backend });
             return console.log(`run ${id} cancelled${next.note && next.note.includes("failed") ? ` (${next.note})` : ""}`);
@@ -1798,7 +1807,7 @@ async function main() {
           const res = await answerPermission(engine, id, request, answer, { by, backend });
           return console.log(`${res.answer === "deny" ? "denied" : "allowed"} request ${request} of run ${id}${res.grant ? `; grant ${res.grant.id} (${res.grant.role}: ${res.grant.pattern}) applies under every profile` : ""}`);
         } catch (e) {
-          if (["NO_RUN", "ENDED", "NOT_PENDING"].includes(e.code)) fail(e.message);
+          if (["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET"].includes(e.code)) fail(e.message);
           throw e;
         } finally {
           await paseo?.close();

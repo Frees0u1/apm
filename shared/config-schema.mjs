@@ -116,7 +116,6 @@ export const SCHEMA = obj({
       pausePercent: num({ default: 90, min: 0, exclusiveMin: true, max: 100 }),
       startWorkPercent: union([num({ min: 1, max: 100 }), node("null")], { default: null }),
       providers: map(obj({ enabled: bool(), pausePercent: num({ min: 0, exclusiveMin: true, max: 100 }) }), { default: {} }),
-      handoffAfter: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "2h", doc: "a run waiting on quota longer than this becomes a stall: an implementer's asks the maintainer to move it to another model, another role's offers a fresh run (30m, 2h, 1d; null = never)" }),
     },
     { scope: "policy" },
   ),

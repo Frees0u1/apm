@@ -1,7 +1,10 @@
-// The maintainer's run controls (the board's run sheet, `apm-flow engine cancel|retry`, `apm-flow pause --now` /
+// The maintainer's run controls (the board's run sheet, `apm-flow engine cancel|retry|handoff`, `apm-flow pause --now` /
 // `resume`): cancel a live run, retry an ended one, stop all live runs on hard off, and requeue stopped runs on
 // resume. Both are recorded in events.jsonl with who asked. The engine applies a retry or resumed continuation at its
 // next tick: the job goes into the durable queue (tick.mjs), where admit() decides when it starts.
+import { allParticipatingTargets, parseTarget, roleProviders } from "../providers.mjs";
+import { moveImplementer, readBinding } from "./implementers.mjs";
+import { recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, hasHandle, listRuns, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { appendEvent } from "./store.mjs";
 import { editQueue, enqueueJobs } from "./tick.mjs";
@@ -142,4 +145,42 @@ export function retryRun(dir, run, { by, now = Date.now() }) {
   if (!r.routed) updateRun(dir, run, { routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
   appendEvent(dir, { kind: "run.retry", run, by, attempt: job.attempt }, now);
   return job;
+}
+
+// Where a run waiting for quota can be handed off: the other providers of the active profile, the role's own first,
+// each with its quota now. [{ target, available, detail }]
+export function handoffTargets(engine, r, now = engine.now()) {
+  const own = parseTarget(r.provider ?? "").provider;
+  const status = recoveryProviderStatus(engine, now);
+  const targets = [...new Set([...roleProviders(engine.config, r.role), ...allParticipatingTargets(engine.config)])].filter((t) => parseTarget(t).provider !== own);
+  return targets.map((target) => {
+    const s = status(target, { startWork: true }) ?? { available: true };
+    return { target, available: Boolean(s.available), detail: s.available ? null : s.detail ?? "no quota" };
+  });
+}
+
+// Hands a run waiting for quota to another provider: the maintainer's choice only (the board's Hand off, `apm-flow
+// engine handoff`); the engine itself waits in place however long the quota takes. An implementer's issue is re-pinned
+// to `to` and its next turn goes to a session there; another role's run is cancelled (its agent archived) and a fresh
+// run of the role starts on `to` once admission allows. `to` defaults to the first target with quota.
+export async function handOffRun(engine, run, { to = null, by, backend = null }) {
+  const r = readRun(engine.dir, run);
+  if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
+  if (r.state !== "suspended") throw Object.assign(new Error(`run ${run} is ${r.state}; only a run waiting for quota can be handed off`), { code: "NOT_WAITING" });
+  const now = engine.now();
+  const targets = handoffTargets(engine, r, now);
+  const pick = to ? targets.find((t) => t.target === to) : targets.find((t) => t.available);
+  if (!pick) {
+    const list = targets.map((t) => `${t.target}${t.available ? "" : ` (${t.detail})`}`).join(", ");
+    throw Object.assign(new Error(to ? `${to} is not a provider of the active profile other than ${r.provider}${list ? `: ${list}` : ""}` : `no other provider of the active profile has quota${list ? `: ${list}` : ""}`), { code: "NO_TARGET" });
+  }
+  const issue = r.ref?.issue ?? null;
+  if (r.role === "implementer" && issue && readBinding(engine.dir, issue)?.turn?.run === r.run) {
+    moveImplementer(engine.dir, issue, pick.target, { by, why: `handed off by ${by}`, pr: r.ref?.pr ?? null }, now);
+  } else {
+    await cancelRun(engine, run, { by, backend, note: `handed off to ${pick.target} by ${by}` });
+    enqueueJobs(engine.dir, [{ role: r.role, issue, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, provider: pick.target, pinned: true }], now);
+  }
+  appendEvent(engine.dir, { kind: "run.handoff", run, by, to: pick.target }, now);
+  return { run, to: pick.target, available: pick.available };
 }

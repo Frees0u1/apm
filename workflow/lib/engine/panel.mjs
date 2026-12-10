@@ -9,6 +9,7 @@ import { PREFLIGHT } from "../preflight.mjs";
 import { VERDICT_LABELS } from "../protocol.mjs";
 import { allParticipatingTargets, parseTarget } from "../providers.mjs";
 import { capacityFor } from "./admit.mjs";
+import { handoffTargets } from "./control.mjs";
 import { openDecisions } from "./decisions.mjs";
 import { readStalls } from "./stalls.mjs";
 import { readNarrative, readWatch, reportRates } from "./watch.mjs";
@@ -30,7 +31,8 @@ export const EXPIRED_SHOWN_MS = 10 * 60_000;
 const CAPACITY_ROLES = ["implementer", "verifier", "reviewer"];
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
-const slimRun = (r) => ({
+// A run waiting for quota lists where the maintainer could hand it off (the run sheet's Hand off).
+const slimRun = (r, engine) => ({
   run: r.run, role: r.role, phase: r.phase, ref: r.ref, state: r.state, attempt: r.attempt ?? 1, provider: r.provider, model: r.model,
   startedBy: r.startedBy ?? null, times: r.times, note: r.note ?? null, agentId: r.backend?.agentId ?? null,
   result: r.result ? { status: r.result.status ?? null, summary: r.result.summary ?? null } : null,
@@ -38,6 +40,7 @@ const slimRun = (r) => ({
   routed: r.routed ?? null,
   bypass: r.bypass ?? null,
   queueReason: r.queueReason ?? null,
+  handoff: r.state === "suspended" && engine ? handoffTargets(engine, r, engine.now()) : null,
 });
 
 function runtimeEntries(store, now) {
@@ -155,7 +158,7 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     permissions,
     noVerdict,
     toApprove,
-    runs: recent.reverse().map(slimRun),
+    runs: recent.reverse().map((r) => slimRun(r, { config, dir, now: () => now })),
     attention: attentionRuns(runs).length,
     capacity,
     providers: providers(config, dir, runs, live.filter((e) => e.kind === "pause"), now),

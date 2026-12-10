@@ -6,8 +6,8 @@ import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
-  ago, apmView, canCancel, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
-  overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
+  ago, apmView, canCancel, canHandOff, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
+  overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, type EngineStatus, type Inbox, type InboxItem, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
 import { ApmSettingsTab } from "./ApmSettings";
@@ -792,12 +792,14 @@ const eventText = (e: RunDetail["events"][number]) =>
   : e.kind === "permission.answer" ? `${e.by} answered ${e.answer}: ${e.subject ?? ""}`
   : e.kind === "run.cancel" ? `cancelled by ${e.by}` : e.kind === "run.retry" ? `retry queued by ${e.by}` : e.kind ?? "";
 
-// The run sheet (9.3.3): timeline, delivery sources, and Retry / Cancel / Open conversation.
+// The run sheet (9.3.3): timeline, delivery sources, and Retry / Hand off / Cancel / Open conversation. Hand off is
+// the only way a run waiting for quota moves to another provider: the engine itself waits in place.
 function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: Act; toast: ToastApi; openAgent?: (agentId: string) => void; onClose(): void }) {
   const { c } = useUi();
   const get = useRpc(runGet);
   const retry = useRpc(runRetry);
   const cancel = useRpc(runCancel);
+  const handoff = useRpc(runHandoff);
   const [detail, setDetail] = useState<{ key: string; data?: RunDetail; error?: string } | null>(null);
   const [sure, setSure] = useState(false);
   const r = p.run;
@@ -834,6 +836,21 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
             <Text selectable style={{ fontSize: 12, color: needsAttention(r) ? c.statusDanger : c.foregroundMuted }}>
               Delivery: {del?.source ? `report from ${del.source}` : "no report yet"}{checked ? ` · checked ${checked}` : ""}{del?.lastError ? ` · ${del.lastError}` : ""}{del?.publishError ? ` · publish failed: ${del.publishError}` : ""}
             </Text>
+          ) : null}
+          {canHandOff(r) ? (
+            <View style={{ gap: 6 }}>
+              <Text style={{ fontSize: 13, color: c.foregroundMuted }}>
+                {`Waiting for ${r.queueReason?.pool ?? r.provider ?? "its provider"} quota${r.queueReason?.resetsAt ? ` (resets ${clock(r.queueReason.resetsAt, now)})` : ""}. It resumes here by itself, or hand it off to a provider with quota:`}
+              </Text>
+              {(r.handoff ?? []).length ? (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  {(r.handoff ?? []).map((t) => (
+                    <Btn key={t.target} kind={t.available ? "secondary" : "quiet"} label={`Hand off to ${t.target}${t.available ? "" : " (no quota)"}`} a11y={`Hand off ${runTitle(r)} to ${t.target}`} disabled={!!p.a.busy}
+                      onPress={() => void p.a.act(r.run, () => handoff({ repo: p.repo, run: r.run, to: t.target })).then((ok) => ok && p.onClose())} />
+                  ))}
+                </View>
+              ) : <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No other provider in the active profile.</Text>}
+            </View>
           ) : null}
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             {canRetry(r) ? <Btn kind="accent" label="Retry" a11y={`Retry ${runTitle(r)}`} disabled={!!p.a.busy} onPress={() => void p.a.act(r.run, () => retry({ repo: p.repo, run: r.run })).then((ok) => ok && p.onClose())} /> : null}

@@ -48,6 +48,8 @@ export const runRowSchema = z.object({
   delivery: z.object({ source: z.string().nullable(), checked: z.unknown().nullable().optional(), lastError: z.string().nullable(), publishError: z.string().nullable() }).nullable(),
   routed: z.object({ at: z.string().optional(), next: z.string().optional(), by: z.string().optional() }).passthrough().nullable(),
   queueReason: queueReasonSchema.nullable().optional(),
+  // A run waiting for quota: the other providers of the profile it can be handed off to, with their quota now.
+  handoff: z.array(z.object({ target: z.string(), available: z.boolean(), detail: z.string().nullable() })).nullable().optional(),
 });
 export type RunRow = z.infer<typeof runRowSchema>;
 
@@ -323,6 +325,8 @@ export const startedByText = (r: RunRow, me: string | null) =>
   !r.startedBy || r.startedBy.kind === "engine" ? "engine" : r.startedBy.by && r.startedBy.by === me ? "you" : r.startedBy.kind === "overseer" ? `overseer${r.startedBy.by ? ` ${r.startedBy.by}` : ""}` : r.startedBy.by ?? r.startedBy.kind;
 export const canRetry = (r: RunRow) => ["failed", "lost", "no_report", "cancelled"].includes(r.state);
 // Only a run that still works can be cancelled: cancelling an ended or published one would drop its report.
+// Only a run waiting for quota is handed off, and only by the maintainer (the engine waits in place).
+export const canHandOff = (r: RunRow) => r.state === "suspended";
 export const canCancel = (r: RunRow) => ["queued", "starting", "running", "waiting", "suspended"].includes(r.state);
 
 /* ---------- Settings: effective config with sources (06 section 6.4) ---------- */

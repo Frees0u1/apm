@@ -1,19 +1,20 @@
 // The two decisions (docs/architecture-v3 section 10), opened from the stall facts (stalls.mjs) and applied by route():
 //   stalled              every recorded stall: `retry` (the same implementer, or a fresh run of the same role) or
 //                        `hold` (a runtime hold on the target). The overseer or the maintainer answers it.
-//   implementer-handoff  a stall that only a model change can end (the pinned provider is gone, or its quota wait
-//                        passed `quota.handoffAfter`): move the issue to another model, or wait. Maintainer-only; the
-//                        overseer may recommend an option.
+//   implementer-handoff  a stall that only a model change can end (the pinned provider is gone): move the issue to
+//                        another model, or wait. Maintainer-only; the overseer may recommend an option.
+// A quota wait is never a stall: the run waits in place until the quota returns, unless the maintainer hands it off
+// (control.mjs handOffRun).
 // One decision per stall (its key names the stall and when it was recorded); a stall that is lifted or whose work closed
 // dismisses its open decision. Each decision states the original model, the proposed one, quota now and what every
 // option does. A run that stalled gets a note pointing at the decision, nothing more.
 import { roleProviders } from "../providers.mjs";
 import { allDecisions, dismissDecisions, markApplied, requestDecision } from "./decisions.mjs";
-import { postEvent, readBinding, repinBinding, requeueTurn, unstallBinding } from "./implementers.mjs";
+import { moveImplementer, postEvent, readBinding, unstallBinding } from "./implementers.mjs";
 import { retryMerge } from "./merge.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { retryReviewers } from "./reviews.mjs";
-import { readRun, transition, updateRun } from "./runs.mjs";
+import { readRun, updateRun } from "./runs.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 
 // What a stall is about: its issue (an implementer, an orphan, a planner) or its PR (a reviewer, a merge, a verifier).
@@ -46,7 +47,7 @@ function retryOption(s, original) {
       return { label: "Start the implementer", effect: `#${s.issue} gets an implementer turn on the profile's implementer model, which reads the issue's state on GitHub` };
     default: {
       const role = s.retry?.job?.role ?? s.kind;
-      return { label: `Run the ${role} again`, effect: `${s.retry?.cancelRun ? `the suspended run ${s.retry.cancelRun} is cancelled and ` : ""}a fresh ${role} run for ${where(s)} starts once admission allows it, on the first provider of the profile with quota` };
+      return { label: `Run the ${role} again`, effect: `a fresh ${role} run for ${where(s)} starts once admission allows it, on the first provider of the profile with quota` };
     }
   }
 }
@@ -57,8 +58,7 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
   const dir = engine.dir;
   for (const s of readStalls(dir)) {
     const closed = snap && s.kind !== "implementer" && (s.pr ? !snap.prs.some((p) => p.number === s.pr) : s.issue ? !snap.issues.some((i) => i.number === s.issue) : false);
-    const waitOver = s.kind === "quota" && readRun(dir, s.run)?.state !== "suspended";
-    if (closed || waitOver) clearStall(dir, s.key, now, closed ? "the work closed" : "the quota wait ended");
+    if (closed) clearStall(dir, s.key, now, "the work closed");
   }
   const stalls = readStalls(dir);
   const live = new Set(stalls.map(stallDecisionKey));
@@ -110,7 +110,7 @@ export function handoffDecision(engine, s, now = engine.now()) {
     facts: { original, proposed: all.join(" or "), quota: quotaNow(engine, [pinned, ...all], now) },
     options: [...options, {
       id: "wait", label: `Keep ${pinned} and wait`,
-      effect: s.kind === "quota" ? `nothing changes: the turn resumes by itself on ${pinned} when its quota returns` : `nothing changes: #${s.issue} stays on ${pinned} and stalled until the maintainer comments`,
+      effect: `nothing changes: #${s.issue} stays on ${pinned} and stalled until the maintainer comments`,
     }],
     context: { stall: s.key, at: s.at, kind: s.kind, issue: s.issue, targets: Object.fromEntries(options.map((o, n) => [o.id, all[n]])) },
   }, now).decision;
@@ -131,20 +131,9 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
     const issue = d.context?.issue ?? d.ref?.issue ?? null;
     const target = d.context?.targets?.[d.answer.option];
     if (!target) return done(opt);
-    const b = readBinding(dir, issue);
-    if (!b) return done("ignored-unbound");
-    // A turn waiting on quota gives way: its events go back to the inbox for the session on the new model.
-    const turn = b.turn ? readRun(dir, b.turn.run) : null;
-    if (turn?.state === "suspended") {
-      transition(dir, turn.run, "cancelled", { note: `moved to ${target}: decision ${d.id}`, routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
-      requeueTurn(dir, turn, `moved to ${target} by ${by}`, now);
-    }
+    if (!readBinding(dir, issue)) return done("ignored-unbound");
     if (stall) clearStall(dir, stall.key, now, `moved to ${target} by ${by}`);
-    repinBinding(dir, issue, { provider: target }, by, now);
-    postEvent(dir, issue, {
-      key: `decision:${d.id}`, kind: d.ref?.pr ? "revise" : "implement", source: "maintainer", pr: d.ref?.pr ?? null,
-      text: `The maintainer moved #${issue} to ${target}: continue the work from its current GitHub state.`,
-    }, now);
+    moveImplementer(dir, issue, target, { by, why: `decision ${d.id}`, pr: d.ref?.pr ?? null }, now);
     return done(`repin:${target}`);
   }
   if (d.kind !== "stalled") return done("ignored");
@@ -176,8 +165,6 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
       }, now);
       return done("retry");
     default: {
-      const cancel = stall.retry?.cancelRun ? readRun(dir, stall.retry.cancelRun) : null;
-      if (cancel?.state === "suspended") transition(dir, cancel.run, "cancelled", { note: `replaced by a fresh run: decision ${d.id}`, routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
       clearStall(dir, stall.key, now, `retry by ${by}`);
       return done("retry", stall.retry?.job ? [{ ...stall.retry.job, cause: d.id }] : []);
     }

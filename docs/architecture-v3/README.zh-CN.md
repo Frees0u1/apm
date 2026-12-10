@@ -177,7 +177,7 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 
 **模型固定**：issue 用开工时的模型做到底，profile 的改动只影响新 issue。**profile-mismatch 这类决策因此不再存在。**
 
-**配额不足**：原地挂起，配额恢复后自动继续，不开决策。挂起超过 `quota.handoffAfter` 时，记为卡点交给 overseer。
+**配额不足**：原地挂起，配额恢复后自动继续，不管等多久都不记卡点、不开决策（一个 provider 可能一周后才恢复）。要换到有配额的模型，只能由维护者在看板上对这个 run 点 Hand off（或 `apm-flow engine handoff <run> [--to <provider>]`）：implementer 的 issue 改绑到所选 provider，下一轮在那里继续；其他角色的 run 取消，在所选 provider 上新起一个。引擎和 overseer 都不会自己交接。
 
 **拿不到报告**：只对同一个会话追问，最多 2 次，之后记为卡点。**永远不会因为没交报告就新建 agent。**
 
@@ -238,7 +238,7 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 - 每个仓库一个，模型固定。配额不足时排队等待，不换人；只有 agent 确实不存在了才用 fork 交接。
 - **卡点事实**由引擎在每个 tick 确定性地计算，写入 `stalls.json`：
   - 某一轮长时间没有进展；
-  - 配额挂起过久；
+  - 配额挂起过久（只提醒你何时恢复、可以在看板上 Hand off，不开决策）；
   - issue 状态 N 小时没变；
   - 决策或权限请求超时没人处理；
   - CI 红了但 Implementer 没有在跑；
@@ -389,10 +389,10 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 8. **不动**：历史 run、events、GitHub 上的标签和评论。
 9. **测试残留目录**：不自动删，也不加 doctor 检查；由你手动清一次。
 
-在本机状态和 profile 的副本上试跑的结果：6 个 profile 全部通过 v3 校验；#154 绑定到挂起的 run 3983cb656d62；关闭 1 个未 routed 的 lander run；删除 PR #260 的过期锁；移除 3 条 lander 授权。因为 #154 已等配额超过 `quota.handoffAfter`，升级后引擎会照常记一个配额卡点，问你是否换模型。
+在本机状态和 profile 的副本上试跑的结果：6 个 profile 全部通过 v3 校验；#154 绑定到挂起的 run 3983cb656d62；关闭 1 个未 routed 的 lander run；删除 PR #260 的过期锁；移除 3 条 lander 授权。#154 升级后继续原地等配额；要换模型就在看板上对它点 Hand off。
 
 ## 19. 未决问题
 
 1. `review.criticalPaths` 的初始范围（建议：`workflow/lib/engine/**`、`workflow/lib/permissions.mjs`、`workflow/lib/rules.mjs`、`shared/config-schema.mjs`）。
-2. 第 11 节中各重试和轮数上限的初始值（建议：重试 2 次；verifier fail、ci-fix、sync-main 各 3 次；每个 issue 总轮数 15；配额挂起 6 小时后上报）。
+2. 第 11 节中各重试和轮数上限的初始值（建议：重试 2 次；verifier fail、ci-fix、sync-main 各 3 次；每个 issue 总轮数 15）。
 3. `dispatch.maxOpenIssues` 的默认值（建议：implementer 并发容量的 2 倍）。

@@ -6,9 +6,10 @@ import YAML from "yaml";
 import { splitKey, validateValue } from "../../../shared/config-schema.mjs";
 import { atomicWrite } from "./store.mjs";
 
-// Map keys and fields v3 removed: the lander role (and its `land` policy), and the agent-creation gate.
+// Map keys and fields v3 removed: the lander role (and its `land` policy), the agent-creation gate, and the quota
+// wait limit (a quota wait is never a stall; only the maintainer hands it off).
 const REMOVED_NAMES = ["lander", "land"];
-const REMOVED_KEYS = ["permissions.agentCreation"];
+const REMOVED_KEYS = ["permissions.agentCreation", "quota.handoffAfter"];
 
 // The removed keys in one profile's values: map keys v3 no longer accepts (errors) and removed fields (warnings).
 export function removedPaths(raw) {

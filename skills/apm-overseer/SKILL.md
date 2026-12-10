@@ -44,7 +44,7 @@ Write for someone who has not followed along: name the issue or PR and its title
 
 ## 2. Decision requests
 
-A brief looks like `Decision d-17 (stalled, #12 (PR #144)): <question> Facts: original model ...; proposed model ...; quota now: .... Options: retry (Retry): <effect> | hold (Hold): <effect>. Answer with apm-flow decide d-17 <retry|hold> [--note ...]`. The engine asks only when work stalls: a loop past its budget, a run lost or without a report past its retry, a merge that keeps failing, an orphan, a long quota wait. There are two kinds:
+A brief looks like `Decision d-17 (stalled, #12 (PR #144)): <question> Facts: original model ...; proposed model ...; quota now: .... Options: retry (Retry): <effect> | hold (Hold): <effect>. Answer with apm-flow decide d-17 <retry|hold> [--note ...]`. The engine asks only when work stalls: a loop past its budget, a run lost or without a report past its retry, a merge that keeps failing, an orphan, a pinned provider that is gone. A quota wait is never a decision: the run waits in place, however long; tell the maintainer when it resets and that they can hand it off to a provider with quota on the board (Hand off on the run). Never hand off yourself. There are two kinds:
 
 - **stalled** (`retry` or `hold`): yours to answer. `retry` gives the same work one more go as its effect says; `hold` parks it.
 - **implementer-handoff** (`model-<n>` or `wait`): the maintainer's only; an answer from you is refused. Recommend one with `apm-flow decide recommend <id> <option> --why "<one line>"` and tell the maintainer; the board shows your recommendation as the primary button.
