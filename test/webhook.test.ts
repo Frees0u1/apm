@@ -286,3 +286,32 @@ test("payloads larger than 2 MB are rejected with 413", async () => {
     assert.deepEqual(t.changes, []);
   } finally { await t.hook.stop(); }
 });
+
+test("a delivery still being read when the listener stops queues no change afterwards", async () => {
+  const net = fakeNet();
+  const clock = fakeClock();
+  const changes: string[] = [];
+  let release: () => void = () => {};
+  let slow = false;
+  const settings = settingsSchema.parse({ repos: ["Acme/Web"], webhook: { enabled: true, port: 8787, secret: "s3cret" } });
+  const hook = createWebhook({
+    settings: async () => {
+      if (slow) await new Promise<void>((ok) => { release = ok; });
+      return settings;
+    },
+    onChange: (repo, events) => changes.push(`${repo}:${events.join("+")}`),
+    now: clock.now, log: () => {}, setTimer: clock.setTimer, clearTimer: clock.clearTimer, createServer: net.createServer,
+  });
+  await hook.apply();
+  slow = true;
+  const body = JSON.stringify({ repository: { full_name: "Acme/Web" } });
+  const inFlight = net.request("127.0.0.1:8787", { method: "POST", body, headers: { "x-github-event": "issues", "x-hub-signature-256": sign("s3cret", body) } });
+  await new Promise((ok) => setImmediate(ok)); // the request now waits on the settings read
+  slow = false;
+  await hook.stop();
+  release();
+  await inFlight;
+  await clock.advance(5000);
+  assert.deepEqual(changes, []);
+  assert.deepEqual(hook.status().recent, []);
+});

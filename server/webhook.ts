@@ -117,7 +117,11 @@ export function createWebhook(deps: WebhookDeps) {
     return Buffer.concat(chunks);
   }
 
+  // Bumped whenever the listener closes: a request that was mid-flight on an older listener must not queue a change.
+  let epoch = 0;
+
   async function handle(config: WebhookConfig, req: IncomingMessage, res: ServerResponse) {
+    const born = epoch;
     let pathname: string;
     try {
       pathname = new URL(req.url ?? "/", "http://x").pathname;
@@ -147,6 +151,7 @@ export function createWebhook(deps: WebhookDeps) {
     lastRepos = boards;
     const known = boards.find((r) => r.toLowerCase() === repo.toLowerCase());
     if (!known) return reply(res, 202, "Not a board repository");
+    if (born !== epoch) return reply(res, 202, "Listener closed"); // stop() or a settings change ran while this was read
     // Recorded per delivery; the change itself waits for the rest of the burst (below).
     const at = deps.now();
     health.set(known.toLowerCase(), { lastDelivery: at, lastEvent: event });
@@ -168,6 +173,7 @@ export function createWebhook(deps: WebhookDeps) {
 
   function closeNow(): Promise<void> {
     const old = server;
+    epoch++;
     server = null;
     running = null;
     address = null;

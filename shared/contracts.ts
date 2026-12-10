@@ -514,21 +514,13 @@ export const webhookStatus = defineRpc({
   }),
 });
 
-// Which board lists a burst of webhook events may have changed. `issues` fires for issues only; `issue_comment` also
-// fires on pull requests, and label changes show on both boards, so those refresh both; check and status events only
-// move PR cards and their summaries; anything unknown refreshes both, so a new event type never leaves a list stale.
-const ISSUE_ONLY_EVENTS = new Set(["issues"]);
+// Which board lists a burst of webhook events may have changed. Check and status events only move PR cards and their
+// summaries; everything else refreshes both lists: a PR reads its linked issue's labels (Blocked, Manual), so even an
+// `issues` delivery can change a PR card, and a new event type never leaves a list stale.
 const PR_ONLY_EVENTS = new Set(["check_run", "check_suite", "status", "workflow_run"]);
 export function webhookScopes(events: string[]): { issues: boolean; prs: boolean } {
-  let issues = false;
-  let prs = false;
-  for (const event of events) {
-    if (ISSUE_ONLY_EVENTS.has(event)) issues = true;
-    else if (PR_ONLY_EVENTS.has(event)) prs = true;
-    else { issues = true; prs = true; }
-  }
-  if (!issues && !prs) { issues = true; prs = true; }
-  return { issues, prs };
+  if (events.length > 0 && events.every((event) => PR_ONLY_EVENTS.has(event))) return { issues: false, prs: true };
+  return { issues: true, prs: true };
 }
 // Refreshes the Requests list and syncs submitted issues' type, GitHub status and APM state from GitHub.
 export const refreshRequests = defineRpc({ name: "apm.requests.refresh", input: z.object({}), output: z.object({ ok: z.literal(true) }) });
