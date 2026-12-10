@@ -46,6 +46,7 @@ import { isSplit, planState } from "../plan.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { updateWatch } from "./watch.mjs";
 import { upgradeState } from "./upgrade.mjs";
+import { dropStep } from "./drop.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests } from "./permissions.mjs";
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
@@ -540,9 +541,12 @@ async function launchTurn(engine, job, decision, record, built, backend) {
   const b = readBinding(engine.dir, record.ref.issue);
   const prior = boundHandle(b, backend);
   const provenance = { worktreeKey: built.worktreeKey ?? b?.worktreeKey ?? null };
-  const startJob = prior ? { ...job, handoffFrom: { kind: prior.kind, agentId: prior.agentId, run: prior.run ?? lastTurnRun(b, record.run) } } : job;
+  // A fresh session (the maintainer's `fresh` answer, stalled.mjs): the bound session is replaced on the same model
+  // without its conversation; it reads its context from GitHub, and the old agent is archived once the new one is bound.
+  const fresh = Boolean(b?.freshSession);
+  const startJob = prior ? { ...job, handoffFrom: { kind: prior.kind, agentId: prior.agentId, run: prior.run ?? lastTurnRun(b, record.run) }, ...(fresh ? { freshContext: true } : {}) } : job;
   const intent = { job: startJob, decision };
-  if (prior) {
+  if (prior && !fresh) {
     const sent = await sendToBound(engine, record, job, b, prior, backend);
     if (sent === UNKNOWN) return updateRun(engine.dir, record.run, { ...provenance, startIntent: intent, note: "waiting: the backend cannot tell whether the bound session is alive" }, now);
     if (sent) return sent;
@@ -590,7 +594,7 @@ async function createAgent(engine, run, backend, built) {
   // Handoff: when retrying a previous run on the same backend, carry its conversation context via forkContext
   // (Paseo's buildAgentForkContext) so a replacement agent (including after a provider/model switch) continues seamlessly.
   let attachments;
-  if (job.handoffFrom?.agentId && job.handoffFrom.kind === backend.kind && typeof backend.forkContext === "function") {
+  if (job.handoffFrom?.agentId && !job.freshContext && job.handoffFrom.kind === backend.kind && typeof backend.forkContext === "function") {
     try {
       const attachment = await backend.forkContext(job.handoffFrom);
       if (attachment) attachments = [attachment];
@@ -646,7 +650,7 @@ async function createAgent(engine, run, backend, built) {
     bindAgent(engine.dir, run.ref.issue, {
       agent: { kind: backend.kind, agentId: handle.agentId, sessionKey: handle.sessionKey ?? null, ...(handle.workspaceId ? { workspaceId: handle.workspaceId } : {}), run: run.run },
       provider: decision.provider, model: decision.model, thinking: decision.thinking, worktree: cwd, worktreeKey: built.worktreeKey ?? null, pr: run.ref.pr,
-    }, job.handoffFrom?.agentId ? (attachments ? "fork" : "github") : "create", engine.now());
+    }, job.freshContext ? "fresh" : job.handoffFrom?.agentId ? (attachments ? "fork" : "github") : "create", engine.now());
     // Single writer: the replaced session must not go on working on the issue.
     if (job.handoffFrom?.agentId && job.handoffFrom.kind === backend.kind) {
       try {
@@ -1166,6 +1170,8 @@ async function tickOnce(engine) {
   // The engine merge: an approved, verified, green head is merged and cleaned up (merge.mjs); a refusal goes to the
   // issue's implementer. Not while GitHub is rate limited.
   result.merged = rateLimited ? [] : await step("merge", () => mergeStep(engine, snap), []);
+  // Work the maintainer gave up (a `drop` answer, drop.mjs): runs cancelled, agents archived, PR closed, issue to Triage.
+  result.givenUp = rateLimited ? [] : await step("drop", () => dropStep(engine, snap), []);
   // Maintainer signals: revise on feedback, resume a Blocked issue.
   const signalled = await step("maintainer-signals", () => maintainerJobs(engine, snap, listRuns(engine.dir)), []);
   result.signalJobs = signalled.map((j) => ({ role: j.role, phase: j.phase ?? null, issue: j.issue ?? null, pr: j.pr ?? null }));

@@ -83,10 +83,12 @@ test("reviewers: a failed reviewer is started once more on another provider, the
   const opened = openStallDecisions(engine, snap());
   assert.equal(opened.length, 1);
   const d = readDecision(dir, opened[0]);
-  assert.deepEqual([d.kind, d.target, d.options.map((o) => o.label)], ["stalled", "pr-30", ["Retry the missing reviewers", "Hold PR #30"]]);
+  assert.deepEqual([d.kind, d.target, d.options.map((o) => o.label)], ["stalled", "pr-30", ["Retry the missing reviewers", "Hold PR #30", "Give up PR #30"]]);
+  assert.deepEqual(d.options.filter((o) => o.maintainerOnly).map((o) => o.id), ["retry", "drop"], "new reviewer agents and giving up are the maintainer's");
   assert.equal(d.facts.original, "claude");
-  decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true });
-  assert.deepEqual(applyDecision(engine, readDecision(dir, d.id), { authorized: false }), []);
+  assert.throws(() => decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  decide(dir, d.id, "retry", { by: "alice" });
+  assert.deepEqual(applyDecision(engine, readDecision(dir, d.id), { authorized: true }), []);
   assert.deepEqual(readStalls(dir), []);
   const runs = [run(j1, "no_report"), run(j2, "failed")];
   const [j3] = (await reviewStep(engine, snap(), runs)).jobs;

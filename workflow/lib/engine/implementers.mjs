@@ -213,6 +213,7 @@ export function bindAgent(dir, issue, { agent, provider, model, thinking, worktr
     if (worktree) b.worktree = worktree;
     if (worktreeKey) b.worktreeKey = worktreeKey;
     if (pr && !b.pr) b.pr = pr;
+    delete b.freshSession;
     remember(b, "bind", now, { how, agentId: agent?.agentId ?? null });
     return b;
   }, now);
@@ -264,6 +265,20 @@ export function repinBinding(dir, issue, { provider, model = null, thinking = nu
     return Object.assign(b, { provider, model, thinking });
   }, now);
   if (b) appendEvent(dir, { kind: "implementer.repin", issue, by, provider, model }, now);
+  return b;
+}
+
+// The maintainer asked for a fresh session on the same model (a `fresh` answer): the next turn starts a new session that
+// reads the issue's state from GitHub instead of the bound conversation; the old agent is archived once the new one is
+// bound (bindAgent clears the flag). The stall is lifted and the budgets start over, as for a retry.
+export function freshSession(dir, issue, by, now = Date.now()) {
+  const b = editBinding(dir, issue, (b, cur) => {
+    if (!cur) return null;
+    b.freshSession = { by, at: new Date(now).toISOString() };
+    remember(b, "fresh", now, { by });
+    return b;
+  }, now);
+  if (b) unstallBinding(dir, issue, by, now);
   return b;
 }
 

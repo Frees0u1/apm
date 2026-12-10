@@ -565,6 +565,7 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
   const [confirm, setConfirm] = useState<string | null>(null);
   const [more, setMore] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
   if (!p.data) return <View style={{ gap: 8 }}><Title text="Waits on you" /><Skeleton h={88} /></View>;
   const items = inboxItems(p.data);
   const shown = compact && !more ? items.slice(0, 2) : items;
@@ -612,7 +613,8 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
       const facts = f ? [`original ${f.original ?? "-"}`, `proposed ${f.proposed ?? "-"}`, `quota ${f.quota ?? "unknown"}`].join(" · ") : null;
       const rec = d.recommendation;
       // One primary button (the overseer's recommendation when it made one) plus an "Other actions" menu.
-      const primary = (rec && d.options.find((o) => o.id === rec.option)) || d.options[0];
+      // Giving the work up is never the one-click answer: it sits under Other actions and asks to confirm.
+      const primary = (rec && rec.option !== "drop" && d.options.find((o) => o.id === rec.option)) || d.options[0];
       const rest = d.options.filter((o) => o !== primary);
       const menuOpen = openMenu === it.key;
       return (
@@ -623,7 +625,7 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
             <Text style={{ fontSize: 13, color: c.foreground }}>{d.question}</Text>
             {facts ? <Meta text={facts} /> : null}
             {rec ? <Meta text={`Overseer recommends ${rec.option}: ${rec.why}`} /> : null}
-            {d.options.map((o) => <Meta key={o.id} text={`${o.label}: ${o.effect}`} />)}
+            {d.options.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}
           </View>
           {actions(<>
             {primary ? <Btn kind="accent" label={primary.label} a11y={`Answer ${d.id}: ${primary.label}`} disabled={!!busy}
@@ -632,8 +634,13 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
             {d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
           </>)}
           {menuOpen ? actions(<>
-            {rest.map((o) => <Btn key={o.id} kind="secondary" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy}
-              onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />)}
+            {rest.map((o) => o.id === "drop" && confirmDrop !== d.id
+              ? <Btn key={o.id} kind="quiet" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy} onPress={() => setConfirmDrop(d.id)} />
+              : o.id === "drop"
+                ? <DangerBtn key={o.id} label={`${o.label}: close and release everything`} a11y={`Confirm ${d.id}: ${o.label}`} disabled={!!busy}
+                  onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />
+                : <Btn key={o.id} kind="secondary" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy}
+                  onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />)}
           </>) : null}
         </Row>
       );

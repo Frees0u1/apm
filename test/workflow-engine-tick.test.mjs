@@ -223,7 +223,7 @@ test("tick: a dead implementer session is replaced on the same model with no dec
   assert.match(implementers.readBinding(dir, 12).stall.reason, /could not be recovered 3 times/);
   assert.deepEqual(readStalls(dir).map((x) => x.key), ["implementer:12"]);
   // The stall is put to the overseer as a stalled decision (retry or hold), and the turn's run note points at it.
-  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-12", "retry,hold"]]);
+  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-12", "retry,fresh,hold,drop"]]);
 });
 
 test("tick: a worker that ends without a report is re-asked twice, then no_report (A5)", async (t) => {
@@ -255,7 +255,7 @@ test("tick: a worker that ends without a report is re-asked twice, then no_repor
   assert.equal(mem.list({ labels: { "apm.role": "implementer" } }).length, 1, "no second implementer agent");
   advance(30_000);
   assert.equal((await tick(engine)).started.length, 0);
-  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-12", "retry,hold"]], "the stall's decision, never a new-agent approval");
+  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-12", "retry,fresh,hold,drop"]], "the stall's decision, never a new-agent approval");
 });
 
 test("tick: a job refused for capacity waits in the queue and starts when a slot frees", async (t) => {
@@ -338,7 +338,7 @@ test("tick: an implementer launch whose create() throws is retried on the same t
   advance(30_000);
   assert.equal((await tick(engine)).started.length, 0);
   assert.match(implementers.readBinding(dir, 12).stall.reason, /could not be recovered 3 times in a row \(failed to start \(start failed: boom\)\)/);
-  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-12", "retry,hold"]]);
+  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-12", "retry,hold,drop"]]);
   assert.deepEqual(attentionRuns(runs.listRuns(dir)), []);
 });
 
@@ -476,7 +476,7 @@ test("tick: a Working issue without a run takes no slot; it is adopted as a lost
   assert.equal(orphan.startedBy.kind, "orphan");
   assert.equal(orphan.routed.next, "stall");
   const open = decisions.openDecisions(dir);
-  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-88", "retry,hold"]]);
+  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-88", "retry,hold,drop"]]);
   assert.match(open[0].question, /#88 stalled: it is Working on GitHub, but no agent works on it/);
   assert.match(runs.readRun(dir, orphan.run).note, new RegExp(`^stalled: decision ${open[0].id}$`), "the run note only points at the decision");
   // Adopted once: later ticks add no run and no decision.
@@ -485,8 +485,9 @@ test("tick: a Working issue without a run takes no slot; it is adopted as a lost
   assert.deepEqual(t2.orphans, []);
   assert.equal(runs.listRuns(dir, { issue: 88 }).length, 1);
   assert.equal(decisions.openDecisions(dir).length, 1);
-  // The overseer may answer a stalled decision: retry gives the issue an implementer turn.
-  decisions.decide(dir, open[0].id, "retry", { by: "overseer:1", fromAgent: true });
+  // Starting the orphan's implementer creates an agent: the maintainer's answer, not the overseer's.
+  assert.throws(() => decisions.decide(dir, open[0].id, "retry", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  decisions.decide(dir, open[0].id, "retry", { by: "alice" });
   advance(30_000);
   await tick(engine);
   assert.equal(decisions.readDecision(dir, open[0].id).status, "applied");
@@ -1143,7 +1144,7 @@ test("a verifier run lost twice is retried once, then stalls with a stalled deci
   advance(30_000);
   await tick(engine);
   assert.equal(runs.readRun(dir, v2).routed.next, "stall");
-  assert.deepEqual(stalledDecisions(dir), [["stalled", "pr-55", "retry,hold"]]);
+  assert.deepEqual(stalledDecisions(dir), [["stalled", "pr-55", "retry,hold,drop"]]);
   const [d] = decisions.openDecisions(dir);
   assert.match(d.question, /^PR #55 stalled: the verifier run .* \(attempt 2\) was lost/);
   decisions.decide(dir, d.id, "hold", { by: "overseer:1", fromAgent: true });

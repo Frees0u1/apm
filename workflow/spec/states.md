@@ -106,6 +106,7 @@ An agent comment starts with a marker: an HTML comment on the first line. A comm
 | `<!-- apm:done -->` | engine | yes | Merged and cleaned up ([merge.md](merge.md)) |
 | `<!-- apm:rejected -->` | maintainer, overseer | yes | Closed after `/reject` |
 | `<!-- apm:blocked -->` | people, overseer, planner, the board | no | Manual block before work started |
+| `<!-- apm:dropped -->` | engine | yes | The maintainer gave the work up (a `drop` answer): the PR is closed with its branch kept, the issue is back in `Triage` |
 | `<!-- apm:promoted -->` | engine, overseer (`apm-flow promote`) | no | Picked from `Backlog` on its own; the line gives the rank inputs |
 | `<!-- apm:report -->` | the engine's publisher, for every worker's report | no | An agent's final report: details, then the `apm-report` block ([report.md](report.md)) |
 | `<!-- apm:note -->` | any agent | no | Any other agent comment |

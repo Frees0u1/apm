@@ -255,7 +255,7 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 
 - **只剩两类**：
   - `implementer-handoff`：要换模型。
-  - `stalled`：重试次数用完。
+  - `stalled`：重试次数用完。选项：`retry`（同一会话或合并再试）、`fresh`（同模型新开会话，读 GitHub 而不带旧对话，旧会话归档）、`hold`（暂停）、`drop`（放弃：取消 run、释放会话、关闭 PR 保留分支、issue 回 Triage）。overseer 只能答同一会话或合并的 `retry` 和 `hold`；会新建 agent 的选项（reviewer、verifier、planner、孤儿 issue 的 `retry`，以及 `fresh`）和 `drop` 只能由维护者确认，overseer 可以建议。预算内的那一次自动重跑保留。
 
   needs-user 不算决策，走 Blocked，由 overseer 向维护者说明。
 - **删除的决策**：no_report 重试、配额选择、profile-mismatch、escalate、为 lander 或 verifier 新建 agent 的审批。

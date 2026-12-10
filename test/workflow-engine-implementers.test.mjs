@@ -336,7 +336,8 @@ test("decisions: a stalled implementer gets a stalled decision; the overseer's r
   await tick(engine);
   assert.match(impl.readBinding(dir, 12).stall.reason, /reported failed/);
   const [d] = decisions.openDecisions(dir);
-  assert.deepEqual([d.kind, d.target, d.options.map((o) => o.id)], ["stalled", "issue-12", ["retry", "hold"]]);
+  assert.deepEqual([d.kind, d.target, d.options.map((o) => o.id)], ["stalled", "issue-12", ["retry", "fresh", "hold", "drop"]]);
+  assert.deepEqual(d.options.filter((o) => o.maintainerOnly).map((o) => o.id), ["fresh", "drop"], "the same session's retry is the overseer's too");
   assert.equal(d.maintainerOnly, undefined, "the overseer may answer it");
   assert.equal(d.facts.original, impl.readBinding(dir, 12).provider + (impl.readBinding(dir, 12).model ? `/${impl.readBinding(dir, 12).model}` : ""));
   assert.equal(d.facts.proposed, d.facts.original, "retry stays on the pinned model");
@@ -352,6 +353,57 @@ test("decisions: a stalled implementer gets a stalled decision; the overseer's r
   assert.equal(b.stall, null);
   assert.deepEqual(readStalls(dir), []);
   assert.equal(decisions.readDecision(dir, d.id).status, "applied");
+});
+
+test("decisions: fresh starts a new session on the same model without the old conversation; the overseer cannot choose it", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  const old = impl.readBinding(dir, 12).agent.agentId;
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "failed", next: "retry", summary: "stuck in a loop" }));
+  advance(30_000);
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  assert.throws(() => decisions.decide(dir, d.id, "fresh", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  assert.match(decisions.describeDecision(d), /fresh \(Start a new session on the same model, maintainer only\)/);
+  decisions.decide(dir, d.id, "fresh", { by: "alice" });
+  advance(30_000);
+  const t3 = await tick(engine);
+  const turn = t3.started.find((s) => s.job.role === "implementer");
+  assert.ok(turn, "the next turn starts");
+  const b = impl.readBinding(dir, 12);
+  assert.notEqual(b.agent.agentId, old, "a new session");
+  assert.equal(b.provider, "claude", "on the same model");
+  assert.equal(b.freshSession, undefined);
+  assert.equal(b.history.findLast((h) => h.what === "bind").how, "fresh");
+  assert.equal(mem.agents.get(old).archived, true, "the old session is archived");
+  assert.equal(readEvents(dir, { kind: "run.handoff" }).at(-1).context, "github", "no conversation carried over");
+  assert.equal(b.stall, null);
+});
+
+test("decisions: drop gives the work up: runs cancelled, the session released, the PR closed and the issue back in Triage", async (t) => {
+  const { dir, mem, engine, advance, snapshot } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const calls = [];
+  engine.mergeGh = { comment: (n, body) => calls.push(["comment", n, body.split("\n")[0]]), gh: (...a) => calls.push(a), setState: (n, _s, to) => calls.push(["state", n, to]) };
+  const first = (await tick(engine)).started[0].run;
+  const agentId = impl.readBinding(dir, 12).agent.agentId;
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: 40, status: "failed", next: "retry", summary: "wrong approach" }));
+  snapshot.prs.push(pr(40, 12, H1));
+  advance(30_000);
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  assert.throws(() => decisions.decide(dir, d.id, "drop", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  decisions.decide(dir, d.id, "drop", { by: "alice", note: "not worth it" });
+  advance(30_000);
+  const t3 = await tick(engine);
+  assert.deepEqual(t3.givenUp, [{ issue: 12, pr: 40, done: true }]);
+  assert.equal(impl.readBinding(dir, 12), null, "the session is released");
+  assert.equal(mem.agents.get(agentId).archived, true);
+  assert.deepEqual(readStalls(dir), []);
+  assert.deepEqual(calls, [
+    ["comment", 40, "<!-- apm:dropped -->"], ["pr", "close", "40"],
+    ["state", 12, "Triage"], ["comment", 12, "<!-- apm:dropped -->"],
+  ]);
+  assert.equal(t3.started.filter((s) => s.job.issue === 12).length, 0, "nothing starts on it");
 });
 
 test("recovery step 4: a pinned provider that is gone stalls with a maintainer-only model decision; its answer re-pins", async (t) => {

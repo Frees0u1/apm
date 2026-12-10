@@ -129,7 +129,7 @@ export function mergeGate(pr, { config, snap = null, items = pr?.comments || [],
 }
 
 // The gh layer that merges (the App identity), resolved once per call.
-async function mergerOf(engine) {
+export async function mergerOf(engine) {
   const g = typeof engine.mergeGh === "function" ? await engine.mergeGh() : engine.mergeGh;
   if (!g) throw new Error("no GitHub identity to merge with");
   return g;

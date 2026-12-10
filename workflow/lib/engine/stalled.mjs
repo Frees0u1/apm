@@ -1,6 +1,9 @@
 // The two decisions (docs/architecture-v3 section 10), opened from the stall facts (stalls.mjs) and applied by route():
-//   stalled              every recorded stall: `retry` (the same implementer, or a fresh run of the same role) or
-//                        `hold` (a runtime hold on the target). The overseer or the maintainer answers it.
+//   stalled              every recorded stall: `retry` (the same implementer session, the merge, or a fresh run of the
+//                        role), `fresh` (an implementer's new session on the same model, without the old conversation),
+//                        `hold` (a runtime hold on the target) or `drop` (give the work up, drop.mjs). The overseer
+//                        answers `retry` of a session that exists (an implementer, a merge) and `hold`; every option that
+//                        starts a new agent or gives the work up is the maintainer's only (the overseer may recommend).
 //   implementer-handoff  a stall that only a model change can end (the pinned provider is gone): move the issue to
 //                        another model, or wait. Maintainer-only; the overseer may recommend an option.
 // A quota wait is never a stall: the run waits in place until the quota returns, unless the maintainer hands it off
@@ -10,7 +13,8 @@
 // option does. A run that stalled gets a note pointing at the decision, nothing more.
 import { roleProviders } from "../providers.mjs";
 import { allDecisions, dismissDecisions, markApplied, requestDecision } from "./decisions.mjs";
-import { moveImplementer, postEvent, readBinding, unstallBinding } from "./implementers.mjs";
+import { requestDrop } from "./drop.mjs";
+import { freshSession, moveImplementer, postEvent, readBinding, unstallBinding } from "./implementers.mjs";
 import { retryMerge } from "./merge.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { retryReviewers } from "./reviews.mjs";
@@ -76,18 +80,33 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
   return opened;
 }
 
+// The options a stall offers. A retry that starts a new agent (reviewers, a fresh run of a role, an orphan's
+// implementer) is the maintainer's, like a fresh session and giving up.
+function stallOptions(engine, s, original) {
+  const retry = { id: "retry", ...retryOption(s, original), ...(["implementer", "merge"].includes(s.kind) ? {} : { maintainerOnly: true }) };
+  const b = s.issue ? readBinding(engine.dir, s.issue) : null;
+  const pr = s.pr ?? b?.pr ?? null;
+  const fresh = s.kind === "implementer" && b?.agent?.agentId ? [{
+    id: "fresh", label: "Start a new session on the same model", maintainerOnly: true,
+    effect: `the stall is lifted, the turn budgets start over and #${s.issue}'s next turn goes to a new session${original ? ` on ${original}` : ""} that reads the issue's state on GitHub instead of the old conversation; the old session is archived`,
+  }] : [];
+  const gone = [s.issue ? `#${s.issue} goes back to Triage with a comment` : null, pr ? `PR #${pr} is closed with a comment (its branch is kept)` : null].filter(Boolean).join(" and ");
+  return [
+    retry,
+    ...fresh,
+    { id: "hold", label: `Hold ${where(s)}`, effect: `${where(s)} gets a runtime hold, so the engine starts nothing on it until the maintainer releases it (apm-flow hold release); the stall stays recorded` },
+    { id: "drop", label: `Give up ${where(s)}`, maintainerOnly: true, effect: `every live run on ${where(s)} is cancelled and its agents archived${s.issue ? `, #${s.issue}'s implementer session is released` : ""}, ${gone}; the stall ends` },
+  ];
+}
+
 function stalledDecision(engine, s, now) {
   const original = modelOf(s.provider, s.model);
-  const retry = retryOption(s, original);
   const proposed = s.kind === "merge" ? null : s.kind === "implementer" ? original : "the profile's choice when the run starts";
   return requestDecision(engine.dir, {
     kind: "stalled", key: stallDecisionKey(s), target: targetOf(s), ref: refOf(s), run: s.run ?? null,
     question: `${where(s)} stalled: ${s.reason}.`,
     facts: { original, proposed, quota: s.provider ? quotaNow(engine, [s.provider], now) : "not involved" },
-    options: [
-      { id: "retry", ...retry },
-      { id: "hold", label: `Hold ${where(s)}`, effect: `${where(s)} gets a runtime hold, so the engine starts nothing on it until the maintainer releases it (apm-flow hold release); the stall stays recorded` },
-    ],
+    options: stallOptions(engine, s, original),
     context: { stall: s.key, at: s.at, kind: s.kind },
   }, now).decision;
 }
@@ -138,6 +157,21 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   }
   if (d.kind !== "stalled") return done("ignored");
   if (!stall) return done("ignored-lifted");
+  const chosen = d.options.find((o) => o.id.toLowerCase() === opt);
+  if (chosen?.maintainerOnly && !authorized) return done("rejected-unauthorized");
+  if (opt === "drop") {
+    const b = stall.issue ? readBinding(dir, stall.issue) : null;
+    requestDrop(dir, { issue: stall.issue ?? null, pr: stall.pr ?? b?.pr ?? null, by, decision: d.id, reason: d.answer.note || stall.reason }, now);
+    return done("drop");
+  }
+  if (opt === "fresh") {
+    if (!freshSession(dir, stall.issue, by, now)) return done("ignored-unbound");
+    postEvent(dir, stall.issue, {
+      key: `decision:${d.id}`, kind: stall.pr ? "revise" : "implement", source: "maintainer", pr: stall.pr ?? null,
+      text: `The maintainer started a new session on #${stall.issue} after the stall (${stall.reason}): read the issue and its PR on GitHub, and continue the work from their current state.`,
+    }, now);
+    return done("fresh");
+  }
   if (opt === "hold") {
     engine.store?.addRuntime?.({ kind: "hold", ...(onIssue(stall) ? { issue: stall.issue } : { pr: stall.pr }), by, reason: `stall hold (decision ${d.id})` });
     return done("hold");

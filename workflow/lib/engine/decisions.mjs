@@ -53,7 +53,7 @@ export function requestDecision(dir, req, now = Date.now()) {
     const decision = {
       id, seq, kind: req.kind, key: req.key, target, question: req.question.trim(),
       facts: { original: req.facts?.original ?? null, proposed: req.facts?.proposed ?? null, quota: req.facts?.quota ?? null },
-      options: options.map((o) => ({ id: o.id, label: o.label, effect: o.effect })),
+      options: options.map((o) => ({ id: o.id, label: o.label, effect: o.effect, ...(o.maintainerOnly ? { maintainerOnly: true } : {}) })),
       ref: req.ref ?? null, run: req.run ?? null,
       ...(req.maintainerOnly ? { maintainerOnly: true } : {}),
       ...(req.context ? { context: req.context } : {}),
@@ -76,9 +76,10 @@ export function describeDecision(d) {
     `proposed model ${f.proposed ?? "-"}`,
     `quota now: ${f.quota ?? "unknown"}`,
   ].join("; ");
-  const options = d.options.map((o) => `${o.id} (${o.label}): ${o.effect}`).join(" | ");
+  const options = d.options.map((o) => `${o.id} (${o.label}${o.maintainerOnly && !d.maintainerOnly ? ", maintainer only" : ""}): ${o.effect}`).join(" | ");
   const rec = d.recommendation ? ` The overseer recommends ${d.recommendation.option}: ${d.recommendation.why}.` : "";
-  const who = d.maintainerOnly ? " Maintainer only; the overseer may recommend with `apm-flow decide recommend " + d.id + " <option> --why <text>`." : "";
+  const who = d.maintainerOnly ? " Maintainer only; the overseer may recommend with `apm-flow decide recommend " + d.id + " <option> --why <text>`."
+    : d.options.some((o) => o.maintainerOnly) ? " Options marked maintainer only are the maintainer's; the overseer may recommend one with `apm-flow decide recommend " + d.id + " <option> --why <text>`." : "";
   return `Decision ${d.id} (${d.kind}, ${where(d.ref)}): ${d.question} Facts: ${facts}. Options: ${options}.${rec}${who} Answer with \`apm-flow decide ${d.id} <${d.options.map((o) => o.id).join("|")}> [--note ...]\`.`;
 }
 
@@ -101,6 +102,7 @@ export function decide(dir, id, option, { note = null, by = null, fromAgent = fa
     const d = openOne(dir, id);
     if (d.maintainerOnly && fromAgent) throw err(`decision ${id} is maintainer-only and cannot be answered by an agent; recommend an option instead`, "MAINTAINER_ONLY");
     const o = optionOf(d, option);
+    if (o.maintainerOnly && fromAgent) throw err(`option ${o.id} of decision ${id} is the maintainer's (it starts a new agent or gives the work up); recommend it instead`, "MAINTAINER_ONLY");
     const next = { ...d, status: "answered", answer: { option: o.id, note: note || null, by, ...(fromAgent ? { fromAgent: true } : {}), at: new Date(now).toISOString(), applied: null } };
     writeJson(fileOf(dir, id), next);
     appendEvent(dir, { kind: "decision.answer", id, option: o.id, by, ...(note ? { note } : {}) }, now);
