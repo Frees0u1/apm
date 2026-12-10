@@ -35,6 +35,7 @@ test("webhookSetupCommand: every event, json content type, the URL and the secre
   const cmd = webhookSetupCommand("acme/app", "https://a.example/hook", "it's");
   assert.ok(cmd.startsWith("gh api -X POST repos/acme/app/hooks "));
   for (const e of WEBHOOK_EVENTS) assert.ok(cmd.includes(`-f 'events[]=${e}'`), e);
+  assert.ok(!cmd.includes("active"), "gh -f would send active as a string; GitHub defaults it to true");
   assert.ok(cmd.includes("-f 'config[content_type]=json'"));
   assert.ok(cmd.includes("-f 'config[url]=https://a.example/hook'"));
   assert.ok(cmd.includes(`-f 'config[secret]=it'\\''s'`));

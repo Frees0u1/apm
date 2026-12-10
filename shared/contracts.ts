@@ -533,7 +533,7 @@ export const webhookDirty = (saved: Settings["webhook"], draft: Settings["webhoo
 const shellQuote = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
 // A gh command that adds this listener as a webhook of one repository. It carries the secret: it is only copied.
 export function webhookSetupCommand(repo: string, url: string, secret: string): string {
-  const fields = [`name=web`, `active=true`, ...WEBHOOK_EVENTS.map((e) => `events[]=${e}`), `config[url]=${url}`, `config[content_type]=json`, `config[secret]=${secret}`];
+  const fields = [`name=web`, ...WEBHOOK_EVENTS.map((e) => `events[]=${e}`), `config[url]=${url}`, `config[content_type]=json`, `config[secret]=${secret}`];
   return `gh api -X POST repos/${repo}/hooks ${fields.map((f) => `-f ${shellQuote(f)}`).join(" ")}`;
 }
 

@@ -1404,7 +1404,7 @@ function WebhookSettings({ value, saved, repos, errors, onChange }: {
           onChangeText={(v) => fresh({ publicUrl: v })} />
         <SettingsInput key={nonce} label="Secret" initialValue={value.secret} error={errors.secret} secureTextEntry placeholder="The same secret you give GitHub" hint="Stored in Paseo's settings on this host. Every delivery must be signed with it."
           onChangeText={(v) => fresh({ secret: v })} />
-        <SettingsRow label="Secret actions">
+        <SettingsRow label="Secret actions" hint={saved.secret ? "A new secret replaces the saved one: change the secret of the existing GitHub webhook too, or its deliveries get 401." : undefined}>
           <View style={{ flexDirection: "row", gap: 8 }}>
             <Btn kind="secondary" label={generate.isPending ? "Generating…" : "Generate"} a11y="Generate a new secret" disabled={generate.isPending} onPress={() => generate.mutate()} />
             <Btn kind="secondary" label="Copy" a11y="Copy the secret" disabled={!value.secret} onPress={() => copy(value.secret)} />
