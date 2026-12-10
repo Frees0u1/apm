@@ -12,8 +12,9 @@ import {
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type InboxItem, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
 import { ApmSettingsTab } from "./ApmSettings";
-import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, type PressState } from "./kit";
+import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
+import { radius } from "./tokens";
 
 export type ApmTab = "status" | "settings";
 const gh = (repo: string, n: number, pr: boolean) => `https://github.com/${repo}/${pr ? "pull" : "issues"}/${n}`;
@@ -98,11 +99,11 @@ export function EngineChip({ repo, onOpen }: { repo: string; onOpen(): void }) {
   const word = h.state === "draining" ? `Draining (${data.counts.runs} left)` : s.word;
   const profile = compact ? null : data.panel?.profile.name;
   return (
-    <Pressable accessibilityRole="button" onPress={onOpen} hitSlop={touch ? 8 : 2}
+    <Press accessibilityRole="button" onPress={onOpen} hitSlop={touch ? 8 : 2}
       accessibilityLabel={`APM engine of ${repo}: ${word}${profile ? `, profile ${profile}` : ""}, ${plural(data.counts.runs, "run")}, ${data.counts.waits} waiting on you. Open the APM panel`}
       style={(st) => ({
         height, paddingHorizontal: 8, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
-        backgroundColor: (st as PressState).hovered || st.pressed ? c.surface2 : c.surface0, opacity: st.pressed ? 0.85 : 1,
+        backgroundColor: st.hovered || st.pressed ? c.surface2 : c.surface0,
       })}>
       <Icon name={s.icon} size={14} color={c[s.color]} />
       <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "600", color: c[s.color] }}>{word}</Text>
@@ -116,7 +117,7 @@ export function EngineChip({ repo, onOpen }: { repo: string; onOpen(): void }) {
           <Text style={{ fontSize: 12, fontWeight: "500", color: c.statusDanger, marginLeft: -2 }}>wait</Text>
         </>
       ) : null}
-    </Pressable>
+    </Press>
   );
 }
 
@@ -167,21 +168,21 @@ export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): v
       {(["status", "settings"] as const).map((t) => {
         const on = p.tab === t;
         return (
-          <Pressable key={t} accessibilityRole="tab" aria-selected={on} onPress={() => p.onTab(t)} hitSlop={compact ? 6 : { top: 4, bottom: 4 }}
-            style={({ pressed }) => ({ height: compact ? 32 : 28, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, justifyContent: "center",
-              borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent", opacity: pressed ? 0.85 : 1 })}>
+          <Press key={t} accessibilityRole="tab" aria-selected={on} onPress={() => p.onTab(t)} hitSlop={compact ? 6 : { top: 4, bottom: 4 }}
+            style={{ height: compact ? 32 : 28, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, justifyContent: "center",
+              borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent" }}>
             <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{t === "status" ? "Status" : "Settings"}</Text>
-          </Pressable>
+          </Press>
         );
       })}
     </View>
   );
   const picker = (
-    <Pressable accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)} disabled={p.repos.length < 2}
-      style={({ pressed }) => ({ minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6, opacity: pressed ? 0.85 : 1 })}>
+    <Press accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)} disabled={p.repos.length < 2}
+      style={{ minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6 }}>
       <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{repo}</Text>
       {p.repos.length > 1 ? <Icon name="ChevronDown" size={14} color={c.foregroundMuted} /> : null}
-    </Pressable>
+    </Press>
   );
   return (
     <View style={{ flex: 1 }}>
@@ -275,17 +276,13 @@ function Row({ children, first, onPress, label, role = "button", checked }: { ch
   const style = { paddingHorizontal: 16, paddingVertical: 12, gap: 4, borderTopWidth: first ? 0 : 1, borderColor: c.border, minHeight: compact ? 48 : 44 } as const;
   if (!onPress) return <View style={style}>{children}</View>;
   return (
-    <Pressable accessibilityRole={role} accessibilityLabel={label} accessibilityState={checked === undefined ? undefined : { checked }} onPress={onPress}
-      style={(s) => ({ ...style, backgroundColor: (s as PressState).hovered || s.pressed ? c.surface2 : "transparent" })}>{children}</Pressable>
+    <Press accessibilityRole={role} accessibilityLabel={label} accessibilityState={checked === undefined ? undefined : { checked }} onPress={onPress}
+      style={style}>{children}</Press>
   );
 }
 const Meta = ({ text }: { text: string }) => {
   const { c } = useUi();
   return <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{text}</Text>;
-};
-const Skeleton = ({ h = 44 }: { h?: number }) => {
-  const { c } = useUi();
-  return <View aria-busy style={{ height: h, borderRadius: 12, backgroundColor: c.surface2 }} />;
 };
 
 // The engine header: state, detail line, profile chip and the state's actions.
@@ -299,7 +296,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   const [reason, setReason] = useState("");
   const [autoResumeOnQuota, setAutoResumeOnQuota] = useState(true);
   const [dropped, setDropped] = useState<Record<string, boolean>>({});
-  if (!p.data) return <Skeleton h={72} />;
+  if (!p.data) return <Skeleton h={72} r={radius.panel} />;
   const now = Date.now();
   const h = engineHeader(p.data, now);
   const s = ENGINE[h.state];
@@ -379,13 +376,13 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
           </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             {prof ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Profile ${prof.name ?? "none"}, ${plural(prof.overrides, "override")}. Open Settings`} onPress={p.onSettings}
+              <Press accessibilityRole="button" accessibilityLabel={`Profile ${prof.name ?? "none"}, ${plural(prof.overrides, "override")}. Open Settings`} onPress={p.onSettings}
                 style={(st) => ({ minHeight: 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
-                  backgroundColor: (st as PressState).hovered || st.pressed ? c.surface2 : c.surface0 })}>
+                  backgroundColor: st.hovered || st.pressed ? c.surface2 : c.surface0 })}>
                 <Icon name="SlidersHorizontal" size={14} color={c.foregroundMuted} />
                 <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{prof.name ?? "no profile"}</Text>
                 {prof.overrides ? <Text style={{ fontSize: 13, fontWeight: "500", color: c.statusWarning }}>· {plural(prof.overrides, "override")}</Text> : null}
-              </Pressable>
+              </Press>
             ) : null}
             {actions}
           </View>
@@ -568,7 +565,7 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
   const [more, setMore] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
-  if (!p.data) return <View style={{ gap: 8 }}><Title text="Waits on you" /><Skeleton h={88} /></View>;
+  if (!p.data) return <View style={{ gap: 8 }}><Title text="Waits on you" /><Skeleton h={88} r={radius.panel} /></View>;
   const items = inboxItems(p.data);
   const shown = compact && !more ? items.slice(0, 2) : items;
   const now = Date.now();
@@ -685,11 +682,11 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
 function DangerBtn(p: { label: string; a11y: string; onPress(): void; disabled?: boolean }) {
   const { c, touch } = useUi();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={p.a11y} disabled={p.disabled} onPress={p.onPress}
+    <Press accessibilityRole="button" accessibilityLabel={p.a11y} disabled={p.disabled} onPress={p.onPress}
       style={(s) => ({ minHeight: touch ? 44 : 32, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, borderColor: c.statusDanger, justifyContent: "center",
-        backgroundColor: (s as PressState).hovered || s.pressed ? c.surface2 : c.surface0, opacity: p.disabled ? 0.5 : 1 })}>
+        backgroundColor: s.hovered || s.pressed ? c.surface2 : c.surface0 })}>
       <Text style={{ fontSize: 13, fontWeight: "600", color: c.statusDanger }}>{p.label}</Text>
-    </Pressable>
+    </Press>
   );
 }
 
@@ -730,7 +727,7 @@ const runAge = (r: RunRow, now: number) => ago(r.times.started ?? r.times.admitt
 function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; onOpen(r: RunRow): void }) {
   const { c, compact } = useUi();
   const [filter, setFilter] = useState<RunFilter>("active");
-  if (!data) return <View style={{ gap: 8 }}><Title text="Runs" /><Skeleton h={132} /></View>;
+  if (!data) return <View style={{ gap: 8 }}><Title text="Runs" /><Skeleton h={132} r={radius.panel} /></View>;
   const now = Date.now();
   const count = (f: RunFilter) => filterRuns(data, f).length;
   const label = (f: RunFilter) => (f === "active" ? `Active ${count(f)}` : f === "attention" ? `Needs attention ${count(f)}` : "All · 24 h");
@@ -890,7 +887,7 @@ const pct = (w: { usedPercent: number | null }) => (w.usedPercent == null ? "–
 function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string; a: Act }) {
   const { c } = useUi();
   const pause = useRpc(providerPause);
-  if (!data?.panel) return data ? null : <View style={{ gap: 8 }}><Title text="Providers" /><Skeleton h={96} /></View>;
+  if (!data?.panel) return data ? null : <View style={{ gap: 8 }}><Title text="Providers" /><Skeleton h={96} r={radius.panel} /></View>;
   const now = Date.now();
   const list = data.panel.providers;
   const word = (x: ProviderBlock) => {
@@ -977,7 +974,7 @@ function Runtime({ repo, entries, error, a }: { repo: string; entries: RuntimeEn
   const { c } = useUi();
   const release = useRpc(runtimeRelease);
   const extend = useRpc(runtimeExtend);
-  if (!entries) return <View style={{ gap: 8 }}><Title text="Runtime" /><Skeleton h={88} /></View>;
+  if (!entries) return <View style={{ gap: 8 }}><Title text="Runtime" /><Skeleton h={88} r={radius.panel} /></View>;
   const now = Date.now();
   return (
     <View style={{ gap: 8 }}>

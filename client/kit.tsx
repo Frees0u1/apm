@@ -2,10 +2,11 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { copyText, Icon, Modal, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { createContext, useContext, useMemo, type ReactNode } from "react";
-import { ActivityIndicator, Platform, Pressable, Text, View, type ViewStyle } from "react-native";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, Animated, Platform, Pressable, Text, View, type PressableProps, type ViewStyle } from "react-native";
 import { GH_SIGNED_OUT } from "../shared/contracts";
 import { errorText } from "./format";
+import { reduced, springTo, useEnter, usePressScale } from "./motion";
 import { radius, space, TABULAR, type } from "./tokens";
 
 export type C = PluginScreenProps["theme"]["colors"];
@@ -26,22 +27,75 @@ export const msg = (e: unknown) => errorText(e instanceof Error ? e.message : St
 export const signedOut = (e: unknown) => msg(e).includes(GH_SIGNED_OUT);
 export const open = (url: string) => void openExternalUrl(url).catch(() => {});
 // react-native-web passes `hovered` to Pressable style functions; RN's types only declare `pressed`.
-export type PressState = { pressed: boolean; hovered?: boolean };
+export type PressState = { pressed: boolean; hovered?: boolean; focused?: boolean };
+
+// Keyboard focus shows a ring; a mouse click that focuses does not. One module flag: a key press sets it, a pointer press clears it.
+let keyboardFocus = false;
+// The client is typed without the DOM lib, so the web document is reached through globalThis.
+const webDoc = (globalThis as { document?: { addEventListener(type: string, fn: () => void, capture: boolean): void } }).document;
+if (Platform.OS === "web" && webDoc) {
+  webDoc.addEventListener("keydown", () => { keyboardFocus = true; }, true);
+  webDoc.addEventListener("pointerdown", () => { keyboardFocus = false; }, true);
+}
+
+// What a control's look can depend on. `focused` is true only after keyboard focus, on web.
+export type PressLook = { pressed: boolean; hovered: boolean; focused: boolean; disabled: boolean };
+
+// Style keys that place the control among its neighbours: they stay on the outer Pressable, everything else is the look.
+const PLACEMENT = /^(width|height|minWidth|minHeight|maxWidth|maxHeight|flex|flexGrow|flexShrink|flexBasis|alignSelf|margin\w*|position|top|right|bottom|left|zIndex|aspectRatio)$/;
+const outerOf = (st: ViewStyle) => Object.fromEntries(Object.entries(st).filter(([k]) => PLACEMENT.test(k))) as ViewStyle;
+const lookOf = (st: ViewStyle) => Object.fromEntries(Object.entries(st).filter(([k]) => !PLACEMENT.test(k))) as ViewStyle;
+const IDLE: PressLook = { pressed: false, hovered: false, focused: false, disabled: false };
+
+// The one pressable of the plugin. The Pressable outside holds the handlers, accessibility props and placement;
+// the Animated.View inside holds the look and the press scale (snap, none under reduce motion).
+// Hover (web) gives a transparent control one surface step; keyboard focus (web) a 2px accent ring; disabled is 0.5 with no scale or hover.
+// `title` is react-native-web's hover tooltip. `style` is one ViewStyle (or a function of the state); `dim={false}` keeps an inert control at full opacity; `hover={false}` drops the hover step.
+export function Press({ style, disabled, dim = true, hover = true, children, onPressIn, onPressOut, onFocus, onBlur, ...rest }: Omit<PressableProps, "style" | "children"> & {
+  style?: ViewStyle | ((s: PressLook) => ViewStyle); title?: string; dim?: boolean; hover?: boolean; children?: ReactNode | ((s: PressLook) => ReactNode);
+}) {
+  const { c, reduceMotion } = useUi();
+  const scale = usePressScale(reduceMotion);
+  const [focus, setFocus] = useState(false);
+  const styleOf = (s: PressLook) => (typeof style === "function" ? style(s) : style ?? {});
+  return (
+    <Pressable {...rest} disabled={disabled} accessibilityState={{ ...rest.accessibilityState, disabled: !!disabled }}
+      onPressIn={(e) => { scale.handlers.onPressIn(); onPressIn?.(e); }}
+      onPressOut={(e) => { scale.handlers.onPressOut(); onPressOut?.(e); }}
+      onFocus={(e) => { setFocus(keyboardFocus); onFocus?.(e); }}
+      onBlur={(e) => { setFocus(false); onBlur?.(e); }}
+      style={outerOf(styleOf(IDLE))}>
+      {(s) => {
+        const st: PressLook = { pressed: s.pressed, hovered: !!(s as PressState).hovered && !disabled, focused: focus && !disabled, disabled: !!disabled };
+        const look = lookOf(styleOf(st));
+        const bare = look.backgroundColor === undefined || look.backgroundColor === "transparent";
+        return (
+          <Animated.View style={[
+            { flexGrow: 1, alignSelf: "stretch" }, look,
+            hover && bare && !disabled && (st.hovered || st.pressed) ? { backgroundColor: c.surface2 } : null,
+            st.focused ? { boxShadow: `0 0 0 2px ${c.accent}` } : null,
+            disabled && dim ? { opacity: 0.5 } : null,
+            disabled ? null : scale.style,
+          ]}>
+            {typeof children === "function" ? children(st) : children}
+          </Animated.View>
+        );
+      }}
+    </Pressable>
+  );
+}
 
 // One choice in a host Modal list (Move sheet, repository picker). The current choice is checked and inert.
 export function PickRow({ label, current, onPress, detail, disabled }: { label: string; current: boolean; onPress(): void; detail?: ReactNode; disabled?: boolean }) {
   const { c, compact } = useUi();
   const inert = current || !!disabled;
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected: current, disabled: inert }} disabled={inert} onPress={onPress}
-      style={(s) => ({
-        minHeight: compact ? 48 : 44, paddingHorizontal: space[4], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[2],
-        backgroundColor: !inert && ((s as PressState).pressed || (s as PressState).hovered) ? c.surface2 : "transparent",
-      })}>
+    <Press accessibilityRole="button" accessibilityState={{ selected: current }} disabled={inert} dim={false} onPress={onPress}
+      style={{ minHeight: compact ? 48 : 44, paddingHorizontal: space[4], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[2] }}>
       <Text numberOfLines={1} style={{ flex: 1, fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: inert ? c.foregroundMuted : c.foreground }}>{label}</Text>
       {detail}
       {current ? <Icon name="Check" size={16} color={c.foregroundMuted} /> : null}
-    </Pressable>
+    </Press>
   );
 }
 
@@ -66,18 +120,18 @@ export function Btn(p: {
   const { c, touch } = useUi();
   const fg = p.kind === "accent" ? c.accentForeground : p.kind === "primary" ? c.surface0 : p.kind === "warning" ? c.statusWarning : p.kind === "quiet" ? c.foregroundMuted : c.foreground;
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={p.a11y} aria-expanded={p.expanded} disabled={p.disabled} onPress={p.onPress}
+    <Press accessibilityRole="button" accessibilityLabel={p.a11y} aria-expanded={p.expanded} disabled={p.disabled} onPress={p.onPress}
       hitSlop={touch ? undefined : 2}
-      style={(s) => ({
+      style={{
         minHeight: touch || p.full ? 44 : 32, paddingHorizontal: p.kind === "quiet" ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center",
-        justifyContent: "center", gap: 6, alignSelf: p.full ? "stretch" : undefined, opacity: p.disabled ? 0.5 : s.pressed ? 0.85 : 1,
+        justifyContent: "center", gap: 6, alignSelf: p.full ? "stretch" : undefined,
         borderWidth: p.kind === "warning" ? 1 : 0, borderColor: p.kind === "warning" ? c.statusWarning : "transparent",
-        backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || p.kind === "warning" || (s as PressState).hovered ? c.surface2 : "transparent",
-      })}>
+        backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || p.kind === "warning" ? c.surface2 : "transparent",
+      }}>
       {p.icon ? <Icon name={p.icon} size={14} color={fg} /> : null}
       <Text style={{ fontSize: type.body.fontSize, fontWeight: p.kind === "quiet" ? "500" : "600", color: fg }}>{p.label}</Text>
       {p.iconRight ? <Icon name={p.iconRight} size={14} color={fg} /> : null}
-    </Pressable>
+    </Press>
   );
 }
 
@@ -85,29 +139,27 @@ export function IconButton(p: { icon: string; label: string; onPress(): void; bu
   const { c, touch } = useUi();
   const size = touch ? 40 : 32;
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={p.label} aria-pressed={p.pressed} aria-busy={p.busy}
+    <Press accessibilityRole="button" accessibilityLabel={p.label} aria-pressed={p.pressed} aria-busy={p.busy}
       onPress={p.onPress} hitSlop={2}
-      style={(s) => ({
-        width: size, height: size, borderRadius: radius.control, alignItems: "center", justifyContent: "center", opacity: s.pressed ? 0.85 : 1,
-        backgroundColor: p.pressed || (s as PressState).hovered ? c.surface2 : "transparent",
-      })}>
+      style={{ width: size, height: size, borderRadius: radius.control, alignItems: "center", justifyContent: "center", backgroundColor: p.pressed ? c.surface2 : "transparent" }}>
       {p.busy ? <ActivityIndicator size="small" color={c.foregroundMuted} />
         : <Icon name={p.icon} size={16} color={p.pressed ? c.foreground : c.foregroundMuted} />}
-    </Pressable>
+    </Press>
   );
 }
 
 export function Banner({ text, onRetry, children }: { text: string; onRetry?(): void; children?: ReactNode }) {
-  const { c } = useUi();
+  const { c, reduceMotion } = useUi();
+  const enter = useEnter(true, { appear: true, reduceMotion });
   return (
-    <View accessibilityRole="alert" style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.statusDanger, borderRadius: radius.card, paddingVertical: 10, paddingHorizontal: space[3], gap: space[2] }}>
+    <Animated.View accessibilityRole="alert" style={[enter.style, { backgroundColor: c.surface1, borderWidth: 1, borderColor: c.statusDanger, borderRadius: radius.card, paddingVertical: 10, paddingHorizontal: space[3], gap: space[2] }]}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Icon name="AlertCircle" size={16} color={c.statusDanger} />
         <Text style={{ flex: 1, fontSize: type.body.fontSize, color: c.foreground }}>{text}</Text>
         {onRetry ? <Btn kind="secondary" label="Retry" a11y="Retry" onPress={onRetry} /> : null}
       </View>
       {children}
-    </View>
+    </Animated.View>
   );
 }
 
@@ -126,16 +178,75 @@ export function GhBanner({ toast }: { toast: ToastApi }) {
 }
 
 export function InlineError({ text, onRetry }: { text: string; onRetry?(): void }) {
-  const { c } = useUi();
+  const { c, reduceMotion } = useUi();
+  const enter = useEnter(true, { appear: true, reduceMotion });
   return (
-    <View accessibilityRole="alert" style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
+    <Animated.View accessibilityRole="alert" style={[enter.style, { flexDirection: "row", alignItems: "flex-start", gap: 6 }]}>
       <Icon name="AlertCircle" size={14} color={c.statusDanger} />
       <Text style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.statusDanger }}>{text}</Text>
       {onRetry ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Retry" onPress={onRetry} hitSlop={10}>
+        <Press accessibilityRole="button" accessibilityLabel="Retry" onPress={onRetry} hitSlop={10} hover={false}>
           <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusDanger, textDecorationLine: "underline" }}>Retry</Text>
-        </Pressable>
+        </Press>
       ) : null}
+    </Animated.View>
+  );
+}
+
+// A small label with a count, a state dot or a check: tags, filters, status. `selected` fills it.
+export function Chip(p: { label: string; dot?: string; check?: boolean; count?: number; selected?: boolean }) {
+  const { c } = useUi();
+  const fg = p.selected ? c.surface0 : c.foreground;
+  return (
+    <View style={{ height: 20, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: space[2], borderRadius: radius.pill, borderWidth: 1, borderColor: p.selected ? "transparent" : c.border, backgroundColor: p.selected ? c.foreground : c.surface2 }}>
+      {p.dot ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: p.dot }} /> : null}
+      {p.check ? <Icon name="Check" size={11} color={fg} /> : null}
+      <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: fg }}>{p.label}</Text>
+      {p.count !== undefined ? <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: p.selected ? fg : c.foregroundMuted, fontVariant: TABULAR }}>{p.count}</Text> : null}
     </View>
   );
+}
+export const Pill = Chip;
+
+// One choice of a few, side by side. The indicator slides to the chosen segment on `snap`. Segments are equal width.
+export function Segmented<T extends string>(p: { options: { value: T; label: string }[]; value: T; onChange(value: T): void; a11y: string }) {
+  const { c, reduceMotion } = useUi();
+  const [width, setWidth] = useState(0);
+  const index = Math.max(0, p.options.findIndex((o) => o.value === p.value));
+  const x = useRef(new Animated.Value(0)).current;
+  const seg = width / Math.max(1, p.options.length);
+  const placed = useRef(false);
+  useEffect(() => {
+    if (width === 0) return;
+    if (!placed.current || reduced("translate", reduceMotion)) x.setValue(index * seg);
+    else springTo(x, index * seg, "snap");
+    placed.current = true;
+  }, [index, seg, width, reduceMotion, x]);
+  return (
+    <View accessibilityRole="tablist" accessibilityLabel={p.a11y} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      style={{ flexDirection: "row", padding: 2, borderRadius: radius.control, backgroundColor: c.surface2 }}>
+      <Animated.View pointerEvents="none" style={{ position: "absolute", top: 2, bottom: 2, left: 2, width: Math.max(0, seg - 4), borderRadius: radius.control - 2, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
+      {p.options.map((o) => (
+        <Press key={o.value} accessibilityRole="tab" accessibilityLabel={o.label} accessibilityState={{ selected: o.value === p.value }} hover={false}
+          onPress={() => p.onChange(o.value)} style={{ flex: 1, minHeight: 28, alignItems: "center", justifyContent: "center", borderRadius: radius.control - 2 }}>
+          <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: o.value === p.value ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
+        </Press>
+      ))}
+    </View>
+  );
+}
+
+export function Card({ children, outlined }: { children: ReactNode; outlined?: boolean }) {
+  const { c } = useUi();
+  return (
+    <View style={{ backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: outlined ? 2 : 1, borderColor: outlined ? c.accent : c.border, padding: outlined ? 11 : space[3], gap: space[2] }}>
+      {children}
+    </View>
+  );
+}
+
+// A grey block where content is on its way. `h` is its height, `r` its corner radius.
+export function Skeleton({ h = 44, r = radius.card }: { h?: number; r?: number }) {
+  const { c } = useUi();
+  return <View aria-busy style={{ height: h, borderRadius: r, backgroundColor: c.surface2 }} />;
 }

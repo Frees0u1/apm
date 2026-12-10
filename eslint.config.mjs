@@ -247,6 +247,13 @@ const noImportMetaPath = [
     message: "The in-memory plugin bundle has no import.meta file URL: do not destructure paths from import.meta.",
   },
 ];
+// Press feedback is the snap scale (client/kit.tsx Press), never a fade: an `opacity` that depends on `pressed` fails.
+const noPressOpacity = [
+  {
+    selector: "Property[key.name='opacity'] :matches(Identifier[name='pressed'], MemberExpression[property.name='pressed'])",
+    message: "Do not fade a pressed control: use Press from client/kit.tsx (snap scale, hover, focus ring).",
+  },
+];
 const syntax = (...parts) => ["error", ...parts.flat()];
 
 for (const block of [
@@ -292,7 +299,7 @@ for (const block of [
     files: ["client/**/*.{ts,tsx}", "index.client.tsx"],
     rules: {
       "@typescript-eslint/no-restricted-imports": imports(clientBans),
-      "no-restricted-syntax": syntax(noConsoleLog, noImportMetaPath),
+      "no-restricted-syntax": syntax(noConsoleLog, noImportMetaPath, noPressOpacity),
     },
   },
   {

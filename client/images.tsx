@@ -3,9 +3,9 @@
 // The images go only to the drafting agent; nothing is uploaded to GitHub.
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { createElement, useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, View } from "react-native";
 import { IMAGE_TYPES, imageProblem, imageTypeOf, MAX_IMAGES, type RequestImage } from "../shared/contracts";
-import { useUi } from "./kit";
+import { useUi, Press } from "./kit";
 
 export const canAttach = Platform.OS === "web";
 
@@ -115,14 +115,14 @@ export function Thumbnails(p: { images: readonly RequestImage[]; onRemove(index:
       {p.images.map((img, i) => (
         <View key={img.data.slice(-24) + i} style={{ width: size, height: size, borderRadius: 8, overflow: "hidden", borderWidth: 1, borderColor: c.border }}>
           {createElement("img", { src: `data:${img.mimeType};base64,${img.data}`, alt: `Image ${i + 1}`, style: { width: "100%", height: "100%", objectFit: "cover", display: "block" } })}
-          <Pressable accessibilityRole="button" accessibilityLabel={`Remove image ${i + 1}`} onPress={() => p.onRemove(i)}
+          <Press accessibilityRole="button" accessibilityLabel={`Remove image ${i + 1}`} onPress={() => p.onRemove(i)}
             hitSlop={6}
-            style={({ pressed }) => ({
+            style={{
               position: "absolute", top: 2, right: 2, width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center",
-              backgroundColor: c.surface0, opacity: pressed ? 0.7 : 0.9,
-            })}>
+              backgroundColor: c.surface0,
+            }}>
             <Icon name="X" size={12} color={c.foreground} />
-          </Pressable>
+          </Press>
         </View>
       ))}
     </View>
