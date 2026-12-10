@@ -3,6 +3,7 @@
 // constraints) edits only its own block. Rules start from the recommended sets;
 // a rule that fails on today's code is turned off in its block with the reason
 // and the child that turns it back on.
+import { builtinModules } from "node:module";
 import js from "@eslint/js";
 import globals from "globals";
 import tseslint from "typescript-eslint";
@@ -17,7 +18,7 @@ const tsRecommended = tseslint.configs.recommended.map((c) => ({
   files: [TS],
 }));
 
-export default [
+const configs = [
   {
     name: "ignores",
     ignores: ["node_modules/", ".worktrees/", ".apm/", "docs/"],
@@ -167,3 +168,140 @@ export default [
     },
   },
 ];
+
+// ---------------------------------------------------------------------------
+// Repository constraints (#334). Flat config does not merge a rule's options
+// across blocks: the last block that matches a file wins. So every block below
+// composes its complete `no-restricted-imports` / `no-restricted-syntax`
+// options from the same parts, and none of the blocks above sets these rules.
+// ---------------------------------------------------------------------------
+
+// Bare names of Node built-ins (internal `_`-names and the `node:`-only ones left out).
+const BARE = builtinModules.filter((m) => !m.startsWith("_") && !m.includes(":"));
+const bareImports = {
+  paths: BARE.map((name) => ({ name, message: `Import "node:${name}" with the node: prefix.` })),
+  patterns: [{ group: BARE.map((name) => `${name}/*`), message: "Import Node built-ins with the node: prefix." }],
+};
+// Everything Node: shared/ is bundled for the client, which refuses any Node module.
+const nodeImports = {
+  paths: [],
+  patterns: [{ group: ["node:*"], message: "shared/ loads in the client bundle: no Node built-ins. Put Node code in server/." }],
+};
+const bothForms = (names) => names.flatMap((n) => [n, `node:${n}`]);
+const bans = (names, message, extra = {}, forms = bothForms) => ({
+  paths: forms(names).map((name) => ({ name, message, ...extra })),
+  patterns: [{ group: forms(names).map((n) => `${n}/*`), message, ...extra }],
+});
+const imports = (...parts) => [
+  "error",
+  {
+    paths: [bareImports, ...parts].flatMap((p) => p.paths),
+    patterns: [bareImports, ...parts].flatMap((p) => p.patterns),
+  },
+];
+
+const clientBans = bans(
+  ["child_process", "net", "http", "https", "dgram", "tls"],
+  "The client runs in a browser or React Native: no network or process modules.",
+);
+// Tests must not open real sockets (#279); `import type` is fine.
+// allowTypeImports goes on the node: forms only: typescript-eslint skips the whole check for a type import whose
+// source is in that set, which would let `import type … from "http"` past the node: prefix rule in bareImports.
+const testBans = bans(
+  ["net", "http", "https", "dgram", "tls", "http2"].map((n) => `node:${n}`),
+  "Tests do not use real network modules; type-only imports are fine.",
+  { allowTypeImports: true },
+  (names) => names,
+);
+
+const NODE_SPEC = `^(node:|(${BARE.join("|")})(/|$))`.replaceAll("/", "\\/");
+const dynamicNodeImports = [
+  {
+    selector: `ImportExpression[source.value=/${NODE_SPEC}/]`,
+    message: "shared/ loads in the client bundle: no Node built-ins, not even dynamically.",
+  },
+  {
+    selector: `CallExpression[callee.name='require'][arguments.0.value=/${NODE_SPEC}/]`,
+    message: "shared/ loads in the client bundle: no Node built-ins, not even through require.",
+  },
+];
+const noConsoleLog = [
+  {
+    selector: "CallExpression[callee.object.name='console'][callee.property.name='log']",
+    message: "Library code does not use console.log; bin/ and scripts/ may.",
+  },
+];
+// Paseo evaluates the bundled plugin from memory, where import.meta has no file URL (#50).
+// Exempt: import.meta.url as a direct argument of moduleDir(...), or as a branch of a conditional that is the
+// argument (server/stats.ts passes `"url" in opts ? opts.url : import.meta.url`). Wrapping it in another call
+// (fileURLToPath(import.meta.url)) throws before moduleDir runs, so that stays an error.
+const IMPORT_META_PATH = "/^(dirname|filename|url)$/";
+const noImportMetaPath = [
+  {
+    selector: `MemberExpression[object.type='MetaProperty'][property.name=${IMPORT_META_PATH}]:not(CallExpression[callee.name='moduleDir'] > MemberExpression, CallExpression[callee.name='moduleDir'] > ConditionalExpression > MemberExpression)`,
+    message:
+      "The in-memory plugin bundle has no import.meta file URL: locate files through moduleDir(import.meta.url) in server/stats.ts.",
+  },
+  {
+    selector: `VariableDeclarator[init.type='MetaProperty'] > ObjectPattern > Property[key.name=${IMPORT_META_PATH}]`,
+    message: "The in-memory plugin bundle has no import.meta file URL: do not destructure paths from import.meta.",
+  },
+];
+const syntax = (...parts) => ["error", ...parts.flat()];
+
+for (const block of [
+  {
+    name: "constraints: node: prefix everywhere",
+    files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
+    // The plugin is registered here for JS files too: the recommended set above covers TS only.
+    plugins: { "@typescript-eslint": tseslint.plugin },
+    rules: { "@typescript-eslint/no-restricted-imports": imports() },
+  },
+  {
+    name: "constraints: workflow/lib",
+    files: ["workflow/lib/**/*.mjs"],
+    rules: { "@typescript-eslint/no-restricted-imports": imports(), "no-restricted-syntax": syntax(noConsoleLog) },
+  },
+  {
+    name: "constraints: server",
+    files: ["server/**/*.{ts,mts,mjs}", "index.server.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(),
+      "no-restricted-syntax": syntax(noConsoleLog, noImportMetaPath),
+    },
+  },
+  {
+    name: "constraints: shared",
+    files: ["shared/**/*.{ts,mts,mjs}"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(nodeImports),
+      "no-restricted-syntax": syntax(noConsoleLog, noImportMetaPath, dynamicNodeImports),
+    },
+  },
+  {
+    // Declaration files may hold type-only Node imports.
+    name: "constraints: shared declarations",
+    files: ["shared/**/*.d.{ts,mts}"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(),
+      "no-restricted-syntax": syntax(noConsoleLog, noImportMetaPath),
+    },
+  },
+  {
+    name: "constraints: client",
+    files: ["client/**/*.{ts,tsx}", "index.client.tsx"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(clientBans),
+      "no-restricted-syntax": syntax(noConsoleLog, noImportMetaPath),
+    },
+  },
+  {
+    name: "constraints: test",
+    files: ["test/**/*.{ts,mts,mjs}"],
+    rules: { "@typescript-eslint/no-restricted-imports": imports(testBans) },
+  },
+]) {
+  configs.push(block);
+}
+
+export default configs;
