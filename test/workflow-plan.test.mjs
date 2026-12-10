@@ -97,3 +97,18 @@ test("publisher: a planned report is posted as the issue's plan comment with bot
   assert.ok(body.length <= 65_000);
   assert.deepEqual(extractPlan(body).plan, PLAN);
 });
+
+test("plan: a split (size L) names at least two children that fit one PR each, depending only on earlier ones (#298)", () => {
+  const A = { key: "A", title: "Foundation", body: "Config and CI.", size: "M", dependsOn: [] };
+  const B = { key: "B", title: "Fixes", body: "Fix what it finds.", size: "S", dependsOn: ["A", 218], type: "Task" };
+  assert.deepEqual(validatePlan({ ...PLAN, size: "L", children: [A, B] }), []);
+  const errs = (children) => validatePlan({ ...PLAN, size: "L", children }).join("; ");
+  assert.match(validatePlan({ ...PLAN, size: "L" }).join(";"), /children lists the split's issues/);
+  assert.match(errs([A]), /at least two/);
+  assert.match(errs([A, { ...B, dependsOn: ["C"] }]), /children\[1\]\.dependsOn/);
+  assert.match(errs([{ ...B, key: "B", dependsOn: ["A"] }, A]), /children\[0\]\.dependsOn/, "a dependency comes first");
+  assert.match(errs([A, { ...B, size: "L" }]), /children\[1\]\.size fits one PR: S or M/);
+  assert.match(errs([A, { ...A }]), /children\[1\]\.key is a short unique id/);
+  assert.match(errs([A, { ...B, extra: 1 }]), /children\[1\] has only/);
+  assert.match(validatePlan({ ...PLAN, children: [A, B] }).join(";"), /children belong to a plan of size L only/);
+});

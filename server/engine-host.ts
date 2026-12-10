@@ -35,6 +35,8 @@ export type EngineHostDeps = {
   // How soon a nudge ticks (default 2 s), and how often the repository list is re-read (default 60 s).
   nudgeMs?: number;
   syncMs?: number;
+  // The least time between two forced snapshot refreshes (default FORCED_REFRESH_MIN_MS).
+  refreshMinMs?: number;
 };
 
 export type RepoState = { repo: string; checkout: string | null; running: boolean; lastTick: number | null; error: string | null; nextAt: number | null };
@@ -44,13 +46,18 @@ export const DEFAULT_INTERVAL_MS = 30_000;
 // A delivery also promises a second fresh read this long after it, for a read that lagged behind GitHub's own delivery.
 export const RECHECK_MS = 10_000;
 export const LIVE_SNAPSHOT_MAX_AGE_SEC = 10 * 60;
+// A forced refresh (a webhook delivery, a board action) refetches the snapshot at most this often: a busy repository
+// sends many deliveries a minute (CI check runs above all), and a fresh snapshot costs ~30 GraphQL points, so one per
+// delivery spent the App's 5,000 an hour (#298). Deliveries inside the window share the next refresh; none is lost.
+export const FORCED_REFRESH_MIN_MS = 60_000;
 
 export function createEngineHost(deps: EngineHostDeps) {
   const nudgeMs = deps.nudgeMs ?? 2_000;
   const syncMs = deps.syncMs ?? 60_000;
   const brokerMs = deps.brokerMs ?? 50;
   const brokering = new Map<string, { timer: unknown; again: boolean; running: boolean }>();
-  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; recheckAt: number | null; lastLoggedError: string | null; repeatCount: number }>();
+  const refreshMinMs = deps.refreshMinMs ?? FORCED_REFRESH_MIN_MS;
+  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; recheckAt: number | null; lastForced: number | null; lastLoggedError: string | null; repeatCount: number }>();
   let syncTimer: unknown = null;
   let stopped = true;
 
@@ -71,11 +78,15 @@ export function createEngineHost(deps: EngineHostDeps) {
     }
     r.running = true;
     // Fresh when a nudge asked for it, or when the re-read promised after a delivery is due (not just on whichever
-    // tick comes next: a turn-end nudge seconds after the delivery must not use it up).
+    // tick comes next: a turn-end nudge seconds after the delivery must not use it up). A forced refresh inside the
+    // rate-limit window stays pending: this tick uses the cache, and the tick at the window's end refreshes.
     const recheckDue = r.recheckAt !== null && deps.now() >= r.recheckAt;
-    const forceRefresh = r.refresh || recheckDue;
-    r.refresh = false;
-    if (recheckDue) r.recheckAt = null;
+    const forceRefresh = (r.refresh || recheckDue) && (r.lastForced === null || deps.now() - r.lastForced >= refreshMinMs);
+    if (forceRefresh) {
+      r.refresh = false;
+      if (recheckDue) r.recheckAt = null;
+      r.lastForced = deps.now();
+    }
     let interval = DEFAULT_INTERVAL_MS;
     try {
       r.checkout = await deps.checkoutOf(repo);
@@ -109,7 +120,10 @@ export function createEngineHost(deps: EngineHostDeps) {
       r.repeatCount = 0;
     }
     if (!repos.has(repo)) return;
-    schedule(r, r.again ? nudgeMs : interval);
+    // A pending forced refresh (or promised re-read) wakes the engine when it is due and the rate-limit window is over.
+    const dueIn = r.refresh ? 0 : r.recheckAt !== null ? Math.max(0, r.recheckAt - deps.now()) : null;
+    const pending = dueIn === null ? Infinity : Math.max(dueIn, r.lastForced !== null ? Math.max(0, r.lastForced + refreshMinMs - deps.now()) : 0);
+    schedule(r, Math.min(r.again ? nudgeMs : interval, pending));
     r.again = false;
   }
 
@@ -131,7 +145,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     }
     for (const repo of list) {
       if (repos.has(repo)) continue;
-      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true, recheckAt: null, lastLoggedError: null as string | null, repeatCount: 0 };
+      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true, recheckAt: null, lastForced: null as number | null, lastLoggedError: null as string | null, repeatCount: 0 };
       repos.set(repo, r);
       schedule(r, 0);
     }

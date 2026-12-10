@@ -28,7 +28,7 @@ export function snapshotQuery({ withType = true } = {}) {
     defaultBranchRef{name}
     issues(states:OPEN,first:${PAGE},after:$issuesAfter,orderBy:{field:CREATED_AT,direction:DESC}) @include(if:$issues){
       pageInfo{hasNextPage endCursor}
-      nodes{number title body createdAt updatedAt lastEditedAt editor{login} ${AUTHOR}${withType ? " issueType{name}" : ""} labels(first:50){nodes{name}} comments(last:${COMMENTS}){${COMMENT}}}
+      nodes{number title body createdAt updatedAt lastEditedAt editor{login} ${AUTHOR}${withType ? " issueType{name}" : ""} labels(first:50){nodes{name}} blockedBy(first:20){nodes{number}} parent{number} comments(last:${COMMENTS}){${COMMENT}}}
     }
     pullRequests(states:OPEN,first:${PAGE},after:$prsAfter,orderBy:{field:CREATED_AT,direction:DESC}) @include(if:$prs){
       pageInfo{hasNextPage endCursor}
@@ -55,6 +55,8 @@ export function normalizeIssue(n) {
     type: n.issueType ? { name: n.issueType.name } : null, created_at: n.createdAt, updated_at: n.updatedAt,
     // The body's last edit (the plan goes stale when a maintainer edits it after the plan: plan.mjs).
     lastEditedAt: n.lastEditedAt ?? null, editor: n.editor?.login ?? null,
+    // GitHub's native relations: the issues blocking this one (its dependencies, read before the body's lines) and its parent.
+    blockedBy: (n.blockedBy?.nodes || []).map((b) => b.number), parent: n.parent?.number ?? null,
     items: (n.comments?.nodes || []).map((c) => item(c)).sort(byAt),
     complete: (n.comments?.totalCount ?? 0) <= (n.comments?.nodes?.length ?? 0),
   };

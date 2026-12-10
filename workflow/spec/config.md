@@ -76,7 +76,7 @@ Every key is optional except `maintainers` and `labels`.
 | `board.blockedTemplate` | the `<!-- apm:blocked -->` template | The APM board: the comment posted when a card is blocked; must contain `{reason}` and `{needed}`. |
 | `branchPrefix` | `agent/issue-` | Agent branches are `<branchPrefix><issue>`. This is how PRs map to issues. |
 | `worktreeDir` | `.worktrees` | Agent worktrees: `<worktreeDir>/issue-<n>` in the primary checkout. Add it to `.gitignore`. |
-| `dependsPattern` | `Depends on #(\d+)` | Regex with one group capturing an issue number. Ready issues with an open dependency wait. |
+| `dependsPattern` | `Depends on #(\d+)` | Regex with one group capturing an issue number. Read only when GitHub's native "blocked by" relation names no issue (that relation comes first). Ready issues with an open dependency wait. |
 | `issueTypes` | `[]` | Native issue types every issue must have; `[]` turns the check off. |
 | `intake.state` | `Triage` | The APM board's **New request**: the state a filed issue starts in, `Triage` or `Backlog` (the states an issue may be opened in, [states.md](states.md) §1), and a state label of the repository. `Backlog` lets agents pick unreviewed requests on their own once `PendingPick` is empty (§1.1). Shared: set it in `.github/apm.example.yml`, since the board reads only that file; a value in a local profile has no effect on the board. |
 | `intake.language` | `""` | The language of filed issues, a BCP 47 tag such as `en` or `zh-CN`; empty means the language of the request. |

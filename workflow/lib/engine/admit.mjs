@@ -7,7 +7,7 @@
 //   { ok, provider, model, thinking, permission, reasons[], notes[], paseo, job }
 // where reasons[] lists every gate that refused (all of them, not just the first) and notes[] what the caller should
 // know without refusing (a fallback provider, a thinking level mapped down).
-import { hasManualLabel, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
+import { hasManualLabel, issueDependencies, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
 import { conditionMet } from "../config/runtime.mjs";
@@ -40,17 +40,8 @@ export function jobProblems(job) {
   return p;
 }
 
-// The issue numbers an issue body depends on (dependsPattern), without itself.
-export function dependenciesOf(body, pattern, self = null) {
-  if (!body || !pattern) return [];
-  let re;
-  try {
-    re = new RegExp(pattern, "g");
-  } catch {
-    return [];
-  }
-  return [...new Set([...String(body).matchAll(re)].map((m) => Number(m[1])).filter((n) => n > 0 && n !== self))];
-}
+// The issue numbers an issue depends on (an issue: native "blocked by" first, then its body; a string: a body), without itself.
+export const dependenciesOf = (issue, pattern, self = null) => issueDependencies(issue, pattern, self);
 
 export function admit(job, ctx) {
   const { config } = ctx;
@@ -84,7 +75,7 @@ export function admit(job, ctx) {
 
   // 4. Dependencies, deferrals, holds.
   if (STARTS_WORK.includes(role) && job.issue) {
-    const deps = job.dependsOn ?? dependenciesOf(ctx.issue?.body, config.dependsPattern, job.issue);
+    const deps = job.dependsOn ?? dependenciesOf(ctx.issue, config.dependsPattern, job.issue);
     const open = ctx.openIssues ? deps.filter((n) => ctx.openIssues.has(n)) : [];
     if (open.length) reasons.push(`depends on open ${open.map((n) => `#${n}`).join(", ")}`);
     const d = ctx.deferred?.get(job.issue);
@@ -219,7 +210,13 @@ export function gatherAdmitContext(config, dir, { store = null, gh = null, job =
   }
   let open = openIssues;
   if (open === undefined && gh && job.issue && STARTS_WORK.includes(job.role)) {
-    const deps = dependenciesOf(iss?.body, config.dependsPattern, job.issue);
+    // A live read (no snapshot): GitHub's native "blocked by" relation comes from its own endpoint.
+    if (iss && !Array.isArray(iss.blockedBy)) {
+      try {
+        iss = { ...iss, blockedBy: (gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}/dependencies/blocked_by`) || []).map((b) => b.number) };
+      } catch {}
+    }
+    const deps = dependenciesOf(iss, config.dependsPattern, job.issue);
     open = new Set();
     for (const n of deps) {
       try {
