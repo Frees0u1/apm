@@ -6,6 +6,7 @@ import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View, type ViewStyle } from "react-native";
 import { GH_SIGNED_OUT } from "../shared/contracts";
 import { errorText } from "./format";
+import { radius, space, TABULAR, type } from "./tokens";
 
 export type C = PluginScreenProps["theme"]["colors"];
 // multi: several repositories are on the boards, so cards name their repository.
@@ -20,7 +21,7 @@ export function useUi(): Ui {
   return ui;
 }
 export const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
-export const TABULAR = ["tabular-nums"] as ["tabular-nums"];
+export { TABULAR };
 export const msg = (e: unknown) => errorText(e instanceof Error ? e.message : String(e));
 export const signedOut = (e: unknown) => msg(e).includes(GH_SIGNED_OUT);
 export const open = (url: string) => void openExternalUrl(url).catch(() => {});
@@ -34,10 +35,10 @@ export function PickRow({ label, current, onPress, detail, disabled }: { label: 
   return (
     <Pressable accessibilityRole="button" accessibilityState={{ selected: current, disabled: inert }} disabled={inert} onPress={onPress}
       style={(s) => ({
-        minHeight: compact ? 48 : 44, paddingHorizontal: 16, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 8,
+        minHeight: compact ? 48 : 44, paddingHorizontal: space[4], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[2],
         backgroundColor: !inert && ((s as PressState).pressed || (s as PressState).hovered) ? c.surface2 : "transparent",
       })}>
-      <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, fontWeight: "500", color: inert ? c.foregroundMuted : c.foreground }}>{label}</Text>
+      <Text numberOfLines={1} style={{ flex: 1, fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: inert ? c.foregroundMuted : c.foreground }}>{label}</Text>
       {detail}
       {current ? <Icon name="Check" size={16} color={c.foregroundMuted} /> : null}
     </Pressable>
@@ -68,13 +69,13 @@ export function Btn(p: {
     <Pressable accessibilityRole="button" accessibilityLabel={p.a11y} aria-expanded={p.expanded} disabled={p.disabled} onPress={p.onPress}
       hitSlop={touch ? undefined : 2}
       style={(s) => ({
-        minHeight: touch || p.full ? 44 : 32, paddingHorizontal: p.kind === "quiet" ? 8 : 12, borderRadius: 6, flexDirection: "row", alignItems: "center",
+        minHeight: touch || p.full ? 44 : 32, paddingHorizontal: p.kind === "quiet" ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center",
         justifyContent: "center", gap: 6, alignSelf: p.full ? "stretch" : undefined, opacity: p.disabled ? 0.5 : s.pressed ? 0.85 : 1,
         borderWidth: p.kind === "warning" ? 1 : 0, borderColor: p.kind === "warning" ? c.statusWarning : "transparent",
         backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || p.kind === "warning" || (s as PressState).hovered ? c.surface2 : "transparent",
       })}>
       {p.icon ? <Icon name={p.icon} size={14} color={fg} /> : null}
-      <Text style={{ fontSize: 13, fontWeight: p.kind === "quiet" ? "500" : "600", color: fg }}>{p.label}</Text>
+      <Text style={{ fontSize: type.body.fontSize, fontWeight: p.kind === "quiet" ? "500" : "600", color: fg }}>{p.label}</Text>
       {p.iconRight ? <Icon name={p.iconRight} size={14} color={fg} /> : null}
     </Pressable>
   );
@@ -87,7 +88,7 @@ export function IconButton(p: { icon: string; label: string; onPress(): void; bu
     <Pressable accessibilityRole="button" accessibilityLabel={p.label} aria-pressed={p.pressed} aria-busy={p.busy}
       onPress={p.onPress} hitSlop={2}
       style={(s) => ({
-        width: size, height: size, borderRadius: 6, alignItems: "center", justifyContent: "center", opacity: s.pressed ? 0.85 : 1,
+        width: size, height: size, borderRadius: radius.control, alignItems: "center", justifyContent: "center", opacity: s.pressed ? 0.85 : 1,
         backgroundColor: p.pressed || (s as PressState).hovered ? c.surface2 : "transparent",
       })}>
       {p.busy ? <ActivityIndicator size="small" color={c.foregroundMuted} />
@@ -99,10 +100,10 @@ export function IconButton(p: { icon: string; label: string; onPress(): void; bu
 export function Banner({ text, onRetry, children }: { text: string; onRetry?(): void; children?: ReactNode }) {
   const { c } = useUi();
   return (
-    <View accessibilityRole="alert" style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.statusDanger, borderRadius: 8, paddingVertical: 10, paddingHorizontal: 12, gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <View accessibilityRole="alert" style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.statusDanger, borderRadius: radius.card, paddingVertical: 10, paddingHorizontal: space[3], gap: space[2] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Icon name="AlertCircle" size={16} color={c.statusDanger} />
-        <Text style={{ flex: 1, fontSize: 13, color: c.foreground }}>{text}</Text>
+        <Text style={{ flex: 1, fontSize: type.body.fontSize, color: c.foreground }}>{text}</Text>
         {onRetry ? <Btn kind="secondary" label="Retry" a11y="Retry" onPress={onRetry} /> : null}
       </View>
       {children}
@@ -116,8 +117,8 @@ export function GhBanner({ toast }: { toast: ToastApi }) {
   const cmd = "gh auth login";
   return (
     <Banner text={GH_SIGNED_OUT}>
-      <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: c.surface2, borderRadius: 6, paddingLeft: 8 }}>
-        <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: 12, color: c.foreground }}>{cmd}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: c.surface2, borderRadius: radius.control, paddingLeft: space[2] }}>
+        <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{cmd}</Text>
         <IconButton icon="Copy" label="Copy command" onPress={() => void copyText(cmd).then(() => toast.show("Copied"), () => toast.error("Couldn't copy"))} />
       </View>
     </Banner>
@@ -129,10 +130,10 @@ export function InlineError({ text, onRetry }: { text: string; onRetry?(): void 
   return (
     <View accessibilityRole="alert" style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
       <Icon name="AlertCircle" size={14} color={c.statusDanger} />
-      <Text style={{ flexShrink: 1, fontSize: 12, color: c.statusDanger }}>{text}</Text>
+      <Text style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.statusDanger }}>{text}</Text>
       {onRetry ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Retry" onPress={onRetry} hitSlop={10}>
-          <Text style={{ fontSize: 12, fontWeight: "500", color: c.statusDanger, textDecorationLine: "underline" }}>Retry</Text>
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusDanger, textDecorationLine: "underline" }}>Retry</Text>
         </Pressable>
       ) : null}
     </View>

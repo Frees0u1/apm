@@ -117,7 +117,7 @@ Rules that follow from the real palettes:
 - **In dark themes, `border` is almost the same as `surface2`** (`#252B2A` vs `#272A29`). Separate things by surface step (surface0 → surface1 → surface2), not by borders alone. The card is `surface1` on a `surface0` screen, so it reads in both themes even if the border disappears.
 - **No alpha tints.** Do not build colors like `${c.statusDanger}1a`, as pr-views and the workbench do; the token format is not part of the contract. Status colors appear only as text, icons and 1px outlines. They are muted and text-safe in both palettes.
 - **State tones (issue #39) are the one exception, and are mixed, not alpha.** Each board column, and every card in it, has a soft color family of its state (1.1.1), mixed in `client/tint.ts` from the host's own tokens. It reads `surface0`, `surface1`, `surface2`, `border`, `foreground` and `foregroundMuted`; when any of them is not a plain `#rgb`, `#rrggbb` or `rgb(r, g, b)` color (8-digit hex, `rgba()` and `hsl()` are not read), the board draws neutral, as before.
-- **One lift shadow.** Surfaces are flat at rest. A single shadow, the lift, marks what floats above the board: a hovered or dragged card, a sheet, a toast. Nothing else has a shadow and there is no second elevation. The lift is drawn in black at low opacity (the prototype's `--lift`, one value per theme), never a token with an alpha suffix. This replaces the earlier "one shadow-free plane" rule (decided on #286). Until #287 adds the lift token, the shipped cards in section 2 still have no shadow.
+- **One lift shadow.** Surfaces are flat at rest. A single shadow, the lift, marks what floats above the board: a hovered or dragged card, a sheet, a toast. Nothing else has a shadow and there is no second elevation. The lift is drawn in black at low opacity (the prototype's `--lift`, one value per theme), never a token with an alpha suffix. This replaces the earlier "one shadow-free plane" rule (decided on #286). The token is `lift(surface0)` in `client/tokens.ts` (1.2); the shipped cards in section 2 take it as their surface issues land.
 - **State never relies on color alone.** Checks show a distinct icon shape plus a word. The drop target changes fill and outline and shows an insertion slot. Errors carry an `AlertCircle` icon and text. The selected column pill is bold and outlined in its state's dot color (inverted in a neutral column), and every pill and column title names its state.
 
 #### 1.1.1 State color families
@@ -154,17 +154,45 @@ Inside a column the tone replaces `surface1`, `surface2`, `border`, `foregroundM
 
 The prototype (`docs/design/prototype.html`) applies the same math to its tokens, and the Tasks, Reviews, Settings and States PNGs were shot from it; the Figma frames and the New request frames of section 6 (`request-*.png`) predate the colors and are not updated.
 
-### 1.2 Type, spacing, radius, touch (host scale)
+### 1.2 Tokens: type, spacing, radius, lift, touch
 
-Values come from the Paseo app bundle:
+`client/tokens.ts` holds these values, typed, and `client/kit.tsx` builds from it; the names below are the code's names, and the Figma file has variables and text styles under the same names (collections `Space` and `Radius`: `space/1`…`space/7`, `radius/control`…; text styles `type/display`…`type/caption`). Colors are not here: they stay the host tokens (1.1) and `client/tint.ts`. Compact and touch variants come from `Ui` (`compact`, `touch`), not from new flags.
 
-- **Font**: the host's `system-ui` stack, so do not set `fontFamily`. The one exception is monospace for commit SHAs, file paths and the gh path: `Platform.select({ ios: "Menlo", default: "monospace" })`, as pr-views does.
-- **Sizes**: 12 (meta), 13 (controls, column titles, summary body), 14 (card titles), 16 (sheet title), 20 (onboarding heading). Nothing below 12; the skeleton uses 11 in `Block`.
-- **Weights**: 500 and 600 only.
-- **Numbers**: `fontVariant: ["tabular-nums"]` on counts and `#123`.
-- **Spacing** uses a 4-point grid: 4, 8, 12, 16, 24.
-- **Radii**: 4 (pills, tags), 6 (buttons, inputs), 8 (cards, segmented track, banners), 12 (settings groups), 16 (column pills, sheet top).
+- **Font**: the host's `system-ui` stack, so do not set `fontFamily`. The one exception is monospace for commit SHAs, file paths and the gh path: `MONO` in `client/kit.tsx`, `Platform.select({ ios: "Menlo", default: "monospace" })`.
+- **Numbers**: `TABULAR` (`fontVariant: ["tabular-nums"]`) on counts and `#123`.
 - **Touch targets**: 44 on touch and 36 with a pointer (host `TOUCH_TARGET`). Small visual controls such as Move get `hitSlop` up to 44 on compact.
+
+`space`, a 4-point scale:
+
+| Token | `space[1]` | `[2]` | `[3]` | `[4]` | `[5]` | `[6]` | `[7]` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Value | 4 | 8 | 12 | 16 | 20 | 24 | 32 |
+
+`radius`:
+
+| Token | Value | Used for |
+| --- | --- | --- |
+| `control` | 6 | Buttons, inputs |
+| `card` | 8 | Cards, slots, alerts |
+| `panel` | 12 | Panels, KPI tiles, settings groups, the wide sheet |
+| `pill` | 999 (full) | Tags, chips, the engine badge |
+| `sheetTop` | 16 | The top corners of the compact sheet |
+
+`type`, seven roles (`fontSize`, `lineHeight`, `fontWeight`):
+
+| Role | Size/line · weight | Used for |
+| --- | --- | --- |
+| `display` | 28/32 · 600 | KPI values |
+| `heading` | 20/26 · 600 | Repository name, page titles |
+| `section` | 15/20 · 600 | Column and section headers |
+| `title` | 14/20 · 500 | Card and row titles |
+| `body` | 13/18 · 400 | Body text, table cells |
+| `meta` | 12/16 · 400 | Footers, column labels |
+| `caption` | 11/14 · 500 | Tags, badges |
+
+`lift(surface0)` returns the one shadow as React Native props plus Android `elevation`, light or dark by the host's `surface0` (`isDarkSurface`). React Native draws one shadow layer, so it takes the prototype's larger `--lift` layer: light `0 6 16` at .08, dark `0 8 20` at .35.
+
+The kit components use these tokens at the values they rendered before. Values off the scale stay literal until their surface issue (`Btn` height 32/44, `IconButton` 32/40, padding 10, gap 6). The other screens migrate in their own issues of #285.
 
 ### 1.3 Host components to reuse (`@getpaseo/plugin/client/ui` and `/client`)
 
