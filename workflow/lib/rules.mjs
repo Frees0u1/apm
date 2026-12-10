@@ -17,7 +17,9 @@ const PASEO_CONTROL = /^(respond_to_permission|cancel_agent|archive_agent|create
 // repos/o/r/actions/...` and `gh api /repos/o/r/actions/...` are the same call, so the pattern must match both.
 const GH_ADMIN_PATH = /(?:^|[\s"'])\/?repos\/[^/\s]+\/[^/\s]+\/(?:settings|collaborators|hooks|releases|actions|merges|environments|branches|deployments|keys|secrets)\b/;
 const GUARDED = [[".config", "apm", "*"], [".paseo", "*"], [".git", "hooks", "*"], [".git", "config"]];
-const segRx = (seg) => new RegExp(`^${seg.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\[[^\]]*\]/g, "[^/]").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]")}$`);
+// One glob segment as a regular expression: `*`, `?` and a closed `[...]` class match within the segment; every other
+// character, an unclosed `[` or a stray `]` included (`['shared` in a script's text), is literal.
+const segRx = (seg) => new RegExp(`^${seg.replace(/\[[^\]]*\]|[*?]|[.+^${}()|[\]\\]/g, (m) => (m === "*" ? "[^/]*" : m === "?" || m.length > 1 ? "[^/]" : `\\${m}`))}$`);
 const globsGuarded = (word) => {
   if (!/[*?[]/.test(word)) return false;
   const segs = word.split("/").filter(Boolean);
