@@ -562,3 +562,19 @@ test("tick: a turn sent to the bound session rewrites the worktree's provider se
   assert.ok(!s.permissions.deny.includes("Read(~/.paseo/**)") && s.permissions.allow.includes("Read"), "the current policy is written");
   assert.ok(readEvents(dir, { run: turn.run }).some((e) => e.kind === "run.confine"));
 });
+
+test("recovery: a bound session on a pre-v3 Paseo branch (agent-issue-<n>) takes its turn; an unusable one says why (#298)", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const { liveSession } = await import("../workflow/lib/engine/recovery.mjs");
+  const wt = tmp(t);
+  execFileSync("git", ["init", "-q", "-b", "agent-issue-218"], { cwd: wt });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], { cwd: wt });
+  const engine = { config: { branchPrefix: "agent/issue-" } };
+  const b = { issue: 218, provider: "claude", model: "sonnet", worktree: wt, agent: { kind: "paseo", agentId: "a1", provider: "claude", model: "sonnet" } };
+  const backend = (agent) => ({ kind: "paseo", status: async () => agent });
+  assert.equal((await liveSession(engine, b, backend({ id: "a1", status: "idle" }))).agent.id, "a1", "the dashed branch is the issue's branch");
+  execFileSync("git", ["checkout", "-q", "-b", "other"], { cwd: wt });
+  assert.equal((await liveSession(engine, b, backend({ id: "a1", status: "idle" }))).why, "its worktree is on branch other, not agent/issue-218");
+  assert.match((await liveSession(engine, b, backend(null))).why, /no longer exists/);
+  assert.match((await liveSession(engine, { ...b, model: "opus" }, backend({ id: "a1" }))).why, /runs claude\/sonnet, but the issue is pinned to claude\/opus/);
+});

@@ -462,21 +462,24 @@ export function sessionPolicy(config, decision, role) {
 // (launchTurn); busyness and quota wait when the turn is sent (dispatchContinuation). Null otherwise: the recovery order
 // goes on with a replacement. Throws when the backend cannot tell (status failed: a daemon disconnect or a timeout):
 // the session's fate is unknown, so the caller waits instead of replacing a session that may be alive.
+// Whether the bound session can take a turn: { agent } when it can, else { why } in plain words for the maintainer.
 export async function liveSession(engine, b, backend) {
   const agent = await backend.status(b.agent);
-  if (!agent || agent.archived || agent.status === "closed") return null;
-  if (b.agent.sessionKey && agent.sessionKey && agent.sessionKey !== b.agent.sessionKey) return null;
-  if (b.agent.provider && (b.agent.provider !== b.provider || (b.agent.model ?? null) !== (b.model ?? null))) return null;
-  // A Paseo workspace can be switched in its UI. Confirm it still has the issue's branch before sending.
+  if (!agent || agent.archived || agent.status === "closed") return { why: `its agent no longer exists${agent?.archived ? " (archived)" : ""}` };
+  if (b.agent.sessionKey && agent.sessionKey && agent.sessionKey !== b.agent.sessionKey) return { why: "its agent now holds a different conversation" };
+  if (b.agent.provider && (b.agent.provider !== b.provider || (b.agent.model ?? null) !== (b.model ?? null))) return { why: `its agent runs ${b.agent.provider}${b.agent.model ? `/${b.agent.model}` : ""}, but the issue is pinned to ${b.provider}${b.model ? `/${b.model}` : ""}` };
+  // A Paseo workspace can be switched in its UI. Confirm it still has the issue's branch before sending. Worktrees
+  // Paseo made before v3 name the branch with dashes (agent-issue-218 for agent/issue-218): the same branch (#298).
   if (backend.kind === "paseo" && b.worktree) {
+    const want = `${engine.config.branchPrefix}${b.issue}`;
+    let branch = null;
     try {
-      const branch = execFileSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: b.worktree, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-      if (branch !== `${engine.config.branchPrefix}${b.issue}`) return null;
-    } catch {
-      return null;
-    }
+      branch = execFileSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: b.worktree, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch {}
+    if (!branch) return { why: `its worktree ${b.worktree} is not on a branch (or is gone)` };
+    if (branch !== want && branch !== want.replace(/\//g, "-")) return { why: `its worktree is on branch ${branch}, not ${want}` };
   }
-  return agent;
+  return { agent };
 }
 
 // Switches a live agent to the run's permission mode (the role policy changed since the agent started). Never to a
