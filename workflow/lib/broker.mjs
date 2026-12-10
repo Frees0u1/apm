@@ -216,6 +216,30 @@ const actionFor = (request, behavior) => {
   return a ? { selectedActionId: a.id } : {};
 };
 
+// A local command (#298): one the broker cannot classify, run by a writer (implementer, setup) inside its own worktree,
+// such as `python3 - <<'EOF'`, `node .apm/tmp/fix.mjs`, `sed -i`, `cp a b` or `cat >> file <<'EOF'`. A writer already runs
+// any code its checks run (`npm test`), so asking the maintainer about these protects nothing. It is local when it is
+// none of the programs below (network, privilege, installers, system control, shells and wrappers that hide another
+// command, and the tools other rules judge), when every word that names a path and every redirect stays in the
+// worktree, and when no word expands (`~`, `$`, a backtick). decide() also scans the whole line, heredoc bodies
+// included, for the Tier 0 invariants and for a provider CLI.
+const NOT_LOCAL = /^(?:sudo|su|doas|ssh|scp|sftp|rsync|curl|wget|nc|ncat|telnet|ftp|open|osascript|launchctl|systemctl|kill|pkill|killall|shutdown|reboot|brew|apt|apt-get|yum|dnf|port|pip|pip3|pipx|uv|gem|cargo|go|npm|npx|pnpm|yarn|bun|bunx|deno|docker|podman|kubectl|git|gh|apm-flow|paseo|security|defaults|crontab|chsh|chmod|chown|dd|mkfs|diskutil|sh|bash|zsh|fish|eval|exec|env|command|nohup|time|timeout|nice|stdbuf|xargs|source|\.|claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)$/;
+// A provider CLI started from inside code (`os.system('claude -p ...')`, `spawn("codex", ["exec", ...])`): the name, in
+// quotes or after a separator, followed by an option or a run verb.
+const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)['"]?(?:\s*,\s*\[?\s*['"])?\s*(?:-{1,2}[a-z]|exec\b|run\b|chat\b|agent\b)/;
+function isLocal(part, words, ctx) {
+  if (!ctx.worktree || !words.length || part.hasSubstitution || part.hasBrace) return false;
+  if (part.env.some((e) => !SAFE_ENV.test(e.name) || /[`$]/.test(e.value))) return false;
+  if (NOT_LOCAL.test(path.basename(words[0]))) return false;
+  const inTree = (w) => w === "/dev/null" || (!/[~$`]/.test(w) && inside(path.resolve(ctx.worktree, w), ctx.worktree));
+  for (const w of words.slice(1)) {
+    if (/\s/.test(w)) continue; // inline code (`-c "..."`, `-e '...'`): the text scan reads it
+    if (/[~$`]/.test(w)) return false;
+    if ((w.includes("/") || w.startsWith(".")) && !w.startsWith("-") && !inTree(w)) return false;
+  }
+  return fileWrites(part).every((r) => inTree(r.target)) && fileReads(part).every((r) => inTree(r.target) || readable(r.target, ctx));
+}
+
 // The units a request is judged as: one per simple command of a shell line, else the request itself. A unit carries
 // what the rules and the invariants read (rules.mjs) and `c`, the broker's own classification (null: not known).
 export function unitsOf(req, ctx) {
@@ -232,7 +256,8 @@ export function unitsOf(req, ctx) {
       const args = words.slice(1).filter((w) => !w.startsWith("-"));
       const inScratch = (w) => !/[$`~]/.test(w) && inside(path.resolve(ctx.worktree, w), dirs.scratch);
       const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => readable(w, ctx)));
-      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap, pin: !!c?.pin, scratch: !!media, unsafe: bad || !git };
+      const local = !c && !media && isLocal(part, withoutWrappers(part.words), ctx);
+      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, unsafe: (bad || !git) && !local };
     });
   }
   if (req.kind === "read") { const c = classify(req, ctx); return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), c, cap: c?.cap }]; }
@@ -273,6 +298,15 @@ export function decide({ run, policy, grants = [], request, ctx: given = {} }) {
   for (const u of units) {
     const inv = invariant(u, run.role, ctx);
     if (inv) return out("deny", `invariant:${inv}`, { tier: 0 });
+  }
+  // A local command is judged with its whole line, heredoc bodies included: Tier 0 reads only the words of each part.
+  if (req.kind === "command" && units.some((u) => u.local)) {
+    const whole = { kind: "command", words: req.command.split(/\s+/), cmd: req.command, unparsed: true };
+    // Credentials named anywhere in the line are denied; any other invariant the text mentions (a note that says
+    // "gh pr merge") only keeps the line from passing as local, so it waits for the maintainer as before.
+    const inv = invariant(whole, run.role, ctx);
+    if (inv === "credentials") return out("deny", "invariant:credentials", { tier: 0 });
+    if (inv || SPAWN_AGENT_TEXT.test(req.command) || SPAWN_IN_CODE.test(req.command)) for (const u of units) if (u.local) Object.assign(u, { local: false, cap: u.c?.cap, unsafe: true });
   }
   const grant = req.kind === "other" ? null : grants.find((g) => covers(g, run, req));
   if (grant) return out("approve", `grant:${grant.id}`, { grant: grant.id, tier: 1 });
