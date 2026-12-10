@@ -49,7 +49,6 @@ const any = (o) => node("any", o);
 const union = (variants, o) => node("union", { variants, ...o });
 
 const strOrList = union([str({ min: 1 }), list(str({ min: 1 }), { min: 1 })]);
-const strMap = map(str({ min: 1 }));
 const strOrListMap = map(strOrList);
 const providerBlockFields = {
   command: list(str(), { doc: "the CLI and its arguments; placeholders {prompt} {model} {cwd}" }),

@@ -69,7 +69,7 @@ function useMe(): string | null {
     let live = true;
     fetch({}).then((r) => live && setMe(r.user)).catch(() => {});
     return () => { live = false; };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- run once on mount; the rpc function is new every render
   return me;
 }
 
@@ -219,7 +219,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
       setSheet(hit);
       p.onConsumeOpenRun?.();
     }
-  }, [p.openRun, runs.data, p.onConsumeOpenRun]);
+  }, [p.openRun, runs.data, p.onConsumeOpenRun]); // eslint-disable-line react-hooks/exhaustive-deps -- p itself changes every render; its used fields are listed
   const me = useMe();
   const lost = status.state.status === "error" && !status.data;
   const left = (

@@ -124,7 +124,7 @@ export function SourceBadge({ source }: { source: Source | "grant" }) {
 
 function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastApi; onChanged(): void }) {
   const { c, compact } = useUi();
-  const use = useRpc(profileUse);
+  const switchProfile = useRpc(profileUse);
   const diff = useRpc(profileDiff);
   const exp = useRpc(profileExport);
   const requests = useRequests();
@@ -146,7 +146,7 @@ function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastAp
     if (!switching) return;
     setBusy(true);
     try {
-      await use({ repo: view.repo, name: switching });
+      await switchProfile({ repo: view.repo, name: switching });
       toast.show(`Switched to ${switching} · takes effect within 30 s`, { variant: "success" });
       setSwitching(null);
       onChanged();

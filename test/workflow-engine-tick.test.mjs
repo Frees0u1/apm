@@ -572,7 +572,7 @@ test("fill: a job queued before the snapshot whose PR has merged waits, then is 
   // The engine queued a verifier for release PR 198; the PR merged before the verifier started.
   enqueueJobs(dir, [{ role: "verifier", issue: null, pr: 198, cause: "pending-review" }], engine.now());
   advance(30_000);
-  const t1 = await tick(engine);
+  await tick(engine);
   assert.equal(built.length, 0);
   assert.equal(readQueue(dir).length, 1);
   advance(GONE_GRACE_MS);
@@ -1316,7 +1316,7 @@ test("a second quota rejection after an auto-resume re-suspends silently with ba
 
   advance(61_000);
   const send = mem.send;
-  mem.send = (...args) => { throw new Error("⚠ Individual quota reached. Please upgrade your subscription to increase your limits."); };
+  mem.send = () => { throw new Error("⚠ Individual quota reached. Please upgrade your subscription to increase your limits."); };
   const retry = await tick(engine);
   assert.deepEqual(retry.resumed, [{ run, to: "suspended" }]);
   const held = runs.readRun(dir, run);
@@ -1595,7 +1595,7 @@ test("Slice 6: a quota probe that resumes restores the Blocked label the engine 
   assert.deepEqual(moved, [[12, "Working"]]);
 });
 
-test("memory backend: create() invokes preConfine with the worktree dir before the agent exists", async (t) => {
+test("memory backend: create() invokes preConfine with the worktree dir before the agent exists", async () => {
   const mem = memoryBackend();
   const seen = [];
   const handle = mem.create({
@@ -1613,7 +1613,7 @@ test("createAgent: a fresh-worktree build is confined before the agent starts", 
   execFileSync("git", ["init", "-q"], { cwd: wt });
   // A fresh worktree: the engine does not confine before create (the backend makes the worktree), so the
   // backend's preConfine call is the only confinement before the first turn.
-  engine.launcher.build = (job) => ({ prompt: "work", cwd: wt, worktree: { branch: "agent/issue-12" }, worktreeKey: "issue-12", title: "Fix it" });
+  engine.launcher.build = () => ({ prompt: "work", cwd: wt, worktree: { branch: "agent/issue-12" }, worktreeKey: "issue-12", title: "Fix it" });
   const started = (await tick(engine)).started;
   assert.equal(started.length, 1);
   const run = runs.readRun(dir, started[0].run);
@@ -1628,7 +1628,7 @@ test("createAgent: a fresh-worktree build is confined before the agent starts", 
 
 test("reconcileQuotaBlockedIssues: a real failure before a quota failure keeps Blocked; an engine marker does not", async (t) => {
   const { reconcileQuotaBlockedIssues } = await import("../workflow/lib/ops.mjs");
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(21, ["Blocked"]), issue(22, ["Blocked"])] });
+  const { dir, engine, advance } = setup(t, { issues: [issue(21, ["Blocked"]), issue(22, ["Blocked"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   const banner = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.";
   const publishedRun = (id, issueNo, { status = "failed", summary = banner, blocked = true } = {}) => {

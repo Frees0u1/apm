@@ -7,7 +7,6 @@ import YAML from "yaml";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { pool, promote } from "../workflow/lib/ops.mjs";
 import { backlogCandidates } from "../workflow/lib/protocol.mjs";
-import { stateDir } from "../workflow/lib/state.mjs";
 import { backlogBudget } from "../workflow/lib/engine/quota.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");

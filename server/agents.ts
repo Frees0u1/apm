@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { itemAgents, runsLedger, type LedgerAgent } from "../shared/agents.ts";
+import type { Raw as ProgressRaw } from "../shared/progress.ts";
 
 export const stateBase = (env: NodeJS.ProcessEnv = process.env) =>
   path.join(env.XDG_STATE_HOME || path.join(env.HOME || os.homedir(), ".local", "state"), "apm");
@@ -51,28 +52,31 @@ export function repoAgents(repo: string, base = stateBase()): RepoAgents {
   let names: string[] = [];
   try {
     names = fs.readdirSync(path.join(dir, "runs")).filter((n) => n.endsWith(".json"));
-  } catch {}
+  } catch { /* no runs directory: no runs */ }
   return { ledger: runsLedger(names.map((n) => json(path.join(dir, "runs", n)))), overseer: overseerAgent(json(path.join(dir, "overseer.json"))) };
 }
 
 // The engine's v3 records for this repository on this host, for the cards' progress line: the implementer bindings
 // (implementers/<issue>.json), the reviewer records (reviews/pr-<n>.json) and the stalls (stalls.json). Empty maps when
 // there is no state directory or a file is unreadable.
-export type EngineRecords = { bindings: Map<number, any>; reviews: Map<number, any>; stalls: any[] };
+type Binding = NonNullable<ProgressRaw["binding"]>;
+type Review = NonNullable<ProgressRaw["review"]>;
+type Stall = { reason: string; issue?: number; pr?: number };
+export type EngineRecords = { bindings: Map<number, Binding>; reviews: Map<number, Review>; stalls: Stall[] };
 export function engineRecordsOf(repo: string, base = stateBase()): EngineRecords {
   const out: EngineRecords = { bindings: new Map(), reviews: new Map(), stalls: [] };
   const dir = stateDirOf(repo, base);
   if (!dir) return out;
-  const records = (sub: string) => {
+  const records = <T>(sub: string): T[] => {
     try {
-      return fs.readdirSync(path.join(dir, sub)).filter((n) => n.endsWith(".json")).map((n) => json(path.join(dir, sub, n)) as any).filter(Boolean);
+      return fs.readdirSync(path.join(dir, sub)).filter((n) => n.endsWith(".json")).map((n) => json(path.join(dir, sub, n)) as T | null).filter((x): x is T => !!x);
     } catch {
       return [];
     }
   };
-  for (const b of records("implementers")) if (typeof b.issue === "number") out.bindings.set(b.issue, b);
-  for (const r of records("reviews")) if (typeof r.pr === "number") out.reviews.set(r.pr, r);
-  out.stalls = (json(path.join(dir, "stalls.json")) as any)?.stalls ?? [];
+  for (const b of records<Binding & { issue?: unknown }>("implementers")) if (typeof b.issue === "number") out.bindings.set(b.issue, b);
+  for (const r of records<Review & { pr?: unknown }>("reviews")) if (typeof r.pr === "number") out.reviews.set(r.pr, r);
+  out.stalls = ((json(path.join(dir, "stalls.json")) as { stalls?: Stall[] } | null)?.stalls ?? []);
   return out;
 }
 

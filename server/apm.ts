@@ -56,7 +56,7 @@ async function cliJson(deps: ApmDeps, checkout: string, args: string[]): Promise
     if (out) {
       try {
         return JSON.parse(out);
-      } catch {}
+      } catch { /* not JSON: fall through to the original error */ }
     }
     throw e;
   }

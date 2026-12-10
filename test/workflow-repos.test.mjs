@@ -183,7 +183,7 @@ test("repos: corrupt registry JSON is reported in skipped without crashing scan"
     const file = registryPath(env);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, "{not valid json");
-    const repo = makeRepo(path.join(tmp, "work", "r1"), { remote: "https://github.com/Acme/R1.git" });
+    makeRepo(path.join(tmp, "work", "r1"), { remote: "https://github.com/Acme/R1.git" });
 
     assert.throws(() => readRegistry({ env }), /expected valid JSON/);
     const result = discoverRepos({ scanDirs: [path.join(tmp, "work")], env });
