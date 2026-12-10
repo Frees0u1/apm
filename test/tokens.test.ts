@@ -24,7 +24,12 @@ test("tokens: the lift shadow follows surface0", () => {
   const light = lift("#ffffff");
   const dark = lift("#181B1A");
   assert.notDeepEqual(light, dark);
-  assert.ok(dark.shadowOpacity! > light.shadowOpacity!);
+  assert.equal(light.boxShadow, "0 1px 2px rgba(16,18,20,.06), 0 6px 16px rgba(16,18,20,.08)");
+  assert.equal(dark.boxShadow, "0 1px 2px rgba(0,0,0,.4), 0 8px 20px rgba(0,0,0,.35)");
   assert.deepEqual(lift("#fafafa"), light);
-  assert.ok(light.elevation && dark.elevation);
+});
+
+test("tokens: an unreadable surface0 gets the dark lift", () => {
+  assert.deepEqual(lift("hsl(0 0% 10%)"), lift("#181B1A"));
+  assert.deepEqual(lift("rgba(255, 255, 255, 0.9)"), lift("#181B1A"));
 });

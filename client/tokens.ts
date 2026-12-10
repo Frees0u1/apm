@@ -1,7 +1,7 @@
 // The visual foundation of the board (docs/design.md "Design direction" and 1.2): spacing, radius, type, tabular numerals, the lift.
 // Colors are not here: they stay the host tokens and client/tint.ts. Compact and touch variants come from `Ui` (kit.tsx).
 import type { TextStyle, ViewStyle } from "react-native";
-import { isDarkSurface } from "./tint.ts";
+import { isDarkSurface, parse } from "./tint.ts";
 
 // A 4-point scale.
 export const space = { 1: 4, 2: 8, 3: 12, 4: 16, 5: 20, 6: 24, 7: 32 } as const;
@@ -25,10 +25,11 @@ export const TABULAR = ["tabular-nums"] as ["tabular-nums"];
 
 // MONO stays in kit.tsx: it needs react-native at runtime, and this module loads in plain node tests.
 
-// The one lift shadow (the prototype's --lift), chosen by the host's surface0 so a custom theme gets the right one.
-// React Native draws one shadow layer, so this is the prototype's larger layer; Android takes elevation instead.
-export function lift(surface0: string): Pick<ViewStyle, "shadowColor" | "shadowOpacity" | "shadowRadius" | "shadowOffset" | "elevation"> {
-  return isDarkSurface(surface0)
-    ? { shadowColor: "#000", shadowOpacity: 0.35, shadowRadius: 20, shadowOffset: { width: 0, height: 8 }, elevation: 6 }
-    : { shadowColor: "#101214", shadowOpacity: 0.08, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 4 };
+// The one lift shadow, the prototype's --lift verbatim (two layers), as the same `boxShadow` on web, iOS and Android (React Native 0.81).
+// The light or dark one follows the host's surface0. A surface0 that cannot be read (hsl(), rgba(), 8-digit hex) gets the dark lift:
+// it still shows on a light canvas, while the light lift is invisible on a dark one.
+const LIFT_LIGHT = "0 1px 2px rgba(16,18,20,.06), 0 6px 16px rgba(16,18,20,.08)";
+const LIFT_DARK = "0 1px 2px rgba(0,0,0,.4), 0 8px 20px rgba(0,0,0,.35)";
+export function lift(surface0: string): Pick<ViewStyle, "boxShadow"> {
+  return { boxShadow: parse(surface0) && !isDarkSurface(surface0) ? LIFT_LIGHT : LIFT_DARK };
 }

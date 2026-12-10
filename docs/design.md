@@ -190,7 +190,7 @@ The prototype (`docs/design/prototype.html`) applies the same math to its tokens
 | `meta` | 12/16 · 400 | Footers, column labels |
 | `caption` | 11/14 · 500 | Tags, badges |
 
-`lift(surface0)` returns the one shadow as React Native props plus Android `elevation`, light or dark by the host's `surface0` (`isDarkSurface`). React Native draws one shadow layer, so it takes the prototype's larger `--lift` layer: light `0 6 16` at .08, dark `0 8 20` at .35.
+`lift(surface0)` returns the one shadow as a React Native `boxShadow` (0.81), the prototype's `--lift` verbatim, so web, iOS and Android draw the same two layers: light `0 1px 2px rgba(16,18,20,.06), 0 6px 16px rgba(16,18,20,.08)`, dark `0 1px 2px rgba(0,0,0,.4), 0 8px 20px rgba(0,0,0,.35)`. It is the dark one when `surface0` is dark (`isDarkSurface`) and also when `surface0` cannot be read (`hsl()`, `rgba()`, 8-digit hex), because the dark lift still shows on a light canvas and the light one vanishes on a dark canvas.
 
 The kit components use these tokens at the values they rendered before. Values off the scale stay literal until their surface issue (`Btn` height 32/44, `IconButton` 32/40, padding 10, gap 6). The other screens migrate in their own issues of #285.
 
