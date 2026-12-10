@@ -6,6 +6,7 @@
 //   pending  anything else: left for the maintainer to allow once or always
 // The engine's hook (engine/permissions.mjs) applies it; nothing here reads files or talks to Paseo.
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
@@ -227,10 +228,23 @@ const NOT_LOCAL = /^(?:sudo|su|doas|ssh|scp|sftp|rsync|curl|wget|nc|ncat|telnet|
 // A provider CLI started from inside code (`os.system('claude -p ...')`, `spawn("codex", ["exec", ...])`): the name, in
 // quotes or after a separator, followed by an option or a run verb.
 const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)['"]?(?:\s*,\s*\[?\s*['"])?\s*(?:-{1,2}[a-z]|exec\b|run\b|chat\b|agent\b)/;
-function isLocal(part, words, ctx) {
-  if (!ctx.worktree || !words.length || part.hasSubstitution || part.hasBrace) return false;
+// Two npm forms stay local (#298): `npm pkg get|set|delete|fix` edits the worktree's package.json, and `npx <bin>` /
+// `npm exec <bin>` runs a tool the worktree already installed (node_modules/.bin/<bin>), which npx never downloads.
+// npx options that could install (`-p`, `--yes`, `-c`) are not local. Returns the words the path checks read, or null.
+const localBin = (name, ctx) => /^[\w@][\w@.-]*$/.test(name) && (ctx.binExists ?? ((p) => fs.existsSync(p)))(path.join(ctx.worktree, "node_modules", ".bin", name));
+function localProgram(words, ctx) {
+  const name = path.basename(words[0]);
+  if (name === "npm" && words[1] === "pkg" && /^(?:get|set|delete|fix)$/.test(words[2] || "")) return words.slice(2);
+  let rest = name === "npx" ? words.slice(1) : name === "npm" && words[1] === "exec" ? words.slice(2) : null;
+  if (!rest) return NOT_LOCAL.test(name) ? null : words;
+  while (/^(?:--no-install|--no|--offline|--)$/.test(rest[0] || "")) rest = rest.slice(1);
+  return rest.length && !NOT_LOCAL.test(rest[0]) && localBin(rest[0], ctx) ? rest : null;
+}
+function isLocal(part, all, ctx) {
+  if (!ctx.worktree || !all.length || part.hasSubstitution || part.hasBrace) return false;
   if (part.env.some((e) => !SAFE_ENV.test(e.name) || /[`$]/.test(e.value))) return false;
-  if (NOT_LOCAL.test(path.basename(words[0]))) return false;
+  const words = localProgram(all, ctx);
+  if (!words) return false;
   const inTree = (w) => w === "/dev/null" || (!/[~$`]/.test(w) && inside(path.resolve(ctx.worktree, w), ctx.worktree));
   for (const w of words.slice(1)) {
     if (/\s/.test(w)) continue; // inline code (`-c "..."`, `-e '...'`): the text scan reads it

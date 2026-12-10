@@ -7,7 +7,7 @@ import {
 import { type QueryClient, useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AccessibilityInfo, ActivityIndicator, Animated, Platform, Pressable, RefreshControl, Text, View,
+  ActivityIndicator, Animated, Platform, Pressable, RefreshControl, Text, View,
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
@@ -16,6 +16,7 @@ import {
 } from "../shared/contracts";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
+import { useReduceMotion } from "./motion";
 import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type PressState, type Ui } from "./kit";
 import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot, type ApmTab } from "./Apm";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
@@ -35,16 +36,6 @@ const REFRESH_MS = 60_000;
 const LIVE_REFRESH_MS = 10 * 60_000;
 const LiveContext = createContext(false);
 const useRefreshMs = () => (useContext(LiveContext) ? LIVE_REFRESH_MS : REFRESH_MS);
-
-function useReduceMotion() {
-  const [on, setOn] = useState(false);
-  useEffect(() => {
-    void AccessibilityInfo.isReduceMotionEnabled().then(setOn);
-    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", setOn);
-    return () => sub.remove();
-  }, []);
-  return on;
-}
 
 function useIssues() {
   const list = useRpc(boardIssues);
@@ -750,7 +741,7 @@ function IssueCard(p: {
   const manualLabel = issue.manual ? "Hand back" : "Take over";
   const manualTitle = issue.manual ? "Hand back to APM" : "Take over manually";
   return (
-    <Draggable id={keyOf(issue)} reduceMotion={reduceMotion} onStart={p.onDragStart} onEnd={p.onDragEnd}>
+    <Draggable id={keyOf(issue)}onStart={p.onDragStart} onEnd={p.onDragEnd}>
       <Card outlined={highlight === keyOf(issue)}>
         <TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} />
         {issue.manual || issue.chips.shown.length || issue.chips.more.length ? (

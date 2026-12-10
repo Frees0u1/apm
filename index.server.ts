@@ -107,13 +107,13 @@ export default function contribute(server: PluginServerContext) {
   // (the server context has no PaseoApi, spike S1).
   let connection: ReturnType<typeof connectBoard> | null = null;
   const paseoApi = async () => (await (connection ??= connectBoard().catch((e) => { connection = null; throw e; }))).api;
-  let webhookLive = () => false;
+  let webhookLive = (_repo: string) => false;
   const engines = createEngineHost({
     repos: async () => (await readSettings()).repos,
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
     tick: (checkout, opts) => runEngineTick(checkout, null, opts),
     broker: (checkout) => runEngineBroker(checkout, null),
-    snapshotMaxAgeSec: () => (webhookLive() ? LIVE_SNAPSHOT_MAX_AGE_SEC : 0),
+    snapshotMaxAgeSec: (repo) => (webhookLive(repo) ? LIVE_SNAPSHOT_MAX_AGE_SEC : 0),
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     now: Date.now,
@@ -121,13 +121,13 @@ export default function contribute(server: PluginServerContext) {
   });
   void engines.start();
   // GitHub webhooks: a burst of deliveries for a board repository nudges only that repository's engine (forcing a
-  // fresh snapshot) and tells every open board to refetch the lists those events can change. While listening, routine
-  // 30 s ticks reuse the cached snapshot up to 10 min.
+  // fresh snapshot) and tells every open board to refetch the lists those events can change. While listening, a repository
+  // that has had a verified delivery gets routine 30 s ticks that reuse the cached snapshot up to 10 min.
   type BoardChange = { version: number; live: boolean; repo: string | null; events: string[] };
   const watchers = new Set<(event: BoardChange) => void>();
   let version = 0;
   // Opt-in push notifications (docs/board.md): each burst triggers one fresh read, compared with the last.
-  const notifyOn = async () => webhookLive() && (await readSettings()).webhook.notify;
+  const notifyOn = async () => webhook.status().listening && (await readSettings()).webhook.notify;
   const notices = createNotices({
     enabled: notifyOn,
     read: board.noticeSnapshot,
@@ -148,7 +148,7 @@ export default function contribute(server: PluginServerContext) {
     now: Date.now,
     log: (m) => console.warn(m),
   });
-  webhookLive = () => webhook.status().listening;
+  webhookLive = (repo) => webhook.liveFor(repo);
   void webhook.apply();
   const stopSettings = settingsStore.subscribe(() => void webhook.apply().then(async () => {
     if (!(await notifyOn())) notices.clear();

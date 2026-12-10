@@ -619,3 +619,18 @@ test("Tier 0: no agent but the overseer approves work by putting an issue in Pen
   }
   assert.notEqual(asR("overseer", "apm-flow issue-state 309 PendingPick").rule, "invariant:approve-work-maintainer-only");
 });
+
+test("broker: npm pkg edits and a worktree-installed tool run through npx are local commands; anything that could download still asks (#298)", () => {
+  const wt = "/h/.paseo/worktrees/x/agent-issue-1";
+  const installed = new Set([`${wt}/node_modules/.bin/eslint`, `${wt}/node_modules/.bin/tsc`]);
+  const lctx = { worktree: wt, repo: "/r", home: "/h", defaultBranch: "main", binExists: (p) => installed.has(p) };
+  const askl = (role, command) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(command), ctx: lctx });
+  for (const c of ['npm pkg set scripts.lint="eslint ."', "npm pkg get scripts", "npm pkg delete scripts.old", "npx eslint . -f json -o .apm/tmp/lint.json", "npx --no-install eslint workflow/", "npm exec eslint -- .", "npx tsc --noEmit"]) {
+    assert.equal(askl("implementer", c).rule, "rule:local-command", c);
+    assert.notEqual(askl("verifier", c).decision, "approve", `read-only roles still ask: ${c}`);
+  }
+  // Not installed, an installing option, another package, a path outside or a shell all still ask.
+  for (const c of ["npx prettier --write .", "npx -p eslint eslint .", "npx --yes eslint .", "npx eslint /etc", "npm pkg set scripts.x=1 --prefix /tmp/x", "npx bash -c x", "npm install eslint", "npm publish"]) {
+    assert.notEqual(askl("implementer", c).rule, "rule:local-command", c);
+  }
+});

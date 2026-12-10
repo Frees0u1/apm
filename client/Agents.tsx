@@ -171,7 +171,7 @@ function Face({ provider, size: s, fill }: { provider: AgentProvider; size: numb
 const BREATH_MS = 1000;
 
 // Breathing glow around an active (running) avatar, matched to its color scheme.
-// Respects reduceMotion by rendering a static solid ring.
+// Respects reduceMotion (the shared useReduceMotion of ./motion, through useUi) by rendering a static solid ring.
 function RunningRing({ size, radius, color }: { size: number; radius: ReturnType<Shape["radius"]>; color: string }) {
   const { reduceMotion } = useUi();
   const breath = useRef(new Animated.Value(0)).current;
