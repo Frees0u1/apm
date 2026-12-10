@@ -956,7 +956,9 @@ export async function promoteBacklog(engine, snap, filled = null) {
 // Maintainer signals the snapshot shows, as jobs (03 section 3.5, route): feedback revises the PR, an accepted design
 // draft goes on to implementation, and a reply on a Blocked issue resumes its phase (states.md section 3), or plans it
 // again when no implementer was ever bound to it. One job per
-// signal: none while an implementer run on the target was admitted at or after the signal. An approval starts nothing:
+// signal: none while an implementer run on the target was admitted at or after the signal. The target is the PR or its
+// issue: one session works an issue, so a reply that resumed the issue (a run with no PR in its ref) also answered the
+// PR's feedback, and must not start a second turn on it (#298). An approval starts nothing:
 // the engine's merge step reads it (merge.mjs). `/reject` starts nothing; it stays a GitHub signal for the maintainer.
 export function maintainerJobs(engine, snap, runsList = []) {
   if (!snap || !engine.gh) return [];
@@ -970,7 +972,8 @@ export function maintainerJobs(engine, snap, runsList = []) {
     // again (planning.mjs), not implemented.
     const plan = !pr && issue && !readBinding(engine.dir, issue);
     const job = plan ? { role: "planner", issue, phase: "plan" } : { role: "implementer", ...(issue ? { issue } : {}), ...(pr ? { pr } : {}), phase };
-    const taken = runsList.some((r) => r.role === job.role && (pr ? r.ref?.pr === pr : r.ref?.issue === issue) && !(Date.parse(r.times?.admitted) < Date.parse(at)));
+    const onTarget = (r) => (pr != null && r.ref?.pr === pr) || (issue != null && r.ref?.issue === issue);
+    const taken = runsList.some((r) => r.role === job.role && onTarget(r) && !(Date.parse(r.times?.admitted) < Date.parse(at)));
     if (!taken) jobs.push({ ...job, cause: `signal:${pr ? `pr-${pr}` : `issue-${issue}`}@${at}` });
   };
   // An approval of a PR whose issue is Blocked is a reply too: the implementer resumes (the merge waits for Blocked to clear).
