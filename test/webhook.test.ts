@@ -129,6 +129,22 @@ test("a signed delivery for a board repository reports one change, whatever the 
   } finally { await t.hook.stop(); }
 });
 
+test("liveFor is true only for a repository with a verified delivery since the listener started", async () => {
+  const t = await setup({}, ["Acme/Web", "Acme/Api"]);
+  try {
+    assert.equal(t.hook.liveFor("Acme/Web"), false); // listener up, no delivery yet
+    await t.post(JSON.stringify({ repository: { full_name: "acme/web" } }), "issues", null); // unsigned: not verified
+    assert.equal(t.hook.liveFor("Acme/Web"), false);
+    await t.post(JSON.stringify({ repository: { full_name: "acme/web" } }), "issues");
+    assert.equal(t.hook.liveFor("Acme/Web"), true);
+    assert.equal(t.hook.liveFor("Acme/Api"), false);
+    t.set(settingsSchema.parse({ repos: ["Acme/Web", "Acme/Api"], webhook: { enabled: true, port: 8788, secret: "s3cret" } }));
+    await t.hook.apply(); // the listener restarts: deliveries count again from zero
+    assert.equal(t.hook.liveFor("Acme/Web"), false);
+  } finally { await t.hook.stop(); }
+  assert.equal(t.hook.liveFor("Acme/Web"), false);
+});
+
 test("a burst of deliveries for one repository coalesces into one change with every event", async () => {
   const t = await setup();
   try {
