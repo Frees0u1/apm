@@ -1,4 +1,4 @@
-// The APM status panel (docs/design.md section 9, docs/architecture-v2/06): the engine chip in each lane header, the
+// The APM status panel (docs/design.md section 9): the engine chip in each lane header, the
 // APM view with its Status and Settings tabs, and the Status tab. Settings is in ApmSettings.tsx. Every read is a
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
 import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
@@ -286,7 +286,7 @@ const Skeleton = ({ h = 44 }: { h?: number }) => {
   return <View aria-busy style={{ height: h, borderRadius: 12, backgroundColor: c.surface2 }} />;
 };
 
-// The engine header (06 section 6.3 table): state, detail line, profile chip and the state's actions.
+// The engine header: state, detail line, profile chip and the state's actions.
 function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | null; a: Act; openAgent?: (agentId: string) => void; onSettings(): void }) {
   const { c, compact } = useUi();
   const tick = useRpc(engineTickNow);
@@ -691,7 +691,7 @@ function DangerBtn(p: { label: string; a11y: string; onPress(): void; disabled?:
   );
 }
 
-// The run state pill (06 section 6.3): word plus icon; waiting and running take client/tint.ts families.
+// The run state pill: word plus icon; waiting and running take client/tint.ts families.
 export function StatePill({ state, run }: { state: string; run?: RunRow | null }) {
   const { c, base } = useUi();
   const pill = runPill(state, run);

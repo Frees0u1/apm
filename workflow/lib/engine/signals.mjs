@@ -1,4 +1,4 @@
-// The durable signal queue, signals/ (03 section 3.5 step 5). One file per signal key, so nothing is lost between two
+// The durable signal queue, signals/. One file per signal key, so nothing is lost between two
 // wake-ups and nothing wakes twice: enqueueing a key that is already queued (acked or not) is a no-op unless the new
 // signal names an `at` newer than the queued one (the same situation came back), which re-opens it.
 //

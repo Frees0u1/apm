@@ -1,4 +1,4 @@
-// The publisher (docs/architecture-v2/03 section 3.4): puts a reported run's report on GitHub with the bot identity.
+// The publisher: puts a reported run's report on GitHub with the bot identity.
 // Workers never post their own reports. For each `reported` run the engine's publish step calls publish(run), which:
 //   1. validates the report against the envelope (workflow/spec/report.schema.json, generated from report.mjs);
 //   2. replaces the agent's block with the validated report plus the run id (a lenient block without `v` or `next` is

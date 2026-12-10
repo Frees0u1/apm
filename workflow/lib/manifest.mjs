@@ -1,4 +1,4 @@
-// The command manifest (docs/architecture-v2/03 section 3.6, spec: workflow/spec/permissions.md). Every apm-flow
+// The command manifest (spec: workflow/spec/permissions.md). Every apm-flow
 // command declares the capabilities it needs and the roles that may call it. A sub-command entry overrides its
 // command's entry; a sub-command without its own entry takes the command's. roles: [] means only the maintainer runs
 // it (by hand or from the board). The policy compiler (policy.mjs) and the permission broker (broker.mjs) read this

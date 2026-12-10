@@ -1,4 +1,4 @@
-// Role policies and the per-provider compiler (docs/architecture-v2/03 section 3.6, spec: workflow/spec/permissions.md).
+// Role policies and the per-provider compiler (spec: workflow/spec/permissions.md).
 //
 // A policy is a list of capabilities. Each run role has one kit policy; a local profile may replace a policy's list
 // (`permissions.policies.<policy>`). The compiler turns a policy into what one provider understands:

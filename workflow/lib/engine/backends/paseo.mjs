@@ -1,4 +1,4 @@
-// The Paseo backend (03 section 3.3, spikes S1, S4 and S5): the launcher interface (../backend.mjs) over the
+// The Paseo backend: the launcher interface (../backend.mjs) over the
 // @getpaseo/client PaseoApi. The only backend v2 implements.
 //
 // - Connection: the engine's own daemon connection (connectEngine), authenticated with ~/.paseo/local-credential, read

@@ -1,6 +1,6 @@
-// The GitHub snapshot (03 section 3.5 step 1): one GraphQL query (paged) for every open issue and PR with its labels,
+// The GitHub snapshot: one GraphQL query (paged) for every open issue and PR with its labels,
 // head, reviews and recent comments, written to snapshot.json. `status` (and later pool, audit and the board) read the
-// snapshot while it is fresh instead of rescanning GitHub item by item (one `status` took 48 s, 01 section 1.1).
+// snapshot while it is fresh instead of rescanning GitHub item by item (one `status` took 48 s).
 //
 // snapshotGh(gh, snap) wraps the gh helper of github.mjs so status.mjs's scan() runs unchanged on the snapshot: the list
 // calls and per-item reads come from the snapshot, and anything the snapshot does not hold completely (an item with

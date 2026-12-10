@@ -819,7 +819,7 @@
               "overseer"
             ]
           },
-          "description": "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (docs/architecture-v2/07-permissions-design.md)",
+          "description": "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (workflow/spec/permissions.md)",
           "default": {}
         },
         "askTimeout": {

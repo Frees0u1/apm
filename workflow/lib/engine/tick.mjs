@@ -1,4 +1,4 @@
-// One engine tick (03 section 3.5): snapshot -> reconcile -> collect -> route -> fill -> signals -> health.
+// One engine tick: snapshot -> reconcile -> collect -> route -> fill -> signals -> health.
 // Deterministic code with no LLM context. Every step catches its own error, so one failing step never stops the
 // others, and the health record says what failed.
 //
@@ -68,7 +68,7 @@ const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.
 // A fresh run of the same role and target (a retry): admission picks its provider.
 const jobOf = (r, extra = {}) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, ...extra });
 
-// 2. Reconcile: list every backend's agents by label and compare with the registry. Events are hints only (spike S1).
+// 2. Reconcile: list every backend's agents by label and compare with the registry. Events are hints only.
 export async function reconcile(engine, runs) {
   const now = engine.now();
   const out = [];
@@ -946,7 +946,7 @@ export async function promoteBacklog(engine, snap, filled = null) {
   return out;
 }
 
-// Maintainer signals the snapshot shows, as jobs (03 section 3.5, route): feedback revises the PR, an accepted design
+// Maintainer signals the snapshot shows, as jobs (route): feedback revises the PR, an accepted design
 // draft goes on to implementation, and a reply on a Blocked issue resumes its phase (states.md section 3), or plans it
 // again when no implementer was ever bound to it. One job per
 // signal: none while an implementer run on the target was admitted at or after the signal. An approval starts nothing:

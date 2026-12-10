@@ -1,4 +1,4 @@
-// Declarative permission rules and the hard invariants (docs/architecture-v2/07-permissions-design.md sections 7.1, 7.2).
+// Declarative permission rules and the hard invariants (spec: workflow/spec/permissions.md).
 // A request is judged in four tiers: Tier 0 invariants (this file, never overridden), Tier 1 grants and the profile's
 // rules, Tier 2 the repository's rules then KIT_RULES, Tier 3 the command manifest and the role's capabilities
 // (broker.mjs). A rule is { match, decision: allow | ask | deny }; the first rule that matches wins.

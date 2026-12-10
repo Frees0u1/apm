@@ -1,4 +1,4 @@
-// The config v2 commands (04 4.5): profile, config get/explain/check/schema, override, pause/resume, defer/undefer,
+// The config commands: profile, config get/explain/check/schema, override, pause/resume, defer/undefer,
 // rules, runtime, permissions ls/grant/revoke, migrate. Each takes the store and parsed options and returns
 // { out, json?, exit? }; bin/apm-flow.mjs parses the arguments and prints.
 import fs from "node:fs";
