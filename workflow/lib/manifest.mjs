@@ -57,6 +57,8 @@ export const MANIFEST = {
   "issue-state": e(["gh-write"], [...WRITERS, "overseer"]),
   // Screenshots to the pr-assets branch (the design draft's Before/After images); no shell script of the agent's own.
   "pr-assets": e(["push"], ["implementer"]),
+  // The maintainer sets up the repository webhook as themselves: it needs hook admin rights the bot App has none of.
+  webhook: e(["gh-write"], NONE, { secret: read, status: e(["gh-read"], NONE) }),
   verdict: e(["gh-write"], OVERSEER),
   // Maintainers wait on CI by hand; in-flow agents read `gh pr checks` instead and never run this.
   ci: e(["read", "gh-read"], NONE),
