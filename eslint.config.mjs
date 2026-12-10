@@ -30,17 +30,23 @@ export default [
 
   {
     // Node ESM: the apm-flow kit, its CLI and release scripts, and root *.mjs
-    // (this config). Node globals, ES modules. Tightened in #332.
+    // (this config). Node globals, ES modules. Baseline correctness rules are
+    // errors here (#332).
     name: "node-esm (workflow, bin, scripts, root)",
     files: ["workflow/**/*.mjs", "bin/**/*.mjs", "scripts/**/*.mjs", "*.mjs"],
     languageOptions: { globals: globals.node, sourceType: "module" },
     rules: {
-      // Off because they fail on today's code (no-empty 53, no-unused-vars 22,
-      // no-fallthrough 4, no-useless-escape 1); #332 fixes them and turns them on.
-      "no-empty": "off",
-      "no-unused-vars": "off",
-      "no-fallthrough": "off",
-      "no-useless-escape": "off",
+      // `const { a, ...rest } = o` drops `a` on purpose; that is not an unused variable.
+      "no-unused-vars": ["error", { ignoreRestSiblings: true }],
+      "no-undef": "error",
+      "no-fallthrough": "error",
+      "no-shadow-restricted-names": "error",
+      "no-useless-escape": "error",
+      // `x == null` / `x != null` deliberately matches both null and undefined;
+      // every other comparison must be strict.
+      eqeqeq: ["error", "always", { null: "ignore" }],
+      // An empty `catch {}` is a deliberate "ignore the failure" in this code.
+      "no-empty": ["error", { allowEmptyCatch: true }],
     },
   },
   {
