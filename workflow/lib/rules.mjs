@@ -29,6 +29,26 @@ const globsGuarded = (word) => {
     return n >= 2 && g.slice(0, n).every((part, i) => part === "*" || segRx(segs[j + i]).test(part));
   }));
 };
+// Putting an issue in Backlog or PendingPick approves it as work the engine plans and starts: the maintainer's call.
+// An agent files new issues in Triage (#298); the overseer, which relays the maintainer, is exempt. Covers
+// `gh issue create|edit` with such a label (`--label`, `-l`, `--add-label`, also `=value` and comma lists),
+// `apm-flow issue-state <n> PendingPick|Backlog` and a `gh api` call that writes such a label.
+const WORK_STATES = /^(?:PendingPick|Backlog)$/;
+const labelValues = (words, flags) => words.flatMap((w, i) => {
+  const eq = flags.map((f) => (w.startsWith(`${f}=`) ? w.slice(f.length + 1) : null)).find((v) => v != null);
+  const v = eq ?? (flags.includes(w) ? words[i + 1] : /^-l./.test(w) && flags.includes("-l") ? w.slice(2) : null);
+  return v == null ? [] : v.split(",").map((x) => x.trim().replace(/^['"]|['"]$/g, ""));
+});
+function approvesWork(words) {
+  const apm = words[0] === "apm-flow" ? words.slice(1) : words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || "") ? words.slice(2) : null;
+  if (apm) return apm[0] === "issue-state" && WORK_STATES.test(apm[2] || "");
+  if (words[0] !== "gh") return false;
+  if (words[1] === "issue" && words[2] === "create") return labelValues(words, ["--label", "-l"]).some((v) => WORK_STATES.test(v));
+  if (words[1] === "issue" && words[2] === "edit") return labelValues(words, ["--add-label"]).some((v) => WORK_STATES.test(v));
+  if (words[1] === "api") return /issues\b/.test(words.join(" ")) && /(?:^|[\s=\["'])(?:PendingPick|Backlog)(?=$|[\s,\]"'])/.test(words.slice(2).join(" ")) && words.some((w) => /^(?:-[fF]|--field|--raw-field|--input)/.test(w));
+  return false;
+}
+const APPROVE_WORK_TEXT = /\bgh\s+issue\s+(?:create|edit)\b[^\n]*(?:--label|--add-label|\s-l)[=\s]*['"]?[\w:,-]*\b(?:PendingPick|Backlog)\b|\bapm-flow(?:\.mjs)?\s+issue-state\s+\S+\s+(?:PendingPick|Backlog)\b/;
 const tidy = (t) => t.replace(/\/(?:\.?\/)+/g, "/");
 
 // Prefixes that run the words after them: `env`, `command`, `nohup`, `time`, `exec`, `nice`, `stdbuf`, `timeout`,
@@ -129,6 +149,7 @@ export function invariant(unit, role, ctx = {}) {
       if (/\bgit\b[^\n]*\bpush\b/.test(t) && (/--mirror|--all\b/.test(t) || new RegExp(`(?:^|[\\s:+'"]|heads/)(?:${def})(?=$|[\\s'")])`).test(t))) return "push-default-branch";
       if (/\bgh\b[^\n]*\bpr\s+merge\b/.test(t) || /pulls\/\d+\/merge\b/.test(t) || /\bapm-flow(?:\.mjs)?\s+merge\b/.test(t)) return "merge-engine-only";
       if (/\bpaseo\s+(?:agent|agents|workspace|workspaces|daemon)\b/.test(t)) return "paseo-control";
+      if (role !== "overseer" && APPROVE_WORK_TEXT.test(t)) return "approve-work-maintainer-only";
       if (/\bapm-flow(?:\.mjs)?\b[^\n]*\b(?:permissions\s+(?:grant|revoke|run)|runtime\s+allow|engine\s+(?:permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)\b/.test(t)) return "privilege-escalation";
       if (/\bapm-flow(?:\.mjs)?\b[^\n]*\bdecide\s+\S+\s+(?:model-\d+|wait)\b/i.test(t)) return "maintainer-only-decision";
       if (/\bgh\s+api\b/.test(t) && (/\s(?:-X|--method)\s*DELETE\b/i.test(t) ||
@@ -161,6 +182,7 @@ export function invariant(unit, role, ctx = {}) {
       // The engine closes a merged PR's issue; a draft becomes ready only by the maintainer.
       if (words[0] === "gh" && words[1] === "issue" && words[2] === "close") return "issue-close-engine-only";
       if (words[0] === "gh" && words[1] === "pr" && words[2] === "ready") return "pr-ready-maintainer-only";
+      if (role !== "overseer" && approvesWork(words)) return "approve-work-maintainer-only";
     }
     if (cmdName(unit.words[0]) === "gh" && /(?:^|\s)(?:-[qt]\S*|--jq|--template)\b/.test(text) && /\benv\b|\$ENV|getenv/i.test(text)) return "gh-env-template";
   }
