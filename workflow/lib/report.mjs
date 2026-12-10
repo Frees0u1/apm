@@ -9,7 +9,7 @@ export const REPORT_MARKER = marker("report");
 export const SUMMARY_MAX = 120;
 
 const MAINTAINER = (what) => ({ next: "maintainer", action: `A run signal: the overseer passes \`needs\` to the maintainer verbatim (${what}); the worker left the issue in Blocked.` });
-const RETRY = { next: "retry", action: "The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, the target stalls with a `stalled` decision." };
+const RETRY = { next: "retry", action: "The engine starts the next attempt as a fresh run of the role, once; past that, the target stalls with a `stalled` decision." };
 const READY = { next: "dispatch", action: "The child issues are ready work: the engine starts them as capacity allows." };
 
 // role -> status -> { next, action }. `next` is fixed by the status; the action is what the engine does with it.

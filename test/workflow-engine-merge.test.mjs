@@ -8,6 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
+import * as runs from "../workflow/lib/engine/runs.mjs";
 import { decide, readDecision } from "../workflow/lib/engine/decisions.mjs";
 import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges } from "../workflow/lib/engine/merge.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
@@ -176,6 +177,20 @@ test("merge step: pending checks wait, a red head or a missing approval never ca
   assert.deepEqual(gh.calls, []);
   // No merging identity (or a dry run): the engine merges nothing.
   assert.deepEqual(await mergeStep({ ...engine, mergeGh: null }, snapOf([prOf()])), []);
+});
+
+test("merge step: an approved head without a verdict waits while a verifier still checks it", async (t) => {
+  const gh = fakeGh();
+  const { engine } = engineFor(t, gh);
+  const pr = prOf({ comments: [] });
+  runs.createRun(engine.dir, { v: 2, run: "v1", role: "verifier", ref: { issue: 12, pr: 30 }, state: "running", targetHead: pr.headRefOid, backend: { kind: "memory", agentId: "ver" }, times: { admitted: new Date(engine.now()).toISOString() } }, engine.now());
+  const [w] = await mergeStep(engine, snapOf([pr]));
+  assert.equal(w.state, "waiting");
+  assert.match(w.why, /the verifier is still checking head/);
+  assert.deepEqual(gh.calls, []);
+  runs.transition(engine.dir, "v1", "cancelled", {}, engine.now());
+  const [m] = await mergeStep(engine, snapOf([pr]));
+  assert.equal(m.state, "merged");
 });
 
 test("merge step: GitHub's refusal goes to the bound implementer as a sync-main turn, once per head", async (t) => {

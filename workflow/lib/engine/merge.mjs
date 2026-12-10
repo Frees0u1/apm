@@ -29,7 +29,7 @@ import { signalOpts } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { postEvent, readBinding, unbind } from "./implementers.mjs";
-import { listRuns, ownsTarget, updateRun } from "./runs.mjs";
+import { ACTIVE_STATES, listRuns, ownsTarget, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 import { CHECKS_GRACE_MS, ciState, isRateLimitError, readSnapshot } from "./snapshot.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
@@ -427,6 +427,14 @@ export async function mergeStep(engine, snap) {
     if (hold) {
       out.push({ pr: pr.number, state: "waiting", why: hold });
       continue;
+    }
+    // Approved without a verdict while a verifier still checks this head: its verdict comes first (a fail stops it).
+    if (!gate.verdict || gate.verdict === "approved without a verdict") {
+      const v = listRuns(engine.dir).find((r) => r.role === "verifier" && ACTIVE_STATES.includes(r.state) && (r.ref?.pr === pr.number) && (!r.targetHead || r.targetHead === pr.headRefOid));
+      if (v) {
+        out.push({ pr: pr.number, state: "waiting", why: `the verifier is still checking head ${short(pr.headRefOid)} (run ${v.run})` });
+        continue;
+      }
     }
     if (rec?.state === "waiting" && rec.head === pr.headRefOid && Date.parse(rec.until) > now) {
       out.push({ pr: pr.number, state: "waiting", why: `backing off until ${rec.until}` });
