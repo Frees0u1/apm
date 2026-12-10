@@ -8,7 +8,7 @@ import { Pressable, Text, View } from "react-native";
 import {
   ago, apmView, canCancel, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
   overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
-  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, type EngineStatus, type Inbox, type InboxItem, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
+  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, type EngineStatus, type Inbox, type InboxItem, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
 import { ApmSettingsTab } from "./ApmSettings";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, type PressState } from "./kit";
@@ -223,6 +223,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const lost = status.state.status === "error" && !status.data;
   const left = (
     <>
+      <OverseerSays narrative={status.data?.panel?.narrative ?? null} facts={status.data?.panel?.watch?.facts ?? []} />
       <WaitsOnYou repo={p.repo} data={box.data} status={status.data} a={a} openAgent={p.openAgent} onOpenReviews={p.onOpenReviews} />
       <Runs data={runs.data?.runs ?? null} me={me} onOpen={setSheet} />
       <Promotions repo={p.repo} items={status.data?.panel?.promotions ?? null} />
@@ -968,6 +969,33 @@ function Runtime({ repo, entries, error, a }: { repo: string; entries: RuntimeEn
           ))}
         </Group>
       )}
+    </View>
+  );
+}
+
+// The standby overseer's status in plain words (apm-flow overseer say), then what the engine sees now (the watch
+// facts the overseer was briefed on). Left out when the overseer said nothing and nothing is stuck.
+function OverseerSays({ narrative, facts }: { narrative: Narrative | null; facts: WatchFact[] }) {
+  const { c } = useUi();
+  if (!narrative && !facts.length) return null;
+  const now = Date.now();
+  const parts = narrative ? [["Now", narrative.now], ["Stuck", narrative.stuck], ["Needs you", narrative.needs]] as const : [];
+  return (
+    <View style={{ gap: 8 }}>
+      <Title text="Overseer" right={narrative ? <Text style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(narrative.at, now)}</Text> : undefined} />
+      <Group>
+        {parts.map(([label, text], i) => (
+          <Row key={label} first={i === 0} label={`${label}: ${text}`}>
+            <Text style={{ fontSize: 12, fontWeight: "600", color: c.foregroundMuted }}>{label}</Text>
+            <Text style={{ fontSize: 13, lineHeight: 18, color: c.foreground }}>{text}</Text>
+          </Row>
+        ))}
+        {facts.map((f, i) => (
+          <Row key={f.key} first={!parts.length && i === 0} label={f.text}>
+            <Meta text={f.text} />
+          </Row>
+        ))}
+      </Group>
     </View>
   );
 }

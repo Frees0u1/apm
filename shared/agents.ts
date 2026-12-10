@@ -1,7 +1,7 @@
 // Agent avatars on PR and issue cards (docs/design.md 2.6): who works or worked on a card, as the engine's run registry and Paseo see it.
 // Pure, so the server (ledger), the client (Paseo snapshots) and the tests share one definition.
 
-export const AGENT_ROLES = ["planner", "implementer", "verifier", "lander", "setup"] as const;
+export const AGENT_ROLES = ["planner", "implementer", "reviewer", "verifier", "setup"] as const;
 export type AgentRole = (typeof AGENT_ROLES)[number];
 export const isAgentRole = (s: string): s is AgentRole => (AGENT_ROLES as readonly string[]).includes(s);
 
@@ -17,18 +17,18 @@ export const providerOf = (p: string | null | undefined): AgentProvider => {
 // themes (#fafafa, #1E2120); white features on it are >= 3.5:1. Identity data like label colors: a deliberate
 // exception to "never hardcode" (design 2.6.2), and never the only cue (shape and badge carry the same).
 export const AGENT_COLORS: Record<AgentProvider, Record<AgentRole, string>> = {
-  claude: { planner: "#C3412E", implementer: "#C0592D", verifier: "#BD6B2C", lander: "#B87B2B", setup: "#906856" },
-  codex: { planner: "#167E4D", implementer: "#188766", verifier: "#19907C", lander: "#1B9793", setup: "#4A7B6C" },
-  agy: { planner: "#2C6FBB", implementer: "#4A73D4", verifier: "#6578DB", lander: "#7B7EE0", setup: "#5E719C" },
-  codebuddy: { planner: "#8A4DD0", implementer: "#9453CC", verifier: "#9E59C6", lander: "#A860C0", setup: "#8A6AA6" },
-  opencode: { planner: "#C03F80", implementer: "#C4457F", verifier: "#C84B80", lander: "#CC5282", setup: "#94607C" },
-  gemini: { planner: "#0F7A99", implementer: "#14829E", verifier: "#1A8AA2", lander: "#2292A5", setup: "#4B7F8E" },
-  muse: { planner: "#9C7300", implementer: "#A86E00", verifier: "#B07600", lander: "#B57E00", setup: "#8A6D2B" },
-  other: { planner: "#6E6E6E", implementer: "#777777", verifier: "#808080", lander: "#888888", setup: "#717171" },
+  claude: { planner: "#C3412E", implementer: "#C0592D", verifier: "#BD6B2C", reviewer: "#B87B2B", setup: "#906856" },
+  codex: { planner: "#167E4D", implementer: "#188766", verifier: "#19907C", reviewer: "#1B9793", setup: "#4A7B6C" },
+  agy: { planner: "#2C6FBB", implementer: "#4A73D4", verifier: "#6578DB", reviewer: "#7B7EE0", setup: "#5E719C" },
+  codebuddy: { planner: "#8A4DD0", implementer: "#9453CC", verifier: "#9E59C6", reviewer: "#A860C0", setup: "#8A6AA6" },
+  opencode: { planner: "#C03F80", implementer: "#C4457F", verifier: "#C84B80", reviewer: "#CC5282", setup: "#94607C" },
+  gemini: { planner: "#0F7A99", implementer: "#14829E", verifier: "#1A8AA2", reviewer: "#2292A5", setup: "#4B7F8E" },
+  muse: { planner: "#9C7300", implementer: "#A86E00", verifier: "#B07600", reviewer: "#B57E00", setup: "#8A6D2B" },
+  other: { planner: "#6E6E6E", implementer: "#777777", verifier: "#808080", reviewer: "#888888", setup: "#717171" },
 };
-export const ROLE_LABEL: Record<AgentRole, string> = { planner: "Planner", implementer: "Implementer", verifier: "Verifier", lander: "Lander", setup: "Setup" };
+export const ROLE_LABEL: Record<AgentRole, string> = { planner: "Planner", implementer: "Implementer", verifier: "Verifier", reviewer: "Reviewer", setup: "Setup" };
 // Lucide names for the role badge.
-export const ROLE_ICON: Record<AgentRole, string> = { planner: "ListTree", implementer: "Hammer", verifier: "ShieldCheck", lander: "PlaneLanding", setup: "Wrench" };
+export const ROLE_ICON: Record<AgentRole, string> = { planner: "ListTree", implementer: "Hammer", verifier: "ShieldCheck", reviewer: "ScanSearch", setup: "Wrench" };
 
 /* ---------- Names, like Docker's: adjective_surname, computed from the agent id ---------- */
 

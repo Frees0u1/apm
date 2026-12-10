@@ -1,10 +1,11 @@
 import { blockedLabel, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
-import { BLOCKED_STATE, queuedReason, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict } from "./logic";
+import { BLOCKED_STATE, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
 import { issueChips } from "../shared/chips";
-import { agentsOf, mergeLocksOf, repoAgents, repoSnapshot } from "./agents";
+import { agentsOf, engineRecordsOf, repoAgents, repoSnapshot } from "./agents";
+import { progressOf } from "../shared/progress.ts";
 
 type Label = { name: string };
 const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels.some((l) => l.name === s)) ?? null;
@@ -198,7 +199,7 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
       "number,title,url,isDraft,updatedAt,headRefName,headRefOid,baseRefName,body,author,labels,statusCheckRollup,reviews"]);
   const snapPrs = snap ? new Map(snap.prs.map((p) => [p.number, p])) : null;
   const snapIssues = snap ? new Map(snap.issues.map((i) => [i.number, i])) : null;
-  // An approved PR whose issue is Blocked (a lander stopped, the PR label was never moved) is blocked too: the issue's
+  // An approved PR whose issue is Blocked (a merge GitHub refused, the PR label was never moved) is blocked too: the issue's
   // state decides, so one read of the repository's blocked issues places every PR. A failed read changes nothing.
   const blockedIssues = new Set<number>(blockedState
     ? snap
@@ -211,7 +212,7 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
     : await ghJson<{ number: number }[]>(["issue", "list", "-R", repo, "--state", "open", "--label", MANUAL_LABEL, "--limit", "100", "--json", "number"])
       .then((l) => l.map((i) => i.number)).catch(() => []));
   const marker = markerRegex(config.blocked.markerPattern);
-  const locks = mergeLocksOf(repo);
+  const engine = engineRecordsOf(repo);
   return Promise.all(raw.map(async (p): Promise<Pr> => {
     const mine = p.author.login.toLowerCase() === me.toLowerCase();
     const issues = prLinkedIssues(repo, p.headRefName ?? "", mine || trusted(p.author.login) ? p.body ?? "" : "", branchPrefix);
@@ -242,7 +243,16 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
     return {
       repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
       draft: p.isDraft, changes: changesRequested(p.reviews, me), verdict: shown, blocker,
-      queued: column === "merge" ? queuedReason(locks, p.number, p.baseRefName ?? "main") : null,
+      progress: (() => {
+        const issue = issues.find((n) => engine.bindings.has(n)) ?? issues[0];
+        const planItems = issue !== undefined ? snapIssues?.get(issue)?.items : undefined;
+        return progressOf({
+          binding: issue !== undefined ? engine.bindings.get(issue) ?? null : null,
+          stall: engine.stalls.find((s) => (issue !== undefined && s.issue === issue) || s.pr === p.number) ?? null,
+          review: engine.reviews.get(p.number) ?? null,
+          planned: planItems ? planItems.some((c) => c.body.includes("<!-- apm:plan")) : null,
+        });
+      })(),
       checks: checksOf(p.statusCheckRollup), state, blocked: isBlocked, headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
       selfApprove: mine && selfApprove ? selfApprove : null,
       // Closing keywords count only from a trusted author: anyone can write `Fixes #28` in a PR body.

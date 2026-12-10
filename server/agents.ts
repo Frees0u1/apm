@@ -4,7 +4,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { MergeLock } from "./logic";
 import { itemAgents, runsLedger, type LedgerAgent } from "../shared/agents.ts";
 
 export const stateBase = (env: NodeJS.ProcessEnv = process.env) =>
@@ -56,18 +55,25 @@ export function repoAgents(repo: string, base = stateBase()): RepoAgents {
   return { ledger: runsLedger(names.map((n) => json(path.join(dir, "runs", n)))), overseer: overseerAgent(json(path.join(dir, "overseer.json"))) };
 }
 
-// The merge locks `apm-flow merge-lock` holds for this repository on this host, one per base branch; [] when none
-// or unreadable.
-export function mergeLocksOf(repo: string, base = stateBase()): MergeLock[] {
+// The engine's v3 records for this repository on this host, for the cards' progress line: the implementer bindings
+// (implementers/<issue>.json), the reviewer records (reviews/pr-<n>.json) and the stalls (stalls.json). Empty maps when
+// there is no state directory or a file is unreadable.
+export type EngineRecords = { bindings: Map<number, any>; reviews: Map<number, any>; stalls: any[] };
+export function engineRecordsOf(repo: string, base = stateBase()): EngineRecords {
+  const out: EngineRecords = { bindings: new Map(), reviews: new Map(), stalls: [] };
   const dir = stateDirOf(repo, base);
-  if (!dir) return [];
-  try {
-    const l = JSON.parse(read(path.join(dir, "merge-lock.json")) ?? "null");
-    if (l?.v !== 2 || !l.locks || typeof l.locks !== "object") return [];
-    return Object.values(l.locks).filter((x): x is MergeLock => !!x && typeof x === "object" && typeof (x as MergeLock).pr === "number");
-  } catch {
-    return [];
-  }
+  if (!dir) return out;
+  const records = (sub: string) => {
+    try {
+      return fs.readdirSync(path.join(dir, sub)).filter((n) => n.endsWith(".json")).map((n) => json(path.join(dir, sub, n)) as any).filter(Boolean);
+    } catch {
+      return [];
+    }
+  };
+  for (const b of records("implementers")) if (typeof b.issue === "number") out.bindings.set(b.issue, b);
+  for (const r of records("reviews")) if (typeof r.pr === "number") out.reviews.set(r.pr, r);
+  out.stalls = (json(path.join(dir, "stalls.json")) as any)?.stalls ?? [];
+  return out;
 }
 
 export const agentsOf = (r: RepoAgents, numbers: number | number[]) =>

@@ -85,6 +85,13 @@ export const promotionSchema = z.object({
 });
 export type Promotion = z.infer<typeof promotionSchema>;
 
+export const narrativeSchema = z.object({ at: z.string(), by: z.string().nullable(), now: z.string(), stuck: z.string(), needs: z.string(), watch: z.string().nullable() });
+export type Narrative = z.infer<typeof narrativeSchema>;
+export const watchFactSchema = z.object({ key: z.string(), kind: z.string(), issue: z.number().nullable(), pr: z.number().nullable(), text: z.string(), since: z.string().nullable() });
+export type WatchFact = z.infer<typeof watchFactSchema>;
+export const watchSchema = z.object({ at: z.string().nullable(), digest: z.string().nullable(), facts: z.array(watchFactSchema) });
+export const modelRateSchema = z.object({ role: z.string(), provider: z.string(), model: z.string().nullable(), runs: z.number(), noReport: z.number(), rate: z.number() });
+
 // `engine panel --json` (workflow/lib/engine/panel.mjs).
 export const panelSchema = z.object({
   at: z.string(),
@@ -110,6 +117,11 @@ export const panelSchema = z.object({
   queue: z.number(),
   signals: z.number(),
   promotions: z.array(promotionSchema).default([]),
+  // The standby overseer's last status (apm-flow overseer say), the engine's watch facts and the report rates per
+  // role x provider x model (workflow/lib/engine/watch.mjs).
+  narrative: narrativeSchema.nullable().default(null),
+  watch: watchSchema.default({ at: null, digest: null, facts: [] }),
+  models: z.array(modelRateSchema).default([]),
 });
 export type Panel = z.infer<typeof panelSchema>;
 
@@ -120,7 +132,7 @@ export type HostState = z.infer<typeof hostSchema>;
 // apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
 export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
-  panel: panelSchema.pick({ health: true, stale: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true }).nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, narrative: true, watch: true, models: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
   openDecisions: z.number(),
