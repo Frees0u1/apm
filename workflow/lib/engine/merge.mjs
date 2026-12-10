@@ -29,6 +29,7 @@ import { signalOpts } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { postEvent, readBinding, unbind } from "./implementers.mjs";
+import { filedChildren } from "./publisher.mjs";
 import { ACTIVE_STATES, listRuns, ownsTarget, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 import { CHECKS_GRACE_MS, ciState, isRateLimitError, readSnapshot } from "./snapshot.mjs";
@@ -245,6 +246,25 @@ export function collectMemory(engine, items) {
 
 // The cleanup after GitHub merged the PR; every step is tried once, a failure is a leftover named in the event and the
 // signal, never a reason to undo or retry the merge.
+// The tracker a merged child belongs to (its `Part of #<parent>` line), closed once every child the engine filed in
+// its `## Children` list is closed: the boxes ticked, a comment, the state cleared. GitHub does not close a parent
+// when its sub-issues close, and admission never starts a tracker, so nothing else would finish it.
+export function closeFinishedTracker(gh, issue) {
+  const child = gh.json("api", `repos/{owner}/{repo}/issues/${issue}`);
+  const parent = Number(/^Part of #(\d+)\.?\s*$/m.exec(child?.body || "")?.[1]) || null;
+  if (!parent) return null;
+  const p = gh.json("api", `repos/{owner}/{repo}/issues/${parent}`);
+  const kids = Object.values(filedChildren(p?.body));
+  if (p?.state !== "open" || !kids.includes(issue)) return null;
+  if (kids.some((n) => n !== issue && gh.json("api", `repos/{owner}/{repo}/issues/${n}`)?.state !== "closed")) return null;
+  const body = p.body.replace(/^(\s*[-*] )\[ \]( #\d+\b.*<!-- apm:child \S+ -->)/gm, "$1[x]$2");
+  if (body !== p.body) gh.json("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${parent}`, "-f", `body=${body}`);
+  gh.comment(parent, `${marker("done")}\nEvery child issue is closed (${kids.map((n) => `#${n}`).join(", ")}): the APM engine closes this tracker.`);
+  gh.gh("issue", "close", String(parent));
+  gh.setState(parent, STATES, null);
+  return parent;
+}
+
 async function cleanUp(engine, gh, rec, facts) {
   const leftovers = [];
   const step = async (what, fn) => {
@@ -272,6 +292,7 @@ async function cleanUp(engine, gh, rec, facts) {
       }
       gh.setState(rec.issue, STATES, null);
     });
+    await step(`close the tracker of #${rec.issue}`, () => closeFinishedTracker(gh, rec.issue));
   }
   await step(`clear the state of PR #${rec.pr}`, () => gh.setState(rec.pr, STATES, null));
   let memory = null;
