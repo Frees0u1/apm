@@ -1,0 +1,811 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>APM board redesign</title>
+<style>
+/* ===== Host tokens (Paseo 0.18.2 built-in light / default dark). Code reads them from props.theme.colors. ===== */
+:root, [data-theme="light"] {
+  --s0:#ffffff; --s1:#fafafa; --s2:#f4f4f5; --bd:#e4e4e7; --fg:#1a1a1e; --mu:#71717a;
+  --ac:#20744A; --acf:#ffffff; --ok:#3e704a; --warn:#7b5d39; --dan:#9d433b;
+  /* roles */
+  --canvas:var(--s2); --card:var(--s0); --card-bd:var(--bd); --card-hover:var(--s1); --chrome:var(--s0); --line:var(--bd);
+  --tag-s:62%; --tag-l:93%; --tag-ink-s:48%; --tag-ink-l:30%; --av-s:55%; --av-l:85%; --icon-s:58%; --icon-l:42%;
+  --lift: 0 1px 2px rgba(16,18,20,.06), 0 6px 16px rgba(16,18,20,.08);
+}
+[data-theme="dark"] {
+  --s0:#181B1A; --s1:#1E2120; --s2:#272A29; --bd:#252B2A; --fg:#fafafa; --mu:#A1A5A4;
+  --ac:#20744A; --acf:#ffffff; --ok:#6cb17b; --warn:#c09664; --dan:#d8847b;
+  --canvas:var(--s0); --card:var(--s1); --card-bd:var(--s2); --card-hover:var(--s2); --chrome:var(--s0); --line:var(--s2);
+  --tag-s:22%; --tag-l:21%; --tag-ink-s:55%; --tag-ink-l:78%; --av-s:28%; --av-l:30%; --icon-s:50%; --icon-l:66%;
+  --lift: 0 1px 2px rgba(0,0,0,.4), 0 8px 20px rgba(0,0,0,.35);
+}
+
+/* ===== Foundation tokens (issue #287) ===== */
+:root {
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px; --sp-6:24px; --sp-8:32px;
+  --r-ctl:6px; --r-card:8px; --r-panel:12px; --r-pill:999px;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --t-caption: 500 11px/14px var(--font);
+  --t-meta: 400 12px/16px var(--font);
+  --t-body: 400 13px/18px var(--font);
+  --t-title: 500 14px/20px var(--font);
+  --t-section: 600 15px/20px var(--font);
+  --t-heading: 600 20px/26px var(--font);
+  --t-display: 600 28px/32px var(--font);
+  /* ===== Motion tokens (issue #288), from oil-motion-effect spring.mjs; RN uses stiffness/damping ===== */
+  --snap: linear(0, 0.0543, 0.1756, 0.3201, 0.4626, 0.59, 0.697, 0.7828, 0.8491, 0.8987, 0.9346, 0.9598, 0.977, 0.9883, 1);
+  --snap-ms: 229ms;
+  --glide: linear(0, 0.0246, 0.0841, 0.1626, 0.2493, 0.3371, 0.4216, 0.5002, 0.5716, 0.6352, 0.6912, 0.7399, 0.7819, 0.8178, 0.8483, 0.8741, 0.8958, 0.9139, 0.9291, 0.9417, 0.9521, 0.9608, 0.9679, 0.9738, 0.9786, 0.9826, 0.9858, 0.9885, 0.9906, 0.9924, 0.9939, 1);
+  --glide-ms: 497ms;
+  --flow: linear(0, 0.0177, 0.0621, 0.123, 0.1927, 0.2662, 0.3397, 0.4107, 0.4778, 0.54, 0.5969, 0.6483, 0.6943, 0.7353, 0.7714, 0.8032, 0.831, 0.8552, 0.8762, 0.8943, 0.91, 0.9234, 0.935, 0.9448, 0.9533, 0.9605, 0.9666, 0.9718, 0.9762, 0.9799, 0.9831, 0.9858, 0.9881, 0.99, 0.9916, 0.9929, 0.9941, 1);
+  --flow-ms: 592ms;
+  --pop: linear(0, 0.0424, 0.1461, 0.2814, 0.4268, 0.5671, 0.6931, 0.7997, 0.8852, 0.9501, 0.9965, 1.027, 1.0449, 1.0529, 1.054, 1.0504, 1.0441, 1.0365, 1.0286, 1.0212, 1.0147, 1.0092, 1);
+  --pop-ms: 351ms;
+  --exit: cubic-bezier(0.55, 0, 1, 0.45);
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--s2); color: var(--fg); font: var(--t-body); -webkit-font-smoothing: antialiased; }
+[data-theme="dark"] body { background: #101211; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+svg { display: block; flex: none; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; border-radius: 4px; }
+
+/* ===== Prototype bar (not part of the product) ===== */
+.proto { display: flex; align-items: center; gap: 16px; padding: 10px 20px; font: var(--t-meta); color: var(--mu); flex-wrap: wrap; }
+.proto b { color: var(--fg); font-weight: 600; }
+.proto .grp { display: flex; gap: 2px; background: var(--s0); border: 1px solid var(--bd); border-radius: 8px; padding: 2px; }
+.proto .grp button { padding: 4px 10px; border-radius: 6px; color: var(--mu); }
+.proto .grp button[aria-pressed="true"] { background: var(--s2); color: var(--fg); font-weight: 600; }
+.proto .sp { flex: 1; }
+
+/* ===== Screen frame ===== */
+.stage { padding: 0 20px 28px; }
+.screen { position: relative; max-width: 1400px; margin: 0 auto; background: var(--canvas); border: 1px solid var(--bd); border-radius: 12px; overflow: hidden; min-height: 820px; display: flex; flex-direction: column; }
+.compact .screen { max-width: 390px; min-height: 844px; }
+
+/* Project header (Asana: project tile + name, view tabs underneath, people + actions right) */
+.ph { background: var(--chrome); padding: 16px 24px 0; display: grid; grid-template-columns: auto 1fr auto; column-gap: 12px; row-gap: 4px; align-items: center; }
+.tile { grid-row: span 2; width: 40px; height: 40px; border-radius: 10px; background: linear-gradient(135deg, #0F1F6B, #3B82F6 53%, #A7C7FF); display: grid; place-items: center; align-self: start; margin-top: 2px; }
+.ph h1 { margin: 0; font: var(--t-heading); display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ph h1 .repo { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ph h1 .caret { color: var(--mu); }
+.ph .right { grid-row: span 2; display: flex; align-items: center; gap: 12px; align-self: start; }
+.tabs { position: relative; display: flex; gap: 20px; margin-top: 2px; }
+.tab { position: relative; padding: 6px 0 10px; font: 500 13px/18px var(--font); color: var(--mu); display: flex; gap: 6px; align-items: center; transition: color var(--snap-ms) var(--snap); }
+.tab:hover { color: var(--fg); }
+.tab[aria-selected="true"] { color: var(--fg); font-weight: 600; }
+.tab .n { font: var(--t-caption); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--fg); color: var(--s0); display: inline-grid; place-items: center; }
+.ink { position: absolute; left: 0; bottom: 0; height: 2px; width: 100px; background: var(--fg); border-radius: 2px; transform-origin: 0 0; transition: transform var(--snap-ms) var(--snap); }
+
+.stack { display: flex; }
+.stack .av { margin-left: -6px; box-shadow: 0 0 0 2px var(--chrome); }
+.stack .av:first-child { margin-left: 0; }
+.engine { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: var(--r-pill); border: 1px solid var(--bd); font: 500 12px/16px var(--font); color: var(--fg); }
+.engine .live { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+
+/* Buttons (kit Btn, issue #289): press = snap scale .97, hover = surface step, focus ring */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: var(--r-ctl); font: 600 13px/16px var(--font); white-space: nowrap; transition: transform var(--snap-ms) var(--snap), background-color 120ms linear; }
+.btn:active { transform: scale(.97); }
+.btn.accent { background: var(--ac); color: var(--acf); }
+.btn.primary { background: var(--fg); color: var(--s0); }
+.btn.secondary { background: var(--s0); color: var(--fg); border: 1px solid var(--bd); }
+[data-theme="dark"] .btn.secondary { background: var(--s2); border-color: var(--s2); }
+.btn.secondary:hover { background: var(--s1); }
+[data-theme="dark"] .btn.secondary:hover { background: #303433; }
+.btn.quiet { color: var(--mu); font-weight: 500; padding: 0 8px; }
+.btn.quiet:hover { background: var(--s2); color: var(--fg); }
+.btn.sm { height: 28px; padding: 0 10px; font-size: 12px; }
+.btn[disabled] { opacity: .5; pointer-events: none; }
+.btn[hidden] { display: none; }
+.icon-btn { width: 32px; height: 32px; border-radius: var(--r-ctl); display: grid; place-items: center; color: var(--mu); transition: transform var(--snap-ms) var(--snap); }
+.icon-btn:hover { background: var(--s2); color: var(--fg); }
+.icon-btn:active { transform: scale(.94); }
+
+/* Sub bar (Asana: summary left, quiet filters right) */
+.sub { background: var(--chrome); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 0 24px; height: 44px; display: flex; align-items: center; gap: 4px; }
+.sub .sum { font: var(--t-meta); color: var(--mu); display: flex; gap: 12px; align-items: center; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; }
+.sub .sum b { color: var(--fg); font-weight: 600; }
+.sub .sum .sep { width: 3px; height: 3px; border-radius: 50%; background: var(--bd); }
+.sub .btn.quiet { height: 28px; }
+.waits { font: var(--t-meta); color: var(--mu); padding: 3px 8px; margin: 0 -8px; border-radius: var(--r-pill); transition: background-color 120ms linear, transform var(--snap-ms) var(--snap); }
+.waits b { color: var(--fg); font-weight: 600; }
+.waits:hover { background: var(--s2); }
+.waits:active { transform: scale(.97); }
+.waits[aria-pressed="true"] { background: var(--fg); color: var(--s0); }
+.waits[aria-pressed="true"] b { color: var(--s0); }
+.card { transition: transform var(--snap-ms) var(--snap), box-shadow var(--glide-ms) var(--glide), border-color 120ms linear, opacity 200ms linear; }
+.screen.focus .card:not(.mine) { opacity: .35; }
+
+/* Views */
+.views { position: relative; flex: 1; display: grid; }
+.view { grid-area: 1 / 1; min-width: 0; }
+.view[hidden] { display: none; }
+.view.enter { animation: viewIn var(--flow-ms) var(--flow) both; }
+.view.leave { display: block; animation: viewOut 140ms var(--exit) both; pointer-events: none; }
+@keyframes viewIn { from { opacity: 0; transform: translateX(calc(var(--dir, 1) * 16px)); } }
+@keyframes viewOut { to { opacity: 0; transform: translateX(calc(var(--dir, 1) * -8px)); } }
+
+/* ===== Tasks: board ===== */
+.board { display: grid; grid-template-columns: repeat(5, minmax(244px, 1fr)); gap: 16px; padding: 16px 24px 32px; overflow-x: auto; align-items: start; }
+.col-h { display: flex; align-items: center; gap: 8px; padding: 4px 4px 12px 4px; }
+.col-h h2 { margin: 0; font: var(--t-section); display: flex; align-items: center; gap: 8px; }
+.col-h .count { font: 500 13px/18px var(--font); color: var(--mu); font-variant-numeric: tabular-nums; display: inline-block; }
+.col-h .count.bump { animation: bump var(--pop-ms) var(--pop); }
+@keyframes bump { 30% { transform: scale(1.25); } }
+.col-h .sp { flex: 1; }
+.col-h .icon-btn { width: 28px; height: 28px; }
+.cards { display: flex; flex-direction: column; gap: 8px; min-height: 40px; }
+.slot { height: 72px; border: 1px dashed var(--bd); border-radius: var(--r-card); display: grid; place-items: center; color: var(--mu); font: var(--t-meta); }
+
+.card { position: relative; background: var(--card); border: 1px solid var(--card-bd); border-radius: var(--r-card); padding: 12px 14px 12px; display: flex; flex-direction: column; gap: 10px; cursor: pointer;
+  transition: transform var(--snap-ms) var(--snap), box-shadow var(--glide-ms) var(--glide), border-color 120ms linear; }
+.card:hover { box-shadow: var(--lift); transform: translateY(-1px); }
+.card:active { transform: scale(.985); }
+.bars { display: flex; gap: 6px; }
+.bars i { width: 20px; height: 4px; border-radius: 2px; background: hsl(var(--h) var(--icon-s) var(--icon-l)); }
+.c-title { display: flex; gap: 8px; align-items: flex-start; font: var(--t-title); }
+.c-title .st { margin-top: 2px; }
+.c-title span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.tags { display: flex; gap: 4px; flex-wrap: wrap; }
+.tag { font: var(--t-caption); height: 20px; padding: 0 8px; border-radius: var(--r-pill); display: inline-flex; align-items: center; background: hsl(var(--h) var(--tag-s) var(--tag-l)); color: hsl(var(--h) var(--tag-ink-s) var(--tag-ink-l)); }
+.tag.gray { --tag-s:0%; --tag-ink-s:0%; }
+.c-foot { display: flex; align-items: center; gap: 8px; font: var(--t-meta); color: var(--mu); min-height: 24px; }
+.c-foot .sp { flex: 1; }
+.c-foot .meta { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.c-foot .who { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.c-foot .ok { color: var(--ok); }
+.c-foot .warn { color: var(--warn); }
+.sublist { border-top: 1px solid var(--line); margin: 0 -14px -2px; padding: 4px 14px 0; display: flex; flex-direction: column; }
+.sub-i { display: flex; align-items: center; gap: 8px; height: 28px; font: var(--t-body); }
+.sub-i + .sub-i { border-top: 1px solid var(--line); }
+.sub-i.done { color: var(--mu); }
+.sub-i.now { font-weight: 500; }
+.sub-i .t { flex: 1; }
+.ask { border-top: 1px solid var(--line); margin: 0 -14px; padding: 10px 14px 0; display: flex; gap: 8px; font: var(--t-body); }
+.ask q { quotes: "\201C" "\201D"; }
+.card.flying { z-index: 5; box-shadow: var(--lift); }
+.card.arrived { animation: arrive 600ms ease-out; }
+@keyframes arrive { 0%, 40% { border-color: var(--fg); } }
+
+/* Avatars: agents get a letter tile, people a circle; running = breathing ring (the one allowed loop) */
+.av { width: 24px; height: 24px; border-radius: 50%; display: inline-grid; place-items: center; font: 600 11px/1 var(--font); color: #fff; flex: none; position: relative; }
+.av.sm { width: 20px; height: 20px; font-size: 11px; }
+.av.sm.run::after { inset: -3.5px; border-radius: 9px; }
+.c-foot .av.run { margin: 0 3px; }
+.av.sm.agent { border-radius: 6px; }
+.av.agent, .av.person { background: hsl(var(--h) var(--av-s) var(--av-l)); color: hsl(var(--h) var(--tag-ink-s) var(--tag-ink-l)); }
+.av.agent { border-radius: 7px; }
+.av.run::after { content: ""; position: absolute; inset: -4px; border-radius: 10px; border: 1.5px solid var(--ok); animation: breathe 2.4s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: .25; } }
+
+/* ===== Reviews: list (Asana list view) ===== */
+.list { padding: 8px 24px 32px; }
+#v-reviews { background: var(--chrome); }
+.screen.no-filter .sub .btn.quiet { display: none; }
+.lhead, .lrow { display: grid; grid-template-columns: minmax(280px, 1fr) 150px 120px 110px 90px 112px; align-items: center; column-gap: 12px; }
+.lhead { height: 36px; font: var(--t-meta); color: var(--mu); border-bottom: 1px solid var(--line); }
+.lsec { display: flex; align-items: center; gap: 8px; height: 48px; font: var(--t-section); border-bottom: 1px solid var(--line); cursor: pointer; }
+.lsec .chev { color: var(--mu); transition: transform var(--snap-ms) var(--snap); }
+.lsec[aria-expanded="false"] .chev { transform: rotate(-90deg); }
+.lsec .count { color: var(--mu); font-weight: 500; }
+.lrows { overflow: hidden; }
+.lrow { min-height: 44px; border-bottom: 1px solid var(--line); font: var(--t-body); transition: background-color 120ms linear; }
+.lrow:hover { background: var(--card-hover); }
+.lrow .name { display: flex; align-items: center; gap: 10px; min-width: 0; padding-left: 4px; }
+.lrow .name span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lrow .name .num { color: var(--mu); }
+.lrow .cell { display: flex; align-items: center; gap: 6px; color: var(--mu); white-space: nowrap; overflow: hidden; }
+.lrow .cell .who { color: var(--fg); }
+.lrow .act { display: flex; justify-content: flex-end; }
+.pill { font: var(--t-caption); height: 22px; padding: 0 8px; border-radius: var(--r-pill); display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--bd); color: var(--fg); background: var(--card); }
+.pill.ok { color: var(--ok); } .pill.warn { color: var(--warn); } .pill.dan { color: var(--dan); }
+.addrow { height: 40px; display: flex; align-items: center; padding-left: 30px; color: var(--mu); font: var(--t-body); }
+
+/* ===== Stats ===== */
+.pad { padding: 20px 24px 32px; display: flex; flex-direction: column; gap: 20px; }
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.kpi { background: var(--card); border: 1px solid var(--card-bd); border-radius: var(--r-panel); padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; }
+.kpi .lab { font: var(--t-meta); color: var(--mu); }
+.kpi .val { font: var(--t-display); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.kpi .delta { font: var(--t-meta); color: var(--mu); }
+.kpi .delta b { color: var(--ok); font-weight: 600; }
+.kpi .top { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.spark path { fill: none; stroke: var(--fg); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.spark .area { fill: var(--s2); stroke: none; }
+.panel { background: var(--card); border: 1px solid var(--card-bd); border-radius: var(--r-panel); overflow: hidden; }
+.panel-h { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.panel-h h3 { margin: 0; font: var(--t-section); flex: 1; }
+table.t { width: 100%; border-collapse: collapse; font: var(--t-body); }
+table.t th { text-align: left; font: var(--t-meta); color: var(--mu); padding: 10px 18px; border-bottom: 1px solid var(--line); }
+table.t td { padding: 0 18px; height: 44px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+table.t tr:last-child td { border-bottom: 0; }
+table.t td.n, table.t th.n { text-align: right; }
+.agent-cell { display: flex; align-items: center; gap: 10px; }
+.seg { display: inline-flex; padding: 2px; background: var(--s2); border-radius: 8px; position: relative; }
+.seg button { position: relative; z-index: 1; height: 26px; padding: 0 12px; font: 500 12px/16px var(--font); color: var(--mu); border-radius: 6px; transition: color var(--snap-ms) var(--snap); }
+.seg button[aria-pressed="true"] { color: var(--fg); font-weight: 600; }
+.seg .thumb { position: absolute; top: 2px; left: 0; height: 26px; width: 100px; background: var(--s0); border-radius: 6px; border: 1px solid var(--bd); transform-origin: 0 0; transition: transform var(--snap-ms) var(--snap); }
+[data-theme="dark"] .seg .thumb { background: #353938; border-color: #353938; }
+
+/* ===== APM ===== */
+.apm { display: grid; grid-template-columns: 1fr 340px; gap: 20px; align-items: start; }
+.wait-row { display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--line); }
+.wait-row:last-child { border-bottom: 0; }
+.wait-row .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.wait-row .txt b { font: var(--t-title); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wait-row .txt span { font: var(--t-meta); color: var(--mu); }
+.kv { display: flex; flex-direction: column; }
+.kv div { display: flex; justify-content: space-between; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--line); font: var(--t-body); }
+.kv div:last-child { border-bottom: 0; }
+.kv span { color: var(--mu); }
+.meter { height: 6px; border-radius: 3px; background: var(--s2); overflow: hidden; }
+.meter i { display: block; height: 100%; width: 100%; border-radius: 3px; background: var(--fg); transform-origin: 0 0; transition: transform var(--glide-ms) var(--glide); }
+.cap { padding: 12px 18px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--line); }
+.cap:last-child { border-bottom: 0; }
+.cap .row { display: flex; justify-content: space-between; font: var(--t-body); }
+.cap .row span { color: var(--mu); font-variant-numeric: tabular-nums; }
+
+/* ===== New request sheet (opens from its trigger) ===== */
+.scrim { position: absolute; inset: 0; background: rgba(10,12,12,.32); opacity: 0; pointer-events: none; transition: opacity 200ms linear; z-index: 20; }
+.scrim.on { opacity: 1; pointer-events: auto; }
+.sheet { position: absolute; z-index: 21; top: 12px; right: 12px; bottom: 12px; width: 440px; background: var(--s0); border: 1px solid var(--bd); border-radius: var(--r-panel); box-shadow: var(--lift); display: flex; flex-direction: column;
+  opacity: 0; transform: scale(.96); pointer-events: none; transition: opacity 120ms var(--exit), transform 300ms var(--exit); }
+.sheet.on { opacity: 1; transform: none; pointer-events: auto; transition: opacity 160ms linear, transform var(--glide-ms) var(--glide); }
+.sheet-h { display: flex; align-items: center; gap: 8px; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.sheet-h h2 { margin: 0; font: var(--t-section); flex: 1; }
+.sheet-b { padding: 20px; display: flex; flex-direction: column; gap: 16px; flex: 1; overflow: auto; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field label { font: 600 12px/16px var(--font); }
+.field .hint { font: var(--t-meta); color: var(--mu); }
+.input, textarea.input { width: 100%; font: var(--t-body); font-size: 14px; color: var(--fg); background: var(--s0); border: 1px solid var(--bd); border-radius: var(--r-ctl); padding: 9px 12px; outline: none; transition: border-color 120ms linear; resize: none; }
+[data-theme="dark"] .input { background: var(--s1); border-color: var(--s2); }
+.input:focus { border-color: var(--fg); }
+.input.title { font: 600 16px/22px var(--font); }
+.drop { border: 1px dashed var(--bd); border-radius: var(--r-card); height: 76px; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--mu); font: var(--t-meta); }
+.select { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border: 1px solid var(--bd); border-radius: var(--r-ctl); }
+[data-theme="dark"] .select { border-color: var(--s2); background: var(--s1); }
+.select .sp { flex: 1; }
+.sheet-f { display: flex; align-items: center; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--line); }
+.sheet-f .sp { flex: 1; }
+.submit { min-width: 120px; }
+.submit .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 700ms linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.submit .tick { animation: tick var(--pop-ms) var(--pop) both; }
+@keyframes tick { from { transform: scale(.4); opacity: 0; } }
+
+.rv-title { font: var(--t-heading); margin: 0; }
+.rv-meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; color: var(--mu); font: var(--t-meta); }
+.rv-box { border: 1px solid var(--card-bd); border-radius: var(--r-card); }
+.rv-box div { display: flex; gap: 10px; align-items: center; padding: 10px 14px; font: var(--t-body); }
+.rv-box div + div { border-top: 1px solid var(--line); }
+.rv-box span.sp { flex: 1; }
+.rv-box .mu { color: var(--mu); font-variant-numeric: tabular-nums; }
+.reply { overflow: hidden; margin: 0 -14px; padding: 0 14px; }
+.reply .in { display: flex; flex-direction: column; gap: 8px; padding-top: 2px; }
+.reply .row { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* Toast: slides from the bottom edge, leaves faster */
+.toast { position: absolute; left: 50%; bottom: 20px; z-index: 30; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; border-radius: 10px; background: var(--fg); color: var(--s0); font: 500 13px/18px var(--font); box-shadow: var(--lift);
+  transform: translate(-50%, 12px); opacity: 0; pointer-events: none; transition: transform 160ms var(--exit), opacity 160ms var(--exit); white-space: nowrap; }
+.toast.on { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; transition: transform var(--glide-ms) var(--glide), opacity 180ms linear; }
+.toast button { color: var(--s0); font-weight: 600; padding: 4px 8px; border-radius: 6px; }
+.toast button:hover { background: rgba(127,127,127,.25); }
+
+/* ===== Compact (390 px) ===== */
+.compact .ph { padding: 12px 16px 0; grid-template-columns: auto 1fr auto; }
+.compact .tile { width: 32px; height: 32px; border-radius: 8px; }
+.compact .ph h1 { font: 600 17px/22px var(--font); }
+.compact .ph .right .stack, .compact .ph .right .engine .lbl, .compact .ph .right .newbtn .lbl { display: none; }
+.compact .ph .right .engine { padding: 0 10px; }
+.compact .tile { grid-row: 1; grid-column: 1; margin: 0; align-self: center; }
+.compact .ph h1 { grid-row: 1; grid-column: 2; }
+.compact .ph .right { grid-row: 1; grid-column: 3; gap: 8px; align-self: center; }
+.compact .tabs { grid-row: 2; grid-column: 1 / -1; gap: 18px; overflow-x: auto; margin-top: 8px; }
+.compact .ph .right .btn.accent { width: 32px; padding: 0; }
+.compact .sub { padding: 0 16px; }
+.compact .sub .btn.quiet .lbl { display: none; }
+.compact .board { grid-template-columns: repeat(5, 86%); scroll-snap-type: x mandatory; padding: 12px 16px 24px; gap: 12px; }
+.compact .board > section { scroll-snap-align: start; }
+.compact .list { padding: 4px 16px 24px; }
+.compact .lhead { display: none; }
+.compact .lrow { grid-template-columns: 1fr auto; row-gap: 2px; padding: 10px 0; }
+.compact .lrow .cell.hide-c { display: none; }
+.compact .pad { padding: 16px; }
+.compact .kpis { grid-template-columns: 1fr 1fr; gap: 12px; }
+.compact .apm { grid-template-columns: 1fr; }
+.compact .sheet { position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: auto; max-width: 390px; margin: 0 auto; max-height: calc(100vh - 24px); border-radius: 16px 16px 0 0; transform: translateY(24px); }
+.compact .scrim { position: fixed; }
+.sheet-b { min-height: 0; }
+.compact .sheet.on { transform: none; }
+.compact table.t .hide-c { display: none; }
+
+/* ===== Reduce motion: transforms land instantly, fades stay ===== */
+.rm *, .rm *::before, .rm *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; }
+.rm .card, .rm .btn, .rm .ink, .rm .thumb, .rm .sheet, .rm .toast, .rm .meter i { transition-property: opacity, background-color, color, border-color !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; }
+  .card, .btn, .ink, .thumb, .sheet, .toast, .meter i { transition-property: opacity, background-color, color, border-color !important; }
+}
+
+/* ===== Spec page ===== */
+.spec { max-width: 1400px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+.spec .panel { padding: 0; }
+.spec .body { padding: 18px; display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-end; }
+.spec h4 { margin: 0 0 6px; font: var(--t-caption); color: var(--mu); text-transform: uppercase; letter-spacing: .04em; }
+.swatch { width: 120px; display: flex; flex-direction: column; gap: 6px; font: var(--t-meta); }
+.swatch i { height: 48px; border-radius: 8px; border: 1px solid var(--bd); }
+.swatch span { color: var(--mu); }
+.typerow { display: grid; grid-template-columns: 120px 120px 1fr; gap: 16px; align-items: baseline; padding: 8px 18px; border-bottom: 1px solid var(--line); }
+.typerow:last-child { border-bottom: 0; }
+.typerow code, .mono { font: 12px/16px ui-monospace, Menlo, monospace; color: var(--mu); }
+.space { display: flex; flex-direction: column; align-items: center; gap: 6px; font: var(--t-meta); color: var(--mu); }
+.space i { background: var(--fg); height: 12px; border-radius: 2px; }
+.radius { width: 72px; height: 56px; border: 1.5px solid var(--fg); background: var(--s1); }
+.motion-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; padding: 18px; }
+.feel { border: 1px solid var(--card-bd); border-radius: var(--r-card); padding: 14px; display: flex; flex-direction: column; gap: 10px; background: var(--card); }
+.feel b { font: var(--t-title); }
+.feel .use { font: var(--t-meta); color: var(--mu); min-height: 32px; }
+.track { position: relative; height: 32px; border-radius: 6px; background: var(--s2); }
+.track .ball { position: absolute; top: 6px; left: 6px; width: 20px; height: 20px; border-radius: 5px; background: var(--fg); }
+.track.go .ball { transform: translateX(calc(var(--w) - 32px)); }
+.feel svg path { fill: none; stroke: var(--fg); stroke-width: 2; }
+.feel svg line { stroke: var(--bd); }
+.story { display: grid; grid-template-columns: 220px 1fr 140px; gap: 16px; padding: 14px 18px; border-bottom: 1px solid var(--line); font: var(--t-body); }
+.story:last-child { border-bottom: 0; }
+.story .k { font-weight: 600; }
+.story .v { color: var(--fg); }
+.story .i { color: var(--mu); text-align: right; }
+.states { display: flex; gap: 16px; flex-wrap: wrap; }
+.states div { display: flex; align-items: center; gap: 6px; font: var(--t-body); }
+</style>
+</head>
+<body>
+
+<div class="proto" role="region" aria-label="Prototype controls">
+  <b>APM board redesign</b><span>Prototype for epic #285, benchmarked against Asana. Not the product chrome.</span>
+  <span class="sp"></span>
+  <div class="grp" data-ctl="page"><button aria-pressed="true" data-v="app">Screens</button><button aria-pressed="false" data-v="spec">Tokens &amp; motion</button></div>
+  <div class="grp" data-ctl="theme"><button aria-pressed="true" data-v="light">Light</button><button aria-pressed="false" data-v="dark">Dark</button></div>
+  <div class="grp" data-ctl="size"><button aria-pressed="true" data-v="wide">Wide</button><button aria-pressed="false" data-v="compact">390 px</button></div>
+  <div class="grp" data-ctl="motion"><button aria-pressed="true" data-v="full">Motion</button><button aria-pressed="false" data-v="reduce">Reduced</button></div>
+</div>
+
+<div class="stage" id="app-page">
+<main class="screen" id="screen">
+  <header class="ph">
+    <div class="tile" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M3 19 9 7l3 6 2-3 7 9z" fill="#fff"/></svg></div>
+    <h1><span class="repo">Frees0u1/apm</span><svg class="caret" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg></h1>
+    <div class="right">
+      <div class="stack" aria-label="2 agents working"><span class="av agent" style="--h:24">C</span><span class="av agent" style="--h:220">X</span><span class="av person" style="--h:170">FL</span></div>
+      <button class="engine" aria-label="Engine running, open APM"><span class="live"></span><span class="lbl">Engine running</span></button>
+      <button class="btn accent newbtn" id="newReq"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">New request</span></button>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button class="tab" role="tab" data-view="reviews" aria-selected="false">Reviews <span class="n">2</span></button>
+      <button class="tab" role="tab" data-view="tasks" aria-selected="true">Tasks</button>
+      <button class="tab" role="tab" data-view="stats" aria-selected="false">Stats</button>
+      <button class="tab" role="tab" data-view="apm" aria-selected="false">APM</button>
+      <span class="ink" aria-hidden="true"></span>
+    </nav>
+  </header>
+
+  <div class="sub">
+    <div class="sum" id="summary"></div>
+    <button class="btn quiet"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 5h18M6 12h12M10 19h4"/></svg><span class="lbl">Filter</span></button>
+    <button class="btn quiet"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/></svg><span class="lbl">Sort</span></button>
+    <button class="icon-btn" aria-label="Board settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+  </div>
+
+  <div class="views">
+    <section class="view" id="v-tasks" aria-label="Tasks"><div class="board" id="board"></div></section>
+    <section class="view" id="v-reviews" aria-label="Reviews" hidden><div class="list" id="list"></div></section>
+    <section class="view" id="v-stats" aria-label="Stats" hidden><div class="pad" id="stats"></div></section>
+    <section class="view" id="v-apm" aria-label="APM" hidden><div class="pad" id="apm"></div></section>
+  </div>
+
+  <div class="scrim" id="scrim"></div>
+  <aside class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" aria-hidden="true">
+    <div class="sheet-h"><h2 id="sheet-title">New request</h2><button class="icon-btn" id="closeSheet" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+    <div class="sheet-b">
+      <div class="field"><label for="rq-title">Title</label><input id="rq-title" class="input title" value="Settings: group overrides by profile"></div>
+      <div class="field"><label for="rq-body">What should change</label><textarea id="rq-body" class="input" rows="6">The settings list mixes repository values and profile overrides. Group them by source so I can see what my profile changes.</textarea><span class="hint">Filed as an issue in Triage. A maintainer decides before an agent picks it up.</span></div>
+      <div class="field"><label>Repository</label><div class="select"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/></svg><span>Frees0u1/apm</span><span class="sp"></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg></div></div>
+      <div class="field"><label>Images</label><div class="drop"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>Drop screenshots, or paste</div></div>
+    </div>
+    <div class="sheet-f"><span class="hint mono">⌘↵ to file</span><span class="sp"></span><button class="btn quiet" id="cancelSheet">Cancel</button><button class="btn accent submit" id="submitReq">File request</button></div>
+  </aside>
+
+  <aside class="sheet" id="rsheet" role="dialog" aria-modal="true" aria-labelledby="rs-title" aria-hidden="true">
+    <div class="sheet-h"><h2 id="rs-title">Review</h2><button class="icon-btn" data-close aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+    <div class="sheet-b" id="rs-body"></div>
+    <div class="sheet-f"><button class="btn quiet" data-close>Open on GitHub</button><span class="sp"></span><button class="btn secondary" id="rs-change">Request changes</button><button class="btn accent" id="rs-approve">Approve</button></div>
+  </aside>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button id="toast-undo">Undo</button></div>
+</main>
+</div>
+
+<div class="stage" id="spec-page" hidden><div class="spec" id="spec"></div></div>
+
+<script>
+// ---------- tiny helpers ----------
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const root = document.documentElement;
+const reduce = () => document.body.classList.contains('rm') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+const I = {
+  comment: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
+  pr: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-4M13 3.5 10.5 6 13 8.5"/></svg>',
+  check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 10 17 19 7.5"/></svg>',
+  dots: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>',
+  plus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  chev: '<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>',
+  arrow: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+  clock: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  img: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg>',
+};
+// State icons: shape carries the state, hue only supports it (state never relies on color alone).
+const STATE = {
+  Triage:        { h: 46,  note: 'You decide' },
+  PendingPick:   { h: 205, note: 'Ready for an agent' },
+  Working:       { h: 140, note: 'An agent is on it' },
+  PendingReview: { h: 270, note: 'Waits on your review' },
+  Blocked:       { h: 2,   note: 'Waits on your answer' },
+};
+function stateIcon(name, size = 16) {
+  const c = `hsl(${STATE[name].h} var(--icon-s) var(--icon-l))`;
+  const o = `<circle cx="8" cy="8" r="6.25" fill="none" stroke="${c}" stroke-width="1.5"/>`;
+  const inner = {
+    Triage: `<circle cx="8" cy="8" r="6.25" fill="none" stroke="${c}" stroke-width="1.5" stroke-dasharray="2.6 2.3"/>`,
+    PendingPick: o,
+    Working: o + `<path d="M8 4a4 4 0 0 1 0 8z" fill="${c}"/>`,
+    PendingReview: o + `<path d="M8 4a4 4 0 1 1-4 4h4z" fill="${c}"/>`,
+    Blocked: `<circle cx="8" cy="8" r="7" fill="${c}"/><path d="M5 8h6" stroke="var(--card)" stroke-width="1.8" stroke-linecap="round"/>`,
+  }[name];
+  return `<svg class="st" width="${size}" height="${size}" viewBox="0 0 16 16" role="img" aria-label="${name}">${inner}</svg>`;
+}
+const AGENTS = { C: ['claude', 24], X: ['codex', 220], G: ['gemini', 250] };
+const av = (k, cls = '') => `<span class="av agent ${cls}" style="--h:${AGENTS[k][1]}" title="${AGENTS[k][0]}">${k}</span>`;
+const tag = (t, h) => h == null ? `<span class="tag gray" style="--h:0">${t}</span>` : `<span class="tag" style="--h:${h}">${t}</span>`;
+const LABEL = { Design: 322, Explore: 170, P1: 2, P2: 28, P3: null, 'Size S': null, 'Size M': null, 'Size L': null };
+const AREA = { Board: 250, Kit: 25 };
+
+// ---------- data (real issues from Frees0u1/apm) ----------
+const COLS = ['Triage', 'PendingPick', 'Working', 'PendingReview', 'Blocked'];
+const ACTION = { Triage: 'Ready', PendingPick: 'Start now', Working: 'Open agent', PendingReview: 'Review', Blocked: 'Answer' };
+const NEXT = { Triage: 'PendingPick', PendingPick: 'Working' };
+const NAME = { Triage: 'Triage', PendingPick: 'Ready', Working: 'In progress', PendingReview: 'In review', Blocked: 'Blocked' };
+const MINE = s => s === 'Triage' || s === 'PendingReview' || s === 'Blocked'; // waits on the maintainer
+let issues = [
+  { n: 286, s: 'Triage', t: 'Choose the design direction for the board redesign', area: 'Board', labels: ['Design', 'Size M'], comments: 3, age: '2h' },
+  { n: 301, s: 'Triage', t: 'Motion and visual acceptance pass', area: 'Board', labels: ['Size S'], comments: 0, age: '2h' },
+  { n: 283, s: 'PendingPick', t: 'Comment sweep: code comments that cite v1/v2 sections or removed concepts', area: 'Kit', labels: ['P3', 'Size S'], comments: 1, age: '8h' },
+  { n: 282, s: 'PendingPick', t: 'Docs sweep: design.md and the board prototype still show the lander role', area: 'Kit', labels: ['P3', 'Size S'], comments: 0, age: '8h' },
+  { n: 287, s: 'Working', t: 'Visual foundation tokens: space, radius, type, elevation', area: 'Board', labels: ['Size M'], agent: 'C', run: true, phase: 'Implementing', time: '12m', steps: [['Plan', 1], ['Implement', 2], ['Self-review', 0], ['Hand over', 0]], comments: 2 },
+  { n: 288, s: 'Working', t: 'Motion tokens and helpers for React Native', area: 'Board', labels: ['Size M'], agent: 'X', run: true, phase: 'Planning', time: '3m', comments: 0 },
+  { n: 276, s: 'PendingReview', t: 'Engine: settled suspended-run decision actions', area: 'Kit', labels: ['P2', 'Size M'], agent: 'C', pr: 276, checks: '4/4', verdict: 'Pass', comments: 5 },
+  { n: 279, s: 'PendingReview', t: 'Tests: isolate physical resources in the doctor probes', area: 'Kit', labels: ['P2', 'Size S'], agent: 'X', pr: 279, checks: '6/6', verdict: 'Pass', comments: 2 },
+  { n: 281, s: 'Blocked', t: 'Docs sweep: setup, CONTRIBUTING and workflow-kit-plan are out of step with v3', area: 'Kit', labels: ['P3', 'Size S'], ask: 'Keep the lander section in setup.md, or drop it with v3?', agent: 'C', comments: 2 },
+  { n: 280, s: 'Blocked', t: 'Docs sweep: workflow/spec files still describe the lander and retired keys', area: 'Kit', labels: ['P3', 'Size S'], ask: 'Which retired keys stay documented as deprecated?', agent: 'X', comments: 1 },
+];
+
+// ---------- Tasks board ----------
+function cardHTML(i) {
+  const foot = [];
+  if (i.agent) foot.push(av(i.agent, 'sm' + (i.run ? ' run' : '')));
+  if (i.s === 'Working') foot.push(`<span class="who">${i.steps ? i.time : i.phase.toLowerCase() + ' · ' + i.time}</span>`);
+  else if (i.pr) foot.push(`<span class="meta">${I.pr}#${i.pr}</span><span class="meta ok">${I.check}${i.checks}</span>`);
+  else if (!i.agent) foot.push(`<span class="meta">#${i.n}</span><span class="meta">${I.clock}${i.age}</span>`);
+  else foot.push(`<span class="meta">#${i.n}</span>`);
+  if (i.comments) foot.push(`<span class="meta">${I.comment}${i.comments}</span>`);
+  const actKind = i.s === 'PendingReview' || i.s === 'Blocked' ? 'primary' : i.s === 'Triage' ? 'secondary' : 'quiet';
+  const act = `<button class="btn ${actKind} sm act" data-n="${i.n}">${ACTION[i.s]}</button>`;
+  const steps = i.steps ? `<div class="sublist">${i.steps.map(([t, s]) => `<div class="sub-i ${s === 1 ? 'done' : s === 2 ? 'now' : ''}">${s === 1 ? `<span style="color:var(--ok)">${I.check}</span>` : s === 2 ? stateIcon('Working', 14) : `<svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--bd)" stroke-width="1.5"/></svg>`}<span class="t">${t}</span></div>`).join('')}</div>` : '';
+  const ask = i.ask ? `<div class="ask"><span style="color:var(--dan)">${I.comment}</span><q>${i.ask}</q></div>` : '';
+  return `<article class="card${MINE(i.s) ? ' mine' : ''}" data-n="${i.n}" tabindex="0" aria-label="#${i.n} ${i.t}">
+    <div class="bars"><i style="--h:${AREA[i.area]}" title="Area: ${i.area}"></i></div>
+    <div class="c-title">${stateIcon(i.s)}<span>${i.t}</span></div>
+    <div class="tags">${i.labels.map(l => tag(l, LABEL[l])).join('')}</div>
+    ${ask}${steps}
+    <div class="c-foot">${foot.join('')}<span class="sp"></span>${act}</div>
+  </article>`;
+}
+function renderBoard() {
+  $('#board').innerHTML = COLS.map(s => {
+    const list = issues.filter(i => i.s === s);
+    return `<section aria-label="${s}" data-col="${s}">
+      <div class="col-h"><h2 title="Label: ${s}">${NAME[s]}</h2><span class="count" data-count="${s}">${list.length}</span><span class="sp"></span>
+        <button class="icon-btn" aria-label="Add to ${s}">${I.plus}</button><button class="icon-btn" aria-label="${s} options">${I.dots}</button></div>
+      <div class="cards" data-cards="${s}">${list.map(cardHTML).join('') || `<div class="slot">Nothing here</div>`}</div>
+    </section>`;
+  }).join('');
+}
+function summary() {
+  const w = issues.filter(i => i.s === 'Working').length, y = issues.filter(i => MINE(i.s)).length;
+  const on = $('#screen').classList.contains('focus');
+  $('#summary').innerHTML = `<span><b>${w}</b> agents working</span><span class="sep"></span><button class="waits" aria-pressed="${on}" title="Show only what waits on you"><b>${y}</b> wait on you</button><span class="sep"></span><span>4 merged this week</span>`;
+  $('.waits').onclick = () => { $('#screen').classList.toggle('focus'); if (current !== 'tasks') show('tasks'); summary(); };
+  const apm = $('#waitCount'); if (apm) apm.textContent = y;
+}
+
+// FLIP move: the card leaves its column and lands in the next one (glide); the counts pop.
+let lastMove = null;
+function moveIssue(n, to, { undo = false } = {}) {
+  const issue = issues.find(i => i.n === n); const from = issue.s;
+  const before = new Map($$('.card').map(el => [el.dataset.n, el.getBoundingClientRect()]));
+  issue.s = to; // state first; animation never delays it
+  issues = issues.filter(i => i !== issue); const idx = issues.findIndex(i => i.s === to); issues.splice(idx < 0 ? issues.length : idx, 0, issue);
+  renderBoard(); summary();
+  if (!reduce()) {
+    for (const el of $$('.card')) {
+      const a = before.get(el.dataset.n); if (!a) continue; const b = el.getBoundingClientRect();
+      const dx = a.left - b.left, dy = a.top - b.top; if (!dx && !dy) continue;
+      const moved = el.dataset.n == n;
+      el.animate([{ transform: `translate(${dx}px, ${dy}px)${moved ? ' scale(1.02)' : ''}` }, { transform: 'none' }],
+        { duration: moved ? 497 : 420, easing: getComputedStyle(root).getPropertyValue('--glide').trim(), delay: moved ? 0 : 60 });
+      if (moved) { el.classList.add('flying'); setTimeout(() => el.classList.remove('flying'), 500); }
+    }
+    for (const s of [from, to]) { const c = $(`[data-count="${s}"]`); c.classList.add('bump'); c.addEventListener('animationend', () => c.classList.remove('bump'), { once: true }); }
+  }
+  $(`.card[data-n="${n}"]`).classList.add('arrived');
+  if (!undo) { lastMove = { n, from }; toast(`#${n} moved to ${NAME[to]}`, true); }
+}
+
+// ---------- Reviews list ----------
+const PRS = [
+  { sec: 'Waits on you', items: [
+    { n: 276, t: 'Engine: settled suspended-run decision actions', a: 'C', checks: ['ok', '4/4 passing'], verdict: ['ok', 'Pass'], up: '18m', act: 'Review' },
+    { n: 279, t: 'Tests: isolate physical resources in the doctor probes', a: 'X', checks: ['ok', '6/6 passing'], verdict: ['ok', 'Pass'], up: '1h', act: 'Review' },
+  ]},
+  { sec: 'Agents revising', items: [
+    { n: 275, t: 'Fix doctor probes failing in sandboxed agent sessions', a: 'C', checks: ['warn', '1 running'], verdict: ['dan', 'Fail'], up: '4m', act: 'Open agent' },
+  ]},
+  { sec: 'Merging', items: [
+    { n: 278, t: 'APM architecture v3 implementation (single writer, engine merge, planner)', a: 'G', checks: ['ok', '9/9 passing'], verdict: ['ok', 'Pass'], up: '2m', act: 'Open' },
+  ]},
+];
+function renderList() {
+  $('#list').innerHTML = `<div class="lhead"><span style="padding-left:30px">Pull request</span><span>Agent</span><span>Checks</span><span>Verifier</span><span>Updated</span><span></span></div>` +
+    PRS.map((g, gi) => `<div class="lsec" role="button" tabindex="0" aria-expanded="true" data-sec="${gi}">${I.chev}${g.sec}<span class="count">${g.items.length}</span></div>
+      <div class="lrows" data-rows="${gi}">${g.items.map(p => `<div class="lrow">
+        <div class="name">${stateIcon(gi === 0 ? 'PendingReview' : gi === 1 ? 'Working' : 'PendingPick')}<span><span class="num">#${p.n}</span>&nbsp; ${p.t}</span></div>
+        <div class="cell hide-c">${av(p.a, 'sm')}<span class="who">${AGENTS[p.a][0]}</span></div>
+        <div class="cell hide-c"><span class="pill ${p.checks[0]}">${p.checks[0] === 'ok' ? I.check : I.clock}${p.checks[1]}</span></div>
+        <div class="cell hide-c"><span class="pill ${p.verdict[0]}">${p.verdict[1]}</span></div>
+        <div class="cell hide-c">${p.up} ago</div>
+        <div class="act"><button class="btn ${gi === 0 ? 'primary' : 'quiet'} sm"${gi === 0 ? ` data-review="${p.n}"` : ''}>${p.act}</button></div>
+      </div>`).join('')}</div>`).join('');
+}
+
+// ---------- Stats ----------
+const WIN = { '7 days': [4, '3.2h', '75%', 9, ['+2', '−0.6h', '+10 pts', '−3']], '30 days': [17, '4.1h', '68%', 41, ['+5', '−1.2h', '+4 pts', '−8']], 'All time': [96, '5.0h', '61%', 230, ['', '', '', '']] };
+let win = '7 days';
+const SERIES = { 'Merged PRs': [0,1,0,1,0,1,1], 'Median cycle time': [4.1,3.8,4.4,3.6,3.4,3.0,3.2], 'First-pass verifier': [60,62,70,66,72,74,75], 'Reviewer findings': [3,2,2,1,0,1,0] };
+function spark(k) { const d = SERIES[k], w = 84, h = 28, lo = Math.min(...d), hi = Math.max(...d) || 1, pts = d.map((v, i) => [i / (d.length - 1) * w, h - 3 - (v - lo) / ((hi - lo) || 1) * (h - 6)]);
+  const line = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path class="area" d="${line} L${w},${h} L0,${h} Z"/><path d="${line}"/></svg>`; }
+function renderStats() {
+  const [m, cyc, fp, f, d] = WIN[win];
+  $('#stats').innerHTML = `<div style="display:flex;align-items:center;gap:12px"><h2 style="margin:0;font:var(--t-heading);flex:1">Agent statistics</h2>
+    <div class="seg" id="winSeg"><span class="thumb"></span>${Object.keys(WIN).map(k => `<button aria-pressed="${k === win}">${k}</button>`).join('')}</div></div>
+    <div class="kpis">${[['Merged PRs', m, d[0]], ['Median cycle time', cyc, d[1]], ['First-pass verifier', fp, d[2]], ['Reviewer findings', f, d[3]]].map(([l, v, dd]) => `<div class="kpi"><span class="lab">${l}</span><div class="top"><span class="val" data-val="${v}">${v}</span>${spark(l)}</div><span class="delta">${dd ? `<b>${dd}</b> vs previous` : 'Since the first run'}</span></div>`).join('')}</div>
+    <div class="panel"><div class="panel-h"><h3>By agent</h3></div><table class="t"><thead><tr><th>Agent</th><th class="n">PRs</th><th class="n">Merged</th><th class="n hide-c">Revise rounds</th><th class="n hide-c">Median time</th></tr></thead><tbody>
+      ${[['C', 9, 8, '1.3', '2.8h'], ['X', 6, 5, '1.8', '4.0h'], ['G', 2, 2, '1.0', '3.1h']].map(r => `<tr><td><div class="agent-cell">${av(r[0])}${AGENTS[r[0]][0]}</div></td><td class="n">${r[1]}</td><td class="n">${r[2]}</td><td class="n hide-c">${r[3]}</td><td class="n hide-c">${r[4]}</td></tr>`).join('')}
+    </tbody></table></div>`;
+  placeThumb($('#winSeg'), false);
+  $$('#winSeg button').forEach(b => b.onclick = () => { win = b.textContent; const prev = WIN; renderStatsAnimated(); });
+}
+function renderStatsAnimated() {
+  const old = $$('.kpi .val').map(v => v.textContent);
+  const seg = $('#winSeg'); $$('button', seg).forEach(b => b.setAttribute('aria-pressed', b.textContent === win)); placeThumb(seg, true);
+  const [m, cyc, fp, f, d] = WIN[win];
+  $$('.kpi').forEach((k, i) => { const target = [m, cyc, fp, f][i]; tween(k.querySelector('.val'), old[i], String(target)); k.querySelector('.delta').innerHTML = d[i] ? `<b>${d[i]}</b> vs previous` : 'Since the first run'; });
+}
+function tween(el, from, to) {
+  const a = parseFloat(from), b = parseFloat(to), suf = to.replace(/^[\d.]+/, '');
+  if (reduce() || isNaN(a) || isNaN(b)) { el.textContent = to; return; }
+  const dec = (to.split('.')[1] || '').replace(/\D/g, '').length, t0 = performance.now();
+  (function step(t) { const p = Math.min(1, (t - t0) / 497), e = 1 - Math.pow(1 - p, 3); el.textContent = (a + (b - a) * e).toFixed(dec) + suf; if (p < 1) requestAnimationFrame(step); })(t0);
+}
+
+// ---------- APM ----------
+function renderApm() {
+  $('#apm').innerHTML = `<div class="apm">
+    <div style="display:flex;flex-direction:column;gap:20px">
+      <div class="panel"><div class="panel-h"><h3>Waits on you</h3><span class="count" id="waitCount" style="color:var(--mu)"></span></div>
+        ${['PendingReview', 'Blocked', 'Triage'].flatMap(s => issues.filter(i => i.s === s)).map(i => `<div class="wait-row">${stateIcon(i.s, 18)}<div class="txt"><b>${{ PendingReview: 'Review PR #', Blocked: 'Answer #', Triage: 'Decide #' }[i.s]}${i.n}</b><span>${i.ask ? '“' + i.ask + '”' : i.t}</span></div><button class="btn ${i.s === 'Triage' ? 'secondary' : 'primary'} sm" ${i.s === 'PendingReview' ? `data-review="${i.n}"` : i.s === 'Blocked' ? `data-answer="${i.n}"` : ''}>${ACTION[i.s]}</button></div>`).join('')}
+      </div>
+      <div class="panel"><div class="panel-h"><h3>Runs</h3><button class="btn quiet sm">History</button></div>
+        <table class="t"><tbody>
+          ${[['C', true, 'Implementer · #287', 'Implementing', '12m'], ['X', true, 'Planner · #288', 'Planning', '3m'], ['C', false, 'Verifier · #276', 'Passed', '18m ago'], ['G', false, 'Reviewer · #278', 'No findings', '1h ago']].map(r => `<tr><td><div class="agent-cell">${av(r[0], 'sm' + (r[1] ? ' run' : ''))}<span>${r[2]}</span></div></td><td style="color:var(--mu)">${r[3]}</td><td class="n" style="color:var(--mu)">${r[4]}</td></tr>`).join('')}
+        </tbody></table></div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:20px">
+      <div class="panel"><div class="panel-h"><h3>Engine</h3><span class="pill ok"><span class="live" style="width:6px;height:6px;border-radius:50%;background:var(--ok)"></span>Running</span></div>
+        <div class="kv"><div><span>Next tick</span>in 6 min</div><div><span>Profile</span>claude-only</div><div><span>Maintainer</span>Frees0u1</div><div><span>Overseer</span>Watching</div></div></div>
+      <div class="panel"><div class="panel-h"><h3>Capacity</h3></div>
+        ${[['Implementers', 2, 2], ['Reviewers', 1, 3], ['Claude quota', 62, 100]].map(([l, a, b]) => `<div class="cap"><div class="row">${l}<span>${l.includes('quota') ? a + '% left' : a + ' of ' + b}</span></div><div class="meter"><i style="transform:scaleX(${a / b})"></i></div></div>`).join('')}
+      </div>
+    </div></div>`;
+}
+
+// ---------- tabs & view switching ----------
+const ORDER = ['reviews', 'tasks', 'stats', 'apm'];
+let current = 'tasks';
+function placeInk(animate = true) {
+  const tab = $(`.tab[aria-selected="true"]`), ink = $('.ink'), nav = $('.tabs');
+  if (!animate) ink.style.transition = 'none';
+  ink.style.transform = `translateX(${tab.offsetLeft}px) scaleX(${tab.offsetWidth / 100})`;
+  if (!animate) { ink.offsetWidth; ink.style.transition = ''; }
+}
+function placeThumb(seg, animate) {
+  const b = $('button[aria-pressed="true"]', seg), th = $('.thumb', seg);
+  if (!animate) th.style.transition = 'none';
+  th.style.transform = `translateX(${b.offsetLeft}px) scaleX(${b.offsetWidth / 100})`;
+  if (!animate) { th.offsetWidth; th.style.transition = ''; }
+}
+function show(view) {
+  if (view === current) return;
+  const dir = ORDER.indexOf(view) > ORDER.indexOf(current) ? 1 : -1;
+  $$('.tab').forEach(t => t.setAttribute('aria-selected', t.dataset.view === view));
+  placeInk(); $('#screen').classList.toggle('no-filter', view === 'stats' || view === 'apm');
+  const out = $(`#v-${current}`), inn = $(`#v-${view}`);
+  current = view;
+  if (reduce()) { out.hidden = true; inn.hidden = false; return; }
+  out.style.setProperty('--dir', dir); inn.style.setProperty('--dir', dir);
+  out.classList.add('leave');
+  setTimeout(() => { out.classList.remove('leave'); out.hidden = true; inn.hidden = false; inn.classList.add('enter'); inn.addEventListener('animationend', () => inn.classList.remove('enter'), { once: true }); if (view === 'stats') placeThumb($('#winSeg'), false); }, 140);
+}
+$$('.tab').forEach(t => t.addEventListener('click', () => show(t.dataset.view)));
+$('.engine').addEventListener('click', () => show('apm'));
+
+// ---------- sheet (opens from its trigger) ----------
+let opener = null;
+let openId = null;
+function openSheet(from, id = 'sheet') {
+  opener = from; openId = id; const s = $('#' + id), r = from.getBoundingClientRect(), sr = s.getBoundingClientRect();
+  s.style.transformOrigin = `${r.left + r.width / 2 - sr.left}px ${r.top + r.height / 2 - sr.top}px`;
+  s.classList.add('on'); $('#scrim').classList.add('on'); s.setAttribute('aria-hidden', 'false');
+  setTimeout(() => (id === 'sheet' ? $('#rq-title') : $('#rs-approve')).focus(), 50);
+}
+function closeSheet() { if (!openId) return; const s = $('#' + openId); s.classList.remove('on'); $('#scrim').classList.remove('on'); s.setAttribute('aria-hidden', 'true'); openId = null; opener && document.contains(opener) && opener.focus(); }
+$$('#rsheet [data-close]').forEach(b => b.addEventListener('click', closeSheet));
+// Review: one sheet for the board card, the Reviews row and the APM row.
+let reviewing = null;
+function openReview(n, from) {
+  const p = PRS.flatMap(g => g.items).find(x => x.n === n); reviewing = n;
+  $('#rs-title').textContent = `Review PR #${n}`;
+  $('#rs-body').innerHTML = `<h3 class="rv-title">${p.t}</h3>
+    <div class="rv-meta">${av(p.a, 'sm')}<span>${AGENTS[p.a][0]} opened it · updated ${p.up} ago</span></div>
+    <div class="rv-box"><div><span style="color:var(--ok)">${I.check}</span>Checks<span class="sp"></span><span class="mu">${p.checks[1]}</span></div>
+      <div><span style="color:var(--ok)">${I.check}</span>Verifier<span class="sp"></span><span class="mu">Pass on the current head</span></div>
+      <div><span style="color:var(--ok)">${I.check}</span>Reviewers<span class="sp"></span><span class="mu">2 of 2, no open findings</span></div>
+      <div>${I.pr}Changes<span class="sp"></span><span class="mu">+212 −48 in 6 files</span></div></div>
+    <div class="field"><label for="rs-note">Note for the agent (optional)</label><textarea id="rs-note" class="input" rows="4" placeholder="Only needed when you request changes"></textarea></div>`;
+  openSheet(from, 'rsheet');
+}
+$('#rs-approve').addEventListener('click', () => {
+  const n = reviewing; closeSheet();
+  issues = issues.filter(i => i.n !== n); renderBoard(); renderApm(); summary();
+  const it = PRS[0].items.find(x => x.n === n); if (it) { PRS[0].items = PRS[0].items.filter(x => x !== it); it.act = 'Open'; PRS[2].items.unshift(it); renderList(); }
+  $('.tab[data-view="reviews"] .n').textContent = PRS[0].items.length || ''; $('.tab[data-view="reviews"] .n').hidden = !PRS[0].items.length;
+  toast(`Approved #${n}. The engine merges it`, false);
+});
+$('#rs-change').addEventListener('click', () => { const n = reviewing; closeSheet(); toast(`Changes requested on #${n}. The agent revises`, false); });
+// Answer: the reply opens inside the card, under the agent's question.
+function openReply(card, n) {
+  if ($('.reply', card)) { $('.reply textarea', card).focus(); return; }
+  const r = document.createElement('div'); r.className = 'reply';
+  r.innerHTML = `<div class="in"><textarea class="input" rows="3" aria-label="Your answer to #${n}" placeholder="Your answer"></textarea><div class="row"><button class="btn quiet sm" data-r="cancel">Cancel</button><button class="btn primary sm" data-r="send">Send and unblock</button></div></div>`;
+  $('.ask', card).after(r); $('.c-foot .act', card).hidden = true;
+  if (!reduce()) r.animate([{ height: '0px', opacity: 0 }, { height: r.scrollHeight + 'px', opacity: 1 }], { duration: 497, easing: getComputedStyle(root).getPropertyValue('--glide').trim() });
+  $('textarea', r).focus();
+  $('[data-r="cancel"]', r).onclick = e => { e.stopPropagation(); const done = () => { r.remove(); $('.c-foot .act', card).hidden = false; }; if (reduce()) return done(); r.animate([{ height: r.offsetHeight + 'px', opacity: 1 }, { height: '0px', opacity: 0 }], { duration: 220, easing: 'cubic-bezier(0.55,0,1,0.45)' }).onfinish = done; };
+  $('[data-r="send"]', r).onclick = e => { e.stopPropagation(); const i = issues.find(x => x.n === n); i.ask = null; moveIssue(n, 'PendingPick'); toast(`Answered #${n}. Back to Ready`, true); };
+}
+$('#newReq').addEventListener('click', e => openSheet(e.currentTarget));
+$('#closeSheet').addEventListener('click', closeSheet); $('#cancelSheet').addEventListener('click', closeSheet); $('#scrim').addEventListener('click', closeSheet);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+$('#submitReq').addEventListener('click', e => {
+  const b = e.currentTarget; if (b.disabled) return; b.disabled = true; b.innerHTML = '<span class="spin"></span>Filing';
+  setTimeout(() => {
+    b.innerHTML = `<span class="tick">${I.check}</span>Filed #302`;
+    issues.unshift({ n: 302, s: 'Triage', t: $('#rq-title').value, area: 'Board', labels: ['Size M'], comments: 0, age: 'now' });
+    setTimeout(() => { closeSheet(); renderBoard(); summary(); const c = $('.card[data-n="302"]'); c && c.classList.add('arrived'); toast('Filed #302 in Triage', false); b.disabled = false; b.textContent = 'File request'; }, 700);
+  }, 900);
+});
+
+// ---------- toast ----------
+let tt;
+function toast(text, undo) { $('#toast-text').textContent = text; $('#toast-undo').hidden = !undo; const t = $('#toast'); t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 4000); }
+$('#toast-undo').addEventListener('click', () => { if (lastMove) { moveIssue(lastMove.n, lastMove.from, { undo: true }); lastMove = null; } $('#toast').classList.remove('on'); });
+
+// ---------- card actions & list sections ----------
+document.addEventListener('click', e => {
+  const act = e.target.closest('.act');
+  if (act) { e.stopPropagation(); const n = +act.dataset.n, i = issues.find(x => x.n === n);
+    if (i.s === 'PendingReview') return openReview(n, act);
+    if (i.s === 'Blocked') return openReply(act.closest('.card'), n);
+    if (NEXT[i.s]) moveIssue(n, NEXT[i.s]); else toast(`Opens the ${AGENTS[i.agent][0]} conversation for #${n}`, false); return; }
+  const rv = e.target.closest('[data-review]'); if (rv) return openReview(+rv.dataset.review, rv);
+  const ans = e.target.closest('[data-answer]'); if (ans) { const n = +ans.dataset.answer; show('tasks'); setTimeout(() => openReply($(`.card[data-n="${n}"]`), n), reduce() ? 0 : 200); return; }
+  if (e.target.closest('.reply')) return;
+  const card = e.target.closest('.card'); if (card) { toast(`Opens #${card.dataset.n} on GitHub`, false); return; }
+  const sec = e.target.closest('.lsec');
+  if (sec) { const rows = $(`[data-rows="${sec.dataset.sec}"]`), open = sec.getAttribute('aria-expanded') === 'true'; sec.setAttribute('aria-expanded', !open);
+    if (reduce()) { rows.style.height = open ? '0px' : ''; return; }
+    const h = rows.scrollHeight; rows.animate(open ? [{ height: h + 'px' }, { height: '0px' }] : [{ height: '0px' }, { height: h + 'px' }], { duration: open ? 220 : 420, easing: open ? 'cubic-bezier(0.55,0,1,0.45)' : getComputedStyle(root).getPropertyValue('--glide').trim() });
+    rows.style.height = open ? '0px' : ''; }
+});
+
+// ---------- spec page ----------
+function curve(points) { const w = 200, h = 64, max = Math.max(1.06, ...points); return points.map((p, i) => `${i ? 'L' : 'M'}${(i / (points.length - 1) * w).toFixed(1)},${(h - p / max * (h - 8)).toFixed(1)}`).join(' '); }
+const FEELS = [
+  ['snap', '229 ms · 0% overshoot', 'stiffness 503.6 · damping 39.5', 'Press, toggles, tab ink, segmented thumb, chips', [0,0.0543,0.1756,0.3201,0.4626,0.59,0.697,0.7828,0.8491,0.8987,0.9346,0.9598,0.977,0.9883,1]],
+  ['glide', '497 ms · 0%', 'stiffness 223.8 · damping 29.9', 'Sheets, toasts, card moves between columns, section expand', [0,0.0246,0.0841,0.1626,0.2493,0.3371,0.4216,0.5002,0.5716,0.6352,0.6912,0.7399,0.7819,0.8178,0.8483,0.8741,0.8958,0.9139,0.9291,0.9417,0.9521,0.9608,0.9679,0.9738,0.9786,0.9826,0.9858,0.9885,0.9906,0.9924,0.9939,1]],
+  ['flow', '592 ms · 0%', 'stiffness 157.9 · damping 25.1', 'View switch (Reviews ↔ Tasks ↔ Stats ↔ APM), large moves', [0,0.0177,0.0621,0.123,0.1927,0.2662,0.3397,0.4107,0.4778,0.54,0.5969,0.6483,0.6943,0.7353,0.7714,0.8032,0.831,0.8552,0.8762,0.8943,0.91,0.9234,0.935,0.9448,0.9533,0.9605,0.9666,0.9718,0.9762,0.9799,0.9831,0.9858,0.9881,0.99,0.9916,0.9929,0.9941,1]],
+  ['pop', '351 ms · 5.4% overshoot', 'stiffness 385.5 · damping 26.7', 'Count changes, the filed check mark. Small things only', [0,0.0424,0.1461,0.2814,0.4268,0.5671,0.6931,0.7997,0.8852,0.9501,0.9965,1.027,1.0449,1.0529,1.054,1.0504,1.0441,1.0365,1.0286,1.0212,1.0147,1.0092,1]],
+];
+const STORY = [
+  ['Toolbar & views', 'Tab ink slides under the new tab (snap). The view leaves in 140 ms with the exit curve and the next one enters from the tab’s side (flow).', '#290'],
+  ['Tasks cards & columns', 'Asana anatomy: area bar → state icon + title → tags → footer (agent, PR, checks, comments) and one action. White cards on the canvas, columns have no fill.', '#291'],
+  ['Tasks motion', 'Ready / Start now: the state changes at once, the card travels to the next column (glide), neighbours reflow 60 ms later, both counts pop. Undo in the toast.', '#292'],
+  ['Reviews', 'Asana list view: sections by who acts next (Waits on you, Agents revising, Merging) that fold with glide; rows show agent, checks, verifier, updated, one action.', '#293'],
+  ['New request', 'The sheet grows from the New request button (scale .96 → 1, glide) and leaves faster. Filing: spinner in place → check (pop) → sheet closes → card lands in Triage.', '#294'],
+  ['APM panel', '“Waits on you” leads; runs show the breathing ring only while running; capacity meters ease to new values.', '#295'],
+  ['Agents', 'Agents are rounded-square letter tiles, people are circles. The running ring is the only idle loop in the plugin.', '#296'],
+  ['Stats', 'KPI tiles first; changing the window slides the thumb and counts the numbers to their new values; the table stays put.', '#297'],
+  ['Settings', 'Same list anatomy as Reviews: sections, one row per setting, source as a pill; toggles snap.', '#299'],
+  ['Empty, loading, errors', 'Empty column: a dashed slot that says what goes there. Loading: static blocks, no shimmer. Errors inline, retry in place.', '#300'],
+];
+function renderSpec() {
+  const sw = (n, v) => `<div class="swatch"><i style="background:var(${v})"></i>${n}<span>${v}</span></div>`;
+  $('#spec').innerHTML = `
+  <div class="panel"><div class="panel-h"><h3>Surfaces (host tokens only)</h3><span class="mono">canvas = surface2 (light) / surface0 (dark); cards one step up</span></div>
+    <div class="body">${sw('Canvas', '--canvas')}${sw('Card', '--card')}${sw('Card border', '--card-bd')}${sw('Line', '--line')}${sw('Foreground', '--fg')}${sw('Muted', '--mu')}${sw('Accent', '--ac')}${sw('Success', '--ok')}${sw('Warning', '--warn')}${sw('Danger', '--dan')}</div></div>
+  <div class="panel"><div class="panel-h"><h3>State icons and tags</h3><span class="mono">shape carries the state; hue is mixed from the host tokens (client/tint.ts)</span></div>
+    <div class="body"><div class="states">${COLS.map(s => `<div>${stateIcon(s, 18)}${s}</div>`).join('')}</div>
+    <div class="tags">${tag('Design', 322)}${tag('Explore', 170)}${tag('P1', 2)}${tag('P2', 28)}${tag('P3')}${tag('Size M')}</div>
+    <div class="bars"><i style="--h:250"></i><i style="--h:25"></i></div><span class="mono">area bars: Board · Kit</span></div></div>
+  <div class="panel"><div class="panel-h"><h3>Type scale</h3><span class="mono">system font (React Native default), one family</span></div>
+    ${[['display', '28/32 · 600', 'KPI values'], ['heading', '20/26 · 600', 'Repository name, page titles'], ['section', '15/20 · 600', 'Column and section headers'], ['title', '14/20 · 500', 'Card and row titles'], ['body', '13/18 · 400', 'Body, table cells'], ['meta', '12/16 · 400', 'Footers, hints, column labels'], ['caption', '11/14 · 500', 'Tags, badges']].map(([k, m, u]) => `<div class="typerow"><code>${k}</code><code>${m}</code><span style="font:var(--t-${k})">${u}</span></div>`).join('')}</div>
+  <div class="panel"><div class="panel-h"><h3>Space and radius</h3><span class="mono">4-pt scale · 4 radii (replaces 11 radius and 11 gap values)</span></div>
+    <div class="body">${[4, 8, 12, 16, 20, 24, 32].map(v => `<div class="space"><i style="width:${v}px"></i>${v}</div>`).join('')}
+      <span style="width:24px"></span>${[['control', 6], ['card', 8], ['panel', 12], ['pill', 999]].map(([n, r]) => `<div class="space"><div class="radius" style="border-radius:${Math.min(r, 28)}px"></div>${n} ${r === 999 ? 'full' : r}</div>`).join('')}</div></div>
+  <div class="panel"><div class="panel-h"><h3>Buttons</h3><span class="mono">press = scale .97 on snap · hover = one surface step · focus = 2 px ring</span></div>
+    <div class="body"><button class="btn accent">New request</button><button class="btn primary">Review</button><button class="btn secondary">Start now</button><button class="btn quiet">Cancel</button><button class="btn secondary" disabled>Disabled</button><button class="btn primary sm">Small</button></div></div>
+  <div class="panel"><div class="panel-h"><h3>Motion feels</h3><button class="btn secondary sm" id="playAll">Play all</button></div>
+    <div class="motion-grid">${FEELS.map(([k, d, rn, use, pts]) => `<div class="feel"><b>${k}</b><span class="mono">${d}<br>RN: ${rn}</span><svg viewBox="0 0 200 64" width="100%" height="64"><line x1="0" y1="${64 - 1 / Math.max(1.06, ...pts) * 56}" x2="200" y2="${64 - 1 / Math.max(1.06, ...pts) * 56}" stroke-dasharray="3 3"/><path d="${curve(pts)}"/></svg><div class="track" data-feel="${k}"><span class="ball" style="transition: transform var(--${k}-ms) var(--${k})"></span></div><span class="use">${use}</span></div>`).join('')}</div>
+    <div style="padding:0 18px 16px" class="mono">Exit: cubic-bezier(0.55, 0, 1, 0.45) at 60–70% of the entry time. Reduce motion: translate and scale land at once, only fades remain.</div></div>
+  <div class="panel"><div class="panel-h"><h3>Per surface</h3><span class="mono">what each child issue builds</span></div>
+    ${STORY.map(([k, v, i]) => `<div class="story"><span class="k">${k}</span><span class="v">${v}</span><span class="i">${i}</span></div>`).join('')}</div>`;
+  $$('.track').forEach(t => t.style.setProperty('--w', t.offsetWidth + 'px'));
+  const play = t => { t.classList.toggle('go'); };
+  $$('.track').forEach(t => t.addEventListener('click', () => play(t)));
+  $('#playAll').onclick = () => $$('.track').forEach(play);
+}
+
+// ---------- prototype controls ----------
+function setCtl(name, v) {
+  $$(`[data-ctl="${name}"] button`).forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v));
+  if (name === 'theme') root.dataset.theme = v;
+  if (name === 'size') { document.body.classList.toggle('compact', v === 'compact'); requestAnimationFrame(() => placeInk(false)); }
+  if (name === 'motion') document.body.classList.toggle('rm', v === 'reduce');
+  if (name === 'page') { $('#app-page').hidden = v !== 'app'; $('#spec-page').hidden = v !== 'spec'; if (v === 'spec') renderSpec(); else requestAnimationFrame(() => placeInk(false)); }
+}
+$$('.proto [data-ctl] button').forEach(b => b.addEventListener('click', () => setCtl(b.parentElement.dataset.ctl, b.dataset.v)));
+const q = new URLSearchParams(location.search);
+renderBoard(); renderList(); renderStats(); renderApm(); summary();
+for (const k of ['theme', 'size', 'motion', 'page']) if (q.get(k)) setCtl(k, q.get(k));
+if (q.get('view')) { const v = q.get('view'); $('#screen').classList.toggle('no-filter', v === 'stats' || v === 'apm'); $$('.tab').forEach(t => t.setAttribute('aria-selected', t.dataset.view === v)); $(`#v-${current}`).hidden = true; $(`#v-${v}`).hidden = false; current = v; }
+if (q.get('sheet')) openSheet($('#newReq'));
+requestAnimationFrame(() => { placeInk(false); if (current === 'stats') placeThumb($('#winSeg'), false); });
+addEventListener('resize', () => placeInk(false));
+</script>
+</body>
+</html>
