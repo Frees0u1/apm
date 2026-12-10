@@ -142,7 +142,24 @@ test("collect: an outbox report of another run or role does not count; re-asked 
   assert.equal(got.state, "no_report");
   assert.deepEqual(got.delivery.checked, ["last message", outboxReport(s.wt, r.run)]);
   assert.match(got.note, /last message: no ```apm-report block; outbox: the report names another run \(someone-else\)/);
-  assert.deepEqual(s.mem.sent.map((x) => x.text), [reask(r.run), reask(r.run)]);
+  const named = reask(r.run, null, "the report names another run (someone-else)");
+  assert.deepEqual(s.mem.sent.map((x) => x.text), [named, named]);
+});
+
+test("collect: a report block that is there but invalid is named in the re-ask, so the agent fixes it (#298)", async (t) => {
+  const s = setup(t);
+  const r = await verifierRun(s);
+  const long = "x".repeat(121);
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run, summary: long }));
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.equal(s.mem.sent.length, 1);
+  assert.match(s.mem.sent[0].text, /yours was rejected: summary is one line of 1-120 characters/);
+  // A message with no block at all gets the plain re-ask.
+  s.mem.finish(r.run, "no block");
+  s.advance(130_000);
+  await tick(s.engine);
+  assert.equal(s.mem.sent.at(-1).text, reask(r.run));
 });
 
 test("collect: a run without a recorded worktree says so in the sources checked", async (t) => {
@@ -534,7 +551,7 @@ test("collect: quota detection still suspends with the quota guard off and no us
   }
 });
 
-test("collect: stale turns, blockquotes, fenced code, and prose mentioning quota do not trigger false quota suspension", async (t) => {
+test("collect: stale turns, blockquotes, fenced code, and prose mentioning quota do not trigger false quota suspension", async () => {
   const { assistantQuotaRejection } = await import("../workflow/lib/engine/recovery.mjs");
   const now = Date.parse("2026-12-08T10:00:00Z");
   const run = { delivery: { dispatchedAt: "2026-12-08T09:50:00Z", previousTurn: "t0" } };

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { overlay, parseConfig, validateConfig } from "../workflow/lib/config.mjs";
-import { agyEffortProblem, commandPassesEffort, effortForIssue, effortForRole, effortFromModel, modelChoice } from "../workflow/lib/protocol.mjs";
+import { commandPassesEffort, effortForIssue, effortForRole } from "../workflow/lib/protocol.mjs";
 import { runDoctor } from "../workflow/lib/doctor.mjs";
 import {
   allParticipatingProviders,

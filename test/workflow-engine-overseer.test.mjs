@@ -83,7 +83,7 @@ test("overseer: created without an approval when a decision is open, then briefs
 });
 
 test("overseer: creating the overseer confines the repo root before its first turn", async (t) => {
-  const { dir, mem, engine } = setup(t);
+  const { dir, engine } = setup(t);
   execFileSync("git", ["init", "-q"], { cwd: dir });
   ask(dir, "run:r1:lost");
   const first = await briefOverseer(engine);

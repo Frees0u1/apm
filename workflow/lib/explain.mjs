@@ -1,7 +1,6 @@
 // `apm-flow permissions explain` and `permissions replay` (design 7.5): what the broker would do with a request, and
 // what it would do today with the requests it saw before. Both call broker.decide, so they cannot disagree with it.
 import os from "node:os";
-import path from "node:path";
 import { decide, normalize, patternFor, unitsOf } from "./broker.mjs";
 import { parseCommand, simples } from "./parse-cmd.mjs";
 import { rolePolicy } from "./policy.mjs";

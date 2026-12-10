@@ -191,7 +191,7 @@ test("cli: setup stops with the exact next step, before writing anything", () =>
   assert.match(r.stdout, /STOP gh 2\.20\.0 is too old/);
   stub("gh", 'case "$1" in --version) echo "gh version 2.60.0";; *) exit 1;; esac');
   r = run();
-  assert.match(r.stdout, /ok   agent CLI: claude/);
+  assert.match(r.stdout, /ok {3}agent CLI: claude/);
   assert.match(r.stdout, /STOP gh is not signed in[\s\S]*gh auth login/);
   stub("gh", 'case "$1" in --version) echo "gh version 2.60.0";; api) echo tester;; *) exit 1;; esac');
   r = run();

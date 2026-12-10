@@ -7,7 +7,6 @@ import test from "node:test";
 import { configHome, repoConfigDir } from "../workflow/lib/config/paths.mjs";
 import { actor, ConfigStore, grantCovers, isExpired, parseUntil, withLock } from "../workflow/lib/config/store.mjs";
 import { badge, explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
-import { validateValue } from "../shared/config-schema.mjs";
 import { conditionMet, deferredIssues, dispatchPause } from "../workflow/lib/config/runtime.mjs";
 
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));

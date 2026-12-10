@@ -121,7 +121,7 @@ export function stripJsonc(text) {
 export function parseJsonc(text, file = "<json>") {
   try {
     return JSON.parse(stripJsonc(text));
-  } catch (e) {
+  } catch {
     // Never echo the parser's message: some Node versions quote the input.
     throw new Error(`${file}: invalid JSON`);
   }

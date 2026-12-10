@@ -310,7 +310,7 @@ export function filterRuns(runs: RunRow[], f: RunFilter): RunRow[] {
 // The state pill: word plus icon. family: a client/tint.ts state family name; outline: a status token
 // drawn as a 1px outline and text; neither: muted.
 export type Pill = { word: string; icon: string; family?: "working" | "blocked" | "pendingpick"; outline?: "statusDanger" };
-export function runPill(state: string, run?: Pick<RunRow, "queueReason"> | null): Pill {
+export function runPill(state: string, _run?: Pick<RunRow, "queueReason"> | null): Pill {
   switch (state) {
     case "queued": case "starting": return { word: state, icon: "Clock", family: "pendingpick" };
     case "running": return { word: "running", icon: "Activity", family: "working" };

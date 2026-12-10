@@ -2,7 +2,7 @@
 // Figures come from the server's agentStats RPC, which runs `apm-flow stats --json` in a checkout on the Paseo host.
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, SettingsCard, SettingsInput, SettingsSection } from "@getpaseo/plugin/client/ui";
-import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
 import { Pressable, RefreshControl, Text, View } from "react-native";
 import {

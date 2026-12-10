@@ -83,6 +83,11 @@ const SORT_WRITE = /^sort\b.*\s-o\S*/;
 // Read commands that write or run something: git's --output / --no-index (reads any file), rg --pre (runs a program).
 const READ_UNSAFE = /\s(--output\b|--no-index\b|--pre\b|--pre-glob\b|--ext-diff\b|--textconv\b)/;
 
+// Whether a word (quotes removed) holds something the shell expands: a backtick, or a `$` before a name, a digit, a
+// special parameter, `{` or `(`. A `$` before anything else stays literal (`grep "^$"`, `sed 's/x$//'`).
+const EXPANDS = /`|\$[A-Za-z_0-9{(@*#?!$-]/;
+const expands = (w) => EXPANDS.test(w);
+
 const inside = (file, dir) => {
   if (!dir) return false;
   const rel = path.relative(dir, file);
@@ -101,7 +106,7 @@ export function apmFlowCommand(cmd) {
 const readable = (p, ctx) => {
   const dirs = [ctx.worktree, ctx.repo, ctx.state, ...(ctx.kit || [])].filter(Boolean);
   if (!dirs.length) return false;
-  if (/[$`]/.test(p)) return false;
+  if (expands(p)) return false;
   // `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not.
   if (p.startsWith("~")) {
     if (!ctx.home || !(p === "~" || p.startsWith("~/"))) return false;
@@ -171,7 +176,7 @@ export function classify(req, ctx = {}) {
 // Whether a simple command of a parsed line hides or writes something the broker cannot see: a substitution, a brace
 // expansion, a variable that changes how it runs, a file written or a file read from outside.
 const unsafePart = (part, ctx) =>
-  part.hasSubstitution || part.hasBrace || part.env.some((e) => !SAFE_ENV.test(e.name) || /[`$]/.test(e.value)) ||
+  part.hasSubstitution || part.hasBrace || part.env.some((e) => !SAFE_ENV.test(e.name) || expands(e.value)) ||
   fileWrites(part).length > 0 || fileReads(part).some((r) => !readable(r.target, ctx));
 
 // One simple command: its words as the shell runs them (git's safe global options removed) and what it is, or null.
@@ -242,13 +247,13 @@ function localProgram(words, ctx) {
 }
 function isLocal(part, all, ctx) {
   if (!ctx.worktree || !all.length || part.hasSubstitution || part.hasBrace) return false;
-  if (part.env.some((e) => !SAFE_ENV.test(e.name) || /[`$]/.test(e.value))) return false;
+  if (part.env.some((e) => !SAFE_ENV.test(e.name) || expands(e.value))) return false;
   const words = localProgram(all, ctx);
   if (!words) return false;
-  const inTree = (w) => w === "/dev/null" || (!/[~$`]/.test(w) && inside(path.resolve(ctx.worktree, w), ctx.worktree));
+  const inTree = (w) => w === "/dev/null" || (!w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), ctx.worktree));
   for (const w of words.slice(1)) {
     if (/\s/.test(w)) continue; // inline code (`-c "..."`, `-e '...'`): the text scan reads it
-    if (/[~$`]/.test(w)) return false;
+    if (w.includes("~") || expands(w)) return false;
     if ((w.includes("/") || w.startsWith(".")) && !w.startsWith("-") && !inTree(w)) return false;
   }
   return fileWrites(part).every((r) => inTree(r.target)) && fileReads(part).every((r) => inTree(r.target) || readable(r.target, ctx));
@@ -268,7 +273,7 @@ export function unitsOf(req, ctx) {
       const c = classifyPart(part, ctx);
       // mkdir and rm work inside the scratch directory; cp and mv write there (the last word) from a readable path.
       const args = words.slice(1).filter((w) => !w.startsWith("-"));
-      const inScratch = (w) => !/[$`~]/.test(w) && inside(path.resolve(ctx.worktree, w), dirs.scratch);
+      const inScratch = (w) => !w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), dirs.scratch);
       const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => readable(w, ctx)));
       const local = !c && !media && isLocal(part, withoutWrappers(part.words), ctx);
       return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, unsafe: (bad || !git) && !local };

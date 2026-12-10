@@ -37,10 +37,12 @@ export const DEFAULT_VERIFIER_TIMEOUT_MINUTES = 20;
 // The message that re-asks an agent for its report (the same loop the Paseo CLI uses).
 // A planner's `planned` report whose plan is missing or invalid is asked again with the plan's problems: its whole
 // report (the plan, then the block) is what has to come back.
-export const reask = (run, planProblem = null) =>
+// A report block that was there but rejected (a summary too long, a missing field) is named, so the agent fixes it
+// instead of sending the same block again.
+export const reask = (run, planProblem = null, rejected = null) =>
   planProblem
     ? `Your plan was not accepted: ${planProblem}. Respond again with your whole report: the plan with its corrected \`\`\`${PLAN_FENCE} block, then the \`\`\`${FENCE} block, nothing after it. If it is too long for a message, write it to ${outboxRel(run)} in your worktree and still end with the block.`
-    : `Your run ended without a valid apm-report block. Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.`;
+    : `Your run ended without a valid apm-report block${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.`;
 
 // Whether a report found for a run belongs to it: its role, and its run id, issue and PR where the report names them.
 export function reportMatches(report, r) {
@@ -143,15 +145,19 @@ export async function collect(engine, runs) {
     let found = reportIn(stale ? null : turn?.text ?? null, r, engine.config);
     let source = "last-message";
     let at = turn?.at ?? null;
+    // The problem of a block that was there but invalid, for the re-ask (null when there was no block to fix).
+    const rejectedWhy = (f) => (f.why && f.why !== "nothing to read" && !f.why.startsWith(`no \`\`\``) ? f.why : null);
+    let rejected = null;
     if (!found.report) {
       why.push(`last message: ${turn ? found.why : "no last message"}`);
+      if (turn) rejected = rejectedWhy(found);
       const box = readOutbox(r);
       checked.push(box ? box.path : "outbox (no worktree recorded for the run)");
       if (box?.text != null) {
         found = reportIn(box.text, r, engine.config);
         source = "outbox";
         at = new Date(now).toISOString();
-        if (!found.report) why.push(`outbox: ${found.why}`);
+        if (!found.report) { why.push(`outbox: ${found.why}`); rejected = rejectedWhy(found) ?? rejected; }
       } else if (box) why.push(`outbox: ${box.why}`);
     }
     if (found.report) {
@@ -190,7 +196,7 @@ export async function collect(engine, runs) {
       const intent = r.delivery?.askIntent ?? { id: messageId(r.run, `report:${asks + 1}`), at: new Date(now).toISOString(), previousTurn: turn ? turnKey(turn) : null };
       if (!r.delivery?.askIntent) updateRun(engine.dir, r.run, { delivery: { ...(r.delivery || {}), askIntent: intent } }, now);
       try {
-        await deliverMessage(backend, r.backend, reask(r.run, planProblem), intent.id, Boolean(r.delivery?.askIntent));
+        await deliverMessage(backend, r.backend, reask(r.run, planProblem, rejected), intent.id, Boolean(r.delivery?.askIntent));
       } catch (error) {
         const rejection = quotaRejection(r.provider, error, now, now, r.quotaRecoveries);
         if (!rejection) throw error;

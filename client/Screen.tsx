@@ -168,7 +168,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     if (params?.preview) setCompose((x) => ({ ...x, preview: { id: params.preview!, nonce: (x.preview?.nonce ?? 0) + 1 } }));
     else if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));
     if (params?.compose) setCompose((x) => ({ ...x, open: x.open + 1 }));
-  }, [paramKey]);
+  }, [paramKey]); // eslint-disable-line react-hooks/exhaustive-deps -- paramKey stands for params
 
   let body: ReactNode;
   if (store.status === "loading" || who.isLoading) body = <Loading />;
@@ -220,9 +220,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
 // Opens the sheet, preview, or Requests list when a screen param asks for it (inside the provider, which owns them).
 function OpenRequests({ signal }: { signal: { open: number; list: number; preview: { id: string; nonce: number } | null } }) {
   const ctl = useRequests();
-  useEffect(() => { if (signal.open && ctl) ctl.compose(); }, [signal.open]);
-  useEffect(() => { if (signal.list && ctl) ctl.openList(); }, [signal.list]);
-  useEffect(() => { if (signal.preview && ctl) ctl.openPreview(signal.preview.id); }, [signal.preview?.nonce]);
+  useEffect(() => { if (signal.open && ctl) ctl.compose(); }, [signal.open]); // eslint-disable-line react-hooks/exhaustive-deps -- fire only when the signal changes, not when ctl does
+  useEffect(() => { if (signal.list && ctl) ctl.openList(); }, [signal.list]); // eslint-disable-line react-hooks/exhaustive-deps -- fire only when the signal changes, not when ctl does
+  useEffect(() => { if (signal.preview && ctl) ctl.openPreview(signal.preview.id); }, [signal.preview?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps -- fire only when the nonce changes, not when ctl does
   return null;
 }
 
@@ -294,7 +294,7 @@ function RepoEngineSub({ repo, onUpdate }: { repo: string; onUpdate(repo: string
   const snap = useRepoEngineSnapshot(repo);
   useEffect(() => {
     onUpdate(repo, snap);
-  }, [repo, snap.status, snap.inbox, snap.runs, snap.runtime, onUpdate]);
+  }, [repo, snap.status, snap.inbox, snap.runs, snap.runtime, onUpdate]); // eslint-disable-line react-hooks/exhaustive-deps -- snap is a new object each render; its fields are listed
   return null;
 }
 
@@ -331,7 +331,6 @@ function RepoEnginesProvider({ repos, children }: { repos: string[]; children: R
 }
 
 function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void; prs: Pr[]; onOpenReview(pr: Pr | null): void }) {
-  const { c } = useUi();
   const repos = useContext(ReposContext);
   const toast = useToast();
   const qc = useQueryClient();
@@ -373,7 +372,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
     },
     onSuccess: (_, v) => toast.show(v.manual ? `Took over #${v.number} manually` : `Handed #${v.number} back to APM`, { variant: "success" }),
     onSettled: () => {
-      refetchAfterLastWrite(qc);
+      void refetchAfterLastWrite(qc);
       void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
     },
   });
@@ -692,7 +691,7 @@ function IssueCard(p: {
   prs: Pr[]; openAgent?: (agentId: string) => void;
   onMove(): void; onReady(): void; onStart(): void; onToggleManual(): void; onOpenBlocked(): void; onOpenReview(pr: Pr | null): void; onDragStart(): void; onDragEnd(): void;
 }) {
-  const { c, compact, reduceMotion, multi } = useUi();
+  const { c, compact, multi } = useUi();
   const { issue, stage } = p;
   const highlight = useContext(HighlightContext);
   const openApm = useContext(OpenApmContext);
@@ -1009,7 +1008,7 @@ function PrCardBody({ pr }: { pr: Pr }) {
   const focusPr = useContext(FocusPrContext);
   useEffect(() => {
     if (focusPr && focusPr.key === keyOf(pr)) setExpanded(true);
-  }, [focusPr?.nonce, focusPr?.key]);
+  }, [focusPr?.nonce, focusPr?.key]); // eslint-disable-line react-hooks/exhaustive-deps -- expand only when the focus request changes
   const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), enabled: expanded });
   const agents = usePrAgents(pr.repo, pr.number, expanded);
   const sha = sum.data?.headSha ?? pr.headSha;
@@ -1827,7 +1826,7 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
     const x = selected ? xs.current[selected] : undefined;
     if (x !== undefined) ref.current?.scrollTo({ x: Math.max(0, x - 12), animated: animated && !reduceMotion });
   };
-  useEffect(() => reveal(true), [selected]);
+  useEffect(() => reveal(true), [selected]); // eslint-disable-line react-hooks/exhaustive-deps -- reveal only when the selection changes
   return (
     <View style={{ borderBottomWidth: 1, borderColor: c.border }}>
       <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 12, gap: 8 }}>

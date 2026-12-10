@@ -315,7 +315,7 @@ export default function contribute(server: PluginServerContext) {
     stopClose();
     stopPermission();
     engines.stop();
-    stopSettings();
+    void stopSettings();
     void webhook.stop();
     void connection?.then((c) => c.close(), () => {});
   };
