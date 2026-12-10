@@ -1,13 +1,12 @@
 // The GitHub webhook listener (docs/board.md "Live updates"): an HTTP server on this host that GitHub reaches through a
 // reverse proxy or tunnel the maintainer runs. A delivery is only a hint that something changed: it never carries data
 // the board trusts, it makes the board refetch and the engines tick early. Polling stays as the fallback.
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer as httpServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { Settings } from "../shared/contracts.ts";
-import { WATCHED_EVENT_LIST } from "../shared/webhook-events.mjs";
+import { WEBHOOK_EVENTS, type Settings } from "../shared/contracts.ts";
 
 // Events that can change a card, a column or a PR summary. Everything else is acknowledged and ignored.
-export const WATCHED_EVENTS = new Set<string>(WATCHED_EVENT_LIST);
+export const WATCHED_EVENTS = new Set<string>(WEBHOOK_EVENTS);
 const MAX_BODY = 2 * 1024 * 1024;
 // A push or PR update emits a burst of check and status deliveries within 1-2 s. Deliveries for one repository inside
 // this window become one change (one board refresh, one engine nudge); each delivery is still recorded in the status.
@@ -22,6 +21,9 @@ export function signatureOk(secret: string, body: Buffer, header: string | undef
   const got = Buffer.from(header);
   return got.length === want.length && timingSafeEqual(got, want);
 }
+
+// A fresh signing secret: 256 random bits as 64 hex characters.
+export const newWebhookSecret = (): string => randomBytes(32).toString("hex");
 
 export type WebhookConfig = Settings["webhook"];
 // One board repository's delivery health: when GitHub last reached it with an update-driving delivery, and what kind.
