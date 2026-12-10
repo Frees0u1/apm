@@ -9,6 +9,8 @@
 // The apm-flow commands a role may run come from the command manifest (manifest.mjs), so no allowlist names an
 // apm-flow command by hand. Rule paths are placeholders filled in per run ({worktree}, {repo}, ...): an allow rule
 // whose placeholder is empty on this machine is left out, a deny rule never is (compiling fails instead).
+import os from "node:os";
+import path from "node:path";
 import { CAPABILITY_NAMES, POLICY_NAMES } from "../../shared/config-schema.mjs";
 import { apmRules } from "./manifest.mjs";
 
@@ -74,13 +76,22 @@ const TOOL_RULES = {
   "paseo-plugin": bash("paseo plugin"),
   admin: [],
 };
+// Paseo's own state under ~/.paseo: its credentials, the daemon database, its launchers and agent records. Paseo also
+// creates the runs' worktrees there (~/.paseo/worktrees), and a deny rule wins over every allow, so a blanket
+// ~/.paseo/** deny would refuse a run its own files (#298): the state is named entry by entry instead. The broker's
+// Tier 0 check (rules.mjs) still guards everything under ~/.paseo but the worktrees.
+export const PASEO_STATE = [
+  "local-credential", "cli-client-id", "daemon-keypair.json", "*.json*", "*.bak*", "*.log", "*.txt", "*.pid", "paseo.db*",
+  "bin/**", "agents/**", "agent-requests/**", "creations/**", "paseo-attachments/**", "desktop-attachments/**", "models/**", "cache/**", "opencode-home/**",
+];
 // What a tool-rule policy denies when it lacks the capability (a deny rule wins over every allow).
 // What no role may do (Tier 0, rules.mjs): the provider's own deny rules say it before the broker is asked. A deny wins
 // over every allow, so no grant or mode lifts them.
 export const TIER0_TOOL_DENY = [
   ...["main", "master"].flatMap((b) => bash(`git push origin ${b}`, `git push origin HEAD:${b}`, `git push origin +${b}`, `git push origin --delete ${b}`)),
   ...bash("git push --mirror", "git push --all"),
-  "Read(~/.config/apm/**)", "Read(~/.paseo/**)", "Edit(~/.paseo/**)", "Write(~/.paseo/**)", "Edit(~/.config/apm/**)", "Write(~/.config/apm/**)",
+  "Read(~/.config/apm/**)", "Edit(~/.config/apm/**)", "Write(~/.config/apm/**)",
+  ...PASEO_STATE.flatMap((p) => [`Read(~/.paseo/${p})`, `Edit(~/.paseo/${p})`, `Write(~/.paseo/${p})`]),
   ...[".claude", ".codebuddy"].flatMap((d) => [`Edit(**/${d}/settings.local.json)`, `Write(**/${d}/settings.local.json)`]),
   "Read(**/.git/hooks/**)", "Edit(**/.git/hooks/**)", "Write(**/.git/hooks/**)", "Edit(**/.git/config)", "Write(**/.git/config)",
   // Only the engine process merges (merge-engine-only).
@@ -167,6 +178,17 @@ export function fill(rule, vars) {
   return empty ? null : out;
 }
 
+// Whether a Claude Code file deny rule (`Read(~/x/**)`, `Edit(//abs/**)`) covers the directory dir: only plain
+// directory prefixes are judged; a rule with a glob before its trailing `/**` never covers a whole directory.
+export function denyCovers(rule, dir, home) {
+  const m = /^(?:Read|Edit|Write|MultiEdit|NotebookEdit)\((.+)\)$/.exec(rule);
+  if (!m || !dir || !m[1].endsWith("/**")) return false;
+  const p = m[1].slice(0, -3);
+  const prefix = p.startsWith("~/") ? path.join(home, p.slice(2)) : p.startsWith("//") ? p.slice(1) : null;
+  if (!prefix || /[*?[]/.test(prefix)) return false;
+  return dir === prefix || dir.startsWith(`${prefix}/`);
+}
+
 // A rule that matches everything in its namespace: never allowed.
 export const isWildcard = (rule) => /^[A-Za-z_]+\(\s*[*/]*\s*(:\*)?\s*\)$/.test(rule) || rule === "Bash";
 
@@ -223,6 +245,10 @@ export function compile(config, role, provider, vars = {}) {
     if (f === null) problems.push(`deny rule ${r} has an empty placeholder`);
     else deny.push(f);
   }
+  // A deny rule that covers the run's own worktree leaves the agent unable to read its files: refuse the launch
+  // rather than start an agent that can only report it is blocked (#298).
+  const covering = deny.filter((r) => denyCovers(r, vars.worktree, vars.home ?? os.homedir()));
+  if (covering.length) problems.push(`deny rules cover the run's worktree ${vars.worktree}: ${covering.join(", ")}`);
   const wide = allow.filter(isWildcard);
   if (wide.length) problems.push(`allows everything with ${wide.join(", ")}`);
   out.settings = { permissions: { allow, ...(deny.length ? { deny } : {}) } };

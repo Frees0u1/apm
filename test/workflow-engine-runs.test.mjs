@@ -98,3 +98,9 @@ test("store: file keys differ by case on a case-insensitive file system and deco
   assert.notEqual(fileKey("ready:A").toLowerCase(), fileKey("ready:a").toLowerCase());
   for (const k of ["ready:A", "run:abc.1:lost", "#12 PR"]) assert.equal(unfileKey(fileKey(k)), k);
 });
+
+test("capacity counts the active queue only: waiting and suspended runs take no slot (#298)", async () => {
+  const { activeByRole } = await import("../workflow/lib/engine/runs.mjs");
+  const runs = ["queued", "starting", "running", "waiting", "suspended", "recorded"].map((state, i) => ({ run: `r${i}`, role: "implementer", state }));
+  assert.deepEqual(activeByRole(runs), { implementer: 3 });
+});
