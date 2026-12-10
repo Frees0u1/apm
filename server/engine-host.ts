@@ -25,8 +25,9 @@ export type EngineHostDeps = {
   broker?(checkout: string, agentId?: string): Promise<unknown>;
   // How long requests of one repository coalesce before the broker runs (default 50 ms).
   brokerMs?: number;
-  // When > 0 (e.g. live webhooks active), ticks reuse cached snapshot.json up to this age unless nudged with refreshGithub.
-  snapshotMaxAgeSec?: () => number;
+  // When > 0 (this repository receives live webhook deliveries), its ticks reuse cached snapshot.json up to this age,
+  // except the nudged tick and the routine tick after it (a read that lagged behind the delivery is repeated once).
+  snapshotMaxAgeSec?: (repo: string) => number;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
   now(): number;
@@ -47,7 +48,7 @@ export function createEngineHost(deps: EngineHostDeps) {
   const syncMs = deps.syncMs ?? 60_000;
   const brokerMs = deps.brokerMs ?? 50;
   const brokering = new Map<string, { timer: unknown; again: boolean; running: boolean }>();
-  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; lastLoggedError: string | null; repeatCount: number }>();
+  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: number; lastLoggedError: string | null; repeatCount: number }>();
   let syncTimer: unknown = null;
   let stopped = true;
 
@@ -67,13 +68,13 @@ export function createEngineHost(deps: EngineHostDeps) {
       return;
     }
     r.running = true;
-    const forceRefresh = r.refresh;
-    r.refresh = false;
+    const forceRefresh = r.refresh > 0;
+    r.refresh = Math.max(0, r.refresh - 1);
     let interval = DEFAULT_INTERVAL_MS;
     try {
       r.checkout = await deps.checkoutOf(repo);
       if (!r.checkout) throw new Error(`no local checkout of ${repo} on this host`);
-      const maxAge = forceRefresh ? 0 : Math.max(0, deps.snapshotMaxAgeSec?.() ?? 0);
+      const maxAge = forceRefresh ? 0 : Math.max(0, deps.snapshotMaxAgeSec?.(repo) ?? 0);
       const res = await deps.tick(r.checkout, maxAge > 0 ? { snapshotMaxAgeSec: maxAge } : {});
       interval = Math.max(5, res.health?.intervalSeconds || 30) * 1000;
       r.error = res.skipped ? null : res.errors.length ? res.errors.map((e) => `${e.step}: ${e.error}`).join("; ") : null;
@@ -124,7 +125,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     }
     for (const repo of list) {
       if (repos.has(repo)) continue;
-      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true, lastLoggedError: null as string | null, repeatCount: 0 };
+      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: 1, lastLoggedError: null as string | null, repeatCount: 0 };
       repos.set(repo, r);
       schedule(r, 0);
     }
@@ -145,12 +146,12 @@ export function createEngineHost(deps: EngineHostDeps) {
     },
     // A hint that something changed (a turn ended, an agent closed, a permission request, a webhook delivery): tick
     // soon, without waiting for the interval. Pass `repo` to nudge only one repository, and `refreshGithub: true` when
-    // GitHub itself changed so the next tick bypasses the cached snapshot. A tick already running ticks again right after.
+    // GitHub itself changed so the next two ticks bypass the cached snapshot. A tick already running ticks again right after.
     nudge(repo?: string, opts?: NudgeOptions) {
       const target = repo?.toLowerCase() ?? null;
       for (const r of repos.values()) {
         if (target && r.repo.toLowerCase() !== target) continue;
-        if (opts?.refreshGithub) r.refresh = true;
+        if (opts?.refreshGithub) r.refresh = 2;
         if (r.running) r.again = true;
         else if (r.nextAt === null || r.nextAt - deps.now() > nudgeMs) schedule(r, nudgeMs);
       }

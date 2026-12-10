@@ -90,6 +90,8 @@ export function createWebhook(deps: WebhookDeps) {
   // Board repositories from the last settings read, and each one's delivery health (keyed lowercase: GitHub names are case-insensitive).
   let lastRepos: string[] = [];
   const health = new Map<string, { lastDelivery: number; lastEvent: string }>();
+  // Repositories with a verified delivery since the listener started (lowercase): only those are known to be reached.
+  const live = new Set<string>();
   // Newest verified board-repository delivery first, capped at RECENT_MAX.
   const recent: ActivityEntry[] = [];
   // One pending coalesced change per repository that had a delivery inside the window.
@@ -155,6 +157,7 @@ export function createWebhook(deps: WebhookDeps) {
     // Recorded per delivery; the change itself waits for the rest of the burst (below).
     const at = deps.now();
     health.set(known.toLowerCase(), { lastDelivery: at, lastEvent: event });
+    live.add(known.toLowerCase());
     recent.unshift({ repo: known, event, target: targetOf(payload), at });
     if (recent.length > RECENT_MAX) recent.length = RECENT_MAX;
     let entry = pending.get(known);
@@ -177,6 +180,7 @@ export function createWebhook(deps: WebhookDeps) {
     server = null;
     running = null;
     address = null;
+    live.clear();
     if (!old) return Promise.resolve();
     return new Promise<void>((done) => {
       old.close(() => done());
@@ -242,5 +246,7 @@ export function createWebhook(deps: WebhookDeps) {
     repos: lastRepos.map((repo) => ({ repo, ...(health.get(repo.toLowerCase()) ?? { lastDelivery: null, lastEvent: null }) })),
     recent: [...recent],
   });
-  return { apply, stop, status };
+  // True while the listener is up and this repository has had a verified delivery since it started.
+  const liveFor = (repo: string) => !!server?.listening && live.has(repo.toLowerCase());
+  return { apply, stop, status, liveFor };
 }

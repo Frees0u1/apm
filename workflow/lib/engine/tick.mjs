@@ -268,26 +268,41 @@ export async function enforceHardOff(engine) {
   return stopped;
 }
 
+// Whether GitHub itself says issue or PR `n` is closed, read once for a target the snapshot shows gone: true (closed,
+// stop now), false (open: the snapshot lagged), null (no number, no gh client or the read failed: keep the grace).
+async function targetClosed(engine, n) {
+  if (!n || typeof engine.gh?.json !== "function") return null;
+  try {
+    const state = (await engine.gh.json("api", `repos/{owner}/{repo}/issues/${n}`))?.state;
+    return state === "closed" ? true : state === "open" ? false : null;
+  } catch {
+    return null;
+  }
+}
+
 // A live run whose work closed under it (its PR merged or closed, its issue closed) is stopped: it can no longer
 // deliver anything, and a verifier on a merged PR or an implementer on a closed issue only spends quota or holds its
 // slot/worktree. The snapshot must show it gone for GONE_GRACE_MS (`goneAt` on the run), so a snapshot that lags
-// behind a new PR cannot stop a fresh run. The agent and workspace are archived, and the run becomes `cancelled`.
+// behind a new PR cannot stop a fresh run; unless GitHub itself says closed (targetClosed), which stops it at once. The agent and workspace are archived, and the run becomes `cancelled`.
 export async function stopClosedWork(engine, snap, runsList) {
   if (!snap) return [];
   const now = engine.now();
   const at = Date.parse(snap.at) || now;
   const out = [];
   for (const r of runsList.filter((x) => ownsTarget(x) && (x.ref?.issue || x.ref?.pr))) {
-    const { gone } = openTarget({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null }, snap, engine.config);
-    if (!gone) {
+    const { gone, checked } = openTarget({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null }, snap, engine.config);
+    const verdict = gone ? await targetClosed(engine, checked) : null;
+    if (!gone || verdict === false) {
       if (r.goneAt) updateRun(engine.dir, r.run, { goneAt: null }, now);
       continue;
     }
-    if (!r.goneAt) {
-      updateRun(engine.dir, r.run, { goneAt: new Date(at).toISOString() }, now);
-      continue;
+    if (verdict !== true) {
+      if (!r.goneAt) {
+        updateRun(engine.dir, r.run, { goneAt: new Date(at).toISOString() }, now);
+        continue;
+      }
+      if (at - Date.parse(r.goneAt) < GONE_GRACE_MS) continue;
     }
-    if (at - Date.parse(r.goneAt) < GONE_GRACE_MS) continue;
     let note = `stopped by the engine: ${gone}`;
     const backend = engine.backends?.[r.backend?.kind];
     if (backend && hasHandle(r.backend)) {
@@ -318,16 +333,20 @@ export async function stopClosedWork(engine, snap, runsList) {
   for (const b of listBindings(engine.dir)) {
     if (listRuns(engine.dir).some((r) => ownsTarget(r) && r.role === "implementer" && r.ref?.issue === b.issue)) continue;
     const openPr = snap.prs.some((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue));
-    const gone = openTarget({ role: "implementer", issue: b.issue }, snap, engine.config).gone ?? (b.split && !b.turn && !b.inbox.length && !openPr ? `#${b.issue} was split into child issues` : null);
-    if (!gone) {
+    const target = openTarget({ role: "implementer", issue: b.issue }, snap, engine.config);
+    const gone = target.gone ?? (b.split && !b.turn && !b.inbox.length && !openPr ? `#${b.issue} was split into child issues` : null);
+    const verdict = target.gone ? await targetClosed(engine, target.checked) : null;
+    if (!gone || verdict === false) {
       if (b.goneAt) editBinding(engine.dir, b.issue, (x) => ({ ...x, goneAt: null }), now);
       continue;
     }
-    if (!b.goneAt) {
-      editBinding(engine.dir, b.issue, (x) => ({ ...x, goneAt: new Date(at).toISOString() }), now);
-      continue;
+    if (verdict !== true) {
+      if (!b.goneAt) {
+        editBinding(engine.dir, b.issue, (x) => ({ ...x, goneAt: new Date(at).toISOString() }), now);
+        continue;
+      }
+      if (at - Date.parse(b.goneAt) < GONE_GRACE_MS) continue;
     }
-    if (at - Date.parse(b.goneAt) < GONE_GRACE_MS) continue;
     const { archived, retired } = await retireBinding(engine, b.issue, b.pr, gone);
     if (!retired) continue;
     out.push({ runs: archived, role: "implementer", ref: { issue: b.issue, pr: b.pr }, gone, archived: true });
@@ -715,8 +734,8 @@ export function openTarget(job, snap, config) {
     if (!pr) return { job, gone: `#${job.issue} has no open PR` };
     job = { ...job, pr: pr.number };
   }
-  if (job.pr && !snap.prs.some((p) => p.number === job.pr)) return { job, gone: `PR #${job.pr} is not open` };
-  if (!job.pr && job.issue && !snap.issues.some((i) => i.number === job.issue)) return { job, gone: `#${job.issue} is not open` };
+  if (job.pr && !snap.prs.some((p) => p.number === job.pr)) return { job, gone: `PR #${job.pr} is not open`, checked: job.pr };
+  if (!job.pr && job.issue && !snap.issues.some((i) => i.number === job.issue)) return { job, gone: `#${job.issue} is not open`, checked: job.issue };
   return { job, gone: null };
 }
 

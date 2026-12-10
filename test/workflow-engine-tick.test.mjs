@@ -535,6 +535,36 @@ test("closed work: a live verifier on a merged PR is stopped after the grace, re
   assert.equal(runs.readRun(dir, live).state, "running");
 });
 
+test("closed work: GitHub saying closed stops a run and retires a binding at once; open or a failed read keeps the grace", async () => {
+  const { stopClosedWork } = await import("../workflow/lib/engine/tick.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-gone-"));
+  const clock = Date.parse("2026-12-06T14:44:00Z");
+  const answers = new Map();
+  const asked = [];
+  const engine = {
+    dir, repo: "acme/widgets", config, now: () => clock,
+    gh: { json: (...args) => { const n = Number(args[1].split("/").at(-1)); asked.push(n); const a = answers.get(n); if (a instanceof Error) throw a; return a; } },
+  };
+  const mk = (pr) => {
+    const r = runs.newRun({ repo: "acme/widgets", issue: pr, pr, role: "verifier", phase: runs.ROLE_PHASE.verifier, startedBy: { kind: "engine" } }, clock);
+    r.state = "running";
+    runs.createRun(dir, r, clock);
+    return r.run;
+  };
+  const closed = mk(11), open = mk(12), failed = mk(13);
+  answers.set(11, { state: "closed" });
+  answers.set(12, { state: "open" });
+  answers.set(13, new Error("HTTP 502"));
+  const snap = { at: new Date(clock).toISOString(), issues: [], prs: [] };
+  const out = await stopClosedWork(engine, snap, runs.listRuns(dir));
+  assert.deepEqual(out.map((x) => x.run), [closed]);
+  assert.equal(runs.readRun(dir, closed).state, "cancelled");
+  assert.equal(runs.readRun(dir, open).state, "running");
+  assert.equal(runs.readRun(dir, open).goneAt ?? null, null);
+  assert.equal(runs.readRun(dir, failed).state, "running");
+  assert.ok(runs.readRun(dir, failed).goneAt); // a failed read falls back to the grace
+});
+
 test("fill: a job queued before the snapshot whose PR has merged waits, then is dropped, and never starts (live acceptance)", async (t) => {
   const { dir, engine, built, advance } = setup(t, { prs: [] });
   // The engine queued a verifier for release PR 198; the PR merged before the verifier started.
