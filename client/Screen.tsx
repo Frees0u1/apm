@@ -5,7 +5,7 @@ import {
   TextInput, useToast,
 } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator, Animated, Platform, Pressable, RefreshControl, Text, View,
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
@@ -16,7 +16,7 @@ import {
 } from "../shared/contracts";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
-import { useReduceMotion } from "./motion";
+import { useAnimatedValue, useReduceMotion } from "./motion";
 import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type PressState, type Ui } from "./kit";
 import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot, type ApmTab } from "./Apm";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
@@ -857,6 +857,8 @@ function BlockedSheet({ issue, onClose, setState }: {
   // Per repository, from its .github/apm.yml (board.unblockTo).
   const unblockTo = issue?.unblockTo ?? null;
   const draft = useRef("");
+  // What the input starts with when it remounts: the draft kept at dismiss, so the ref is never read in render.
+  const [saved, setSaved] = useState("");
   const [hasText, setHasText] = useState(false);
   const [forKey, setForKey] = useState<string | null>(null);
   const [more, setMore] = useState(false);
@@ -864,10 +866,11 @@ function BlockedSheet({ issue, onClose, setState }: {
   // A draft survives an accidental dismiss of the same issue, not a switch to another.
   if (issue && keyOf(issue) !== forKey) {
     setForKey(keyOf(issue));
-    draft.current = "";
+    setSaved("");
     setHasText(false);
     setMore(false);
   }
+  useLayoutEffect(() => { draft.current = ""; }, [forKey]);
   type Vars = { repo: string; number: number; body: string; unblock: boolean; from: string | null };
   const mut = useMutation({
     mutationKey: ISSUE_REPLY,
@@ -881,6 +884,7 @@ function BlockedSheet({ issue, onClose, setState }: {
     onSuccess: ({ movedTo }) => {
       toast.show(movedTo ? `Replied and moved to ${movedTo}` : "Replied", { variant: "success" });
       draft.current = "";
+      setSaved("");
       setHasText(false);
       setResets((n) => n + 1);
       onClose();
@@ -892,7 +896,7 @@ function BlockedSheet({ issue, onClose, setState }: {
   const long = !!issue?.context && (issue.context.length > 320 || issue.context.split("\n").length > 6);
   return (
     <Sheet title={issue ? `${issue.title} ${refOf(issue, multi)}` : "Blocked"} open={!!issue} contentContainerStyle={{ gap: 16 }}
-      onOpenChange={(o) => { if (!o && !mut.isPending) { mut.reset(); onClose(); } }}>
+      onOpenChange={(o) => { if (!o && !mut.isPending) { setSaved(draft.current); mut.reset(); onClose(); } }}>
       {issue ? (
         <>
           {issue.context ? (
@@ -918,7 +922,7 @@ function BlockedSheet({ issue, onClose, setState }: {
             <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Open on GitHub</Text>
             <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
           </Pressable>
-          <Multiline key={`${forKey}-${resets}`} label="Reply" initial={draft.current} minHeight={128} autoFocus={Platform.OS === "web"}
+          <Multiline key={`${forKey}-${resets}`} label="Reply" initial={saved} minHeight={128} autoFocus={Platform.OS === "web"}
             onChange={(v) => { draft.current = v; setHasText(!!v.trim()); }} />
           {mut.error ? <InlineError text={msg(mut.error)} /> : null}
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
@@ -1318,7 +1322,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
     mut.mutate(parsed.data);
   };
   const input = (k: "ghUser" | "ghPath", label: string, placeholder: string) => (
-    <SettingsInput label={label} initialValue={form.current[k]} error={errors[k]} placeholder={placeholder}
+    <SettingsInput label={label} initialValue={data.settings[k]} error={errors[k]} placeholder={placeholder}
       onChangeText={(v) => { form.current = { ...form.current, [k]: v }; }} />
   );
   return (
@@ -1643,7 +1647,7 @@ function Board<T extends { repo: string; number: number }>(p: {
   const loading = q.isLoading;
   const lanes = useCollapsed();
   const openApm = useContext(OpenApmContext);
-  const scrollX = useRef(new Animated.Value(0)).current;
+  const scrollX = useAnimatedValue(0);
   const single = repos.length === 1;
   const repoErrors = q.data?.errors ?? [];
   // Errors of a repository sit in its lane; any other (none expected) stays above the board.

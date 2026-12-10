@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform } from "react-native";
 import { EXIT_BEZIER, PRESS_SCALE, exitMs, reduced, spring, type Feel } from "./motion-tokens";
 
@@ -25,10 +25,15 @@ const springTo = (v: Animated.Value, toValue: number, feel: Feel) =>
 const exitTo = (v: Animated.Value, toValue: number, feel: Feel, done?: () => void) =>
   Animated.timing(v, { toValue, duration: exitMs(feel), easing: Easing.bezier(...EXIT_BEZIER), useNativeDriver }).start(({ finished }) => finished && done?.());
 
+// One Animated.Value, created once and kept for the component's life (a lazy useState initializer, so no ref is read in render).
+export function useAnimatedValue(initial: number) {
+  return useState(() => new Animated.Value(initial))[0];
+}
+
 // A control that shrinks to PRESS_SCALE under the finger and springs back (`snap`). Spread `handlers` on the Pressable
 // and put `style` on the Animated.View inside it. Reduce motion removes the scale.
 export function usePressScale(reduceMotion = false) {
-  const scale = useRef(new Animated.Value(1)).current;
+  const scale = useAnimatedValue(1);
   const to = useCallback((v: number) => (reduced("scale", reduceMotion) ? scale.setValue(1) : springTo(scale, v, "snap")), [scale, reduceMotion]);
   return useMemo(
     () => ({ style: { transform: [{ scale }] }, handlers: { onPressIn: () => to(PRESS_SCALE), onPressOut: () => to(1) } }),
@@ -41,7 +46,7 @@ export function usePressScale(reduceMotion = false) {
 // the accelerating curve in 65% of the entry time. Reduce motion keeps the opacity fade and drops the translate.
 export function useEnter(visible: boolean, opts: { feel?: Feel; distance?: number; reduceMotion?: boolean } = {}) {
   const { feel = "glide", distance = 8, reduceMotion = false } = opts;
-  const progress = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const progress = useAnimatedValue(visible ? 1 : 0);
   const [mounted, setMounted] = useState(visible);
   useEffect(() => {
     if (visible) {
@@ -61,7 +66,7 @@ export function useEnter(visible: boolean, opts: { feel?: Feel; distance?: numbe
 // A count that eases to its new value with `pop` (it may overshoot a little, so the shown number is rounded). The number
 // is rendered text, not a transform, so it runs on the JS driver. Reduce motion shows the new value at once.
 export function useAnimatedNumber(value: number, reduceMotion = false) {
-  const v = useRef(new Animated.Value(value)).current;
+  const v = useAnimatedValue(value);
   const [shown, setShown] = useState(value);
   useEffect(() => {
     const id = v.addListener(({ value: x }) => setShown(Math.round(x)));
