@@ -6,17 +6,90 @@ The file has three pages, because the Starter plan allows no more:
 
 - **Components & tokens:** Lucide icons and all components.
 - **Screens:** one Section per surface (Tasks, Reviews, Settings, First run, States), holding the 13 frames below as editable layers, plus the New request (#6) Sections described in section 6.
-- **Open decision:** Settings as a gear versus Settings as a third tab.
+- **Open decision:** Settings as a gear versus Settings as a third tab. Decided on #286: a gear (see "Design direction" below). The page is kept as a record.
 
 Colors are bound to the variable collections `Paseo theme / Light` and `Paseo theme / Dark`. Starter allows one mode per collection, so dark frames bind to the Dark collection instead of switching modes. On a Professional plan the two collections can be merged into one collection with Light/Dark modes.
 
 APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by what they wait on), and **Settings**. Section 8 adds a fourth, **Stats** (agent statistics), and section 9 a fifth, **APM** (the engine's status panel); the gear is **Board settings**.
 
-**Redesign proposal (epic #285, not yet adopted):** `docs/design/redesign.html` is an interactive prototype of the proposed redesign, benchmarked against Asana, with its foundation and motion tokens on the "Tokens & motion" page (`?page=spec`). Until the direction is chosen on #286 and the child issues land, the sections below remain the spec of the shipped board.
+**Redesign (epic #285):** the direction is chosen. It is the interactive prototype `docs/design/redesign.html`, benchmarked against Asana, recorded in "Design direction" below. That section is the target for every redesign child issue. Sections 1 to 9 remain the spec of the shipped board, and each child issue updates its own section when it lands. Where they disagree, the shipped board follows sections 1 to 9 and new work follows "Design direction".
 
 This document is the visual and interaction spec. A static prototype that renders every frame described here is at `docs/design/prototype.html`, using real Paseo token values. Open it with query params: `?theme=light|dark&view=tasks|reviews|settings|onboard|states|avatars&compact=1&drag=1&sheet=1&col=<state>&agents=1`; the New request views and their params are listed in section 6, the repository lanes views in section 7, the agent statistics views in section 8. The screenshots in `docs/design/` were taken from it.
 
 The sidebar and screen header in the mockups approximate the host chrome; only the area under the header is ours.
+
+## Design direction
+
+Chosen on #286 by the maintainer: the prototype in `docs/design/redesign.html` (PR #305), not the Figma directions A–C. Every redesign child issue of #285 (#287–#300) builds toward this section. The prototype is the reference for exact values. Open it locally with `?view=tasks|reviews|stats|apm|settings`, `&pane=apm` (Settings), `&theme=dark`, `&size=compact` (390 px), `&motion=reduce`, `&sheet=1` (New request), `&page=spec` (Tokens & motion) or `&page=states` (empty, loading and error states).
+
+**North star.** Asana's project-board language applied to an agent workflow: quiet cards on a neutral canvas, a state icon that carries the state, and one next action per card. The board starts with what waits on the maintainer.
+
+**Density.** Comfortable on the board and compact in lists. Board cards have 12×14 padding with 10 between their parts, and columns are at least 244 wide with 16 between them. List rows (Reviews, Settings, tables) are 44 to 52 high with hairline dividers. The spacing scale is 4, 8, 12, 16, 20, 24 and 32. The type scale has seven roles in the system font:
+
+| Role | Size/line · weight | Used for |
+| --- | --- | --- |
+| display | 28/32 · 600 | KPI values |
+| heading | 20/26 · 600 | Repository name, page titles |
+| section | 15/20 · 600 | Column and section headers |
+| title | 14/20 · 500 | Card and row titles |
+| body | 13/18 · 400 | Body text, table cells |
+| meta | 12/16 · 400 | Footers, column labels |
+| caption | 11/14 · 500 | Tags, badges |
+
+**Hierarchy, the one element that leads per surface:**
+
+| Surface | Leads | Then |
+| --- | --- | --- |
+| Tasks | The dark next action on the cards that wait on you (Review, Answer) | Inside every card: state icon and title, then P1/P2 or Design, then the footer (#, agent, checks) and its one action |
+| Reviews | The "Waits on you" section, first in the list, with its dark Review buttons | "Agents revising", then "Merging"; rows show agent, checks, verifier, updated, one action |
+| APM | The "Waits on you" panel | Runs (the breathing ring only while running), then Engine and Capacity in the side column |
+| Stats | The four KPI tiles, values in the display role | The window switch (7 days, 30 days, All time), then the by-agent table |
+| Settings | The Board / APM pane switch at the top | Sections with one row per setting; Save stays disabled until something changes |
+| New request | The Title field, focused when the sheet opens | Details, repository, images; File request is the sheet's only accent button |
+
+**Corners and elevation.** There are four radii: control 6 (buttons, inputs), card 8 (cards, slots, alerts), panel 12 (panels, KPI tiles, settings groups, the wide sheet) and pill (full: tags, chips, the engine badge). On compact the sheet rises from the bottom with a 16 top radius. Columns have no fill and sit on the canvas. The canvas is `surface2` in light themes and `surface0` in dark ones, and cards sit one step up (`surface0` in light, `surface1` in dark). One lift shadow marks hover, drag, sheets and toasts (1.1). A pressed button scales to .97, hover moves one surface step, and focus draws a 2 px ring.
+
+**Color.** Only the host tokens, plus hue mixes in the manner of `client/tint.ts`. Hue appears only in state icons, tags and agent tiles, never in a column or card fill. The icon's shape tells the state on its own: a dashed ring for Triage, an empty ring for Ready, a half-filled ring for In progress, a three-quarter ring for In review, and a filled disc with a bar for Blocked. The column color families of 1.1.1 stay the spec of the shipped board until #291 lands.
+
+**Motion personality.** Calm and quick. Nothing bounces except small counts, and the running ring is the only idle loop. There are four springs from `oil-motion-effect`, with React Native `Animated.spring` values:
+
+| Spring | Stiffness / damping | Duration · overshoot | Used for |
+| --- | --- | --- | --- |
+| `snap` | 503.6 / 39.5 | 229 ms · 0% | Press, toggles, tab ink, segmented thumb, chips |
+| `glide` | 223.8 / 29.9 | 497 ms · 0% | Sheets, toasts, a card moving between columns, sections that expand |
+| `flow` | 157.9 / 25.1 | 592 ms · 0% | View switches (Reviews, Tasks, Stats, APM), large moves |
+| `pop` | 385.5 / 26.7 | 351 ms · 5.4% | Count changes, the filed check mark; small things only |
+
+Exits use `cubic-bezier(0.55, 0, 1, 0.45)` and take 60–70% of the entry time. With reduced motion, translate and scale land at once and only fades remain.
+
+**Settings.** Settings opens from a gear in the sub-bar. It is not a main tab. It holds two panes, Board (this host's board configuration) and APM (the repository's run configuration and profile). This supersedes the toolbar Settings button of 2.1 and the Status | Settings tabs and "Board settings" gear of 9.1 once #299 lands.
+
+**Accepted points from #305:**
+
+- The project tile is the repository's brand mark (`docs/assets/apm-icon-light.svg` / `-dark.svg`, as `client/brand.tsx` draws it).
+- Columns use plain names for kit states (Ready, In progress, In review). The label name stays in the tooltip.
+- One lift shadow covers hover, drag and sheets (1.1).
+- Cards sit on `surface0` in light themes, so muted text keeps its contrast. On the light canvas (`surface2`) it reads at only 4.4:1.
+
+**Copy and metadata.** The UI states intent; it does not explain itself.
+
+- A card shows the state icon, the title, P1/P2 or Design (no other tags), and a footer with #, the agent, checks and one action. It shows no area bars, size, age, comment counts or per-column menus.
+- There are no helper sentences under fields, no keyboard hints and no "this will…" toast tails. Labels are one or two words ("Details", "Comment"), and toasts name the result ("Approved #276").
+- Numbers carry the meaning: `4/4`, not `4/4 passing`.
+- Each fact shows once: the engine appears once ("Running"), and the sub-bar's only summary is the actionable "N wait on you", which filters the board.
+
+**Reference views** (screenshots in `docs/design/redesign/`, taken from the prototype):
+
+| Surface | Wide | Phone |
+| --- | --- | --- |
+| Tasks | [light](design/redesign/tasks-wide-light.png), [dark](design/redesign/tasks-wide-dark.png), ["wait on you" filter](design/redesign/waits-filter-wide.png), [Answer](design/redesign/answer-wide.png) | [light](design/redesign/tasks-phone-light.png), [dark](design/redesign/tasks-phone-dark.png), [Answer](design/redesign/answer-phone.png) |
+| Reviews | [light](design/redesign/reviews-wide-light.png), [dark](design/redesign/reviews-wide-dark.png), [review sheet](design/redesign/review-sheet-wide.png) | [light](design/redesign/reviews-phone-light.png) |
+| APM | [light](design/redesign/apm-wide-light.png), [dark](design/redesign/apm-wide-dark.png) | [light](design/redesign/apm-phone-light.png) |
+| Stats | [light](design/redesign/stats-wide-light.png) | [light](design/redesign/stats-phone-light.png) |
+| Settings | [Board](design/redesign/settings-board-wide.png), [Board dark](design/redesign/settings-board-wide-dark.png), [APM](design/redesign/settings-apm-wide.png) | [Board](design/redesign/settings-board-phone.png), [APM](design/redesign/settings-apm-phone.png) |
+| New request | [sheet](design/redesign/request-wide.png), [filed](design/redesign/request-filed-wide.png) | [sheet](design/redesign/request-phone.png) |
+| States | [light](design/redesign/states-wide-light.png), [dark](design/redesign/states-wide-dark.png) | [phone](design/redesign/states-phone.png) |
+| Tokens & motion | [page](design/redesign/tokens-and-motion.png) | |
 
 ## 1. Fitting into Paseo
 
@@ -44,7 +117,7 @@ Rules that follow from the real palettes:
 - **In dark themes, `border` is almost the same as `surface2`** (`#252B2A` vs `#272A29`). Separate things by surface step (surface0 → surface1 → surface2), not by borders alone. The card is `surface1` on a `surface0` screen, so it reads in both themes even if the border disappears.
 - **No alpha tints.** Do not build colors like `${c.statusDanger}1a`, as pr-views and the workbench do; the token format is not part of the contract. Status colors appear only as text, icons and 1px outlines. They are muted and text-safe in both palettes.
 - **State tones (issue #39) are the one exception, and are mixed, not alpha.** Each board column, and every card in it, has a soft color family of its state (1.1.1), mixed in `client/tint.ts` from the host's own tokens. It reads `surface0`, `surface1`, `surface2`, `border`, `foreground` and `foregroundMuted`; when any of them is not a plain `#rgb`, `#rrggbb` or `rgb(r, g, b)` color (8-digit hex, `rgba()` and `hsl()` are not read), the board draws neutral, as before.
-- **One shadow-free plane.** Cards have no shadow. The drag image on web is drawn by the browser.
+- **One lift shadow.** Surfaces are flat at rest. A single shadow, the lift, marks what floats above the board: a hovered or dragged card, a sheet, a toast. Nothing else has a shadow and there is no second elevation. The lift is drawn in black at low opacity (the prototype's `--lift`, one value per theme), never a token with an alpha suffix. This replaces the earlier "one shadow-free plane" rule (decided on #286). Until #287 adds the lift token, the shipped cards in section 2 still have no shadow.
 - **State never relies on color alone.** Checks show a distinct icon shape plus a word. The drop target changes fill and outline and shows an insertion slot. Errors carry an `AlertCircle` icon and text. The selected column pill is bold and outlined in its state's dot color (inverted in a neutral column), and every pill and column title names its state.
 
 #### 1.1.1 State color families
