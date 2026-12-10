@@ -32,7 +32,7 @@
 //                               policy changed, instead of replacing it; never into a bypass mode.
 //
 // The engine always collects the report itself (lastTurn); no backend relies on a worker posting its own report.
-// Spike S1: hook events (agent.turn.after, agent.close.after) are hints only; they are lost while the plugin reloads.
+// Hook events (agent.turn.after, agent.close.after) are hints only; they are lost while the plugin reloads.
 // The engine reconciles by listing agents by label on every tick, so a missed event costs one tick, not a run.
 export const BACKEND_METHODS = ["create", "list", "status", "lastTurn", "send", "respondToPermission", "archive"];
 

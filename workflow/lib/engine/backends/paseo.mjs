@@ -2,16 +2,16 @@
 // @getpaseo/client PaseoApi. The only backend implemented.
 //
 // - Connection: the engine's own daemon connection (connectEngine), authenticated with ~/.paseo/local-credential, read
-//   again on every connect because the daemon rewrites it at start (S1). It does not wait for a hook to hand it an API.
+//   again on every connect because the daemon rewrites it at start. It does not wait for a hook to hand it an API.
 // - create: labels apm.repo / apm.issue / apm.pr / apm.role / apm.run (and apm.worktree), metadata { "apm.run", "apm.repo" } (the board's hooks nudge only that repository),
-//   idempotencyKey = run id, never autoArchive (S5: the engine archives after publishing). Returns the agent's cwd (its
+//   idempotencyKey = run id, never autoArchive (the engine archives after publishing). Returns the agent's cwd (its
 //   worktree), where the engine reads the outbox. One worktree per issue: an
-//   earlier run's live workspace with the same apm.worktree key is reused (workspaceId, S5); otherwise
+//   earlier run's live workspace with the same apm.worktree key is reused (workspaceId); otherwise
 //   `api.workspaces.create` makes the worktree (checkout-branch, branch-off or checkout-pr) and its workspace *before*
-//   the agent starts, so preConfine writes the first turn's deny list first. outputSchema only for Codex (S3).
+//   the agent starts, so preConfine writes the first turn's deny list first. outputSchema only for Codex.
 // - list: agents by label (per run for reconcile), archived ones included, so the engine reconciles every tick without
-//   hook events (S1).
-// - lastTurn: the final turn's assistant text from the timeline (S3/S5).
+//   hook events.
+// - lastTurn: the final turn's assistant text from the timeline.
 import { createHash } from "node:crypto";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
 import { toPaseo } from "../models.mjs";
@@ -80,7 +80,7 @@ export function finalTurn(entries = []) {
 }
 
 // An APM permission mode word (accept-edits, auto, plan) to one of the provider's Paseo mode ids, or null for the
-// provider's default (S2: mode ids are provider-specific).
+// provider's default (mode ids are provider-specific).
 export const BYPASS_MODES = new Set(["full-access", "bypassPermissions", "danger-full-access", "fullAccess"]);
 
 export function pickMode(modes = [], wanted) {
@@ -262,7 +262,7 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
         title: spec.title,
         labels,
         metadata: spec.metadata,
-        // Spike S3: only Codex enforces a schema; Antigravity fails on one, the others ignore it.
+        // Only Codex enforces a schema; Antigravity fails on one, the others ignore it.
         ...(spec.outputSchema && spec.provider === "codex" ? { outputSchema: spec.outputSchema } : {}),
       };
       const reused = await reusableWorkspace(spec.labels?.["apm.repo"], spec.worktreeKey);
