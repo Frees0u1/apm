@@ -22,16 +22,22 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --import ./test/setup.mjs --test test/*.test.ts test/*.test.mjs",
-    "lint:skills": "node bin/apm-flow.mjs lint"
+    "lint:skills": "node bin/apm-flow.mjs lint",
+    "lint": "eslint ."
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@getpaseo/plugin": "0.18.2",
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^22.20.7",
     "@types/react": "~19.2.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
     "react": "19.1.0",
     "react-native": "0.81.5",
     "typescript": "^5.9.3",
+    "typescript-eslint": "^8.75.0",
     "zod": "^4.4.3"
   },
   "description": "APM (Agent Program Manager): a workflow board plugin for Paseo and a provider-neutral agent workflow kit (apm-flow CLI, skills, label-driven state machine) for GitHub repositories.",
