@@ -4,7 +4,7 @@ How the delivery loop runs, how you talk to it, and what it costs.
 
 **The engine runs the loop.** Install Paseo with the APM plugin (the apm-setup skill does it). The plugin's engine ticks every repository on its own: it reads GitHub, starts each worker as a Paseo agent, collects and publishes its report, routes it, retries within budget and acts on your signals (an approval, which the engine merges once the head is verified and green; revise; a reply to a blocker). Nothing has to be scheduled and no session has to stay open. Engine details are below ([engine core](#engine-core)).
 
-**The overseer answers what the engine cannot.** When a rule does not settle something (a run lost past its retry budget, a failed start, a verifier that keeps failing), the engine opens a decision request and sends it as a short brief to one overseer agent per repository. Talk to the overseer in a session of your own:
+**The overseer answers what the engine cannot.** When work stalls (a run lost or without a report past its retry, a loop past its budget, a merge that keeps failing, a long quota wait), the engine opens a decision request and sends it as a short brief to one overseer agent per repository. Talk to the overseer in a session of your own:
 
 1. Run `apm-flow skills install --provider claude` (or your provider) so the apm-overseer skill is there.
 2. Start `APM_ROLE=overseer claude` in the primary checkout and ask it to run the overseer.

@@ -36,10 +36,12 @@ import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree } from "./confine.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, stopRedVerifiers, verifierHold, verifierTimeouts } from "./delivery.mjs";
-import { answeredDecisions, dismissRunQuotaDecisions, markApplied, migrateLegacyDecisions, requestDecision } from "./decisions.mjs";
+import { answeredDecisions } from "./decisions.mjs";
 import { mergeStep, retireBinding } from "./merge.mjs";
 import { planJobs, sizeFromPlans } from "./planning.mjs";
 import { reviewStep } from "./reviews.mjs";
+import { applyDecision, openStallDecisions } from "./stalled.mjs";
+import { recordStall } from "./stalls.mjs";
 import { isSplit, planState } from "../plan.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
@@ -59,12 +61,8 @@ export { collect, reask, reportMatches } from "./delivery.mjs";
 const LIVE = ["starting", "running", "waiting"];
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
-const handoffOf = (r) => (r.backend?.agentId ? { kind: r.backend.kind, agentId: r.backend.agentId, run: r.run } : null);
-const jobOf = (r, extra = {}) => ({
-  role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase,
-  ...(handoffOf(r) ? { handoffFrom: handoffOf(r) } : {}),
-  ...extra,
-});
+// A fresh run of the same role and target (a retry): admission picks its provider.
+const jobOf = (r, extra = {}) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, ...extra });
 
 // 2. Reconcile: list every backend's agents by label and compare with the registry. Events are hints only (spike S1).
 export async function reconcile(engine, runs) {
@@ -104,38 +102,8 @@ export async function reconcile(engine, runs) {
             continue;
           }
         }
-        if (d.ok && (impl || sessionPolicy(engine.config, d, r.role) === r.sessionPolicy)) {
-          // A missing agent is recreated only through the creation gate: a replacement agent needs the same
-          // maintainer approval a fresh launch does. An approval already given for this run counts. An implementer's
-          // turn is recreated on its pinned model without one (the binding's recovery order).
-          const auth = impl ? { allowed: true } : authorizeAgentCreation(engine, {
-            role: r.role, ref: r.ref, job,
-            priorRuns: listRuns(engine.dir).filter((x) => x.run !== r.run),
-            targetHead: r.targetHead ?? null,
-            maintainerInitiated: Boolean(r.creationApproval?.approvedBy),
-          });
-          if (!auth.allowed) {
-            const { decision: createDecision } = requestDecision(engine.dir, {
-              key: `run:${r.run}:agent-create`,
-              kind: "agent-create",
-              maintainerOnly: true,
-              notifyOverseer: false,
-              priorAgentId: auth.priorAgentId,
-              reasonCode: auth.reasonCode,
-              question: `Approve creating a new ${r.role} agent for ${r.ref?.pr ? `PR #${r.ref.pr}` : `#${r.ref?.issue ?? r.run}`}: ${auth.reason}.`,
-              options: [{ id: "approve-create-agent", label: "Approve new agent" }, { id: "cancel", label: "Cancel" }],
-              ref: r.ref,
-              run: r.run,
-            }, now);
-            out.push({ run: r.run, from: r.state, to: "awaiting_approval" });
-            transition(engine.dir, r.run, "awaiting_approval", {
-              note: `awaiting approval (new agent: ${auth.reasonCode})`,
-              creationApproval: { decisionId: createDecision.id, reason: auth.reason, reasonCode: auth.reasonCode, required: true },
-            }, now);
-          } else {
-            await createAgent(engine, r, backend);
-          }
-        }
+        // The create intent survives a lost reply or a restart: the agent is created now (same idempotency key).
+        if (d.ok && (impl || sessionPolicy(engine.config, d, r.role) === r.sessionPolicy)) await createAgent(engine, r, backend);
         continue;
       }
       // A run that is still starting may not be listed yet.
@@ -336,7 +304,6 @@ export async function stopClosedWork(engine, snap, runsList) {
       }
     }
     transition(engine.dir, r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
-    dismissRunQuotaDecisions(engine.dir, r.run, gone, now);
     appendEvent(engine.dir, { kind: "run.cancel", run: r.run, by: "engine", reason: gone }, now);
     out.push({ run: r.run, role: r.role, ref: r.ref, gone });
   }
@@ -393,78 +360,40 @@ export async function stopManualWork(engine, snap, runsList) {
   return out;
 }
 
-const retryDecision = (r, what) => {
-  const canResume = Boolean(r.backend?.agentId) && r.state !== "lost";
-  return {
-    key: `run:${r.run}:${r.state}`,
-    kind: "agent-create",
-    maintainerOnly: true,
-    notifyOverseer: false,
-    priorAgentId: r.backend?.agentId ?? null,
-    reasonCode: r.state === "reported" ? "retry-report" : r.state,
-    question: `${r.role} for ${r.ref?.pr ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} (run ${r.run}, attempt ${r.attempt}) ${what}.`,
-    options: canResume
-      ? [{ id: "resume", label: "Resume this agent" }, { id: "approve-create-agent", label: "Approve new agent" }, { id: "cancel", label: "Cancel" }]
-      : [{ id: "approve-create-agent", label: "Approve new agent" }, { id: "cancel", label: "Cancel" }],
-    ref: r.ref, run: r.run,
-  };
-};
-
 const authorizedMaintainer = (engine, answer) => {
   if (!answer || answer.fromAgent === true) return false;
   const maintainers = engine.config?.maintainers ?? [];
   return maintainers.length ? isMaintainer(answer.by, maintainers) : Boolean(answer.by && !/^overseer(?::|$)/i.test(answer.by));
 };
 
-// Central agent-creation gate (docs/architecture-v2/09 §9.4): automatic backend.create() is permitted ONLY for
-// initial new-task dispatch (unless permissions.agentCreation.requireApprovalFor === "all") or explicit maintainer approval.
-// An implementer's replacement session never comes here: the binding recovers it automatically on the same model
-// (implementers.mjs), so this gate only sees an issue's first implementer.
-export function authorizeAgentCreation(engine, { role, ref = {}, job = {}, priorRuns = [], targetHead = null, maintainerInitiated = false } = {}) {
-  if (job?.approvedDecision || job?.approvedBy || maintainerInitiated || job?.force) return { allowed: true };
-  const policy = engine.config?.permissions?.agentCreation?.requireApprovalFor ?? "non-new-task";
-  if (policy === "all") {
-    return { allowed: false, reasonCode: "policy-all", priorAgentId: null, reason: 'permissions.agentCreation.requireApprovalFor is "all"' };
+// A verifier or planner run that was lost, ended without a report or failed: one fresh run of the same role
+// (engine.retryBudget, default 1), then a stall (a `stalled` decision: retry or hold). Returns the routing `next`.
+function retryOrStall(engine, r, what, jobs, now) {
+  const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: r.run });
+  if ((r.attempt ?? 1) <= (engine.retryBudget ?? 1)) {
+    jobs.push(job);
+    return "retry";
   }
-  const sameRepo = (r) => !engine.repo || !r.repo || r.repo === engine.repo;
-  // Implementer replacements are same-model handoffs (implementers.mjs); reviewers start once per PR and their one
-  // retry is the engine's own rule (reviews.mjs): neither needs a maintainer's approval.
-  if (role === "implementer" || role === "reviewer") return { allowed: true };
-  if (role === "planner") {
-    // A new plan (the issue changed since the last one) is a new task; only a retry of a planner run needs approval.
-    const prior = job?.attempt > 1 ? priorRuns.filter((r) => sameRepo(r) && r.role === role && r.ref?.issue === ref?.issue && r.backend?.agentId) : [];
-    if (prior.length) {
-      const latest = prior.at(-1);
-      return { allowed: false, reasonCode: "replacement-agent", priorAgentId: latest.backend.agentId, reason: `prior ${role} agent ${latest.backend.agentId} existed for #${ref?.issue}` };
-    }
-  } else if (role === "verifier") {
-    const prior = priorRuns.filter((r) => sameRepo(r) && r.role === "verifier" && r.ref?.pr === ref?.pr && (!targetHead || r.targetHead === targetHead) && r.backend?.agentId);
-    if (prior.length) {
-      const latest = prior.at(-1);
-      return { allowed: false, reasonCode: "retry-verifier", priorAgentId: latest.backend.agentId, reason: `verifier agent ${latest.backend.agentId} already ran for PR #${ref?.pr}` };
-    }
-  } else {
-    const prior = priorRuns.filter((r) => sameRepo(r) && r.role === role && (job?.attempt > 1 || job?.cause) && r.backend?.agentId);
-    if (prior.length) {
-      const latest = prior.at(-1);
-      return { allowed: false, reasonCode: "replacement-agent", priorAgentId: latest.backend.agentId, reason: `prior ${role} agent ${latest.backend.agentId} existed` };
-    }
-  }
-  return { allowed: true };
+  const target = r.ref?.pr ? `pr-${r.ref.pr}` : `issue-${r.ref?.issue}`;
+  recordStall(engine.dir, {
+    key: `run:${r.role}:${target}`, kind: r.role, role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, run: r.run,
+    provider: r.provider ?? null, model: r.model ?? null, reason: `the ${r.role} run ${r.run} (attempt ${r.attempt ?? 1}) ${what}`, retry: { job },
+  }, now);
+  return "stall";
 }
 
-// 3. Route: apply the routing table to reported results; lost, no_report and failed runs are retried within the budget
-// or raise a decision request. Each run is routed once (`routed`). Returns { routed, jobs, signals }.
+// 3. Route: apply the routing table to reported results; a lost, no_report or failed run is retried once, then stalls
+// (stalled.mjs opens the decision). Each run is routed once (`routed`). Then answered decisions are applied. Returns
+// { routed, jobs, signals }.
 // An implementer run is a turn of the issue's bound session (implementers.mjs): its end ends the turn; awaiting-approval
 // records the handover head; a lost or failed turn goes back to the inbox (the recovery order sends it again, on the same
-// model, without asking); no report after the re-asks, or a failed report, stalls the binding. None of them opens a
-// decision or creates an agent by itself.
+// model, without asking); no report after the re-asks, or a failed report, stalls the binding. A reviewer is retried by
+// reviews.mjs. An orphan (Working on GitHub with no run) is never retried by itself: it stalls.
 export function route(engine, runs) {
   const now = engine.now();
   const jobs = [];
   const sigs = [];
   const routed = [];
-  const approvedRuns = [];
   // With a publisher, a report is routed once it is on GitHub (a revise reads it there); without one, once reported.
   const routable = engine.publisher ? ["published"] : ["reported", "published"];
   for (const r of runs) {
@@ -501,9 +430,8 @@ export function route(engine, runs) {
       } else if (rt.next === "retry" && bound) {
         stallBinding(engine.dir, bound, `the implementer reported failed (run ${r.run}): ${res.summary || "no summary"}`, now);
         next = "stall";
-      } else if (rt.next === "retry") {
-        requestDecision(engine.dir, retryDecision(r, `reported failed: ${res.summary || "no summary"}`), now);
-        next = "decision";
+      } else if (rt.next === "retry" && r.role !== "reviewer") {
+        next = retryOrStall(engine, r, `reported failed: ${res.summary || "no summary"}`, jobs, now);
       }
       if (r.state === "published") transition(engine.dir, r.run, "recorded", { routed: { at: new Date(now).toISOString(), next } }, now);
       else updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next } }, now);
@@ -511,8 +439,11 @@ export function route(engine, runs) {
     } else if (["lost", "no_report", "failed"].includes(r.state)) {
       const what = r.state === "lost" ? "was lost (its agent is gone and no end was seen)" : r.state === "failed" ? `failed to start (${r.note || "no detail"})` : `ended without a report (${r.note || "checked the last turn"})`;
       sigs.push({ key: `run:${r.run}:${r.state}`, kind: "run", text: `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} ${r.role} ${r.state} (run ${r.run})`, ref: r.ref });
-      let next = "decision";
-      if (r.role === "implementer" && r.ref?.issue && r.startedBy?.kind !== "orphan") {
+      let next;
+      if (r.startedBy?.kind === "orphan") {
+        recordStall(engine.dir, { key: `orphan:${r.ref.issue}`, kind: "orphan", role: "implementer", issue: r.ref.issue, pr: r.ref?.pr ?? null, run: r.run, reason: "it is Working on GitHub, but no agent works on it" }, now);
+        next = "stall";
+      } else if (r.role === "implementer" && r.ref?.issue) {
         if (r.state === "no_report") {
           // The same session was re-asked (collect); a missing report never replaces the agent.
           endTurn(engine.dir, r.ref.issue, r.run, r.state, now);
@@ -523,166 +454,14 @@ export function route(engine, runs) {
           next = "retry";
         }
       } else if (r.role === "reviewer") next = "review"; // reviews.mjs starts it once more on another provider, then stalls
-      else requestDecision(engine.dir, retryDecision(r, r.startedBy?.kind === "orphan" ? "is Working on GitHub, but no agent works on it" : what), now);
+      else next = retryOrStall(engine, r, what, jobs, now);
       updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next } }, now);
       routed.push({ run: r.run, next });
     }
   }
-  for (const d of answeredDecisions(engine.dir)) {
-    if (d.key?.startsWith("overseer:")) continue;
-    const r = d.run ? runs.find((x) => x.run === d.run) : null;
-    const opt = d.answer.option.toLowerCase();
-    const createsNewAgent = ["restart", "approve-create-agent", "handoff", "start-fresh"].includes(opt);
-    if ((createsNewAgent || ["resume-original", "update-resume", "cancel-requeue", "cancel-stop", "overseer-diagnose"].includes(opt)) && !authorizedMaintainer(engine, d.answer)) {
-      markApplied(engine.dir, d.id, "rejected-unauthorized", now);
-      continue;
-    }
-    // A model change for a bound implementer (handoffDecision): the maintainer's answer re-pins the issue and is the
-    // maintainer's event for its next turn, which lifts the stall.
-    if (d.kind === "implementer-handoff") {
-      const issue = d.context?.issue ?? d.ref?.issue ?? null;
-      const target = d.context?.targets?.[d.answer.option];
-      if (!target || !issue || !readBinding(engine.dir, issue)) {
-        markApplied(engine.dir, d.id, target ? "ignored-unbound" : opt, now);
-        continue;
-      }
-      if (!authorizedMaintainer(engine, d.answer)) {
-        markApplied(engine.dir, d.id, "rejected-unauthorized", now);
-        continue;
-      }
-      repinBinding(engine.dir, issue, { provider: target }, d.answer.by, now);
-      postEvent(engine.dir, issue, {
-        key: `decision:${d.id}`, kind: d.ref?.pr ? "revise" : "implement", source: "maintainer", pr: d.ref?.pr ?? null,
-        text: `The maintainer moved #${issue} to ${target}: continue the work from its current GitHub state.`,
-      }, now);
-      markApplied(engine.dir, d.id, `repin:${target}`, now);
-      continue;
-    }
-    // An implementer's work goes on only through its issue's binding: whatever new-agent answer a decision about an
-    // implementer run got (an orphan's "Approve new agent"), it is the maintainer's go-ahead, an event for the binding's
-    // next turn, which takes the recovery order (the bound session, else a same-model replacement). It lifts a stall.
-    if (r && r.role === "implementer" && r.ref?.issue && r.state !== "awaiting_approval" && ["resume", "restart", "approve-create-agent", "handoff", "start-fresh", "cancel-requeue"].includes(opt)) {
-      if (r.state === "suspended") transition(engine.dir, r.run, "cancelled", { note: `${opt} by ${d.answer.by || "maintainer"}: the work goes on through the issue's implementer binding` }, now);
-      postEvent(engine.dir, r.ref.issue, {
-        key: `decision:${d.id}`, kind: r.ref.pr ? "revise" : "implement", source: "maintainer", pr: r.ref.pr ?? null,
-        text: `The maintainer answered "${opt}" about run ${r.run}: continue the work on #${r.ref.issue} from its current GitHub state.`,
-      }, now);
-      markApplied(engine.dir, d.id, opt, now);
-      continue;
-    }
-    if (r && opt === "resume-original") {
-      if (r.state === "suspended" && r.suspension) {
-        updateRun(engine.dir, r.run, {
-          note: `resume original requested by ${d.answer.by}`,
-          suspension: { ...r.suspension, manualRequested: true, resumeOriginal: true, decisionId: null },
-        }, now);
-      }
-      markApplied(engine.dir, d.id, "resume-original", now);
-      continue;
-    }
-    if (r && opt === "update-resume") {
-      // Same agent, new params: resumeSuspended aligns the agent to the recorded mode before resuming.
-      if (r.state === "suspended" && r.suspension) {
-        updateRun(engine.dir, r.run, {
-          note: `update & resume requested by ${d.answer.by}`,
-          suspension: { ...r.suspension, manualRequested: true, resumeOriginal: true, updateResume: true, decisionId: null },
-        }, now);
-      }
-      markApplied(engine.dir, d.id, "update-resume", now);
-      continue;
-    }
-    if (r && opt === "overseer-diagnose") {
-      // Fallback on every case: hand the overseer a structured packet and park the run behind this decision
-      // (decisionId kept) so no second decision opens while the diagnosis is outstanding.
-      const packet = { run: r.run, role: r.role, ref: r.ref, provider: r.provider ?? null, model: r.model ?? null, mode: r.permission?.mode ?? null, agentId: r.backend?.agentId ?? null, state: r.state, note: r.note ?? null };
-      appendEvent(engine.dir, { kind: "decision.diagnose", run: r.run, decision: d.id, by: d.answer.by, packet }, now);
-      sigs.push({ key: `diagnose:${r.run}:${d.id}`, kind: "decision", text: `Diagnose suspended ${r.role} run ${r.run} for ${r.ref?.pr ? `PR #${r.ref.pr}` : `#${r.ref?.issue ?? ""}`}: original ${packet.provider}/${packet.model}, mode ${packet.mode}; classify the case and recommend one of Resume, Update & resume, Handoff, Start fresh.`, ref: r.ref });
-      if (r.state === "suspended" && r.suspension) updateRun(engine.dir, r.run, { note: `diagnosis requested by ${d.answer.by}; parked until the overseer reports`, suspension: { ...r.suspension, decisionId: d.id, diagnosisRequested: true } }, now);
-      markApplied(engine.dir, d.id, "overseer-diagnose", now);
-      continue;
-    }
-    if (r && (opt === "cancel-requeue" || opt === "cancel-stop")) {
-      if (r.state === "suspended") transition(engine.dir, r.run, "cancelled", { note: `${opt} by ${d.answer.by || "maintainer"}` }, now);
-      if (opt === "cancel-requeue") {
-        const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id, approvedDecision: d.id, approvedBy: d.answer.by });
-        delete job.handoffFrom;
-        enqueueJobs(engine.dir, [job], now);
-        jobs.push(job);
-      }
-      markApplied(engine.dir, d.id, opt, now);
-      continue;
-    }
-    if (r && opt === "hold") {
-      engine.store?.addRuntime?.({
-        kind: "hold",
-        ...(r.ref?.issue ? { issue: r.ref.issue } : { pr: r.ref?.pr }),
-        by: d.answer.by || "maintainer",
-        reason: "profile mismatch hold",
-      });
-      markApplied(engine.dir, d.id, "hold", now);
-      continue;
-    }
-    if (r && r.state === "awaiting_approval") {
-      if (opt === "approve-create-agent") {
-        transition(engine.dir, r.run, "starting", {
-          note: `approved by ${d.answer.by}`,
-          creationApproval: { ...(r.creationApproval || {}), decisionId: d.id, approvedBy: d.answer.by, approvedAt: d.answer.at, required: false },
-        }, now);
-        approvedRuns.push(r.run);
-        markApplied(engine.dir, d.id, "approve-create-agent", now);
-      } else if (opt === "cancel") {
-        transition(engine.dir, r.run, "cancelled", { note: `cancelled by ${d.answer.by || "maintainer"}` }, now);
-        markApplied(engine.dir, d.id, "cancel", now);
-      } else {
-        markApplied(engine.dir, d.id, "ignored", now);
-      }
-      continue;
-    }
-    if (r && opt === "cancel") {
-      if (r.state === "suspended") transition(engine.dir, r.run, "cancelled", { note: `cancelled by ${d.answer.by || "maintainer"}` }, now);
-      markApplied(engine.dir, d.id, "cancel", now);
-      continue;
-    }
-    if (r && (opt === "resume" || opt === "restart" || opt === "approve-create-agent" || opt === "handoff" || opt === "start-fresh")) {
-      if (d.key?.startsWith(`run:${r.run}:quota:`)) {
-        const restartWasApplied = r.state === "cancelled" && /^quota run restarted by /.test(r.note ?? "");
-        if ((!restartWasApplied && r.state !== "suspended") || (!r.suspension && !restartWasApplied)) {
-          markApplied(engine.dir, d.id, "ignored-stale-quota-decision", now);
-          continue;
-        }
-        if (opt === "resume") {
-          updateRun(engine.dir, r.run, {
-            note: `quota resume requested by ${d.answer.by || "maintainer"}`,
-            suspension: { ...r.suspension, manualRequested: true },
-          }, now);
-        } else {
-          // Handoff keeps the original conversation (jobOf carries handoffFrom); Start fresh drops it.
-          const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id, approvedDecision: d.id, approvedBy: d.answer.by });
-          if (opt !== "handoff") delete job.handoffFrom;
-          enqueueJobs(engine.dir, [job], now);
-          if (r.state === "suspended") transition(engine.dir, r.run, "cancelled", { note: `quota run restarted by ${d.answer.by || "maintainer"}` }, now);
-          else if (r.state !== "cancelled") {
-            markApplied(engine.dir, d.id, "ignored-stale-quota-decision", now);
-            continue;
-          }
-          jobs.push(job);
-        }
-      } else {
-        const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: d.id });
-        if (opt === "resume") jobs.push({ ...job, continuation: true });
-        else {
-          if (opt === "restart" || opt === "start-fresh") delete job.handoffFrom;
-          job.approvedDecision = d.id;
-          job.approvedBy = d.answer.by;
-          jobs.push(job);
-        }
-      }
-      markApplied(engine.dir, d.id, opt === "resume" ? "resume" : opt, now);
-      continue;
-    }
-    markApplied(engine.dir, d.id, "ignored", now);
-  }
-  return { routed, jobs, signals: sigs, approvedRuns };
+  // Answered decisions (stalled.mjs): a stall's retry or hold, an implementer's model change (maintainer only).
+  for (const d of answeredDecisions(engine.dir)) jobs.push(...applyDecision(engine, d, { authorized: authorizedMaintainer(engine, d.answer), now }));
+  return { routed, jobs, signals: sigs };
 }
 
 // Ready implementer work from the snapshot: PendingPick issues without a PR, in pick order (scan()'s rule). An issue
@@ -735,14 +514,6 @@ export async function launch(engine, job, decision, snap = null) {
     const policy = sessionPolicy(engine.config, decision, record.role);
     const provenance = { sessionPolicy: policy, worktreeKey: built.worktreeKey ?? null };
     const intent = { job, decision };
-    const auth = authorizeAgentCreation(engine, {
-      role: record.role,
-      ref: record.ref,
-      job,
-      priorRuns: listRuns(engine.dir).filter((x) => x.run !== record.run),
-      targetHead: record.targetHead ?? null,
-    });
-    if (!auth.allowed) return awaitCreationApproval(engine, record, auth, { ...provenance, startIntent: intent });
     const starting = updateRun(engine.dir, record.run, { ...provenance, startIntent: intent }, now);
     return await createAgent(engine, starting, backend, built);
   } catch (e) {
@@ -757,32 +528,10 @@ export async function launch(engine, job, decision, snap = null) {
   }
 }
 
-function awaitCreationApproval(engine, record, auth, patch) {
-  const now = engine.now();
-  const { decision: createDecision } = requestDecision(engine.dir, {
-    key: `run:${record.run}:agent-create`,
-    kind: "agent-create",
-    maintainerOnly: true,
-    notifyOverseer: false,
-    priorAgentId: auth.priorAgentId,
-    reasonCode: auth.reasonCode,
-    question: `Approve creating a new ${record.role} agent for ${record.ref?.pr ? `PR #${record.ref.pr}` : `#${record.ref?.issue ?? record.run}`}: ${auth.reason}.`,
-    options: [{ id: "approve-create-agent", label: "Approve new agent" }, { id: "cancel", label: "Cancel" }],
-    ref: record.ref,
-    run: record.run,
-  }, now);
-  return transition(engine.dir, record.run, "awaiting_approval", {
-    ...patch,
-    note: `awaiting approval (new agent: ${auth.reasonCode})`,
-    creationApproval: { decisionId: createDecision.id, reason: auth.reason, reasonCode: auth.reasonCode, required: true },
-  }, now);
-}
-
 // One turn of an issue's implementer, through the recovery order (section 5): the bound session when it is still there
 // and in (or switchable to) the run's permission mode; else a replacement on the pinned model that carries the old
 // conversation (forkContext), else one that reads its context from GitHub (run.handoff {context: "github"}); both
-// automatic, and the replaced agent is archived once the replacement is bound. Only the issue's first session can need a
-// creation approval (policy "all"). When the backend cannot tell whether the bound session is alive (a disconnect), the
+// automatic, and the replaced agent is archived once the replacement is bound. When the backend cannot tell whether the bound session is alive (a disconnect), the
 // turn waits as a start intent and reconcile asks again next tick: an external failure never replaces a live session.
 async function launchTurn(engine, job, decision, record, built, backend) {
   const now = engine.now();
@@ -795,9 +544,6 @@ async function launchTurn(engine, job, decision, record, built, backend) {
     const sent = await sendToBound(engine, record, job, b, prior, backend);
     if (sent === UNKNOWN) return updateRun(engine.dir, record.run, { ...provenance, startIntent: intent, note: "waiting: the backend cannot tell whether the bound session is alive" }, now);
     if (sent) return sent;
-  } else {
-    const auth = authorizeAgentCreation(engine, { role: "implementer", ref: record.ref, job: startJob });
-    if (!auth.allowed) return awaitCreationApproval(engine, record, auth, { ...provenance, startIntent: intent });
   }
   const starting = updateRun(engine.dir, record.run, { ...provenance, startIntent: intent }, now);
   return await createAgent(engine, starting, backend, built);
@@ -1091,14 +837,10 @@ async function dispatchTurns(engine, snap, out, extra, open) {
     const d = admit(job, ctx);
     if (!d.ok) {
       out.refused.push({ job, reasons: d.reasons });
-      // A pinned provider the config no longer defines cannot come back by waiting: a stall, and the maintainer's
-      // decision to move the issue to another model (capacity, pauses, holds and quota wait instead).
+      // A pinned provider the config no longer defines cannot come back by waiting: a stall that only a model change
+      // ends (an implementer-handoff decision, stalled.mjs). Capacity, pauses, holds and quota wait instead.
       const gone = b.provider && d.reasons.find((r) => r.startsWith("provider: "));
-      if (gone && !engine.dryRun) {
-        const why = `the pinned provider ${b.provider} cannot be used (${gone.slice("provider: ".length)})`;
-        stallBinding(engine.dir, b.issue, why, now);
-        handoffDecision(engine, b, why, now);
-      }
+      if (gone && !engine.dryRun) stallBinding(engine.dir, b.issue, `the pinned provider ${b.provider} cannot be used (${gone.slice("provider: ".length)})`, now, { ask: "implementer-handoff" });
       continue;
     }
     if (engine.launcher && !engine.dryRun) {
@@ -1109,21 +851,6 @@ async function dispatchTurns(engine, snap, out, extra, open) {
       out.admitted.push({ job, decision: d });
     }
   }
-}
-
-// Recovery step 4: a model change, only on the maintainer's decision (maintainer-only: no agent can answer it). One
-// option per implementer provider the config allows besides the pinned one, and "wait". Answered by route().
-export function handoffDecision(engine, b, why, now = engine.now()) {
-  const targets = roleProviders(engine.config, "implementer").filter((t) => t !== b.provider).slice(0, 8);
-  if (!targets.length) return null;
-  const options = targets.map((t, n) => ({ id: `model-${n + 1}`, label: `Move #${b.issue} to ${t}` }));
-  return requestDecision(engine.dir, {
-    key: `implementer:${b.issue}:handoff`, kind: "implementer-handoff", maintainerOnly: true, notifyOverseer: false,
-    reasonCode: "implementer-handoff", ref: { issue: b.issue, pr: b.pr ?? null },
-    question: `#${b.issue} is pinned to ${b.provider}${b.model ? ` (${b.model})` : ""}, and ${why}. Its next turn goes to a session on the model you choose, which carries the old conversation where the backend can fork it, else reads the issue's state on GitHub.`,
-    options: [...options, { id: "wait", label: `Keep ${b.provider} and wait` }],
-    context: { issue: b.issue, targets: Object.fromEntries(options.map((o, n) => [o.id, targets[n]])) },
-  }, now).decision;
 }
 
 // 4b. Backlog promotion: after fill has started ready PendingPick work, promote eligible Backlog issues to PendingPick
@@ -1364,7 +1091,6 @@ async function tickOnce(engine) {
     }
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
-  result.decisionsMigrated = await step("decision-migration", () => migrateLegacyDecisions(engine.dir, started), []);
   // Grants past their `until` are dropped like expired runtime entries.
   await step("grants-prune", () => engine.store?.pruneGrants?.() ?? [], []);
   // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.
@@ -1427,21 +1153,12 @@ async function tickOnce(engine) {
   }
   result.manualStopped = await step("manual-work", () => stopManualWork(engine, snap, listRuns(engine.dir)), []);
   // 3. Route.
-  const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [], approvedRuns: [] });
+  const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [] });
   // A red CI on a bound PR's head: a ci-fix event for its implementer.
   result.ciRed = await step("ci-red", () => ciRedEvents(engine, snap), []);
   // A maintainer's reply on a stalled issue or its PR: the maintainer's event that lifts the stall.
   result.stallReplies = await step("stall-replies", () => stallReplies(engine, snap), []);
   result.routed = routed.routed;
-  const approvedStarted = [];
-  for (const runId of routed.approvedRuns || []) {
-    const approved = readRun(engine.dir, runId);
-    const backend = approved ? engine.backends?.[approved.backend?.kind] : null;
-    if (approved?.state === "starting" && approved.startIntent && backend) {
-      const launched = await step("approved-create", () => createAgent(engine, approved, backend), null);
-      if (launched) approvedStarted.push({ job: approved.startIntent.job, run: launched.run, state: launched.state });
-    }
-  }
   // The engine merge: an approved, verified, green head is merged and cleaned up (merge.mjs); a refusal goes to the
   // issue's implementer. Not while GitHub is rate limited.
   result.merged = rateLimited ? [] : await step("merge", () => mergeStep(engine, snap), []);
@@ -1466,12 +1183,14 @@ async function tickOnce(engine) {
   const filled = rateLimited
     ? (await step("fill", () => { if (incomingJobs.length) enqueueJobs(engine.dir, incomingJobs, engine.now()); }, null), { started: [], admitted: [], refused: [] })
     : await step("fill", () => fill(engine, incomingJobs, snap), { started: [], admitted: [], refused: [] });
-  result.started = [...approvedStarted, ...filled.started];
+  result.started = filled.started;
   result.admitted = filled.admitted.map((a) => ({ job: a.job, provider: a.decision.provider }));
   result.refused = filled.refused;
   result.dropped = filled.dropped ?? [];
   // 4b. Backlog promotion: promote eligible Backlog issues when PendingPick leaves free implementer capacity and quota.
   result.promoted = rateLimited ? [] : await step("backlog", () => promoteBacklog(engine, snap, filled), []);
+  // Every stall gets its decision (stalled.mjs); a lifted stall's decision is dismissed.
+  result.stallDecisions = await step("stall-decisions", () => openStallDecisions(engine, snap), []);
   // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), dispatch pause notice, GitHub signals.
   const pauseEntry = activeDispatchPause(engine.store);
   const liveCount = listRuns(engine.dir).filter((r) => ACTIVE_STATES.includes(r.state)).length;

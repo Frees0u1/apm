@@ -9,7 +9,7 @@ export const REPORT_MARKER = marker("report");
 export const SUMMARY_MAX = 120;
 
 const MAINTAINER = (what) => ({ next: "maintainer", action: `A run signal: the overseer passes \`needs\` to the maintainer verbatim (${what}); the worker left the issue in Blocked.` });
-const RETRY = { next: "retry", action: "The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request." };
+const RETRY = { next: "retry", action: "The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, the target stalls with a `stalled` decision." };
 const READY = { next: "dispatch", action: "The child issues are ready work: the engine starts them as capacity allows." };
 
 // role -> status -> { next, action }. `next` is fixed by the status; the action is what the engine does with it.
@@ -73,7 +73,7 @@ export function findingErrors(findings) {
 // What the engine does when a report is missing or invalid (workflow/spec/engine.md, "Delivery").
 export const MISSING = {
   resend: { next: "resend", action: "The engine re-asks the agent for its block (at most twice), naming the outbox file." },
-  stuck: { next: "no_report", action: "The run is `no_report`, with the sources checked. An implementer's issue stalls (the same session keeps it, never a new agent); another role is retried within the budget, else a decision request." },
+  stuck: { next: "no_report", action: "The run is `no_report`, with the sources checked. An implementer's issue stalls (the same session keeps it, never a new agent); another role is retried within the budget, else its target stalls with a `stalled` decision." },
 };
 
 const isNum = (v) => v === null || (Number.isInteger(v) && v > 0);

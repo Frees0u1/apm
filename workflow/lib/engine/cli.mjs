@@ -53,9 +53,7 @@ export function formatRun(r, now = Date.now()) {
         const clock = when ? `, resets ${new Date(when).toISOString().slice(11, 16)}` : "";
         return `${q.substate ?? "queued: quota"} (${q.pool}${clock})`;
       })()
-    : r.state === "awaiting_approval"
-      ? `awaiting approval (new agent: ${r.creationApproval?.reasonCode ?? r.note ?? "approval required"})`
-      : r.state;
+    : r.state;
   return `${r.run}  ${target(r)} ${r.role} ${stateText}${res} · ${r.provider || "-"} · ${handle} · attempt ${r.attempt ?? 1} · ${age(r.times?.updated || r.times?.admitted, now)} ago${r.note ? ` · ${r.note}` : ""}`;
 }
 
@@ -107,6 +105,8 @@ export function formatDecisions(dir, { all = false } = {}) {
   if (!ds.length) return all ? "no decision requests" : "no open decision requests";
   return ds.map((d) => (d.status === "open" ? describeDecision(d) : d.status === "dismissed"
     ? `${d.id} dismissed: ${d.dismissed?.reason ?? "resolved"} · ${d.question}`
+    : d.status === "superseded"
+    ? `${d.id} superseded by ${d.supersededBy} · ${d.question}`
     : `${d.id} ${d.status}: ${d.answer?.option}${d.answer?.note ? ` (${d.answer.note})` : ""} by ${d.answer?.by ?? "-"} · ${d.question}`)).join("\n");
 }
 

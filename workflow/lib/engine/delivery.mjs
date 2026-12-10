@@ -158,7 +158,7 @@ export async function collect(engine, runs) {
         ? quotaRejection(r.provider, found.report.failure || found.report.summary, at ?? now, now, r.quotaRecoveries)
         : null;
       if (reportQuota) {
-        suspendRun(engine, r, reportQuota, turn, { autoResume: true });
+        suspendRun(engine, r, reportQuota, turn);
         out.push({ run: r.run, to: "suspended", pool: reportQuota.pool });
         continue;
       }
@@ -171,7 +171,7 @@ export async function collect(engine, runs) {
       quotaRejection(r.provider, r.delivery?.backendError, r.delivery?.idleObservedAt, now, r.quotaRecoveries) ??
       assistantQuotaRejection(r.provider, turn, r, now);
     if (quota) {
-      suspendRun(engine, r, quota, turn, { autoResume: true });
+      suspendRun(engine, r, quota, turn);
       out.push({ run: r.run, to: "suspended", pool: quota.pool });
       continue;
     }

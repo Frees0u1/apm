@@ -346,7 +346,7 @@ test("publisher: target, archive policy, trimming and the bot identity", async (
   assert.equal(typeof e.publisher, "function");
 });
 
-test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and lost, then opens a maintainer-only agent-create decision", async (t) => {
+test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and lost, then run once more with no approval", async (t) => {
   const s = setup(t);
   s.engine.config = { ...config, verifier: { timeoutMinutes: 5 } };
   const r = await verifierRun(s);
@@ -359,8 +359,8 @@ test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and 
   assert.equal(got.state, "lost");
   assert.equal(got.note, "timed out after 5 min");
   assert.equal(s.mem.byRun(r.run).archived, true);
-  assert.equal(got.routed.next, "decision");
-  assert.equal(s.mem.agents.size, 1, "no replacement verifier created without maintainer approval");
+  assert.equal(got.routed.next, "retry");
+  assert.deepEqual(t1.started.map((x) => [x.job.role, x.job.attempt]), [["verifier", 2]], "a fresh verifier run, no approval");
   // Other roles have no such timeout; the default is 20 minutes.
   s.engine.config = config;
   const v2 = await verifierRun(s, "v2");
@@ -484,8 +484,7 @@ test("collect: AGY assistant-turn quota banner with idle status and null backend
   assert.equal(saved.state, "suspended");
   assert.equal(saved.delivery?.asks ?? 0, 0);
   assert.equal(s.mem.sent.length, 0);
-  assert.equal(saved.suspension?.autoResume, true);
-  assert.equal(saved.suspension?.decisionId, undefined);
+  assert.equal(saved.note, "queued: quota on agy:gemini", "a wait in place, no decision");
 });
 
 test("collect: quota-induced failed report is intercepted as suspended rather than published as Blocked (#196)", async (t) => {

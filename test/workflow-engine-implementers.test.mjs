@@ -327,18 +327,30 @@ test("pinned model: a maintainer re-pin moves the next turn to a replacement on 
   assert.deepEqual(readStalls(dir).map((s) => s.key), ["implementer:12"]);
 });
 
-test("decisions: a new-agent answer about an implementer run goes to the issue's binding as the maintainer's event", async (t) => {
-  const { dir, engine } = setup(t, { issues: [issue(12, ["Working"])] });
-  const t1 = await tick(engine);
-  const orphan = t1.orphans?.[0]?.run ?? runs.listRuns(dir, { role: "implementer" })[0].run;
-  const d = decisions.openDecisions(dir).find((x) => x.run === orphan);
-  assert.ok(d, "an orphan asks whether the work goes on");
-  decisions.decide(dir, d.id, "approve-create-agent", { by: "alice", now: engine.now() });
-  const t2 = await tick(engine);
-  const started = t2.started.find((s) => s.job.role === "implementer");
-  assert.ok(started, "the binding's first turn starts");
-  assert.equal(started.job.turn.events[0].source, "maintainer");
-  assert.equal(started.job.approvedDecision, undefined, "no fresh-agent job of its own");
+test("decisions: a stalled implementer gets a stalled decision; the overseer's retry sends the next turn to the same session", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  const agentId = impl.readBinding(dir, 12).agent.agentId;
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "failed", next: "retry", summary: "tests would not run" }));
+  advance(30_000);
+  await tick(engine);
+  assert.match(impl.readBinding(dir, 12).stall.reason, /reported failed/);
+  const [d] = decisions.openDecisions(dir);
+  assert.deepEqual([d.kind, d.target, d.options.map((o) => o.id)], ["stalled", "issue-12", ["retry", "hold"]]);
+  assert.equal(d.maintainerOnly, undefined, "the overseer may answer it");
+  assert.equal(d.facts.original, impl.readBinding(dir, 12).provider + (impl.readBinding(dir, 12).model ? `/${impl.readBinding(dir, 12).model}` : ""));
+  assert.equal(d.facts.proposed, d.facts.original, "retry stays on the pinned model");
+  assert.match(d.facts.quota, /available/);
+  assert.match(d.options[0].effect, /bound session .* takes the next turn/);
+  decisions.decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true });
+  advance(30_000);
+  const t3 = await tick(engine);
+  const turn = t3.started.find((s) => s.job.role === "implementer");
+  assert.ok(turn, "the next turn starts");
+  assert.equal(runs.readRun(dir, turn.run).backend.agentId, agentId, "the same session takes it");
+  const b = impl.readBinding(dir, 12);
+  assert.equal(b.stall, null);
+  assert.deepEqual(readStalls(dir), []);
   assert.equal(decisions.readDecision(dir, d.id).status, "applied");
 });
 

@@ -29,14 +29,19 @@ If preflight shows a failure, tell the maintainer to run the apm-setup skill; do
 
 ## 2. Decision requests
 
-A brief looks like `Decision d-17: <question> Options: A retry, B ask the maintainer. Answer with apm-flow decide d-17 <A|B> [--note ...]`. The engine asks only when a rule cannot settle it: a run lost or without a report past its retry budget, a failed start, a verifier that keeps failing.
+A brief looks like `Decision d-17 (stalled, #12 (PR #144)): <question> Facts: original model ...; proposed model ...; quota now: .... Options: retry (Retry): <effect> | hold (Hold): <effect>. Answer with apm-flow decide d-17 <retry|hold> [--note ...]`. The engine asks only when work stalls: a loop past its budget, a run lost or without a report past its retry, a merge that keeps failing, an orphan, a long quota wait. There are two kinds:
+
+- **stalled** (`retry` or `hold`): yours to answer. `retry` gives the same work one more go as its effect says; `hold` parks it.
+- **implementer-handoff** (`model-<n>` or `wait`): the maintainer's only; an answer from you is refused. Recommend one with `apm-flow decide recommend <id> <option> --why "<one line>"` and tell the maintainer; the board shows your recommendation as the primary button.
+
+A newer decision on the same target replaces the older one (`superseded`); answer the open one. A `needs-user` report is not a decision: pass it to the maintainer.
 
 1. Read the rules in force (the brief lists them; `apm-flow rules ls`). A rule that settles it decides it.
 2. Check the facts with cheap commands: `apm-flow engine runs`, `apm-flow status`, the issue and its maintainer comments (`gh api repos/{owner}/{repo}/issues/<n>/comments --paginate`). Maintainer comments outrank the issue body.
 3. Answer: `apm-flow decide <id> <option> --note "<why, in one line>"`. The engine applies it on its next tick.
 4. When neither the rules nor the facts settle it, ask the maintainer in one short question and answer with what they say. A standing preference they state goes into a rule (section 3).
 
-Before you end a turn, run `apm-flow overseer checkpoint`. It fails while any decision is unanswered: answer each, or tell the maintainer which one waits for them.
+Before you end a turn, run `apm-flow overseer checkpoint`. It fails while any decision is unanswered: answer each, or tell the maintainer which one waits for them (every maintainer-only decision, with your recommendation).
 
 ## 3. The maintainer's instructions
 

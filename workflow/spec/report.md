@@ -69,21 +69,21 @@ The engine applies this table to each collected report once. It is generated fro
 | verifier | `pass` | maintainer | The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval. Once the maintainer approves that head and its checks are green, the engine merges it (workflow/spec/merge.md). |
 | verifier | `fail` | implementer | The publisher posts the report on the PR and sets `Verdict:Fail`; the engine sends a revise turn about the checked head to the issue's bound implementer session, which fixes every blocking item and nit in that report. |
 | verifier | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (the verdict needs a decision); the worker left the issue in Blocked. |
-| verifier | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
+| verifier | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, the target stalls with a `stalled` decision. |
 | planner | `planned` | dispatch | The publisher posts the plan on the issue (`<!-- apm:plan -->`) and sets its Size label; the plan gate then lets an implementer start on it. A plan of the largest size is a tracker: its child issues are ready work, and no implementer starts on the parent. |
 | planner | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (scope decision); the worker left the issue in Blocked. |
-| planner | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
+| planner | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, the target stalls with a `stalled` decision. |
 | reviewer | `reviewed` | review | The engine records the findings; once every reviewer the plan asked for has reported on the PR's first head (or the maintainer approved the current head), it sends all findings in one review-fix turn to the issue's bound implementer, which addresses every one. Until then no verifier starts. |
 | reviewer | `failed` | review | The engine starts the reviewer once more on another provider; failing again, the review is missing: a stall until the maintainer approves the current head, which skips it. |
 | setup | `ready` | none | Nothing: the engine goes on. |
 | setup | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim. |
 | setup | `failed` | maintainer | A run signal: setup failed, with the summary, for the maintainer. |
 | any | missing or invalid block, first time | resend | The engine re-asks the agent for its block (at most twice), naming the outbox file. |
-| any | missing or invalid block, second time | no_report | The run is `no_report`, with the sources checked. An implementer's issue stalls (the same session keeps it, never a new agent); another role is retried within the budget, else a decision request. |
+| any | missing or invalid block, second time | no_report | The run is `no_report`, with the sources checked. An implementer's issue stalls (the same session keeps it, never a new agent); another role is retried within the budget, else its target stalls with a `stalled` decision. |
 
 "The worker left the issue in Blocked": when an implementer or planner stopped before moving it (for example before claiming it), the publisher moves the open issue to `Blocked` ([engine.md](engine.md#delivery), the publisher).
 
-Any doubt about the quality of a result is not in the table on purpose: the verifier judges, and its report is routed like any other. A situation no rule settles becomes a decision request for the overseer ([engine.md](engine.md#decision-requests)).
+Any doubt about the quality of a result is not in the table on purpose: the verifier judges, and its report is routed like any other. A stall becomes a decision request for the overseer or the maintainer ([engine.md](engine.md#decision-requests)).
 
 ## The overseer's boundary
 

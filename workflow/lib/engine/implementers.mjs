@@ -196,7 +196,7 @@ export function requeueTurn(dir, run, reason, now = Date.now()) {
     }
     return b;
   }, now);
-  if (stalled) recordStall(dir, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, reason: stalled }, now);
+  if (stalled) recordStall(dir, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, provider: b.provider ?? null, model: b.model ?? null, reason: stalled }, now);
   return b;
 }
 
@@ -279,13 +279,28 @@ export function markSplit(dir, issue, pr = null, now = Date.now()) {
 }
 
 // Stalls the binding (no turn is sent until the maintainer's next event) and records the fact in stalls.json.
-export function stallBinding(dir, issue, reason, now = Date.now()) {
+// `ask: "implementer-handoff"`: only a model change ends this stall (stalled.mjs asks for one).
+export function stallBinding(dir, issue, reason, now = Date.now(), { ask = null } = {}) {
   const b = editBinding(dir, issue, (b) => {
     b.stall = { reason, at: new Date(now).toISOString() };
     remember(b, "stall", now, { reason });
     return b;
   }, now);
-  recordStall(dir, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, reason }, now);
+  recordStall(dir, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, provider: b.provider ?? null, model: b.model ?? null, reason, ask }, now);
+  return b;
+}
+
+// Lifts the binding's stall on a `retry` answer to its stalled decision (stalled.mjs): the budgets start over, as on a
+// maintainer's event. Returns the binding, or null when it was not stalled.
+export function unstallBinding(dir, issue, by, now = Date.now()) {
+  const b = editBinding(dir, issue, (b, cur) => {
+    if (!cur || !b.stall) return null;
+    remember(b, "unstall", now, { by, reason: b.stall.reason });
+    b.stall = null;
+    b.counts = emptyCounts();
+    return b;
+  }, now);
+  clearStall(dir, stallKey(issue), now, `retry by ${by}`);
   return b;
 }
 

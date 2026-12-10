@@ -32,7 +32,7 @@ import { postEvent, readBinding, unbind } from "./implementers.mjs";
 import { listRuns, ownsTarget, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 import { CHECKS_GRACE_MS, ciState, isRateLimitError, readSnapshot } from "./snapshot.mjs";
-import { recordStall } from "./stalls.mjs";
+import { clearStall, recordStall } from "./stalls.mjs";
 import { appendEvent, locked, readEvents, readJson, writeJson } from "./store.mjs";
 
 export const MERGES = "merges.json";
@@ -49,6 +49,12 @@ const firstLine = (e) => String(e?.message || e).split("\n")[0];
 const file = (dir) => path.join(dir, MERGES);
 export const readMerges = (dir) => readJson(file(dir), { v: 1, prs: {} }).prs || {};
 export const readMerge = (dir, pr) => readMerges(dir)[String(pr)] ?? null;
+export const mergeStallKey = (pr) => `merge:${pr}`;
+// A `retry` answer to a merge stall (stalled.mjs): the back-off starts over and the next tick may merge again.
+export function retryMerge(dir, pr, by, now = Date.now()) {
+  editMerge(dir, pr, (r) => (r ? { ...r, attempts: 0, until: null } : null));
+  return clearStall(dir, mergeStallKey(pr), now, `retry by ${by}`);
+}
 // Edits one PR's record under the mutex: fn(record | null) returns the next record, or null to remove it.
 export function editMerge(dir, pr, fn) {
   return locked(dir, MUTEX, () => {
@@ -326,7 +332,7 @@ async function failed(engine, gh, rec, error) {
     const attempts = (rec.attempts ?? 0) + 1;
     const until = new Date(now + Math.min(BACKOFF_MAX_MS, 60_000 * 2 ** (attempts - 1))).toISOString();
     editMerge(engine.dir, rec.pr, (r) => ({ ...(r ?? rec), state: "waiting", attempts, until, error: firstLine(raw) }));
-    if (attempts === MERGE_ATTEMPTS) recordStall(engine.dir, { key: `merge:${rec.pr}`, kind: "merge", issue: rec.issue ?? null, pr: rec.pr, reason: `the merge of PR #${rec.pr} failed ${attempts} times in a row: ${firstLine(raw)}` }, now);
+    if (attempts === MERGE_ATTEMPTS) recordStall(engine.dir, { key: mergeStallKey(rec.pr), kind: "merge", issue: rec.issue ?? null, pr: rec.pr, reason: `the merge of PR #${rec.pr} failed ${attempts} times in a row: ${firstLine(raw)}` }, now);
     return { pr: rec.pr, state: "waiting", attempts, until, error: firstLine(raw) };
   }
   editMerge(engine.dir, rec.pr, (r) => ({ ...(r ?? rec), state: "refused", error: raw, at: new Date(now).toISOString() }));

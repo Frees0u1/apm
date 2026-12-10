@@ -220,7 +220,11 @@ Work
                                             plan gate for a new implementer, provider policy), in one place, and the provider, model, thinking and permission
                                             it would get; starts nothing. Exit 0 admitted, 3 refused
   decide <id> <option> [--note <text>] [--by <login>]
-                                            answer an engine decision request (the overseer or the maintainer)
+                                            answer an engine decision request (stalled: the overseer or the
+                                            maintainer; implementer-handoff: the maintainer only)
+  decide recommend <id> <option> --why <text>
+                                            store the overseer's recommendation on an open decision (shown in the
+                                            brief and on the board; it answers nothing)
   decide list [--all] [--json]              open decision requests (--all: answered ones too)
   engine tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json]
                                             one engine pass: refresh the GitHub snapshot (one GraphQL query; skipped
@@ -381,6 +385,7 @@ const FLAGS = {
   admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
   decide: { "--note": true, "--by": true },
   "decide list": { "--all": false, "--json": false },
+  "decide recommend": { "--why": true, "--by": true },
   engine: { "--json": false },
   "pr-assets push": { "--agent": true },
   "engine broker": { "--paseo": false, "--agent": true, "--json": false },
@@ -1470,7 +1475,7 @@ async function main() {
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
       const runs = listEngineRuns(dir);
-      const live = runs.filter((r) => ACTIVE_STATES.includes(r.state) || r.state === "suspended" || r.state === "awaiting_approval");
+      const live = runs.filter((r) => ACTIVE_STATES.includes(r.state) || r.state === "suspended");
       const attention = attentionRuns(runs);
       const store = configStore(config.root);
       const gates = runtimeGates(store);
@@ -1580,12 +1585,24 @@ async function main() {
         if (flag("--json")) return console.log(JSON.stringify(all ? engineDecisions.allDecisions(dir) : engineDecisions.openDecisions(dir), null, 2));
         return console.log(formatDecisions(dir, { all }));
       }
-      const note = option("--note", null);
-      const [id, choice] = positional(1);
-      if (!id || !choice) fail("decide <id> <option> [--note <text>] | decide list [--all] [--json]");
       const fromAgent = Boolean(process.env.PASEO_AGENT_ID);
       // Who answered: the overseer agent inside Paseo, else the person at the shell.
       const by = option("--by", fromAgent ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
+      if (sub === "recommend") {
+        const [id, choice] = positional(2);
+        const why = option("--why", null);
+        if (!id || !choice || !why) fail("decide recommend <id> <option> --why <text>");
+        try {
+          const d = engineDecisions.recommend(dir, id, choice, { why, by });
+          return console.log(`${d.id}: recommended ${d.recommendation.option}; ${d.maintainerOnly ? "the maintainer confirms it" : "answer it with apm-flow decide"}`);
+        } catch (e) {
+          if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "NO_WHY"].includes(e.code)) fail(e.message);
+          throw e;
+        }
+      }
+      const note = option("--note", null);
+      const [id, choice] = positional(1);
+      if (!id || !choice) fail("decide <id> <option> [--note <text>] | decide recommend <id> <option> --why <text> | decide list [--all] [--json]");
       const existing = engineDecisions.readDecision(dir, id);
       if (existing?.maintainerOnly) {
         if (fromAgent) fail(`decision ${id} is maintainer-only and cannot be answered from an agent session`);

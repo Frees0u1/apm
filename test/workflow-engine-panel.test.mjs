@@ -9,7 +9,7 @@ import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { kitDefaults } from "../shared/config-schema.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cancelRun, retryRun } from "../workflow/lib/engine/control.mjs";
-import { requestDecision } from "../workflow/lib/engine/decisions.mjs";
+import { recommend, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { USAGE, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
 import { answerPermission, brokerRequests } from "../workflow/lib/engine/permissions.mjs";
@@ -117,7 +117,8 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   start({ issue: 1, role: "implementer" });
   const lost = start({ issue: 2, role: "implementer" });
   transition(dir, lost.run, "lost", { note: "backend gone" }, T0);
-  requestDecision(dir, { key: "k1", question: "Retry the lander?", options: [{ id: "A", label: "retry" }, { id: "B", label: "drop" }], ref: { pr: 137 } }, T0);
+  requestDecision(dir, { kind: "stalled", key: "k1", question: "PR #137 stalled.", facts: { original: "codex", proposed: null, quota: "codex available" }, options: [{ id: "retry", label: "Retry the merge", effect: "the back-off starts over" }, { id: "hold", label: "Hold PR #137", effect: "a runtime hold" }], ref: { pr: 137 } }, T0);
+  recommend(dir, "d-1", "retry", { why: "GitHub is back", by: "overseer:1", now: T0 });
   tick(0);
   const p = panelState({ config, dir, store, now: T0 + 1000 });
   assert.equal(p.stale, false);
@@ -126,7 +127,12 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   assert.deepEqual(p.profile, { name: "fast", overrides: 1 });
   // The rule expired 5 minutes ago is still shown (struck through on the board); the hour-old one is gone.
   assert.deepEqual(p.runtime.map((e) => [e.kind, e.expired]), [["override", false], ["rule", true]]);
-  assert.equal(p.decisions[0].id, "d-1");
+  assert.deepEqual(p.decisions, [{
+    id: "d-1", kind: "stalled", question: "PR #137 stalled.", facts: { original: "codex", proposed: null, quota: "codex available" },
+    options: [{ id: "retry", label: "Retry the merge", effect: "the back-off starts over" }, { id: "hold", label: "Hold PR #137", effect: "a runtime hold" }],
+    ref: { pr: 137 }, run: null, at: new Date(T0).toISOString(), agentId: null, maintainerOnly: false,
+    recommendation: { option: "retry", why: "GitHub is back", by: "overseer:1", at: p.decisions[0].recommendation.at },
+  }]);
   assert.equal(p.attention, 1);
   assert.deepEqual(p.capacity.find((c) => c.role === "implementer"), { role: "implementer", active: 1, max: 3 });
   assert.deepEqual(p.runs.map((r) => r.state).sort(), ["lost", "running"]);

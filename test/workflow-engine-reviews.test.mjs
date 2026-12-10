@@ -9,6 +9,8 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { verifierHold } from "../workflow/lib/engine/delivery.mjs";
 import { bindAgent, readBinding } from "../workflow/lib/engine/implementers.mjs";
 import { pickProvider, readReview, reviewGate, reviewStep, reviewSummary } from "../workflow/lib/engine/reviews.mjs";
+import { decide, readDecision } from "../workflow/lib/engine/decisions.mjs";
+import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
 import { planItem, PLAN } from "./plan-helper.mjs";
 
@@ -77,6 +79,21 @@ test("reviewers: a failed reviewer is started once more on another provider, the
   assert.equal(readReview(dir, 30).slots[0].status, "missing");
   assert.match(readStalls(dir).find((s) => s.kind === "reviewer").reason, /did not report after 2 attempts/);
   assert.match(reviewGate(dir, 30, 12), /waiting for 1 of 1 reviewer \(missing\)/);
+  // The stall's decision: a retry starts the missing reviewer again, with a cause of its own and two more attempts.
+  const opened = openStallDecisions(engine, snap());
+  assert.equal(opened.length, 1);
+  const d = readDecision(dir, opened[0]);
+  assert.deepEqual([d.kind, d.target, d.options.map((o) => o.label)], ["stalled", "pr-30", ["Retry the missing reviewers", "Hold PR #30"]]);
+  assert.equal(d.facts.original, "claude");
+  decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true });
+  assert.deepEqual(applyDecision(engine, readDecision(dir, d.id), { authorized: false }), []);
+  assert.deepEqual(readStalls(dir), []);
+  const runs = [run(j1, "no_report"), run(j2, "failed")];
+  const [j3] = (await reviewStep(engine, snap(), runs)).jobs;
+  assert.deepEqual([j3.attempt, j3.cause], [3, "review:pr-30:0:2"]);
+  const [j4] = (await reviewStep(engine, snap(), [...runs, run(j3, "lost")])).jobs;
+  assert.equal(j4.attempt, 4, "the retry has two attempts of its own");
+  assert.deepEqual((await reviewStep(engine, snap(), [...runs, run(j3, "lost"), run(j4, "lost")])).stalled, [30]);
 });
 
 test("reviewers: the maintainer's approval of the current head skips the open reviewers and lifts the stall", async (t) => {

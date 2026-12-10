@@ -125,7 +125,7 @@ export function invariant(unit, role, ctx = {}) {
       if (/\bgh\b[^\n]*\bpr\s+merge\b/.test(t) || /pulls\/\d+\/merge\b/.test(t) || /\bapm-flow(?:\.mjs)?\s+merge\b/.test(t)) return "merge-engine-only";
       if (/\bpaseo\s+(?:agent|agents|workspace|workspaces|daemon)\b/.test(t)) return "paseo-control";
       if (/\bapm-flow(?:\.mjs)?\b[^\n]*\b(?:permissions\s+(?:grant|revoke|run)|runtime\s+allow|engine\s+(?:permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)\b/.test(t)) return "privilege-escalation";
-      if (/\bapm-flow(?:\.mjs)?\b[^\n]*\bdecide\s+\S+\s+(?:restart|approve-create-agent|approve-create-overseer|update-resume|handoff|start-fresh|cancel-requeue|cancel-stop|overseer-diagnose)\b/i.test(t)) return "maintainer-only-decision";
+      if (/\bapm-flow(?:\.mjs)?\b[^\n]*\bdecide\s+\S+\s+(?:model-\d+|wait)\b/i.test(t)) return "maintainer-only-decision";
       if (/\bgh\s+api\b/.test(t) && (/\s(?:-X|--method)\s*DELETE\b/i.test(t) ||
           (/\s(?:-X|--method)\s*(?!GET\b)\S+|\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(t) && GH_ADMIN_PATH.test(t)))) return "gh-admin-api";
     }
@@ -143,7 +143,7 @@ export function invariant(unit, role, ctx = {}) {
       }
       if ((words[0] === "apm-flow" || (words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || "")))) {
         const sub = words.slice(words[0] === "node" ? 2 : 1);
-        if (sub[0] === "decide" && /^(restart|approve-create-agent|approve-create-overseer|update-resume|handoff|start-fresh|cancel-requeue|cancel-stop|overseer-diagnose)$/i.test(sub[2] || "")) {
+        if (sub[0] === "decide" && /^(model-\d+|wait)$/i.test(sub[2] || "")) {
           return "maintainer-only-decision";
         }
       }

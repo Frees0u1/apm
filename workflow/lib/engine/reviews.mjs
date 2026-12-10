@@ -11,7 +11,7 @@
 //
 // State: reviews/pr-<n>.json
 //   { v: 1, pr, issue, h0, at, planned, why, sent, released: { by, at } | null,
-//     slots: [{ i, focus, paths, status: pending|running|returned|missing|skipped, attempts, providers: [], run, findings, summary, by }] }
+//     slots: [{ i, focus, paths, status: pending|running|returned|missing|skipped, attempts, budget?, providers: [], run, findings, summary, by }] }
 import fs from "node:fs";
 import path from "node:path";
 import { extractPlan, latestPlanItem, planOptions } from "../plan.mjs";
@@ -25,7 +25,7 @@ import { appendEvent, readJson, readRecords, writeJson } from "./store.mjs";
 
 export const REVIEWS = "reviews";
 export const REVIEWER_ATTEMPTS = 2;
-const LIVE = ["queued", "starting", "running", "waiting", "ended", "suspended", "awaiting_approval"];
+const LIVE = ["queued", "starting", "running", "waiting", "ended", "suspended"];
 const GONE = ["failed", "lost", "no_report", "cancelled"];
 const DONE_SLOT = ["returned", "skipped"];
 
@@ -38,6 +38,18 @@ function writeReview(dir, rec) {
   return rec;
 }
 export const stallKeyOf = (pr) => `reviewer:pr-${pr}`;
+
+// A `retry` answer to a reviewer stall (stalled.mjs): every missing reviewer starts again, with REVIEWER_ATTEMPTS more
+// attempts (its attempt count goes on, so each new run has a cause of its own).
+export function retryReviewers(dir, pr, by, now = Date.now()) {
+  const rec = readReview(dir, pr);
+  if (!rec) return 0;
+  const missing = rec.slots.filter((s) => s.status === "missing");
+  for (const slot of missing) Object.assign(slot, { status: "pending", budget: slot.attempts + REVIEWER_ATTEMPTS, run: null });
+  if (missing.length) writeReview(dir, rec);
+  clearStall(dir, stallKeyOf(pr), now, `retry by ${by}`);
+  return missing.length;
+}
 const causeOf = (pr, slot) => `review:pr-${pr}:${slot.i}:${slot.attempts}`;
 
 // The plan's reviewers for the issue: the newest trusted plan, valid by its own rules. A plan made stale by a later
@@ -146,10 +158,10 @@ export async function reviewStep(engine, snap, runs = listRuns(engine.dir)) {
           changed = true;
         } else if ((res && res.status === "failed" && ["reported", "published", "recorded"].includes(run.state)) || GONE.includes(run.state)) {
           slot.attempts += 1;
-          slot.status = slot.attempts >= REVIEWER_ATTEMPTS ? "missing" : "pending";
+          slot.status = slot.attempts >= (slot.budget ?? REVIEWER_ATTEMPTS) ? "missing" : "pending";
           changed = true;
           if (slot.status === "missing") {
-            recordStall(dir, { key: stallKeyOf(rec.pr), kind: "reviewer", issue: rec.issue, pr: rec.pr, reason: `reviewer "${slot.focus}" did not report after ${REVIEWER_ATTEMPTS} attempts (${slot.providers.join(", ")}); approve the current head to skip it` }, now);
+            recordStall(dir, { key: stallKeyOf(rec.pr), kind: "reviewer", issue: rec.issue, pr: rec.pr, run: run.run, provider: slot.providers.at(-1) ?? null, model: run.model ?? null, reason: `reviewer "${slot.focus}" did not report after ${REVIEWER_ATTEMPTS} attempts (${slot.providers.join(", ")}); approve the current head to skip it` }, now);
             out.stalled.push(rec.pr);
           }
         } else if (!LIVE.includes(run.state) && !res) continue;

@@ -544,7 +544,7 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
   // Blocked: Answer when blocker comment, decision, or permission waits; otherwise Ready.
   const blocker = { body: "**Needed**\nChoose A or B", author: "apm-bot", createdAt: "2026-12-06T11:00:00Z", url: "https://github.com/acme/widgets/issues/191#issuecomment-1" };
   assert.deepEqual(issuePrimaryAction(issue("Blocked", { blocker }), K, engine()), { kind: "answer", label: "Answer", target: "blocked" });
-  const decisionInbox: Inbox = { ...emptyInbox, decisions: [{ id: "d1", question: "Split?", options: [{ id: "A", label: "Yes" }], ref: { issue: 191 }, run: "r1", at: "2026-12-06T11:00:00Z" }] };
+  const decisionInbox: Inbox = { ...emptyInbox, decisions: [{ id: "d1", kind: "stalled", question: "Split?", facts: null, options: [{ id: "retry", label: "Retry", effect: "runs again" }], ref: { issue: 191 }, run: "r1", at: "2026-12-06T11:00:00Z", maintainerOnly: false, recommendation: null }] };
   assert.deepEqual(issuePrimaryAction(issue("Blocked"), K, engine({ inbox: decisionInbox })), { kind: "answer", label: "Answer", target: "apm" });
   const permInbox: Inbox = { ...emptyInbox, permissions: [{ run: "r1", request: "req1", role: "implementer", provider: "claude", model: null, ref: { issue: 191 }, agentId: "a1", subject: "git push", rule: "ask", pattern: null, at: "2026-12-06T11:00:00Z" }] };
   assert.deepEqual(issuePrimaryAction(issue("Blocked"), K, engine({ inbox: permInbox })), { kind: "answer", label: "Answer", target: "apm" });

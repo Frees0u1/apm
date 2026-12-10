@@ -290,7 +290,10 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   assert.equal(ask("overseer", bash("paseo agent list")).rule, "invariant:paseo-control");
   assert.equal(ask("implementer", bash("cat ~/.paseo/config.json")).rule, "invariant:credentials");
   assert.equal(ask("overseer", bash("apm-flow runtime allow foo")).rule, "invariant:privilege-escalation");
-  assert.equal(ask("overseer", bash("apm-flow decide d-1 approve-create-agent")).rule, "invariant:maintainer-only-decision");
+  assert.equal(ask("overseer", bash("apm-flow decide d-1 model-1")).rule, "invariant:maintainer-only-decision");
+  assert.equal(ask("overseer", bash("apm-flow decide d-1 wait")).rule, "invariant:maintainer-only-decision");
+  assert.notEqual(ask("overseer", bash("apm-flow decide d-1 retry")).rule, "invariant:maintainer-only-decision", "a stalled decision is the overseer's to answer");
+  assert.notEqual(ask("overseer", bash("apm-flow decide recommend d-1 model-1 --why quota")).rule, "invariant:maintainer-only-decision", "a recommendation answers nothing");
   assert.equal(ask("implementer", bash("gh api -X DELETE repos/a/b/releases/1")).rule, "invariant:gh-admin-api");
   // The engine closes a merged PR's issue; a draft becomes ready only by the maintainer.
   for (const role of ["implementer", "planner", "overseer"]) assert.equal(ask(role, bash("gh issue close 12")).rule, "invariant:issue-close-engine-only", role);
@@ -298,7 +301,7 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   // Tier 0 sees through full paths: a pathed gh, paseo, apm-flow or git cannot merge, escalate, self-approve,
   // or push to the default branch.
   assert.equal(ask("implementer", bash("/usr/bin/gh pr merge 5")).rule, "invariant:merge-engine-only");
-  assert.equal(ask("overseer", bash("./bin/apm-flow.mjs decide d-1 approve-create-agent")).rule, "invariant:maintainer-only-decision");
+  assert.equal(ask("overseer", bash("./bin/apm-flow.mjs decide d-1 model-2")).rule, "invariant:maintainer-only-decision");
   assert.equal(ask("overseer", bash("/usr/local/bin/paseo agent create")).rule, "invariant:paseo-control");
   assert.equal(ask("implementer", bash("/usr/bin/git push origin main")).rule, "invariant:push-default-branch");
   // Mutating gh api cannot write secrets, trigger workflows, merge, or touch environments, deployments or keys.

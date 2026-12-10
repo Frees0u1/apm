@@ -8,7 +8,10 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
-import { approvalOf, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges } from "../workflow/lib/engine/merge.mjs";
+import { decide, readDecision } from "../workflow/lib/engine/decisions.mjs";
+import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges } from "../workflow/lib/engine/merge.mjs";
+import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
+import { readStalls } from "../workflow/lib/engine/stalls.mjs";
 import { CHECKS_GRACE_MS, ciState, markHeadsSeen } from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { ciRedEvents } from "../workflow/lib/engine/tick.mjs";
@@ -231,6 +234,35 @@ test("merge step: a rate limit backs off, a moved head drops the intent, a merge
   const [lo] = await mergeStep(l.engine, snapOf([prOf()]));
   assert.equal(lo.state, "merged");
   assert.equal(readEvents(l.dir, { kind: "merged" })[0].sha, "d".repeat(40));
+});
+
+test("merge step: past MERGE_ATTEMPTS the merge stalls with a stalled decision; retry starts the back-off over", async (t) => {
+  const gh = fakeGh({ fail: "HTTP 502: Bad Gateway (timeout)" });
+  const { dir, engine, advance } = engineFor(t, gh);
+  for (let i = 0; i < MERGE_ATTEMPTS; i++) {
+    await mergeStep(engine, snapOf([prOf()]));
+    advance(60 * 60_000);
+  }
+  assert.equal(readMerge(dir, 30).attempts, MERGE_ATTEMPTS);
+  assert.deepEqual(readStalls(dir).map((x) => [x.key, x.kind]), [["merge:30", "merge"]]);
+  const [id] = openStallDecisions(engine, snapOf([prOf()]));
+  const d = readDecision(dir, id);
+  assert.deepEqual([d.kind, d.target, d.facts.original, d.facts.quota], ["stalled", "pr-30", null, "not involved"]);
+  assert.match(d.options[0].effect, /merge back-off starts over/);
+  decide(dir, id, "retry", { by: "alice" });
+  applyDecision(engine, readDecision(dir, id), { authorized: true });
+  assert.deepEqual([readMerge(dir, 30).attempts, readMerge(dir, 30).until], [0, null]);
+  assert.deepEqual(readStalls(dir), []);
+  // A stall whose PR closed is cleared, and its open decision dismissed.
+  await mergeStep(engine, snapOf([prOf()]));
+  for (let i = 1; i < MERGE_ATTEMPTS; i++) {
+    advance(60 * 60_000);
+    await mergeStep(engine, snapOf([prOf()]));
+  }
+  const [again] = openStallDecisions(engine, snapOf([prOf()]));
+  openStallDecisions(engine, snapOf([]));
+  assert.deepEqual(readStalls(dir), []);
+  assert.equal(readDecision(dir, again).status, "dismissed");
 });
 
 test("apm-flow merge: the same gate on a live read; not-ready names why", async (t) => {

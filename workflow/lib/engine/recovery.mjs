@@ -2,14 +2,14 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { compile } from "../policy.mjs";
-import { parseTarget, roleProviders } from "../providers.mjs";
+import { parseTarget } from "../providers.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
+import { durationMs } from "./asktimeout.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { readUsage, usageProviderStatus } from "./quota.mjs";
-import { hasHandle, isActive, isTerminal, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
-import { answeredDecisions, dismissRunQuotaDecisions, requestDecision } from "./decisions.mjs";
-import { requeueTurn, stallBinding } from "./implementers.mjs";
+import { hasHandle, isActive, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
+import { requeueTurn } from "./implementers.mjs";
+import { clearStall, readStalls, recordStall } from "./stalls.mjs";
 import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
 
 const AGY_LIMIT = /(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.)?/i;
@@ -254,7 +254,7 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
     if (r.state === "reported" || r.state === "published") {
       transition(engine.dir, r.run, "cancelled", { note: `cancelled: quota-failed report on ${quota.pool} (reconciled); work requeued` }, now);
       requeueStoppedRuns(engine.dir, [stoppedSnapshot(r)], { by: "engine", now });
-      dismissRunQuotaDecisions(engine.dir, r.run, "ignored-reconciled-quota", now, [`run:${r.run}:quota:`]);
+      liftRunStalls(engine.dir, r, now);
       appendEvent(engine.dir, { kind: "run.quota_reconciled", run: r.run, pool: quota.pool, requeued: true }, now);
       out.push({ run: r.run, pool: quota.pool });
       continue;
@@ -277,9 +277,9 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
       note: `queued: quota on ${quota.pool} (reconciled)`,
       quotaReconciledAt: atIso,
       providerSessionKey: r.providerSessionKey ?? agent.sessionKey ?? null,
-      suspension: { ...quota, failedTurn: turn?.id ?? turn?.at ?? null, intent: null, autoResume: true },
+      suspension: { ...quota, failedTurn: turn?.id ?? turn?.at ?? null, intent: null },
     }, now);
-    dismissRunQuotaDecisions(engine.dir, r.run, "ignored-reconciled-quota", now, [`run:${r.run}:no_report`, `run:${r.run}:failed`, `run:${r.run}:quota:`]);
+    liftRunStalls(engine.dir, r, now);
     appendEvent(engine.dir, { kind: "run.quota_reconciled", run: r.run, pool: quota.pool }, now);
     out.push({ run: r.run, pool: quota.pool });
   }
@@ -302,209 +302,121 @@ export function queueReasonOf(run) {
   };
 }
 
-export function suspendRun(engine, run, rejection, turn, { autoResume = true } = {}) {
+// A run that turns out to have been a quota rejection waits in place again: the stall its end recorded is lifted.
+function liftRunStalls(dir, r, now) {
+  for (const st of readStalls(dir).filter((x) => x.run === r.run)) clearStall(dir, st.key, now, "a quota wait, not a failure");
+}
+
+// Quota is a wait in place (docs/architecture-v3 section 9): the run is suspended and resumes by itself once the pool
+// has quota again. Past `quota.handoffAfter` the wait is also a stall fact (resumeSuspended), never a decision by itself.
+export function suspendRun(engine, run, rejection, turn) {
   const now = engine.now();
   recordQuotaRejection(engine.dir, rejection, now);
-  const suspension = { ...rejection, observedAt: new Date(now).toISOString(), failedTurn: turn?.id ?? turn?.at ?? null, intent: null, autoResume };
+  const suspension = { ...rejection, observedAt: new Date(now).toISOString(), failedTurn: turn?.id ?? turn?.at ?? null, intent: null };
   const queueReason = queueReasonOf({ state: "suspended", provider: run.provider, times: run.times, suspension });
-  const next = transition(engine.dir, run.run, "suspended", {
-    note: autoResume ? `queued: quota on ${rejection.pool}` : `provider quota rejected on ${rejection.pool}; waiting for your decision`,
-    suspension,
-    queueReason,
-  }, now);
-  appendEvent(engine.dir, { kind: "run.suspended", run: run.run, pool: rejection.pool, autoResume }, now);
-  return autoResume ? next : ensureQuotaDecision(engine, next, now);
+  const next = transition(engine.dir, run.run, "suspended", { note: `queued: quota on ${rejection.pool}`, suspension, queueReason }, now);
+  appendEvent(engine.dir, { kind: "run.suspended", run: run.run, pool: rejection.pool }, now);
+  return next;
 }
 
-// The settled action vocabulary for suspended-run decisions (issue #272): Resume, Update & resume, Handoff,
-// Start fresh, Cancel and requeue/stop, and the overseer-diagnosis fallback on every case. No bare "Cancel",
-// no Hold button: doing nothing is the parked state, and exactly one decision per run and cause stays open.
-export const SUSPENDED_OPTIONS = [
-  { id: "resume-original", label: "Resume" },
-  { id: "update-resume", label: "Update & resume" },
-  { id: "handoff", label: "Handoff" },
-  { id: "overseer-diagnose", label: "Ask overseer to diagnose" },
-];
-export const UNRECOVERABLE_OPTIONS = [
-  { id: "handoff", label: "Handoff" },
-  { id: "start-fresh", label: "Start fresh" },
-  { id: "cancel-requeue", label: "Cancel and requeue" },
-  { id: "cancel-stop", label: "Cancel and stop" },
-  { id: "overseer-diagnose", label: "Ask overseer to diagnose" },
-];
+export const DEFAULT_HANDOFF_AFTER = "2h";
 
-export function ensureQuotaDecision(engine, run, now = engine.now()) {
-  if (run.state !== "suspended" || !run.suspension || run.suspension.decisionId) return run;
-  const hold = run.suspension;
-  const choice = hold.choiceAttempts ?? 0;
-  const unrecoverable = Boolean(hold.resumeUnavailable);
-  const { decision } = requestDecision(engine.dir, {
-    key: `run:${run.run}:quota:${hold.failures}:choice:${choice}`,
-    ...(unrecoverable ? { kind: "agent-create", maintainerOnly: true, priorAgentId: run.backend?.agentId ?? null, reasonCode: "unrecoverable-session" } : {}),
-    question: `${run.role} for ${run.ref?.pr ? `PR #${run.ref.pr}` : `#${run.ref?.issue ?? run.run}`} was rejected because ${hold.pool} quota is exhausted.${hold.resumeUnavailable ? ` ${hold.resumeUnavailable}` : ""} Original model: ${run.provider ?? "?"}/${run.model ?? "?"}. Choose how to continue.`,
-    context: { originalProvider: run.provider ?? null, originalModel: run.model ?? null, originalMode: run.permission?.mode ?? null },
-    options: unrecoverable
-      ? UNRECOVERABLE_OPTIONS
-      : [{ id: "resume", label: "Resume" }, { id: "handoff", label: "Handoff" }, { id: "cancel-requeue", label: "Cancel and requeue" }, { id: "overseer-diagnose", label: "Ask overseer to diagnose" }],
-    notifyOverseer: false,
-    ref: run.ref, run: run.run,
+// A quota wait longer than `quota.handoffAfter` (default 2h) is recorded once as a stall: for an implementer turn it
+// asks for a model change (implementer-handoff), for another role a fresh run on a provider with quota.
+function stallLongWait(engine, run, hold, now) {
+  const setting = engine.config?.quota?.handoffAfter;
+  const limit = durationMs(setting === undefined ? DEFAULT_HANDOFF_AFTER : setting);
+  const since = Date.parse(hold.observedAt ?? run.times?.updated ?? "");
+  if (!limit || hold.stalled || !Number.isFinite(since) || now - since < limit) return;
+  const impl = run.role === "implementer" && Boolean(run.ref?.issue);
+  recordStall(engine.dir, {
+    key: `quota:${run.run}`, kind: "quota", role: run.role, issue: run.ref?.issue ?? null, pr: run.ref?.pr ?? null, run: run.run,
+    provider: run.provider ?? null, model: run.model ?? null,
+    reason: `the ${run.role} run ${run.run} has waited for ${hold.pool} quota since ${hold.observedAt} (longer than quota.handoffAfter ${setting ?? DEFAULT_HANDOFF_AFTER})`,
+    ...(impl ? { ask: "implementer-handoff" } : { retry: { job: { role: run.role, issue: run.ref?.issue ?? null, pr: run.ref?.pr ?? null, phase: run.phase, attempt: run.attempt ?? 1 }, cancelRun: run.run } }),
   }, now);
-  return updateRun(engine.dir, run.run, { suspension: { ...hold, decisionId: decision.id } }, now);
+  updateRun(engine.dir, run.run, { suspension: { ...hold, stalled: true } }, now);
 }
 
-function requestQuotaChoiceAgain(engine, run, reason, now) {
-  const hold = run.suspension;
-  // One open decision per run and cause: a re-ask supersedes every earlier open decision for this run.
-  dismissRunQuotaDecisions(engine.dir, run.run, "superseded by a newer decision", now, [`run:${run.run}:quota:`, `run:${run.run}:profile-mismatch`]);
-  const next = updateRun(engine.dir, run.run, {
-    note: `cannot resume the original agent: ${reason}`,
-    suspension: { ...hold, manualRequested: false, decisionId: null, choiceAttempts: (hold.choiceAttempts ?? 0) + 1, resumeUnavailable: reason },
-  }, now);
-  return ensureQuotaDecision(engine, next, now);
-}
-
-// A quota-suspended implementer turn whose session cannot resume goes back to the issue's inbox: the next turn takes the
+// A suspended implementer turn whose session cannot resume goes back to the issue's inbox: the next turn takes the
 // recovery order (a replacement on the same model), with no decision (section 5).
 function handBack(engine, run, reason, now) {
   transition(engine.dir, run.run, "cancelled", { note: `quota resume: ${reason} The turn goes back to the issue's implementer inbox.`, routed: { at: new Date(now).toISOString(), next: "retry", by: "engine" } }, now);
-  dismissRunQuotaDecisions(engine.dir, run.run, reason, now);
   requeueTurn(engine.dir, run, reason, now);
   return { run: run.run, to: "cancelled", requeued: true };
 }
 
-// Resume with the same backend handle. A persisted id lets the backend deduplicate a resend after a lost response.
-// An implementer waits in place on its pinned model (never a profile-mismatch question); its permission mode is switched
-// when the policy changed; a session that is gone hands the turn back to its inbox (handBack).
+// Another role's suspended run whose session cannot resume is lost: routing starts a fresh run of the role once, then
+// stalls (tick.mjs route).
+function lose(engine, run, reason, now) {
+  transition(engine.dir, run.run, "lost", { note: `quota resume: ${reason}` }, now);
+  return { run: run.run, to: "lost" };
+}
+
+// Resume with the same backend handle once the pool has quota. A persisted id lets the backend deduplicate a resend
+// after a lost response. The run waits on its own provider and model (a profile change affects new runs only); its
+// permission mode is switched when the policy changed (never to a bypass mode); a session that is gone hands an
+// implementer's turn back to its inbox, and loses another role's run.
 export async function resumeSuspended(engine, snap, resumeCreate) {
   if (engine.dryRun) return [];
   const out = [];
   const now = engine.now();
   for (const run of listRuns(engine.dir, { state: "suspended" })) {
-    let hold = run.suspension;
+    const hold = run.suspension;
     if (!hold || run.goneAt) continue;
     const impl = run.role === "implementer" && Boolean(run.ref?.issue);
-    const giveUp = (reason) => (impl ? out.push(handBack(engine, run, reason, now)) : requestQuotaChoiceAgain(engine, run, reason, now));
-    if (hold.autoResume === false && !hold.manualRequested) {
-      ensureQuotaDecision(engine, run, now);
-      continue;
-    }
-    // A "hold" answer parks the run behind its decisionId, but the profile may have been fixed since: re-check
-    // the profile before skipping, so a run held for a temporary profile change resumes once it matches again.
-    if (hold.profileMismatch && roleProviders(engine.config, run.role).includes(run.provider)) {
-      hold = updateRun(engine.dir, run.run, { suspension: { ...hold, profileMismatch: false, decisionId: null } }, now).suspension;
-      // The "hold" answer also recorded a runtime hold for the issue, which admission refuses: lift it now that
-      // the profile matches again, or the run would stay parked behind the hold with no path out.
-      engine.store?.removeRuntime?.((e) => e.kind === "hold" && e.reason === "profile mismatch hold" && (e.issue === run.ref?.issue || e.pr === run.ref?.pr), { by: "engine", reason: "profile fixed" });
-    }
-    if (hold.decisionId && !hold.manualRequested) continue;
+    const giveUp = (reason) => out.push(impl ? handBack(engine, run, reason, now) : lose(engine, run, reason, now));
     try {
+      stallLongWait(engine, run, hold, now);
       const providerStatus = recoveryProviderStatus(engine, now);
-      if (!providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available && !hold.manualRequested) continue;
+      if (!providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available) continue;
       const backend = engine.backends?.[run.backend?.kind];
       if (!backend) {
         giveUp("The original backend is unavailable.");
         continue;
       }
-      const job = { ...run.ref, role: run.role, phase: run.phase, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run, ...(impl ? { pinned: true } : {}) };
+      const job = { ...run.ref, role: run.role, phase: run.phase, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run, pinned: true };
       const ctx = gatherAdmitContext(engine.config, engine.dir, {
         store: engine.store, job, now,
         issue: snap?.issues.find((i) => i.number === job.issue),
         openIssues: snap ? new Set(snap.issues.map((i) => i.number)) : undefined,
-        providerStatus: (target, opts) => (hold.autoResume !== false || hold.manualRequested) && parseTarget(target).provider === parseTarget(run.provider).provider
+        providerStatus: (target, opts) => parseTarget(target).provider === parseTarget(run.provider).provider
           ? { available: true }
           : providerStatus(target, { ...opts, startWork: false, resumeRun: run.run }),
       });
-      const allowedByProfile = roleProviders(engine.config, run.role).includes(run.provider);
-      const decision = admit({ ...job, ...(hold.resumeOriginal ? { force: true } : {}) }, ctx);
-      const policyMismatch = !impl && (!allowedByProfile || (run.sessionPolicy && decision.ok && sessionPolicy(engine.config, decision, run.role) !== run.sessionPolicy));
-      if (policyMismatch && !hold.resumeOriginal) {
-        if (!hold.profileMismatch) {
-          const { decision: pmDecision } = requestDecision(engine.dir, {
-            key: `run:${run.run}:profile-mismatch`,
-            kind: "agent-create",
-            maintainerOnly: true,
-            notifyOverseer: false,
-            priorAgentId: run.backend?.agentId ?? null,
-            reasonCode: "profile-mismatch",
-            question: `${run.role} for ${run.ref?.pr ? `PR #${run.ref.pr}` : `#${run.ref?.issue ?? run.run}`} is suspended on ${run.provider}, which no longer matches the active profile. Original model: ${run.provider ?? "?"}/${run.model ?? "?"}; current profile: ${decision.ok ? `${decision.provider ?? "?"}/${decision.paseo?.model ?? decision.model ?? "?"}` : "not admitted"}. Choose how to continue.`,
-            context: { originalProvider: run.provider ?? null, originalModel: run.model ?? null, originalMode: run.permission?.mode ?? null, ...(decision.ok ? { currentProvider: decision.provider ?? null, currentModel: decision.paseo?.model ?? decision.model ?? null, currentMode: decision.permission?.mode ?? null } : {}) },
-            options: SUSPENDED_OPTIONS,
-            ref: run.ref, run: run.run,
-          }, now);
-          updateRun(engine.dir, run.run, {
-            note: "paused: profile-mismatch",
-            suspension: { ...hold, substate: "paused: profile-mismatch", profileMismatch: true, decisionId: pmDecision.id },
-            queueReason: { ...queueReasonOf(run), substate: "paused: profile-mismatch" },
-          }, now);
-        }
-        continue;
-      }
-      if (hold.resumeOriginal) {
-        const compiled = compile(engine.config, run.role, parseTarget(run.provider).provider, {});
-        const problems = (compiled.problems ?? []).filter((p) => !/no compiler for provider/.test(p));
-        if (problems.length) {
-          // A compile problem is not a silent stall. An implementer's turn goes back to its inbox and the issue stalls
-          // (a recorded fact; no new agent would compile either); another role gets a new maintainer decision with the
-          // problem as the reason, so the run the maintainer approved to resume is not parked for ever.
-          if (impl) {
-            out.push(handBack(engine, run, `The role policy no longer compiles: ${problems.join("; ")}`, now));
-            stallBinding(engine.dir, run.ref.issue, `the implementer role policy no longer compiles: ${problems.join("; ")}`, now);
-            continue;
-          }
-          requestQuotaChoiceAgain(engine, run, `The role policy no longer compiles: ${problems.join("; ")}`, now);
-          out.push({ run: run.run, to: "suspended" });
-          continue;
-        }
-      } else if (!decision.ok) {
-        continue;
-      }
+      const decision = admit(job, ctx);
+      if (!decision.ok) continue;
       if (!hasHandle(run.backend)) {
-        if (resumeCreate && run.startIntent && engine.launcher?.backend === backend.kind && run.suspension?.autoResume !== false && !run.creationApproval?.required) {
+        if (resumeCreate && run.startIntent && engine.launcher?.backend === backend.kind) {
           const starting = transition(engine.dir, run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool }, now);
           const created = await resumeCreate(starting, backend);
           out.push({ run: run.run, to: created.state });
-        } else if (impl) out.push(handBack(engine, run, "This run has no recoverable agent session.", now));
-        else requestQuotaChoiceAgain(engine, run, "This run has no recoverable agent session.", now);
+        } else giveUp("This run has no recoverable agent session.");
         continue;
       }
       const agent = await backend.status(run.backend);
       if (!agent || agent.archived || agent.status === "closed") {
-        if (impl) out.push(handBack(engine, run, "The original agent is no longer available.", now));
-        else {
-          requestQuotaChoiceAgain(engine, run, "The original agent is no longer available.", now);
-          out.push({ run: run.run, to: "suspended" });
-        }
+        giveUp("The original agent is no longer available.");
         continue;
       }
-      if (!await sessionModeMatches(backend, run, agent)) {
-        // An implementer's mode follows its role policy automatically; for other roles, "Update & resume" is the
-        // maintainer's approval to align it. Only a non-bypass expected mode is ever set.
-        if (!(impl || hold.updateResume) || !await alignMode(engine, backend, run)) {
-          if (impl) {
-            out.push(handBack(engine, run, "The original agent's permission mode could not be switched.", now));
-            continue;
-          }
-          requestQuotaChoiceAgain(engine, run, "The original agent's permission mode changed and cannot be safely resumed.", now);
-          out.push({ run: run.run, to: "suspended" });
-          continue;
-        }
+      if (!await sessionModeMatches(backend, run, agent) && !await alignMode(engine, backend, run)) {
+        giveUp("The original agent's permission mode could not be switched.");
+        continue;
       }
       const continuation = run.session?.job && engine.launcher ? run.session : null;
       const intent = hold.intent ?? { id: continuation?.messageId ?? messageId(run.run, `quota:${hold.failures}`), at: new Date(now).toISOString() };
       if (run.role === "verifier") {
-        // A failed snapshot is a one-tick GitHub hiccup, not a moved PR: skip this run and retry on the next tick
-        // instead of parking it behind a maintainer decision that stays open until answered.
+        // A failed snapshot is a one-tick GitHub hiccup, not a moved PR: wait for the next tick.
         if (!snap) continue;
         const pr = snap.prs.find((item) => item.number === run.ref?.pr);
         if (!pr || !run.targetHead || pr.headRefOid !== run.targetHead) {
-          requestQuotaChoiceAgain(engine, run, "The PR head changed or cannot be verified; restart to review the current head.", now);
-          out.push({ run: run.run, to: "suspended" });
+          giveUp("The PR head changed or cannot be verified.");
           continue;
         }
       }
       if (!hold.intent) {
         if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) {
-          if (agent.status === "error" || agent.archived || agent.status === "closed" || run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
+          if (agent.status === "error" || run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
             giveUp("The original agent cannot accept a resume message.");
           }
           continue;
@@ -512,7 +424,6 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
         updateRun(engine.dir, run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
       } else if (run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
         giveUp("The provider conversation changed and cannot be safely resumed.");
-        if (!impl) out.push({ run: run.run, to: "suspended" });
         continue;
       }
       try {
@@ -535,7 +446,7 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
           }
           throw error;
         }
-        suspendRun(engine, run, rejection, { id: hold.failedTurn }, { autoResume: hold.autoResume !== false });
+        suspendRun(engine, run, rejection, { id: hold.failedTurn });
         out.push({ run: run.run, to: "suspended" });
         continue;
       }

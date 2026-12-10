@@ -116,6 +116,7 @@ export const SCHEMA = obj({
       pausePercent: num({ default: 90, min: 0, exclusiveMin: true, max: 100 }),
       startWorkPercent: union([num({ min: 1, max: 100 }), node("null")], { default: null }),
       providers: map(obj({ enabled: bool(), pausePercent: num({ min: 0, exclusiveMin: true, max: 100 }) }), { default: {} }),
+      handoffAfter: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "2h", doc: "a run waiting on quota longer than this becomes a stall: an implementer's asks the maintainer to move it to another model, another role's offers a fresh run (30m, 2h, 1d; null = never)" }),
     },
     { scope: "policy" },
   ),
@@ -131,15 +132,7 @@ export const SCHEMA = obj({
       askTimeout: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "5m", doc: "notify once when a permission request has waited this long for the maintainer (30s, 5m, 1h; null = never)" }),
       askTimeoutFatal: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "60m", doc: "fail a run whose permission request waited this long, so a stalled run does not hold its slot overnight (null = wait for ever)" }),
       policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }),
-      agentCreation: obj(
-        {
-          requireApprovalFor: oneOf(["non-new-task", "all"], {
-            default: "non-new-task",
-            doc: "non-new-task: initial new-task dispatch auto-creates while replacements/retries/overseer/subagents require maintainer approval; all: every new agent creation waits for maintainer approval",
-          }),
-        },
-        { scope: "policy" },
-      ) },
+    },
     { scope: "policy" },
   ),
   labels: list(

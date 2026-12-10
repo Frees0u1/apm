@@ -53,7 +53,7 @@ const DEFAULTS = {
   verifierMemory: ".github/apm/verifier-memory.md",
   board: { unblockTo: "PendingPick", verdictPattern: "verdict|review", blockedTemplate: "" },
   dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxImplementers: 5, maxOpenIssues: null, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
-  quota: { enabled: false, pausePercent: 90, startWorkPercent: null, providers: {} },
+  quota: { enabled: false, pausePercent: 90, startWorkPercent: null, providers: {}, handoffAfter: "2h" },
   // apm-flow stats: model id -> USD per million tokens, over the built-in Claude list (workflow/lib/stats.mjs).
   stats: { prices: {} },
   providers: {},
