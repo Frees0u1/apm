@@ -1,13 +1,13 @@
 ---
 name: apm-polish-pr
-description: Turns the current branch into a reviewed pull request in three rounds (a self-review, independent reviewers in parallel planned by `apm-flow review plan`, a final self-review), fixing after each round, then has the PR merged once the maintainer approved its head (`apm-flow merge`, the engine's own merge) and cleans up. Use when asked to "polish the PR", "review a few rounds before merging", or as the review step of apm-work-issue.
+description: Turns the current branch into a reviewed pull request in three rounds (a self-review, independent reviewers in parallel planned by `apm-flow review plan`, a final self-review), fixing after each round, then has the PR merged once the maintainer approved its head (`apm-flow merge`, the engine's own merge) and cleans up. Use when asked to "polish the PR", "review a few rounds before merging" For stand-alone use; inside the APM workflow the engine runs the reviewers and apm-work-issue self-reviews before each handover.
 license: MIT
 compatibility: Requires git, GitHub CLI 2.48+, the apm-flow CLI, the public ponytail skills (ponytail-review), and each review provider's review tool (checked by apm-flow doctor).
 ---
 
 # Polish a PR
 
-Asking for a polish authorizes the whole sequence: commit, push, open the PR, fix review findings and clean up. The merge itself needs the maintainer's approval of the PR's final head and goes through `apm-flow merge` (section 4). The only exceptions are the stop conditions at the end. Inside apm-work-issue, run rounds 1-3 only and stop before merging: the engine merges.
+Asking for a polish authorizes the whole sequence: commit, push, open the PR, fix review findings and clean up. The merge itself needs the maintainer's approval of the PR's final head and goes through `apm-flow merge` (section 4). The only exceptions are the stop conditions at the end. Inside apm-work-issue, do not run this skill's rounds: the apm-work-issue skill runs one incremental self-review before each handover, and the engine starts the plan's reviewers and merges. The three rounds below are for stand-alone use.
 
 Preflight: `apm-flow doctor --offline` must pass. If it does not, stop and point to the apm-setup skill.
 

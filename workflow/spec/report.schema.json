@@ -22,6 +22,7 @@
         "implementer",
         "verifier",
         "planner",
+        "reviewer",
         "setup"
       ]
     },
@@ -57,6 +58,7 @@
         "dispatch",
         "retry",
         "implementer",
+        "review",
         "none"
       ]
     },
@@ -81,6 +83,46 @@
       "type": "string",
       "pattern": "^[0-9a-f]{40}$"
     },
+    "focus": {
+      "type": "string"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file",
+          "scenario",
+          "suggestion"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 1
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scenario": {
+            "type": "string",
+            "minLength": 1
+          },
+          "suggestion": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
     "run": {
       "type": "string",
       "pattern": "^[\\w.:-]{1,64}$"
@@ -96,6 +138,20 @@
         }
       },
       "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "focus"
+              ]
+            },
+            {
+              "required": [
+                "findings"
+              ]
+            }
+          ]
+        },
         "oneOf": [
           {
             "properties": {
@@ -175,6 +231,20 @@
         }
       },
       "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "focus"
+              ]
+            },
+            {
+              "required": [
+                "findings"
+              ]
+            }
+          ]
+        },
         "oneOf": [
           {
             "properties": {
@@ -248,8 +318,22 @@
       },
       "then": {
         "not": {
-          "required": [
-            "head"
+          "anyOf": [
+            {
+              "required": [
+                "head"
+              ]
+            },
+            {
+              "required": [
+                "focus"
+              ]
+            },
+            {
+              "required": [
+                "findings"
+              ]
+            }
           ]
         },
         "oneOf": [
@@ -300,14 +384,71 @@
       "if": {
         "properties": {
           "role": {
+            "const": "reviewer"
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "properties": {
+              "status": {
+                "const": "reviewed"
+              },
+              "next": {
+                "const": "review"
+              },
+              "needs": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "head",
+              "findings"
+            ]
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "failed"
+              },
+              "next": {
+                "const": "review"
+              },
+              "needs": {
+                "type": "null"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "role": {
             "const": "setup"
           }
         }
       },
       "then": {
         "not": {
-          "required": [
-            "head"
+          "anyOf": [
+            {
+              "required": [
+                "head"
+              ]
+            },
+            {
+              "required": [
+                "focus"
+              ]
+            },
+            {
+              "required": [
+                "findings"
+              ]
+            }
           ]
         },
         "oneOf": [

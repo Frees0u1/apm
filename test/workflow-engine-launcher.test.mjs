@@ -32,11 +32,12 @@ test("start: <n> is the issue or the PR by role; a PR's issue comes from its bra
   const v = startJob({ role: "verifier", target: "30", snapshot: s });
   assert.deepEqual([v.issue, v.pr, v.phase], [12, 30, undefined]);
   assert.equal(startJob({ role: "verifier", target: "31", snapshot: s }).issue, null);
-  assert.throws(() => startJob({ role: "lander", target: "30" }), /role is one of implementer, planner, verifier$/);
+  assert.throws(() => startJob({ role: "lander", target: "30" }), /role is one of implementer, planner, verifier, reviewer$/);
   assert.equal(issueOfPr(s, 30), 12);
   assert.throws(() => startJob({ role: "wizard", target: "1" }), { code: "USAGE" });
-  // A reviewer has no report envelope yet: the engine could never collect its report.
-  assert.throws(() => startJob({ role: "reviewer", target: "30" }), /role is one of implementer, planner, verifier/);
+  // A reviewer works on a PR, like the verifier (started by hand it reviews the whole change).
+  const rv = startJob({ role: "reviewer", target: "30", snapshot: s });
+  assert.deepEqual([rv.role, rv.issue, rv.pr], ["reviewer", 12, 30]);
   assert.throws(() => startJob({ role: "verifier" }), /verifier works on a PR/);
   assert.throws(() => startJob({ role: "implementer", target: "12", phase: "revise" }), /a revise needs --pr/);
   assert.throws(() => startJob({ role: "planner", target: "x" }), /is a number/);
@@ -64,7 +65,12 @@ test("launcher: the prompt names the role's work and carries the report contract
   assert.match(rolePrompt({ role: "planner", issue: 12 }, "r", config), /apm-plan-issue skill to plan issue #12/);
   assert.match(rolePrompt({ role: "planner", issue: 12 }, "r", config), /"role": "planner".*status is one of planned, needs-user, failed/);
   // Roles without a report envelope get no prompt: their report could never be collected.
-  assert.throws(() => rolePrompt({ role: "reviewer", issue: 12, pr: 30 }, "r", config), /no report envelope for the reviewer role/);
+  const rv = rolePrompt({ role: "reviewer", issue: 12, pr: 30, review: { focus: "lease handling", paths: ["src/x.mjs"], head: "a".repeat(40), slot: 0 } }, "r", config);
+  assert.match(rv, /Your focus: lease handling \(files: src\/x\.mjs/);
+  assert.match(rv, /Review head a{40} exactly/);
+  assert.match(rv, /Read only/);
+  assert.match(rv, /"role": "reviewer"/);
+  assert.throws(() => rolePrompt({ role: "setup" }, "r", config), /no report envelope for the setup role/);
 });
 
 test("launcher: Codex's schema is the role's flat envelope; a bare JSON answer is read as the report", () => {

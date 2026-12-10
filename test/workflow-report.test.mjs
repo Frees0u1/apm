@@ -26,7 +26,7 @@ test("report: missing, malformed and off-enum blocks are rejected with the reaso
     ["no block", /no ```apm-report block/],
     ["```apm-report\n{nope}\n```", /not valid JSON/],
     [msg({ ...base, status: "pass" }), /status for implementer must be one of/],
-    [msg({ ...base, role: "reviewer" }), /role must be one of/],
+    [msg({ ...base, role: "boss" }), /role must be one of/],
     [msg({ ...base, next: "maintainer" }), /next for implementer awaiting-approval must be verify/],
     [msg({ ...base, needs: "question?" }), /needs is the maintainer question/],
     [msg({ ...base, status: "needs-user", next: "maintainer" }), /needs is the maintainer question/],
@@ -54,7 +54,7 @@ test("routing: the spec carries the exact table from code", () => {
   for (const rel of ["workflow/spec/report.md"]) assert.ok(fs.readFileSync(path.join(PKG, rel), "utf8").includes(table), `${rel} is out of date; paste routingTable()`);
   // Every status of every role routes somewhere, and roles cover the whole cast.
   // No lander: the engine merges (merge.mjs), so no role reports a merge and nothing routes to an escalation.
-  assert.deepEqual(Object.keys(ROUTES), ["implementer", "verifier", "planner", "setup"]);
+  assert.deepEqual(Object.keys(ROUTES), ["implementer", "verifier", "planner", "reviewer", "setup"]);
   assert.equal(ROUTES.verifier.fail.next, "implementer");
   assert.equal(ROUTES.implementer["awaiting-approval"].next, "verify");
   assert.ok(!NEXTS.includes("escalate"));
@@ -176,7 +176,7 @@ test("report template prints a valid block for every role and status", () => {
   assert.match(extractReport(filled).errors.join(), /head is the full SHA/);
   assert.ok(!reportTemplate("verifier", "needs-user", { pr: 4 }).includes('"head"'));
   assert.ok(reportTemplate("implementer", "awaiting-approval", { issue: 1, head: "c".repeat(40) }).includes("c".repeat(40)), "the implementer may name its handover head");
-  assert.throws(() => reportTemplate("planner", "planned", { issue: 1, head: "c".repeat(40) }), /only for the verifier and the implementer/);
+  assert.throws(() => reportTemplate("planner", "planned", { issue: 1, head: "c".repeat(40) }), /only for the verifier, the implementer and the reviewer/);
 });
 
 test("report head: required on a verifier's pass and fail, optional for the implementer, a full lowercase SHA, never for other roles", () => {
@@ -195,7 +195,7 @@ test("report head: required on a verifier's pass and fail, optional for the impl
   assert.deepEqual(extractReport(block({ ...impl, head: sha })).errors, [], "the implementer's handover head");
   assert.deepEqual(extractReport(block(impl)).errors, [], "optional for the implementer");
   const plan = { v: 1, role: "planner", issue: 1, pr: null, status: "planned", next: "none", needs: null, summary: "ok" };
-  assert.match(extractReport(block({ ...plan, head: sha })).errors.join(), /head is only for the verifier and the implementer/);
+  assert.match(extractReport(block({ ...plan, head: sha })).errors.join(), /head is only for the verifier, the implementer and the reviewer/);
 });
 
 test("isReportComment: apm:report among the leading marker lines, not further down", () => {

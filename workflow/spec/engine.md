@@ -172,6 +172,7 @@ Model and thinking come from the issue's labels for implementers, and from `prov
    Then the **merge** ([merge.md](merge.md)): the engine finishes a merge a tick left unfinished, then merges at most one PR whose current head a maintainer approved, the verifier did not fail and whose checks are green, cleans up and records one `merged` event; a refused merge is a `sync-main` event for the issue's implementer. Skipped while GitHub rate-limits the snapshot.
    Then the **maintainer signals**: from the snapshot, a maintainer's approval starts no agent (the merge step reads it), `revise` or `design-ok` an implementer phase, and a maintainer's reply on a `Blocked` issue resumes it (`implement` without a PR, else the phase its marker names, else `revise`). `/reject` is left to the maintainer and the overseer. A signal whose role already has a run on the same target admitted at or after the signal's time is done; nothing else is recorded. An issue or PR with a runtime `hold` gets nothing (admission refuses it).
    Then the **CI** step: a bound PR whose head has a failed check gets one `ci-fix` event about that head.
+   Then the **reviewers** (below, "Reviewers"): the plan's reviewers start on a PR's first head, failed ones are retried once, and once all are in their findings go to the implementer in one review-fix turn.
    Then the **PendingReview rule** (below) queues a verifier for every PendingReview PR that has neither a verdict for its head nor a verifier, once the head is handed over and green.
    Then **planning** ([states.md](states.md) §1.2): planner jobs for `PendingPick` and `Backlog` issues without a current plan, up to the free planner slots, and the plan's `Size:` label for an issue with a valid plan that lacks one.
 6. **Fill.** An implementer job for an issue that has a binding (or one with a PR or a follow-up phase) becomes an event in the issue's inbox. Then the next turn of every bound implementer with events waiting ([Implementer binding](#implementer-binding)), then the queued jobs, then ready work from the snapshot (`PendingPick`, no agent PR, in pick order, not taken by an implementer run admitted since the issue last changed), each through `admit()`.
@@ -216,6 +217,18 @@ Every GitHub write goes through one injected `gh` layer (`github.mjs` shape); te
   - a verifier run's result, or a trusted `apm:report` on the PR, completed a verification of the current head (`pass`, `fail`, or `needs-user`, which waits on the maintainer);
   - a verifier job for the PR is already queued or routed this tick;
   - the newest verifier run for the PR, admitted after the head commit, was routed to a decision: the overseer decides, and a new head starts over.
+
+## Reviewers
+
+Code: `engine/reviews.mjs`; design: [docs/architecture-v3](../../docs/architecture-v3/README.zh-CN.md) section 6.
+
+- **Once per PR.** When the engine first sees an open agent PR whose issue has a bound implementer, it records `reviews/pr-<n>.json`: the PR's head then (H0) and the reviewers the issue's plan names ([states.md](states.md) §1.2; none without a plan). It queues one `reviewer` job per planned reviewer, read-only (policy `review`), each on the reviewer providers in turn, preferring one other than the implementer's. No later head starts a reviewer.
+- **Findings only.** A reviewer reports `reviewed` with the `head` it reviewed, its `focus` and `findings` (`[{ file, line, scenario, suggestion }]`, no severity, no fix verdict), or `failed` ([report.md](report.md)). The publisher posts the report on the PR.
+- **Retry, then missing.** A reviewer that fails, is lost or gives no report is started once more on a provider not tried yet; failing again, it is `missing` and the engine records a stall (`reviewer:pr-<n>`). No decision is opened.
+- **One review-fix turn.** Once every planned reviewer has reported or been skipped, all findings go to the issue's bound implementer as one `review-fix` event (not tied to a head, so a push in between does not drop it). None: nothing is sent.
+- **The reviewer gate.** No verifier starts on the PR while a planned reviewer is open, while their findings are not sent, or while a `review-fix` event or turn is pending (`verifierHold`).
+- **The maintainer's skip.** A maintainer's approval of the PR's current head releases the gate: every open reviewer is `skipped` (by that maintainer, running ones cancelled), the stall is cleared, and the findings that did come back still go to the implementer (a new head then needs a new approval).
+- **By hand.** `apm-flow start reviewer <pr>` starts one reviewer on the whole change; it is outside the gate.
 
 ## Backend interface
 
@@ -294,7 +307,7 @@ The engine runs the loop; the overseer only answers decision requests and talks 
 
 ## Starting work by hand
 
-`apm-flow start <role> <n>` writes a job to `queue.json`, deduplicated by role, target, phase and attempt, with `cause: start:<user>`. It starts no process. The engine's next tick passes it through `admit()` and the launcher like any other job; a refused job stays queued with its reasons. `<n>` is the issue for `implementer` and `planner`, the PR for `verifier`; a PR's issue comes from its `<branchPrefix><n>` head branch in the snapshot. An implementer with `--pr` runs the `revise` phase. Only roles with a report envelope ([report.md](report.md)) can be started: a `reviewer` cannot until its envelope is defined.
+`apm-flow start <role> <n>` writes a job to `queue.json`, deduplicated by role, target, phase and attempt, with `cause: start:<user>`. It starts no process. The engine's next tick passes it through `admit()` and the launcher like any other job; a refused job stays queued with its reasons. `<n>` is the issue for `implementer` and `planner`, the PR for `verifier`; a PR's issue comes from its `<branchPrefix><n>` head branch in the snapshot. An implementer with `--pr` runs the `revise` phase. `<n>` is the PR for `reviewer` as well.
 
 ## Snapshot
 
@@ -329,6 +342,5 @@ One GraphQL query per page reads every open issue and PR: labels, issue type, th
 - `/reject` on a PR (close it, delete the branch, the issue to `Triage`, an `apm:rejected` comment) is done by the maintainer or the overseer; the engine does not act on it yet.
 - A reply to a manual block without a PR starts an implementer directly instead of passing through `PendingPick`.
 - `apm-flow memory collect` after a verifier report is the overseer's step; the engine does not run it.
-- A `reviewer` report envelope, so `apm-flow start reviewer` can work.
 - Removing an agent's worktree after its report is published and the agent archived (the publisher removes only the run's outbox folder), and reading the cached preflight before starting work.
 - The board's Control page (runs, decisions, permission requests).

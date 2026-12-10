@@ -25,7 +25,7 @@ export const SNAPSHOT = "snapshot.json";
 export const ENGINE = "engine.json";
 export const QUEUE = "queue.json";
 // Everything the engine owns (implementers/, stalls.json, merges.json: implementers.mjs, stalls.mjs, merge.mjs).
-export const ENGINE_FILES = [RUNS, EVENTS, SIGNALS, DECISIONS, SNAPSHOT, ENGINE, QUEUE, "implementers", "stalls.json", "merges.json"];
+export const ENGINE_FILES = [RUNS, EVENTS, SIGNALS, DECISIONS, SNAPSHOT, ENGINE, QUEUE, "implementers", "stalls.json", "merges.json", "reviews"];
 
 export { readJson, writeJson };
 

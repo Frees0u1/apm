@@ -17,8 +17,8 @@ import { enqueueJobs, readQueue } from "./tick.mjs";
 
 // The roles `apm-flow start` can ask for, and what its <n> names for each. Only roles with a report envelope (ROUTES):
 // the engine could not collect any other role's report.
-export const START_ROLES = ["implementer", "planner", "verifier"];
-const ON_PR = ["verifier"];
+export const START_ROLES = ["implementer", "planner", "verifier", "reviewer"];
+const ON_PR = ["verifier", "reviewer"];
 
 const usage = (message) => Object.assign(new Error(message), { code: "USAGE" });
 const target = (job) => (job.pr ? `PR #${job.pr}${job.issue ? ` (issue #${job.issue})` : ""}` : `issue #${job.issue}`);
@@ -111,6 +111,16 @@ function task(job, config) {
         `Use the apm-plan-issue skill to plan issue #${job.issue}: read the issue, every maintainer comment and the code it touches, then end with the plan (goal, scope, non-goals, files and interfaces, risks, the acceptance criteria and the review requirement, closed by one \`\`\`apm-plan block) followed by your report.`,
         "Read only: change no code, start no worker. The engine posts your plan on the issue and sets its Size label; for a split you create the child issues yourself, as the skill says.",
       ];
+    case "reviewer": {
+      const r = job.review ?? {};
+      return [
+        `You are an independent reviewer of ${target(job)}. Your focus: ${r.focus ?? "the whole change"}${r.paths?.length ? ` (files: ${r.paths.join(", ")}, and the code they call)` : ""}.`,
+        `Review head ${r.head ?? "the PR's current head"} exactly: \`git fetch origin\`, then check out that commit in this worktree (detached). Read the issue's plan (\`<!-- apm:plan -->\` on the issue) and the diff against the base.`,
+        "Read only: no edits, commits, pushes, GitHub comments or labels; run no tests or builds. You see neither the implementer's self-review nor other reviewers; do not ask for them.",
+        "Report findings only: each with file, line (or null), a concrete scenario that goes wrong, and the smallest suggestion. Do not rank them, do not say whether they must be fixed, no style nits. The implementer addresses every finding, so report only what holds up when you read the code.",
+        `Report \`reviewed\` with \`head\` (the full SHA you reviewed), \`focus\` and \`findings\` (empty when you found nothing); \`failed\` only when you could not review at all.`,
+      ];
+    }
     default:
       throw new Error(`the engine has no report envelope for the ${job.role} role`);
   }
@@ -152,7 +162,11 @@ export function codexOutputSchema(job, run) {
     needs: nullable("string"),
     summary: { type: "string" },
     run: job.role === "implementer" ? { type: "string" } : { type: "string", enum: [run] },
-    ...(job.role === "verifier" || job.role === "implementer" ? { head: nullable("string") } : {}),
+    ...(["verifier", "implementer", "reviewer"].includes(job.role) ? { head: nullable("string") } : {}),
+    ...(job.role === "reviewer" ? {
+      focus: nullable("string"),
+      findings: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["file", "line", "scenario", "suggestion"], properties: { file: { type: "string" }, line: nullable("integer"), scenario: { type: "string" }, suggestion: { type: "string" } } } },
+    } : {}),
   };
   return { type: "object", additionalProperties: false, required: Object.keys(properties), properties };
 }

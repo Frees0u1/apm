@@ -39,6 +39,7 @@ import { collect, excludeOutbox, pendingReviewJobs, stopRedVerifiers, verifierHo
 import { answeredDecisions, dismissRunQuotaDecisions, markApplied, migrateLegacyDecisions, requestDecision } from "./decisions.mjs";
 import { mergeStep, retireBinding } from "./merge.mjs";
 import { planJobs, sizeFromPlans } from "./planning.mjs";
+import { reviewStep } from "./reviews.mjs";
 import { isSplit, planState } from "../plan.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
@@ -426,7 +427,9 @@ export function authorizeAgentCreation(engine, { role, ref = {}, job = {}, prior
     return { allowed: false, reasonCode: "policy-all", priorAgentId: null, reason: 'permissions.agentCreation.requireApprovalFor is "all"' };
   }
   const sameRepo = (r) => !engine.repo || !r.repo || r.repo === engine.repo;
-  if (role === "implementer") return { allowed: true };
+  // Implementer replacements are same-model handoffs (implementers.mjs); reviewers start once per PR and their one
+  // retry is the engine's own rule (reviews.mjs): neither needs a maintainer's approval.
+  if (role === "implementer" || role === "reviewer") return { allowed: true };
   if (role === "planner") {
     // A new plan (the issue changed since the last one) is a new task; only a retry of a planner run needs approval.
     const prior = job?.attempt > 1 ? priorRuns.filter((r) => sameRepo(r) && r.role === role && r.ref?.issue === ref?.issue && r.backend?.agentId) : [];
@@ -519,7 +522,8 @@ export function route(engine, runs) {
           requeueTurn(engine.dir, r, what, now);
           next = "retry";
         }
-      } else requestDecision(engine.dir, retryDecision(r, r.startedBy?.kind === "orphan" ? "is Working on GitHub, but no agent works on it" : what), now);
+      } else if (r.role === "reviewer") next = "review"; // reviews.mjs starts it once more on another provider, then stalls
+      else requestDecision(engine.dir, retryDecision(r, r.startedBy?.kind === "orphan" ? "is Working on GitHub, but no agent works on it" : what), now);
       updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next } }, now);
       routed.push({ run: r.run, next });
     }
@@ -717,6 +721,8 @@ export async function launch(engine, job, decision, snap = null) {
   transition(engine.dir, record.run, "starting", {}, now);
   const targetPr = job.pr ? snap?.prs.find((pr) => pr.number === job.pr) : null;
   if (targetPr) record = updateRun(engine.dir, record.run, { targetHead: targetPr.headRefOid ?? null }, now);
+  // A reviewer reviews its PR's first head (reviews.mjs), named by its slot of the plan.
+  if (job.review) record = updateRun(engine.dir, record.run, { review: job.review, targetHead: job.review.head ?? record.targetHead ?? null }, now);
   try {
     if (turnOf) {
       // The turn's intent first (section 11.1): its events leave the inbox and the budgets count it, on the binding.
@@ -910,7 +916,7 @@ const PR_ROLES = ["verifier", "reviewer"];
 // this long after it was queued is dropped: the work was closed meanwhile (a verifier queued for a PR that has merged), or
 // it is a migrated v1 run of closed work (A12). Until then it waits, so a snapshot that lags behind GitHub drops nothing.
 export const GONE_GRACE_MS = 2 * 60_000;
-const jobKey = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}:${j.phase ?? "-"}:${j.attempt ?? 1}`;
+const jobKey = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}:${j.phase ?? "-"}:${j.attempt ?? 1}${j.review ? `:slot-${j.review.slot}` : ""}`;
 export const readQueue = (dir) => readJson(path.join(dir, QUEUE), { v: 1, jobs: [] }).jobs || [];
 export function editQueue(dir, edit) {
   return locked(dir, "queue.lock", () => {
@@ -1442,6 +1448,10 @@ async function tickOnce(engine) {
   // Maintainer signals: revise on feedback, resume a Blocked issue.
   const signalled = await step("maintainer-signals", () => maintainerJobs(engine, snap, listRuns(engine.dir)), []);
   result.signalJobs = signalled.map((j) => ({ role: j.role, phase: j.phase ?? null, issue: j.issue ?? null, pr: j.pr ?? null }));
+  // Reviewers (reviews.mjs): the plan's reviewers start once per PR, on its first head; their findings go to the
+  // implementer in one review-fix turn once all are in. Until then the reviewer gate holds the verifier.
+  const reviewers = await step("reviewers", () => reviewStep(engine, snap, listRuns(engine.dir)), { jobs: [], sent: [], stalled: [], released: [] });
+  result.reviewers = { jobs: reviewers.jobs.map((j) => `${j.pr}/${j.review.slot}`), sent: reviewers.sent, stalled: reviewers.stalled, released: reviewers.released };
   // Every PendingReview PR has a verdict for its head or a live verifier; otherwise a verifier job (admit decides).
   const review = await step("pending-review", () => pendingReviewJobs(engine, snap, listRuns(engine.dir), [...readQueue(engine.dir).map((q) => q.job), ...routed.jobs]), []);
   result.reviewJobs = review.map((j) => j.pr);
@@ -1452,7 +1462,7 @@ async function tickOnce(engine) {
   result.sized = rateLimited ? [] : await step("plan-sizes", () => sizeFromPlans(engine, snap), []);
   // 4. Fill (when GitHub is rate-limited, still persist routed/signalled jobs to queue.json so none are lost,
   //    but start nothing until the backoff expires).
-  const incomingJobs = [...routed.jobs, ...signalled, ...review, ...planned];
+  const incomingJobs = [...routed.jobs, ...signalled, ...reviewers.jobs, ...review, ...planned];
   const filled = rateLimited
     ? (await step("fill", () => { if (incomingJobs.length) enqueueJobs(engine.dir, incomingJobs, engine.now()); }, null), { started: [], admitted: [], refused: [] })
     : await step("fill", () => fill(engine, incomingJobs, snap), { started: [], admitted: [], refused: [] });

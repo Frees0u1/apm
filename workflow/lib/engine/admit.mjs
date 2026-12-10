@@ -67,7 +67,7 @@ export function admit(job, ctx) {
 
   // 2. One live run per role and target.
   const ref = refOf({ ref: { issue: job.issue ?? null, pr: job.pr ?? null } });
-  const dup = (ctx.activeRuns || []).find((r) => r.role === role && r.ref === ref && r.run !== job.resumeRun);
+  const dup = (ctx.activeRuns || []).find((r) => r.role === role && r.ref === ref && r.run !== job.resumeRun && (role !== "reviewer" || r.slot === (job.review?.slot ?? null)));
   if (dup) reasons.push(`already running: ${ref} ${role}${dup.run ? ` (run ${dup.run})` : ""}`);
 
   // 3. Capacity per role.
@@ -196,7 +196,7 @@ export function runtimeGates(store, { issue = null } = {}) {
 // implementer, null otherwise.
 export function gatherAdmitContext(config, dir, { store = null, gh = null, job = {}, now = Date.now(), issue = undefined, pr = undefined, openIssues = undefined, providerStatus = null } = {}) {
   const runs = listRuns(dir);
-  const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), run: r.run }));
+  const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), run: r.run, slot: r.review?.slot ?? null }));
   const active = activeByRole(runs);
   let prObj = pr;
   if (prObj === undefined && gh && job.pr) {

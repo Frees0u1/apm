@@ -32,6 +32,10 @@ export const ROUTES = {
     "needs-user": MAINTAINER("scope decision"),
     failed: RETRY,
   },
+  reviewer: {
+    reviewed: { next: "review", action: "The engine records the findings; once every reviewer the plan asked for has reported on the PR's first head (or the maintainer approved the current head), it sends all findings in one review-fix turn to the issue's bound implementer, which addresses every one. Until then no verifier starts." },
+    failed: { next: "review", action: "The engine starts the reviewer once more on another provider; failing again, the review is missing: a stall until the maintainer approves the current head, which skips it." },
+  },
   setup: {
     ready: { next: "none", action: "Nothing: the engine goes on." },
     "needs-user": { next: "maintainer", action: "A run signal: the overseer passes `needs` to the maintainer verbatim." },
@@ -46,12 +50,25 @@ const KEYS = ["v", "role", "issue", "pr", "status", "next", "needs", "summary"];
 // over, which the engine records as the issue's handover head. No other role has it.
 // The optional `run`: the id of the engine run that wrote the report (the launcher names it in the prompt), so a report
 // is matched to its run and concurrent or back-to-back runs of one role are told apart. Any role may carry it.
-const OPTIONAL = ["head", "run"];
+// The reviewer's `focus` (its part of the plan) and `findings` ([{ file, line, scenario, suggestion }]: findings only, no
+// severity or fix verdict; the implementer addresses every one). Only the reviewer has them.
+const OPTIONAL = ["head", "run", "focus", "findings"];
+const REVIEWER_KEYS = ["focus", "findings"];
 export const RUN_ID = /^[\w.:-]{1,64}$/;
 export const HEAD_STATUSES = ["pass", "fail"];
 const SHA = /^[0-9a-f]{40}$/;
-export const needsHead = (r) => r?.role === "verifier" && HEAD_STATUSES.includes(r.status);
-export const HEAD_ROLES = ["verifier", "implementer"];
+export const needsHead = (r) => (r?.role === "verifier" && HEAD_STATUSES.includes(r.status)) || (r?.role === "reviewer" && r.status === "reviewed");
+export const HEAD_ROLES = ["verifier", "implementer", "reviewer"];
+const FINDING_KEYS = ["file", "line", "scenario", "suggestion"];
+const str = (v) => typeof v === "string" && v.trim().length > 0;
+export function findingErrors(findings) {
+  if (!Array.isArray(findings)) return ["findings is a list of { file, line, scenario, suggestion } (empty when there are none)"];
+  return findings.flatMap((f, i) =>
+    !f || typeof f !== "object" || Array.isArray(f) || !str(f.file) || !str(f.scenario) || !str(f.suggestion) || !(f.line == null || (Number.isInteger(f.line) && f.line > 0)) || Object.keys(f).some((k) => !FINDING_KEYS.includes(k))
+      ? [`findings[${i}] is { file, line (a positive integer or null), scenario, suggestion }`]
+      : [],
+  );
+}
 
 // What the engine does when a report is missing or invalid (workflow/spec/engine.md, "Delivery").
 export const MISSING = {
@@ -78,8 +95,15 @@ export function validateReport(r) {
   if (r.status === "needs-user" ? typeof r.needs !== "string" || !r.needs.trim() : r.needs !== null) errors.push("needs is the maintainer question when status is needs-user, otherwise null");
   if (typeof r.summary !== "string" || !r.summary.trim() || r.summary.length > SUMMARY_MAX || /\n/.test(r.summary)) errors.push(`summary is one line of 1-${SUMMARY_MAX} characters`);
   if ("run" in r && (typeof r.run !== "string" || !RUN_ID.test(r.run))) errors.push("run is the run id: 1-64 letters, digits, . : _ -");
-  if ("head" in r && !HEAD_ROLES.includes(r.role)) errors.push("head is only for the verifier and the implementer");
-  else if ("head" in r ? typeof r.head !== "string" || !SHA.test(r.head) : needsHead(r)) errors.push("head is the full SHA of the PR head commit the verifier checked or the implementer handed over (lowercase hex)");
+  if ("head" in r && !HEAD_ROLES.includes(r.role)) errors.push("head is only for the verifier, the implementer and the reviewer");
+  else if ("head" in r ? typeof r.head !== "string" || !SHA.test(r.head) : needsHead(r)) errors.push("head is the full SHA of the PR head commit the verifier checked, the implementer handed over or the reviewer reviewed (lowercase hex)");
+  if (r.role !== "reviewer") {
+    const stray = REVIEWER_KEYS.filter((k) => k in r);
+    if (stray.length) errors.push(`${stray.join(" and ")} only for the reviewer`);
+  } else {
+    if ("focus" in r && typeof r.focus !== "string") errors.push("focus is the reviewer's focus from the plan");
+    if (r.status === "reviewed" || "findings" in r) errors.push(...findingErrors(r.findings));
+  }
   return errors;
 }
 
@@ -88,9 +112,10 @@ export function validateReport(r) {
 export function completeReport(r) {
   if (!r || typeof r !== "object" || Array.isArray(r)) return r;
   const route = ROUTES[r.role]?.[r.status];
-  const { head, ...rest } = r;
-  // A null head (Codex's strict schema makes every key required) is no head.
-  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...(head === null || head === undefined ? {} : { head }) };
+  const { head, focus, findings, ...rest } = r;
+  // A null head, focus or findings (Codex's strict schema makes every key required) is none.
+  const set = (k, v) => (v === null || v === undefined ? {} : { [k]: v });
+  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...set("head", head), ...set("focus", focus), ...set("findings", findings) };
 }
 
 // A valid block to fill in, for `apm-flow report template`. A verifier's pass or fail carries `head`: the given SHA,
@@ -100,8 +125,9 @@ export function reportTemplate(role, status, { issue = null, pr = null, head = n
   const route = ROUTES[role]?.[status];
   if (!route) throw new Error(ROUTES[role] ? `status for ${role} must be one of ${Object.keys(ROUTES[role]).join(", ")}` : `role must be one of ${ROLES.join(", ")}`);
   const r = { v: 1, role, issue, pr, status, next: route.next, needs: status === "needs-user" ? "<the question for the maintainer>" : null, summary: "<one line: what happened>" };
-  if (head !== null && !HEAD_ROLES.includes(role)) throw new Error("--head is only for the verifier and the implementer");
+  if (head !== null && !HEAD_ROLES.includes(role)) throw new Error("--head is only for the verifier, the implementer and the reviewer");
   if (head !== null || needsHead(r)) r.head = head ?? HEAD_PLACEHOLDER;
+  if (role === "reviewer" && status === "reviewed") r.findings = [];
   const errors = validateReport(r.head === HEAD_PLACEHOLDER ? { ...r, head: "0".repeat(40) } : r);
   if (errors.length) throw new Error(errors.join("; "));
   return "```" + FENCE + "\n" + JSON.stringify(r, null, 2) + "\n```";
@@ -233,15 +259,23 @@ export function reportSchema() {
       needs: { anyOf: [{ type: "string", minLength: 1 }, { type: "null" }] },
       summary: { type: "string", minLength: 1, maxLength: SUMMARY_MAX, pattern: "^[^\\n]*$" },
       head: { type: "string", pattern: SHA.source },
+      focus: { type: "string" },
+      findings: {
+        type: "array",
+        items: {
+          type: "object", additionalProperties: false, required: ["file", "scenario", "suggestion"],
+          properties: { file: { type: "string", minLength: 1 }, line: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] }, scenario: { type: "string", minLength: 1 }, suggestion: { type: "string", minLength: 1 } },
+        },
+      },
       run: { type: "string", pattern: RUN_ID.source },
     },
     allOf: ROLES.map((role) => ({
       if: { properties: { role: { const: role } } },
       then: {
-        ...(HEAD_ROLES.includes(role) ? {} : { not: { required: ["head"] } }),
+        ...(role === "reviewer" ? {} : { not: { anyOf: [{ required: ["head"] }, { required: ["focus"] }, { required: ["findings"] }].slice(HEAD_ROLES.includes(role) ? 1 : 0) } }),
         oneOf: Object.entries(ROUTES[role]).map(([status, r]) => ({
           properties: { status: { const: status }, next: { const: r.next }, needs: status === "needs-user" ? { type: "string", minLength: 1 } : { type: "null" } },
-          ...(needsHead({ role, status }) ? { required: ["head"] } : {}),
+          ...(needsHead({ role, status }) ? { required: role === "reviewer" ? ["head", "findings"] : ["head"] } : {}),
         })),
       },
     })),

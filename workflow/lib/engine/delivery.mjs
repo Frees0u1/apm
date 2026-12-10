@@ -10,6 +10,7 @@
 // (a verifier starts on a head whose checks are green and whose implementer is not mid-turn; a red head stops a live
 // one), and "every PendingReview PR has a verdict for its head or a live verifier run; otherwise the engine queues one"
 // (subject to admit(), like every job).
+import { reviewGate } from "./reviews.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -243,6 +244,8 @@ export function verifierHold(engine, snap, prNumber) {
   const issue = engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null;
   const turn = issue && engine.dir ? readBinding(engine.dir, issue)?.turn : null;
   if (turn) return { why: `the implementer of #${issue} is in a ${turn.kind} turn` };
+  const gate = engine.dir ? reviewGate(engine.dir, prNumber, issue) : null;
+  if (gate) return { why: `reviewer gate: ${gate}` };
   return null;
 }
 
