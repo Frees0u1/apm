@@ -23,6 +23,7 @@ import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, runCli, runEngineBroker, r
 import { createApm, type Part } from "./server/apm";
 import { connectBoard } from "./server/paseo-connection";
 import { createWebhook, newWebhookSecret } from "./server/webhook";
+import { createNotices } from "./server/notices";
 
 const run = promisify(execFile);
 const cache = join(homedir(), ".cache", "apm");
@@ -125,10 +126,20 @@ export default function contribute(server: PluginServerContext) {
   type BoardChange = { version: number; live: boolean; repo: string | null; events: string[] };
   const watchers = new Set<(event: BoardChange) => void>();
   let version = 0;
+  // Opt-in push notifications (docs/board.md): each burst triggers one fresh read, compared with the last.
+  const notifyOn = async () => webhookLive() && (await readSettings()).webhook.notify;
+  const notices = createNotices({
+    enabled: notifyOn,
+    read: board.noticeSnapshot,
+    merged: board.prMerged,
+    notify: (n) => server.notifications.send(n),
+    log: (m) => console.warn(m),
+  });
   const webhook = createWebhook({
     settings: readSettings,
     onChange: (repo, events) => {
       version++;
+      void notices.onChange(repo).catch((e) => console.warn(`notices ${repo}: ${(e as Error).message}`));
       engines.nudge(repo, { refreshGithub: true });
       // Read live at fire time: the listener may have stopped inside the coalescing window, and a stuck live flag
       // would slow the board to 10-minute polling with no deliveries coming.
@@ -139,7 +150,8 @@ export default function contribute(server: PluginServerContext) {
   });
   webhookLive = () => webhook.status().listening;
   void webhook.apply();
-  const stopSettings = settingsStore.subscribe(() => void webhook.apply().then(() => {
+  const stopSettings = settingsStore.subscribe(() => void webhook.apply().then(async () => {
+    if (!(await notifyOn())) notices.clear();
     for (const fn of watchers) fn({ version, live: webhook.status().listening, repo: null, events: [] });
   }));
   // The APM status panel (docs/architecture-v2/06): reads and writes through the bundled apm-flow in the checkout.

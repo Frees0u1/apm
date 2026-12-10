@@ -1410,6 +1410,9 @@ function WebhookSettings({ value, saved, repos, errors, onChange }: {
             <Btn kind="secondary" label="Copy" a11y="Copy the secret" disabled={!value.secret} onPress={() => copy(value.secret)} />
           </View>
         </SettingsRow>
+        <SettingsRow label="Notifications" hint="Push a notification when a PR is ready for your approval, a PR is merged, or an issue is blocked. Needs live updates.">
+          <Btn kind={value.notify ? "accent" : "secondary"} label={value.notify ? "On" : "Off"} a11y="Toggle webhook notifications" onPress={() => fresh({ notify: !value.notify })} />
+        </SettingsRow>
         <SettingsRow label="Status"><Text style={{ flexShrink: 1, fontSize: 13, color: s?.error ? c.statusDanger : c.foregroundMuted }}>{state}</Text></SettingsRow>
         {dirty ? <SettingsRow label="Unsaved changes"><Text style={{ flexShrink: 1, fontSize: 13, color: c.foregroundMuted }}>Unsaved changes — tap Save below to apply</Text></SettingsRow> : null}
         {s?.listening ? repos.map((repo) => {

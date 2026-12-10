@@ -138,6 +138,8 @@ export const settingsSchema = z.object({
     // The address GitHub posts to (the reverse proxy or tunnel in front of this listener); only used to build the
     // setup command in the settings panel, never by the listener.
     publicUrl: z.string().trim().refine((v) => v === "" || /^https?:\/\/\S+$/.test(v), "Use an http:// or https:// address, or leave it empty").default(""),
+    // Push notifications for a PR ready for approval, a merge and an issue entering Blocked; off by default.
+    notify: z.boolean().default(false),
   }).refine((w) => !w.enabled || w.secret.length > 0, { path: ["secret"], message: "Set a secret: GitHub signs each delivery with it" }).prefault({}),
 });
 export type Settings = z.infer<typeof settingsSchema>;
