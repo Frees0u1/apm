@@ -12,6 +12,8 @@ Colors are bound to the variable collections `Paseo theme / Light` and `Paseo th
 
 APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by what they wait on), and **Settings**. Section 8 adds a fourth, **Stats** (agent statistics), and section 9 a fifth, **APM** (the engine's status panel); the gear is **Board settings**.
 
+**Redesign proposal (epic #285, not yet adopted):** `docs/design/redesign.html` is an interactive prototype of the proposed redesign, benchmarked against Asana, with its foundation and motion tokens on the "Tokens & motion" page (`?page=spec`). Until the direction is chosen on #286 and the child issues land, the sections below remain the spec of the shipped board.
+
 This document is the visual and interaction spec. A static prototype that renders every frame described here is at `docs/design/prototype.html`, using real Paseo token values. Open it with query params: `?theme=light|dark&view=tasks|reviews|settings|onboard|states|avatars&compact=1&drag=1&sheet=1&col=<state>&agents=1`; the New request views and their params are listed in section 6, the repository lanes views in section 7, the agent statistics views in section 8. The screenshots in `docs/design/` were taken from it.
 
 The sidebar and screen header in the mockups approximate the host chrome; only the area under the header is ours.
