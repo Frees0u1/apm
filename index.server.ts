@@ -119,16 +119,20 @@ export default function contribute(server: PluginServerContext) {
     log: (m) => console.warn(m),
   });
   void engines.start();
-  // GitHub webhooks: a delivery for a board repository nudges only that repository's engine (forcing a fresh snapshot)
-  // and tells every open board to refetch. While listening, routine 30 s ticks reuse the cached snapshot up to 10 min.
-  const watchers = new Set<(event: { version: number; live: boolean }) => void>();
+  // GitHub webhooks: a burst of deliveries for a board repository nudges only that repository's engine (forcing a
+  // fresh snapshot) and tells every open board to refetch the lists those events can change. While listening, routine
+  // 30 s ticks reuse the cached snapshot up to 10 min.
+  type BoardChange = { version: number; live: boolean; repo: string | null; events: string[] };
+  const watchers = new Set<(event: BoardChange) => void>();
   let version = 0;
   const webhook = createWebhook({
     settings: readSettings,
-    onChange: (repo) => {
+    onChange: (repo, events) => {
       version++;
       engines.nudge(repo, { refreshGithub: true });
-      for (const fn of watchers) fn({ version, live: true });
+      // Read live at fire time: the listener may have stopped inside the coalescing window, and a stuck live flag
+      // would slow the board to 10-minute polling with no deliveries coming.
+      for (const fn of watchers) fn({ version, live: webhook.status().listening, repo, events });
     },
     now: Date.now,
     log: (m) => console.warn(m),
@@ -136,7 +140,7 @@ export default function contribute(server: PluginServerContext) {
   webhookLive = () => webhook.status().listening;
   void webhook.apply();
   const stopSettings = settingsStore.subscribe(() => void webhook.apply().then(() => {
-    for (const fn of watchers) fn({ version, live: webhook.status().listening });
+    for (const fn of watchers) fn({ version, live: webhook.status().listening, repo: null, events: [] });
   }));
   // The APM status panel (docs/architecture-v2/06): reads and writes through the bundled apm-flow in the checkout.
   const apm = createApm({
@@ -225,10 +229,10 @@ export default function contribute(server: PluginServerContext) {
     intake.subscribe(paseo, (requests) => void push({ requests }).catch(() => {}), signal);
   });
   server.handle(boardChanges, (_input, { push, signal }) => {
-    const send = (event: { version: number; live: boolean }) => void push(event).catch(() => {});
+    const send = (event: BoardChange) => void push(event).catch(() => {});
     watchers.add(send);
     signal.addEventListener("abort", () => watchers.delete(send), { once: true });
-    send({ version, live: webhook.status().listening });
+    send({ version, live: webhook.status().listening, repo: null, events: [] });
   });
   server.handle(webhookStatus, () => webhook.status());
   server.handle(refreshRequests, async (_input, { paseo }) => {

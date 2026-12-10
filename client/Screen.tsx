@@ -12,7 +12,7 @@ import {
 } from "react-native";
 import {
   acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
-  repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
+  repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookScopes, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
@@ -130,13 +130,19 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
       setFocusPr((prev) => ({ key: k, nonce: (prev?.nonce ?? 0) + 1 }));
     }
   };
-  // GitHub webhook deliveries (settings: Webhook): refetch only when the delivery version advances.
+  // GitHub webhook deliveries (settings: Webhook): refetch only when the delivery version advances, and only the
+  // lists the burst's events can change (an issue-only burst skips the PR lists, a check-only burst the issue list).
   const [live, setLive] = useState(false);
   const lastChangeVersion = useRef<number | null>(null);
   useSubscription(boardChanges, {}, (event) => {
     setLive(event.live);
     if (lastChangeVersion.current !== null && event.version > lastChangeVersion.current) {
-      for (const k of ["issues", "prs", "summary"]) void qc.invalidateQueries({ queryKey: ["apm", k] });
+      const scopes = webhookScopes(event.events);
+      if (scopes.issues) void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
+      if (scopes.prs) {
+        void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
+        void qc.invalidateQueries({ queryKey: ["apm", "summary"] });
+      }
     }
     lastChangeVersion.current = event.version;
   });

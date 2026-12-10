@@ -11,6 +11,11 @@ export const WATCHED_EVENTS = new Set([
   "pull_request_review_thread", "check_run", "check_suite", "status", "workflow_run",
 ]);
 const MAX_BODY = 2 * 1024 * 1024;
+// A push or PR update emits a burst of check and status deliveries within 1-2 s. Deliveries for one repository inside
+// this window become one change (one board refresh, one engine nudge); each delivery is still recorded in the status.
+export const COALESCE_MS = 750;
+// The recent-activity ring keeps the newest verified deliveries for board repositories, for the status panel.
+export const RECENT_MAX = 25;
 
 // GitHub's X-Hub-Signature-256: "sha256=" + HMAC-SHA256 of the raw body keyed by the secret, compared in constant time.
 export function signatureOk(secret: string, body: Buffer, header: string | undefined): boolean {
@@ -21,13 +26,26 @@ export function signatureOk(secret: string, body: Buffer, header: string | undef
 }
 
 export type WebhookConfig = Settings["webhook"];
-export type WebhookStatus = { listening: boolean; address: string | null; error: string | null; lastDelivery: number | null };
+// One board repository's delivery health: when GitHub last reached it with an update-driving delivery, and what kind.
+// Both are null until the first such delivery, so a newly added repository reads "no delivery yet".
+export type RepoDelivery = { repo: string; lastDelivery: number | null; lastEvent: string | null };
+// One verified delivery for a board repository: target is the issue or pull request number, when the payload names one.
+export type ActivityEntry = { repo: string; event: string; target: number | null; at: number };
+export type WebhookStatus = {
+  listening: boolean; address: string | null; error: string | null; lastDelivery: number | null;
+  repos: RepoDelivery[]; recent: ActivityEntry[];
+};
 export type WebhookDeps = {
   settings(): Promise<Pick<Settings, "repos" | "webhook">>;
-  // A delivery for one of the board's repositories that may change what the board shows.
-  onChange(repo: string, event: string): void;
+  // Deliveries for one of the board's repositories that may change what the board shows, coalesced per repository
+  // over the window below. events holds the distinct event names in arrival order.
+  onChange(repo: string, events: string[]): void;
   now(): number;
   log(message: string): void;
+  // How long one repository's deliveries coalesce (default COALESCE_MS), with injectable timers for tests.
+  coalesceMs?: number;
+  setTimer?(fn: () => void, ms: number): unknown;
+  clearTimer?(handle: unknown): void;
   // The HTTP server factory; tests pass a fake so no test opens a real port.
   createServer?: (handler: (req: IncomingMessage, res: ServerResponse) => void) => Listener;
 };
@@ -42,6 +60,24 @@ export type Listener = {
   closeAllConnections(): void;
 };
 
+// The issue or pull request number a delivery is about, or null for repository-level events (label, status, ping).
+function targetOf(payload: unknown): number | null {
+  if (!payload || typeof payload !== "object") return null;
+  const p = payload as {
+    issue?: { number?: unknown }; pull_request?: { number?: unknown };
+    check_suite?: { pull_requests?: unknown }; workflow_run?: { pull_requests?: unknown };
+  };
+  for (const n of [p.issue?.number, p.pull_request?.number]) {
+    if (typeof n === "number" && Number.isInteger(n)) return n;
+  }
+  for (const suite of [p.check_suite, p.workflow_run]) {
+    const prs = (suite as { pull_requests?: unknown } | undefined)?.pull_requests;
+    const first = Array.isArray(prs) ? (prs[0] as { number?: unknown } | undefined)?.number : undefined;
+    if (typeof first === "number" && Number.isInteger(first)) return first;
+  }
+  return null;
+}
+
 const same = (a: WebhookConfig, b: WebhookConfig) => a.enabled === b.enabled && a.host === b.host && a.port === b.port && a.path === b.path && a.secret === b.secret;
 
 export function createWebhook(deps: WebhookDeps) {
@@ -51,6 +87,16 @@ export function createWebhook(deps: WebhookDeps) {
   let error: string | null = null;
   let address: string | null = null;
   let lastDelivery: number | null = null;
+  // Board repositories from the last settings read, and each one's delivery health (keyed lowercase: GitHub names are case-insensitive).
+  let lastRepos: string[] = [];
+  const health = new Map<string, { lastDelivery: number; lastEvent: string }>();
+  // Newest verified board-repository delivery first, capped at RECENT_MAX.
+  const recent: ActivityEntry[] = [];
+  // One pending coalesced change per repository that had a delivery inside the window.
+  const pending = new Map<string, { timer: unknown; events: string[] }>();
+  const coalesceMs = deps.coalesceMs ?? COALESCE_MS;
+  const setTimer = deps.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+  const clearTimer = deps.clearTimer ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
   // Serialize start/restart/stop transitions so overlapping settings updates cannot race and leak a server.
   let queue: Promise<void> = Promise.resolve();
   const enqueue = (fn: () => Promise<void>) => (queue = queue.then(fn, fn));
@@ -71,7 +117,11 @@ export function createWebhook(deps: WebhookDeps) {
     return Buffer.concat(chunks);
   }
 
+  // Bumped whenever the listener closes: a request that was mid-flight on an older listener must not queue a change.
+  let epoch = 0;
+
   async function handle(config: WebhookConfig, req: IncomingMessage, res: ServerResponse) {
+    const born = epoch;
     let pathname: string;
     try {
       pathname = new URL(req.url ?? "/", "http://x").pathname;
@@ -90,21 +140,40 @@ export function createWebhook(deps: WebhookDeps) {
     const event = typeof rawEvent === "string" ? rawEvent : "";
     if (event === "ping") return reply(res, 200, "pong");
     if (!WATCHED_EVENTS.has(event)) return reply(res, 202, "Ignored event");
-    let repo = "";
+    let payload: unknown;
     try {
-      repo = String((JSON.parse(body.toString("utf8")) as { repository?: { full_name?: unknown } }).repository?.full_name ?? "");
+      payload = JSON.parse(body.toString("utf8"));
     } catch {
       return reply(res, 400, "Not JSON");
     }
+    const repo = String((payload as { repository?: { full_name?: unknown } }).repository?.full_name ?? "");
     const boards = (await deps.settings()).repos;
+    lastRepos = boards;
     const known = boards.find((r) => r.toLowerCase() === repo.toLowerCase());
     if (!known) return reply(res, 202, "Not a board repository");
-    deps.onChange(known, event);
+    if (born !== epoch) return reply(res, 202, "Listener closed"); // stop() or a settings change ran while this was read
+    // Recorded per delivery; the change itself waits for the rest of the burst (below).
+    const at = deps.now();
+    health.set(known.toLowerCase(), { lastDelivery: at, lastEvent: event });
+    recent.unshift({ repo: known, event, target: targetOf(payload), at });
+    if (recent.length > RECENT_MAX) recent.length = RECENT_MAX;
+    let entry = pending.get(known);
+    if (!entry) {
+      const fresh = { timer: null as unknown, events: [] as string[] };
+      pending.set(known, fresh);
+      fresh.timer = setTimer(() => {
+        pending.delete(known);
+        deps.onChange(known, fresh.events);
+      }, coalesceMs);
+      entry = fresh;
+    }
+    if (!entry.events.includes(event)) entry.events.push(event);
     reply(res, 202, "OK");
   }
 
   function closeNow(): Promise<void> {
     const old = server;
+    epoch++;
     server = null;
     running = null;
     address = null;
@@ -116,7 +185,12 @@ export function createWebhook(deps: WebhookDeps) {
   }
 
   function stop(): Promise<void> {
-    return enqueue(closeNow);
+    return enqueue(async () => {
+      // A pending burst hint is dropped: with no listener the board is back on polling.
+      for (const entry of pending.values()) clearTimer(entry.timer);
+      pending.clear();
+      await closeNow();
+    });
   }
 
   // Starts, restarts or stops the listener so it matches the settings; call it again whenever they change.
@@ -124,10 +198,19 @@ export function createWebhook(deps: WebhookDeps) {
     return enqueue(async () => {
       let config: WebhookConfig;
       try {
-        config = (await deps.settings()).webhook;
+        const seen = await deps.settings();
+        config = seen.webhook;
+        lastRepos = seen.repos;
       } catch (e) {
         error = (e as Error).message;
         return;
+      }
+      // A repository taken off the board keeps no pending hint behind.
+      for (const [repo, entry] of pending) {
+        if (!lastRepos.some((r) => r.toLowerCase() === repo.toLowerCase())) {
+          clearTimer(entry.timer);
+          pending.delete(repo);
+        }
       }
       if (running && same(running, config)) return;
       await closeNow();
@@ -154,6 +237,10 @@ export function createWebhook(deps: WebhookDeps) {
     });
   }
 
-  const status = (): WebhookStatus => ({ listening: !!server?.listening, address, error, lastDelivery });
+  const status = (): WebhookStatus => ({
+    listening: !!server?.listening, address, error, lastDelivery,
+    repos: lastRepos.map((repo) => ({ repo, ...(health.get(repo.toLowerCase()) ?? { lastDelivery: null, lastEvent: null }) })),
+    recent: [...recent],
+  });
   return { apply, stop, status };
 }
