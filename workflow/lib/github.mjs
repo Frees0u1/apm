@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 // Every GitHub call goes through the gh CLI from PATH, run inside the repository so {owner}/{repo} resolve.
 // Identity is whatever gh is signed in as (or GH_TOKEN, e.g. from the app-identity wrappers). `env` replaces the
 // environment gh runs with (the engine's publisher passes the App's GH_TOKEN, engine/publisher.mjs).
-function formatGhError(args, err) {
+export function formatGhError(args, err) {
   const code = err?.status ?? err?.code ?? "unknown";
   const sub = args.slice(0, 2).filter((a) => !a.startsWith("-")).join(" ") || "gh";
   const raw = String(err?.stderr || err?.message || err || "");

@@ -2,6 +2,7 @@ import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin"
 import { z } from "zod";
 import { progressSchema } from "./progress.ts";
 import { AGENT_ROLES } from "./agents.ts";
+import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { configViewSchema, engineStatusSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema } from "./request.ts";
 
@@ -522,10 +523,7 @@ export const webhookStatus = defineRpc({
 export const webhookNewSecret = defineRpc({ name: "apm.webhook.new-secret", input: z.object({}), output: z.object({ secret: z.string() }) });
 
 // The GitHub events the listener acts on (server/webhook.ts) and the setup command subscribes to.
-export const WEBHOOK_EVENTS = [
-  "issues", "issue_comment", "label", "pull_request", "pull_request_review", "pull_request_review_comment",
-  "pull_request_review_thread", "check_run", "check_suite", "status", "workflow_run",
-] as const;
+export const WEBHOOK_EVENTS: readonly string[] = WATCHED_EVENT_LIST;
 // True when any webhook field differs between the saved settings and the form.
 export const webhookDirty = (saved: Settings["webhook"], draft: Settings["webhook"]): boolean =>
   saved.enabled !== draft.enabled || saved.host !== draft.host || saved.port !== draft.port || saved.path !== draft.path
