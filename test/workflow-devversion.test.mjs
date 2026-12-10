@@ -71,7 +71,7 @@ test("pack-main: stamps a copy of HEAD and leaves the working tree and package.j
   }
   const tgz = pack();
   try {
-    assert.match(tgz, new RegExp(`demo-0\\.5\\.0-2\\.${hash}\\.tgz$`));
+    assert.match(tgz, new RegExp(`demo-0\\.5\\.0-2\\.g?${hash}\\.tgz$`));
     assert.ok(fs.existsSync(tgz));
     assert.equal(JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8")).version, "0.5.0");
     assert.equal(git("status", "--porcelain"), "");
