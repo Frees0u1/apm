@@ -1,5 +1,7 @@
 # Workflow kit design
 
+> **Historical.** This is the original v1 design plan (it still describes the lander role, `.github/apm.yml` as the only config, and `apm-flow dispatch` and `schedule`). The current architecture is in [architecture-v3](architecture-v3/README.md); configuration is in [configuration.md](configuration.md).
+
 Status: accepted, implemented in this pull request, except migrating the origin project (section 6). The proposal this replaces recommended other options for several decisions. The maintainer's choices are recorded in section 2 and the rest of this document follows them.
 
 ## Goal
