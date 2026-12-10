@@ -188,9 +188,9 @@ const nodeImports = {
   patterns: [{ group: ["node:*"], message: "shared/ loads in the client bundle: no Node built-ins. Put Node code in server/." }],
 };
 const bothForms = (names) => names.flatMap((n) => [n, `node:${n}`]);
-const bans = (names, message, extra = {}) => ({
-  paths: bothForms(names).map((name) => ({ name, message, ...extra })),
-  patterns: [{ group: bothForms(names).map((n) => `${n}/*`), message, ...extra }],
+const bans = (names, message, extra = {}, forms = bothForms) => ({
+  paths: forms(names).map((name) => ({ name, message, ...extra })),
+  patterns: [{ group: forms(names).map((n) => `${n}/*`), message, ...extra }],
 });
 const imports = (...parts) => [
   "error",
@@ -205,10 +205,13 @@ const clientBans = bans(
   "The client runs in a browser or React Native: no network or process modules.",
 );
 // Tests must not open real sockets (#279); `import type` is fine.
+// allowTypeImports goes on the node: forms only: typescript-eslint skips the whole check for a type import whose
+// source is in that set, which would let `import type … from "http"` past the node: prefix rule in bareImports.
 const testBans = bans(
-  ["net", "http", "https", "dgram", "tls", "http2"],
+  ["net", "http", "https", "dgram", "tls", "http2"].map((n) => `node:${n}`),
   "Tests do not use real network modules; type-only imports are fine.",
   { allowTypeImports: true },
+  (names) => names,
 );
 
 const NODE_SPEC = `^(node:|(${BARE.join("|")})(/|$))`.replaceAll("/", "\\/");
@@ -229,12 +232,19 @@ const noConsoleLog = [
   },
 ];
 // Paseo evaluates the bundled plugin from memory, where import.meta has no file URL (#50).
+// Exempt: import.meta.url as a direct argument of moduleDir(...), or as a branch of a conditional that is the
+// argument (server/stats.ts passes `"url" in opts ? opts.url : import.meta.url`). Wrapping it in another call
+// (fileURLToPath(import.meta.url)) throws before moduleDir runs, so that stays an error.
+const IMPORT_META_PATH = "/^(dirname|filename|url)$/";
 const noImportMetaPath = [
   {
-    selector:
-      "MemberExpression[object.type='MetaProperty'][property.name=/^(dirname|filename|url)$/]:not(CallExpression[callee.name='moduleDir'] MemberExpression)",
+    selector: `MemberExpression[object.type='MetaProperty'][property.name=${IMPORT_META_PATH}]:not(CallExpression[callee.name='moduleDir'] > MemberExpression, CallExpression[callee.name='moduleDir'] > ConditionalExpression > MemberExpression)`,
     message:
       "The in-memory plugin bundle has no import.meta file URL: locate files through moduleDir(import.meta.url) in server/stats.ts.",
+  },
+  {
+    selector: `VariableDeclarator[init.type='MetaProperty'] > ObjectPattern > Property[key.name=${IMPORT_META_PATH}]`,
+    message: "The in-memory plugin bundle has no import.meta file URL: do not destructure paths from import.meta.",
   },
 ];
 const syntax = (...parts) => ["error", ...parts.flat()];
