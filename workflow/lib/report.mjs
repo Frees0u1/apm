@@ -28,7 +28,7 @@ export const ROUTES = {
     failed: RETRY,
   },
   planner: {
-    planned: { next: "dispatch", action: "The publisher posts the plan on the issue (`<!-- apm:plan -->`) and sets its Size label; the plan gate then lets an implementer start on it. A plan of the largest size is a tracker: its child issues are ready work, and no implementer starts on the parent." },
+    planned: { next: "dispatch", action: "The publisher posts the plan on the issue (`<!-- apm:plan -->`) and sets its Size label; the plan gate then lets an implementer start on it. A plan of the largest size is a tracker: the publisher files the children its plan names in the parent's state, and its child issues are ready work, and no implementer starts on the parent." },
     "needs-user": MAINTAINER("scope decision"),
     failed: RETRY,
   },

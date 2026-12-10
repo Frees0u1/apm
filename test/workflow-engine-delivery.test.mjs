@@ -544,3 +544,47 @@ test("collect: stale turns, blockquotes, fenced code, and prose mentioning quota
   assert.equal(assistantQuotaRejection("agy:gemini", { id: "t3", at: "2026-12-08T09:55:00Z", text: "```text\nIndividual quota reached. Please upgrade your subscription to increase your limits.\n```" }, run, now), null);
   assert.equal(assistantQuotaRejection("agy:gemini", { id: "t4", at: "2026-12-08T09:55:00Z", text: "I updated the parser so that the phrase Individual quota reached. Please upgrade your subscription to increase your limits. is handled cleanly in #248." }, run, now), null);
 });
+
+test("publisher: a planner's split is filed by the engine in the parent's approved state, with dependencies and a tracker, never twice (#298)", async () => {
+  const { PLAN } = await import("./plan-helper.mjs");
+  const children = [
+    { key: "A", title: "Lint foundation", body: "Config, script and CI.", size: "M", dependsOn: [], type: "Task" },
+    { key: "B", title: "Baseline for workflow/", body: "Fix what the rules find.", size: "M", dependsOn: ["A"] },
+    { key: "C", title: "Repository constraints", body: "no-restricted-imports.", size: "S", dependsOn: ["A", 218] },
+  ];
+  const parent = { state: "open", labels: names(["PendingPick", "Size:L", "Priority:P2", "Area:Kit"]), body: "Adopt ESLint." };
+  const gh = fakeGh();
+  const filed = [];
+  let next = 400;
+  gh.json = (...a) => {
+    if (a[0] === "api" && a[1] === "-X" && a[2] === "POST" && a[3] === "repos/{owner}/{repo}/issues") {
+      const f = Object.fromEntries(a.slice(4).filter((x) => x !== "-f").map((x) => [x.slice(0, x.indexOf("=")), x.slice(x.indexOf("=") + 1)]));
+      const labels = a.slice(4).filter((x) => x.startsWith("labels[]=")).map((x) => x.slice(9));
+      filed.push({ number: ++next, title: f.title, body: f.body, labels });
+      return { number: next };
+    }
+    return a[0] === "api" && /issues\/325$/.test(a[1]) ? parent : null;
+  };
+  gh.gh = (...a) => {
+    if (a[2] === "PATCH" && /issues\/325$/.test(a[3])) parent.body = a[5].slice("body=".length);
+    return "";
+  };
+  gh.setState = () => {};
+  const pub = makePublisher({ config, gh });
+  const plan = { ...PLAN, size: "L", children };
+  const run = (id) => ({ run: id, role: "planner", ref: { issue: 325, pr: null }, result: { v: 1, role: "planner", issue: 325, pr: null, status: "planned", next: "dispatch", summary: "s", needs: null }, delivery: { text: planText(plan) } });
+  const out = await pub(run("p1"));
+  assert.equal(out.stateError, undefined);
+  assert.deepEqual(out.children, [{ key: "A", issue: 401, state: "PendingPick" }, { key: "B", issue: 402, state: "PendingPick" }, { key: "C", issue: 403, state: "PendingPick" }]);
+  assert.deepEqual(filed[0].labels, ["PendingPick", "Size:M", "Priority:P2", "Area:Kit"]);
+  assert.match(filed[1].body, /Part of #325\.\n\nDepends on #401$/);
+  assert.match(filed[2].body, /Depends on #401\n\nDepends on #218$/);
+  assert.match(parent.body, /^Adopt ESLint\.\n\n## Children\n\n- \[ \] #401 Lint foundation <!-- apm:child A -->\n- \[ \] #402 .*\n- \[ \] #403 .*<!-- apm:child C -->$/);
+  // Published again (a retry, or the same plan): nothing is filed twice.
+  assert.deepEqual((await pub(run("p2"))).children, []);
+  assert.equal(filed.length, 3);
+  // A parent in Backlog passes Backlog on.
+  parent.body = "Adopt ESLint.";
+  parent.labels = names(["Backlog", "Size:L"]);
+  assert.deepEqual((await pub(run("p3"))).children.map((c) => c.state), ["Backlog", "Backlog", "Backlog"]);
+});
