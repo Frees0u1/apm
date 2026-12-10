@@ -1,0 +1,140 @@
+// What the standby overseer watches (docs/architecture-v3 section 9): facts the engine computes from its own state on
+// every tick, deterministically, so the overseer never has to read transcripts or diffs to see where the line is stuck.
+// Stalls (stalls.mjs) are facts that already have a decision; these are observations that may need one:
+//
+//   stall         a recorded stall (stalls.json), with its reason
+//   slow-turn     a live run older than 2 hours
+//   quota-wait    a run suspended on quota for longer than an hour
+//   idle          an open issue or PR in Working or PendingReview whose GitHub state has not changed for
+//                 24 hours and that no live run covers
+//   decision      an open decision nobody answered for an hour
+//   permission    a permission request pending for an hour
+//   ci-red        a PR whose current head has failed checks while no implementer turn runs or waits for it
+//   no-report     a role x provider x model whose runs over the last 7 days ended without a report (no_report, lost)
+//                 at least a third of the time, over at least 4 runs
+//   merged        a PR merged in the last hour (the overseer tells the maintainer)
+//
+// watch.json { v: 1, at, digest, facts: [{ key, kind, issue, pr, text, since }] }. `digest` changes only when the set of
+// facts changes, so the overseer's 30-minute check wakes it only when something is new (overseer.mjs).
+import crypto from "node:crypto";
+import path from "node:path";
+import { openDecisions } from "./decisions.mjs";
+import { listBindings } from "./implementers.mjs";
+import { ACTIVE_STATES, listRuns } from "./runs.mjs";
+import { ciState } from "./snapshot.mjs";
+import { readStalls } from "./stalls.mjs";
+import { readEvents, readJson, writeJson } from "./store.mjs";
+
+export const WATCH = "watch.json";
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+export const WATCH_LIMITS = { turnHours: 2, quotaHours: 1, idleHours: 24, decisionHours: 1 };
+const WATCHED_LABELS = ["Working", "PendingReview"];
+const labelsOf = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
+const ago = (ms) => (ms >= DAY ? `${Math.round(ms / DAY)} d` : ms >= HOUR ? `${Math.round(ms / HOUR)} h` : `${Math.max(1, Math.round(ms / 60_000))} min`);
+const target = (ref) => (ref?.pr ? `PR #${ref.pr}` : ref?.issue ? `#${ref.issue}` : "the engine");
+
+export const readWatch = (dir) => readJson(path.join(dir, WATCH), { v: 1, at: null, digest: null, facts: [] });
+
+// The rate of runs without a report per role x provider x model over `windowMs`: [{ role, provider, model, runs,
+// noReport, rate }], sorted by rate. Used by the watch and the panel (the model observation of section 15).
+export function reportRates(runs, now = Date.now(), windowMs = 7 * DAY) {
+  const rows = new Map();
+  for (const r of runs) {
+    if (ACTIVE_STATES.includes(r.state) || !r.provider) continue;
+    if (now - Date.parse(r.times?.admitted ?? r.times?.updated ?? 0) > windowMs) continue;
+    const key = `${r.role}|${r.provider}|${r.model ?? ""}`;
+    const row = rows.get(key) ?? { role: r.role, provider: r.provider, model: r.model ?? null, runs: 0, noReport: 0 };
+    row.runs++;
+    if (["no_report", "lost"].includes(r.state)) row.noReport++;
+    rows.set(key, row);
+  }
+  return [...rows.values()].map((r) => ({ ...r, rate: Math.round((r.noReport / r.runs) * 100) / 100 })).sort((a, b) => b.rate - a.rate || b.runs - a.runs);
+}
+
+// The facts now. engine: { dir, config }; snap: the GitHub snapshot (null: the GitHub facts are left out).
+export function computeWatch(engine, snap, now = engine.now()) {
+  const dir = engine.dir;
+  const lim = WATCH_LIMITS;
+  const runs = listRuns(dir);
+  const live = runs.filter((r) => ACTIVE_STATES.includes(r.state));
+  const facts = [];
+  const add = (f) => facts.push({ issue: null, pr: null, ...f });
+
+  for (const s of readStalls(dir)) add({ key: `stall:${s.key}`, kind: "stall", issue: s.issue, pr: s.pr, text: `${target(s)} stalled: ${s.reason}`, since: s.at });
+
+  for (const r of live) {
+    const since = Date.parse(r.times?.started ?? r.times?.admitted ?? "");
+    if (since && now - since >= lim.turnHours * HOUR) add({ key: `slow-turn:${r.run}`, kind: "slow-turn", issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, text: `the ${r.role} of ${target(r.ref)} has been running for ${ago(now - since)} (run ${r.run})`, since: new Date(since).toISOString() });
+  }
+  for (const r of runs.filter((x) => x.state === "suspended")) {
+    const since = Date.parse(r.suspension?.at ?? r.times?.updated ?? "");
+    if (since && now - since >= lim.quotaHours * HOUR) add({ key: `quota-wait:${r.run}`, kind: "quota-wait", issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, text: `the ${r.role} of ${target(r.ref)} has waited ${ago(now - since)} for ${r.provider ?? "its provider"}'s quota (run ${r.run}); it resumes by itself`, since: new Date(since).toISOString() });
+  }
+
+  for (const d of openDecisions(dir)) {
+    const since = Date.parse(d.at);
+    if (now - since >= lim.decisionHours * HOUR) add({ key: `decision:${d.id}`, kind: "decision", issue: d.ref?.issue ?? null, pr: d.ref?.pr ?? null, text: `decision ${d.id} about ${target(d.ref)} has waited ${ago(now - since)} for an answer${d.maintainerOnly ? " from the maintainer" : ""}`, since: d.at });
+  }
+  for (const r of live) {
+    for (const [request, state] of Object.entries(r.permissions || {})) {
+      if (state !== "pending") continue;
+      const at = r.asks?.[request]?.at ?? r.times?.updated;
+      if (at && now - Date.parse(at) >= lim.decisionHours * HOUR) add({ key: `permission:${r.run}:${request}`, kind: "permission", issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, text: `the ${r.role} of ${target(r.ref)} has waited ${ago(now - Date.parse(at))} for permission to run ${r.asks?.[request]?.subject ?? request}`, since: at });
+    }
+  }
+
+  if (snap) {
+    const covered = (issue, pr) => live.some((r) => (issue && r.ref?.issue === issue) || (pr && r.ref?.pr === pr));
+    const bindings = listBindings(dir);
+    const prOf = (issue) => snap.prs.find((p) => bindings.find((b) => b.issue === issue)?.pr === p.number) ?? null;
+    for (const item of [...snap.issues.map((i) => ({ i, pr: prOf(i.number) })), ...snap.prs.map((p) => ({ p }))]) {
+      const x = item.i ?? item.p;
+      if (!WATCHED_LABELS.some((l) => labelsOf(x).includes(l))) continue;
+      const since = Date.parse(x.updated_at ?? x.updatedAt ?? "");
+      const ref = item.i ? { issue: x.number, pr: item.pr?.number ?? null } : { issue: null, pr: x.number };
+      if (!since || now - since < lim.idleHours * HOUR || covered(ref.issue, ref.pr)) continue;
+      add({ key: `idle:${item.i ? "issue" : "pr"}-${x.number}`, kind: "idle", ...ref, text: `${item.i ? `#${x.number}` : `PR #${x.number}`} has been ${labelsOf(x).find((l) => WATCHED_LABELS.includes(l))} for ${ago(now - since)} with nothing running on it`, since: new Date(since).toISOString() });
+    }
+    for (const p of snap.prs) {
+      if (ciState(p) !== "red") continue;
+      const b = bindings.find((x) => x.pr === p.number);
+      const busy = live.some((r) => r.role === "implementer" && (r.ref?.pr === p.number || (b && r.ref?.issue === b.issue))) || (b && (b.turn || b.inbox?.length));
+      if (busy) continue;
+      add({ key: `ci-red:${p.number}:${p.headRefOid ?? ""}`, kind: "ci-red", issue: b?.issue ?? null, pr: p.number, text: `checks failed on PR #${p.number}'s head ${String(p.headRefOid ?? "").slice(0, 7)} and no implementer turn is running or queued for it`, since: p.headSeenAt ?? null });
+    }
+  }
+
+  for (const r of reportRates(runs, now)) {
+    if (r.runs < 4 || r.rate < 1 / 3) continue;
+    add({ key: `no-report:${r.role}:${r.provider}:${r.model ?? ""}`, kind: "no-report", text: `${r.role} runs on ${r.provider}${r.model ? `/${r.model}` : ""} ended without a report ${r.noReport} of ${r.runs} times in 7 days`, since: null });
+  }
+
+  for (const e of readEvents(dir, { kind: "merged", since: new Date(now - HOUR).toISOString() })) {
+    add({ key: `merged:${e.pr}:${e.sha}`, kind: "merged", issue: e.issue ?? null, pr: e.pr, text: `PR #${e.pr}${e.issue ? ` (#${e.issue})` : ""} was merged`, since: e.at ?? null });
+  }
+  return facts;
+}
+
+// Computes and stores the watch; returns it. The digest covers the fact keys only, so a fact that merely ages does not
+// count as a change.
+export function updateWatch(engine, snap, now = engine.now()) {
+  const facts = computeWatch(engine, snap, now);
+  const digest = crypto.createHash("sha1").update(facts.map((f) => f.key).sort().join("\n")).digest("hex").slice(0, 12);
+  const watch = { v: 1, at: new Date(now).toISOString(), digest, facts };
+  writeJson(path.join(engine.dir, WATCH), watch);
+  return watch;
+}
+
+// Narrative: what the overseer last told the maintainer (apm-flow overseer say), shown on the board's APM panel.
+export const NARRATIVE = "narrative.json";
+export const readNarrative = (dir) => readJson(path.join(dir, NARRATIVE), null);
+
+// { now, stuck, needs }: three plain-language parts (what runs now / what is stuck and why / what the maintainer needs
+// to do). Each is required; `needs` may say "nothing".
+export function writeNarrative(dir, { now: running, stuck, needs, by = null }, at = Date.now()) {
+  for (const [k, v] of Object.entries({ now: running, stuck, needs })) if (!String(v ?? "").trim()) throw new Error(`overseer say needs --${k} <text>`);
+  const n = { v: 1, at: new Date(at).toISOString(), by, now: running.trim(), stuck: stuck.trim(), needs: needs.trim(), watch: readWatch(dir).digest ?? null };
+  writeJson(path.join(dir, NARRATIVE), n);
+  return n;
+}

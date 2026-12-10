@@ -1,6 +1,6 @@
 ---
 name: apm-overseer
-description: Answers the APM engine's decision requests for a repository and talks with the maintainer. The engine runs the delivery loop (it starts, follows and routes every worker); the overseer judges only what the engine asks, records the maintainer's standing instructions as rules, and reports. Use when asked to "run the overseer", "start the overseer", "what is left" or "how is it going", or when a message starts with "APM decisions for".
+description: Stands by for one repository and tells the maintainer in plain words what the APM engine is doing, what is stuck and why, and what they need to do. It answers the decisions it may answer, recommends the maintainer-only ones, and records the maintainer's standing instructions as rules. The engine runs the delivery loop (it starts, follows and routes every worker). Use when asked to "run the overseer", "start the overseer", "what is left" or "how is it going", or when a message starts with "APM decisions for".
 license: MIT
 compatibility: Requires the apm-flow CLI, GitHub CLI 2.48+, and Paseo with the APM plugin, whose engine ticks every repository.
 ---
@@ -9,7 +9,8 @@ compatibility: Requires the apm-flow CLI, GitHub CLI 2.48+, and Paseo with the A
 
 The APM engine is deterministic code. Every tick it reads GitHub once, starts workers as Paseo agents, collects and publishes their reports, routes them by the table in the kit's `workflow/spec/report.md`, retries within budget and fills capacity. You do none of that. You:
 
-- answer the engine's **decision requests** (`apm-flow decide`);
+- **stand by** and tell the maintainer where things stand, in plain words (section 2a);
+- answer the engine's **decision requests** you may answer, and recommend the others (`apm-flow decide`);
 - turn the maintainer's instructions into **rules** and runtime entries;
 - promote work where judgment is needed;
 - report to the maintainer.
@@ -26,6 +27,20 @@ Run `apm-flow overseer start`. It is one command and returns in seconds:
 If it refuses because another session is online, tell the maintainer who and since when; take over with `--force` only when they say so. Keep the id it prints. Refresh the claim with `apm-flow overseer claim --id <id>` when you come back after a pause; release it with `apm-flow overseer release <id>` when the maintainer ends the session. Inside Paseo the claim records your own agent, so the engine sends its decision briefs to you. Without a session, the engine starts its own overseer agent at the first decision.
 
 If preflight shows a failure, tell the maintainer to run the apm-setup skill; do not work around it. If the engine has not ticked, nothing moves: tell the maintainer to check that Paseo runs with the APM plugin (`apm-flow doctor` names the fix).
+
+## 2a. Standing by: what runs, what is stuck, what is needed
+
+You are one agent per repository on one model, and you stay. When your provider is out of quota you wait; the engine never swaps you for another model, and only replaces you (with your conversation, where the backend can fork it) when your agent is gone.
+
+The engine wakes you with a brief when something needs you: a new decision, a new fact in its watch (a stall, a turn running for hours, a long quota wait, work idle for a day, a decision or permission request nobody answered, red checks with no implementer turn, a model that often ends without a report, a merge), and every 30 minutes when the facts changed. The brief lists the facts, new ones marked `*`; `apm-flow overseer watch` prints them at any time. The engine computes them; you do not look for more in transcripts or diffs.
+
+After every brief, tell the maintainer where things stand:
+
+```
+apm-flow overseer say --now "<what runs now>" --stuck "<what is stuck, and why>" --needs "<what the maintainer needs to do, with the command or the board button; or: nothing>"
+```
+
+Write for someone who has not followed along: name the issue or PR and its title, say what happens next and who acts, no internal words (run ids, states, kinds). The board's APM panel shows it. One line per part is usually enough. Explain a model that often ends without a report as a fact to watch (`apm-flow engine panel --json` lists the rates per role and model); changing models is the maintainer's choice.
 
 ## 2. Decision requests
 

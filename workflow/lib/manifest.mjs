@@ -46,7 +46,7 @@ export const MANIFEST = {
   pool: e(["read", "gh-read"], ALL),
   promote: e(["gh-write"], OVERSEER),
   hold: e(["state"], OVERSEER, { list: read, ls: read }),
-  overseer: e(["state"], OVERSEER, { start: e(["state", "gh-read"], OVERSEER), checkpoint: read, status: read }),
+  overseer: e(["state"], OVERSEER, { start: e(["state", "gh-read"], OVERSEER), checkpoint: read, status: read, watch: read, say: e(["state"], OVERSEER) }),
   start: e(["state"], OVERSEER),
   admit: read,
   decide: e(["state"], OVERSEER, { list: read, recommend: e(["state"], OVERSEER) }),

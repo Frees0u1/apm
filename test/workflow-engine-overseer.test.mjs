@@ -285,7 +285,8 @@ test("overseer: waits out quota and transient status errors, then replaces only 
   assert.equal(replacement.created, true);
   assert.notEqual(replacement.agentId, first.agentId);
   assert.deepEqual(replacement.briefed, [d1.id, d2.id]);
-  assert.equal(replacement.handoff.hasContext, false);
+  // The replacement carries the closed agent's conversation (the memory backend can fork it).
+  assert.equal(replacement.handoff.hasContext, true);
 });
 
 test("overseer: a maintainer's own claiming session is never replaced on provider pause", async (t) => {

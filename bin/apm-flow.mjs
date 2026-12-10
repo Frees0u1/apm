@@ -58,6 +58,7 @@ import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/
 import { backlogBudget, formatQuota, profileProviders, quotaCheck, quotaSettingsFor, readUsage } from "../workflow/lib/engine/quota.mjs";
 import { recoveryProviderStatus } from "../workflow/lib/engine/recovery.mjs";
 import { checkpoint, overseerStart } from "../workflow/lib/engine/session.mjs";
+import { readNarrative, readWatch, writeNarrative } from "../workflow/lib/engine/watch.mjs";
 import { preflight as runPreflight } from "../workflow/lib/preflight.mjs";
 
 const HELP = `apm-flow ${skills.VERSION}: the APM agent workflow kit
@@ -202,6 +203,11 @@ Work
   overseer claim [--id <yours>] [--force] | release <id> | status
                                             refresh (--id), take or release the claim; status names the holder and the
                                             overseer agent the engine briefs
+  overseer say --now <text> --stuck <text> --needs <text>
+                                            the overseer's status for the maintainer, in plain words: what runs, what
+                                            is stuck and why, what the maintainer needs to do (the board's APM panel)
+  overseer watch [--json]                   what the engine sees now: stalls, slow turns, quota waits, idle work,
+                                            unanswered decisions, red CI with no turn, no-report rates, merges
   merge <pr> [--paseo] [--json]             merge an approved PR the way the engine does: only when a maintainer
                                             approved its head, no verifier Fail is on it and its checks are green;
                                             then the cleanup (branch, issue, labels, memory, the merged event; with
@@ -381,6 +387,8 @@ const FLAGS = {
   "hold ls": { "--json": false },
   "hold list": { "--json": false },
   overseer: { "--force": false, "--id": true },
+  "overseer say": { "--now": true, "--stuck": true, "--needs": true },
+  "overseer watch": { "--json": false },
   merge: { "--paseo": false, "--json": false },
   admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
   decide: { "--note": true, "--by": true },
@@ -1391,7 +1399,20 @@ async function main() {
         const agent = overseer.readOverseer(dir)?.agent;
         return console.log(`${lock ? overseer.describe(lock) : "no overseer session online"}${agent ? `; the engine's overseer agent is ${agent.agentId}` : ""}`);
       }
-      return fail("overseer start [--force] | checkpoint | claim [--id <yours>] [--force] | release <id> | status");
+      if (sub === "say") {
+        try {
+          const n = writeNarrative(dir, { now: option("--now", ""), stuck: option("--stuck", ""), needs: option("--needs", ""), by: paseoAgentId ? `overseer:${paseoAgentId}` : (process.env.USER || null) });
+          return console.log(`status recorded at ${n.at}`);
+        } catch (e) {
+          return fail(e.message);
+        }
+      }
+      if (sub === "watch") {
+        const w = readWatch(dir);
+        if (flag("--json")) return console.log(JSON.stringify({ ...w, narrative: readNarrative(dir) }, null, 2));
+        return console.log(w.facts.length ? w.facts.map((f) => `- ${f.text}`).join("\n") : `nothing stuck${w.at ? ` (as of ${w.at})` : " (the engine has not ticked yet)"}`);
+      }
+      return fail("overseer start [--force] | checkpoint | claim [--id <yours>] [--force] | release <id> | status | say --now <t> --stuck <t> --needs <t> | watch [--json]");
     }
     case "merge": {
       // The engine's merge for one PR, by hand (workflow/spec/merge.md): the same gate (the maintainer approved the

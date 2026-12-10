@@ -10,6 +10,8 @@ import { VERDICT_LABELS } from "../protocol.mjs";
 import { allParticipatingTargets, parseTarget } from "../providers.mjs";
 import { capacityFor } from "./admit.mjs";
 import { openDecisions } from "./decisions.mjs";
+import { readStalls } from "./stalls.mjs";
+import { readNarrative, readWatch, reportRates } from "./watch.mjs";
 import { pendingReviewJobs } from "./delivery.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, isActive, listRuns, ownsTarget } from "./runs.mjs";
@@ -143,6 +145,12 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },
     runtime: runtime.entries,
     runtimeError: runtime.error,
+    // The standby overseer's last status for the maintainer (apm-flow overseer say), the engine's watch facts and the
+    // per role x provider x model report rates (watch.mjs).
+    narrative: readNarrative(dir),
+    watch: readWatch(dir),
+    stalls: readStalls(dir),
+    models: reportRates(runs, now),
     decisions,
     permissions,
     noVerdict,

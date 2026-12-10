@@ -44,6 +44,7 @@ import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
 import { isSplit, planState } from "../plan.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
+import { updateWatch } from "./watch.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests } from "./permissions.mjs";
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
@@ -1214,7 +1215,9 @@ async function tickOnce(engine) {
   result.signals = await step("signals", () => sigs.map((s) => enqueue(engine.dir, s, engine.now())).filter((x) => x.added || x.reopened).map((x) => x.signal.key), []);
   // Acked GitHub and ready signals whose situation is gone are dropped, so the same situation later wakes again.
   if (snap) await step("signals-prune", () => pruneSignals(engine.dir, { live: new Set(sigs.map((s) => s.key)), before: started, kinds: engine.gh ? ["github", "ready"] : ["ready"] }), []);
-  // The overseer agent gets every open decision it has not seen (overseer.mjs).
+  // What the standby overseer watches (watch.mjs), then its brief: every open decision it has not seen, and the watch's
+  // facts when they changed (overseer.mjs).
+  result.watch = await step("watch", () => updateWatch(engine, snap).facts.length, null);
   result.overseer = await step("overseer", () => briefOverseer(engine), null);
   // 6. Health.
   const ended = engine.now();
