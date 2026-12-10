@@ -33,6 +33,9 @@ export const DEFAULT_DOMAINS = [
   { name: "docs", paths: ["docs/**", "**/*.md", "**/*.{yml,yaml,json,toml}"], focus: "accuracy against the code, commands and links that work, config that parses" },
 ];
 
+// A plan whose likely paths touch one of these needs at least one reviewer (workflow/lib/plan.mjs).
+export const DEFAULT_CRITICAL_PATHS = ["workflow/lib/engine/**", "workflow/lib/permissions.mjs", "workflow/lib/rules.mjs", "shared/config-schema.mjs"];
+
 const node = (t, o = {}) => ({ t, ...o });
 const str = (o) => node("string", o);
 const bool = (o) => node("boolean", o);
@@ -81,6 +84,7 @@ export const SCHEMA = obj({
       providers: list(str({ min: 1 }), { default: [], scope: "policy" }),
       maxReviewers: int({ default: 2, min: 1, scope: "policy" }),
       domains: list(obj({ name: str({ min: 1 }), paths: list(str(), { min: 1 }), focus: str() }, { required: ["name", "paths"] }), { default: DEFAULT_DOMAINS, scope: "repo" }),
+      criticalPaths: list(str({ min: 1 }), { default: DEFAULT_CRITICAL_PATHS, scope: "repo", doc: "globs whose change needs at least one reviewer in the plan" }),
     },
     { scope: "any" },
   ),

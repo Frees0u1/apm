@@ -14,6 +14,7 @@ import { conditionMet } from "../config/runtime.mjs";
 import { toPaseo } from "./models.mjs";
 import { activeByRole, listRuns, ownsTarget, refOf, ROLE_PHASE, RUN_ROLES } from "./runs.mjs";
 import { listBindings } from "./implementers.mjs";
+import { isSplit, planState } from "../plan.mjs";
 
 // Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the implementer cap is
 // dispatch.maxImplementers and the other roles take these kit defaults.
@@ -90,6 +91,13 @@ export function admit(job, ctx) {
   for (const h of ctx.held || []) {
     // Issues and PRs share one number sequence on GitHub, so a hold's number names one of them either way.
     if ([h.issue, h.pr].some((n) => n && (n === job.issue || n === job.pr))) reasons.push(`held: ${h.pr ? `PR #${h.pr}` : `#${h.issue}`} (${h.reason || "no reason"})`);
+  }
+  // 4b. The plan gate (docs/architecture-v3 section 4): a new implementer starts only on the issue's valid plan, and
+  // never on a tracker (a plan of the largest size: its child issues are the work). A bound implementer's turns are
+  // not new work: its plan is frozen.
+  if (role === "implementer" && isNewWork(job)) {
+    if (!ctx.plan?.ok) reasons.push(`plan: ${ctx.plan?.reason ?? `#${job.issue} has no checked plan`}`);
+    else if (ctx.plan.split) reasons.push(`plan: #${job.issue} is planned ${ctx.plan.size}, a tracker: its child issues are the work`);
   }
   if (!force) {
     if (hasManualLabel(ctx.issue)) reasons.push(`manual: #${ctx.issue.number ?? job.issue} is managed manually`);
@@ -184,7 +192,8 @@ export function runtimeGates(store, { issue = null } = {}) {
 
 // Everything admit() needs. config is the effective config, dir the state directory (run registry), store the
 // ConfigStore (runtime layer). opts: { gh, job, now, issue,
-// openIssues, providerStatus }.
+// openIssues, providerStatus }. ctx.plan is the plan gate's input (plan.mjs planState, plus `split`) for a new
+// implementer, null otherwise.
 export function gatherAdmitContext(config, dir, { store = null, gh = null, job = {}, now = Date.now(), issue = undefined, pr = undefined, openIssues = undefined, providerStatus = null } = {}) {
   const runs = listRuns(dir);
   const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), run: r.run }));
@@ -218,8 +227,20 @@ export function gatherAdmitContext(config, dir, { store = null, gh = null, job =
       }
     }
   }
+  // The plan gate's input, for a new implementer: the issue with its comments (the snapshot's items, else read live).
+  let plan = null;
+  if (job.role === "implementer" && isNewWork(job) && iss) {
+    let withItems = iss;
+    if (!Array.isArray(iss.items) && gh && job.issue) {
+      try {
+        withItems = { ...iss, number: iss.number ?? job.issue, items: gh.issueItems(job.issue) };
+      } catch {}
+    }
+    const st = planState({ ...withItems, number: withItems.number ?? job.issue }, config);
+    plan = st.ok ? { ...st, split: isSplit(st.plan, config) } : st;
+  }
   return {
-    config, now, runs, activeRuns, active, bound: new Set(listBindings(dir).map((b) => b.issue)),
+    config, now, runs, activeRuns, active, bound: new Set(listBindings(dir).map((b) => b.issue)), plan,
     ...runtimeGates(store, { issue: iss && job.issue ? { ...iss, number: iss.number ?? job.issue } : null }),
     issue: iss ?? null, pr: prObj ?? null, openIssues: open ?? null,
     providerStatus,

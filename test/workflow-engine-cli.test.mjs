@@ -40,7 +40,11 @@ test("cli: admit prints the decision and exits 3 when refused; it writes nothing
   const { dir, run } = scratch(t);
   // A v1 PAUSED_DISPATCH is not read; the runtime layer's pause is.
   fs.writeFileSync(path.join(dir, "PAUSED_DISPATCH"), "maintainer paused");
-  const ok = run("admit", "--role", "implementer", "--issue", "12", "--dry-run");
+  // A new implementer needs the issue's plan (the plan gate); a continuation of work in flight does not.
+  const unplanned = run("admit", "--role", "implementer", "--issue", "12", "--json");
+  assert.equal(unplanned.status, 3);
+  assert.match(JSON.parse(unplanned.stdout).reasons.join("\n"), /^plan: /m);
+  const ok = run("admit", "--role", "implementer", "--issue", "12", "--continue", "--dry-run");
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stdout, /^admit #12 implementer: ok on claude/);
   assert.equal(run("pause", "--reason", "maintainer paused", "--by", "alice").status, 0);

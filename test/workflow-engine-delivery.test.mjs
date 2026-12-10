@@ -19,6 +19,7 @@ import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { PUBLISH_SIGNAL_AFTER, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 import { extractReport, reportSchema } from "../workflow/lib/report.mjs";
+import { planItem, planText } from "./plan-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -95,7 +96,7 @@ test("contract: the prompt carries the schema, the run id and the outbox; the re
 });
 
 test("collect: a report in the last message is taken first", async (t) => {
-  const s = setup(t, { issues: [{ number: 12, title: "x", body: "", labels: names(["PendingPick"]), items: [], complete: true }] });
+  const s = setup(t, { issues: [{ number: 12, title: "x", body: "", labels: names(["PendingPick"]), items: [planItem()], complete: true }] });
   const started = (await tick(s.engine)).started[0].run;
   assert.equal(s.mem.byRun(started).spec.prompt, "verify it", "the prompt is the launcher's (it carries the contract)");
   assert.equal(runs.readRun(s.dir, started).cwd, s.wt, "the worktree is recorded for the outbox");
@@ -254,7 +255,8 @@ test("publisher: the outbox folder is removed once the agent is archived, kept w
     fs.mkdirSync(outboxDir(wt, run), { recursive: true });
     fs.writeFileSync(path.join(outboxDir(wt, run), "shot.png"), "x");
     const handle = mem.create({ labels: { "apm.run": run }, idempotencyKey: run });
-    return { run, role: r.role, ref: { issue: 12, pr: r.pr ?? null }, cwd: wt, backend: handle, result: extractReport(block(r)).report, delivery: { text: block(r) } };
+    const text = (r.role === "planner" && r.status === "planned" ? planText() : "") + block(r);
+    return { run, role: r.role, ref: { issue: 12, pr: r.pr ?? null }, cwd: wt, backend: handle, result: extractReport(block(r)).report, delivery: { text } };
   };
   assert.equal((await pub(make("p1", { role: "planner", issue: 12, pr: null, status: "planned", next: "dispatch" }))).archived, true);
   assert.equal(fs.existsSync(outboxDir(wt, "p1")), false);

@@ -19,7 +19,8 @@ const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.y
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 1 } };
 const report = (r) => "Done.\n\n```apm-report\n" + JSON.stringify({ v: 1, needs: null, summary: "ok", ...r }) + "\n```\n";
-const issue = (number, labels) => ({ number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), items: [], complete: true });
+const issue = (number, labels) => ({ number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), items: [planItem()], complete: true });
+import { planItem } from "./plan-helper.mjs";
 const pr = (number, issueNo, head, extra = {}) => ({ number, title: `PR ${number}`, isDraft: false, author: { login: "bot" }, headRefName: `agent/issue-${issueNo}`, baseRefName: "main", isCrossRepository: false, headRefOid: head, labels: [], comments: [], reviewItems: [], complete: true, ...extra });
 const H0 = "0".repeat(40);
 const H1 = "1".repeat(40);

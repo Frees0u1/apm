@@ -6,6 +6,7 @@ import YAML from "yaml";
 import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, VERDICT_LABELS } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
+import { DEFAULT_CRITICAL_PATHS } from "../../shared/config-schema.mjs";
 import { resolveConfig } from "./config/resolve.mjs";
 import { ConfigStore } from "./config/store.mjs";
 
@@ -46,7 +47,7 @@ const DEFAULTS = {
   commands: { test: "npm test", setup: "", deploy: "" },
   designSkills: { primary: "", secondary: [] },
   schedule: { jobs: [], intervalMinutes: 10 },
-  review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS },
+  review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS, criticalPaths: DEFAULT_CRITICAL_PATHS },
   approveCommand: "/approve",
   report: { language: "en" },
   verifierMemory: ".github/apm/verifier-memory.md",
@@ -193,6 +194,7 @@ export function validateConfig(raw) {
   if (!strList(r.providers)) errors.push("review.providers: a list of provider names");
   else for (const p of r.providers) if (!knownTarget(p)) errors.push(`review.providers: "${p}" needs providers.${p}`);
   if (!Number.isInteger(r.maxReviewers) || r.maxReviewers < 1) errors.push("review.maxReviewers: a whole number of at least 1");
+  if (!strList(r.criticalPaths)) errors.push("review.criticalPaths: a list of globs");
   if (!Array.isArray(r.domains) || r.domains.some((d) => !isObj(d) || typeof d.name !== "string" || !strList(d.paths) || !d.paths.length)) errors.push("review.domains: a list of {name, paths: [globs], focus}");
   if (raw.stats !== undefined && raw.stats !== null && !isObj(raw.stats)) errors.push("stats: a mapping with prices");
   else if (!isObj(c.stats.prices)) errors.push("stats.prices: a mapping of model id to {input, output, cacheRead, cacheWrite, cacheWrite1h} in USD per million tokens");

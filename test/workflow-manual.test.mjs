@@ -131,7 +131,7 @@ test("admit: refuses Manual issue/PR unless --force is passed; gatherAdmitContex
   assert.ok(dPr.reasons.includes("manual: #99 is managed manually"));
 
   // Explicit --force overrides Manual.
-  const dForcedIssue = admit({ role: "implementer", issue: 42, force: true }, ctxOf({ issue: { number: 42, labels: [{ name: "Manual" }], body: "" } }));
+  const dForcedIssue = admit({ role: "implementer", issue: 42, force: true }, ctxOf({ issue: { number: 42, labels: [{ name: "Manual" }], body: "" }, plan: { ok: true } }));
   assert.equal(dForcedIssue.ok, true, dForcedIssue.reasons.join("; "));
   const dForcedPr = admit({ role: "verifier", issue: 42, pr: 99, force: true }, ctxOf({ issue: { number: 42, labels: [], body: "" }, pr: { number: 99, labels: [{ name: "Manual" }] } }));
   assert.equal(dForcedPr.ok, true, dForcedPr.reasons.join("; "));

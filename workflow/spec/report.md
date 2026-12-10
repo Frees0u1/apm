@@ -70,7 +70,7 @@ The engine applies this table to each collected report once. It is generated fro
 | verifier | `fail` | implementer | The publisher posts the report on the PR and sets `Verdict:Fail`; the engine sends a revise turn about the checked head to the issue's bound implementer session, which fixes every blocking item and nit in that report. |
 | verifier | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (the verdict needs a decision); the worker left the issue in Blocked. |
 | verifier | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
-| planner | `planned` | dispatch | The child issues are ready work: the engine starts them as capacity allows. |
+| planner | `planned` | dispatch | The publisher posts the plan on the issue (`<!-- apm:plan -->`) and sets its Size label; the plan gate then lets an implementer start on it. A plan of the largest size is a tracker: its child issues are ready work, and no implementer starts on the parent. |
 | planner | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (scope decision); the worker left the issue in Blocked. |
 | planner | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
 | setup | `ready` | none | Nothing: the engine goes on. |

@@ -13,7 +13,7 @@ const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.y
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: ["claude", "codex"], roles: {}, maxImplementers: 2 } };
 const ok = () => ({ available: true, detail: "ok" });
-const ctxOf = (extra = {}) => ({ config, active: {}, activeRuns: [], providerStatus: ok, deferred: new Map(), held: [], issue: { labels: [], body: "" }, openIssues: new Set(), ...extra });
+const ctxOf = (extra = {}) => ({ config, active: {}, activeRuns: [], providerStatus: ok, deferred: new Map(), held: [], issue: { labels: [], body: "" }, openIssues: new Set(), plan: { ok: true }, ...extra });
 
 test("admit: a free slot on the primary provider is ok, with model, thinking, permission and Paseo ids", () => {
   const d = admit({ role: "implementer", issue: 12 }, ctxOf());
@@ -115,7 +115,7 @@ test("gatherAdmitContext: counts registry runs only and reads pauses, holds and 
   const bare = gatherAdmitContext(config, dir, { store, now, issue: null, openIssues: new Set() });
   assert.equal(bare.active.implementer, 1);
   assert.equal(bare.paused.all, null);
-  assert.equal(admit({ role: "implementer", issue: 9 }, { ...bare, active: {} }).ok, true);
+  assert.equal(admit({ role: "implementer", issue: 9 }, { ...bare, active: {}, plan: { ok: true } }).ok, true);
 
   store.addRuntime({ kind: "pause", reason: "release day", by: "alice" });
   store.addRuntime({ kind: "pause", provider: "claude", until: new Date(now + 3600_000).toISOString(), reason: "rate limited", by: "engine" });
@@ -130,14 +130,15 @@ test("gatherAdmitContext: counts registry runs only and reads pauses, holds and 
   assert.ok(!ctx.deferred.has(10));
   // A Working label on GitHub takes no slot: only registry runs do (an orphan becomes a lost run, adoptOrphans).
   assert.equal(gatherAdmitContext(config, dir, { store, now, working: 4, issue: null, openIssues: new Set() }).active.implementer, 1);
+  assert.equal(ctx.plan.state, "missing", "the plan gate's input: #9 has no plan comment");
   const d = admit({ role: "implementer", issue: 9 }, ctx);
-  assert.match(d.reasons.join("\n"), /paused: release day[\s\S]*deferred: #9 \(no size/);
+  assert.match(d.reasons.join("\n"), /paused: release day[\s\S]*deferred: #9 \(no size[\s\S]*plan: #9 has no plan/);
   // A provider pause skips that provider; the next allowed one takes the work. A named paused provider is refused.
-  const fb = admit({ role: "implementer", issue: 11 }, { ...ctx, active: {}, paused: { all: null, providers: ctx.paused.providers } });
+  const fb = admit({ role: "implementer", issue: 11 }, { ...ctx, active: {}, plan: { ok: true }, paused: { all: null, providers: ctx.paused.providers } });
   assert.equal(fb.ok, true, fb.reasons.join());
   assert.equal(fb.provider, "codex");
   assert.match(fb.notes.join(), /fallback to codex: claude paused \(rate limited/);
-  assert.match(admit({ role: "implementer", issue: 11, provider: "claude", force: true }, { ...ctx, active: {}, paused: { all: null, providers: ctx.paused.providers } }).reasons.join(), /paused: claude/);
+  assert.match(admit({ role: "implementer", issue: 11, provider: "claude", force: true }, { ...ctx, active: {}, plan: { ok: true }, paused: { all: null, providers: ctx.paused.providers } }).reasons.join(), /paused: claude/);
   assert.match(admit({ role: "verifier", issue: 4, pr: 5 }, ctx).reasons.join(), /held: PR #5/);
   // A deferral whose label condition is met no longer counts.
   const labelled = gatherAdmitContext(config, dir, { store, now, issue: { number: 9, labels: [{ name: "Size:S" }] }, openIssues: new Set(), job: { role: "implementer", issue: 9 } });

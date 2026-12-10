@@ -38,6 +38,8 @@ import { confineWorktree } from "./confine.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, stopRedVerifiers, verifierHold, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions, dismissRunQuotaDecisions, markApplied, migrateLegacyDecisions, requestDecision } from "./decisions.mjs";
 import { mergeStep, retireBinding } from "./merge.mjs";
+import { planJobs, sizeFromPlans } from "./planning.mjs";
+import { isSplit, planState } from "../plan.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests } from "./permissions.mjs";
@@ -426,7 +428,8 @@ export function authorizeAgentCreation(engine, { role, ref = {}, job = {}, prior
   const sameRepo = (r) => !engine.repo || !r.repo || r.repo === engine.repo;
   if (role === "implementer") return { allowed: true };
   if (role === "planner") {
-    const prior = priorRuns.filter((r) => sameRepo(r) && r.role === role && r.ref?.issue === ref?.issue && r.backend?.agentId);
+    // A new plan (the issue changed since the last one) is a new task; only a retry of a planner run needs approval.
+    const prior = job?.attempt > 1 ? priorRuns.filter((r) => sameRepo(r) && r.role === role && r.ref?.issue === ref?.issue && r.backend?.agentId) : [];
     if (prior.length) {
       const latest = prior.at(-1);
       return { allowed: false, reasonCode: "replacement-agent", priorAgentId: latest.backend.agentId, reason: `prior ${role} agent ${latest.backend.agentId} existed for #${ref?.issue}` };
@@ -680,13 +683,19 @@ export function route(engine, runs) {
 
 // Ready implementer work from the snapshot: PendingPick issues without a PR, in pick order (scan()'s rule). An issue
 // with an implementer run admitted since the issue last changed is not ready again: that run (or its retry, which
-// routing owns) is its work, even while the snapshot still shows the old label.
+// routing owns) is its work, even while the snapshot still shows the old label. A tracker (a valid plan of the largest
+// size) is never ready: its child issues are the work. An issue still waiting for its plan stays in the list (it is
+// work the Backlog promotion waits for); fill starts no implementer on it (the plan gate).
 export function readyFromSnapshot(snap, config, runsList = []) {
   if (!snap) return [];
   const taken = (i) => runsList.some((r) => r.role === "implementer" && r.ref?.issue === i.number && !(Date.parse(i.updated_at) > Date.parse(r.times?.admitted)));
   const open = new Set(snap.issues.map((i) => i.number));
   const linked = new Set(snap.prs.map((p) => (p.headRefName?.startsWith(config.branchPrefix) ? Number(p.headRefName.slice(config.branchPrefix.length)) : null)).filter(Boolean));
-  let rest = snap.issues.filter((i) => names(i).includes("PendingPick") && !hasManualLabel(i) && !linked.has(i.number) && !taken(i));
+  const tracker = (i) => {
+    const st = planState(i, config);
+    return st.ok && isSplit(st.plan, config);
+  };
+  let rest = snap.issues.filter((i) => names(i).includes("PendingPick") && !hasManualLabel(i) && !linked.has(i.number) && !taken(i) && !tracker(i));
   const out = [];
   for (let next; (next = pickIssue(rest, open, config.dependsPattern, config.labels || [])); rest = rest.filter((i) => i !== next)) out.push(next);
   return out;
@@ -974,7 +983,8 @@ export async function fill(engine, jobs, snap) {
     const bound = readBinding(engine.dir, i.number);
     if (bound) {
       if (!engine.dryRun && !bound.stall) postEvent(engine.dir, i.number, { key: `ready:${i.number}@${i.updated_at ?? ""}`, kind: "implement", source: "engine", text: `Issue #${i.number} is PendingPick again: continue it.` }, now);
-    } else ready.push({ role: "implementer", issue: i.number, phase: "implement", ready: true });
+    } else if (planState(i, engine.config).ok) ready.push({ role: "implementer", issue: i.number, phase: "implement", ready: true });
+    // Without a valid plan the issue waits for its planner (planning.mjs); the plan gate would refuse it anyway.
   }
   // Turns of bound implementers first: work in flight before new work.
   await dispatchTurns(engine, snap, out, extra, open);
@@ -1190,7 +1200,8 @@ export async function promoteBacklog(engine, snap, filled = null) {
 }
 
 // Maintainer signals the snapshot shows, as jobs (03 section 3.5, route): feedback revises the PR, an accepted design
-// draft goes on to implementation, and a reply on a Blocked issue resumes its phase (states.md section 3). One job per
+// draft goes on to implementation, and a reply on a Blocked issue resumes its phase (states.md section 3), or plans it
+// again when no implementer was ever bound to it. One job per
 // signal: none while an implementer run on the target was admitted at or after the signal. An approval starts nothing:
 // the engine's merge step reads it (merge.mjs). `/reject` starts nothing; it stays a GitHub signal for the maintainer.
 export function maintainerJobs(engine, snap, runsList = []) {
@@ -1201,8 +1212,11 @@ export function maintainerJobs(engine, snap, runsList = []) {
   const isManualTarget = (issue, pr) => (issue != null && manualIssues.has(issue)) || (pr != null && manualPrs.has(pr));
   const jobs = [];
   const add = (phase, issue, pr, at) => {
-    const job = { role: "implementer", ...(issue ? { issue } : {}), ...(pr ? { pr } : {}), phase };
-    const taken = runsList.some((r) => r.role === "implementer" && (pr ? r.ref?.pr === pr : r.ref?.issue === issue) && !(Date.parse(r.times?.admitted) < Date.parse(at)));
+    // A reply on an issue no implementer was ever bound to (a planner's question) makes its plan stale: it is planned
+    // again (planning.mjs), not implemented.
+    const plan = !pr && issue && !readBinding(engine.dir, issue);
+    const job = plan ? { role: "planner", issue, phase: "plan" } : { role: "implementer", ...(issue ? { issue } : {}), ...(pr ? { pr } : {}), phase };
+    const taken = runsList.some((r) => r.role === job.role && (pr ? r.ref?.pr === pr : r.ref?.issue === issue) && !(Date.parse(r.times?.admitted) < Date.parse(at)));
     if (!taken) jobs.push({ ...job, cause: `signal:${pr ? `pr-${pr}` : `issue-${issue}`}@${at}` });
   };
   // An approval of a PR whose issue is Blocked is a reply too: the implementer resumes (the merge waits for Blocked to clear).
@@ -1431,9 +1445,14 @@ async function tickOnce(engine) {
   // Every PendingReview PR has a verdict for its head or a live verifier; otherwise a verifier job (admit decides).
   const review = await step("pending-review", () => pendingReviewJobs(engine, snap, listRuns(engine.dir), [...readQueue(engine.dir).map((q) => q.job), ...routed.jobs]), []);
   result.reviewJobs = review.map((j) => j.pr);
+  // Planning: PendingPick and Backlog issues without a current plan get a planner (planning.mjs); a valid plan gives
+  // its issue the Size label it lacks.
+  const planned = await step("planning", () => planJobs(engine, snap, listRuns(engine.dir), [...readQueue(engine.dir).map((q) => q.job), ...routed.jobs, ...signalled]), []);
+  result.planJobs = planned.map((j) => j.issue);
+  result.sized = rateLimited ? [] : await step("plan-sizes", () => sizeFromPlans(engine, snap), []);
   // 4. Fill (when GitHub is rate-limited, still persist routed/signalled jobs to queue.json so none are lost,
   //    but start nothing until the backoff expires).
-  const incomingJobs = [...routed.jobs, ...signalled, ...review];
+  const incomingJobs = [...routed.jobs, ...signalled, ...review, ...planned];
   const filled = rateLimited
     ? (await step("fill", () => { if (incomingJobs.length) enqueueJobs(engine.dir, incomingJobs, engine.now()); }, null), { started: [], admitted: [], refused: [] })
     : await step("fill", () => fill(engine, incomingJobs, snap), { started: [], admitted: [], refused: [] });

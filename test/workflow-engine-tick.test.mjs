@@ -24,13 +24,14 @@ import { lostRunsFromLedger } from "../workflow/lib/config/migrate.mjs";
 import { quotaRejection } from "../workflow/lib/engine/recovery.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
+import { planItem } from "./plan-helper.mjs";
 import { acquireLease, engineStale, enqueueJobs, GONE_GRACE_MS, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick, brokerPass } from "../workflow/lib/engine/tick.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 1 } };
 const report = (r) => "Done.\n\n```apm-report\n" + JSON.stringify({ v: 1, needs: null, summary: "ok", ...r }) + "\n```\n";
-const issue = (number, labels) => ({ number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), items: [], complete: true });
+const issue = (number, labels) => ({ number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), items: [planItem()], complete: true });
 
 // An open PR with no labels (no PendingReview rule applies): the target a queued job names.
 const bare = (number, issueNo) => ({ number, title: `PR ${number}`, isDraft: false, author: { login: "bot" }, headRefName: `agent/issue-${issueNo}`, baseRefName: "main", isCrossRepository: false, headRefOid: "f".repeat(40), labels: [], comments: [], reviewItems: [], complete: true });
@@ -401,7 +402,7 @@ test("tick: an approval starts no agent (the engine merges), feedback revises th
   const t1 = await tick(engine);
   assert.deepEqual(t1.signalJobs, [
     { role: "implementer", phase: "revise", issue: 13, pr: 31 },
-    { role: "implementer", phase: "implement", issue: 14, pr: null },
+    { role: "planner", phase: "plan", issue: 14, pr: null }, // no implementer was ever bound: the reply re-plans it
   ]);
   const started = t1.started.map((s) => [s.job.role, s.job.phase ?? null, s.job.pr ?? s.job.issue]);
   assert.ok(!started.some(([role, , n]) => role !== "verifier" && n === 30), JSON.stringify(started));
@@ -682,7 +683,7 @@ test("tick: hard-off stopped snapshots survive plain pause, expiry, and preserve
 test("tick: Backlog promotion promotes best eligible issue when PendingPick is empty, records event, and starts it next tick", async (t) => {
   const bIssue = (number, labels, { type = "Bug", body = "", login = "alice" } = {}) => ({
     number, title: `Issue ${number}`, body, labels: labels.map((name) => ({ name })),
-    type: type ? { name: type } : null, user: { login, type: "User" }, items: [], complete: true,
+    type: type ? { name: type } : null, user: { login, type: "User" }, items: [planItem()], complete: true,
   });
   // Live-check scenario (#152 and #154): #154 depends on #152; #155 is Size:L (planner, skipped); #156 is lower priority.
   const issues = [
@@ -736,7 +737,7 @@ test("tick: Backlog promotion promotes best eligible issue when PendingPick is e
 test("tick: Backlog promotion respects PendingPick capacity, quota, pause/drain, hold, defer, disabled, and stale snapshot", async (t) => {
   const bIssue = (number, labels, { type = "Bug", body = "", login = "alice" } = {}) => ({
     number, title: `Issue ${number}`, body, labels: labels.map((name) => ({ name })),
-    type: type ? { name: type } : null, user: { login, type: "User" }, items: [], complete: true,
+    type: type ? { name: type } : null, user: { login, type: "User" }, items: [planItem()], complete: true,
   });
   const makeCase = (t, { issues, prs = [], cfg = {}, usagePct = null, storeSetup = null, refresh = true } = {}) => {
     const { dir, mem, engine, advance, snapshot } = setup(t, { issues, prs });

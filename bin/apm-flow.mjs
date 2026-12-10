@@ -216,8 +216,8 @@ Work
   admit --role <role> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>]
         [--force] [--continue] [--json] [--dry-run]
                                             every gate a run would pass before it starts (runtime pauses, holds and
-                                            deferrals, one run per target, capacity per role, dependencies, provider
-                                            policy), in one place, and the provider, model, thinking and permission
+                                            deferrals, one run per target, capacity per role, dependencies, the
+                                            plan gate for a new implementer, provider policy), in one place, and the provider, model, thinking and permission
                                             it would get; starts nothing. Exit 0 admitted, 3 refused
   decide <id> <option> [--note <text>] [--by <login>]
                                             answer an engine decision request (the overseer or the maintainer)

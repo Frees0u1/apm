@@ -217,6 +217,21 @@
               "focus": "accuracy against the code, commands and links that work, config that parses"
             }
           ]
+        },
+        "criticalPaths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "x-apm-scope": "repo",
+          "description": "globs whose change needs at least one reviewer in the plan",
+          "default": [
+            "workflow/lib/engine/**",
+            "workflow/lib/permissions.mjs",
+            "workflow/lib/rules.mjs",
+            "shared/config-schema.mjs"
+          ]
         }
       },
       "x-apm-scope": "any"

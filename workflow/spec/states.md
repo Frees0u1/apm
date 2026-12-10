@@ -66,7 +66,7 @@ When `PendingPick` has no ready work left for the free implementer capacity, the
 
 The engine promotes eligible `Backlog` issues to `PendingPick` (never while paused or drained) and posts the one-line `<!-- apm:promoted -->` comment with the bot identity, recording each promotion as a `backlog.promote` event in `events.jsonl` (shown in `apm-flow status` and the APM panel). The next tick starts them through the normal admission gates.
 
-An issue qualifies when it is open in `Backlog`, does not carry `Manual`, has no `defer` or `hold` runtime entry, does not depend on an open issue (`dependsPattern`), has a native type when `issueTypes` is set, carries no label in `dispatch.backlog.exclude`, and no open PR is linked to it (branch `<branchPrefix><n>`). It must also be trusted: opened by a maintainer or, with `identity: app`, a bot account, or else the latest `labeled: Backlog` event on it was made by one of them. A stranger who files straight into `Backlog` (or labels it so) is never picked. An issue with the largest size label (the last `size` label in the catalog) is not implemented: the overseer starts a planner to split it (`apm-flow start planner <n>`), which counts against the cap.
+An issue qualifies when it is open in `Backlog`, does not carry `Manual`, has no `defer` or `hold` runtime entry, does not depend on an open issue (`dependsPattern`), has a native type when `issueTypes` is set, carries no label in `dispatch.backlog.exclude`, and no open PR is linked to it (branch `<branchPrefix><n>`). It must also be trusted: opened by a maintainer or, with `identity: app`, a bot account, or else the latest `labeled: Backlog` event on it was made by one of them. A stranger who files straight into `Backlog` (or labels it so) is never picked. An issue with the largest size label (the last `size` label in the catalog) is not implemented: its planner splits it into child issues (section 1.2).
 
 Candidates are ranked by priority (catalog order, none last), then type (`issueTypes` order), then size (smaller first), then age (lowest number first). Code: `backlogCandidates` in [`protocol.mjs`](../lib/protocol.mjs).
 
@@ -75,6 +75,23 @@ Budget: at most `dispatch.capacity.implementer` (defaulting to `dispatch.maxImpl
 With `quota.startWorkPercent` set, new implementations from PendingPick and automatic Backlog promotions also require a provider below its effective start threshold. Reserved work stays queued; the engine keeps collecting reports and acting on maintainer signals.
 
 `apm-flow promote <n>` moves the issue to `PendingPick` and posts `<!-- apm:promoted -->` with one line: why, and the rank inputs. Then the engine starts it as usual.
+
+### 1.2 Plans
+
+No implementer starts without a plan ([docs/architecture-v3](../../docs/architecture-v3/README.zh-CN.md) section 4; code: `workflow/lib/plan.mjs`, `workflow/lib/engine/planning.mjs`).
+
+- **Who plans.** Every tick the engine gives a planner job (the apm-plan-issue skill) to each `PendingPick` issue, then each trusted `Backlog` candidate in rank order, that has no current plan, as long as planner slots are free. Issues with `Manual`, a hold, a deferral, an open dependency, an agent PR or an implementer binding are skipped. A planner run admitted after the issue's last relevant change covers it.
+- **The plan comment.** The planner reports `planned`; the publisher posts the report on the issue with `<!-- apm:report -->` and `<!-- apm:plan -->` leading and sets the issue's `Size:` label from the plan (a missing label is repaired on later ticks). It counts only from a trusted comment (a maintainer, or the App with `identity: app`). The comment ends with one fenced `apm-plan` block; the last one counts:
+
+  ```apm-plan
+  {"v":1,"size":"M","ac":["AC-1 …"],"nonGoals":["…"],"paths":["workflow/lib/engine/**"],
+   "review":{"reviewers":[{"focus":"…","paths":["workflow/lib/engine/**"]}],"why":"…"}}
+  ```
+
+  `size` names a size label (`M` or `Size:M`); `ac` has at least one acceptance criterion; `paths` lists the files, folders or globs the change will likely touch; `review.reviewers` has 0 to `review.maxReviewers` entries, at least one when `paths` or a reviewer's paths overlap `review.criticalPaths`; `review.why` is required. A `planned` report without a valid block is asked again with the problems, as a missing report is.
+- **Current, stale, frozen.** A maintainer comment on the issue, or a maintainer edit of its body, after the plan makes it stale, and the engine plans again. Once an implementer is bound to the issue the plan is frozen: later comments go to the implementer as turns, and it records where it deviates in the PR. A maintainer's reply on a `Blocked` issue that no implementer was ever bound to (the planner's question) re-plans it.
+- **The plan gate.** `admit()` refuses a new implementer on an issue without a valid, current plan, and on a tracker (a plan of the largest size: its child issues are the work). Turns of a bound implementer are not gated.
+- **Self-review is not in the plan.** The implementer self-reviews before every handover (apm-work-issue); the plan decides only the optional reviewers.
 
 ## 2. Markers
 

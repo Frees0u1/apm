@@ -13,13 +13,14 @@ import * as runs from "../workflow/lib/engine/runs.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { reask, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 import { extractReport, reportSchema } from "../workflow/lib/report.mjs";
+import { planItem } from "./plan-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const config = { ...base, root: "/repo", dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 2 } };
 const snap = (extra = {}) => ({
   v: 1, repo: "acme/widgets", at: "2026-12-06T10:00:00Z", defaultBranch: "main",
-  issues: [{ number: 12, title: "Export button", body: "", labels: [{ name: "Working" }], items: [], complete: true }],
+  issues: [{ number: 12, title: "Export button", body: "", labels: [{ name: "Working" }, { name: "Size:S" }], items: [planItem()], complete: true }],
   prs: [{ number: 30, title: "Add export", headRefName: "agent/issue-12", labels: [], comments: [], complete: true }],
   ...extra,
 });
@@ -60,7 +61,7 @@ test("launcher: the prompt names the role's work and carries the report contract
   assert.match(v, /Verify PR #30 \(issue #12\)/);
   assert.match(v, /status is one of pass, fail, needs-user, failed/);
   assert.match(v, /may be behind the PR: pin the head/);
-  assert.match(rolePrompt({ role: "planner", issue: 12 }, "r", config), /Plan issue #12/);
+  assert.match(rolePrompt({ role: "planner", issue: 12 }, "r", config), /apm-plan-issue skill to plan issue #12/);
   assert.match(rolePrompt({ role: "planner", issue: 12 }, "r", config), /"role": "planner".*status is one of planned, needs-user, failed/);
   // Roles without a report envelope get no prompt: their report could never be collected.
   assert.throws(() => rolePrompt({ role: "reviewer", issue: 12, pr: 30 }, "r", config), /no report envelope for the reviewer role/);

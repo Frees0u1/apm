@@ -6,6 +6,9 @@
 //      `<!-- apm:report -->` comment on the PR (or the issue without one), unless a trusted report comment naming this
 //      run is already there: a re-run never posts twice;
 //   3. for a verifier report on a PR, syncs the verdict label for the PR's head (verdict.mjs);
+//   2b. for a planner's `planned` report, posts it as the issue's plan comment (both the report and the plan marker
+//      lead; plan.mjs) and gives the issue the plan's Size label when it has none; an issue the planner had blocked on
+//      a question goes back to PendingPick (the maintainer answered it, and the plan is the answer's result);
 //   3b. for an implementer or planner report of `needs-user` or `failed`, moves its open issue to Blocked
 //      (states.md section 5) unless it is there already: a worker that stopped before claiming the issue left it in
 //      PendingPick, where the engine would start it again and again;
@@ -19,6 +22,7 @@ import { repoSlug } from "../state.mjs";
 import { STATES } from "../protocol.mjs";
 import { syncVerdict } from "../verdict.mjs";
 import { removeOutbox } from "./delivery.mjs";
+import { issueSize, PLAN_FENCE, sizeLabel, sizesOf, extractPlan, planOptions, withPlanMarker } from "../plan.mjs";
 
 // A GitHub comment holds at most 65,536 characters; longer details are trimmed, the block always stays.
 export const COMMENT_MAX = 65_000;
@@ -44,11 +48,15 @@ export const ARCHIVE = { verifier: "always", reviewer: "always", implementer: "n
 export const archiveAfterPublish = (role, status) => (ARCHIVE[role] === "always" ? true : ARCHIVE[role] === "done" ? !["needs-user", "failed"].includes(status) : false);
 
 // The comment body: marker, details, then the block holding `report` (the validated report with its run id); details
-// trimmed so the whole fits in one comment.
+// trimmed so the whole fits in one comment. A planner's plan is the comment's plan: it gets the plan marker, and its
+// ```apm-plan block is kept whole when the details are trimmed.
 export function commentBody(text, report) {
-  const body = reportComment(replaceBlock(text, report));
+  const isPlan = report.role === "planner" && report.status === "planned";
+  const body = isPlan ? withPlanMarker(reportComment(replaceBlock(String(text).replace(/^\s*<!-- apm:plan -->[ \t]*\n/, ""), report))) : reportComment(replaceBlock(text, report));
   if (body.length <= COMMENT_MAX) return body;
-  const i = body.lastIndexOf("```apm-report");
+  let i = body.lastIndexOf("```apm-report");
+  const plan = isPlan ? body.lastIndexOf("```" + PLAN_FENCE) : -1;
+  if (plan >= 0 && plan < i) i = plan;
   const block = body.slice(i);
   const note = "\n\n… (details trimmed to fit one comment)\n\n";
   return body.slice(0, Math.max(0, COMMENT_MAX - block.length - note.length)) + note + block;
@@ -76,6 +84,8 @@ export function makePublisher({ config, gh, backends = {} }) {
     const body = commentBody(run.delivery?.text || "", { ...report, run: run.run });
     const strict = extractReport(body);
     if (strict.errors.length) throw new Error(`run ${run.run}: the comment would not parse: ${strict.errors.join("; ")}`);
+    const planned = run.role === "planner" && report.status === "planned" ? extractPlan(body, planOptions(config)) : null;
+    if (planned && !planned.plan) throw new Error(`run ${run.run}: invalid plan: ${planned.errors.join("; ")}`);
     const target = targetOf(run);
     const out = { published: true, target, comment: null, verdict: null, archived: false };
     if (target) {
@@ -84,6 +94,22 @@ export function makePublisher({ config, gh, backends = {} }) {
       if (!posted) g.comment(target, body);
       out.comment = posted ? "already posted" : "posted";
       const issue = run.ref?.issue ?? report.issue;
+      if (planned && issue) {
+        try {
+          const i = g.json("api", `repos/{owner}/{repo}/issues/${issue}`);
+          const label = sizeLabel(planned.plan.size, sizesOf(config));
+          if (i?.state === "open" && label && (config.labels || []).some((l) => l.group === "size") && !issueSize(i, config)) {
+            g.setState(issue, sizesOf(config), label);
+            out.size = label;
+          }
+          if (i?.state === "open" && (i.labels || []).some((l) => (l.name ?? l) === "Blocked")) {
+            g.setState(issue, STATES, "PendingPick");
+            out.state = "PendingPick";
+          }
+        } catch (e) {
+          out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+        }
+      }
       if (BLOCKS.includes(report.status) && ["implementer", "planner"].includes(run.role) && issue) {
         try {
           const i = g.json("api", `repos/{owner}/{repo}/issues/${issue}`);

@@ -107,7 +107,10 @@ function task(job, config) {
     case "verifier":
       return [verifierRules(), "", `Verify ${target(job)}. You are in this ${job.issue ? "issue" : "PR"}'s worktree, which may be behind the PR: pin the head as the rules say (\`git fetch origin\`, then check out the PR head).`];
     case "planner":
-      return [`Plan issue #${job.issue}: turn it into a tracker of child issues (a checklist of \`- [ ] #n\`, dependencies and acceptance criteria), as the "Planning a large issue" section of the apm-overseer skill describes. Create the child issues; start no worker: the engine starts ready children.`];
+      return [
+        `Use the apm-plan-issue skill to plan issue #${job.issue}: read the issue, every maintainer comment and the code it touches, then end with the plan (goal, scope, non-goals, files and interfaces, risks, the acceptance criteria and the review requirement, closed by one \`\`\`apm-plan block) followed by your report.`,
+        "Read only: change no code, start no worker. The engine posts your plan on the issue and sets its Size label; for a split you create the child issues yourself, as the skill says.",
+      ];
     default:
       throw new Error(`the engine has no report envelope for the ${job.role} role`);
   }

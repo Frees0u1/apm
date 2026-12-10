@@ -11,7 +11,7 @@ The APM engine is deterministic code. Every tick it reads GitHub once, starts wo
 
 - answer the engine's **decision requests** (`apm-flow decide`);
 - turn the maintainer's instructions into **rules** and runtime entries;
-- size, plan and promote work where judgment is needed;
+- promote work where judgment is needed;
 - report to the maintainer.
 
 You never start a worker as your own subagent, post a report, edit code, read diffs, transcripts or logs, or set state or verdict labels by hand. When a result looks doubtful, the verifier judges it, not you. Run each command as its own shell call: chained commands are what permission checks refuse.
@@ -56,7 +56,6 @@ A setting the whole repository shares goes through an issue and a PR into `.gith
 
 ## 4. Judgment the engine leaves to you
 
-- **Sizing.** `apm-flow pool` marks an issue without a size `[no Size label]`. Read its body and the files it would touch, label it S, M or L (`gh issue edit <n> --add-label Size:<S|M|L>`), and say so in your next report. An L is planned first (section 5): start a planner with `apm-flow start planner <n>`.
 - **Backlog.** `apm-flow pool` lists ranked `Backlog` candidates `(from Backlog)` when capacity and quota allow. Promote one with `apm-flow promote <n>` (the engine never promotes, so without a maintainer-led session `Backlog` waits); never move a Backlog issue by hand or pick one `pool` did not list. File follow-ups to `Backlog`; file work whose scope the maintainer must decide in `Triage` and say what they need to decide.
 - **Quota.** The engine pauses a provider whose Paseo usage is over `quota.pausePercent` and lifts the pause when the window resets (`apm-flow quota` shows usage and pauses). Explain quota in the chat, never on GitHub issues.
 - **States.** Change an issue's state only with `apm-flow issue-state <issue> <state>` and a PR's with `apm-flow pr-label <pr> <state>`. Blocked means waiting on a maintainer, with a `<!-- apm:blocked -->` comment giving **Reason** and **Needed**. `apm-flow audit` fixes the mechanical drift and reports the rest.
@@ -65,17 +64,9 @@ A setting the whole repository shares goes through an issue and a PR into `.gith
 - **Merges.** The engine merges a PR once a maintainer approved its current head, the verifier passed it (or gave no verdict) and its checks are green; no agent merges (kit spec `workflow/spec/merge.md`). A refused merge goes back to the issue's implementer as a `sync-main` turn with GitHub's words; a stand-alone PR goes to `Blocked`. Explain a PR that waits with `apm-flow merge <pr>`'s gate only from the maintainer's session, never by running it yourself.
 - **Releases.** Asked for a GitHub release without a version, prepare the next patch of the latest series in a release PR. Only the owner chooses a minor, by approving with the review body `/release-minor X.Y.0`; the Release workflow tags ([release policy](../../workflow/spec/merge.md#5-formal-releases)).
 
-## 5. Planning a large issue
+Planning is not yours: the engine starts a planner (the apm-plan-issue skill) for every `PendingPick` or `Backlog` issue without a current plan, and the issue's `Size:` label comes from that plan. No implementer starts without a plan; never size or plan an issue yourself.
 
-A planner (started by the engine, or `apm-flow start planner <n>`) turns one large issue into a tracker:
-
-1. Read the issue and every maintainer comment, and the code it touches, enough to cut it into pieces that each fit one PR (size S or M).
-2. Create each child issue with `gh issue create`: a clear title, the acceptance criteria, `Depends on #<n>` lines for real dependencies only, the `Size:` label, and `Backlog` (or `PendingPick` when the maintainer asked for the whole tracker now). Children that need interaction design share one design draft.
-3. Edit the parent's body into a tracker: a checklist `- [ ] #<child>` per child in dependency order, with the acceptance criteria of the whole.
-4. Start no worker: the engine starts ready children as capacity allows, and `apm-flow audit` ticks the checklist as children close.
-5. Report `planned`; report `needs-user` with one question when the scope is the maintainer's to decide.
-
-## 6. Reporting to the maintainer
+## 5. Reporting to the maintainer
 
 Always this template, in `report.language` from `apm-flow config` (translate the section names, keep the rest), built from `apm-flow status`:
 

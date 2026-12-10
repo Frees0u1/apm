@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { extractReport, FENCE, reportText } from "../report.mjs";
+import { extractPlan, PLAN_FENCE, planOptions } from "../plan.mjs";
 import { verifiedFor, COMPLETED } from "../verdict.mjs";
 import { assistantQuotaRejection, clearQuotaRejection, deliverMessage, messageId, quotaRejection, suspendRun } from "./recovery.mjs";
 import { readBinding } from "./implementers.mjs";
@@ -32,8 +33,12 @@ export const OUTBOX_MAX_BYTES = 1 << 20;
 export const DEFAULT_VERIFIER_TIMEOUT_MINUTES = 20;
 
 // The message that re-asks an agent for its report (spike S3: the same loop the Paseo CLI uses).
-export const reask = (run) =>
-  `Your run ended without a valid apm-report block. Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.`;
+// A planner's `planned` report whose plan is missing or invalid is asked again with the plan's problems: its whole
+// report (the plan, then the block) is what has to come back.
+export const reask = (run, planProblem = null) =>
+  planProblem
+    ? `Your plan was not accepted: ${planProblem}. Respond again with your whole report: the plan with its corrected \`\`\`${PLAN_FENCE} block, then the \`\`\`${FENCE} block, nothing after it. If it is too long for a message, write it to ${outboxRel(run)} in your worktree and still end with the block.`
+    : `Your run ended without a valid apm-report block. Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.`;
 
 // Whether a report found for a run belongs to it: its role, and its run id, issue and PR where the report names them.
 export function reportMatches(report, r) {
@@ -44,11 +49,16 @@ export function reportMatches(report, r) {
   return true;
 }
 
-// The report of run `r` in `text`: { report, text, why }. `report` is null when the text holds none that is valid and
-// belongs to the run; `why` then says what is wrong.
-export function reportIn(text, r) {
+// The report of run `r` in `text`: { report, text, why, plan }. `report` is null when the text holds none that is valid
+// and belongs to the run; `why` then says what is wrong. A planner's `planned` report counts only with a valid plan
+// block above it (plan.mjs, checked against config); `plan` then names the plan's problems.
+export function reportIn(text, r, config = null) {
   if (text == null) return { report: null, text: null, why: "nothing to read" };
   const { report, errors } = extractReport(text, { lenient: true });
+  if (reportMatches(report, r) && r.role === "planner" && report.status === "planned") {
+    const p = extractPlan(reportText(text), planOptions(config));
+    if (!p.plan) return { report: null, text: null, why: `plan: ${p.errors.join("; ")}`, plan: p.errors.join("; ") };
+  }
   if (reportMatches(report, r)) return { report, text: reportText(text), why: null };
   const why = report && report.role !== r.role ? `report role ${report.role} is not ${r.role}` : report ? `the report names another run (${report.run ?? `#${report.issue ?? report.pr}`})` : errors.join("; ");
   return { report: null, text: null, why };
@@ -128,7 +138,7 @@ export async function collect(engine, runs) {
     if (stale && now - Date.parse(dispatched) < (engine.startGraceMs ?? 120_000)) continue;
     if (asked && (!turn || turnKey(turn) === r.delivery?.failedTurn) && now - Date.parse(asked) < (engine.startGraceMs ?? 120_000)) continue;
     checked.push("last message");
-    let found = reportIn(stale ? null : turn?.text ?? null, r);
+    let found = reportIn(stale ? null : turn?.text ?? null, r, engine.config);
     let source = "last-message";
     let at = turn?.at ?? null;
     if (!found.report) {
@@ -136,7 +146,7 @@ export async function collect(engine, runs) {
       const box = readOutbox(r);
       checked.push(box ? box.path : "outbox (no worktree recorded for the run)");
       if (box?.text != null) {
-        found = reportIn(box.text, r);
+        found = reportIn(box.text, r, engine.config);
         source = "outbox";
         at = new Date(now).toISOString();
         if (!found.report) why.push(`outbox: ${found.why}`);
@@ -173,11 +183,12 @@ export async function collect(engine, runs) {
     if (grace > 0 && idleSince && now - Date.parse(idleSince) < grace) continue;
     const asks = r.delivery?.asks ?? 0;
     const lastError = why.join("; ");
+    const planProblem = found.plan ?? null;
     if (asks < (engine.reasks ?? 2)) {
       const intent = r.delivery?.askIntent ?? { id: messageId(r.run, `report:${asks + 1}`), at: new Date(now).toISOString(), previousTurn: turn ? turnKey(turn) : null };
       if (!r.delivery?.askIntent) updateRun(engine.dir, r.run, { delivery: { ...(r.delivery || {}), askIntent: intent } }, now);
       try {
-        await deliverMessage(backend, r.backend, reask(r.run), intent.id, Boolean(r.delivery?.askIntent));
+        await deliverMessage(backend, r.backend, reask(r.run, planProblem), intent.id, Boolean(r.delivery?.askIntent));
       } catch (error) {
         const rejection = quotaRejection(r.provider, error, now, now, r.quotaRecoveries);
         if (!rejection) throw error;
