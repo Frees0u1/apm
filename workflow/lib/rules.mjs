@@ -45,7 +45,7 @@ function approvesWork(words) {
   if (words[0] !== "gh") return false;
   if (words[1] === "issue" && words[2] === "create") return labelValues(words, ["--label", "-l"]).some((v) => WORK_STATES.test(v));
   if (words[1] === "issue" && words[2] === "edit") return labelValues(words, ["--add-label"]).some((v) => WORK_STATES.test(v));
-  if (words[1] === "api") return /issues\b/.test(words.join(" ")) && /(?:^|[\s=\["'])(?:PendingPick|Backlog)(?=$|[\s,\]"'])/.test(words.slice(2).join(" ")) && words.some((w) => /^(?:-[fF]|--field|--raw-field|--input)/.test(w));
+  if (words[1] === "api") return /issues\b/.test(words.join(" ")) && /(?:^|[\s=["'])(?:PendingPick|Backlog)(?=$|[\s,\]"'])/.test(words.slice(2).join(" ")) && words.some((w) => /^(?:-[fF]|--field|--raw-field|--input)/.test(w));
   return false;
 }
 const APPROVE_WORK_TEXT = /\bgh\s+issue\s+(?:create|edit)\b[^\n]*(?:--label|--add-label|\s-l)[=\s]*['"]?[\w:,-]*\b(?:PendingPick|Backlog)\b|\bapm-flow(?:\.mjs)?\s+issue-state\s+\S+\s+(?:PendingPick|Backlog)\b/;

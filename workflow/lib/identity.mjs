@@ -239,7 +239,7 @@ export async function appFacts(slug, { fetchImpl = fetch, dir = appDir(slug) } =
   try {
     clientId = fs.readFileSync(path.join(dir, "client-id"), "utf8").trim();
     privateKey = fs.readFileSync(path.join(dir, "app.pem"), "utf8");
-  } catch (e) {
+  } catch {
     return { error: "keys", detail: `missing ${dir}/{client-id,app.pem}` };
   }
   let jwt;
@@ -317,7 +317,7 @@ export const PERMISSIONS_REST = 'everything else under Repository, Organization 
 
 // The prompt for an agent that can drive the maintainer's browser: it does the GitHub pages, the maintainer keeps
 // the key, and apm-setup finishes on this machine.
-export function browserPrompt(slug, { name = defaultAppName(slug), org = null, hasWorkflows = false, keysDir = appDir(slug) } = {}) {
+export function browserPrompt(slug, { name = defaultAppName(slug), org = null, hasWorkflows = false } = {}) {
   const perms = permissionLines(requiredPermissions({ hasWorkflows })).map((l) => `     - ${l}`).join("\n");
   return `Set up a GitHub App so the coding agents of the repository ${slug} write to GitHub as a bot. You can use my browser; I am signed in to GitHub. Do only what is listed, and stop and ask me before anything else.
 

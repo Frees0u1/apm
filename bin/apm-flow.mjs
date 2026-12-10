@@ -52,7 +52,7 @@ import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs"
 import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
-import { appendEvent, readEvents } from "../workflow/lib/engine/store.mjs";
+import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
@@ -1222,7 +1222,7 @@ async function main() {
       if (sub === "ls" || sub === "list") return emit(cmd, () => v2.runtimeList(store, { json, kind: "rule" }));
       if (sub === "rm" || sub === "done") return emit(cmd, () => v2.runtimeRemove(store, argv[2], { kind: "rule", by: opts.by }));
       if (sub === "add") return emit(cmd, () => v2.ruleAdd(store, positional(2).join(" "), opts));
-      fail(usage(cmd));
+      return fail(usage(cmd));
     }
 
     case "runtime": {
@@ -1847,7 +1847,7 @@ async function main() {
         const urls = pushPrAssets({ cwd: process.cwd(), pr: Number(pr), files, agent: option("--agent", process.env.APM_AGENT || "apm"), log: (m) => console.error(m) });
         return console.log(urls.join("\n"));
       } catch (e) {
-        fail(e.message);
+        return fail(e.message);
       }
     }
     case "webhook": {
@@ -1873,7 +1873,7 @@ async function main() {
         if (!webhook.statusOk(reports)) process.exit(1);
         return;
       } catch (e) {
-        fail(e.message);
+        return fail(e.message);
       }
     }
     case "pr-label": {
@@ -1997,7 +1997,7 @@ async function main() {
       try {
         return console.log(agy.writeRoleSettings(config, role, cwd));
       } catch (e) {
-        fail(e.message);
+        return fail(e.message);
       }
     }
     case "state": {
