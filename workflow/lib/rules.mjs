@@ -7,7 +7,9 @@
 import { parseCommand, simples } from "./parse-cmd.mjs";
 
 const DEFAULT_BRANCHES = ["main", "master"];
-const CREDENTIALS = /\.config\/apm\b|\.paseo(?:\/|$)|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json/;
+// ~/.paseo is Paseo's own state, except its worktrees (~/.paseo/worktrees/<id>/<name>), where runs work (#298); a
+// worktree path that climbs back out with `..` is still guarded.
+const CREDENTIALS = /\.config\/apm\b|\.paseo(?:\/(?!worktrees\/)|$)|\.paseo\/worktrees\/(?:\S*\/)?\.\.(?:\/|\s|$)|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json/;
 // Paseo tools that approve permissions or manage other agents/workspaces: forbidden for ALL agent roles (including overseer).
 const PASEO_CONTROL = /^(respond_to_permission|cancel_agent|archive_agent|create_agent|fork_agent|reload_agent|update_agent|delete_agent|create_workspace|archive_workspace)$/;
 
@@ -20,6 +22,7 @@ const globsGuarded = (word) => {
   if (!/[*?[]/.test(word)) return false;
   const segs = word.split("/").filter(Boolean);
   return GUARDED.some((g) => segs.some((_, j) => {
+    if (g[0] === ".paseo" && segs[j + 1] === "worktrees" && !segs.includes("..")) return false; // a run's worktree
     const n = Math.min(g.length, segs.length - j);
     return n >= 2 && g.slice(0, n).every((part, i) => part === "*" || segRx(segs[j + i]).test(part));
   }));

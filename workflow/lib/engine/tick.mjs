@@ -53,7 +53,7 @@ import { brokerRequests } from "./permissions.mjs";
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
 import { alignMode, dispatchContinuation, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, OPEN_STATES, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
-import { beginTurn, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, readBinding, recordHandover, repinBinding, requeueTurn, settleHandover, stallBinding, TURN_KINDS } from "./implementers.mjs";
+import { activeBindings, beginTurn, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, readBinding, recordHandover, repinBinding, requeueTurn, settleHandover, stallBinding, TURN_KINDS } from "./implementers.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { ciState, failedChecks, isRateLimitError, readSnapshot, redChecks, snapshotGh } from "./snapshot.mjs";
 import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, writeJson } from "./store.mjs";
@@ -587,6 +587,12 @@ async function sendToBound(engine, record, job, b, prior, backend) {
   // cannot be switched makes it unusable, and the recovery order goes on with a replacement.
   const usable = agent && (await sessionModeMatches(backend, { ...record, backend: prior }, agent) || await alignMode(engine, backend, { ...record, backend: prior }));
   if (!usable) return null;
+  // Every turn runs under the role's policy as compiled now: the worktree's provider settings are written again before
+  // the turn is sent, so a policy fix reaches a bound session without a new agent (#298). A policy that does not
+  // compile fails the turn rather than send it under stale rules.
+  const confined = confineWorktree(engine.config, record, b.worktree);
+  if (confined?.problems?.length) return transition(engine.dir, record.run, "failed", { note: `confinement failed: ${confined.problems.join("; ")}` }, engine.now());
+  if (confined) appendEvent(engine.dir, { kind: "run.confine", run: record.run, file: confined.file, problems: confined.problems }, engine.now());
   const lastRun = lastTurnRun(b, record.run);
   const bound = updateRun(engine.dir, record.run, {
     worktreeKey: b.worktreeKey ?? record.worktreeKey ?? null, backend: prior, cwd: b.worktree, providerSessionKey: prior.sessionKey ?? null, startIntent: null, note: null,
@@ -882,8 +888,8 @@ export async function promoteBacklog(engine, snap, filled = null) {
   const cap = capacityFor(engine.config, "implementer");
   const activeImpl = activeByRole(runs).implementer || 0;
   const admittedImpl = (filled?.admitted || []).filter((a) => a.job?.role === "implementer").length;
-  // A new issue also needs room under dispatch.maxOpenIssues (bound implementers, running or standby).
-  const free = Math.max(0, Math.min(cap - activeImpl, maxOpenIssuesFor(engine.config) - listBindings(engine.dir).length) - admittedImpl);
+  // A new issue also needs room under dispatch.maxOpenIssues (bindings in the active queue; waiting ones take none).
+  const free = Math.max(0, Math.min(cap - activeImpl, maxOpenIssuesFor(engine.config) - activeBindings(engine.dir, runs).length) - admittedImpl);
   if (free <= 0) return [];
 
   const held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));

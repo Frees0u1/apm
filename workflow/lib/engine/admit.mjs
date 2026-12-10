@@ -13,7 +13,7 @@ import { resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { toPaseo } from "./models.mjs";
 import { activeByRole, listRuns, ownsTarget, refOf, ROLE_PHASE, RUN_ROLES } from "./runs.mjs";
-import { listBindings } from "./implementers.mjs";
+import { activeBindings, listBindings } from "./implementers.mjs";
 import { isSplit, planState } from "../plan.mjs";
 
 // Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the implementer cap is
@@ -74,10 +74,12 @@ export function admit(job, ctx) {
   const cap = ctx.capacity?.[role] ?? capacityFor(config, role);
   const busy = ctx.active?.[role] ?? 0;
   if (busy >= cap) reasons.push(`capacity: ${busy} of ${cap} ${role} slots busy`);
-  // 3b. Open issues: a new implementer binding only while fewer than dispatch.maxOpenIssues issues hold one.
+  // 3b. Open issues: a new implementer binding only while fewer than dispatch.maxOpenIssues bindings are in the active
+  // queue; a binding that waits (stalled, needing the maintainer, failed, waiting for quota) takes no slot.
   if (role === "implementer" && isNewWork(job) && ctx.bound && !ctx.bound.has(job.issue)) {
     const open = maxOpenIssuesFor(config);
-    if (ctx.bound.size >= open) reasons.push(`open issues: ${ctx.bound.size} of ${open} issues hold an implementer`);
+    const busy = ctx.activeBound?.size ?? ctx.bound.size;
+    if (busy >= open) reasons.push(`open issues: ${busy} of ${open} issues hold an active implementer`);
   }
 
   // 4. Dependencies, deferrals, holds.
@@ -240,7 +242,8 @@ export function gatherAdmitContext(config, dir, { store = null, gh = null, job =
     plan = st.ok ? { ...st, split: isSplit(st.plan, config) } : st;
   }
   return {
-    config, now, runs, activeRuns, active, bound: new Set(listBindings(dir).map((b) => b.issue)), plan,
+    config, now, runs, activeRuns, active, bound: new Set(listBindings(dir).map((b) => b.issue)),
+    activeBound: new Set(activeBindings(dir, runs).map((b) => b.issue)), plan,
     ...runtimeGates(store, { issue: iss && job.issue ? { ...iss, number: iss.number ?? job.issue } : null }),
     issue: iss ?? null, pr: prObj ?? null, openIssues: open ?? null,
     providerStatus,

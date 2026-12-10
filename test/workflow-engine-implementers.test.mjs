@@ -167,20 +167,28 @@ test("tick: events arriving while a turn runs wait and merge into one next turn;
   assert.equal(runs.readRun(dir, t3.started[0].run).backend.agentId, mem.byRun(first).handle.agentId);
 });
 
-test("tick: a standby implementer takes no slot; dispatch.maxOpenIssues bounds the bound issues", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["PendingPick"])], dispatch: { maxOpenIssues: 1 } });
+test("tick: dispatch.maxOpenIssues counts the active queue: a standby after a handover holds a slot, a binding waiting on the maintainer does not (#298)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["PendingPick"]), issue(14, ["PendingPick"])], dispatch: { maxOpenIssues: 1 } });
   const first = (await tick(engine)).started[0].run;
-  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }));
+  // #12 hands over and stands by: it stays in the active queue, so #13 waits for room.
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify", needs: null, head: H1 }));
   advance(30_000);
   const t2 = await tick(engine);
-  assert.equal(t2.started.length, 0);
+  assert.ok(!t2.started.some((s) => s.job.role === "implementer" && s.job.issue === 13));
   assert.ok(t2.refused.some((r) => r.job.issue === 13 && r.reasons.some((x) => /open issues: 1 of 1/.test(x))));
-  // With room for two bound issues, #13 starts while #12 waits on standby (capacity counts running turns only).
-  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, maxOpenIssues: null } };
+  // #12 now needs the maintainer: it moves to the wait queue and frees its slot for #13.
+  impl.editBinding(dir, 12, (b) => { b.history.push({ at: new Date(T0).toISOString(), what: "turn.end", run: "x", outcome: "needs-user" }); return b; });
+  assert.equal(impl.bindingWaits(impl.readBinding(dir, 12)), true);
   advance(30_000);
   const t3 = await tick(engine);
-  assert.deepEqual(t3.started.map((s) => s.job.issue), [13]);
-  assert.deepEqual(impl.listBindings(dir).map((b) => b.issue), [12, 13]);
+  assert.deepEqual(t3.started.filter((s) => s.job.role === "implementer").map((s) => s.job.issue), [13]);
+  // The maintainer's reply puts #12 back in the active queue (it takes its turn whatever the count).
+  impl.postEvent(dir, 12, { key: "c1", kind: "revise", head: null, source: "maintainer", text: "Use the v2 API" }, T0);
+  assert.equal(impl.bindingWaits(impl.readBinding(dir, 12)), false);
+  // A stall and a quota-suspended turn wait too.
+  assert.equal(impl.bindingWaits({ stall: { reason: "x" }, inbox: [], history: [] }), true);
+  assert.equal(impl.bindingWaits({ turn: { run: "r9" }, inbox: [], history: [] }, () => "suspended"), true);
+  assert.equal(impl.bindingWaits({ turn: { run: "r9" }, inbox: [], history: [] }, () => "running"), false);
 });
 
 test("budgets: a recovered turn counts once; a lost revise turn plus 3 verifier fails stalls only on the 4th fail", (t) => {
@@ -529,4 +537,28 @@ test("split: the parent's binding is released and its session archived once it h
   await tick(engine);
   assert.equal(impl.readBinding(dir, 12), null, "the tracker no longer holds a binding (nor a dispatch.maxOpenIssues slot)");
   assert.equal(mem.agents.get(agentId).archived, true);
+});
+
+test("tick: a turn sent to the bound session rewrites the worktree's provider settings first (#298)", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const wt = tmp(t);
+  execFileSync("git", ["init", "-q"], { cwd: wt });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.launcher = { ...engine.launcher, build: (job) => ({ prompt: `work on ${job.issue}`, cwd: wt, title: "Fix it" }) };
+  const first = (await tick(engine)).started[0].run;
+  const agentId = mem.byRun(first).handle.agentId;
+  const file = path.join(wt, ".claude", "settings.local.json");
+  // The settings a session was confined with go stale (an older policy denied the worktree itself).
+  fs.writeFileSync(file, JSON.stringify({ permissions: { allow: [], deny: ["Read(~/.paseo/**)"] } }));
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Allow reads?" }));
+  advance(30_000);
+  await tick(engine);
+  impl.postEvent(dir, 12, { key: "c1", kind: "revise", head: null, source: "maintainer", text: "A" }, T0);
+  advance(30_000);
+  const turn = (await tick(engine)).started.find((s) => s.job.role === "implementer");
+  assert.ok(turn, "the reply starts a turn");
+  assert.equal(runs.readRun(dir, turn.run).backend.agentId, agentId, "the same session takes it");
+  const s = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.ok(!s.permissions.deny.includes("Read(~/.paseo/**)") && s.permissions.allow.includes("Read"), "the current policy is written");
+  assert.ok(readEvents(dir, { run: turn.run }).some((e) => e.kind === "run.confine"));
 });

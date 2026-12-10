@@ -523,3 +523,36 @@ test("round-two fixes: &> writes a file, the repo's own default branch, unreadab
 test("Tier 0 text scan is for unreadable and wrapped lines only: a PR body that mentions a merge is not a merge", () => {
   for (const cmd of ['gh pr create --title x --body "engine-only: gh pr merge. never git push origin main $(date)"', 'echo "run gh pr merge later" > .apm/tmp/note.txt', 'git commit -m "$(echo fix) push main"']) assert.notEqual(ask("implementer", bash(cmd)).decision, "deny", cmd);
 });
+
+test("a run in a Paseo worktree (~/.paseo/worktrees) may read and edit its files; Paseo's own state stays denied (#298)", async () => {
+  const { compile, denyCovers } = await import("../workflow/lib/policy.mjs");
+  const home = "/home/u";
+  const wt = `${home}/.paseo/worktrees/3mkk8lc0/agent-issue-281`;
+  // The provider's deny list never covers the worktree, and still names Paseo's credentials and database.
+  for (const provider of ["claude", "codebuddy"]) {
+    const out = compile({}, "implementer", provider, { worktree: wt, repo: "/r", home });
+    assert.deepEqual(out.problems, [], provider);
+    assert.ok(!out.settings.permissions.deny.some((r) => denyCovers(r, wt, home)), provider);
+    for (const rule of ["Read(~/.paseo/local-credential)", "Read(~/.paseo/*.json*)", "Read(~/.paseo/paseo.db*)", "Edit(~/.paseo/bin/**)", "Read(~/.paseo/agents/**)"]) assert.ok(out.settings.permissions.deny.includes(rule), rule);
+  }
+  // A deny rule that would cover the worktree makes the policy refuse to compile, so the launch fails loudly.
+  assert.ok(denyCovers("Read(~/.paseo/**)", wt, home));
+  assert.ok(denyCovers("Edit(//home/u/.paseo/**)", wt, home));
+  assert.ok(!denyCovers("Read(~/.paseo/agents/**)", wt, home));
+  assert.ok(!denyCovers("Read(**/.git/hooks/**)", wt, home));
+  // The broker: the worktree's files read; Paseo's state and a path climbing out of a worktree stay Tier 0.
+  const pctx = { ...ctx, worktree: wt, home };
+  const ask2 = (request) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request, ctx: pctx });
+  const read = (file) => ({ id: "r", name: "Read", kind: "tool", input: { file_path: file } });
+  assert.equal(ask2(read(`${wt}/CONTRIBUTING.md`)).decision, "approve");
+  assert.equal(ask2(bash(`cat ${wt}/CONTRIBUTING.md`)).decision, "approve");
+  assert.equal(ask2(bash(`grep -n x ${wt}/docs/*.md`)).decision, "approve");
+  for (const cmd of ["cat ~/.paseo/local-credential", `cat ${wt}/../../../local-credential`, "cat ~/.paseo/worktrees/../config.json", "ls ~/.paseo/w*/x", "cat ~/.paseo/*/local-credential"]) assert.equal(ask2(bash(cmd)).rule, "invariant:credentials", cmd);
+});
+
+test("permission events name the run's role and provider (#298)", (t) => {
+  const { dir, engine } = engineSetup(t);
+  onPermission(engine, { agentId: "mem-1" }, bash("git status"), ctx);
+  const ev = readEvents(dir, { kind: "permission" }).at(-1);
+  assert.deepEqual([ev.role, ev.provider], ["implementer", "codebuddy"]);
+});
