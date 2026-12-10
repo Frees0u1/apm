@@ -379,6 +379,69 @@ table.t td.n, table.t th.n { text-align: right; }
 .story .i { color: var(--mu); text-align: right; }
 .states { display: flex; gap: 16px; flex-wrap: wrap; }
 .states div { display: flex; align-items: center; gap: 6px; font: var(--t-body); }
+/* ===== Settings ===== */
+.set { max-width: 760px; width: 100%; margin: 0 auto; padding: 24px 24px 40px; display: flex; flex-direction: column; gap: 24px; }
+.set-top { display: flex; align-items: center; gap: 12px; }
+.set-top h2 { margin: 0; flex: 1; font: var(--t-heading); }
+.set-sec { display: flex; flex-direction: column; gap: 8px; }
+.set-sec > .h { display: flex; align-items: center; gap: 8px; }
+.set-sec > .h h3 { margin: 0; flex: 1; font: var(--t-section); }
+.set-box { background: var(--card); border: 1px solid var(--card-bd); border-radius: var(--r-panel); }
+.set-row { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; align-items: center; padding: 10px 18px; min-height: 52px; border-bottom: 1px solid var(--line); font: var(--t-body); }
+.set-row:last-child { border-bottom: 0; }
+.set-row > .k { font-weight: 500; }
+.set-row .v { color: var(--mu); }
+.set-row .ctl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.set-row .input { max-width: 320px; padding: 7px 10px; font-size: 13px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 4px 0 10px; border: 1px solid var(--bd); border-radius: var(--r-pill); font: var(--t-meta); color: var(--fg); background: var(--s0); }
+.chip button { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: var(--mu); }
+.chip button:hover { background: var(--s2); color: var(--fg); }
+.pick { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px 0 12px; border: 1px solid var(--bd); border-radius: var(--r-ctl); background: var(--s0); font: var(--t-body); color: var(--fg); }
+.pick svg { color: var(--mu); }
+.sw { width: 36px; height: 20px; border-radius: 10px; background: var(--bd); position: relative; flex: none; transition: background-color 120ms linear; }
+.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--s0); box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform var(--snap-ms) var(--snap); }
+.sw[aria-checked="true"] { background: var(--ok); }
+.sw[aria-checked="true"]::after { transform: translateX(16px); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); display: inline-block; flex: none; }
+.dot.warn { background: var(--warn); }
+.set-foot { display: flex; gap: 8px; align-items: center; }
+.set-foot .path { flex: 1; color: var(--mu); }
+.set-pane { display: flex; flex-direction: column; gap: 24px; }
+.set-pane[hidden] { display: none; }
+.icon-btn[aria-pressed="true"] { background: var(--s2); color: var(--fg); }
+.compact .set { padding: 16px 16px 32px; }
+.compact .set-row { grid-template-columns: 1fr; gap: 6px; align-items: start; }
+.compact .set-row .input { max-width: none; }
+.compact .set-foot .path { display: none; }
+.compact .set-foot { justify-content: flex-end; }
+.compact .set-row:has(.sw) { grid-template-columns: 1fr auto; align-items: center; }
+
+/* ===== States page ===== */
+.st-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 24px 20px; }
+.st { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.st > .cap { font: var(--t-meta); color: var(--mu); border: 0; padding: 0; margin: 0; }
+.st > .fr { background: var(--canvas); border: 1px solid var(--bd); border-radius: var(--r-panel); padding: 16px; min-height: 240px; display: flex; flex-direction: column; gap: 10px; position: relative; overflow: hidden; }
+.st .center { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; }
+.st .center h3 { margin: 0; font: var(--t-section); }
+.st .center .mu { color: var(--mu); font: var(--t-meta); }
+.st .onb { width: 100%; max-width: 260px; display: flex; flex-direction: column; gap: 10px; align-items: stretch; text-align: left; }
+.st .onb .mk { width: 40px; height: 40px; }
+.st .onb .mk svg { width: 100%; height: 100%; display: block; }
+.st .onb .mk svg.mk-dark, [data-theme="dark"] .st .onb .mk svg.mk-light { display: none; }
+[data-theme="dark"] .st .onb .mk svg.mk-dark { display: block; }
+.st .who { display: flex; align-items: center; gap: 6px; font: var(--t-meta); color: var(--mu); }
+.st .col-h { padding: 0; }
+.sk { height: 76px; border-radius: var(--r-card); background: var(--s1); border: 1px solid var(--card-bd); }
+.sk.short { height: 56px; }
+.alert { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 12px; border-radius: var(--r-card); background: var(--card); border: 1px solid var(--dan); font: var(--t-body); }
+.alert .msg { flex: 1; min-width: 0; }
+.alert svg { color: var(--dan); flex: none; }
+.cmd { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: var(--r-ctl); background: var(--s1); border: 1px solid var(--bd); }
+.cmd code { flex: 1; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.err { display: flex; align-items: center; gap: 6px; color: var(--dan); font: var(--t-meta); }
+.toast-s { white-space: nowrap; align-self: center; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; border-radius: 10px; background: var(--fg); color: var(--s0); font: var(--t-body); margin-top: auto; }
+.toast-s button { color: var(--s0); font-weight: 600; padding: 4px 8px; }
 </style>
 </head>
 <body>
@@ -386,7 +449,7 @@ table.t td.n, table.t th.n { text-align: right; }
 <div class="proto" role="region" aria-label="Prototype controls">
   <b>APM redesign</b><span>prototype</span>
   <span class="sp"></span>
-  <div class="grp" data-ctl="page"><button aria-pressed="true" data-v="app">Screens</button><button aria-pressed="false" data-v="spec">Tokens &amp; motion</button></div>
+  <div class="grp" data-ctl="page"><button aria-pressed="true" data-v="app">Screens</button><button aria-pressed="false" data-v="spec">Tokens &amp; motion</button><button aria-pressed="false" data-v="states">States</button></div>
   <div class="grp" data-ctl="theme"><button aria-pressed="true" data-v="light">Light</button><button aria-pressed="false" data-v="dark">Dark</button></div>
   <div class="grp" data-ctl="size"><button aria-pressed="true" data-v="wide">Wide</button><button aria-pressed="false" data-v="compact">390 px</button></div>
   <div class="grp" data-ctl="motion"><button aria-pressed="true" data-v="full">Motion</button><button aria-pressed="false" data-v="reduce">Reduced</button></div>
@@ -414,7 +477,7 @@ table.t td.n, table.t th.n { text-align: right; }
     <div class="sum" id="summary"></div>
     <button class="btn quiet"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 5h18M6 12h12M10 19h4"/></svg><span class="lbl">Filter</span></button>
     <button class="btn quiet"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/></svg><span class="lbl">Sort</span></button>
-    <button class="icon-btn" aria-label="Board settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    <button class="icon-btn" id="setBtn" aria-label="Settings" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
 
   <div class="views">
@@ -422,6 +485,7 @@ table.t td.n, table.t th.n { text-align: right; }
     <section class="view" id="v-reviews" aria-label="Reviews" hidden><div class="list" id="list"></div></section>
     <section class="view" id="v-stats" aria-label="Stats" hidden><div class="pad" id="stats"></div></section>
     <section class="view" id="v-apm" aria-label="APM" hidden><div class="pad" id="apm"></div></section>
+    <section class="view" id="v-settings" aria-label="Settings" hidden><div class="set" id="settings"></div></section>
   </div>
 
   <div class="scrim" id="scrim"></div>
@@ -447,6 +511,7 @@ table.t td.n, table.t th.n { text-align: right; }
 </div>
 
 <div class="stage" id="spec-page" hidden><div class="spec" id="spec"></div></div>
+<div class="stage" id="states-page" hidden><div class="spec"><div class="st-grid" id="states"></div></div></div>
 
 <script>
 // ---------- tiny helpers ----------
@@ -655,10 +720,11 @@ function renderApm() {
 }
 
 // ---------- tabs & view switching ----------
-const ORDER = ['reviews', 'tasks', 'stats', 'apm'];
+const ORDER = ['reviews', 'tasks', 'stats', 'apm', 'settings'];
 let current = 'tasks';
 function placeInk(animate = true) {
   const tab = $(`.tab[aria-selected="true"]`), ink = $('.ink'), nav = $('.tabs');
+  ink.style.opacity = tab ? '' : '0'; if (!tab) return;
   if (!animate) ink.style.transition = 'none';
   ink.style.transform = `translateX(${tab.offsetLeft}px) scaleX(${tab.offsetWidth / 100})`;
   if (!animate) { ink.offsetWidth; ink.style.transition = ''; }
@@ -673,16 +739,100 @@ function show(view) {
   if (view === current) return;
   const dir = ORDER.indexOf(view) > ORDER.indexOf(current) ? 1 : -1;
   $$('.tab').forEach(t => t.setAttribute('aria-selected', t.dataset.view === view));
-  placeInk(); $('#screen').classList.toggle('no-filter', view === 'stats' || view === 'apm');
+  placeInk(); $('#screen').classList.toggle('no-filter', view === 'stats' || view === 'apm' || view === 'settings'); $('#setBtn').setAttribute('aria-pressed', view === 'settings');
   const out = $(`#v-${current}`), inn = $(`#v-${view}`);
   current = view;
   if (reduce()) { out.hidden = true; inn.hidden = false; return; }
   out.style.setProperty('--dir', dir); inn.style.setProperty('--dir', dir);
   out.classList.add('leave');
-  setTimeout(() => { out.classList.remove('leave'); out.hidden = true; inn.hidden = false; inn.classList.add('enter'); inn.addEventListener('animationend', () => inn.classList.remove('enter'), { once: true }); if (view === 'stats') placeThumb($('#winSeg'), false); }, 140);
+  setTimeout(() => { out.classList.remove('leave'); out.hidden = true; inn.hidden = false; inn.classList.add('enter'); inn.addEventListener('animationend', () => inn.classList.remove('enter'), { once: true }); if (view === 'stats') placeThumb($('#winSeg'), false); if (view === 'settings') placeThumb($('#setSeg'), false); }, 140);
 }
 $$('.tab').forEach(t => t.addEventListener('click', () => show(t.dataset.view)));
 $('.engine').addEventListener('click', () => show('apm'));
+$('#setBtn').addEventListener('click', () => show(current === 'settings' ? 'tasks' : 'settings'));
+
+// ---------- settings ----------
+const CARET = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>';
+const X = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+const row = (k, v) => `<div class="set-row"><span class="k">${k}</span><div class="ctl">${v}</div></div>`;
+const inp = (v, a = '') => `<input class="input" value="${v}" ${a}>`;
+const sec = (h, rows, extra = '') => `<section class="set-sec"><div class="h"><h3>${h}</h3>${extra}</div><div class="set-box">${rows.join('')}</div></section>`;
+function renderSettings() {
+  $('#settings').innerHTML = `
+    <div class="set-top"><h2>Settings</h2><div class="seg" id="setSeg"><span class="thumb"></span><button aria-pressed="true" data-pane="board">Board</button><button aria-pressed="false" data-pane="apm">APM</button></div></div>
+    <div class="set-pane" data-p="board">
+      ${sec('GitHub', [
+        row('Repositories', `<span class="chip">Frees0u1/apm<button aria-label="Remove Frees0u1/apm">${X}</button></span><button class="btn quiet sm">${I.plus}Add</button>`),
+        row('Signed in as', `<span class="dot"></span><span>Frees0u1</span><span class="v">via gh</span>`)])}
+      ${sec('Live updates', [
+        row('Webhook', `<button class="sw" role="switch" aria-checked="true" aria-label="Live updates"></button>`),
+        row('Listen address', inp('127.0.0.1')),
+        row('Port', inp('8787', 'inputmode="numeric" style="max-width:120px"')),
+        row('Path', inp('/apm/webhook')),
+        row('Secret', inp('webhook-secret', 'type="password"')),
+        row('Status', `<span class="dot"></span><span>Receiving</span><span class="v">· 2m ago</span>`)])}
+      ${sec('Requests', [
+        row('Drafting agent', `<button class="pick">claude${CARET}</button>`),
+        row('Model', `<button class="pick">Provider default${CARET}</button>`)])}
+      ${sec('Workflow', [
+        row('States', `<span class="v">Triage, Backlog, PendingPick, Working, PendingDesign, PendingReview, Blocked</span>`),
+        row('Unblock to', `<span class="v">PendingPick</span>`),
+        row('Approve own PRs', `<span class="v">Off</span>`),
+        row('Verdict pattern', `<span class="v mono">verdict|review</span>`),
+        row('New requests land in', `<span class="v">Triage</span>`),
+        row('Issue language', `<span class="v">Same as the request</span>`)], '<button class="btn quiet sm">Open apm.yml</button>')}
+      <div class="set-foot"><span class="path mono">~/.config/apm/config.json</span><button class="btn quiet" data-set="cancel">Cancel</button><button class="btn accent" data-set="save" disabled>Save</button></div>
+    </div>
+    <div class="set-pane" data-p="apm" hidden>
+      ${sec('Profile', [
+        row('Active', `<button class="pick">claude-only${CARET}</button><button class="btn quiet sm">New</button><button class="btn quiet sm">Diff</button>`)])}
+      ${sec('Values', [
+        row('Implementers', inp('2', 'inputmode="numeric" style="max-width:120px"')),
+        row('Reviewers', inp('3', 'inputmode="numeric" style="max-width:120px"')),
+        row('Provider', `<button class="pick">claude${CARET}</button>`),
+        row('Tick', `<button class="pick">Every 10 min${CARET}</button>`),
+        row('Merge after approval', `<button class="sw" role="switch" aria-checked="true" aria-label="Merge after approval"></button>`)])}
+      ${sec('Overrides', [
+        row('Implementers', `<span>1</span><span class="v">until 18:00</span><span style="flex:1"></span><button class="btn quiet sm">Remove</button>`)])}
+      <div class="set-foot"><span class="path mono">.github/apm.yml · claude-only</span><button class="btn quiet" data-set="cancel">Discard</button><button class="btn accent" data-set="save" disabled>Review and save</button></div>
+    </div>`;
+  const seg = $('#setSeg');
+  $$('button', seg).forEach(b => b.onclick = () => {
+    $$('button', seg).forEach(x => x.setAttribute('aria-pressed', x === b)); placeThumb(seg, !reduce());
+    $$('.set-pane').forEach(p => p.hidden = p.dataset.p !== b.dataset.pane);
+  });
+  const dirty = pane => { const s = $('[data-set="save"]', pane); s.disabled = false; };
+  $$('.set-pane').forEach(pane => {
+    pane.addEventListener('input', () => dirty(pane));
+    $$('.sw', pane).forEach(sw => sw.onclick = () => { sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') !== 'true'); dirty(pane); });
+    $('[data-set="save"]', pane).onclick = e => { e.currentTarget.disabled = true; toast('Saved', false); };
+    $('[data-set="cancel"]', pane).onclick = () => { renderSettings(); placeThumb($('#setSeg'), false); };
+  });
+}
+
+// ---------- states page ----------
+const ALERT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.01"/></svg>';
+const COPY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+function renderStates() {
+  const mark = $('.tile').innerHTML.replace(/(id="|url\(#)(apm\w+)/g, '$1$2S');
+  const colh = (s, n) => `<div class="col-h"><h2>${NAME[s]}</h2><span class="count">${n}</span></div>`;
+  const F = (cap, body) => `<div class="st"><span class="cap">${cap}</span><div class="fr">${body}</div></div>`;
+  const working = { n: 203, s: 'Working', t: 'Docs: describe the review sheet', area: 'Board', labels: [], agent: 'C', phase: 'Implement', time: '4m' };
+  const review = { n: 231, s: 'PendingReview', t: 'Pin approval to the head commit', area: 'Board', labels: [], agent: 'X', pr: 231, checks: '4/4' };
+  $('#states').innerHTML = [
+    F('First run', `<div class="center"><div class="onb"><div class="mk">${mark}</div><h3>Choose a repository</h3><input class="input" placeholder="owner/name"><button class="btn accent">Connect</button><span class="who"><span class="dot"></span>Frees0u1 via gh</span></div></div>`),
+    F('Not signed in', `<div class="center"><div class="onb"><div class="err" style="font:var(--t-title);color:var(--fg)"><span style="color:var(--dan);display:flex">${ALERT}</span>gh is not signed in</div><div class="cmd"><code>gh auth login</code><button class="icon-btn" aria-label="Copy">${COPY}</button></div><button class="btn secondary">Check again</button></div></div>`),
+    F('Loading', `${colh('Triage', '–')}<div class="sk"></div><div class="sk short"></div>`),
+    F('Load failed', `<div class="alert">${ALERT}<span class="msg">Couldn't load issues <span style="color:var(--mu)">· 502</span></span><button class="btn secondary sm">Retry</button></div>${colh('Triage', '2')}<div class="sk short" style="opacity:.5"></div>`),
+    F('Empty column', `${colh('PendingReview', '0')}<div class="slot" aria-label="Empty"></div>`),
+    F('Empty board', `<div class="center"><h3>No open issues</h3><button class="btn accent">${I.plus}New request</button></div>`),
+    F('Move failed', `${cardHTML(working)}<div class="toast-s"><span>Couldn't move #203</span><button>Retry</button></div>`),
+    F('Approve refused', `<article class="card"><div class="c-title">${stateIcon('PendingReview')}<span>${review.t}</span></div><div class="err">${ALERT}New commits since you looked</div><div class="c-foot">${av('X', 'sm')}<span class="meta">#231</span><span style="flex:1"></span><button class="btn primary sm">Review again</button></div></article>`),
+    F('Nothing waits on you', `<div class="center"><span style="color:var(--ok);display:flex">${I.check}</span><h3>All clear</h3></div>`),
+    F('Engine paused', `<div style="display:flex;gap:8px;align-items:center"><span class="engine"><span class="live" style="background:var(--warn)"></span>Paused</span><span style="flex:1"></span><button class="btn secondary sm">Resume</button></div><div class="set-box" style="margin-top:4px"><div class="kv"><div><span>Reason</span>Claude quota</div><div><span>Resumes</span>18:00</div></div></div>`),
+  ].join('');
+}
+renderSettings();
 
 // ---------- sheet (opens from its trigger) ----------
 let opener = null;
@@ -816,15 +966,15 @@ function setCtl(name, v) {
   if (name === 'theme') root.dataset.theme = v;
   if (name === 'size') { document.body.classList.toggle('compact', v === 'compact'); requestAnimationFrame(() => placeInk(false)); }
   if (name === 'motion') document.body.classList.toggle('rm', v === 'reduce');
-  if (name === 'page') { $('#app-page').hidden = v !== 'app'; $('#spec-page').hidden = v !== 'spec'; if (v === 'spec') renderSpec(); else requestAnimationFrame(() => placeInk(false)); }
+  if (name === 'page') { $('#app-page').hidden = v !== 'app'; $('#spec-page').hidden = v !== 'spec'; $('#states-page').hidden = v !== 'states'; if (v === 'spec') renderSpec(); else if (v === 'states') renderStates(); else requestAnimationFrame(() => placeInk(false)); }
 }
 $$('.proto [data-ctl] button').forEach(b => b.addEventListener('click', () => setCtl(b.parentElement.dataset.ctl, b.dataset.v)));
 const q = new URLSearchParams(location.search);
 renderBoard(); renderList(); renderStats(); renderApm(); summary();
 for (const k of ['theme', 'size', 'motion', 'page']) if (q.get(k)) setCtl(k, q.get(k));
-if (q.get('view')) { const v = q.get('view'); $('#screen').classList.toggle('no-filter', v === 'stats' || v === 'apm'); $$('.tab').forEach(t => t.setAttribute('aria-selected', t.dataset.view === v)); $(`#v-${current}`).hidden = true; $(`#v-${v}`).hidden = false; current = v; }
+if (q.get('view')) { const v = q.get('view'); $('#screen').classList.toggle('no-filter', v === 'stats' || v === 'apm' || v === 'settings'); $('#setBtn').setAttribute('aria-pressed', v === 'settings'); $$('.tab').forEach(t => t.setAttribute('aria-selected', t.dataset.view === v)); $(`#v-${current}`).hidden = true; $(`#v-${v}`).hidden = false; current = v; }
 if (q.get('sheet')) openSheet($('#newReq'));
-requestAnimationFrame(() => { placeInk(false); if (current === 'stats') placeThumb($('#winSeg'), false); });
+requestAnimationFrame(() => { placeInk(false); if (current === 'stats') placeThumb($('#winSeg'), false); if (current === 'settings') placeThumb($('#setSeg'), false); if (q.get('pane') === 'apm') $('#setSeg [data-pane=apm]').click(); });
 addEventListener('resize', () => placeInk(false));
 </script>
 </body>
