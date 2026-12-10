@@ -1,4 +1,4 @@
-// The effective config with a source per value (04 4.3): kit defaults -> repository config -> the active local profile
+// The effective config with a source per value: kit defaults -> repository config -> the active local profile
 // -> runtime overrides. Mappings merge key by key; lists and values replace, unless the schema marks a list additive.
 // A profile is complete on its own: templates (.github/apm/profiles/) are only copied by `profile new --from`, never
 // merged. The v1 personal file (.github/apm.yml) is never read here; `apm-flow migrate` imports it once.

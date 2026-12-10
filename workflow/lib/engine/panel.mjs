@@ -1,5 +1,5 @@
-// The board's APM status panel reads one repository through `apm-flow engine panel --json` (docs/architecture-v2/06
-// section 6.6): engine health, the overseer claim, cached preflight failures, the active profile, runtime entries,
+// The board's APM status panel reads one repository through `apm-flow engine panel --json` (see docs/design.md section 9):
+// engine health, the overseer claim, cached preflight failures, the active profile, runtime entries,
 // what waits on the maintainer (decisions, pending permission requests, PRs without a verdict, PRs to approve), runs,
 // capacity and providers (with the usage Paseo reported, usage.json, and the quota gate admission applies). Files only:
 // no GitHub call, no Paseo connection, so the board can ask often.
@@ -25,7 +25,7 @@ import { quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
 export const RECENT_MS = 24 * 3600_000;
-// Expired runtime entries stay this long, struck through, then drop (06 section 6.3).
+// Expired runtime entries stay this long, struck through, then drop.
 export const EXPIRED_SHOWN_MS = 10 * 60_000;
 // The roles the Capacity line always shows; others only while one runs.
 const CAPACITY_ROLES = ["implementer", "verifier", "reviewer"];

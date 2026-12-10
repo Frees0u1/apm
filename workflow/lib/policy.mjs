@@ -1,4 +1,4 @@
-// Role policies and the per-provider compiler (docs/architecture-v2/03 section 3.6, spec: workflow/spec/permissions.md).
+// Role policies and the per-provider compiler (spec: workflow/spec/permissions.md).
 //
 // A policy is a list of capabilities. Each run role has one kit policy; a local profile may replace a policy's list
 // (`permissions.policies.<policy>`). The compiler turns a policy into what one provider understands:
@@ -69,7 +69,9 @@ const TOOL_RULES = {
   git: bash("git add", "git commit", "git fetch", "git pull", "git merge", "git rebase", "git cherry-pick", "git stash", "git checkout", "git switch", "git reset", "git restore", "git rm", "git mv", "git branch", "git worktree"),
   push: bash("git push"),
   "gh-read": bash("gh pr view", "gh pr diff", "gh pr checks", "gh pr list", "gh issue view", "gh issue list", "gh run view", "gh run list", "gh repo view"),
-  "gh-write": bash("gh pr create", "gh pr edit", "gh pr comment", "gh issue create", "gh issue edit", "gh issue comment", "gh run rerun"),
+  // `gh issue create`/`edit` and `apm-flow issue-state` are left to the broker (BROKER_JUDGED): a prefix rule cannot
+  // tell a label that approves work (PendingPick, Backlog: Tier 0 approve-work-maintainer-only) from any other.
+  "gh-write": bash("gh pr create", "gh pr edit", "gh pr comment", "gh issue comment", "gh run rerun"),
   state: [],
   primary: ["Edit(/{repo}/**)", "Write(/{repo}/**)", "MultiEdit(/{repo}/**)"],
   install: bash("npm install -g", "npm i -g"),
@@ -96,6 +98,14 @@ export const TIER0_TOOL_DENY = [
   "Read(**/.git/hooks/**)", "Edit(**/.git/hooks/**)", "Write(**/.git/hooks/**)", "Edit(**/.git/config)", "Write(**/.git/config)",
   // Only the engine process merges (merge-engine-only).
   ...bash("gh pr merge", "apm-flow merge", "node bin/apm-flow.mjs merge"),
+];
+// The apm-flow commands whose arguments the broker must read (Tier 0 approve-work-maintainer-only): never pre-allowed
+// by a prefix rule. agy cannot ask, so it keeps them and denies the approving form with AGY_APPROVE_WORK_DENY.
+const BROKER_JUDGED_APM = ["issue-state"];
+// agy: an agent other than the overseer never puts an issue in PendingPick or Backlog (a regex rule reads the whole line).
+export const AGY_APPROVE_WORK_DENY = [
+  "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)",
+  "command(regex:.*apm-flow issue-state [^ ]+ (PendingPick|Backlog)( .*)?)",
 ];
 // The same merge invariant for agy, in every role's group of the kit's agy settings.
 export const AGY_TIER0_DENY = ["command(gh pr merge)", "command(apm-flow merge)", "command(node bin/apm-flow.mjs merge)"];
@@ -236,8 +246,8 @@ export function compile(config, role, provider, vars = {}) {
     return out;
   }
   const apmRule = (c) => (provider === "agy" ? `command(apm-flow ${c})` : `Bash(apm-flow ${c}:*)`);
-  const allowRaw = [...known.flatMap((c) => table[c] || []), ...apm.allow.map(apmRule)];
-  const denyRaw = [...(provider === "agy" ? AGY_TIER0_DENY : TIER0_TOOL_DENY), ...(provider === "agy" ? [] : Object.entries(TOOL_DENY).filter(([c]) => !known.includes(c)).flatMap(([, r]) => r)), ...apm.deny.map(apmRule)];
+  const allowRaw = [...known.flatMap((c) => table[c] || []), ...apm.allow.filter((c) => provider === "agy" || !BROKER_JUDGED_APM.includes(c)).map(apmRule)];
+  const denyRaw = [...(provider === "agy" ? [...AGY_TIER0_DENY, ...(role === "overseer" ? [] : AGY_APPROVE_WORK_DENY)] : TIER0_TOOL_DENY), ...(provider === "agy" ? [] : Object.entries(TOOL_DENY).filter(([c]) => !known.includes(c)).flatMap(([, r]) => r)), ...apm.deny.map(apmRule)];
   const allow = [...new Set(allowRaw.map((r) => fill(r, vars)).filter(Boolean))];
   const deny = [];
   for (const r of new Set(denyRaw)) {
@@ -273,7 +283,7 @@ export function agyKitSpec(config = {}) {
     const { caps } = rolePolicy(config, role);
     const own = `apm-${role}`;
     const apm = apmRules(role);
-    const deny = [...new Set([...AGY_TIER0_DENY, ...apm.deny.map((c) => `command(apm-flow ${c})`)])];
+    const deny = [...new Set([...AGY_TIER0_DENY, ...AGY_APPROVE_WORK_DENY, ...apm.deny.map((c) => `command(apm-flow ${c})`)])];
     groups[own] = { description: `apm-flow commands the ${role} may run (command manifest); no role merges`, allow: apm.allow.map((c) => `command(apm-flow ${c})`), deny };
     roles[role] = [...caps.filter((c) => groups[c]), own];
   }

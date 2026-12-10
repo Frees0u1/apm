@@ -1,4 +1,4 @@
-// The runtime layer as the commands read it (04 4.4). The engine's admit() reads pauses (dispatch-wide, or one
+// The runtime layer as the commands read it. The engine's admit() reads pauses (dispatch-wide, or one
 // provider's: a rate-limit cooldown is a provider pause with an end), holds and deferrals (engine/admit.mjs
 // runtimeGates). `apm-flow pool` and Backlog promotion read the dispatch-wide pause and deferrals here.
 // Readers never throw: a broken runtime.json must not stop those commands. They warn on stderr instead (once per

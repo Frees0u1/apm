@@ -1,4 +1,4 @@
-// The APM panel's Settings tab (docs/design.md 9.4, docs/architecture-v2/06 section 6.4): the profile bar, the
+// The APM panel's Settings tab (docs/design.md 9.4): the profile bar, the
 // overrides strip, the effective config grouped with a source badge per value, the sticky save footer and its confirm
 // dialog, and the override dialog. Writes go to a local profile or the runtime layer, never to a committed file.
 import { useRpc } from "@getpaseo/plugin/client";

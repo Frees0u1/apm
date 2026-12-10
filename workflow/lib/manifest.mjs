@@ -1,4 +1,4 @@
-// The command manifest (docs/architecture-v2/03 section 3.6, spec: workflow/spec/permissions.md). Every apm-flow
+// The command manifest (spec: workflow/spec/permissions.md). Every apm-flow
 // command declares the capabilities it needs and the roles that may call it. A sub-command entry overrides its
 // command's entry; a sub-command without its own entry takes the command's. roles: [] means only the maintainer runs
 // it (by hand or from the board). The policy compiler (policy.mjs) and the permission broker (broker.mjs) read this
@@ -57,6 +57,8 @@ export const MANIFEST = {
   "issue-state": e(["gh-write"], [...WRITERS, "overseer"]),
   // Screenshots to the pr-assets branch (the design draft's Before/After images); no shell script of the agent's own.
   "pr-assets": e(["push"], ["implementer"]),
+  // The maintainer sets up the repository webhook as themselves: it needs hook admin rights the bot App has none of.
+  webhook: e(["gh-write"], NONE, { secret: read, status: e(["gh-read"], NONE) }),
   verdict: e(["gh-write"], OVERSEER),
   // Maintainers wait on CI by hand; in-flow agents read `gh pr checks` instead and never run this.
   ci: e(["read", "gh-read"], NONE),

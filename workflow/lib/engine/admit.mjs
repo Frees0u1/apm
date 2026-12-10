@@ -1,8 +1,8 @@
-// admit(job): every gate a run passes before it starts, in one place (03 section 3.3). The engine and `apm-flow admit`
-// both call it, so the cap, pauses, holds and provider choice cannot disagree between start paths (root cause R1).
+// admit(job): every gate a run passes before it starts, in one place. The engine and `apm-flow admit`
+// both call it, so the cap, pauses, holds and provider choice cannot disagree between start paths.
 //
 // admit() itself is pure: everything it looks at comes in `ctx`, which gatherAdmitContext() reads from the run
-// registry, the config v2 runtime layer (pauses, holds, deferrals) and the effective config (capacity, providers and
+// registry, the config runtime layer (pauses, holds, deferrals) and the effective config (capacity, providers and
 // models per role). It returns
 //   { ok, provider, model, thinking, permission, reasons[], notes[], paseo, job }
 // where reasons[] lists every gate that refused (all of them, not just the first) and notes[] what the caller should
@@ -157,7 +157,7 @@ export function admit(job, ctx) {
       notes.push(...paseo.notes);
     }
   }
-  // The role's policy (with the profile's override); the mode comes from the policy compiler (03 section 3.6).
+  // The role's policy (with the profile's override); the mode comes from the policy compiler.
   const rp = rolePolicy(config, role);
   const permission = { policy: rp.policy, caps: rp.caps, mode: modeFor(provider ? parseTarget(provider).provider : null, rp.caps) };
   return { ok: reasons.length === 0, provider, model: model || null, thinking: thinking || null, permission, reasons, notes, paseo, job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };

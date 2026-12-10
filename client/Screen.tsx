@@ -1,7 +1,7 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import {
-  FlatList, Icon, Loading, Markdown, ScrollView, SettingsCard, SettingsInput, SettingsRow, SettingsSection,
+  copyText, FlatList, Icon, Loading, Markdown, ScrollView, SettingsCard, SettingsInput, SettingsRow, SettingsSection,
   TextInput, useToast,
 } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -12,7 +12,7 @@ import {
 } from "react-native";
 import {
   acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
-  repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookScopes, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
+  repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
@@ -198,7 +198,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         openAgent={openAgent}
         onFiled={(row) => { if (row.number) showIssue(row.repo, row.number); }}>
         <OpenRequests signal={compose} />
-        <Toolbar view={settingsOpen ? null : view} repos={repos} toReview={toReview} settings={settingsOpen}
+        <Toolbar view={settingsOpen ? null : view} repos={repos} toReview={toReview} settings={settingsOpen} live={live}
           onView={(v) => { setView(v); setSettingsOpen(false); }} onSettings={() => setSettingsOpen(!settingsOpen)} />
         <HighlightContext.Provider value={highlight}>
           <LiveContext.Provider value={live}>
@@ -237,7 +237,7 @@ function OpenRequests({ signal }: { signal: { open: number; list: number; previe
 
 /* ---------- Toolbar: Reviews | Tasks | Stats on the left; requests, repo, refresh and settings on the right ---------- */
 
-function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number; settings: boolean; onView(v: BoardView): void; onSettings(): void }) {
+function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number; settings: boolean; live: boolean; onView(v: BoardView): void; onSettings(): void }) {
   const { c, compact } = useUi();
   const qc = useQueryClient();
   const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : "prs"];
@@ -266,6 +266,12 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
         {segment("apm", "APM")}
       </View>
       <View style={{ flex: 1 }} />
+      {p.live ? (
+        <View accessible accessibilityLabel="Live updates on" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.statusSuccess }} />
+          {compact ? null : <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Live</Text>}
+        </View>
+      ) : null}
       <RequestsIndicator />
       {compact ? null : <NewRequestButton />}
       {/* One repository's link sits in its lane header; several are named there, so the toolbar only counts them. */}
@@ -1259,7 +1265,7 @@ function Identity({ user }: { user: string }) {
 }
 
 const FIELDS = ["repos", "ghUser", "ghPath"] as const;
-const WEBHOOK_FIELDS = ["host", "port", "path", "secret"] as const;
+const WEBHOOK_FIELDS = ["host", "port", "path", "secret", "publicUrl"] as const;
 const CHECKOUT_ERROR = "Check the checkout paths under Agent statistics";
 type Field = (typeof FIELDS)[number];
 type WebhookField = (typeof WEBHOOK_FIELDS)[number];
@@ -1347,7 +1353,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
           </SettingsCard>
         </SettingsSection>
         <RequestSettings value={requests} onChange={setRequests} />
-        <WebhookSettings value={webhook} errors={webhookErrors} onChange={setWebhook} />
+        <WebhookSettings value={webhook} saved={data.settings.webhook} repos={data.settings.repos} errors={webhookErrors} onChange={setWebhook} />
         <StatsSettings repos={repos} value={checkouts} errors={checkoutErrors} onChange={(v) => { setCheckouts(v); setCheckoutErrors({}); }} />
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
@@ -1363,13 +1369,27 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
 }
 
 // GitHub webhooks: where the listener on this host binds, the signing secret, and whether GitHub has reached it.
-function WebhookSettings({ value, errors, onChange }: { value: Settings["webhook"]; errors: WebhookErrors; onChange(v: Settings["webhook"]): void }) {
+function WebhookSettings({ value, saved, repos, errors, onChange }: {
+  value: Settings["webhook"]; saved: Settings["webhook"]; repos: string[]; errors: WebhookErrors; onChange(v: Settings["webhook"]): void;
+}) {
   const { c } = useUi();
+  const toast = useToast();
   const read = useRpc(webhookStatus);
+  const newSecret = useRpc(webhookNewSecret);
   const q = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 5_000 });
   const s = q.data;
+  // Bumped by Generate: the inputs are uncontrolled, so a new key remounts the Secret field with the new value.
+  const [nonce, setNonce] = useState(0);
   const fresh = (patch: Partial<Settings["webhook"]>) => onChange({ ...value, ...patch });
-  const state = !s ? "…" : s.error ? s.error : s.listening ? `Listening on ${s.address}${s.lastDelivery ? ` · last delivery ${age(new Date(s.lastDelivery).toISOString())} ago` : " · no delivery yet"}` : "Not listening";
+  const copy = (text: string) => void copyText(text).then(() => toast.show("Copied"), () => toast.error("Couldn't copy"));
+  const generate = useMutation({
+    mutationFn: () => newSecret({}),
+    onSuccess: ({ secret }) => { fresh({ secret }); setNonce((n) => n + 1); },
+    onError: (e) => toast.error(`Couldn't generate a secret. ${msg(e)}`),
+  });
+  const dirty = webhookDirty(saved, value);
+  const state = !s ? "…" : s.error ? s.error : s.listening ? `Listening on ${s.address}` : "Not listening";
+  const noSetup = !saved.publicUrl ? "Set and save the public URL first" : !saved.secret ? "Set and save a secret first" : dirty ? "Save your changes first" : null;
   return (
     <SettingsSection title="Webhook">
       <SettingsCard>
@@ -1380,12 +1400,33 @@ function WebhookSettings({ value, errors, onChange }: { value: Settings["webhook
           onChangeText={(v) => fresh({ host: v })} />
         <SettingsInput label="Port" initialValue={String(value.port)} error={errors.port} placeholder="8787" onChangeText={(v) => fresh({ port: Number(v) || 0 })} />
         <SettingsInput label="Path" initialValue={value.path} error={errors.path} placeholder="/apm/webhook" onChangeText={(v) => fresh({ path: v })} />
-        <SettingsInput label="Secret" initialValue={value.secret} error={errors.secret} secureTextEntry placeholder="The same secret you give GitHub" hint="Stored in Paseo's settings on this host. Every delivery must be signed with it."
+        <SettingsInput label="Public URL" initialValue={value.publicUrl} error={errors.publicUrl} placeholder="https://proxy.example.com/apm/webhook" hint="The address GitHub posts to (your reverse proxy or tunnel). Only used to build the setup command below."
+          onChangeText={(v) => fresh({ publicUrl: v })} />
+        <SettingsInput key={nonce} label="Secret" initialValue={value.secret} error={errors.secret} secureTextEntry placeholder="The same secret you give GitHub" hint="Stored in Paseo's settings on this host. Every delivery must be signed with it."
           onChangeText={(v) => fresh({ secret: v })} />
+        <SettingsRow label="Secret actions" hint={saved.secret ? "A new secret replaces the saved one: change the secret of the existing GitHub webhook too, or its deliveries get 401." : undefined}>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Btn kind="secondary" label={generate.isPending ? "Generating…" : "Generate"} a11y="Generate a new secret" disabled={generate.isPending} onPress={() => generate.mutate()} />
+            <Btn kind="secondary" label="Copy" a11y="Copy the secret" disabled={!value.secret} onPress={() => copy(value.secret)} />
+          </View>
+        </SettingsRow>
         <SettingsRow label="Notifications" hint="Push a notification when a PR is ready for your approval, a PR is merged, or an issue is blocked. Needs live updates.">
           <Btn kind={value.notify ? "accent" : "secondary"} label={value.notify ? "On" : "Off"} a11y="Toggle webhook notifications" onPress={() => fresh({ notify: !value.notify })} />
         </SettingsRow>
         <SettingsRow label="Status"><Text style={{ flexShrink: 1, fontSize: 13, color: s?.error ? c.statusDanger : c.foregroundMuted }}>{state}</Text></SettingsRow>
+        {dirty ? <SettingsRow label="Unsaved changes"><Text style={{ flexShrink: 1, fontSize: 13, color: c.foregroundMuted }}>Unsaved changes — tap Save below to apply</Text></SettingsRow> : null}
+        {s?.listening ? repos.map((repo) => {
+          const last = s.repos.find((r) => r.repo === repo)?.lastDelivery ?? null;
+          return (
+            <SettingsRow key={repo} label={repo} hint={noSetup ?? "The command contains the secret."}>
+              <View style={{ flexShrink: 1, alignItems: "flex-end", gap: 6 }}>
+                <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{last ? `Live · last delivery ${age(new Date(last).toISOString())} ago` : "No delivery yet"}</Text>
+                <Btn kind="secondary" label="Copy setup command" a11y={`Copy the GitHub webhook setup command for ${repo}`} disabled={!!noSetup}
+                  onPress={() => copy(webhookSetupCommand(repo, saved.publicUrl, saved.secret))} />
+              </View>
+            </SettingsRow>
+          );
+        }) : null}
       </SettingsCard>
     </SettingsSection>
   );

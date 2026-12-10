@@ -592,3 +592,30 @@ test("broker: a writer's local commands in its worktree are approved without the
   const narrowed = decide({ run: { role: "implementer", provider: "claude" }, policy: { policy: "implement", caps: ["read", "test"] }, request: bash("cp a.ts b.ts"), ctx: lctx });
   assert.equal(narrowed.decision, "pending");
 });
+
+test("broker: an unclosed [ in a line's text is a literal, not a broken glob that throws (#298)", () => {
+  const lctx = { worktree: "/h/.paseo/worktrees/x/agent-issue-1", repo: "/r", home: "/h", defaultBranch: "main" };
+  const askl = (command) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(command), ctx: lctx });
+  assert.equal(askl("python3 - <<'EOF'\nfiles=['shared/a.ts', 'x]']\nEOF").rule, "rule:local-command");
+  assert.equal(askl("ls src/[ab].ts").decision, "approve");
+  // Closed classes and wildcards still reach guarded paths.
+  for (const c of ["ls ~/.paseo/[a-z]*", "cat ~/.config/apm/*", "cat ~/.config/ap[m]/key"]) assert.equal(askl(c).rule, "invariant:credentials", c);
+});
+
+test("Tier 0: no agent but the overseer approves work by putting an issue in PendingPick or Backlog (#298)", () => {
+  const asR = (role, command) => ask(role, bash(command));
+  for (const c of [
+    "gh issue create --title 'Follow-up' --body 'Depends on #218' --label PendingPick --label Size:M",
+    "gh issue create --title x --label 'Size:M,Backlog'",
+    "gh issue create -t x -lPendingPick",
+    "gh issue edit 309 --add-label PendingPick --remove-label Triage",
+    "apm-flow issue-state 309 PendingPick",
+    "gh api -X POST repos/o/r/issues/5/labels -f 'labels[]=Backlog'",
+    "bash -c \"gh issue create -t x --label PendingPick\"",
+  ]) for (const role of ["implementer", "planner", "setup"]) assert.equal(asR(role, c).rule, "invariant:approve-work-maintainer-only", `${role}: ${c}`);
+  // Triage, other labels and state moves, list filters and the overseer are untouched.
+  for (const c of ["gh issue create --title 'Backlog cleanup' --label Triage --label Size:M", "gh issue edit 5 --add-label Size:M", "apm-flow issue-state 309 Working", "gh issue list --label PendingPick"]) {
+    assert.notEqual(asR("implementer", c).rule, "invariant:approve-work-maintainer-only", c);
+  }
+  assert.notEqual(asR("overseer", "apm-flow issue-state 309 PendingPick").rule, "invariant:approve-work-maintainer-only");
+});

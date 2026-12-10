@@ -1,4 +1,4 @@
-// Where the personal config of a repository lives (docs/architecture-v2/04-config-and-runtime-state.md 4.3):
+// Where the personal config of a repository lives:
 //   ${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repos/<owner>/<repo>/
 //     profiles/<name>.yml   local profiles (run policy)
 //     active                the selected profile's name

@@ -1,4 +1,4 @@
-// apm-flow migrate (04 4.7): the one-time import of a v1 setup into v2. Dry run by default. With apply it writes a
+// apm-flow migrate: the one-time import of a v1 setup into v2. Dry run by default. With apply it writes a
 // backup, the local profile (made active), the runtime entries and the run records; it is safe to run twice and never
 // deletes or edits the old files, which nothing reads afterwards.
 //   .github/apm.yml                     -> local profile `default` (run policy only), made active; without the file,

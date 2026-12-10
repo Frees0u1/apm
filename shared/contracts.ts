@@ -2,6 +2,7 @@ import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin"
 import { z } from "zod";
 import { progressSchema } from "./progress.ts";
 import { AGENT_ROLES } from "./agents.ts";
+import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { configViewSchema, engineStatusSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema } from "./request.ts";
 
@@ -134,6 +135,9 @@ export const settingsSchema = z.object({
     port: z.number().int("Use a whole number").min(1, "Use a port from 1 to 65535").max(65535, "Use a port from 1 to 65535").default(8787),
     path: z.string().trim().regex(/^\/\S*$/, "Start the path with /").default("/apm/webhook"),
     secret: z.string().trim().default(""),
+    // The address GitHub posts to (the reverse proxy or tunnel in front of this listener); only used to build the
+    // setup command in the settings panel, never by the listener.
+    publicUrl: z.string().trim().refine((v) => v === "" || /^https?:\/\/\S+$/.test(v), "Use an http:// or https:// address, or leave it empty").default(""),
     // Push notifications for a PR ready for approval, a merge and an issue entering Blocked; off by default.
     notify: z.boolean().default(false),
   }).refine((w) => !w.enabled || w.secret.length > 0, { path: ["secret"], message: "Set a secret: GitHub signs each delivery with it" }).prefault({}),
@@ -148,7 +152,7 @@ export const apmSettings = defineSettings({ id: "apm", scope: "host", version: 1
 export const viewSchema = z.object({ collapsed: z.array(z.string()).default([]) });
 export const apmView = defineSettings({ id: "apm-view", scope: "host", version: 1, schema: viewSchema });
 
-/* ---------- The APM status panel (docs/architecture-v2/06 section 6.6, docs/design.md section 9) ---------- */
+/* ---------- The APM status panel (docs/design.md section 9) ---------- */
 
 const repoIn = z.object({ repo: z.string() });
 const ok = z.object({ ok: z.literal(true), message: z.string() });
@@ -515,6 +519,23 @@ export const webhookStatus = defineRpc({
     recent: z.array(z.object({ repo: z.string(), event: z.string(), target: z.number().nullable(), at: z.number() })),
   }),
 });
+
+// A new random signing secret for the webhook (64 lowercase hex characters), made on the server from node:crypto.
+// Nothing is stored: the settings panel puts it in the Secret field and it applies on Save.
+export const webhookNewSecret = defineRpc({ name: "apm.webhook.new-secret", input: z.object({}), output: z.object({ secret: z.string() }) });
+
+// The GitHub events the listener acts on (server/webhook.ts) and the setup command subscribes to.
+export const WEBHOOK_EVENTS: readonly string[] = WATCHED_EVENT_LIST;
+// True when any webhook field differs between the saved settings and the form.
+export const webhookDirty = (saved: Settings["webhook"], draft: Settings["webhook"]): boolean =>
+  saved.enabled !== draft.enabled || saved.host !== draft.host || saved.port !== draft.port || saved.path !== draft.path
+  || saved.secret !== draft.secret || saved.publicUrl !== draft.publicUrl;
+const shellQuote = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
+// A gh command that adds this listener as a webhook of one repository. It carries the secret: it is only copied.
+export function webhookSetupCommand(repo: string, url: string, secret: string): string {
+  const fields = [`name=web`, ...WEBHOOK_EVENTS.map((e) => `events[]=${e}`), `config[url]=${url}`, `config[content_type]=json`, `config[secret]=${secret}`];
+  return `gh api -X POST repos/${repo}/hooks ${fields.map((f) => `-f ${shellQuote(f)}`).join(" ")}`;
+}
 
 // Which board lists a burst of webhook events may have changed. Check and status events only move PR cards and their
 // summaries; everything else refreshes both lists: a PR reads its linked issue's labels (Blocked, Manual), so even an

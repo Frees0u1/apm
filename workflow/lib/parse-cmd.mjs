@@ -1,5 +1,5 @@
-// A small, dependency-free POSIX shell lexer for the permission broker (docs/architecture-v2/07-permissions-design.md
-// section 7.2). It turns a command line into a tree the broker judges part by part:
+// A small, dependency-free POSIX shell lexer for the permission broker (spec: workflow/spec/permissions.md).
+// It turns a command line into a tree the broker judges part by part:
 //   { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, hasHeredoc }
 //   { kind: "pipeline" | "list", ops, parts }       `|` joins a pipeline; `&&`, `||`, `;`, a newline or `&` a list
 // Single quotes are literal; in double quotes only an unescaped `$(` or backtick substitutes; an unquoted `{a,b}` is a

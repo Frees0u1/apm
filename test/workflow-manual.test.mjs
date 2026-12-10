@@ -234,3 +234,19 @@ test("githubSignals & fill: skips Manual items in scan() and refuses issue-only 
   assert.equal(filled.admitted.length, 0);
   assert.ok(filled.refused.some((r) => r.job.issue === 5 && r.reasons.includes("manual: #50 is managed manually")));
 });
+
+test("maintainerJobs: one maintainer comment starts one implementer turn, whether the run that took it named the PR or only the issue (#298)", () => {
+  const SHA = "c".repeat(40);
+  const snap = {
+    defaultBranch: "main",
+    issues: [{ number: 2, title: "Normal issue", body: "", labels: [{ name: "PendingReview" }], items: [], complete: true }],
+    prs: [{ number: 11, title: "PR 11", isDraft: false, headRefName: "agent/issue-2", headRefOid: SHA, baseRefName: "main", isCrossRepository: false, reviewDecision: "", author: { login: "bot" }, labels: [{ name: "PendingReview" }], comments: [{ body: "Please rename foo", at: "2026-12-06T09:10:00Z", login: "alice", bot: false }], reviewItems: [], headAt: "2026-12-06T09:00:00Z", complete: true }],
+  };
+  const run = (ref, admitted) => ({ role: "implementer", ref, times: { admitted } });
+  assert.deepEqual(maintainerJobs({ config, gh: {} }, snap, []).map((j) => [j.phase, j.pr]), [["revise", 11]]);
+  // The resume turn was admitted on the issue alone (ref.pr null) after the comment: the feedback is taken.
+  assert.deepEqual(maintainerJobs({ config, gh: {} }, snap, [run({ issue: 2, pr: null }, "2026-12-06T09:11:00Z")]), []);
+  assert.deepEqual(maintainerJobs({ config, gh: {} }, snap, [run({ issue: 2, pr: 11 }, "2026-12-06T09:11:00Z")]), []);
+  // A run admitted before the comment did not see it.
+  assert.equal(maintainerJobs({ config, gh: {} }, snap, [run({ issue: 2, pr: null }, "2026-12-06T09:05:00Z")]).length, 1);
+});

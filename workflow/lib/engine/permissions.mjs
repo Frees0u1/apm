@@ -1,6 +1,6 @@
-// The engine's permission hook (03 section 3.6, spec: workflow/spec/permissions.md). Every tick's reconcile calls
+// The engine's permission hook (spec: workflow/spec/permissions.md). Every tick's reconcile calls
 // brokerRequests() for each live run with the pending requests its agent lists (`agent.permission.before` only nudges
-// the board's engine host to tick early; hook events are hints, spike S1). onPermission() decides each new request; an
+// the board's engine host to tick early; hook events are hints). onPermission() decides each new request; an
 // approve or deny is answered on the backend (respondToPermission). A pending request is left for the maintainer: the
 // run is marked `waiting` and a `permission` signal is queued, so the board and the overseer see it; once the
 // maintainer answers in Paseo the agent lists no request and reconcile moves the run back to `running`. The maintainer's "Always allow" calls
@@ -32,7 +32,17 @@ const label = (r) => `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}
 // agents directories, the apm-flow package: kitReadPaths) are readable too).
 // Returns the broker's decision ({ decision, rule, response, ... }); an unknown run is pending ("not an APM run").
 // The broker's decision for run r, with no side effects.
-const decideFor = (engine, r, request, ctx) =>
+// A request the broker cannot judge (an exception) waits for the maintainer with the error as its rule: one bad request
+// never stops the broker pass for the others.
+const decideFor = (engine, r, request, ctx) => {
+  try {
+    return decideOnce(engine, r, request, ctx);
+  } catch (e) {
+    const subject = request?.input?.command ?? request?.input?.file_path ?? request?.name ?? "";
+    return { decision: "pending", rule: `broker-error: ${String(e?.message || e).split("\n")[0]}`, subject, cap: null, grant: null, tier: 3, response: null };
+  }
+};
+const decideOnce = (engine, r, request, ctx) =>
   decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: engine.store ? engine.store.grants() : [], request, ctx: { unattended: unattendedFor(engine, r), commands: engine.config?.commands, rules: engine.config?.permissions?.rules?.[r.role], state: engine.dir, home: os.homedir(), kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], ...ctx } });
 
 export function onPermission(engine, target, request, ctx = {}) {

@@ -8,7 +8,7 @@ import {
   acceptDesign, agentStats, apmSettings, apmView, approvePr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, startWork, webhookStatus,
+  profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, startWork, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -22,7 +22,7 @@ import { createStats, primaryOf, readRepoRegistry, runBundled } from "./server/s
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, type Part } from "./server/apm";
 import { connectBoard } from "./server/paseo-connection";
-import { createWebhook } from "./server/webhook";
+import { createWebhook, newWebhookSecret } from "./server/webhook";
 import { createNotices } from "./server/notices";
 
 const run = promisify(execFile);
@@ -247,6 +247,7 @@ export default function contribute(server: PluginServerContext) {
     send({ version, live: webhook.status().listening, repo: null, events: [] });
   });
   server.handle(webhookStatus, () => webhook.status());
+  server.handle(webhookNewSecret, () => ({ secret: newWebhookSecret() }));
   server.handle(refreshRequests, async (_input, { paseo }) => {
     await intake.refresh(paseo);
     return { ok: true as const };

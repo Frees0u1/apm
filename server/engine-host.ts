@@ -1,8 +1,8 @@
-// The engine host (docs/architecture-v2/03 sections 3.1 and 3.5): one engine per repository selected in the board's
+// The engine host: one engine per repository selected in the board's
 // settings, each ticking on its own timer every engine.intervalSeconds (default 30 s). A tick is the bundled
 // `apm-flow engine tick --paseo --json`, run in the repository's checkout: the engine is the CLI's library, which the
 // plugin bundle cannot import (test/plugin-boundary.test.ts), and a child process keeps a slow or crashing tick out
-// of the board's process. It opens its own daemon connection (spike S1). A repository whose tick fails (no checkout,
+// of the board's process. It opens its own daemon connection. A repository whose tick fails (no checkout,
 // an invalid config, a failed step) records its error and is tried again after its interval; it never delays another
 // repository. Hook events only nudge an early tick: the tick itself lists agents by label.
 // Dependencies are injected so test/engine-host.test.ts drives it with fakes and a fake clock.
