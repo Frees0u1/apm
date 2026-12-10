@@ -7,7 +7,8 @@
 //   - git reads an empty global config of its own and no system config, and commits with a fixed identity, so no test
 //     depends on (or changes) the machine's git setup, and never looks above the temporary directory for a repository;
 //   - the personal config home and the state home are fresh directories there, so no test reads or writes the real
-//     ~/.config/apm or ~/.local/state/apm. A test that sets either variable itself still wins.
+//     ~/.config/apm or ~/.local/state/apm. A test that sets either variable itself still wins;
+//   - npm (a test that packs the kit) keeps its cache and logs there too, not in ~/.npm, which a sandbox refuses.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,3 +47,6 @@ Object.assign(process.env, {
 
 process.env.APM_CONFIG_HOME ??= path.join(tmp, "config");
 process.env.XDG_STATE_HOME ??= path.join(tmp, "state");
+process.env.npm_config_cache = path.join(tmp, "npm-cache");
+process.env.npm_config_logs_dir = path.join(tmp, "npm-logs");
+process.env.npm_config_update_notifier = "false";
