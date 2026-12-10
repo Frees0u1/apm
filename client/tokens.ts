@@ -1,0 +1,35 @@
+// The visual foundation of the board (docs/design.md "Design direction" and 1.2): spacing, radius, type, tabular numerals, the lift.
+// Colors are not here: they stay the host tokens and client/tint.ts. Compact and touch variants come from `Ui` (kit.tsx).
+import type { TextStyle, ViewStyle } from "react-native";
+import { isDarkSurface, parse } from "./tint.ts";
+
+// A 4-point scale.
+export const space = { 1: 4, 2: 8, 3: 12, 4: 16, 5: 20, 6: 24, 7: 32 } as const;
+
+// control: buttons, inputs. card: cards, slots, alerts. panel: panels, KPI tiles, settings groups, the wide sheet.
+// pill: tags, chips, the engine badge. sheetTop: the top corners of the compact sheet.
+export const radius = { control: 6, card: 8, panel: 12, pill: 999, sheetTop: 16 } as const;
+
+type Role = { fontSize: number; lineHeight: number; fontWeight: NonNullable<TextStyle["fontWeight"]> };
+export const type = {
+  display: { fontSize: 28, lineHeight: 32, fontWeight: "600" },
+  heading: { fontSize: 20, lineHeight: 26, fontWeight: "600" },
+  section: { fontSize: 15, lineHeight: 20, fontWeight: "600" },
+  title: { fontSize: 14, lineHeight: 20, fontWeight: "500" },
+  body: { fontSize: 13, lineHeight: 18, fontWeight: "400" },
+  meta: { fontSize: 12, lineHeight: 16, fontWeight: "400" },
+  caption: { fontSize: 11, lineHeight: 14, fontWeight: "500" },
+} as const satisfies Record<string, Role>;
+
+export const TABULAR = ["tabular-nums"] as ["tabular-nums"];
+
+// MONO stays in kit.tsx: it needs react-native at runtime, and this module loads in plain node tests.
+
+// The one lift shadow, the prototype's --lift verbatim (two layers), as the same `boxShadow` on web, iOS and Android (React Native 0.81).
+// The light or dark one follows the host's surface0. A surface0 that cannot be read (hsl(), rgba(), 8-digit hex) gets the dark lift:
+// it still shows on a light canvas, while the light lift is invisible on a dark one.
+const LIFT_LIGHT = "0 1px 2px rgba(16,18,20,.06), 0 6px 16px rgba(16,18,20,.08)";
+const LIFT_DARK = "0 1px 2px rgba(0,0,0,.4), 0 8px 20px rgba(0,0,0,.35)";
+export function lift(surface0: string): Pick<ViewStyle, "boxShadow"> {
+  return { boxShadow: parse(surface0) && !isDarkSurface(surface0) ? LIFT_LIGHT : LIFT_DARK };
+}
