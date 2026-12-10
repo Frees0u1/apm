@@ -538,3 +538,27 @@ test("split: the parent's binding is released and its session archived once it h
   assert.equal(impl.readBinding(dir, 12), null, "the tracker no longer holds a binding (nor a dispatch.maxOpenIssues slot)");
   assert.equal(mem.agents.get(agentId).archived, true);
 });
+
+test("tick: a turn sent to the bound session rewrites the worktree's provider settings first (#298)", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const wt = tmp(t);
+  execFileSync("git", ["init", "-q"], { cwd: wt });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.launcher = { ...engine.launcher, build: (job) => ({ prompt: `work on ${job.issue}`, cwd: wt, title: "Fix it" }) };
+  const first = (await tick(engine)).started[0].run;
+  const agentId = mem.byRun(first).handle.agentId;
+  const file = path.join(wt, ".claude", "settings.local.json");
+  // The settings a session was confined with go stale (an older policy denied the worktree itself).
+  fs.writeFileSync(file, JSON.stringify({ permissions: { allow: [], deny: ["Read(~/.paseo/**)"] } }));
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Allow reads?" }));
+  advance(30_000);
+  await tick(engine);
+  impl.postEvent(dir, 12, { key: "c1", kind: "revise", head: null, source: "maintainer", text: "A" }, T0);
+  advance(30_000);
+  const turn = (await tick(engine)).started.find((s) => s.job.role === "implementer");
+  assert.ok(turn, "the reply starts a turn");
+  assert.equal(runs.readRun(dir, turn.run).backend.agentId, agentId, "the same session takes it");
+  const s = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.ok(!s.permissions.deny.includes("Read(~/.paseo/**)") && s.permissions.allow.includes("Read"), "the current policy is written");
+  assert.ok(readEvents(dir, { run: turn.run }).some((e) => e.kind === "run.confine"));
+});
