@@ -1,4 +1,4 @@
-// What `apm-flow overseer start` prints after the claim (03 section 3.5): everything an overseer session needs on one
+// What `apm-flow overseer start` prints after the claim: everything an overseer session needs on one
 // screen, from files the engine keeps (no GitHub scan when the snapshot covers it), so it returns in seconds.
 // `overseer checkpoint` closes a turn: it fails while a decision request is unanswered.
 import { describeEntry } from "../config/runtime.mjs";

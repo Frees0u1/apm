@@ -1,4 +1,4 @@
-// Usage-based quota from Paseo (03 sections 3.3 and 3.7, 02 spike item 7). Paseo reports each provider account's
+// Usage-based quota from Paseo. Paseo reports each provider account's
 // usage windows (`providers.listUsage`, what `paseo usage ls` prints); APM no longer starts provider CLIs to probe.
 //
 // Every tick with a backend that reports usage, the engine

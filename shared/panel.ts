@@ -1,4 +1,4 @@
-// The APM status panel (docs/architecture-v2/06, docs/design.md section 9): the shapes the server reads from
+// The APM status panel (docs/design.md section 9): the shapes the server reads from
 // `apm-flow engine panel --json` and `apm-flow config --sources --json`, and the pure steps the panel draws from them.
 // No Node imports: the client loads it. The RPC contracts are in contracts.ts.
 import { z } from "zod";
@@ -167,7 +167,7 @@ export const configViewSchema = z.object({
 });
 export type ConfigView = z.infer<typeof configViewSchema>;
 
-/* ---------- The engine header (06 section 6.3) ---------- */
+/* ---------- The engine header ---------- */
 
 export const ENGINE_STATES = ["running", "no-new", "draining", "paused", "quota", "stopped", "error", "overseer-missing", "unset"] as const;
 export type EngineState = (typeof ENGINE_STATES)[number];
@@ -201,7 +201,7 @@ export function clock(iso: string, now: number): string {
 }
 export const untilText = (u: RuntimeEntry["until"], now: number) => (u == null ? "no expiry" : typeof u === "string" ? `until ${clock(u, now)}` : `until labelled ${u.labelled}`);
 
-// The header's state and its detail line; the first rule that matches wins (06 section 6.3 table).
+// The header's state and its detail line; the first rule that matches wins.
 export function engineHeader(s: EngineStatus, now: number): { state: EngineState; line: string } {
   const p = s.panel;
   const tick = p?.health?.lastTick ? `tick ${ago(p.health.lastTick, now)}` : null;
@@ -261,7 +261,7 @@ export function quotaText(x: ProviderBlock): string {
   if (isQuotaPause(x.pause)) return `${x.name} ${x.pause!.reason!.replace(/^quota:\s*/, "")}`;
   return `${x.name} ${x.status?.detail ?? "unavailable"}`;
 }
-// The provider block's state word (06 section 6.3): paused for quota, paused by someone, not in profile, or allowed.
+// The provider block's state word: paused for quota, paused by someone, not in profile, or allowed.
 export function providerWord(x: ProviderBlock): { text: string; tone: "warning" | "muted" | "success" } {
   if (quotaOut(x)) return { text: "paused · quota", tone: "warning" };
   if (x.pause) return { text: `paused${x.pause.reason ? ` · ${x.pause.reason}` : ""}`, tone: "warning" };
@@ -307,7 +307,7 @@ export function filterRuns(runs: RunRow[], f: RunFilter): RunRow[] {
   if (f === "attention") return runs.filter(needsAttention);
   return runs.filter((r) => ACTIVE.includes(r.state) || needsAttention(r));
 }
-// The state pill (06 section 6.3): word plus icon. family: a client/tint.ts state family name; outline: a status token
+// The state pill: word plus icon. family: a client/tint.ts state family name; outline: a status token
 // drawn as a 1px outline and text; neither: muted.
 export type Pill = { word: string; icon: string; family?: "working" | "blocked" | "pendingpick"; outline?: "statusDanger" };
 export function runPill(state: string, run?: Pick<RunRow, "queueReason"> | null): Pill {
@@ -333,7 +333,7 @@ export const canRetry = (r: RunRow) => ["failed", "lost", "no_report", "cancelle
 export const canHandOff = (r: RunRow) => r.state === "suspended";
 export const canCancel = (r: RunRow) => ["queued", "starting", "running", "waiting", "suspended"].includes(r.state);
 
-/* ---------- Settings: effective config with sources (06 section 6.4) ---------- */
+/* ---------- Settings: effective config with sources ---------- */
 
 export const CONFIG_GROUPS = ["Providers and policy", "Roles and models", "Capacity", "Quota", "Review", "Permissions", "Engine and notify", "From the repository"] as const;
 export type ConfigGroup = (typeof CONFIG_GROUPS)[number];
@@ -369,7 +369,7 @@ export function valueAt(obj: unknown, key: string): unknown {
   }
   return o;
 }
-// The source badge (06 section 6.4): kit, repo, profile: <name>, grant · all profiles, override · until 18:00.
+// The source badge: kit, repo, profile: <name>, grant · all profiles, override · until 18:00.
 export type Badge = { text: string; kind: "kit" | "repo" | "profile" | "grant" | "override" };
 export function sourceBadge(s: Source | "grant", now: number): Badge {
   if (s === "grant") return { text: "grant · all profiles", kind: "grant" };

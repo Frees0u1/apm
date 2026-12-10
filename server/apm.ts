@@ -1,4 +1,4 @@
-// The APM status panel's server (docs/architecture-v2/06 section 6.6, docs/design.md section 9). The plugin bundle
+// The APM status panel's server (docs/design.md section 9). The plugin bundle
 // cannot import the engine or ConfigStore (test/plugin-boundary.test.ts), so every read and write goes through the
 // board's bundled apm-flow in the repository's checkout, the same way the engine host ticks: `engine panel --json`
 // for the Status tab, `config --sources --json` for Settings, and the CLI's own commands for every write. The server
@@ -279,7 +279,7 @@ export function createApm(deps: ApmDeps) {
       changed(repo);
       return { ok: true as const, message: "The engine ticks within a few seconds." };
     },
-    // "Start overseer" (06 decision 3): the engine creates the overseer agent at its next tick while a decision is
+    // "Start overseer": the engine creates the overseer agent at its next tick while a decision is
     // open (workflow/lib/engine/overseer.mjs), on the profile's overseer provider and model; the board ticks it now.
     async startOverseer(repo: string) {
       await deps.checkRepo(repo);

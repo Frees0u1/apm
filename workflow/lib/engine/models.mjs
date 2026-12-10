@@ -1,6 +1,6 @@
-// APM provider, model and effort words -> Paseo provider, model and thinking ids (02 section 2.5, spike S4).
+// APM provider, model and effort words -> Paseo provider, model and thinking ids.
 // People keep APM's words (tiers, efforts); the run record stores both. `apm-flow doctor` checking this table against
-// `paseo provider models --json` is W2/W4 work.
+// `paseo provider models --json` is not done yet.
 import { EFFORT_LEVELS } from "../protocol.mjs";
 import { parseTarget } from "../providers.mjs";
 

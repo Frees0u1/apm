@@ -1,11 +1,11 @@
-// Preflight (docs/architecture-v2/03 section 3.6, spec: workflow/spec/permissions.md): the checks the engine and
+// Preflight (spec: workflow/spec/permissions.md): the checks the engine and
 // `apm-flow doctor` run before work starts, cached in the state directory (preflight.json) so the engine can ask on
 // every start-up without paying for them each time.
 //   preflight.identity  who agents write to GitHub as (doctor's identity checks, one line) (#119)
 //   paseo.version       the Paseo CLI is at least paseo-plugin.json requirements.paseo
 //   hooks.paths         every hook command in the providers' settings names a file that exists (a stale plugin path)
 //   policies            every role's policy compiles for every participating provider
-//   engine              engine.json is fresh (a crashed engine is not restarted by Paseo, spike S1)
+//   engine              engine.json is fresh (a crashed engine is not restarted by Paseo)
 // Each check is { id, ok, level, detail, fix } as doctor.mjs makes them.
 import fs from "node:fs";
 import os from "node:os";

@@ -1,4 +1,4 @@
-// The one config schema (architecture v2, docs/architecture-v2/04-config-and-runtime-state.md 4.3), shared by the CLI
+// The one config schema, shared by the CLI
 // (workflow/lib/config/), the engine and the board (server/). Plain JavaScript with types in config-schema.d.mts, so
 // `node bin/apm-flow.mjs` loads it without a TypeScript loader. Normative text: workflow/spec/config.md.
 //
@@ -20,7 +20,7 @@ export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "ver
 export const MANUAL_LABEL = "Manual";
 export const MANUAL_LABEL_DEF = { name: MANUAL_LABEL, group: "mode", color: "5319E7", description: "Maintainer-managed lifecycle; APM engine starts no workers" };
 export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule", "unattended-allow"];
-// Permission policies and capabilities (03 section 3.6; the kit's lists and the compiler: workflow/lib/policy.mjs).
+// Permission policies and capabilities (the kit's lists and the compiler: workflow/lib/policy.mjs).
 export const RULE_DECISIONS = ["allow", "ask", "deny"];
 export const RULE_ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "overseer"];
 export const POLICY_NAMES = ["read", "review", "implement", "setup", "overseer"];
@@ -127,7 +127,7 @@ export const SCHEMA = obj({
   overseer: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS) }, { scope: "policy" }),
   permissions: obj(
     {
-      rules: map(list(obj({ match: str({ min: 1 }), decision: oneOf(RULE_DECISIONS) }, { required: ["match", "decision"] }), { prepend: true }), { keys: RULE_ROLES, default: {}, doc: "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (docs/architecture-v2/07-permissions-design.md)" }),
+      rules: map(list(obj({ match: str({ min: 1 }), decision: oneOf(RULE_DECISIONS) }, { required: ["match", "decision"] }), { prepend: true }), { keys: RULE_ROLES, default: {}, doc: "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (workflow/spec/permissions.md)" }),
       askTimeout: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "5m", doc: "notify once when a permission request has waited this long for the maintainer (30s, 5m, 1h; null = never)" }),
       askTimeoutFatal: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "60m", doc: "fail a run whose permission request waited this long, so a stalled run does not hold its slot overnight (null = wait for ever)" }),
       policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }),
@@ -429,5 +429,5 @@ export function validateRuntimeEntry(e) {
   return errors;
 }
 
-// Permission grants (03 3.6, 04 4.3): "always allow" answers, applied under every profile.
+// Permission grants: "always allow" answers, applied under every profile.
 export const GRANT = obj({ id: str({ min: 1 }), role: str({ min: 1 }), pattern: str({ min: 1 }), by: str({ min: 1 }), at: str({ min: 1 }), reason: str(), provider: str(), scope: obj({ repo: str({ min: 1 }) }), until: str({ min: 1 }) });

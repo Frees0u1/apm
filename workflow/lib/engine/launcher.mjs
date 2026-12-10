@@ -1,5 +1,5 @@
-// The launcher (03 section 3.3): what an admitted job runs with. It builds the role's prompt (with the report contract,
-// spike S3), chooses the worktree and the title; tick.mjs launch() hands that to the backend's create(). And
+// The launcher: what an admitted job runs with. It builds the role's prompt (with the report contract),
+// chooses the worktree and the title; tick.mjs launch() hands that to the backend's create(). And
 // `apm-flow start`: a maintainer's request, written to the engine's job queue; the engine admits and starts it on its
 // next tick, so every start goes through admit() and this launcher.
 import { execFileSync } from "node:child_process";
@@ -142,7 +142,7 @@ function verifyFacts(v) {
   return lines;
 }
 
-// The report contract (spike S3, 03 section 3.4): the schema in the prompt for every provider, the run id and the
+// The report contract: the schema in the prompt for every provider, the run id and the
 // outbox. The engine reads the last apm-report block of the final message, then the outbox file, and re-asks when
 // neither holds a valid report.
 export function reportContract(job, run) {
@@ -162,7 +162,7 @@ export function reportContract(job, run) {
   ].join("\n");
 }
 
-// The role's envelope as Paseo's outputSchema. Codex is the only provider that enforces one (spike S3; the backend
+// The role's envelope as Paseo's outputSchema. Codex is the only provider that enforces one (the backend
 // drops it for the others). Its strict mode needs every property required and no conditional keywords, so this is the
 // role's envelope flattened: one role, its statuses, run fixed.
 export function codexOutputSchema(job, run) {

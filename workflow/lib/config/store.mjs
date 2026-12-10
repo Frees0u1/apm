@@ -1,4 +1,4 @@
-// ConfigStore: every read and write of the personal config layers goes through here (04 4.5). Each write validates
+// ConfigStore: every read and write of the personal config layers goes through here. Each write validates
 // the result first, writes atomically (temp file and rename, under a per-directory lock), keeps YAML comments, and
 // appends an event to the state directory's events.jsonl.
 import crypto from "node:crypto";

@@ -1,14 +1,15 @@
-// The APM status panel (docs/design.md section 9, docs/architecture-v2/06): the engine chip in each lane header, the
+// The APM status panel (docs/design.md section 9): the engine chip in each lane header, the
 // APM view with its Status and Settings tabs, and the Status tab. Settings is in ApmSettings.tsx. Every read is a
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
 import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Pressable, Text, View } from "react-native";
 import {
-  ago, apmView, canCancel, canHandOff, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
+  ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
   overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
-  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, type EngineStatus, type Inbox, type InboxItem, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
+  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type InboxItem, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
 import { ApmSettingsTab } from "./ApmSettings";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, type PressState } from "./kit";
@@ -234,6 +235,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
       <Providers data={status.data} repo={p.repo} a={a} />
       <Capacity data={status.data} onSettings={p.onSettings} />
       <Runtime repo={p.repo} entries={runtime.data?.entries ?? null} error={runtime.data?.error ?? null} a={a} />
+      <RecentActivity repo={p.repo} />
     </>
   );
   return (
@@ -286,7 +288,7 @@ const Skeleton = ({ h = 44 }: { h?: number }) => {
   return <View aria-busy style={{ height: h, borderRadius: 12, backgroundColor: c.surface2 }} />;
 };
 
-// The engine header (06 section 6.3 table): state, detail line, profile chip and the state's actions.
+// The engine header: state, detail line, profile chip and the state's actions.
 function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | null; a: Act; openAgent?: (agentId: string) => void; onSettings(): void }) {
   const { c, compact } = useUi();
   const tick = useRpc(engineTickNow);
@@ -691,7 +693,7 @@ function DangerBtn(p: { label: string; a11y: string; onPress(): void; disabled?:
   );
 }
 
-// The run state pill (06 section 6.3): word plus icon; waiting and running take client/tint.ts families.
+// The run state pill: word plus icon; waiting and running take client/tint.ts families.
 export function StatePill({ state, run }: { state: string; run?: RunRow | null }) {
   const { c, base } = useUi();
   const pill = runPill(state, run);
@@ -999,6 +1001,34 @@ function Runtime({ repo, entries, error, a }: { repo: string; entries: RuntimeEn
                 )}
               </View>
               <Meta text={[e.reason, e.expired ? "expired" : untilText(e.until, now), `by ${e.by}`].filter(Boolean).join(" · ")} />
+            </Row>
+          ))}
+        </Group>
+      )}
+    </View>
+  );
+}
+
+// The newest webhook deliveries for this repository (the ring behind apm.webhook.status). Hidden while the listener is off.
+function RecentActivity({ repo }: { repo: string }) {
+  const { c } = useUi();
+  const read = useRpc(webhookStatus);
+  const q = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 30_000 });
+  useSubscription(boardChanges, {}, (e) => { if (!e.repo || e.repo.toLowerCase() === repo.toLowerCase()) void q.refetch(); });
+  if (!q.data?.listening) return null;
+  const now = Date.now();
+  const rows = q.data.recent.filter((r) => r.repo.toLowerCase() === repo.toLowerCase());
+  return (
+    <View style={{ gap: 8 }}>
+      <Title text="Recent activity" count={rows.length} />
+      {!rows.length ? <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No deliveries yet</Text> : (
+        <Group>
+          {rows.map((r, i) => (
+            <Row key={`${r.at}-${i}`} first={i === 0} onPress={r.target !== null ? () => open(`https://github.com/${repo}/issues/${r.target}`) : undefined} label={r.target !== null ? `Open #${r.target} on GitHub` : undefined}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, fontWeight: "600", color: c.foreground }}>{r.target !== null ? `${r.event} #${r.target}` : r.event}</Text>
+                <Text style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(r.at, now)}</Text>
+              </View>
             </Row>
           ))}
         </Group>

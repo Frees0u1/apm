@@ -1,4 +1,4 @@
-// The permission broker's decision (docs/architecture-v2/03 section 3.6, spec: workflow/spec/permissions.md). A pure
+// The permission broker's decision (spec: workflow/spec/permissions.md). A pure
 // function: given the run's role policy, the grants in permissions.yml and one Paseo permission request, it answers
 //   approve  inside the policy, or a grant covers it
 //   deny     clearly forbidden for the role (a capability in FORBIDDEN_UNLESS_GRANTED, or an apm-flow command the
