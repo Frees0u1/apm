@@ -587,6 +587,12 @@ async function sendToBound(engine, record, job, b, prior, backend) {
   // cannot be switched makes it unusable, and the recovery order goes on with a replacement.
   const usable = agent && (await sessionModeMatches(backend, { ...record, backend: prior }, agent) || await alignMode(engine, backend, { ...record, backend: prior }));
   if (!usable) return null;
+  // Every turn runs under the role's policy as compiled now: the worktree's provider settings are written again before
+  // the turn is sent, so a policy fix reaches a bound session without a new agent (#298). A policy that does not
+  // compile fails the turn rather than send it under stale rules.
+  const confined = confineWorktree(engine.config, record, b.worktree);
+  if (confined?.problems?.length) return transition(engine.dir, record.run, "failed", { note: `confinement failed: ${confined.problems.join("; ")}` }, engine.now());
+  if (confined) appendEvent(engine.dir, { kind: "run.confine", run: record.run, file: confined.file, problems: confined.problems }, engine.now());
   const lastRun = lastTurnRun(b, record.run);
   const bound = updateRun(engine.dir, record.run, {
     worktreeKey: b.worktreeKey ?? record.worktreeKey ?? null, backend: prior, cwd: b.worktree, providerSessionKey: prior.sessionKey ?? null, startIntent: null, note: null,
