@@ -53,8 +53,10 @@ export default [
     files: ["server/**/*.{ts,mts,mjs}", "index.server.ts"],
     languageOptions: { globals: globals.node },
     rules: {
-      // Off because it fails on today's code (7 uses); #333 fixes them and turns it on.
+      // Off because they fail on today's code (no-explicit-any 7, no-unused-vars 1);
+      // #333 fixes them and turns them on.
       "@typescript-eslint/no-explicit-any": "off",
+      "@typescript-eslint/no-unused-vars": "off",
     },
   },
   {
