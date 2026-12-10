@@ -188,3 +188,26 @@ test("engine: a run left starting without a handle (the tick died after create) 
   await tick(engine);
   assert.equal(runs.readRun(dir, rec.run).state, "reported");
 });
+
+test("verifier prompt: the engine's facts name the handover range and the reviewers planned against returned", async () => {
+  const { bindAgent, recordHandover, handoverRange } = await import("../workflow/lib/engine/implementers.mjs");
+  const { writeJson } = await import("../workflow/lib/engine/store.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-verify-"));
+  const a = "a".repeat(40), b = "b".repeat(40);
+  assert.deepEqual(handoverRange(null), { current: null, previous: null, handovers: 0 });
+  bindAgent(dir, 12, { agent: { agentId: "ag" }, provider: "claude", model: "sonnet" }, "new", Date.parse("2026-12-10T10:00:00Z"));
+  recordHandover(dir, 12, a, Date.parse("2026-12-10T10:10:00Z"));
+  const l = createLauncher(config, dir, { backend: "paseo", branchExists: () => true, snapshot: () => snap() });
+  const job = { role: "verifier", issue: 12, pr: 30 };
+  let p = l.build(job, { job }, { run: "v1" }).prompt;
+  assert.match(p, new RegExp(`Handover head ${a}; this is the first handover`));
+  assert.match(p, /The plan asks for no independent reviewer/);
+  recordHandover(dir, 12, b, Date.parse("2026-12-10T11:00:00Z"));
+  fs.mkdirSync(path.join(dir, "reviews"), { recursive: true });
+  writeJson(path.join(dir, "reviews", "pr-30.json"), { v: 1, pr: 30, issue: 12, planned: 2, h0: a, sent: true, slots: [{ status: "returned" }, { status: "skipped" }] });
+  p = l.build(job, { job }, { run: "v2" }).prompt;
+  assert.match(p, new RegExp(`the latest self-review covers ${a}\\.\\.${b}`));
+  assert.match(p, /Reviewers: 1\/2 returned, 1 skipped by a maintainer approval/);
+  // Other roles get no engine facts.
+  assert.doesNotMatch(l.build({ role: "implementer", issue: 12 }, { job: {} }, { run: "i" }).prompt, /Engine facts/);
+});

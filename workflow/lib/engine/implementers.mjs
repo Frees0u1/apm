@@ -231,6 +231,15 @@ export function recordHandover(dir, issue, head, now = Date.now()) {
   }, now);
 }
 
+// The range the verifier checks the incremental self-review against: the latest handover head and the one before it
+// (null on the first handover, when the self-review covers the whole change).
+export function handoverRange(b) {
+  const heads = (b?.history || []).filter((h) => (h.what === "handover" || h.what === "handover.settled") && h.head).map((h) => h.head);
+  const current = b?.lastHandoverHead ?? heads.at(-1) ?? null;
+  const previous = [...heads].reverse().find((h) => h !== current) ?? null;
+  return { current, previous, handovers: b?.handovers ?? 0 };
+}
+
 // A verifier's report about the issue's PR: the head it checked settles a pending handover.
 export function settleHandover(dir, issue, head, now = Date.now()) {
   if (!head || !readBinding(dir, issue)?.handoverPending) return null;

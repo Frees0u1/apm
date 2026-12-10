@@ -11,7 +11,8 @@ import { reportSchema, ROUTES } from "../report.mjs";
 import { jobProblems } from "./admit.mjs";
 import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
-import { turnText } from "./implementers.mjs";
+import { handoverRange, readBinding, turnText } from "./implementers.mjs";
+import { readReview, reviewSummary } from "./reviews.mjs";
 import { readSnapshot } from "./snapshot.mjs";
 import { enqueueJobs, readQueue } from "./tick.mjs";
 
@@ -105,7 +106,7 @@ function task(job, config) {
         ...(job.turn ? ["", ...turnText(job.turn)] : []),
       ];
     case "verifier":
-      return [verifierRules(), "", `Verify ${target(job)}. You are in this ${job.issue ? "issue" : "PR"}'s worktree, which may be behind the PR: pin the head as the rules say (\`git fetch origin\`, then check out the PR head).`];
+      return [verifierRules(), "", `Verify ${target(job)}. You are in this ${job.issue ? "issue" : "PR"}'s worktree, which may be behind the PR: pin the head as the rules say (\`git fetch origin\`, then check out the PR head).`, ...verifyFacts(job.verify)];
     case "planner":
       return [
         `Use the apm-plan-issue skill to plan issue #${job.issue}: read the issue, every maintainer comment and the code it touches, then end with the plan (goal, scope, non-goals, files and interfaces, risks, the acceptance criteria and the review requirement, closed by one \`\`\`apm-plan block) followed by your report.`,
@@ -124,6 +125,21 @@ function task(job, config) {
     default:
       throw new Error(`the engine has no report envelope for the ${job.role} role`);
   }
+}
+
+// The engine's facts for the verifier's process checks: the handover range the latest self-review must cover and the
+// reviewers planned for the PR against those that returned.
+function verifyFacts(v) {
+  if (!v) return [];
+  const lines = ["", "Engine facts for the process checks:"];
+  const { current, previous } = v.range ?? {};
+  lines.push(current
+    ? `- Handover head ${current}; ${previous ? `the latest self-review covers ${previous}..${current}` : "this is the first handover, so the self-review covers the whole change"}.`
+    : "- No handover head is recorded; take the range from the PR body's latest self-review entry and check it starts at the previous handover.");
+  const r = v.reviews;
+  if (!r || !r.planned) lines.push("- The plan asks for no independent reviewer.");
+  else lines.push(`- Reviewers: ${r.returned}/${r.planned} returned${r.skipped ? `, ${r.skipped} skipped by a maintainer approval` : ""}${r.missing ? `, ${r.missing} never reported` : ""}; they reviewed ${r.head}. Every finding they posted must be fixed by a commit or rejected with factual evidence.`);
+  return lines;
 }
 
 // The report contract (spike S3, 03 section 3.4): the schema in the prompt for every provider, the run id and the
@@ -185,8 +201,9 @@ export function createLauncher(config, dir, { backend = "paseo", branchExists = 
       const snap = snapshot();
       const item = (job.pr && snap?.prs?.find((p) => p.number === job.pr)) || (job.issue && snap?.issues?.find((i) => i.number === job.issue)) || null;
       const wt = worktreeFor(job, config, { branchExists });
+      const verify = job.role === "verifier" && job.pr ? { range: handoverRange(readBinding(dir, job.issue)), reviews: reviewSummary(readReview(dir, job.pr)) } : null;
       return {
-        prompt: rolePrompt({ ...job, phase: decision.job?.phase ?? job.phase }, run.run, config),
+        prompt: rolePrompt({ ...job, phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}) }, run.run, config),
         cwd: config.root,
         title: item?.title ?? "",
         workspaceTitle: workspaceTitle({ issue: job.issue, pr: job.pr, title: item?.title ?? "" }),

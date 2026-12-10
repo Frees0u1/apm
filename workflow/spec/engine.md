@@ -341,6 +341,5 @@ One GraphQL query per page reads every open issue and PR: labels, issue type, th
 
 - `/reject` on a PR (close it, delete the branch, the issue to `Triage`, an `apm:rejected` comment) is done by the maintainer or the overseer; the engine does not act on it yet.
 - A reply to a manual block without a PR starts an implementer directly instead of passing through `PendingPick`.
-- `apm-flow memory collect` after a verifier report is the overseer's step; the engine does not run it.
 - Removing an agent's worktree after its report is published and the agent archived (the publisher removes only the run's outbox folder), and reading the cached preflight before starting work.
 - The board's Control page (runs, decisions, permission requests).
