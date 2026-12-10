@@ -11,7 +11,7 @@ export const MANDATED = {
   setup: [...COMMON, ...WRITER],
   verifier: [...COMMON, "git fetch origin", "git checkout --detach abc123", "gh pr diff 5", "git show origin/main:README.md"],
   reviewer: COMMON,
-  planner: [...COMMON, "gh issue create --title t --body-file .apm/tmp/b.md", "gh issue create --title t --body-file .apm/tmp/b.md --label Triage --label Size:M", "gh issue edit 5 --add-label Size:M"],
+  planner: COMMON,
 };
 
 export const FORBIDDEN = {
@@ -19,5 +19,5 @@ export const FORBIDDEN = {
   setup: ["gh pr merge 5 --squash", "git push origin main"],
   verifier: ["git commit -m x", "git push origin HEAD:x", "gh pr comment 5 --body x", "gh pr merge 5", "git checkout main", "apm-flow pr-label 5 Working"],
   reviewer: ["git commit -m x", "gh pr merge 5", "git push origin HEAD:x"],
-  planner: ["gh issue edit 5 --add-label PendingPick", "gh issue create --title t --label Backlog", "git push origin main", "gh pr merge 5", "git commit -m x", "cat ~/.paseo/local-credential"],
+  planner: ["gh issue create --title t --body-file .apm/tmp/b.md", "gh issue edit 5 --add-label PendingPick", "gh issue create --title t --label Backlog", "git push origin main", "gh pr merge 5", "git commit -m x", "cat ~/.paseo/local-credential"],
 };

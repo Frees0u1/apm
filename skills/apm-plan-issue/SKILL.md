@@ -50,11 +50,10 @@ Review: <n> reviewer(s). Why: <reason>.
 
 The block is the machine-readable plan and must match the text: `v` 1; `size` one of the size labels (`M` or `Size:M`); `ac` the acceptance criteria, at least one, each checkable in the PR's diff or a test; `nonGoals` (may be empty); `paths` the files, folders or globs the change will likely touch, at least one; `review.reviewers` a list of `{focus, paths}` (empty for none); `review.why`. No other keys. A block the engine cannot accept comes back to you with its problems: send the whole report again.
 
-**Large (`L`).** Split it so each piece fits one PR (`S` or `M`):
+**Large (`L`).** Split it so each piece fits one PR (`S` or `M`). You do not create the issues: name them in the plan block's `children`, and the engine files them when it publishes your plan.
 
-1. Create each child with `gh issue create`: a clear title, the goal and acceptance criteria, `Depends on #<n>` lines for real dependencies only, its `Size:` label, and the state `Triage`: the maintainer approves the split by moving the children to `Backlog` or `PendingPick`. Set each child's native type when the repository uses types (`gh api -X PATCH repos/{owner}/{repo}/issues/<child> -f type=<Bug|Feature|Task>`). Each child gets its own plan from a planner once it is approved.
-2. Add a tracker checklist to the parent's body below its text, `- [ ] #<child>` per child in dependency order (`apm-flow audit` ticks it as children close); keep the maintainer's text.
-3. The plan's `size` is `L`, its `ac` the criteria of the whole, and the text lists the children. The engine never implements an `L` issue: its children are the work.
+1. Each child is `{"key":"A","title":"…","body":"…","size":"M","dependsOn":[],"type":"Task"}`: a short unique `key`, a clear `title`, a `body` with the goal and acceptance criteria, a `size` that fits one PR, and `dependsOn` naming earlier children's keys (or open issue numbers) for real dependencies only. `type` (`Bug`, `Feature`, `Task`) is optional. List the children in dependency order.
+2. The plan's `size` is `L`, its `ac` the criteria of the whole, and the text lists the children. The engine files each child in the parent's state (the maintainer approved the parent, so its split needs no second approval), with its `Size:` label, the parent's `Priority:` and `Area:` labels, `Part of #<parent>` and a `Depends on #<n>` line per dependency, and adds the tracker checklist to the parent's body (`apm-flow audit` ticks it as children close). Admission starts a child only once the issues it depends on are closed. The engine never implements an `L` issue: its children are the work.
 
 ## 4. Report
 

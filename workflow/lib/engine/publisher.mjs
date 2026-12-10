@@ -9,6 +9,10 @@
 //   2b. for a planner's `planned` report, posts it as the issue's plan comment (both the report and the plan marker
 //      lead; plan.mjs) and gives the issue the plan's Size label when it has none; an issue the planner had blocked on
 //      a question goes back to PendingPick (the maintainer answered it, and the plan is the answer's result);
+//   2c. for a planner's split (a plan of the largest size), files the children the plan names (fileChildren): in the
+//      parent's state (PendingPick or Backlog: the maintainer approved the parent, so its split is approved too), with
+//      their Size, the parent's Priority/Area labels and `Depends on #<n>` lines (admission keeps the order), and
+//      writes the parent's tracker checklist. Re-publishing files no child twice;
 //   3b. for an implementer or planner report of `needs-user` or `failed`, moves its open issue to Blocked
 //      (states.md section 5) unless it is there already: a worker that stopped before claiming the issue left it in
 //      PendingPick, where the engine would start it again and again;
@@ -22,7 +26,43 @@ import { repoSlug } from "../state.mjs";
 import { STATES } from "../protocol.mjs";
 import { syncVerdict } from "../verdict.mjs";
 import { removeOutbox } from "./delivery.mjs";
-import { issueSize, PLAN_FENCE, sizeLabel, sizesOf, extractPlan, planOptions, withPlanMarker } from "../plan.mjs";
+import { issueSize, isSplit, PLAN_FENCE, sizeLabel, sizesOf, extractPlan, planOptions, withPlanMarker } from "../plan.mjs";
+
+// The states that approve an issue as work: a split's children are filed in the parent's.
+const APPROVED = ["PendingPick", "Backlog"];
+const labelsOf = (i) => (i?.labels || []).map((l) => l.name ?? l);
+const CHILD_LINE = /^\s*[-*] \[[ xX]\] #(\d+)\b.*<!-- apm:child (\S+) -->/gm;
+// The children already filed for a parent, from its tracker checklist: { key: number }.
+export const filedChildren = (body) => Object.fromEntries([...String(body || "").matchAll(CHILD_LINE)].map((m) => [m[2], Number(m[1])]));
+// Files a split's children in order (each depends only on earlier ones) and keeps the parent's tracker checklist,
+// `- [ ] #<n> <title> <!-- apm:child <key> -->`, up to date after each, so a publish that stops halfway resumes
+// without filing twice. Returns [{ key, issue, state }] for the children filed now.
+function fileChildren(g, config, parent, number, children, state) {
+  const sizes = sizesOf(config);
+  const inherited = labelsOf(parent).filter((l) => /^(?:Priority|Area):/.test(l));
+  const nums = filedChildren(parent.body);
+  let body = String(parent.body || "").replace(/\s+$/, "");
+  const out = [];
+  for (const c of children || []) {
+    if (nums[c.key]) continue;
+    const deps = c.dependsOn.map((d) => (typeof d === "number" ? d : nums[d])).filter(Boolean);
+    const text = [c.body.trim(), `Part of #${number}.`, ...deps.map((n) => `Depends on #${n}`)].join("\n\n");
+    const labels = [state, sizeLabel(c.size, sizes), ...inherited].filter(Boolean);
+    const made = g.json("api", "-X", "POST", "repos/{owner}/{repo}/issues", "-f", `title=${c.title}`, "-f", `body=${text}`, ...labels.flatMap((l) => ["-f", `labels[]=${l}`]));
+    if (!made?.number) throw new Error(`filing child ${c.key} of #${number} returned no issue`);
+    nums[c.key] = made.number;
+    if (c.type) {
+      try {
+        g.gh("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${made.number}`, "-f", `type=${c.type}`);
+      } catch {} // a repository without issue types
+    }
+    if (!/^#{1,6} Children\s*$/m.test(body)) body += "\n\n## Children\n";
+    body += `\n- [ ] #${made.number} ${c.title} <!-- apm:child ${c.key} -->`;
+    g.gh("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${number}`, "-f", `body=${body}`);
+    out.push({ key: c.key, issue: made.number, state });
+  }
+  return out;
+}
 
 // A GitHub comment holds at most 65,536 characters; longer details are trimmed, the block always stays.
 export const COMMENT_MAX = 65_000;
@@ -105,6 +145,10 @@ export function makePublisher({ config, gh, backends = {} }) {
           if (i?.state === "open" && (i.labels || []).some((l) => (l.name ?? l) === "Blocked")) {
             g.setState(issue, STATES, "PendingPick");
             out.state = "PendingPick";
+          }
+          if (i?.state === "open" && isSplit(planned.plan, config)) {
+            const state = out.state ?? APPROVED.find((s) => labelsOf(i).includes(s)) ?? "Triage";
+            out.children = fileChildren(g, config, i, issue, planned.plan.children, state);
           }
         } catch (e) {
           out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];

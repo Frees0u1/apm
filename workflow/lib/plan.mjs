@@ -19,7 +19,8 @@ export const PLAN_FENCE = "apm-plan";
 export const PLAN_MARKER = marker("plan");
 export { DEFAULT_CRITICAL_PATHS };
 const DEFAULT_SIZES = ["Size:S", "Size:M", "Size:L"];
-const KEYS = ["v", "size", "ac", "nonGoals", "paths", "review"];
+const KEYS = ["v", "size", "ac", "nonGoals", "paths", "review", "children"];
+const CHILD_KEYS = ["key", "title", "body", "size", "dependsOn", "type"];
 
 const labelNames = (issue) => (issue?.labels || []).map((l) => (typeof l === "string" ? l : l?.name));
 // The size labels of the repository, smallest first (the catalog's `size` group); the kit's three without one.
@@ -67,6 +68,28 @@ export function validatePlan(p, { sizes = DEFAULT_SIZES, maxReviewers = 2, criti
   if (!strings(p.ac, { min: 1 })) errors.push("ac lists the acceptance criteria: at least one non-empty string");
   if (!strings(p.nonGoals)) errors.push("nonGoals is a list of strings (empty when there are none)");
   if (!strings(p.paths, { min: 1 })) errors.push("paths lists the files, folders or globs the change will likely touch: at least one");
+  // A split (the largest size) names its children; the engine files them (publisher.mjs), the planner never writes GitHub.
+  const split = sizeLabel(p.size, sizes) === sizes.at(-1);
+  if (!split && p.children !== undefined) errors.push(`children belong to a plan of size ${sizes.at(-1).split(":").pop()} only`);
+  if (split) {
+    if (!Array.isArray(p.children) || p.children.length < 2) errors.push("children lists the split's issues: at least two {key, title, body, size, dependsOn}");
+    else {
+      const seen = new Set();
+      p.children.forEach((c, i) => {
+        const at = `children[${i}]`;
+        if (!c || typeof c !== "object" || Array.isArray(c)) return errors.push(`${at} is {key, title, body, size, dependsOn, type?}`);
+        if (Object.keys(c).some((k) => !CHILD_KEYS.includes(k))) errors.push(`${at} has only ${CHILD_KEYS.join(", ")}`);
+        if (typeof c.key !== "string" || !/^[A-Za-z0-9-]{1,12}$/.test(c.key) || seen.has(c.key)) errors.push(`${at}.key is a short unique id (A, B, ...)`);
+        if (typeof c.title !== "string" || !c.title.trim()) errors.push(`${at}.title is required`);
+        if (typeof c.body !== "string" || !c.body.trim()) errors.push(`${at}.body holds the child's goal and acceptance criteria`);
+        const label = sizeLabel(c.size, sizes);
+        if (!label || label === sizes.at(-1)) errors.push(`${at}.size fits one PR: ${sizes.slice(0, -1).map((s) => s.split(":").pop()).join(" or ")}`);
+        if (!Array.isArray(c.dependsOn) || c.dependsOn.some((d) => !(Number.isInteger(d) && d > 0) && !seen.has(d))) errors.push(`${at}.dependsOn lists earlier children's keys or open issue numbers (empty for none)`);
+        if (c.type !== undefined && (typeof c.type !== "string" || !c.type.trim())) errors.push(`${at}.type is the issue type's name`);
+        if (typeof c.key === "string") seen.add(c.key);
+      });
+    }
+  }
   const r = p.review;
   if (!r || typeof r !== "object" || Array.isArray(r)) errors.push("review is {reviewers: [{focus, paths}], why}");
   else {

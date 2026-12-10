@@ -254,8 +254,7 @@ export const KIT_RULES = {
   setup: [...allow(...READ, "write worktree", "scratch-media", "local-command", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
   verifier: [...allow(...READ, "git-pin-head", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent")],
   reviewer: [...allow(...READ), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent")],
-  // The planner turns an issue into child issues: its writes to GitHub are allowed beyond its read policy (the provider's
-  // own rules stay narrow, so the broker answers).
-  planner: [...allow(...READ), { match: "gh-write", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree", "spawn-agent")],
+  // The planner only reads: the engine files a split's children from its plan (publisher.mjs).
+  planner: [...allow(...READ), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent")],
   overseer: [...allow(...READ, "gh-write"), ...deny("write worktree", "write outside-worktree", "spawn-agent")],
 };
