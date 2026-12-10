@@ -40,8 +40,8 @@ Chosen on #286 by the maintainer: the prototype in `docs/design/redesign.html` (
 
 | Surface | Leads | Then |
 | --- | --- | --- |
-| Tasks | The dark next action on the cards that wait on you (Review, Answer) | Inside every card: state icon and title, then P1/P2 or Design, then the footer (#, agent, checks) and its one action |
-| Reviews | The "Waits on you" section, first in the list, with its dark Review buttons | "Agents revising", then "Merging"; rows show agent, checks, verifier, updated, one action |
+| Tasks | The filled next action (a `foreground` fill) on the cards that wait on you (Review, Answer); Triage gets an outline button, routine actions a quiet one | Inside every card: state icon and title, then P1/P2 or Design, then the footer (#, agent, checks) and its one action |
+| Reviews | The "Waits on you" section, first in the list, with its filled Review buttons | "Agents revising", then "Merging"; rows show agent, checks, verifier, updated, one action |
 | APM | The "Waits on you" panel | Runs (the breathing ring only while running), then Engine and Capacity in the side column |
 | Stats | The four KPI tiles, values in the display role | The window switch (7 days, 30 days, All time), then the by-agent table |
 | Settings | The Board / APM pane switch at the top | Sections with one row per setting; Save stays disabled until something changes |
@@ -51,7 +51,7 @@ Chosen on #286 by the maintainer: the prototype in `docs/design/redesign.html` (
 
 **Color.** Only the host tokens, plus hue mixes in the manner of `client/tint.ts`. Hue appears only in state icons, tags and agent tiles, never in a column or card fill. The icon's shape tells the state on its own: a dashed ring for Triage, an empty ring for Ready, a half-filled ring for In progress, a three-quarter ring for In review, and a filled disc with a bar for Blocked. The column color families of 1.1.1 stay the spec of the shipped board until #291 lands.
 
-**Motion personality.** Calm and quick. Nothing bounces except small counts, and the running ring is the only idle loop. There are four springs from `oil-motion-effect`, with React Native `Animated.spring` values:
+**Motion personality.** Calm and quick. Only small things overshoot (counts, the filed check mark), and the running ring is the only idle loop. There are four springs from `oil-motion-effect`, with React Native `Animated.spring` values:
 
 | Spring | Stiffness / damping | Duration · overshoot | Used for |
 | --- | --- | --- | --- |
