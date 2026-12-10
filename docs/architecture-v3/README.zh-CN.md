@@ -362,14 +362,42 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 
 ## 18. 重启后迁移（待讨论）
 
-不提供 `migrate` 命令。升级后引擎的第一个 tick 执行 `upgradeState()`：先读 `state.json` 中的版本，按条目幂等迁移，完成后由 overseer 汇报结果。草案要点如下，最后单独讨论：
+不提供 `migrate` 命令。升级后引擎的第一个 tick 执行 `upgradeState()`：先读 `state.json` 中的版本，按条目幂等迁移，完成后由 overseer 汇报结果。
 
-- 运行中的 lander 直接归档并取消。依靠 `--match-head-commit`，这样做不会合错。
-- 每个进行中的 issue：找到最新且仍然存活的 implementer 会话并绑定；没有存活的，就按第 5 节的恢复顺序处理。
-- 挂起的 run 转为等待配额；等待新建 agent 审批的 run 改为由绑定的 Implementer 处理。
-- 已删除类别的未处理决策标为 `superseded`；仍需要人处理的，由 v3 的规则重新开出来。
-- 已经开工的 issue 不受计划准入约束，评审要求按默认值。
-- 删除本机 profile 中已移除的配置项。历史 run 和 GitHub 状态不动。
+### 18.1 本机现状（2026-12-10 盘点）
+
+| 状态 | Frees0u1-apm（与 paseo-apm 同一目录） | Frees0u1-job-manager |
+|---|---|---|
+| run 记录 | 258 个 | 20 个 |
+| 未结束的 lander run | 15 个（no_report 9、lost 4、failed 2），**全部已 routed** | 4 个 failed，已 routed |
+| 挂起的 run | implementer #154 一个（suspended，**没有 v3 绑定**） | 无 |
+| 未处理的决策 | 0 | 0 |
+| 队列 | 空 | 空 |
+| `merge-lock.json` | PR #260 的过期锁（12-08） | 空 |
+| v3 文件（`implementers/`、`reviews/`、`stalls.json`、`merges.json`、`watch.json`） | 无 | 无 |
+
+另外：状态根目录里有 17 个测试留下的目录（`local-apm-*`、`acme-widgets`、`octo-repo`），来自没有 v3 测试沙箱的旧版本测试；v3 的测试已不再写这里。
+
+结论：需要迁移的东西很少。已 routed 的 lander run 不会被 v3 重新路由，不用动。
+
+### 18.2 建议做法（`upgradeState()`，幂等）
+
+1. **版本**：`state.json` 记 `{ v: 3 }`；已是 3 就跳过。
+2. **lander run**：已 routed 的不动。未 routed 的（本机没有）标 `cancelled`，备注 "lander removed in v3"；它的 agent 归档。
+3. **implementer 绑定**：对每个有未结束 implementer run 的 issue（本机只有 #154），用最新那个 run 的 agent、provider、model、worktree 建 `implementers/<issue>.json`，`since` 取 run 的 admitted 时间。挂起的 run 成为这个绑定的当前 turn，配额恢复后照常继续。agent 已不存在的，走第 5 节的恢复顺序（同模型替换）。
+4. **已开 PR 但没有绑定的 issue**：不预先建绑定；下一个事件（verifier fail、CI 红、你的评论）到来时按正常流程绑定。
+5. **决策**：已删除类别（agent-create、profile-mismatch、quota 选择、escalate）的未处理决策标 `superseded`；仍有卡点的由 v3 重新开出（本机为 0）。
+6. **文件清理**：删除 `merge-lock.json`；`awaiting_approval` 状态的 run 改回 `queued`（本机没有）。
+7. **计划准入**：已绑定或已有 PR 的 issue 不要求计划；评审要求取默认值（不派 reviewer）。
+8. **配置**：本机 profile 里已删除的键（`dispatch.capacity.lander`、`permissions.agentCreation` 等）删掉，并在 overseer 的第一次汇报里列出。
+9. **不动**：历史 run、events、GitHub 上的标签和评论。
+10. **测试残留目录**：不自动删；`apm-flow doctor` 列出状态根目录里没有对应仓库的目录，由你决定。
+
+### 18.3 需要你定的
+
+- 第 3 步对 #154：直接沿用挂起的 run（建议），还是取消后让 implementer 从 GitHub 状态重新开始？
+- 第 8 步：静默删掉旧配置键（建议，汇报里列出），还是先报 doctor 警告、由你手动删？
+- 第 10 步：是否需要 doctor 的这条检查，还是你手动清一次就够？
 
 ## 19. 未决问题
 
