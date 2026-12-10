@@ -19,16 +19,13 @@ const tsRecommended = tseslint.configs.recommended.map((c) => ({
 
 export default [
   {
-    // Six client files carry react-hooks/exhaustive-deps disable comments that
-    // are unused until the plugin's rules are on (#333); do not report them yet.
-    name: "linter-options",
-    linterOptions: { reportUnusedDisableDirectives: "off" },
-  },
-  {
     name: "ignores",
     ignores: ["node_modules/", ".worktrees/", ".apm/", "docs/"],
   },
-  { name: "js-recommended", files: [JS], ...js.configs.recommended },
+  // Core recommended rules run on JS and TS alike; typescript-eslint's
+  // eslint-recommended entry (inside tsRecommended) then turns off the core
+  // rules TypeScript itself covers (no-undef and similar) for TS files.
+  { name: "js-recommended", files: [JS, TS], ...js.configs.recommended },
   ...tsRecommended,
 
   {
@@ -53,8 +50,9 @@ export default [
     files: ["server/**/*.{ts,mts,mjs}", "index.server.ts"],
     languageOptions: { globals: globals.node },
     rules: {
-      // Off because they fail on today's code (no-explicit-any 7, no-unused-vars 1);
-      // #333 fixes them and turns them on.
+      // Off because they fail on today's code (no-explicit-any 7, no-unused-vars 1,
+      // no-empty 3); #333 fixes them and turns them on.
+      "no-empty": "off",
       "@typescript-eslint/no-explicit-any": "off",
       "@typescript-eslint/no-unused-vars": "off",
     },
@@ -79,8 +77,13 @@ export default [
     files: ["client/**/*.{ts,tsx}", "index.client.tsx"],
     languageOptions: { globals: { ...globals.browser } },
     plugins: { "react-hooks": reactHooks },
+    // Six client files carry react-hooks/exhaustive-deps disable comments that
+    // are unused until the plugin's rules are on (#333), which turns this back on.
+    linterOptions: { reportUnusedDisableDirectives: "off" },
     rules: {
-      // Off because it fails on today's code (2 uses); #333 fixes them and turns it on.
+      // Off because they fail on today's code (no-unused-vars 2, no-empty 1);
+      // #333 fixes them and turns them on.
+      "no-empty": "off",
       "@typescript-eslint/no-unused-vars": "off",
     },
   },
