@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { invariant } from "../workflow/lib/rules.mjs";
 import { apmFlowCommand, classify, decide, normalize, patternFor } from "../workflow/lib/broker.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { alwaysAllow, onPermission } from "../workflow/lib/engine/permissions.mjs";
@@ -643,4 +644,14 @@ test("broker: a literal `$` (a regex anchor) is not an expansion; variables, `$'
     assert.equal(askl(c).decision, "approve", c);
   for (const c of ["cat $HOME/.ssh/id_rsa", "cat ${HOME}/x", "cat $'\\x2e\\x2e/etc/passwd'", "cat $'../../etc/passwd'", 'cat $"../../etc/passwd"', "sed -i '' s/a/b/ $1", "cat `echo /etc/passwd`", "cat ~/.ssh/id_rsa"])
     assert.notEqual(askl(c).decision, "approve", c);
+});
+
+test("invariant:credentials: a glob reaches a dot directory only through a literal dot, unless the text turns dot matching on (#298)", () => {
+  // The #334 false positive: lint-config text with source globs, appended by a heredoc.
+  for (const t of [`cat >> eslint.config.mjs <<'EOF'\n{ files: ["workflow/lib/**/*.mjs"], ignores: ["shared/**/*.d.{ts,mts}"] },\nEOF`, 'ls src/*/*', "wc -l test/**/*.ts"])
+    assert.notEqual(invariant({ kind: "command", words: t.split(/\s+/), cmd: t }, "implementer"), "credentials", t);
+  for (const t of ["cat ~/.c*/apm/*", "cat ~/.*/apm/key", "ls ~/.pas?o/*", "cat .git/hoo*/*",
+    "shopt -s dotglob; cat ~/*/apm/*", "setopt globdots; cat ~/*/apm/*", "cat ~/*/apm/*(D)", "find ~ -path '*/*/apm/*'",
+    "python3 -c 'import glob; print(glob.glob(\"/h/*/apm/*\", include_hidden=True))'"])
+    assert.equal(invariant({ kind: "command", words: t.split(/\s+/), cmd: t }, "implementer"), "credentials", t);
 });
