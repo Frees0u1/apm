@@ -1,0 +1,80 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AccessibilityInfo, Animated, Easing, Platform } from "react-native";
+import { EXIT_BEZIER, PRESS_SCALE, exitMs, reduced, spring, type Feel } from "./motion-tokens";
+
+export * from "./motion-tokens";
+
+// Transform and opacity run on the native driver everywhere except web, where react-native-web has none.
+const useNativeDriver = Platform.OS !== "web";
+
+// The system Reduce Motion setting, read once and kept current. ApmScreen calls it once and shares it through useUi().
+export function useReduceMotion() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    void AccessibilityInfo.isReduceMotionEnabled().then(setOn);
+    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", setOn);
+    return () => sub.remove();
+  }, []);
+  return on;
+}
+
+// Every helper drives one Animated.Value. A new animation starts from wherever the value is now (Animated stops the
+// running one first), so an interrupted press or a toggled panel never jumps back to its start.
+const springTo = (v: Animated.Value, toValue: number, feel: Feel) =>
+  Animated.spring(v, { toValue, ...spring(feel), useNativeDriver }).start();
+const exitTo = (v: Animated.Value, toValue: number, feel: Feel, done?: () => void) =>
+  Animated.timing(v, { toValue, duration: exitMs(feel), easing: Easing.bezier(...EXIT_BEZIER), useNativeDriver }).start(({ finished }) => finished && done?.());
+
+// A control that shrinks to PRESS_SCALE under the finger and springs back (`snap`). Spread `handlers` on the Pressable
+// and put `style` on the Animated.View inside it. Reduce motion removes the scale.
+export function usePressScale(reduceMotion = false) {
+  const scale = useRef(new Animated.Value(1)).current;
+  const to = useCallback((v: number) => (reduced("scale", reduceMotion) ? scale.setValue(1) : springTo(scale, v, "snap")), [scale, reduceMotion]);
+  return useMemo(
+    () => ({ style: { transform: [{ scale }] }, handlers: { onPressIn: () => to(PRESS_SCALE), onPressOut: () => to(1) } }),
+    [scale, to],
+  );
+}
+
+// Mount and unmount with motion. `mounted` stays true until the exit finishes, so render the element only while it is
+// true and put `style` on it. Enter springs in (`feel`, default glide) from `distance` px below; exit fades and slides back on
+// the accelerating curve in 65% of the entry time. Reduce motion keeps the opacity fade and drops the translate.
+export function useEnter(visible: boolean, opts: { feel?: Feel; distance?: number; reduceMotion?: boolean } = {}) {
+  const { feel = "glide", distance = 8, reduceMotion = false } = opts;
+  const progress = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const [mounted, setMounted] = useState(visible);
+  useEffect(() => {
+    if (visible) {
+      setMounted(true);
+      springTo(progress, 1, feel);
+    } else exitTo(progress, 0, feel, () => setMounted(false));
+    return () => progress.stopAnimation();
+  }, [visible, feel, progress]);
+  const dy = reduced("translate", reduceMotion) ? 0 : distance;
+  const style = useMemo(
+    () => ({ opacity: progress, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [dy, 0] }) }] }),
+    [progress, dy],
+  );
+  return { mounted: mounted || visible, style };
+}
+
+// A count that eases to its new value with `pop` (it may overshoot a little, so the shown number is rounded). The number
+// is rendered text, not a transform, so it runs on the JS driver. Reduce motion shows the new value at once.
+export function useAnimatedNumber(value: number, reduceMotion = false) {
+  const v = useRef(new Animated.Value(value)).current;
+  const [shown, setShown] = useState(value);
+  useEffect(() => {
+    const id = v.addListener(({ value: x }) => setShown(Math.round(x)));
+    return () => v.removeListener(id);
+  }, [v]);
+  useEffect(() => {
+    if (reduceMotion) {
+      v.stopAnimation();
+      v.setValue(value);
+      return;
+    }
+    Animated.spring(v, { toValue: value, ...spring("pop"), useNativeDriver: false }).start();
+    return () => v.stopAnimation();
+  }, [value, reduceMotion, v]);
+  return reduceMotion ? value : shown;
+}

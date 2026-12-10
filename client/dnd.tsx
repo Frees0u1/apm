@@ -1,5 +1,6 @@
 import { createElement, useEffect, useRef, type ReactNode } from "react";
 import { Platform } from "react-native";
+import { useUi } from "./kit";
 
 // Native HTML5 drag and drop on web only; on every platform the visible Move control on each card is the equal path.
 export const canDrag = Platform.OS === "web";
@@ -10,12 +11,13 @@ type El = { style: Record<string, string>; contains(node: unknown): boolean };
 type DragEvt = { preventDefault(): void; dataTransfer: Transfer | null; currentTarget: El };
 const div = (props: Record<string, unknown>, children: ReactNode) => createElement("div", props as never, children);
 
-export function Draggable(props: { id: string; reduceMotion: boolean; disabled?: boolean; onStart(): void; onEnd(): void; children: ReactNode }) {
+export function Draggable(props: { id: string; disabled?: boolean; onStart(): void; onEnd(): void; children: ReactNode }) {
+  const { reduceMotion } = useUi();
   if (!canDrag) return <>{props.children}</>;
   return div(
     {
       draggable: !props.disabled, // off while typing in the card, so text can be selected
-      style: { cursor: "grab", transition: props.reduceMotion ? undefined : "opacity 120ms ease-out" },
+      style: { cursor: "grab", transition: reduceMotion ? undefined : "opacity 120ms ease-out" },
       onDragStart: (e: DragEvt) => {
         e.dataTransfer?.setData(MIME, props.id);
         if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
