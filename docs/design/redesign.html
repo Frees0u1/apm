@@ -140,7 +140,7 @@ svg { display: block; flex: none; }
 .col-h .sp { flex: 1; }
 .col-h .icon-btn { width: 28px; height: 28px; }
 .cards { display: flex; flex-direction: column; gap: 8px; min-height: 40px; }
-.slot { height: 72px; border: 1px dashed var(--bd); border-radius: var(--r-card); display: grid; place-items: center; color: var(--mu); font: var(--t-meta); }
+.slot { height: 56px; border: 1px dashed var(--bd); border-radius: var(--r-card); display: grid; place-items: center; color: var(--mu); font: var(--t-meta); }
 
 .card { position: relative; background: var(--card); border: 1px solid var(--card-bd); border-radius: var(--r-card); padding: 12px 14px 12px; display: flex; flex-direction: column; gap: 10px; cursor: pointer;
   transition: transform var(--snap-ms) var(--snap), box-shadow var(--glide-ms) var(--glide), border-color 120ms linear; }
@@ -160,6 +160,10 @@ svg { display: block; flex: none; }
 .c-foot .who { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .c-foot .ok { color: var(--ok); }
 .c-foot .warn { color: var(--warn); }
+.prog { display: flex; gap: 3px; }
+.prog i { flex: 1; height: 4px; border-radius: 2px; background: var(--s2); }
+.prog i.done { background: var(--ok); }
+.prog i.now { background: var(--ok); opacity: .45; }
 .sublist { border-top: 1px solid var(--line); margin: 0 -14px -2px; padding: 4px 14px 0; display: flex; flex-direction: column; }
 .sub-i { display: flex; align-items: center; gap: 8px; height: 28px; font: var(--t-body); }
 .sub-i + .sub-i { border-top: 1px solid var(--line); }
@@ -367,7 +371,7 @@ table.t td.n, table.t th.n { text-align: right; }
 <body>
 
 <div class="proto" role="region" aria-label="Prototype controls">
-  <b>APM board redesign</b><span>Prototype for epic #285, benchmarked against Asana. Not the product chrome.</span>
+  <b>APM redesign</b><span>prototype</span>
   <span class="sp"></span>
   <div class="grp" data-ctl="page"><button aria-pressed="true" data-v="app">Screens</button><button aria-pressed="false" data-v="spec">Tokens &amp; motion</button></div>
   <div class="grp" data-ctl="theme"><button aria-pressed="true" data-v="light">Light</button><button aria-pressed="false" data-v="dark">Dark</button></div>
@@ -381,8 +385,7 @@ table.t td.n, table.t th.n { text-align: right; }
     <div class="tile" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M3 19 9 7l3 6 2-3 7 9z" fill="#fff"/></svg></div>
     <h1><span class="repo">Frees0u1/apm</span><svg class="caret" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg></h1>
     <div class="right">
-      <div class="stack" aria-label="2 agents working"><span class="av agent" style="--h:24">C</span><span class="av agent" style="--h:220">X</span><span class="av person" style="--h:170">FL</span></div>
-      <button class="engine" aria-label="Engine running, open APM"><span class="live"></span><span class="lbl">Engine running</span></button>
+      <button class="engine" aria-label="Engine running, open APM"><span class="live"></span><span class="lbl">Running</span></button>
       <button class="btn accent newbtn" id="newReq"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">New request</span></button>
     </div>
     <nav class="tabs" role="tablist" aria-label="Views">
@@ -413,11 +416,11 @@ table.t td.n, table.t th.n { text-align: right; }
     <div class="sheet-h"><h2 id="sheet-title">New request</h2><button class="icon-btn" id="closeSheet" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
     <div class="sheet-b">
       <div class="field"><label for="rq-title">Title</label><input id="rq-title" class="input title" value="Settings: group overrides by profile"></div>
-      <div class="field"><label for="rq-body">What should change</label><textarea id="rq-body" class="input" rows="6">The settings list mixes repository values and profile overrides. Group them by source so I can see what my profile changes.</textarea><span class="hint">Filed as an issue in Triage. A maintainer decides before an agent picks it up.</span></div>
+      <div class="field"><label for="rq-body">Details</label><textarea id="rq-body" class="input" rows="6">The settings list mixes repository values and profile overrides. Group them by source so I can see what my profile changes.</textarea></div>
       <div class="field"><label>Repository</label><div class="select"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/></svg><span>Frees0u1/apm</span><span class="sp"></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg></div></div>
       <div class="field"><label>Images</label><div class="drop"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>Drop screenshots, or paste</div></div>
     </div>
-    <div class="sheet-f"><span class="hint mono">⌘↵ to file</span><span class="sp"></span><button class="btn quiet" id="cancelSheet">Cancel</button><button class="btn accent submit" id="submitReq">File request</button></div>
+    <div class="sheet-f"><span class="sp"></span><button class="btn quiet" id="cancelSheet">Cancel</button><button class="btn accent submit" id="submitReq">File request</button></div>
   </aside>
 
   <aside class="sheet" id="rsheet" role="dialog" aria-modal="true" aria-labelledby="rs-title" aria-hidden="true">
@@ -486,8 +489,8 @@ let issues = [
   { n: 301, s: 'Triage', t: 'Motion and visual acceptance pass', area: 'Board', labels: ['Size S'], comments: 0, age: '2h' },
   { n: 283, s: 'PendingPick', t: 'Comment sweep: code comments that cite v1/v2 sections or removed concepts', area: 'Kit', labels: ['P3', 'Size S'], comments: 1, age: '8h' },
   { n: 282, s: 'PendingPick', t: 'Docs sweep: design.md and the board prototype still show the lander role', area: 'Kit', labels: ['P3', 'Size S'], comments: 0, age: '8h' },
-  { n: 287, s: 'Working', t: 'Visual foundation tokens: space, radius, type, elevation', area: 'Board', labels: ['Size M'], agent: 'C', run: true, phase: 'Implementing', time: '12m', steps: [['Plan', 1], ['Implement', 2], ['Self-review', 0], ['Hand over', 0]], comments: 2 },
-  { n: 288, s: 'Working', t: 'Motion tokens and helpers for React Native', area: 'Board', labels: ['Size M'], agent: 'X', run: true, phase: 'Planning', time: '3m', comments: 0 },
+  { n: 287, s: 'Working', t: 'Visual foundation tokens: space, radius, type, elevation', area: 'Board', labels: ['Size M'], agent: 'C', run: true, phase: 'Implement', time: '12m', steps: [['Plan', 1], ['Implement', 2], ['Self-review', 0], ['Hand over', 0]], comments: 2 },
+  { n: 288, s: 'Working', t: 'Motion tokens and helpers for React Native', area: 'Board', labels: ['Size M'], agent: 'X', run: true, phase: 'Plan', time: '3m', comments: 0 },
   { n: 276, s: 'PendingReview', t: 'Engine: settled suspended-run decision actions', area: 'Kit', labels: ['P2', 'Size M'], agent: 'C', pr: 276, checks: '4/4', verdict: 'Pass', comments: 5 },
   { n: 279, s: 'PendingReview', t: 'Tests: isolate physical resources in the doctor probes', area: 'Kit', labels: ['P2', 'Size S'], agent: 'X', pr: 279, checks: '6/6', verdict: 'Pass', comments: 2 },
   { n: 281, s: 'Blocked', t: 'Docs sweep: setup, CONTRIBUTING and workflow-kit-plan are out of step with v3', area: 'Kit', labels: ['P3', 'Size S'], ask: 'Keep the lander section in setup.md, or drop it with v3?', agent: 'C', comments: 2 },
@@ -498,19 +501,17 @@ let issues = [
 function cardHTML(i) {
   const foot = [];
   if (i.agent) foot.push(av(i.agent, 'sm' + (i.run ? ' run' : '')));
-  if (i.s === 'Working') foot.push(`<span class="who">${i.steps ? i.time : i.phase.toLowerCase() + ' · ' + i.time}</span>`);
+  if (i.s === 'Working') foot.push(`<span class="who">${i.phase} · ${i.time}</span>`);
   else if (i.pr) foot.push(`<span class="meta">${I.pr}#${i.pr}</span><span class="meta ok">${I.check}${i.checks}</span>`);
-  else if (!i.agent) foot.push(`<span class="meta">#${i.n}</span><span class="meta">${I.clock}${i.age}</span>`);
+  else if (!i.agent) foot.push(`<span class="meta">#${i.n}</span>`);
   else foot.push(`<span class="meta">#${i.n}</span>`);
-  if (i.comments) foot.push(`<span class="meta">${I.comment}${i.comments}</span>`);
   const actKind = i.s === 'PendingReview' || i.s === 'Blocked' ? 'primary' : i.s === 'Triage' ? 'secondary' : 'quiet';
   const act = `<button class="btn ${actKind} sm act" data-n="${i.n}">${ACTION[i.s]}</button>`;
-  const steps = i.steps ? `<div class="sublist">${i.steps.map(([t, s]) => `<div class="sub-i ${s === 1 ? 'done' : s === 2 ? 'now' : ''}">${s === 1 ? `<span style="color:var(--ok)">${I.check}</span>` : s === 2 ? stateIcon('Working', 14) : `<svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--bd)" stroke-width="1.5"/></svg>`}<span class="t">${t}</span></div>`).join('')}</div>` : '';
+  const steps = i.steps ? `<div class="prog" aria-label="Step ${i.steps.findIndex(x => x[1] === 2) + 1} of ${i.steps.length}">${i.steps.map(([t, st]) => `<i class="${st === 1 ? 'done' : st === 2 ? 'now' : ''}" title="${t}"></i>`).join('')}</div>` : '';
   const ask = i.ask ? `<div class="ask"><span style="color:var(--dan)">${I.comment}</span><q>${i.ask}</q></div>` : '';
   return `<article class="card${MINE(i.s) ? ' mine' : ''}" data-n="${i.n}" tabindex="0" aria-label="#${i.n} ${i.t}">
-    <div class="bars"><i style="--h:${AREA[i.area]}" title="Area: ${i.area}"></i></div>
     <div class="c-title">${stateIcon(i.s)}<span>${i.t}</span></div>
-    <div class="tags">${i.labels.map(l => tag(l, LABEL[l])).join('')}</div>
+    ${(t => t.length ? `<div class="tags">${t.map(l => tag(l, LABEL[l])).join('')}</div>` : '')(i.labels.filter(l => LABEL[l] != null))}
     ${ask}${steps}
     <div class="c-foot">${foot.join('')}<span class="sp"></span>${act}</div>
   </article>`;
@@ -519,16 +520,15 @@ function renderBoard() {
   $('#board').innerHTML = COLS.map(s => {
     const list = issues.filter(i => i.s === s);
     return `<section aria-label="${s}" data-col="${s}">
-      <div class="col-h"><h2 title="Label: ${s}">${NAME[s]}</h2><span class="count" data-count="${s}">${list.length}</span><span class="sp"></span>
-        <button class="icon-btn" aria-label="Add to ${s}">${I.plus}</button><button class="icon-btn" aria-label="${s} options">${I.dots}</button></div>
-      <div class="cards" data-cards="${s}">${list.map(cardHTML).join('') || `<div class="slot">Nothing here</div>`}</div>
+      <div class="col-h"><h2 title="Label: ${s}">${NAME[s]}</h2><span class="count" data-count="${s}">${list.length}</span></div>
+      <div class="cards" data-cards="${s}">${list.map(cardHTML).join('') || `<div class="slot" aria-label="Empty"></div>`}</div>
     </section>`;
   }).join('');
 }
 function summary() {
   const w = issues.filter(i => i.s === 'Working').length, y = issues.filter(i => MINE(i.s)).length;
   const on = $('#screen').classList.contains('focus');
-  $('#summary').innerHTML = `<span><b>${w}</b> agents working</span><span class="sep"></span><button class="waits" aria-pressed="${on}" title="Show only what waits on you"><b>${y}</b> wait on you</button><span class="sep"></span><span>4 merged this week</span>`;
+  $('#summary').innerHTML = `<button class="waits" aria-pressed="${on}"><b>${y}</b> wait on you</button>`;
   $('.waits').onclick = () => { $('#screen').classList.toggle('focus'); if (current !== 'tasks') show('tasks'); summary(); };
   const apm = $('#waitCount'); if (apm) apm.textContent = y;
 }
@@ -559,14 +559,14 @@ function moveIssue(n, to, { undo = false } = {}) {
 // ---------- Reviews list ----------
 const PRS = [
   { sec: 'Waits on you', items: [
-    { n: 276, t: 'Engine: settled suspended-run decision actions', a: 'C', checks: ['ok', '4/4 passing'], verdict: ['ok', 'Pass'], up: '18m', act: 'Review' },
-    { n: 279, t: 'Tests: isolate physical resources in the doctor probes', a: 'X', checks: ['ok', '6/6 passing'], verdict: ['ok', 'Pass'], up: '1h', act: 'Review' },
+    { n: 276, t: 'Engine: settled suspended-run decision actions', a: 'C', checks: ['ok', '4/4'], verdict: ['ok', 'Pass'], up: '18m', act: 'Review' },
+    { n: 279, t: 'Tests: isolate physical resources in the doctor probes', a: 'X', checks: ['ok', '6/6'], verdict: ['ok', 'Pass'], up: '1h', act: 'Review' },
   ]},
   { sec: 'Agents revising', items: [
-    { n: 275, t: 'Fix doctor probes failing in sandboxed agent sessions', a: 'C', checks: ['warn', '1 running'], verdict: ['dan', 'Fail'], up: '4m', act: 'Open agent' },
+    { n: 275, t: 'Fix doctor probes failing in sandboxed agent sessions', a: 'C', checks: ['warn', 'Running'], verdict: ['dan', 'Fail'], up: '4m', act: 'Open agent' },
   ]},
   { sec: 'Merging', items: [
-    { n: 278, t: 'APM architecture v3 implementation (single writer, engine merge, planner)', a: 'G', checks: ['ok', '9/9 passing'], verdict: ['ok', 'Pass'], up: '2m', act: 'Open' },
+    { n: 278, t: 'APM architecture v3 implementation (single writer, engine merge, planner)', a: 'G', checks: ['ok', '9/9'], verdict: ['ok', 'Pass'], up: '2m', act: 'Open' },
   ]},
 ];
 function renderList() {
@@ -593,7 +593,7 @@ function renderStats() {
   const [m, cyc, fp, f, d] = WIN[win];
   $('#stats').innerHTML = `<div style="display:flex;align-items:center;gap:12px"><h2 style="margin:0;font:var(--t-heading);flex:1">Agent statistics</h2>
     <div class="seg" id="winSeg"><span class="thumb"></span>${Object.keys(WIN).map(k => `<button aria-pressed="${k === win}">${k}</button>`).join('')}</div></div>
-    <div class="kpis">${[['Merged PRs', m, d[0]], ['Median cycle time', cyc, d[1]], ['First-pass verifier', fp, d[2]], ['Reviewer findings', f, d[3]]].map(([l, v, dd]) => `<div class="kpi"><span class="lab">${l}</span><div class="top"><span class="val" data-val="${v}">${v}</span>${spark(l)}</div><span class="delta">${dd ? `<b>${dd}</b> vs previous` : 'Since the first run'}</span></div>`).join('')}</div>
+    <div class="kpis">${[['Merged PRs', m, d[0]], ['Median cycle time', cyc, d[1]], ['First-pass verifier', fp, d[2]], ['Reviewer findings', f, d[3]]].map(([l, v, dd]) => `<div class="kpi"><span class="lab">${l}</span><div class="top"><span class="val" data-val="${v}">${v}</span>${spark(l)}</div><span class="delta">${dd ? `<b>${dd}</b>` : '&nbsp;'}</span></div>`).join('')}</div>
     <div class="panel"><div class="panel-h"><h3>By agent</h3></div><table class="t"><thead><tr><th>Agent</th><th class="n">PRs</th><th class="n">Merged</th><th class="n hide-c">Revise rounds</th><th class="n hide-c">Median time</th></tr></thead><tbody>
       ${[['C', 9, 8, '1.3', '2.8h'], ['X', 6, 5, '1.8', '4.0h'], ['G', 2, 2, '1.0', '3.1h']].map(r => `<tr><td><div class="agent-cell">${av(r[0])}${AGENTS[r[0]][0]}</div></td><td class="n">${r[1]}</td><td class="n">${r[2]}</td><td class="n hide-c">${r[3]}</td><td class="n hide-c">${r[4]}</td></tr>`).join('')}
     </tbody></table></div>`;
@@ -604,7 +604,7 @@ function renderStatsAnimated() {
   const old = $$('.kpi .val').map(v => v.textContent);
   const seg = $('#winSeg'); $$('button', seg).forEach(b => b.setAttribute('aria-pressed', b.textContent === win)); placeThumb(seg, true);
   const [m, cyc, fp, f, d] = WIN[win];
-  $$('.kpi').forEach((k, i) => { const target = [m, cyc, fp, f][i]; tween(k.querySelector('.val'), old[i], String(target)); k.querySelector('.delta').innerHTML = d[i] ? `<b>${d[i]}</b> vs previous` : 'Since the first run'; });
+  $$('.kpi').forEach((k, i) => { const target = [m, cyc, fp, f][i]; tween(k.querySelector('.val'), old[i], String(target)); k.querySelector('.delta').innerHTML = d[i] ? `<b>${d[i]}</b>` : '&nbsp;'; });
 }
 function tween(el, from, to) {
   const a = parseFloat(from), b = parseFloat(to), suf = to.replace(/^[\d.]+/, '');
@@ -627,7 +627,7 @@ function renderApm() {
     </div>
     <div style="display:flex;flex-direction:column;gap:20px">
       <div class="panel"><div class="panel-h"><h3>Engine</h3><span class="pill ok"><span class="live" style="width:6px;height:6px;border-radius:50%;background:var(--ok)"></span>Running</span></div>
-        <div class="kv"><div><span>Next tick</span>in 6 min</div><div><span>Profile</span>claude-only</div><div><span>Maintainer</span>Frees0u1</div><div><span>Overseer</span>Watching</div></div></div>
+        <div class="kv"><div><span>Next tick</span>in 6 min</div><div><span>Profile</span>claude-only</div><div><span>Overseer</span>Watching</div></div></div>
       <div class="panel"><div class="panel-h"><h3>Capacity</h3></div>
         ${[['Implementers', 2, 2], ['Reviewers', 1, 3], ['Claude quota', 62, 100]].map(([l, a, b]) => `<div class="cap"><div class="row">${l}<span>${l.includes('quota') ? a + '% left' : a + ' of ' + b}</span></div><div class="meter"><i style="transform:scaleX(${a / b})"></i></div></div>`).join('')}
       </div>
@@ -681,12 +681,12 @@ function openReview(n, from) {
   const p = PRS.flatMap(g => g.items).find(x => x.n === n); reviewing = n;
   $('#rs-title').textContent = `Review PR #${n}`;
   $('#rs-body').innerHTML = `<h3 class="rv-title">${p.t}</h3>
-    <div class="rv-meta">${av(p.a, 'sm')}<span>${AGENTS[p.a][0]} opened it · updated ${p.up} ago</span></div>
+    <div class="rv-meta">${av(p.a, 'sm')}<span>${AGENTS[p.a][0]} · ${p.up} ago</span></div>
     <div class="rv-box"><div><span style="color:var(--ok)">${I.check}</span>Checks<span class="sp"></span><span class="mu">${p.checks[1]}</span></div>
-      <div><span style="color:var(--ok)">${I.check}</span>Verifier<span class="sp"></span><span class="mu">Pass on the current head</span></div>
-      <div><span style="color:var(--ok)">${I.check}</span>Reviewers<span class="sp"></span><span class="mu">2 of 2, no open findings</span></div>
-      <div>${I.pr}Changes<span class="sp"></span><span class="mu">+212 −48 in 6 files</span></div></div>
-    <div class="field"><label for="rs-note">Note for the agent (optional)</label><textarea id="rs-note" class="input" rows="4" placeholder="Only needed when you request changes"></textarea></div>`;
+      <div><span style="color:var(--ok)">${I.check}</span>Verifier<span class="sp"></span><span class="mu">Pass</span></div>
+      <div><span style="color:var(--ok)">${I.check}</span>Reviewers<span class="sp"></span><span class="mu">No findings</span></div>
+      <div>${I.pr}Changes<span class="sp"></span><span class="mu">6 files · +212 −48</span></div></div>
+    <textarea id="rs-note" class="input" rows="3" aria-label="Comment" placeholder="Comment"></textarea>`;
   openSheet(from, 'rsheet');
 }
 $('#rs-approve').addEventListener('click', () => {
@@ -694,19 +694,19 @@ $('#rs-approve').addEventListener('click', () => {
   issues = issues.filter(i => i.n !== n); renderBoard(); renderApm(); summary();
   const it = PRS[0].items.find(x => x.n === n); if (it) { PRS[0].items = PRS[0].items.filter(x => x !== it); it.act = 'Open'; PRS[2].items.unshift(it); renderList(); }
   $('.tab[data-view="reviews"] .n').textContent = PRS[0].items.length || ''; $('.tab[data-view="reviews"] .n').hidden = !PRS[0].items.length;
-  toast(`Approved #${n}. The engine merges it`, false);
+  toast(`Approved #${n}`, false);
 });
-$('#rs-change').addEventListener('click', () => { const n = reviewing; closeSheet(); toast(`Changes requested on #${n}. The agent revises`, false); });
+$('#rs-change').addEventListener('click', () => { const n = reviewing; closeSheet(); toast(`Changes requested on #${n}`, false); });
 // Answer: the reply opens inside the card, under the agent's question.
 function openReply(card, n) {
   if ($('.reply', card)) { $('.reply textarea', card).focus(); return; }
   const r = document.createElement('div'); r.className = 'reply';
-  r.innerHTML = `<div class="in"><textarea class="input" rows="3" aria-label="Your answer to #${n}" placeholder="Your answer"></textarea><div class="row"><button class="btn quiet sm" data-r="cancel">Cancel</button><button class="btn primary sm" data-r="send">Send and unblock</button></div></div>`;
+  r.innerHTML = `<div class="in"><textarea class="input" rows="3" aria-label="Your answer to #${n}" placeholder="Your answer"></textarea><div class="row"><button class="btn quiet sm" data-r="cancel">Cancel</button><button class="btn primary sm" data-r="send">Send</button></div></div>`;
   $('.ask', card).after(r); $('.c-foot .act', card).hidden = true;
   if (!reduce()) r.animate([{ height: '0px', opacity: 0 }, { height: r.scrollHeight + 'px', opacity: 1 }], { duration: 497, easing: getComputedStyle(root).getPropertyValue('--glide').trim() });
   $('textarea', r).focus();
   $('[data-r="cancel"]', r).onclick = e => { e.stopPropagation(); const done = () => { r.remove(); $('.c-foot .act', card).hidden = false; }; if (reduce()) return done(); r.animate([{ height: r.offsetHeight + 'px', opacity: 1 }, { height: '0px', opacity: 0 }], { duration: 220, easing: 'cubic-bezier(0.55,0,1,0.45)' }).onfinish = done; };
-  $('[data-r="send"]', r).onclick = e => { e.stopPropagation(); const i = issues.find(x => x.n === n); i.ask = null; moveIssue(n, 'PendingPick'); toast(`Answered #${n}. Back to Ready`, true); };
+  $('[data-r="send"]', r).onclick = e => { e.stopPropagation(); const i = issues.find(x => x.n === n); i.ask = null; moveIssue(n, 'PendingPick'); toast(`#${n} back in Ready`, true); };
 }
 $('#newReq').addEventListener('click', e => openSheet(e.currentTarget));
 $('#closeSheet').addEventListener('click', closeSheet); $('#cancelSheet').addEventListener('click', closeSheet); $('#scrim').addEventListener('click', closeSheet);
@@ -727,7 +727,7 @@ $('#toast-undo').addEventListener('click', () => { if (lastMove) { moveIssue(las
 
 // ---------- card actions & list sections ----------
 document.addEventListener('click', e => {
-  const act = e.target.closest('.act');
+  const act = e.target.closest('.c-foot .act');
   if (act) { e.stopPropagation(); const n = +act.dataset.n, i = issues.find(x => x.n === n);
     if (i.s === 'PendingReview') return openReview(n, act);
     if (i.s === 'Blocked') return openReply(act.closest('.card'), n);
@@ -753,7 +753,7 @@ const FEELS = [
 ];
 const STORY = [
   ['Toolbar & views', 'Tab ink slides under the new tab (snap). The view leaves in 140 ms with the exit curve and the next one enters from the tab’s side (flow).', '#290'],
-  ['Tasks cards & columns', 'Asana anatomy: area bar → state icon + title → tags → footer (agent, PR, checks, comments) and one action. White cards on the canvas, columns have no fill.', '#291'],
+  ['Tasks cards & columns', 'State icon + title → P1/P2 or Design only → footer (#, agent, checks) and one action. No area bars, no size or age. White cards, columns without fill or column menus.', '#291'],
   ['Tasks motion', 'Ready / Start now: the state changes at once, the card travels to the next column (glide), neighbours reflow 60 ms later, both counts pop. Undo in the toast.', '#292'],
   ['Reviews', 'Asana list view: sections by who acts next (Waits on you, Agents revising, Merging) that fold with glide; rows show agent, checks, verifier, updated, one action.', '#293'],
   ['New request', 'The sheet grows from the New request button (scale .96 → 1, glide) and leaves faster. Filing: spinner in place → check (pop) → sheet closes → card lands in Triage.', '#294'],
@@ -771,7 +771,7 @@ function renderSpec() {
   <div class="panel"><div class="panel-h"><h3>State icons and tags</h3><span class="mono">shape carries the state; hue is mixed from the host tokens (client/tint.ts)</span></div>
     <div class="body"><div class="states">${COLS.map(s => `<div>${stateIcon(s, 18)}${s}</div>`).join('')}</div>
     <div class="tags">${tag('Design', 322)}${tag('Explore', 170)}${tag('P1', 2)}${tag('P2', 28)}${tag('P3')}${tag('Size M')}</div>
-    <div class="bars"><i style="--h:250"></i><i style="--h:25"></i></div><span class="mono">area bars: Board · Kit</span></div></div>
+</div></div>
   <div class="panel"><div class="panel-h"><h3>Type scale</h3><span class="mono">system font (React Native default), one family</span></div>
     ${[['display', '28/32 · 600', 'KPI values'], ['heading', '20/26 · 600', 'Repository name, page titles'], ['section', '15/20 · 600', 'Column and section headers'], ['title', '14/20 · 500', 'Card and row titles'], ['body', '13/18 · 400', 'Body, table cells'], ['meta', '12/16 · 400', 'Footers, hints, column labels'], ['caption', '11/14 · 500', 'Tags, badges']].map(([k, m, u]) => `<div class="typerow"><code>${k}</code><code>${m}</code><span style="font:var(--t-${k})">${u}</span></div>`).join('')}</div>
   <div class="panel"><div class="panel-h"><h3>Space and radius</h3><span class="mono">4-pt scale · 4 radii (replaces 11 radius and 11 gap values)</span></div>
