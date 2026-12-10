@@ -245,7 +245,7 @@ test("ci red: a new failure on the same head is a new event; failures left red a
   assert.deepEqual(readStalls(dir).map((s) => s.key), ["implementer:12"]);
 });
 
-test("tick: a session whose permission mode cannot be switched is replaced on the same model with its conversation, no stall", async (t) => {
+test("tick: a session whose permission mode cannot be switched stalls; the maintainer's retry replaces it on the same model with its conversation", async (t) => {
   const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const first = (await tick(engine)).started[0].run;
   const agentId = mem.byRun(first).handle.agentId;
@@ -258,6 +258,17 @@ test("tick: a session whose permission mode cannot be switched is replaced on th
   mem.setMode({ agentId }, "plan");
   mem.setMode = () => null;
   mem.finish(verifier.run, report({ role: "verifier", issue: null, pr: 30, status: "fail", next: "implementer", head: H1 }));
+  advance(30_000);
+  const t2 = await tick(engine);
+  const waiting = t2.started.find((s) => s.job.role === "implementer");
+  assert.equal(runs.readRun(dir, waiting.run).state, "cancelled", "no replacement by itself");
+  assert.match(impl.readBinding(dir, 12).stall.reason, /cannot take the next turn/);
+  assert.equal(impl.readBinding(dir, 12).inbox.length, 1, "the verifier's fail waits in the inbox");
+  const [d] = decisions.openDecisions(dir);
+  assert.equal(d.options[0].label, "Replace the session on the same model");
+  assert.equal(d.options[0].maintainerOnly, true, "a replacement is a new agent: the maintainer's");
+  assert.throws(() => decisions.decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  decisions.decide(dir, d.id, "retry", { by: "alice" });
   advance(30_000);
   const t3 = await tick(engine);
   const turn = t3.started.find((s) => s.job.role === "implementer");
@@ -273,6 +284,7 @@ test("tick: a session whose permission mode cannot be switched is replaced on th
   const b = impl.readBinding(dir, 12);
   assert.equal(b.agent.agentId, next.backend.agentId);
   assert.equal(b.stall, null);
+  assert.equal(b.replaceApproved, undefined, "the approval is used once");
   assert.deepEqual(decisions.openDecisions(dir), []);
 });
 
@@ -306,6 +318,7 @@ test("pinned model: a maintainer re-pin moves the next turn to a replacement on 
   advance(30_000);
   await tick(engine);
   impl.repinBinding(dir, 12, { provider: "codex", model: null }, "alice", engine.now());
+  impl.approveReplacement(dir, 12, "alice", engine.now());
   impl.postEvent(dir, 12, { key: "m1", kind: "revise", source: "maintainer", text: "Use the new API." }, engine.now());
   advance(30_000);
   const t2 = await tick(engine);

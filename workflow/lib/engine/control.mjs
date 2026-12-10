@@ -3,7 +3,7 @@
 // resume. Both are recorded in events.jsonl with who asked. The engine applies a retry or resumed continuation at its
 // next tick: the job goes into the durable queue (tick.mjs), where admit() decides when it starts.
 import { allParticipatingTargets, parseTarget, roleProviders } from "../providers.mjs";
-import { moveImplementer, readBinding } from "./implementers.mjs";
+import { approveReplacement, moveImplementer, readBinding } from "./implementers.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, hasHandle, listRuns, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { appendEvent } from "./store.mjs";
@@ -129,6 +129,9 @@ export function requeueStoppedRuns(dir, stopped = [], { by, drop = [], now = Dat
     if (queuedPairs.length) enqueueJobs(dir, queuedPairs.map((p) => p.job), now);
   }
   const queued = queuedPairs.map((p) => p.job);
+  // The maintainer's resume continues the stopped implementer turns: their sessions were archived by the hard off, so
+  // continuing approves a replacement on the same model.
+  for (const j of queued.filter((x) => x.role === "implementer" && x.issue)) approveReplacement(dir, j.issue, by ?? "maintainer", now);
   if (stopped.length) appendEvent(dir, { kind: "engine.resume", by, requeued: queuedPairs.map((p) => p.run), dropped: dropped.map((s) => s.run) }, now);
   return { queued, dropped };
 }

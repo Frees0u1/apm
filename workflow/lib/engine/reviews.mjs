@@ -5,8 +5,8 @@
 // issue's bound implementer, which addresses every one.
 //
 // The reviewer gate: until every planned reviewer has reported (or been skipped), and while their findings wait in the
-// implementer's inbox or turn, no verifier starts on the PR. A reviewer that fails to start or report is started once
-// more on another provider; failing again, its review is missing, a stall. The maintainer's approval of the PR's current
+// implementer's inbox or turn, no verifier starts on the PR. A reviewer that fails to start or report is missing at
+// once, a stall: the engine starts no new agent by itself (another attempt is the maintainer's `retry`). The maintainer's approval of the PR's current
 // head releases the gate: missing and running reviewers are recorded as skipped by that maintainer.
 //
 // State: reviews/pr-<n>.json
@@ -20,11 +20,13 @@ import { roleProviders } from "../providers.mjs";
 import { postEvent, readBinding } from "./implementers.mjs";
 import { approvalOf } from "./merge.mjs";
 import { hasHandle, listRuns, transition } from "./runs.mjs";
+import { evidenceText } from "./evidence.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
 import { appendEvent, readJson, readRecords, writeJson } from "./store.mjs";
 
 export const REVIEWS = "reviews";
-export const REVIEWER_ATTEMPTS = 2;
+// One attempt: a reviewer that fails is missing at once (a stall); another attempt is the maintainer's `retry`.
+export const REVIEWER_ATTEMPTS = 1;
 const LIVE = ["queued", "starting", "running", "waiting", "ended", "suspended"];
 const GONE = ["failed", "lost", "no_report", "cancelled"];
 const DONE_SLOT = ["returned", "skipped"];
@@ -161,7 +163,7 @@ export async function reviewStep(engine, snap, runs = listRuns(engine.dir)) {
           slot.status = slot.attempts >= (slot.budget ?? REVIEWER_ATTEMPTS) ? "missing" : "pending";
           changed = true;
           if (slot.status === "missing") {
-            recordStall(dir, { key: stallKeyOf(rec.pr), kind: "reviewer", issue: rec.issue, pr: rec.pr, run: run.run, provider: slot.providers.at(-1) ?? null, model: run.model ?? null, reason: `reviewer "${slot.focus}" did not report after ${REVIEWER_ATTEMPTS} attempts (${slot.providers.join(", ")}); approve the current head to skip it` }, now);
+            recordStall(dir, { key: stallKeyOf(rec.pr), kind: "reviewer", issue: rec.issue, pr: rec.pr, run: run.run, provider: slot.providers.at(-1) ?? null, model: run.model ?? null, reason: `reviewer "${slot.focus}" did not report (run ${run.run} ${run.state}${res?.status === "failed" ? `: ${res.summary || "failed"}` : ""} on ${slot.providers.join(", ")})${evidenceText(run)}; approve the current head to skip it` }, now);
             out.stalled.push(rec.pr);
           }
         } else if (!LIVE.includes(run.state) && !res) continue;

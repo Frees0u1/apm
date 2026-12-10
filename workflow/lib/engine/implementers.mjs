@@ -214,6 +214,7 @@ export function bindAgent(dir, issue, { agent, provider, model, thinking, worktr
     if (worktreeKey) b.worktreeKey = worktreeKey;
     if (pr && !b.pr) b.pr = pr;
     delete b.freshSession;
+    delete b.replaceApproved;
     remember(b, "bind", now, { how, agentId: agent?.agentId ?? null });
     return b;
   }, now);
@@ -295,6 +296,7 @@ export function moveImplementer(dir, issue, target, { by, why, pr = null }, now 
     requeueTurn(dir, turn, `moved to ${target} by ${by}`, now);
   }
   repinBinding(dir, issue, { provider: target }, by, now);
+  approveReplacement(dir, issue, by, now);
   postEvent(dir, issue, {
     key: `move:${issue}@${new Date(now).toISOString()}`, kind: (pr ?? b.pr) ? "revise" : "implement", source: "maintainer", pr: pr ?? b.pr ?? null,
     text: `The maintainer moved #${issue} to ${target}: continue the work from its current GitHub state.`,
@@ -316,14 +318,25 @@ export function markSplit(dir, issue, pr = null, now = Date.now()) {
 
 // Stalls the binding (no turn is sent until the maintainer's next event) and records the fact in stalls.json.
 // `ask: "implementer-handoff"`: only a model change ends this stall (stalled.mjs asks for one).
-export function stallBinding(dir, issue, reason, now = Date.now(), { ask = null } = {}) {
+export function stallBinding(dir, issue, reason, now = Date.now(), { ask = null, sessionGone = false } = {}) {
   const b = editBinding(dir, issue, (b) => {
     b.stall = { reason, at: new Date(now).toISOString() };
     remember(b, "stall", now, { reason });
     return b;
   }, now);
-  recordStall(dir, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, provider: b.provider ?? null, model: b.model ?? null, reason, ask }, now);
+  recordStall(dir, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, provider: b.provider ?? null, model: b.model ?? null, reason, ask, ...(sessionGone ? { sessionGone: true } : {}) }, now);
   return b;
+}
+
+// The maintainer approved a replacement session (a `retry` of a stall whose session is gone, or Hand off): the next
+// turn may start a new agent when the bound one cannot take it. bindAgent clears the approval.
+export function approveReplacement(dir, issue, by, now = Date.now()) {
+  return editBinding(dir, issue, (b, cur) => {
+    if (!cur) return null;
+    b.replaceApproved = { by, at: new Date(now).toISOString() };
+    remember(b, "replace.approved", now, { by });
+    return b;
+  }, now);
 }
 
 // Lifts the binding's stall on a `retry` answer to its stalled decision (stalled.mjs): the budgets start over, as on a

@@ -844,6 +844,16 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
               Delivery: {del?.source ? `report from ${del.source}` : "no report yet"}{checked ? ` · checked ${checked}` : ""}{del?.lastError ? ` · ${del.lastError}` : ""}{del?.publishError ? ` · publish failed: ${del.publishError}` : ""}
             </Text>
           ) : null}
+          {(del?.evidence ?? []).length ? (
+            <View style={{ gap: 2 }}>
+              <Text style={{ fontSize: 12, color: c.foregroundMuted }}>What its turns left behind (a turn that ends within seconds is usually the provider, not the task):</Text>
+              {(del!.evidence ?? []).map((e, i) => (
+                <Text key={i} selectable style={{ fontSize: 12, fontFamily: MONO, color: c.foreground }}>
+                  {`${e.seconds != null ? `${e.seconds} s` : "?"} · ${e.text ? `“${e.text}”` : "no last message"}${e.error ? ` · ${e.error}` : ""}`}
+                </Text>
+              ))}
+            </View>
+          ) : null}
           {canHandOff(r) ? (
             <View style={{ gap: 6 }}>
               <Text style={{ fontSize: 13, color: c.foregroundMuted }}>

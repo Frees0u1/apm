@@ -14,7 +14,7 @@
 import { roleProviders } from "../providers.mjs";
 import { allDecisions, dismissDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { requestDrop } from "./drop.mjs";
-import { freshSession, moveImplementer, postEvent, readBinding, unstallBinding } from "./implementers.mjs";
+import { approveReplacement, freshSession, moveImplementer, postEvent, readBinding, unstallBinding } from "./implementers.mjs";
 import { retryMerge } from "./merge.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { retryReviewers } from "./reviews.mjs";
@@ -42,7 +42,9 @@ export function quotaNow(engine, targets, now = engine.now()) {
 function retryOption(s, original) {
   switch (s.kind) {
     case "implementer":
-      return { label: "Retry the same implementer", effect: `the stall is lifted, the turn budgets start over and #${s.issue}'s bound session${original ? ` on ${original}` : ""} takes the next turn (a session that is gone is replaced on the same model automatically)` };
+      return s.sessionGone
+        ? { label: "Replace the session on the same model", effect: `the stall is lifted, the turn budgets start over and #${s.issue}'s next turn goes to a replacement session${original ? ` on ${original}` : ""} that carries the old conversation where the backend can fork it, else reads the issue's state on GitHub` }
+        : { label: "Retry the same implementer", effect: `the stall is lifted, the turn budgets start over and #${s.issue}'s bound session${original ? ` on ${original}` : ""} takes the next turn (should it be gone by then, the issue stalls again for the maintainer)` };
     case "reviewer":
       return { label: "Retry the missing reviewers", effect: `every missing reviewer of PR #${s.pr} starts again with two more attempts on the profile's reviewer providers; the verifier still waits for them` };
     case "merge":
@@ -83,7 +85,8 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
 // The options a stall offers. A retry that starts a new agent (reviewers, a fresh run of a role, an orphan's
 // implementer) is the maintainer's, like a fresh session and giving up.
 function stallOptions(engine, s, original) {
-  const retry = { id: "retry", ...retryOption(s, original), ...(["implementer", "merge"].includes(s.kind) ? {} : { maintainerOnly: true }) };
+  const ownSession = s.kind === "merge" || (s.kind === "implementer" && !s.sessionGone);
+  const retry = { id: "retry", ...retryOption(s, original), ...(ownSession ? {} : { maintainerOnly: true }) };
   const b = s.issue ? readBinding(engine.dir, s.issue) : null;
   const pr = s.pr ?? b?.pr ?? null;
   const fresh = s.kind === "implementer" && b?.agent?.agentId ? [{
@@ -179,6 +182,7 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   if (opt !== "retry") return done("ignored");
   switch (stall.kind) {
     case "implementer":
+      if (stall.sessionGone) approveReplacement(dir, stall.issue, by, now);
       unstallBinding(dir, stall.issue, by, now);
       postEvent(dir, stall.issue, {
         key: `decision:${d.id}`, kind: stall.pr ? "revise" : "implement", source: "engine", pr: stall.pr ?? null,

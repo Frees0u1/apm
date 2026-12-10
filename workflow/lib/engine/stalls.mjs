@@ -16,10 +16,10 @@ const file = (dir) => path.join(dir, STALLS);
 export const readStalls = (dir) => readJson(file(dir), { v: 1, stalls: [] }).stalls || [];
 
 // Records (or refreshes) the stall under `key`. Returns the entry.
-export function recordStall(dir, { key, kind, issue = null, pr = null, run = null, provider = null, model = null, reason, retry = null, role = null, ask = null }, now = Date.now()) {
+export function recordStall(dir, { key, kind, issue = null, pr = null, run = null, provider = null, model = null, reason, retry = null, role = null, ask = null, sessionGone = false }, now = Date.now()) {
   return locked(dir, "stalls.lock", () => {
     const stalls = readStalls(dir).filter((s) => s.key !== key);
-    const entry = { key, kind, issue, pr, run, role, provider, model, reason, retry, ask, at: new Date(now).toISOString() };
+    const entry = { key, kind, issue, pr, run, role, provider, model, reason, retry, ask, ...(sessionGone ? { sessionGone: true } : {}), at: new Date(now).toISOString() };
     writeJson(file(dir), { v: 1, stalls: [...stalls, entry] });
     appendEvent(dir, { kind: "stall", key, issue, pr, reason }, now);
     return entry;

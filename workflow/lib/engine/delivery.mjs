@@ -23,6 +23,7 @@ import { readBinding } from "./implementers.mjs";
 import { ACTIVE_STATES, hasHandle, OPEN_STATES, transition, updateRun } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
 import { appendEvent } from "./store.mjs";
+import { withEvidence } from "./evidence.mjs";
 
 export const OUTBOX = path.join(".apm", "outbox");
 export const outboxDir = (cwd, run) => path.join(cwd, OUTBOX, run);
@@ -197,10 +198,10 @@ export async function collect(engine, runs) {
         out.push({ run: r.run, to: "suspended", pool: rejection.pool });
         continue;
       }
-      transition(engine.dir, r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked, askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
+      transition(engine.dir, r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked, evidence: withEvidence(r, stale ? null : turn, now), askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
       out.push({ run: r.run, to: "running", reask: asks + 1 });
     } else {
-      transition(engine.dir, r.run, "no_report", { note: `no report: ${lastError}`, delivery: { ...(r.delivery || {}), checked, lastError } }, now);
+      transition(engine.dir, r.run, "no_report", { note: `no report: ${lastError}`, delivery: { ...(r.delivery || {}), checked, lastError, evidence: withEvidence(r, stale ? null : turn, now) } }, now);
       out.push({ run: r.run, to: "no_report", checked });
     }
   }

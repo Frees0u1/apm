@@ -130,7 +130,6 @@ test("collect: without a report in the last message the outbox file counts, befo
 
 test("collect: an outbox report of another run or role does not count; re-asked twice, then no_report with both sources (A5)", async (t) => {
   const s = setup(t);
-  s.engine.retryBudget = 0;
   const r = await verifierRun(s);
   fs.mkdirSync(path.dirname(outboxReport(s.wt, r.run)), { recursive: true });
   fs.writeFileSync(outboxReport(s.wt, r.run), report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: "someone-else" }));
@@ -346,7 +345,7 @@ test("publisher: target, archive policy, trimming and the bot identity", async (
   assert.equal(typeof e.publisher, "function");
 });
 
-test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and lost, then run once more with no approval", async (t) => {
+test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and lost, then stalls for the maintainer", async (t) => {
   const s = setup(t);
   s.engine.config = { ...config, verifier: { timeoutMinutes: 5 } };
   const r = await verifierRun(s);
@@ -359,8 +358,8 @@ test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and 
   assert.equal(got.state, "lost");
   assert.equal(got.note, "timed out after 5 min");
   assert.equal(s.mem.byRun(r.run).archived, true);
-  assert.equal(got.routed.next, "retry");
-  assert.deepEqual(t1.started.map((x) => [x.job.role, x.job.attempt]), [["verifier", 2]], "a fresh verifier run, no approval");
+  assert.equal(got.routed.next, "stall");
+  assert.deepEqual(t1.started, [], "no new verifier agent without the maintainer");
   // Other roles have no such timeout; the default is 20 minutes.
   s.engine.config = config;
   const v2 = await verifierRun(s, "v2");

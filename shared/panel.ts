@@ -45,7 +45,11 @@ export const runRowSchema = z.object({
   startedBy: z.object({ kind: z.string(), cause: z.string().nullable().optional(), by: z.string().optional() }).passthrough().nullable(),
   times: z.record(z.string(), z.string().nullable()), note: z.string().nullable(), agentId: z.string().nullable(),
   result: z.object({ status: z.string().nullable(), summary: z.string().nullable() }).nullable(),
-  delivery: z.object({ source: z.string().nullable(), checked: z.unknown().nullable().optional(), lastError: z.string().nullable(), publishError: z.string().nullable() }).nullable(),
+  delivery: z.object({
+    source: z.string().nullable(), checked: z.unknown().nullable().optional(), lastError: z.string().nullable(), publishError: z.string().nullable(),
+    // What each turn that ended without a report left behind (workflow/lib/engine/evidence.mjs).
+    evidence: z.array(z.object({ at: z.string(), seconds: z.number().nullable(), text: z.string().nullable(), error: z.string().nullable() })).nullable().optional(),
+  }).nullable(),
   routed: z.object({ at: z.string().optional(), next: z.string().optional(), by: z.string().optional() }).passthrough().nullable(),
   queueReason: queueReasonSchema.nullable().optional(),
   // A run waiting for quota: the other providers of the profile it can be handed off to, with their quota now.

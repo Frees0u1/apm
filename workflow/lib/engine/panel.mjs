@@ -36,7 +36,7 @@ const slimRun = (r, engine) => ({
   run: r.run, role: r.role, phase: r.phase, ref: r.ref, state: r.state, attempt: r.attempt ?? 1, provider: r.provider, model: r.model,
   startedBy: r.startedBy ?? null, times: r.times, note: r.note ?? null, agentId: r.backend?.agentId ?? null,
   result: r.result ? { status: r.result.status ?? null, summary: r.result.summary ?? null } : null,
-  delivery: r.delivery ? { source: r.delivery.source ?? null, checked: r.delivery.checked ?? null, lastError: r.delivery.lastError ?? null, publishError: r.delivery.publishError ?? null } : null,
+  delivery: r.delivery ? { source: r.delivery.source ?? null, checked: r.delivery.checked ?? null, lastError: r.delivery.lastError ?? null, publishError: r.delivery.publishError ?? null, evidence: r.delivery.evidence ?? null } : null,
   routed: r.routed ?? null,
   bypass: r.bypass ?? null,
   queueReason: r.queueReason ?? null,

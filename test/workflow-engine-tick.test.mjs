@@ -191,7 +191,7 @@ test("tick: capacity full means no ready signal; a freed slot announces the work
   assert.equal(runs.listRuns(dir).length, 1); // no launcher: nothing started (only #14's run)
 });
 
-test("tick: a dead implementer session is replaced on the same model with no decision; repeated losses stall (A4, v3 section 5)", async (t) => {
+test("tick: a dead implementer session stalls the issue; the maintainer's retry replaces it on the same model (A4, v3 section 5)", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const first = (await tick(engine)).started[0].run;
   assert.equal(implementers.readBinding(dir, 12).agent.agentId, mem.byRun(first).handle.agentId);
@@ -199,36 +199,33 @@ test("tick: a dead implementer session is replaced on the same model with no dec
   advance(30_000);
   const t2 = await tick(engine);
   assert.equal(runs.readRun(dir, first).state, "lost");
-  assert.equal(runs.readRun(dir, first).routed.next, "retry");
   assert.ok(signals.pendingSignals(dir).some((s) => s.key === `run:${first}:lost`));
-  assert.deepEqual(decisions.openDecisions(dir), [], "no decision: a replacement is automatic");
-  // The same turn goes to a replacement session on the same model; with no conversation to fork it reads GitHub.
-  assert.equal(t2.started.length, 1);
-  const second = runs.readRun(dir, t2.started[0].run);
+  // The turn is sent again, but the bound session is gone: no replacement by itself, the issue stalls.
+  const waiting = t2.started.find((x) => x.job.role === "implementer");
+  assert.equal(runs.readRun(dir, waiting.run).state, "cancelled");
+  assert.equal(mem.agents.size, 1, "no new agent");
+  assert.match(implementers.readBinding(dir, 12).stall.reason, /cannot take the next turn/);
+  assert.equal(readStalls(dir)[0].sessionGone, true);
+  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-12", "retry,fresh,hold,drop"]]);
+  const [d] = decisions.openDecisions(dir);
+  assert.equal(d.options.find((o) => o.id === "retry").maintainerOnly, true);
+  decisions.decide(dir, d.id, "retry", { by: "alice" });
+  advance(30_000);
+  const t3 = await tick(engine);
+  // The maintainer's retry: the same turn goes to a replacement on the same model; with no conversation to fork it reads GitHub.
+  const second = runs.readRun(dir, t3.started.find((x) => x.job.role === "implementer").run);
   assert.equal(second.provider, "claude");
   assert.equal(second.state, "running");
-  assert.ok(readEvents(dir, { run: second.run }).some((e) => e.kind === "run.handoff" && e.context === "github" && e.from === first));
+  assert.ok(readEvents(dir, { run: second.run }).some((e) => e.kind === "run.handoff" && e.context === "github"));
   const b = implementers.readBinding(dir, 12);
   assert.equal(b.agent.agentId, mem.byRun(second.run).handle.agentId);
   assert.equal(b.turn.run, second.run);
-  assert.equal(b.turn.events[0].key, `start:${first}`, "the lost turn's events are sent again");
-  // Lost again and again: past the recovery budget the binding stalls (a recorded fact), and nothing starts.
-  mem.remove(second.run);
-  advance(30_000);
-  const third = (await tick(engine)).started[0].run;
-  mem.remove(third);
-  advance(30_000);
-  const t4 = await tick(engine);
-  assert.equal(t4.started.length, 0);
-  assert.match(implementers.readBinding(dir, 12).stall.reason, /could not be recovered 3 times/);
-  assert.deepEqual(readStalls(dir).map((x) => x.key), ["implementer:12"]);
-  // The stall is put to the overseer as a stalled decision (retry or hold), and the turn's run note points at it.
-  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-12", "retry,fresh,hold,drop"]]);
+  assert.ok(b.turn.events.some((e) => e.key === `start:${first}`), "the lost turn's events are sent again");
+  assert.equal(b.stall, null);
 });
 
 test("tick: a worker that ends without a report is re-asked twice, then no_report (A5)", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
-  engine.retryBudget = 0;
   const run = (await tick(engine)).started[0].run;
   for (let i = 1; i <= 2; i++) {
     mem.finish(run, "I am done, no block here.");
@@ -250,6 +247,10 @@ test("tick: a worker that ends without a report is re-asked twice, then no_repor
   assert.equal(r.routed.next, "stall");
   const b = implementers.readBinding(dir, 12);
   assert.match(b.stall.reason, /no report from the implementer session after 2 re-asks/);
+  // What the turns left behind, to tell a provider failure from a task failure: how long each ran, the last message.
+  assert.deepEqual(r.delivery.evidence.map((e) => e.text), ["I am done, no block here.", "I am done, no block here.", "Still nothing."]);
+  assert.ok(r.delivery.evidence.every((e) => Number.isInteger(e.seconds)));
+  assert.match(b.stall.reason, /; its turns ended \d+ s, \d+ s, \d+ s after their message; last message: “Still nothing\.”/);
   assert.equal(b.turn, null);
   assert.equal(b.agent.agentId, mem.byRun(run).handle.agentId);
   assert.equal(mem.list({ labels: { "apm.role": "implementer" } }).length, 1, "no second implementer agent");
@@ -344,7 +345,6 @@ test("tick: an implementer launch whose create() throws is retried on the same t
 
 test("collect: a report naming another run, issue or PR does not mark this run reported", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
-  engine.retryBudget = 0;
   const run = (await tick(engine)).started[0].run;
   mem.finish(run, report({ role: "implementer", issue: 12, pr: 30, run: "someone-else", status: "awaiting-approval", next: "verify" }));
   advance(30_000);
@@ -986,7 +986,7 @@ test("a quota-suspended implementer resumes on its pinned model after a profile 
   assert.equal(implementers.readBinding(dir, 12).provider, "agy:gemini");
 });
 
-test("a quota-suspended implementer whose agent is gone hands its turn back: a same-model replacement forks the conversation, no decision", async (t) => {
+test("a quota-suspended implementer whose agent is gone hands its turn back and stalls; the maintainer's retry forks the conversation into a replacement", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   const run = (await tick(engine)).started[0].run;
@@ -997,11 +997,15 @@ test("a quota-suspended implementer whose agent is gone hands its turn back: a s
   mem.byRun(run).archived = true;
 
   advance(61_000);
-  const t2 = await tick(engine);
+  await tick(engine);
   assert.equal(runs.readRun(dir, run).state, "cancelled");
-  assert.deepEqual(decisions.openDecisions(dir), []);
-  assert.equal(t2.started.length, 1, "the turn goes to a replacement in the same tick");
-  const next = runs.readRun(dir, t2.started[0].run);
+  const [d] = decisions.openDecisions(dir);
+  assert.ok(d, "no replacement by itself: the maintainer decides");
+  assert.match(d.question, /cannot take the next turn/);
+  decisions.decide(dir, d.id, "retry", { by: "alice" });
+  advance(30_000);
+  const t2 = await tick(engine);
+  const next = runs.readRun(dir, t2.started.find((x) => x.job.role === "implementer").run);
   assert.equal(next.provider, "agy:gemini");
   const agent = mem.byRun(next.run);
   assert.equal(agent.spec.attachments.length, 1, "the fork-context attachment rides along");
@@ -1065,17 +1069,17 @@ test("a suspended verifier resumes on its own session after a profile change: no
   assert.deepEqual(decisions.openDecisions(dir), []);
 });
 
-test("a suspended verifier whose session is gone is lost and run once more, with no decision", async (t) => {
+test("a suspended verifier whose session is gone is lost and stalls: a fresh run is the maintainer's", async (t) => {
   const { dir, mem, engine, advance, verifier } = await suspendedVerifier(t);
   mem.byRun(verifier).archived = true;
   advance(61_000);
   const t2 = await tick(engine);
   const lost = runs.readRun(dir, verifier);
   assert.equal(lost.state, "lost");
-  assert.match(lost.note, /no longer available/);
-  assert.equal(lost.routed.next, "retry");
-  assert.ok(t2.started.some((s) => s.job.role === "verifier" && s.job.attempt === 2), "a fresh verifier run, no approval");
-  assert.deepEqual(decisions.openDecisions(dir), []);
+  assert.equal(lost.routed.next, "stall");
+  assert.match(decisions.openDecisions(dir)[0].question, /was lost \(quota resume: The original agent is no longer available\.\)/, "why it was lost is in the decision");
+  assert.ok(!t2.started.some((s) => s.job.role === "verifier"), "no new verifier agent by itself");
+  assert.deepEqual(stalledDecisions(dir), [["stalled", "pr-55", "retry,hold,drop"]]);
 });
 
 test("a quota wait is never a stall, however long; the maintainer's Hand off replaces a verifier with a fresh run elsewhere", async (t) => {
@@ -1119,7 +1123,7 @@ test("Hand off moves an implementer waiting for quota to the chosen provider; th
   assert.equal(runs.readRun(dir, next.run).provider, "claude");
 });
 
-test("a verifier run lost twice is retried once, then stalls with a stalled decision; a hold answer holds the PR", async (t) => {
+test("a lost verifier stalls at once with what it left behind; the overseer may hold, a fresh run is the maintainer's", async (t) => {
   const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
@@ -1134,19 +1138,13 @@ test("a verifier run lost twice is retried once, then stalls with a stalled deci
   advance(30_000);
   await tick(engine); // lost
   advance(30_000);
-  const t2 = await tick(engine); // routed: one fresh run, no approval
-  const v2 = t2.started.find((s) => s.job.role === "verifier")?.run ?? runs.listRuns(dir, { role: "verifier" }).find((r) => r.run !== v1).run;
-  assert.equal(runs.readRun(dir, v1).routed.next, "retry");
-  assert.equal(runs.readRun(dir, v2).attempt, 2);
-  mem.remove(v2);
-  advance(30_000);
-  await tick(engine);
-  advance(30_000);
-  await tick(engine);
-  assert.equal(runs.readRun(dir, v2).routed.next, "stall");
+  const t2 = await tick(engine);
+  assert.ok(!t2.started.some((s) => s.job.role === "verifier"), "no fresh run by itself");
+  assert.equal(runs.readRun(dir, v1).routed.next, "stall");
   assert.deepEqual(stalledDecisions(dir), [["stalled", "pr-55", "retry,hold,drop"]]);
   const [d] = decisions.openDecisions(dir);
-  assert.match(d.question, /^PR #55 stalled: the verifier run .* \(attempt 2\) was lost/);
+  assert.match(d.question, /^PR #55 stalled: the verifier run .* \(attempt 1\) was lost .*; it ran \d+ s/);
+  assert.throws(() => decisions.decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
   decisions.decide(dir, d.id, "hold", { by: "overseer:1", fromAgent: true });
   advance(30_000);
   await tick(engine);

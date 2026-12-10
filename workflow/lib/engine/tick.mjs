@@ -18,7 +18,7 @@
 //   mergeGh: the gh layer (or an async function returning it) the engine merges with, the App identity; null: the
 //                                    engine merges nothing (merge.mjs)
 //   mergedFacts(pr) -> { merged, sha, base, files } | null   (merge.mjs; default: read with mergeGh)
-//   retryBudget (default 1), startGraceMs (default 120 s), reasks (default 2), now()
+//   startGraceMs (default 120 s), reasks (default 2), now()
 // Delivery (collect, the verifier timeout, the PendingReview rule) lives in delivery.mjs.
 // }
 import fs from "node:fs";
@@ -35,6 +35,7 @@ import { requeueStoppedRuns, stopRunsForHardOff } from "./control.mjs";
 import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree } from "./confine.mjs";
+import { evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, stopRedVerifiers, verifierHold, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions } from "./decisions.mjs";
 import { mergeStep, retireBinding } from "./merge.mjs";
@@ -369,18 +370,15 @@ const authorizedMaintainer = (engine, answer) => {
   return maintainers.length ? isMaintainer(answer.by, maintainers) : Boolean(answer.by && !/^overseer(?::|$)/i.test(answer.by));
 };
 
-// A verifier or planner run that was lost, ended without a report or failed: one fresh run of the same role
-// (engine.retryBudget, default 1), then a stall (a `stalled` decision: retry or hold). Returns the routing `next`.
-function retryOrStall(engine, r, what, jobs, now) {
+// A verifier or planner run that was lost, ended without a report or failed: a stall at once (a `stalled` decision).
+// The engine starts no new agent by itself: a fresh run of the role is the maintainer's `retry`. The stall's reason
+// carries what the run left behind (evidenceText), so a provider failure can be told from a task failure.
+function retryOrStall(engine, r, what, _jobs, now) {
   const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: r.run });
-  if ((r.attempt ?? 1) <= (engine.retryBudget ?? 1)) {
-    jobs.push(job);
-    return "retry";
-  }
   const target = r.ref?.pr ? `pr-${r.ref.pr}` : `issue-${r.ref?.issue}`;
   recordStall(engine.dir, {
     key: `run:${r.role}:${target}`, kind: r.role, role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, run: r.run,
-    provider: r.provider ?? null, model: r.model ?? null, reason: `the ${r.role} run ${r.run} (attempt ${r.attempt ?? 1}) ${what}`, retry: { job },
+    provider: r.provider ?? null, model: r.model ?? null, reason: `the ${r.role} run ${r.run} (attempt ${r.attempt ?? 1}) ${what}${evidenceText(r)}`, retry: { job },
   }, now);
   return "stall";
 }
@@ -440,7 +438,7 @@ export function route(engine, runs) {
       else updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next } }, now);
       routed.push({ run: r.run, next });
     } else if (["lost", "no_report", "failed"].includes(r.state)) {
-      const what = r.state === "lost" ? "was lost (its agent is gone and no end was seen)" : r.state === "failed" ? `failed to start (${r.note || "no detail"})` : `ended without a report (${r.note || "checked the last turn"})`;
+      const what = r.state === "lost" ? `was lost (${r.note || "its agent is gone and no end was seen"})` : r.state === "failed" ? `failed to start (${r.note || "no detail"})` : `ended without a report (${r.note || "checked the last turn"})`;
       sigs.push({ key: `run:${r.run}:${r.state}`, kind: "run", text: `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} ${r.role} ${r.state} (run ${r.run})`, ref: r.ref });
       let next;
       if (r.startedBy?.kind === "orphan") {
@@ -450,13 +448,13 @@ export function route(engine, runs) {
         if (r.state === "no_report") {
           // The same session was re-asked (collect); a missing report never replaces the agent.
           endTurn(engine.dir, r.ref.issue, r.run, r.state, now);
-          stallBinding(engine.dir, r.ref.issue, `no report from the implementer session after ${engine.reasks ?? 2} re-asks (run ${r.run})`, now);
+          stallBinding(engine.dir, r.ref.issue, `no report from the implementer session after ${engine.reasks ?? 2} re-asks (run ${r.run})${evidenceText(r)}`, now);
           next = "stall";
         } else {
           requeueTurn(engine.dir, r, what, now);
           next = "retry";
         }
-      } else if (r.role === "reviewer") next = "review"; // reviews.mjs starts it once more on another provider, then stalls
+      } else if (r.role === "reviewer") next = "review"; // reviews.mjs records it missing: a stall
       else next = retryOrStall(engine, r, what, jobs, now);
       updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next } }, now);
       routed.push({ run: r.run, next });
@@ -550,6 +548,16 @@ async function launchTurn(engine, job, decision, record, built, backend) {
     const sent = await sendToBound(engine, record, job, b, prior, backend);
     if (sent === UNKNOWN) return updateRun(engine.dir, record.run, { ...provenance, startIntent: intent, note: "waiting: the backend cannot tell whether the bound session is alive" }, now);
     if (sent) return sent;
+    // The bound session cannot take the turn (gone, or a permission mode that cannot be switched). A replacement is a
+    // new agent: the engine starts none by itself. The turn goes back to the inbox and the issue stalls until the
+    // maintainer answers `retry` (a replacement on the same model) or `fresh`; Hand off approves one too.
+    if (!b?.replaceApproved) {
+      const reason = `its implementer session ${prior.agentId} cannot take the next turn (gone, or its permission mode cannot be switched)`;
+      const ended = transition(engine.dir, record.run, "cancelled", { ...provenance, note: `waiting for the maintainer: ${reason}`, routed: { at: new Date(now).toISOString(), next: "stall", by: "engine" } }, now);
+      requeueTurn(engine.dir, ended, reason, now);
+      stallBinding(engine.dir, record.ref.issue, reason, now, { sessionGone: true });
+      return ended;
+    }
   }
   const starting = updateRun(engine.dir, record.run, { ...provenance, startIntent: intent }, now);
   return await createAgent(engine, starting, backend, built);

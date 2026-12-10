@@ -69,12 +69,12 @@ The engine applies this table to each collected report once. It is generated fro
 | verifier | `pass` | maintainer | The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval. Once the maintainer approves that head and its checks are green, the engine merges it (workflow/spec/merge.md). |
 | verifier | `fail` | implementer | The publisher posts the report on the PR and sets `Verdict:Fail`; the engine sends a revise turn about the checked head to the issue's bound implementer session, which fixes every blocking item and nit in that report. |
 | verifier | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (the verdict needs a decision); the worker left the issue in Blocked. |
-| verifier | `failed` | retry | The engine starts the next attempt as a fresh run of the role, once; past that, the target stalls with a `stalled` decision. |
+| verifier | `failed` | retry | The target stalls with a `stalled` decision: the engine starts no new agent by itself, and a fresh run of the role is the maintainer's `retry`. |
 | planner | `planned` | dispatch | The publisher posts the plan on the issue (`<!-- apm:plan -->`) and sets its Size label; the plan gate then lets an implementer start on it. A plan of the largest size is a tracker: its child issues are ready work, and no implementer starts on the parent. |
 | planner | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (scope decision); the worker left the issue in Blocked. |
-| planner | `failed` | retry | The engine starts the next attempt as a fresh run of the role, once; past that, the target stalls with a `stalled` decision. |
+| planner | `failed` | retry | The target stalls with a `stalled` decision: the engine starts no new agent by itself, and a fresh run of the role is the maintainer's `retry`. |
 | reviewer | `reviewed` | review | The engine records the findings; once every reviewer the plan asked for has reported on the PR's first head (or the maintainer approved the current head), it sends all findings in one review-fix turn to the issue's bound implementer, which addresses every one. Until then no verifier starts. |
-| reviewer | `failed` | review | The engine starts the reviewer once more on another provider; failing again, the review is missing: a stall until the maintainer approves the current head, which skips it. |
+| reviewer | `failed` | review | The review is missing at once: a stall until the maintainer answers `retry` (another attempt on a provider not tried yet) or approves the current head, which skips it. |
 | setup | `ready` | none | Nothing: the engine goes on. |
 | setup | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim. |
 | setup | `failed` | maintainer | A run signal: setup failed, with the summary, for the maintainer. |

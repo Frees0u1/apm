@@ -67,35 +67,29 @@ test("reviewer gate: the verifier waits for every reviewer, then for the impleme
   assert.deepEqual((await reviewStep(engine, snap(), runs)).sent, []);
 });
 
-test("reviewers: a failed reviewer is started once more on another provider, then it is missing: a stall", async (t) => {
+test("reviewers: a failed reviewer is missing at once: a stall; only the maintainer's retry starts it again, once", async (t) => {
   const { dir, engine, snap } = setup(t, { ...PLAN, review: { reviewers: [{ focus: "lease", paths: ["src/a.mjs"] }], why: "one" } });
   const [j1] = (await reviewStep(engine, snap(), [])).jobs;
-  const [j2] = (await reviewStep(engine, snap(), [run(j1, "no_report")])).jobs;
-  assert.equal(j2.attempt, 2);
-  assert.equal(j2.provider, "claude", "the retry takes a provider not tried yet");
-  const out = await reviewStep(engine, snap(), [run(j1, "no_report"), run(j2, "failed")]);
-  assert.deepEqual(out.jobs, []);
+  const out = await reviewStep(engine, snap(), [run(j1, "no_report")]);
+  assert.deepEqual(out.jobs, [], "no new reviewer agent by itself");
   assert.deepEqual(out.stalled, [30]);
   assert.equal(readReview(dir, 30).slots[0].status, "missing");
-  assert.match(readStalls(dir).find((s) => s.kind === "reviewer").reason, /did not report after 2 attempts/);
+  assert.match(readStalls(dir).find((s) => s.kind === "reviewer").reason, /reviewer "lease" did not report \(run .* no_report on /);
   assert.match(reviewGate(dir, 30, 12), /waiting for 1 of 1 reviewer \(missing\)/);
-  // The stall's decision: a retry starts the missing reviewer again, with a cause of its own and two more attempts.
+  // The stall's decision: a retry (the maintainer's) starts the missing reviewer again, with a cause of its own.
   const opened = openStallDecisions(engine, snap());
   assert.equal(opened.length, 1);
   const d = readDecision(dir, opened[0]);
   assert.deepEqual([d.kind, d.target, d.options.map((o) => o.label)], ["stalled", "pr-30", ["Retry the missing reviewers", "Hold PR #30", "Give up PR #30"]]);
   assert.deepEqual(d.options.filter((o) => o.maintainerOnly).map((o) => o.id), ["retry", "drop"], "new reviewer agents and giving up are the maintainer's");
-  assert.equal(d.facts.original, "claude");
   assert.throws(() => decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
   decide(dir, d.id, "retry", { by: "alice" });
   assert.deepEqual(applyDecision(engine, readDecision(dir, d.id), { authorized: true }), []);
   assert.deepEqual(readStalls(dir), []);
-  const runs = [run(j1, "no_report"), run(j2, "failed")];
-  const [j3] = (await reviewStep(engine, snap(), runs)).jobs;
-  assert.deepEqual([j3.attempt, j3.cause], [3, "review:pr-30:0:2"]);
-  const [j4] = (await reviewStep(engine, snap(), [...runs, run(j3, "lost")])).jobs;
-  assert.equal(j4.attempt, 4, "the retry has two attempts of its own");
-  assert.deepEqual((await reviewStep(engine, snap(), [...runs, run(j3, "lost"), run(j4, "lost")])).stalled, [30]);
+  const runs = [run(j1, "no_report")];
+  const [j2] = (await reviewStep(engine, snap(), runs)).jobs;
+  assert.deepEqual([j2.attempt, j2.cause], [2, "review:pr-30:0:1"]);
+  assert.deepEqual((await reviewStep(engine, snap(), [...runs, run(j2, "lost")])).stalled, [30], "one attempt per retry");
 });
 
 test("reviewers: the maintainer's approval of the current head skips the open reviewers and lifts the stall", async (t) => {

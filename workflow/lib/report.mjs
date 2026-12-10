@@ -9,7 +9,7 @@ export const REPORT_MARKER = marker("report");
 export const SUMMARY_MAX = 120;
 
 const MAINTAINER = (what) => ({ next: "maintainer", action: `A run signal: the overseer passes \`needs\` to the maintainer verbatim (${what}); the worker left the issue in Blocked.` });
-const RETRY = { next: "retry", action: "The engine starts the next attempt as a fresh run of the role, once; past that, the target stalls with a `stalled` decision." };
+const RETRY = { next: "retry", action: "The target stalls with a `stalled` decision: the engine starts no new agent by itself, and a fresh run of the role is the maintainer's `retry`." };
 const READY = { next: "dispatch", action: "The child issues are ready work: the engine starts them as capacity allows." };
 
 // role -> status -> { next, action }. `next` is fixed by the status; the action is what the engine does with it.
@@ -34,7 +34,7 @@ export const ROUTES = {
   },
   reviewer: {
     reviewed: { next: "review", action: "The engine records the findings; once every reviewer the plan asked for has reported on the PR's first head (or the maintainer approved the current head), it sends all findings in one review-fix turn to the issue's bound implementer, which addresses every one. Until then no verifier starts." },
-    failed: { next: "review", action: "The engine starts the reviewer once more on another provider; failing again, the review is missing: a stall until the maintainer approves the current head, which skips it." },
+    failed: { next: "review", action: "The review is missing at once: a stall until the maintainer answers `retry` (another attempt on a provider not tried yet) or approves the current head, which skips it." },
   },
   setup: {
     ready: { next: "none", action: "Nothing: the engine goes on." },
