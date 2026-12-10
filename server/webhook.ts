@@ -4,12 +4,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServer as httpServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Settings } from "../shared/contracts.ts";
+import { WATCHED_EVENT_LIST } from "../shared/webhook-events.mjs";
 
 // Events that can change a card, a column or a PR summary. Everything else is acknowledged and ignored.
-export const WATCHED_EVENTS = new Set([
-  "issues", "issue_comment", "label", "pull_request", "pull_request_review", "pull_request_review_comment",
-  "pull_request_review_thread", "check_run", "check_suite", "status", "workflow_run",
-]);
+export const WATCHED_EVENTS = new Set<string>(WATCHED_EVENT_LIST);
 const MAX_BODY = 2 * 1024 * 1024;
 // A push or PR update emits a burst of check and status deliveries within 1-2 s. Deliveries for one repository inside
 // this window become one change (one board refresh, one engine nudge); each delivery is still recorded in the status.

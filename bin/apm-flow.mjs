@@ -47,6 +47,7 @@ import { answerOverseerPermission } from "../workflow/lib/engine/overseer.mjs";
 import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";
 import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
+import * as webhook from "../workflow/lib/webhook.mjs";
 import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
 import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
@@ -259,6 +260,13 @@ Work
   pr-assets push <pr> <file...> [--agent <name>]
                                             put screenshots on the pr-assets branch under pr-<pr>/ and print the
                                             URLs that render inline in the PR description
+  webhook secret                            print a random 64-character secret for the board's webhook
+  webhook setup --url <payload url> [--repo <owner/name>]... [--secret-stdin]
+                                            create or update the repository webhook with the listener's events and
+                                            application/json; the secret comes from APM_WEBHOOK_SECRET or stdin
+  webhook status [--url <payload url>] [--repo <owner/name>]... [--json]
+                                            per repository: its hook, whether it is set up right, the newest delivery;
+                                            exits 1 when a repository has no hook or a wrong one
   pr-label <pr> <Working|PendingDesign|PendingReview|Blocked|none>
                                             set the PR's state label, then its verdict label (Verdict:Pass or
                                             Verdict:Fail only for a verifier report on its current head)
@@ -399,6 +407,8 @@ const FLAGS = {
   "decide recommend": { "--why": true, "--by": true },
   engine: { "--json": false },
   "pr-assets push": { "--agent": true },
+  "webhook setup": { "--url": true, "--repo": true, "--secret-stdin": false },
+  "webhook status": { "--url": true, "--repo": true, "--json": false },
   "engine broker": { "--paseo": false, "--agent": true, "--json": false },
   "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false },
   "engine status": { "--json": false },
@@ -1836,6 +1846,32 @@ async function main() {
       try {
         const urls = pushPrAssets({ cwd: process.cwd(), pr: Number(pr), files, agent: option("--agent", process.env.APM_AGENT || "apm"), log: (m) => console.error(m) });
         return console.log(urls.join("\n"));
+      } catch (e) {
+        fail(e.message);
+      }
+    }
+    case "webhook": {
+      // The maintainer's own gh identity: hooks need admin rights (see workflow/lib/webhook.mjs).
+      if (sub === "secret") return console.log(webhook.generateSecret());
+      if (sub !== "setup" && sub !== "status") fail(usage(cmd));
+      const wgh = webhook.makeWebhookGh(repoRoot());
+      let repoList = options("--repo");
+      if (!repoList.length) repoList = [wgh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])];
+      const url = option("--url", undefined);
+      try {
+        if (sub === "setup") {
+          const secret = flag("--secret-stdin") ? fs.readFileSync(0, "utf8").trim() : process.env.APM_WEBHOOK_SECRET;
+          for (const r of repoList) {
+            const done = webhook.setupHook(wgh, r, { url, secret });
+            console.log(`${r}: ${done.action} hook ${done.id}`);
+          }
+          return;
+        }
+        const asJson = flag("--json");
+        const reports = repoList.map((r) => webhook.hookStatus(wgh, r, { url }));
+        console.log(asJson ? JSON.stringify(reports, null, 2) : webhook.formatStatus(reports));
+        if (!webhook.statusOk(reports)) process.exit(1);
+        return;
       } catch (e) {
         fail(e.message);
       }
