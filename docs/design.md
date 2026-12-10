@@ -229,7 +229,7 @@ Line numbers refer to `client/Screen.tsx` as of this review (310 lines, English 
 | L270–271 `Card` | Radius 10, padding 10, `surface0`. | Radius 8, padding 12, `surface1`. |
 | L274–292 `Chip`, `SmallButton` | `minHeight: 32` on touch. | 36 pointer / 44 touch (hitSlop is fine). Pressed opacity 0.85. Disabled 0.5. |
 | `client/dnd.tsx` | The source card is not dimmed. There is no `dragend`, so the hover highlight can stick after a cancelled drag. `dragleave` fires when the pointer enters a child card, so the highlight flickers. | Dim the source in `dragstart` and restore it in `dragend`. Count `dragenter`/`dragleave`, or check `relatedTarget` containment. Clear on `drop` and `dragend`. |
-| Everywhere | No reduced-motion handling. | `AccessibilityInfo.isReduceMotionEnabled()` plus `reduceMotionChanged`. With it on, skip translate and keep instant swaps (section 3). |
+| Everywhere | No reduced-motion handling (now `useReduceMotion` in `client/motion.ts`, section 3). | `AccessibilityInfo.isReduceMotionEnabled()` plus `reduceMotionChanged`. With it on, skip translate and keep instant swaps (section 3). |
 
 ## 2. Screens
 
@@ -534,6 +534,32 @@ When `AccessibilityInfo.isReduceMotionEnabled()` is true (react-native-web maps 
 | Approve success | Card | Origin | Opacity 1 → 0 over 120ms ease-in before the refetch moves it. Reduced: instant. |
 | Summary open | Summary block | Origin | Content opacity 0 → 1, 140ms. No height animation; the chevron icon swaps. |
 | Modal | Move picker | — | Host-owned. |
+
+### Motion tokens and helpers (issue #288)
+
+The vocabulary of "Motion personality" (Design direction) lives in code. `client/motion-tokens.ts` holds the plain values (no `react-native` import, tested in `test/motion.test.ts`); `client/motion.ts` holds the hooks and re-exports the tokens. Surfaces (#289–#300) import from `./motion` and pick a feel; they do not write their own spring numbers. The press, insert and fade rows in the table above are replaced by these feels as each surface issue lands.
+
+| Feel | Stiffness / damping | Entry · exit | Use for |
+| --- | --- | --- | --- |
+| `snap` | 503.6 / 39.5 | 229 · 149 ms | Press, toggles, selection |
+| `glide` | 223.8 / 29.9 | 497 · 323 ms | Sheets, toasts, popovers, a card moving between columns |
+| `flow` | 157.9 / 25.1 | 592 · 385 ms | View switches, large moves |
+| `pop` | 385.5 / 26.7 | 351 · 228 ms | Badges and counts (small things only; 5.4% overshoot) |
+
+Entry is `Animated.spring` with the stiffness and damping above (mass 1). Exit is `Animated.timing` on `EXIT_EASING` (`cubic-bezier(0.55, 0, 1, 0.45)`) for 65% of the entry time (`exitMs(feel)`).
+
+- `usePressScale(reduceMotion)` returns `{ style, handlers }`: spread `handlers` on a `Pressable`, put `style` on the `Animated.View` inside it. Scale 0.97 on press, `snap` back.
+- `useEnter(visible, { feel = "glide", distance = 8, reduceMotion })` returns `{ mounted, style }`. Render the element only while `mounted` is true; it stays mounted until the exit finishes. Opacity and a `translateY` from `distance` px.
+- `useAnimatedNumber(value, reduceMotion)` returns the integer to show; it eases with `pop` (so it may overshoot by one and settle). It drives rendered text, so it uses the JS driver.
+- `useReduceMotion()` is the one subscription to `AccessibilityInfo`. `ApmScreen` calls it once and shares it as `useUi().reduceMotion`; `RunningRing`, `Draggable` and any surface read it from there.
+
+**Interruption.** Each helper drives one `Animated.Value`, and a new animation starts from the value's current position (Animated stops the running one), so a press released early or a panel closed mid-entry reverses from where it is and never jumps.
+
+**Drivers.** `useNativeDriver: Platform.OS !== "web"`, and only opacity and transform are animated, so web, Electron, iOS and Android run the same curves.
+
+**Reduce motion.** `reduced(channel, reduceMotion)` is true for `translate` and `scale` (they land at once) and false for `opacity` (it still fades).
+
+**Decision: plain `Animated` is enough.** `Animated.spring` takes stiffness, damping and mass directly, which is what the tokens are, and it runs on the native driver and under react-native-web. The only thing it lacks is exit presence, which `useEnter` covers in a few lines. No new dependency (a library such as `react-native-reanimated` would also need native setup the plugin host does not offer).
 
 ## 4. Implementation checklist
 

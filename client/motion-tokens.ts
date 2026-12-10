@@ -1,0 +1,30 @@
+// The board's motion vocabulary as plain values (docs/design.md section 3, "Motion tokens and helpers").
+// No react-native import: the hooks live in ./motion.ts, and this file is unit-tested under node --test.
+
+export type Feel = "snap" | "glide" | "flow" | "pop";
+
+// RN `Animated.spring` physics (mass 1) from oil-motion-effect `spring.mjs --tokens`; `ms` is the settle time.
+export const FEELS: Record<Feel, { stiffness: number; damping: number; mass: number; ms: number }> = {
+  snap: { stiffness: 503.6, damping: 39.5, mass: 1, ms: 229 },
+  glide: { stiffness: 223.8, damping: 29.9, mass: 1, ms: 497 },
+  flow: { stiffness: 157.9, damping: 25.1, mass: 1, ms: 592 },
+  pop: { stiffness: 385.5, damping: 26.7, mass: 1, ms: 351 },
+};
+
+export const spring = (feel: Feel) => {
+  const { stiffness, damping, mass } = FEELS[feel];
+  return { stiffness, damping, mass };
+};
+
+// Exits accelerate (cubic-bezier(0.55, 0, 1, 0.45)) and take 65% of the entry time.
+export const EXIT_BEZIER = [0.55, 0, 1, 0.45] as const;
+export const EXIT_EASING = `cubic-bezier(${EXIT_BEZIER.join(", ")})`;
+export const EXIT_RATIO = 0.65;
+export const exitMs = (feel: Feel) => Math.round(FEELS[feel].ms * EXIT_RATIO);
+
+// A pressed control shrinks to this and springs back.
+export const PRESS_SCALE = 0.97;
+
+// Under reduce motion translate and scale land at once; only opacity still fades.
+export type Channel = "opacity" | "translate" | "scale";
+export const reduced = (channel: Channel, reduceMotion: boolean) => reduceMotion && channel !== "opacity";
