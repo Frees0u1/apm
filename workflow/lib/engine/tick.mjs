@@ -45,6 +45,7 @@ import { recordStall } from "./stalls.mjs";
 import { isSplit, planState } from "../plan.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { updateWatch } from "./watch.mjs";
+import { upgradeState } from "./upgrade.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests } from "./permissions.mjs";
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
@@ -1092,6 +1093,8 @@ async function tickOnce(engine) {
     }
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
+  // Upgrade on restart (docs/architecture-v3 section 18): the first v3 tick upgrades the state directory once.
+  if (!engine.dryRun) result.upgraded = await step("upgrade", () => upgradeState(engine.dir, { now: started }), null);
   // Grants past their `until` are dropped like expired runtime entries.
   await step("grants-prune", () => engine.store?.pruneGrants?.() ?? [], []);
   // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.

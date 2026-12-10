@@ -9,6 +9,7 @@ import { DEFAULT_DOMAINS } from "./review.mjs";
 import { DEFAULT_CRITICAL_PATHS } from "../../shared/config-schema.mjs";
 import { resolveConfig } from "./config/resolve.mjs";
 import { ConfigStore } from "./config/store.mjs";
+import { upgradeProfiles } from "./config/upgrade.mjs";
 
 export const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // The repository config (workflow/spec/config.md): committed, shared by everyone and read by CI and the board. Each
@@ -341,6 +342,8 @@ export function loadConfig(root = repoRoot()) {
   const profile = activeProfile(root);
   if (!profile) throw Object.assign(new Error(NO_PROFILE), { code: "NO_PROFILE" });
   const store = configStore(root);
+  // Upgrade on restart: keys v3 removed (the lander role, the agent-creation gate) leave the local profiles first.
+  upgradeProfiles(store);
   const r = resolveConfig(store, { includeKit: false });
   const names = [files.example && EXAMPLE_PATH, `profile ${profile}`].filter(Boolean).join(" + ");
   if (r.errors.length) throw new Error(`${names} is invalid:\n- ${r.errors.join("\n- ")}`);

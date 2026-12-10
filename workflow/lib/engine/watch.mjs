@@ -13,6 +13,7 @@
 //   no-report     a role x provider x model whose runs over the last 7 days ended without a report (no_report, lost)
 //                 at least a third of the time, over at least 4 runs
 //   merged        a PR merged in the last hour (the overseer tells the maintainer)
+//   upgraded      the state was upgraded to v3 in the last day and something changed (upgrade.mjs; the overseer reports it)
 //
 // watch.json { v: 1, at, digest, facts: [{ key, kind, issue, pr, text, since }] }. `digest` changes only when the set of
 // facts changes, so the overseer's 30-minute check wakes it only when something is new (overseer.mjs).
@@ -112,6 +113,10 @@ export function computeWatch(engine, snap, now = engine.now()) {
 
   for (const e of readEvents(dir, { kind: "merged", since: new Date(now - HOUR).toISOString() })) {
     add({ key: `merged:${e.pr}:${e.sha}`, kind: "merged", issue: e.issue ?? null, pr: e.pr, text: `PR #${e.pr}${e.issue ? ` (#${e.issue})` : ""} was merged`, since: e.at ?? null });
+  }
+  for (const e of readEvents(dir, { kind: "upgrade", since: new Date(now - DAY).toISOString() }).filter((x) => x.changes?.length)) {
+    const what = e.changes.join("; ");
+    add({ key: `upgraded:v${e.to}:${e.at}`, kind: "upgraded", text: `APM upgraded its state to v${e.to}: ${what}`, since: e.at ?? null });
   }
   return facts;
 }

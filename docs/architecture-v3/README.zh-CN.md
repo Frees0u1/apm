@@ -360,48 +360,39 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 
 本方案落地后会过时的 issue：#224、#262、#229、#249 和 #250 的大部分、#272。
 
-## 18. 重启后迁移（待讨论）
+## 18. 重启后迁移
 
-不提供 `migrate` 命令。升级后引擎的第一个 tick 执行 `upgradeState()`：先读 `state.json` 中的版本，按条目幂等迁移，完成后由 overseer 汇报结果。
+不提供 `migrate` 命令。升级后重启引擎即可：加载配置时先清理本机 profile，引擎的第一个 tick 再升级状态目录（`state.json` 记 `{ v: 3 }`，之后跳过），变更列表作为 `upgraded` 事实进入 overseer 的 watch，由它汇报。规格见 `workflow/spec/engine.md` 的 "Upgrade on restart"。
 
 ### 18.1 本机现状（2026-12-10 盘点）
 
 | 状态 | Frees0u1-apm（与 paseo-apm 同一目录） | Frees0u1-job-manager |
 |---|---|---|
 | run 记录 | 258 个 | 20 个 |
-| 未结束的 lander run | 15 个（no_report 9、lost 4、failed 2），**全部已 routed** | 4 个 failed，已 routed |
-| 挂起的 run | implementer #154 一个（suspended，**没有 v3 绑定**） | 无 |
+| 未结束的 lander run | 15 个（no_report 9、lost 4、failed 2），全部已 routed；另有 1 个已 cancelled 但未 routed | 4 个 failed，已 routed |
+| 挂起的 run | implementer #154 一个（suspended，没有 v3 绑定） | 无 |
 | 未处理的决策 | 0 | 0 |
-| 队列 | 空 | 空 |
 | `merge-lock.json` | PR #260 的过期锁（12-08） | 空 |
-| v3 文件（`implementers/`、`reviews/`、`stalls.json`、`merges.json`、`watch.json`） | 无 | 无 |
+| profile | 6 个，其中 5 个含 lander 键；`permissions.yml` 有 3 条 lander 授权 | — |
 
-另外：状态根目录里有 17 个测试留下的目录（`local-apm-*`、`acme-widgets`、`octo-repo`），来自没有 v3 测试沙箱的旧版本测试；v3 的测试已不再写这里。
+另外：状态根目录里有测试留下的目录（`local-apm-*`、`acme-widgets`、`octo-repo`），来自没有测试沙箱的旧版本测试；v3 的测试已不再写这里。
 
-结论：需要迁移的东西很少。已 routed 的 lander run 不会被 v3 重新路由，不用动。
+### 18.2 做法（已实现）
 
-### 18.2 建议做法（`upgradeState()`，幂等）
+1. **配置**（`workflow/lib/config/upgrade.mjs`，每次加载配置时运行，幂等）：删除 v3 不再接受的 map 键（`lander` 角色和 `land` 策略：`dispatch.roles/capacity.lander`、`providers.<p>.roles.lander`、`providers.<p>.pools.<pool>.roles.lander`、`permissions.rules.lander`）和 `permissions.agentCreation`，以及 `permissions.yml` 里 lander 的授权。改动的文件旁留备份（`.bak-<时间>`），每处改动记 `profile.upgrade` 事件。删除会破坏文件时（别处仍引用的锚点）不动，报告出来由你手改。
+2. **lander run**：已 routed 的不动；未 routed 的标为 routed，未结束的同时改成 `cancelled`（"lander removed in v3"）。
+3. **implementer 绑定**：有未结束 implementer run（活跃或挂起）却没有绑定的 issue，用最新那个 run 的 agent、provider、model、thinking、worktree 建绑定，`since` 取 run 的准入时间，该 run 成为当前 turn。挂起的 run 原地等配额，恢复后继续；去掉 v2 的 profile-mismatch 暂停标记。#154 按此沿用挂起的 run。
+4. **已开 PR 但没有绑定的 issue**：不预先建绑定，下一个事件到来时按正常流程绑定。
+5. **决策**：已删除类别的未处理决策标 `dismissed`；仍有卡点的由 v3 重新开出。
+6. **文件清理**：删除 `merge-lock.json`；`awaiting_approval` 的 run 改回 `queued`。
+7. **汇报**：状态升级的变更（含第 1 步的 profile 清理）记一条 `upgrade` 事件，watch 据此出一个 `upgraded` 事实（保留一天），叫醒 overseer 汇报。没有任何变更（新仓库）时不出事实。
+8. **不动**：历史 run、events、GitHub 上的标签和评论。
+9. **测试残留目录**：不自动删，也不加 doctor 检查；由你手动清一次。
 
-1. **版本**：`state.json` 记 `{ v: 3 }`；已是 3 就跳过。
-2. **lander run**：已 routed 的不动。未 routed 的（本机没有）标 `cancelled`，备注 "lander removed in v3"；它的 agent 归档。
-3. **implementer 绑定**：对每个有未结束 implementer run 的 issue（本机只有 #154），用最新那个 run 的 agent、provider、model、worktree 建 `implementers/<issue>.json`，`since` 取 run 的 admitted 时间。挂起的 run 成为这个绑定的当前 turn，配额恢复后照常继续。agent 已不存在的，走第 5 节的恢复顺序（同模型替换）。
-4. **已开 PR 但没有绑定的 issue**：不预先建绑定；下一个事件（verifier fail、CI 红、你的评论）到来时按正常流程绑定。
-5. **决策**：已删除类别（agent-create、profile-mismatch、quota 选择、escalate）的未处理决策标 `superseded`；仍有卡点的由 v3 重新开出（本机为 0）。
-6. **文件清理**：删除 `merge-lock.json`；`awaiting_approval` 状态的 run 改回 `queued`（本机没有）。
-7. **计划准入**：已绑定或已有 PR 的 issue 不要求计划；评审要求取默认值（不派 reviewer）。
-8. **配置**：本机 profile 里已删除的键（`dispatch.capacity.lander`、`permissions.agentCreation` 等）删掉，并在 overseer 的第一次汇报里列出。
-9. **不动**：历史 run、events、GitHub 上的标签和评论。
-10. **测试残留目录**：不自动删；`apm-flow doctor` 列出状态根目录里没有对应仓库的目录，由你决定。
-
-### 18.3 需要你定的
-
-- 第 3 步对 #154：直接沿用挂起的 run（建议），还是取消后让 implementer 从 GitHub 状态重新开始？
-- 第 8 步：静默删掉旧配置键（建议，汇报里列出），还是先报 doctor 警告、由你手动删？
-- 第 10 步：是否需要 doctor 的这条检查，还是你手动清一次就够？
+在本机状态和 profile 的副本上试跑的结果：6 个 profile 全部通过 v3 校验；#154 绑定到挂起的 run 3983cb656d62；关闭 1 个未 routed 的 lander run；删除 PR #260 的过期锁；移除 3 条 lander 授权。因为 #154 已等配额超过 `quota.handoffAfter`，升级后引擎会照常记一个配额卡点，问你是否换模型。
 
 ## 19. 未决问题
 
 1. `review.criticalPaths` 的初始范围（建议：`workflow/lib/engine/**`、`workflow/lib/permissions.mjs`、`workflow/lib/rules.mjs`、`shared/config-schema.mjs`）。
 2. 第 11 节中各重试和轮数上限的初始值（建议：重试 2 次；verifier fail、ci-fix、sync-main 各 3 次；每个 issue 总轮数 15；配额挂起 6 小时后上报）。
 3. `dispatch.maxOpenIssues` 的默认值（建议：implementer 并发容量的 2 倍）。
-4. 重启后迁移（第 18 节）。
