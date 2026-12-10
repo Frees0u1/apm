@@ -53,7 +53,7 @@ import { brokerRequests } from "./permissions.mjs";
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
 import { alignMode, dispatchContinuation, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, OPEN_STATES, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
-import { beginTurn, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, readBinding, recordHandover, repinBinding, requeueTurn, settleHandover, stallBinding, TURN_KINDS } from "./implementers.mjs";
+import { activeBindings, beginTurn, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, readBinding, recordHandover, repinBinding, requeueTurn, settleHandover, stallBinding, TURN_KINDS } from "./implementers.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { ciState, failedChecks, isRateLimitError, readSnapshot, redChecks, snapshotGh } from "./snapshot.mjs";
 import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, writeJson } from "./store.mjs";
@@ -882,8 +882,8 @@ export async function promoteBacklog(engine, snap, filled = null) {
   const cap = capacityFor(engine.config, "implementer");
   const activeImpl = activeByRole(runs).implementer || 0;
   const admittedImpl = (filled?.admitted || []).filter((a) => a.job?.role === "implementer").length;
-  // A new issue also needs room under dispatch.maxOpenIssues (bound implementers, running or standby).
-  const free = Math.max(0, Math.min(cap - activeImpl, maxOpenIssuesFor(engine.config) - listBindings(engine.dir).length) - admittedImpl);
+  // A new issue also needs room under dispatch.maxOpenIssues (bindings in the active queue; waiting ones take none).
+  const free = Math.max(0, Math.min(cap - activeImpl, maxOpenIssuesFor(engine.config) - activeBindings(engine.dir, runs).length) - admittedImpl);
   if (free <= 0) return [];
 
   const held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));

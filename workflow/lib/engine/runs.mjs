@@ -163,9 +163,11 @@ export function updateRun(dir, run, patchOrFn, now = Date.now()) {
 // A handle names an agent on its backend.
 export const hasHandle = (b) => Boolean(b?.kind && b.agentId);
 
-// Active runs per role, the capacity count admit() uses.
+// Runs per role in the active queue, the capacity count admit() uses. A run that waits (`waiting`: on a permission
+// answer, or on a backend that cannot tell whether its session is alive) or is suspended for quota is in the wait
+// queue and takes no slot; it takes one again when it runs (#298).
 export function activeByRole(runs) {
   const out = {};
-  for (const r of runs) if (isActive(r)) out[r.role] = (out[r.role] || 0) + 1;
+  for (const r of runs) if (isActive(r) && r.state !== "waiting") out[r.role] = (out[r.role] || 0) + 1;
   return out;
 }

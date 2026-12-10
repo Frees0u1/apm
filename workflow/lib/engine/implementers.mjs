@@ -42,6 +42,25 @@ export const stallKey = (issue) => `implementer:${issue}`;
 export const readBinding = (dir, issue) => (issue ? readJson(fileOf(dir, issue), null) : null);
 export const listBindings = (dir) => readRecords(dir, IMPLEMENTERS).filter((b) => b.v === 1 && b.issue).sort((a, b) => a.issue - b.issue);
 
+// The active queue of bindings, which dispatch.maxOpenIssues counts (#298). A binding waits, and takes no slot, while
+// it is stalled, while its turn is suspended for quota, or while it has no turn and nothing in its inbox after a turn
+// that ended needing the maintainer or failing (or it never ran one in this engine). It is active again as soon as
+// it has work: an inbox event (the maintainer's reply) or a turn that starts. A standby session after a handover
+// (awaiting approval, verification or CI) stays active.
+const WAIT_OUTCOMES = ["needs-user", "failed", "lost", "no_report", "cancelled", "missing"];
+export function bindingWaits(b, runState = () => null) {
+  if (b.stall) return true;
+  if (b.turn) return runState(b.turn.run) === "suspended";
+  if (b.inbox?.length) return false;
+  const last = [...(b.history || [])].reverse().find((h) => h.what === "turn.end");
+  return !last || WAIT_OUTCOMES.includes(last.outcome);
+}
+// The issues whose binding is in the active queue. runs: the run registry (listRuns).
+export function activeBindings(dir, runs = []) {
+  const state = new Map(runs.map((r) => [r.run, r.state]));
+  return listBindings(dir).filter((b) => !bindingWaits(b, (run) => state.get(run) ?? null));
+}
+
 const emptyCounts = () => ({ turns: 0, revisions: 0, syncMain: 0, ciFix: {}, recoveries: 0 });
 export const newBinding = (issue, now = Date.now()) => ({
   v: 1, issue, pr: null, agent: null, provider: null, model: null, thinking: null, worktree: null, worktreeKey: null,
