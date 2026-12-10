@@ -101,7 +101,7 @@ export async function reconcile(engine, runs) {
           const { handoffFrom, ...turnJob } = job;
           const sent = prior ? await sendToBound(engine, r, turnJob, b, prior, backend) : null;
           if (sent === UNKNOWN) continue;
-          if (sent) {
+          if (sent && !sent.unusable) {
             out.push({ run: r.run, from: r.state, to: sent.state });
             continue;
           }
@@ -547,12 +547,12 @@ async function launchTurn(engine, job, decision, record, built, backend) {
   if (prior && !fresh) {
     const sent = await sendToBound(engine, record, job, b, prior, backend);
     if (sent === UNKNOWN) return updateRun(engine.dir, record.run, { ...provenance, startIntent: intent, note: "waiting: the backend cannot tell whether the bound session is alive" }, now);
-    if (sent) return sent;
-    // The bound session cannot take the turn (gone, or a permission mode that cannot be switched). A replacement is a
+    if (sent && !sent.unusable) return sent;
+    // The bound session cannot take the turn (sent.unusable says why, for the maintainer's card). A replacement is a
     // new agent: the engine starts none by itself. The turn goes back to the inbox and the issue stalls until the
     // maintainer answers `retry` (a replacement on the same model) or `fresh`; Hand off approves one too.
     if (!b?.replaceApproved) {
-      const reason = `its implementer session ${prior.agentId} cannot take the next turn (gone, or its permission mode cannot be switched)`;
+      const reason = `its implementer session cannot take the next turn: ${sent?.unusable ?? "it did not answer"}`;
       const ended = transition(engine.dir, record.run, "cancelled", { ...provenance, note: `waiting for the maintainer: ${reason}`, routed: { at: new Date(now).toISOString(), next: "stall", by: "engine" } }, now);
       requeueTurn(engine.dir, ended, reason, now);
       stallBinding(engine.dir, record.ref.issue, reason, now, { sessionGone: true });
@@ -574,19 +574,20 @@ function boundHandle(b, backend) {
 const lastTurnRun = (b, run) => [...(b?.history ?? [])].reverse().find((h) => h.what === "turn" && h.run !== run)?.run ?? null;
 
 // Step 1 of the recovery order: the turn goes to the bound session when it is alive and in (or switchable to) the run's
-// permission mode. Returns the run once sent (or waiting to be), null when the session cannot take it (gone, or a mode
-// that cannot be switched), or UNKNOWN when the backend's status failed.
+// permission mode. Returns the run once sent (or waiting to be), { unusable: why } when the session cannot take it, or
+// UNKNOWN when the backend's status failed.
 async function sendToBound(engine, record, job, b, prior, backend) {
-  let agent;
+  let live;
   try {
-    agent = await liveSession(engine, b, backend);
+    live = await liveSession(engine, b, backend);
   } catch {
     return UNKNOWN;
   }
+  const agent = live.agent ?? null;
   // The session takes the turn only in the run's permission mode: switched when the role policy changed; a mode that
   // cannot be switched makes it unusable, and the recovery order goes on with a replacement.
   const usable = agent && (await sessionModeMatches(backend, { ...record, backend: prior }, agent) || await alignMode(engine, backend, { ...record, backend: prior }));
-  if (!usable) return null;
+  if (!usable) return { unusable: live.why ?? "its permission mode could not be switched to the role's policy" };
   // Every turn runs under the role's policy as compiled now: the worktree's provider settings are written again before
   // the turn is sent, so a policy fix reaches a bound session without a new agent (#298). A policy that does not
   // compile fails the turn rather than send it under stale rules.
