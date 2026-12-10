@@ -147,3 +147,21 @@ test("gatherAdmitContext: counts registry runs only and reads pauses, holds and 
   fs.writeFileSync(store.runtimeFile, "{");
   assert.match(gatherAdmitContext(config, dir, { store, now, issue: null, openIssues: new Set() }).paused.all, /runtime entries unreadable/);
 });
+
+test("gatherAdmitContext: a live read takes GitHub's native blocked-by before the body's Depends on lines (#298)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-admit-deps-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const states = { 7: "open", 8: "closed" };
+  const gh = {
+    json: (...a) => {
+      if (/issues\/12\/dependencies\/blocked_by$/.test(a[1])) return [{ number: 7 }];
+      const m = /issues\/(\d+)$/.exec(a[1]);
+      if (Number(m?.[1]) === 12) return { number: 12, state: "open", body: "Depends on #8", labels: [] };
+      return m ? { number: Number(m[1]), state: states[m[1]] ?? "open" } : null;
+    },
+    issueItems: () => [],
+  };
+  const ctx = gatherAdmitContext(config, dir, { gh, job: { role: "implementer", issue: 12, phase: "implement", turn: true }, now: Date.now() });
+  assert.deepEqual([...ctx.openIssues], [7], "#7 blocks it natively; the body's #8 is not read");
+  assert.ok(admit({ role: "implementer", issue: 12, phase: "implement", turn: true }, ctx).reasons.some((r) => /depends on open #7/.test(r)));
+});

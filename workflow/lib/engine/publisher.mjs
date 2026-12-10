@@ -11,7 +11,8 @@
 //      a question goes back to PendingPick (the maintainer answered it, and the plan is the answer's result);
 //   2c. for a planner's split (a plan of the largest size), files the children the plan names (fileChildren): in the
 //      parent's state (PendingPick or Backlog: the maintainer approved the parent, so its split is approved too), with
-//      their Size, the parent's Priority/Area labels and `Depends on #<n>` lines (admission keeps the order), and
+//      their Size, the parent's Priority/Area labels, `Depends on #<n>` lines and GitHub's native sub-issue and
+//      "blocked by" relations (admission reads the native ones first and keeps the order), and
 //      writes the parent's tracker checklist. Re-publishing files no child twice;
 //   3b. for an implementer or planner report of `needs-user` or `failed`, moves its open issue to Blocked
 //      (states.md section 5) unless it is there already: a worker that stopped before claiming the issue left it in
@@ -43,6 +44,12 @@ function fileChildren(g, config, parent, number, children, state) {
   const nums = filedChildren(parent.body);
   let body = String(parent.body || "").replace(/\s+$/, "");
   const out = [];
+  // GitHub's REST relations take an issue's id, not its number.
+  const ids = new Map();
+  const idOf = (n) => {
+    if (!ids.has(n)) ids.set(n, g.json("api", `repos/{owner}/{repo}/issues/${n}`)?.id ?? null);
+    return ids.get(n);
+  };
   for (const c of children || []) {
     if (nums[c.key]) continue;
     const deps = c.dependsOn.map((d) => (typeof d === "number" ? d : nums[d])).filter(Boolean);
@@ -51,6 +58,22 @@ function fileChildren(g, config, parent, number, children, state) {
     const made = g.json("api", "-X", "POST", "repos/{owner}/{repo}/issues", "-f", `title=${c.title}`, "-f", `body=${text}`, ...labels.flatMap((l) => ["-f", `labels[]=${l}`]));
     if (!made?.number) throw new Error(`filing child ${c.key} of #${number} returned no issue`);
     nums[c.key] = made.number;
+    if (made.id) ids.set(made.number, made.id);
+    // The native relations (the board, GitHub's own views and admission read them first): a sub-issue of the parent,
+    // blocked by each dependency. Best effort: the body's lines above still carry both.
+    const relations = [];
+    try {
+      g.gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${number}/sub_issues`, "-F", `sub_issue_id=${idOf(made.number)}`);
+    } catch (e) {
+      relations.push(`sub-issue: ${String(e?.stderr || e?.message || e).split("\n")[0]}`);
+    }
+    for (const d of deps) {
+      try {
+        g.gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${made.number}/dependencies/blocked_by`, "-F", `issue_id=${idOf(d)}`);
+      } catch (e) {
+        relations.push(`blocked by #${d}: ${String(e?.stderr || e?.message || e).split("\n")[0]}`);
+      }
+    }
     if (c.type) {
       try {
         g.gh("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${made.number}`, "-f", `type=${c.type}`);
@@ -59,7 +82,7 @@ function fileChildren(g, config, parent, number, children, state) {
     if (!/^#{1,6} Children\s*$/m.test(body)) body += "\n\n## Children\n";
     body += `\n- [ ] #${made.number} ${c.title} <!-- apm:child ${c.key} -->`;
     g.gh("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${number}`, "-f", `body=${body}`);
-    out.push({ key: c.key, issue: made.number, state });
+    out.push({ key: c.key, issue: made.number, state, ...(relations.length ? { relationErrors: relations } : {}) });
   }
   return out;
 }

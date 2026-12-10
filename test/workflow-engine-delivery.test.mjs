@@ -561,11 +561,14 @@ test("publisher: a planner's split is filed by the engine in the parent's approv
       const f = Object.fromEntries(a.slice(4).filter((x) => x !== "-f").map((x) => [x.slice(0, x.indexOf("=")), x.slice(x.indexOf("=") + 1)]));
       const labels = a.slice(4).filter((x) => x.startsWith("labels[]=")).map((x) => x.slice(9));
       filed.push({ number: ++next, title: f.title, body: f.body, labels });
-      return { number: next };
+      return { number: next, id: 9000 + next };
     }
+    if (a[0] === "api" && /issues\/218$/.test(a[1])) return { number: 218, id: 9218 };
     return a[0] === "api" && /issues\/325$/.test(a[1]) ? parent : null;
   };
+  const relations = [];
   gh.gh = (...a) => {
+    if (a[2] === "POST" && /sub_issues|blocked_by/.test(a[3])) relations.push(`${a[3].replace("repos/{owner}/{repo}/issues/", "")} ${a[5]}`);
     if (a[2] === "PATCH" && /issues\/325$/.test(a[3])) parent.body = a[5].slice("body=".length);
     return "";
   };
@@ -579,6 +582,12 @@ test("publisher: a planner's split is filed by the engine in the parent's approv
   assert.deepEqual(filed[0].labels, ["PendingPick", "Size:M", "Priority:P2", "Area:Kit"]);
   assert.match(filed[1].body, /Part of #325\.\n\nDepends on #401$/);
   assert.match(filed[2].body, /Depends on #401\n\nDepends on #218$/);
+  // Native relations: each child a sub-issue of the parent, blocked by its dependencies (ids, not numbers).
+  assert.deepEqual(relations, [
+    "325/sub_issues sub_issue_id=9401",
+    "325/sub_issues sub_issue_id=9402", "402/dependencies/blocked_by issue_id=9401",
+    "325/sub_issues sub_issue_id=9403", "403/dependencies/blocked_by issue_id=9401", "403/dependencies/blocked_by issue_id=9218",
+  ]);
   assert.match(parent.body, /^Adopt ESLint\.\n\n## Children\n\n- \[ \] #401 Lint foundation <!-- apm:child A -->\n- \[ \] #402 .*\n- \[ \] #403 .*<!-- apm:child C -->$/);
   // Published again (a retry, or the same plan): nothing is filed twice.
   assert.deepEqual((await pub(run("p2"))).children, []);
@@ -587,4 +596,19 @@ test("publisher: a planner's split is filed by the engine in the parent's approv
   parent.body = "Adopt ESLint.";
   parent.labels = names(["Backlog", "Size:L"]);
   assert.deepEqual((await pub(run("p3"))).children.map((c) => c.state), ["Backlog", "Backlog", "Backlog"]);
+});
+
+test("dependencies: GitHub's native blocked-by comes first, the body's Depends on lines only without it (#298)", async () => {
+  const { issueDependencies, pickIssue } = await import("../workflow/lib/protocol.mjs");
+  const { normalizeIssue } = await import("../workflow/lib/engine/snapshot.mjs");
+  const P = "Depends on #(\\d+)";
+  assert.deepEqual(issueDependencies({ number: 5, body: "Depends on #3", blockedBy: [4, 5] }, P), [4], "native wins, without itself");
+  assert.deepEqual(issueDependencies({ number: 5, body: "Depends on #3\nDepends on #3", blockedBy: [] }, P), [3], "no native relation: the body");
+  assert.deepEqual(issueDependencies("Depends on #7", P), [7]);
+  // The snapshot carries the native relations.
+  const n = normalizeIssue({ number: 9, title: "t", body: "", labels: { nodes: [] }, comments: { totalCount: 0, nodes: [] }, blockedBy: { nodes: [{ number: 8 }] }, parent: { number: 1 } });
+  assert.deepEqual([n.blockedBy, n.parent], [[8], 1]);
+  // Picking: an issue blocked natively by an open issue waits, though its body names none.
+  const catalog = [{ name: "Priority:P1", group: "priority" }];
+  assert.equal(pickIssue([{ number: 9, body: "", labels: [], blockedBy: [8] }, { number: 10, body: "", labels: [] }], new Set([8]), P, catalog).number, 10);
 });

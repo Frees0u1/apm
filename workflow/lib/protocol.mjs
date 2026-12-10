@@ -87,10 +87,23 @@ const groupRank = (issue, catalog, group) => {
   return ranks.length ? Math.min(...ranks) : Infinity;
 };
 const priority = (issue, catalog) => groupRank(issue, catalog, "priority");
-const dependsOnOpen = (dependsPattern, openNumbers) => {
-  const re = new RegExp(dependsPattern, "gi");
-  return (issue) => [...(issue.body || "").matchAll(re)].some((m) => openNumbers.has(Number(m[1])));
-};
+// The issues an issue depends on: GitHub's native "blocked by" relation first (issue.blockedBy, numbers, from the
+// snapshot or the dependencies API), and only when it names none, the `Depends on #<n>` lines of the body
+// (dependsPattern). Without itself.
+export function issueDependencies(issue, dependsPattern, self = issue?.number ?? null) {
+  const native = Array.isArray(issue?.blockedBy) ? issue.blockedBy.filter((n) => Number.isInteger(n) && n > 0 && n !== self) : [];
+  if (native.length) return [...new Set(native)];
+  const body = typeof issue === "string" ? issue : issue?.body;
+  if (!body || !dependsPattern) return [];
+  let re;
+  try {
+    re = new RegExp(dependsPattern, "gi");
+  } catch {
+    return [];
+  }
+  return [...new Set([...String(body).matchAll(re)].map((m) => Number(m[1])).filter((n) => n > 0 && n !== self))];
+}
+const dependsOnOpen = (dependsPattern, openNumbers) => (issue) => issueDependencies(issue, dependsPattern).some((n) => openNumbers.has(n));
 
 // Highest priority first, then lowest number; issues that depend on a still-open issue wait.
 export function pickIssue(issues, openNumbers, dependsPattern, catalog) {

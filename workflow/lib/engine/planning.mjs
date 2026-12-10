@@ -41,7 +41,7 @@ export function planJobs(engine, snap, runsList = listRuns(engine.dir), queued =
   let room = capacityFor(config, "planner") - (activeByRole(runsList).planner || 0) - waiting.size;
   if (room <= 0) return [];
   const skip = (i) => hasManualLabel(i) || held.has(i.number) || deferred.has(i.number) || bound.has(i.number) || linked.has(i.number) || waiting.has(i.number) ||
-    dependenciesOf(i.body, config.dependsPattern, i.number).some((n) => open.has(n));
+    dependenciesOf(i, config.dependsPattern, i.number).some((n) => open.has(n));
 
   let rest = snap.issues.filter((i) => names(i).includes("PendingPick") && !skip(i));
   const order = [];
