@@ -137,8 +137,11 @@ test("engine host: with live webhooks routine ticks reuse the cached snapshot; a
   host.nudge("acme/a", { refreshGithub: true });
   await clock.advance(2_000);
   assert.deepEqual(calls.splice(0), ["acme/a:0"]); // webhook for a: forced refresh, b untouched
+  host.nudge("acme/a"); // the agent's turn ends right after the delivery: a plain nudge
+  await clock.advance(2_000);
+  assert.deepEqual(calls.splice(0), ["acme/a:600"]); // it does not use up the promised re-read
   await clock.advance(30_000);
-  assert.deepEqual(calls.splice(0).sort(), ["acme/a:0", "acme/b:600", "acme/c:0"]); // the routine tick after a nudge reads again, once
+  assert.deepEqual(calls.splice(0).sort(), ["acme/a:0", "acme/b:600", "acme/c:0"]); // the first tick 10 s after the delivery reads again, once
   await clock.advance(30_000);
   assert.deepEqual(calls.splice(0).sort(), ["acme/a:600", "acme/b:600", "acme/c:0"]);
   host.stop();

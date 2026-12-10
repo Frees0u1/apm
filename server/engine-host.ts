@@ -26,7 +26,7 @@ export type EngineHostDeps = {
   // How long requests of one repository coalesce before the broker runs (default 50 ms).
   brokerMs?: number;
   // When > 0 (this repository receives live webhook deliveries), its ticks reuse cached snapshot.json up to this age,
-  // except the nudged tick and the routine tick after it (a read that lagged behind the delivery is repeated once).
+  // except the nudged tick and the first tick RECHECK_MS or more after the delivery (a read that lagged behind it is repeated once).
   snapshotMaxAgeSec?: (repo: string) => number;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
@@ -41,6 +41,8 @@ export type RepoState = { repo: string; checkout: string | null; running: boolea
 
 export const DEFAULT_INTERVAL_MS = 30_000;
 // While the GitHub webhook listener is up, ticks reuse the cached snapshot for up to 10 min unless a delivery nudges a refresh.
+// A delivery also promises a second fresh read this long after it, for a read that lagged behind GitHub's own delivery.
+export const RECHECK_MS = 10_000;
 export const LIVE_SNAPSHOT_MAX_AGE_SEC = 10 * 60;
 
 export function createEngineHost(deps: EngineHostDeps) {
@@ -48,7 +50,7 @@ export function createEngineHost(deps: EngineHostDeps) {
   const syncMs = deps.syncMs ?? 60_000;
   const brokerMs = deps.brokerMs ?? 50;
   const brokering = new Map<string, { timer: unknown; again: boolean; running: boolean }>();
-  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: number; lastLoggedError: string | null; repeatCount: number }>();
+  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; recheckAt: number | null; lastLoggedError: string | null; repeatCount: number }>();
   let syncTimer: unknown = null;
   let stopped = true;
 
@@ -68,8 +70,12 @@ export function createEngineHost(deps: EngineHostDeps) {
       return;
     }
     r.running = true;
-    const forceRefresh = r.refresh > 0;
-    r.refresh = Math.max(0, r.refresh - 1);
+    // Fresh when a nudge asked for it, or when the re-read promised after a delivery is due (not just on whichever
+    // tick comes next: a turn-end nudge seconds after the delivery must not use it up).
+    const recheckDue = r.recheckAt !== null && deps.now() >= r.recheckAt;
+    const forceRefresh = r.refresh || recheckDue;
+    r.refresh = false;
+    if (recheckDue) r.recheckAt = null;
     let interval = DEFAULT_INTERVAL_MS;
     try {
       r.checkout = await deps.checkoutOf(repo);
@@ -125,7 +131,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     }
     for (const repo of list) {
       if (repos.has(repo)) continue;
-      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: 1, lastLoggedError: null as string | null, repeatCount: 0 };
+      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true, recheckAt: null, lastLoggedError: null as string | null, repeatCount: 0 };
       repos.set(repo, r);
       schedule(r, 0);
     }
@@ -146,12 +152,15 @@ export function createEngineHost(deps: EngineHostDeps) {
     },
     // A hint that something changed (a turn ended, an agent closed, a permission request, a webhook delivery): tick
     // soon, without waiting for the interval. Pass `repo` to nudge only one repository, and `refreshGithub: true` when
-    // GitHub itself changed so the next two ticks bypass the cached snapshot. A tick already running ticks again right after.
+    // GitHub itself changed so the next tick, and the first one RECHECK_MS later, bypass the cached snapshot. A tick already running ticks again right after.
     nudge(repo?: string, opts?: NudgeOptions) {
       const target = repo?.toLowerCase() ?? null;
       for (const r of repos.values()) {
         if (target && r.repo.toLowerCase() !== target) continue;
-        if (opts?.refreshGithub) r.refresh = 2;
+        if (opts?.refreshGithub) {
+          r.refresh = true;
+          r.recheckAt = deps.now() + RECHECK_MS;
+        }
         if (r.running) r.again = true;
         else if (r.nextAt === null || r.nextAt - deps.now() > nudgeMs) schedule(r, nudgeMs);
       }

@@ -543,7 +543,7 @@ test("closed work: GitHub saying closed stops a run and retires a binding at onc
   const asked = [];
   const engine = {
     dir, repo: "acme/widgets", config, now: () => clock,
-    gh: { json: (...args) => { const n = Number(args[1].split("/").at(-1)); asked.push(n); const a = answers.get(n); if (a instanceof Error) throw a; return a; } },
+    gh: { json: (...args) => { const n = Number(args[1].split("/").at(-1)); asked.push(n); const a = answers.get(n); if (a instanceof Error) throw a; return a && { number: n, repository_url: "https://api.github.com/repos/Acme/Widgets", ...a }; } },
   };
   const mk = (pr) => {
     const r = runs.newRun({ repo: "acme/widgets", issue: pr, pr, role: "verifier", phase: runs.ROLE_PHASE.verifier, startedBy: { kind: "engine" } }, clock);
@@ -551,7 +551,8 @@ test("closed work: GitHub saying closed stops a run and retires a binding at onc
     runs.createRun(dir, r, clock);
     return r.run;
   };
-  const closed = mk(11), open = mk(12), failed = mk(13);
+  const closed = mk(11), open = mk(12), failed = mk(13), moved = mk(14);
+  answers.set(14, { state: "open", repository_url: "https://api.github.com/repos/acme/elsewhere" }); // transferred: redirect answer
   answers.set(11, { state: "closed" });
   answers.set(12, { state: "open" });
   answers.set(13, new Error("HTTP 502"));
@@ -563,6 +564,7 @@ test("closed work: GitHub saying closed stops a run and retires a binding at onc
   assert.equal(runs.readRun(dir, open).goneAt ?? null, null);
   assert.equal(runs.readRun(dir, failed).state, "running");
   assert.ok(runs.readRun(dir, failed).goneAt); // a failed read falls back to the grace
+  assert.ok(runs.readRun(dir, moved).goneAt); // an answer about another repository is no answer: the grace applies
 });
 
 test("fill: a job queued before the snapshot whose PR has merged waits, then is dropped, and never starts (live acceptance)", async (t) => {

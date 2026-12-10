@@ -273,8 +273,10 @@ export async function enforceHardOff(engine) {
 async function targetClosed(engine, n) {
   if (!n || typeof engine.gh?.json !== "function") return null;
   try {
-    const state = (await engine.gh.json("api", `repos/{owner}/{repo}/issues/${n}`))?.state;
-    return state === "closed" ? true : state === "open" ? false : null;
+    const got = await engine.gh.json("api", `repos/{owner}/{repo}/issues/${n}`);
+    // Only an answer about this repository and number counts: a transferred issue redirects to its new repository.
+    if (!engine.repo || got?.number !== n || String(got.repository_url ?? "").toLowerCase().split("/repos/").at(-1) !== engine.repo.toLowerCase()) return null;
+    return got.state === "closed" ? true : got.state === "open" ? false : null;
   } catch {
     return null;
   }
