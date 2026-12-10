@@ -1,6 +1,6 @@
 # Engine: run registry, admission, signals, decisions, snapshot
 
-Status: architecture v2 (engine core, Paseo backend, launcher, engine host, delivery and publisher, permission broker). Design: [docs/architecture-v2/03](../../docs/architecture-v2/03-lifecycle-architecture.md) sections 3.2, 3.3 and 3.5. Code: [`workflow/lib/engine/`](../lib/engine/).
+Status: architecture v3 (engine core, Paseo backend, launcher, engine host, delivery and publisher, permission broker). Design: [docs/architecture-v3](../../docs/architecture-v3/README.zh-CN.md); the v2 design that these sections still build on: [docs/architecture-v2/03](../../docs/architecture-v2/03-lifecycle-architecture.md) sections 3.2, 3.3 and 3.5. Code: [`workflow/lib/engine/`](../lib/engine/).
 
 The engine is deterministic code with no LLM context. It owns the loop that today lives in the overseer's head: read state once per tick, decide by rule, start runs, collect their results and ask for a judgment only when a rule says so. The core has no Paseo import; backends are adapters behind one interface.
 
@@ -267,7 +267,7 @@ A backend (`engine/backend.mjs`) has `kind` and:
 
 Every agent carries the labels `apm.repo`, `apm.role`, `apm.run`, and `apm.issue` / `apm.pr` when set.
 
-Paseo is the only backend v2 implements. `memory` is an in-memory fake for tests and the acceptance scenarios. Any other way to run an agent (a detached CLI process, a subagent inside another host) would implement this interface; none does, and nothing in the engine refers to one.
+Paseo is the only backend the engine implements. `memory` is an in-memory fake for tests and the acceptance scenarios. Any other way to run an agent (a detached CLI process, a subagent inside another host) would implement this interface; none does, and nothing in the engine refers to one.
 
 ## Paseo backend
 
@@ -283,8 +283,8 @@ Paseo is the only backend v2 implements. `memory` is an in-memory fake for tests
 
 `engine/launcher.mjs`: `build(job, decision, run)` returns what `create()` gets.
 
-- **Prompt.** The role's work, the rule to run each command as its own shell call, and the report contract: end the last message with one `apm-report` block naming `run`, `role`, `issue` and `pr` and the role's statuses, the report schema ([report.schema.json](report.schema.json)) inline, the outbox path for a long report, not to post the report on GitHub or set verdict labels, and to skip any `apm-flow report post` step a skill gives. A role without a report envelope (`reviewer`, for now) gets no prompt: its start fails.
-  - Implementer: the apm-work-issue skill's `implement` or `revise` phase. Planner: section 4 of the apm-overseer skill. Verifier: the rules of `agents/apm-verifier.md`; the shared worktree may be behind the PR, so it pins the PR head first.
+- **Prompt.** The role's work, the rule to run each command as its own shell call, and the report contract: end the last message with one `apm-report` block naming `run`, `role`, `issue` and `pr` and the role's statuses, the report schema ([report.schema.json](report.schema.json)) inline, the outbox path for a long report, not to post the report on GitHub or set verdict labels, and to skip any `apm-flow report post` step a skill gives. Every role that can start (`implementer`, `planner`, `verifier`, `reviewer`) gets a prompt; the reviewer's is read-only, names its focus and files, and its report carries `head` and `findings`.
+  - Implementer: the apm-work-issue skill's `implement` or `revise` phase. Planner: the apm-plan-issue skill. Verifier: the rules of `agents/apm-verifier.md`; the shared worktree may be behind the PR, so it pins the PR head first.
   - There is no lander: the engine merges ([merge.md](merge.md)).
 - **Worktree.** Key `issue-<n>` (or `pr-<n>` for a PR without an issue). A PR is `{ mode: "checkout-pr", prNumber }`; an issue whose branch `<branchPrefix><n>` exists here or on origin is `{ mode: "checkout-branch", branch }`, otherwise `{ mode: "branch-off", newBranch }`.
 - **Names.** The agent's name puts the role first, because its workspace already names the issue: `Implementer`, `Implementer · revise`, `Implementer · attempt 2`, `Verifier`, `Planner`, `Overseer · <owner/name>`; a run with a PR but no issue adds `· PR #n`. Nothing reads the name: the facts are the `apm.*` labels. The **workspace** is one per issue, named `#<n> <the issue's title from the snapshot>` (`PR #<n> <title>` for a PR without an issue), and named again at every create, so a renamed issue renames it. Runs that belong to no issue (the overseer) share one workspace named `No issue` (`apm.worktree` key `no-issue`). A backend that can name a workspace gets `spec.workspaceTitle`; a failure to name it only costs the name.
@@ -357,7 +357,7 @@ One GraphQL query per page reads every open issue and PR: labels, issue type, th
 
 ## Upgrade on restart
 
-There is no migrate command. Upgrading APM and restarting the engine is enough:
+Moving from v2 to v3 needs no upgrade command: upgrading APM and restarting the engine is enough (`apm-flow migrate` remains only the one-time import from v1, above):
 
 - **Profiles.** Loading the config (`config/upgrade.mjs`) deletes from every local profile the keys v3 removed: map keys naming the lander role or its `land` policy (`dispatch.roles.lander`, `dispatch.capacity.lander`, `providers.<p>.roles.lander`, `providers.<p>.pools.<pool>.roles.lander`, `permissions.rules.lander`) and `permissions.agentCreation`, plus the lander's grants in `permissions.yml`. A changed file keeps a backup next to it (`<file>.bak-<time>`), and each change is a `profile.upgrade` event in the state log. A deletion that would break the file (an anchor other keys still use) is left for you, and reported.
 - **State.** The first v3 tick (`engine/upgrade.mjs`) upgrades the state directory once:
