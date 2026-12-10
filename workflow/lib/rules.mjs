@@ -179,6 +179,7 @@ const NAMED = {
   "gh-write": (u) => u.kind === "command" && u.cap === "gh-write",
   test: (u) => u.kind === "command" && u.cap === "test",
   "scratch-media": (u) => u.kind === "command" && !!u.scratch,
+  "local-command": (u) => u.kind === "command" && !!u.local,
   install: (u) => u.kind === "command" && u.cap === "install",
   "write worktree": (u) => u.kind === "edit" && !!u.inWorktree,
   "write outside-worktree": (u) => u.kind === "edit" && !u.inWorktree,
@@ -225,8 +226,8 @@ const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
 const deny = (...m) => m.map((match) => ({ match, decision: "deny" }));
 const READ = ["read-search", "git-read", "gh-read"];
 export const KIT_RULES = {
-  implementer: [...allow(...READ, "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
-  setup: [...allow(...READ, "write worktree", "scratch-media", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
+  implementer: [...allow(...READ, "write worktree", "scratch-media", "local-command", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
+  setup: [...allow(...READ, "write worktree", "scratch-media", "local-command", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
   verifier: [...allow(...READ, "git-pin-head", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent")],
   reviewer: [...allow(...READ), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent")],
   // The planner turns an issue into child issues: its writes to GitHub are allowed beyond its read policy (the provider's
