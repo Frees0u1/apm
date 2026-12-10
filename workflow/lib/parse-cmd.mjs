@@ -39,7 +39,8 @@ function lex(src) {
       if (i + 1 >= src.length) return null;
       if (src[i + 1] !== "\n") add(src[i + 1]);
       i++;
-    } else if (c === "`" || (c === "$" && src[i + 1] === "(")) {
+    } else if (c === "`" || (c === "$" && (src[i + 1] === "(" || src[i + 1] === "'" || src[i + 1] === '"'))) {
+      // `$'..'` and `$"..."` change what the quoted text becomes: no word built from them can be read as written.
       flags.sub = true;
       add(c);
     } else if (c === " " || c === "\t") {

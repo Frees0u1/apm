@@ -634,3 +634,13 @@ test("broker: npm pkg edits and a worktree-installed tool run through npx are lo
     assert.notEqual(askl("implementer", c).rule, "rule:local-command", c);
   }
 });
+
+test("broker: a literal `$` (a regex anchor) is not an expansion; variables, `$'..'` and `$\"..\"` still are (#298)", () => {
+  const wt = "/h/.paseo/worktrees/x/agent-issue-1";
+  const lctx = { worktree: wt, repo: "/r", home: "/h", defaultBranch: "main", binExists: (p) => p === `${wt}/node_modules/.bin/eslint` };
+  const askl = (command) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(command), ctx: lctx });
+  for (const c of ['grep -v "^$" test/a.ts', "grep -n 'x$' src/a.ts", 'npx eslint . 2>&1 | grep -v "^$" | head -40', "sed -i '' -e 's/ *$//' test/a.ts", 'rg "foo$" workflow/'])
+    assert.equal(askl(c).decision, "approve", c);
+  for (const c of ["cat $HOME/.ssh/id_rsa", "cat ${HOME}/x", "cat $'\\x2e\\x2e/etc/passwd'", "cat $'../../etc/passwd'", 'cat $"../../etc/passwd"', "sed -i '' s/a/b/ $1", "cat `echo /etc/passwd`", "cat ~/.ssh/id_rsa"])
+    assert.notEqual(askl(c).decision, "approve", c);
+});
