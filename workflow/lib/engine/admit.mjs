@@ -13,14 +13,21 @@ import { resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { toPaseo } from "./models.mjs";
 import { activeByRole, listRuns, ownsTarget, refOf, ROLE_PHASE, RUN_ROLES } from "./runs.mjs";
+import { listBindings } from "./implementers.mjs";
+import { isSplit, planState } from "../plan.mjs";
 
 // Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the implementer cap is
 // dispatch.maxImplementers and the other roles take these kit defaults.
-export const DEFAULT_CAPACITY = { planner: 2, verifier: 3, reviewer: 4, lander: 1, setup: 1 };
-// The roles that start work on an issue (dependencies and deferrals apply to them).
+export const DEFAULT_CAPACITY = { planner: 2, verifier: 3, reviewer: 4, setup: 1 };
+// The roles that start work on an issue (dependencies, deferrals and no-new-work drain apply to them).
 const STARTS_WORK = ["implementer", "planner"];
+// A new-issue start (not a turn of a bound implementer, a PR-attached run, or a continuation of in-flight work).
+export const isNewWork = (job) => STARTS_WORK.includes(job.role) && (job.phase ?? ROLE_PHASE[job.role]) === ROLE_PHASE[job.role] && !job.pr && !job.continuation && !job.turn;
 
+// Capacity counts runs only: for implementers, the ones running a turn. A bound implementer waiting for its next turn
+// takes no slot; dispatch.maxOpenIssues bounds how many issues hold a binding (default twice the implementer cap).
 export const capacityFor = (config, role) => config.dispatch?.capacity?.[role] ?? (role === "implementer" ? config.dispatch?.maxImplementers ?? 5 : DEFAULT_CAPACITY[role] ?? 1);
+export const maxOpenIssuesFor = (config) => config.dispatch?.maxOpenIssues ?? 2 * capacityFor(config, "implementer");
 
 // Checks the job's shape. Returns the problems (usage errors), empty when fine.
 export function jobProblems(job) {
@@ -29,7 +36,7 @@ export function jobProblems(job) {
   if (job.issue != null && !(job.issue > 0)) p.push("issue: a number");
   if (job.pr != null && !(job.pr > 0)) p.push("pr: a number");
   if (!job.issue && !job.pr && job.role !== "setup") p.push("an issue or a PR is required");
-  if (["lander", "verifier", "reviewer"].includes(job.role) && !job.pr) p.push(`the ${job.role} works on a PR: pr is required`);
+  if (["verifier", "reviewer"].includes(job.role) && !job.pr) p.push(`the ${job.role} works on a PR: pr is required`);
   return p;
 }
 
@@ -54,18 +61,24 @@ export function admit(job, ctx) {
   const role = job.role;
   const force = Boolean(job.force);
 
-  // 1. A dispatch-wide pause.
+  // 1. A dispatch-wide pause (or no-new-work drain for new issue starts).
   if (ctx.paused?.all) reasons.push(`paused: ${ctx.paused.all}`);
+  else if (ctx.paused?.noNew && isNewWork(job)) reasons.push(`paused (no new work): ${ctx.paused.noNew}`);
 
   // 2. One live run per role and target.
   const ref = refOf({ ref: { issue: job.issue ?? null, pr: job.pr ?? null } });
-  const dup = (ctx.activeRuns || []).find((r) => r.role === role && r.ref === ref && r.run !== job.resumeRun);
+  const dup = (ctx.activeRuns || []).find((r) => r.role === role && r.ref === ref && r.run !== job.resumeRun && (role !== "reviewer" || r.slot === (job.review?.slot ?? null)));
   if (dup) reasons.push(`already running: ${ref} ${role}${dup.run ? ` (run ${dup.run})` : ""}`);
 
   // 3. Capacity per role.
   const cap = ctx.capacity?.[role] ?? capacityFor(config, role);
   const busy = ctx.active?.[role] ?? 0;
   if (busy >= cap) reasons.push(`capacity: ${busy} of ${cap} ${role} slots busy`);
+  // 3b. Open issues: a new implementer binding only while fewer than dispatch.maxOpenIssues issues hold one.
+  if (role === "implementer" && isNewWork(job) && ctx.bound && !ctx.bound.has(job.issue)) {
+    const open = maxOpenIssuesFor(config);
+    if (ctx.bound.size >= open) reasons.push(`open issues: ${ctx.bound.size} of ${open} issues hold an implementer`);
+  }
 
   // 4. Dependencies, deferrals, holds.
   if (STARTS_WORK.includes(role) && job.issue) {
@@ -79,25 +92,31 @@ export function admit(job, ctx) {
     // Issues and PRs share one number sequence on GitHub, so a hold's number names one of them either way.
     if ([h.issue, h.pr].some((n) => n && (n === job.issue || n === job.pr))) reasons.push(`held: ${h.pr ? `PR #${h.pr}` : `#${h.issue}`} (${h.reason || "no reason"})`);
   }
+  // 4b. The plan gate (docs/architecture-v3 section 4): a new implementer starts only on the issue's valid plan, and
+  // never on a tracker (a plan of the largest size: its child issues are the work). A bound implementer's turns are
+  // not new work: its plan is frozen.
+  if (role === "implementer" && isNewWork(job)) {
+    if (!ctx.plan?.ok) reasons.push(`plan: ${ctx.plan?.reason ?? `#${job.issue} has no checked plan`}`);
+    else if (ctx.plan.split) reasons.push(`plan: #${job.issue} is planned ${ctx.plan.size}, a tracker: its child issues are the work`);
+  }
   if (!force) {
     if (hasManualLabel(ctx.issue)) reasons.push(`manual: #${ctx.issue.number ?? job.issue} is managed manually`);
     else if (hasManualLabel(ctx.pr)) reasons.push(`manual: #${ctx.pr.number ?? job.pr} is managed manually`);
   }
 
   // 5. Provider policy and availability: a provider pause (a rate-limit cooldown is one), and quota when the caller
-  // passes providerStatus. A named provider must be one the role allows (unless forced) and is never swapped; without
-  // one, the first available in the role's list wins. --force ignores quota, never a pause.
-  const allowed = role === "lander" && job.escalated
-    ? [...new Set([...roleProviders(config, "implementer"), ...roleProviders(config, "lander")])]
-    : roleProviders(config, role);
+  // passes providerStatus. A named provider must be one the role allows (unless forced, or pinned: a bound implementer
+  // keeps the model it started with, so a profile change affects new issues only) and is never swapped; without one,
+  // the first available in the role's list wins. --force ignores quota, never a pause.
+  const allowed = roleProviders(config, role);
   const pauseOf = (t) => ctx.paused?.providers?.[t] ?? ctx.paused?.providers?.[parseTarget(t).provider] ?? null;
   const statusOf = (t) => {
-    const status = ctx.providerStatus?.(t, { role, land: role === "lander", startWork: role === "implementer" && job.phase !== "revise" && !job.pr && !job.continuation });
+    const status = ctx.providerStatus?.(t, { role, startWork: role === "implementer" && isNewWork(job) });
     return force && !status?.hard ? { available: true } : status ?? { available: true };
   };
   let provider = null;
   if (job.provider) {
-    if (!allowed.includes(job.provider) && !force) reasons.push(`provider policy: ${job.provider} is not among ${role}'s providers (${allowed.join(", ")})`);
+    if (!allowed.includes(job.provider) && !force && !job.pinned) reasons.push(`provider policy: ${job.provider} is not among ${role}'s providers (${allowed.join(", ")})`);
     if (pauseOf(job.provider)) reasons.push(`paused: ${job.provider} (${pauseOf(job.provider)})`);
     const st = statusOf(job.provider);
     if (!st.available) reasons.push(`quota: ${job.provider} unavailable (${st.detail})`);
@@ -127,10 +146,6 @@ export function admit(job, ctx) {
         const choice = modelChoice(ctx.issue || {}, p, config.labels || [], job.effort ?? "");
         model = job.model ?? choice.model ?? "";
         thinking = choice.effort || "";
-      } else if (role === "lander" && job.escalated) {
-        const choice = modelChoice(ctx.issue || {}, p, config.labels || [], job.effort ?? "");
-        model = job.model ?? choice.model ?? "";
-        thinking = job.effort === null ? "" : (job.effort || choice.effort || "");
       } else {
         model = job.model ?? modelForRole(p, role);
         thinking = effortForRole(p, role, job.effort ?? "");
@@ -150,7 +165,7 @@ export function admit(job, ctx) {
 // reason }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts
 // (#139). An unreadable runtime.json refuses everything: a pause written there must never be skipped.
 export function runtimeGates(store, { issue = null } = {}) {
-  const out = { paused: { all: null, providers: {} }, held: [], deferred: new Map() };
+  const out = { paused: { all: null, noNew: null, providers: {} }, held: [], deferred: new Map() };
   if (!store) return out;
   let entries;
   try {
@@ -161,7 +176,10 @@ export function runtimeGates(store, { issue = null } = {}) {
   }
   const why = (e) => `${e.reason || "no reason"}${typeof e.until === "string" ? ` until ${e.until}` : ""}, by ${e.by}`;
   for (const e of entries) {
-    if (e.kind === "pause" && !e.provider) out.paused.all ??= why(e);
+    if (e.kind === "pause" && !e.provider) {
+      if (e.noNew) out.paused.noNew ??= why(e);
+      else out.paused.all ??= why(e);
+    }
     else if (e.kind === "pause") out.paused.providers[e.provider] ??= why(e);
     else if (e.kind === "hold") out.held.push({ issue: e.issue ?? null, pr: e.pr ?? null, reason: why(e) });
     else if (e.kind === "defer") {
@@ -174,10 +192,11 @@ export function runtimeGates(store, { issue = null } = {}) {
 
 // Everything admit() needs. config is the effective config, dir the state directory (run registry), store the
 // ConfigStore (runtime layer). opts: { gh, job, now, issue,
-// openIssues, providerStatus }.
+// openIssues, providerStatus }. ctx.plan is the plan gate's input (plan.mjs planState, plus `split`) for a new
+// implementer, null otherwise.
 export function gatherAdmitContext(config, dir, { store = null, gh = null, job = {}, now = Date.now(), issue = undefined, pr = undefined, openIssues = undefined, providerStatus = null } = {}) {
   const runs = listRuns(dir);
-  const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), run: r.run }));
+  const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), run: r.run, slot: r.review?.slot ?? null }));
   const active = activeByRole(runs);
   let prObj = pr;
   if (prObj === undefined && gh && job.pr) {
@@ -208,8 +227,20 @@ export function gatherAdmitContext(config, dir, { store = null, gh = null, job =
       }
     }
   }
+  // The plan gate's input, for a new implementer: the issue with its comments (the snapshot's items, else read live).
+  let plan = null;
+  if (job.role === "implementer" && isNewWork(job) && iss) {
+    let withItems = iss;
+    if (!Array.isArray(iss.items) && gh && job.issue) {
+      try {
+        withItems = { ...iss, number: iss.number ?? job.issue, items: gh.issueItems(job.issue) };
+      } catch {}
+    }
+    const st = planState({ ...withItems, number: withItems.number ?? job.issue }, config);
+    plan = st.ok ? { ...st, split: isSplit(st.plan, config) } : st;
+  }
   return {
-    config, now, runs, activeRuns, active,
+    config, now, runs, activeRuns, active, bound: new Set(listBindings(dir).map((b) => b.issue)), plan,
     ...runtimeGates(store, { issue: iss && job.issue ? { ...iss, number: iss.number ?? job.issue } : null }),
     issue: iss ?? null, pr: prObj ?? null, openIssues: open ?? null,
     providerStatus,

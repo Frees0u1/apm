@@ -1,0 +1,383 @@
+// The implementer binding (docs/architecture-v3 section 5): one implementer session per issue, the single writer of
+// its code from the first turn until the issue is merged or closed. Every follow-up (a verifier fail, a red CI, a
+// maintainer comment, a merge failure, reviewer findings) is an event in the issue's inbox; the engine sends the inbox
+// to the bound session as one turn at a time. A turn is one run in the registry (runs.mjs) on the bound agent.
+//
+//   implementers/<issue>.json
+//   { v: 1, issue, pr,
+//     agent: { kind, agentId, sessionKey, workspaceId?, run, provider, model } | null   the bound session (null until the
+//                                                                  first turn starts) and the model it runs on
+//     provider, model, thinking                                    pinned when the session is first created
+//     worktree, worktreeKey, since, lastHandoverHead, handoverPending, handovers,
+//     inbox: [event], turn: { run, kind, head, events, previousHandoverHead, at } | null,
+//     counts: { turns, revisions, syncMain, ciFix: { <head>: n }, recoveries },
+//     stall: { reason, at } | null, split: { at } | null, seen: [event key], history: [{ at, what, ... }] }
+//
+// event = { key, kind (TURN_KINDS), head (the PR head it is about, or null: never stale), source, text, at }
+//
+// Rules: one turn at a time (an event arriving while a turn runs waits for the next turn, merged with the others); an
+// event about a head that is no longer the PR's head is dropped; the model is pinned (a profile change affects new
+// issues only); every loop is bounded (LIMITS): past a budget the binding stalls, a recorded fact (stalls.mjs) that
+// the maintainer's next comment lifts.
+import fs from "node:fs";
+import path from "node:path";
+import { appendEvent, locked, readJson, readRecords, writeJson } from "./store.mjs";
+import { clearStall, recordStall } from "./stalls.mjs";
+import { readRun, transition } from "./runs.mjs";
+
+export const IMPLEMENTERS = "implementers";
+export const TURN_KINDS = ["implement", "review-fix", "revise", "ci-fix", "sync-main"];
+// A merged turn takes the kind of its most urgent event.
+const PRIORITY = ["sync-main", "ci-fix", "revise", "review-fix", "implement"];
+// Bounded loops (section 11.6): revisions after a verifier fail, CI fixes per head, merge syncs, turns per issue, and
+// automatic recoveries in a row (a turn whose session was lost or could not start is sent again).
+export const LIMITS = { turns: 15, revisions: 3, ciFixPerHead: 3, syncMain: 3, recoveries: 2 };
+const SEEN_MAX = 200;
+const HISTORY_MAX = 100;
+
+const fileOf = (dir, issue) => path.join(dir, IMPLEMENTERS, `${issue}.json`);
+const mutex = (issue) => `implementers.${issue}.lock`;
+export const stallKey = (issue) => `implementer:${issue}`;
+
+export const readBinding = (dir, issue) => (issue ? readJson(fileOf(dir, issue), null) : null);
+export const listBindings = (dir) => readRecords(dir, IMPLEMENTERS).filter((b) => b.v === 1 && b.issue).sort((a, b) => a.issue - b.issue);
+
+const emptyCounts = () => ({ turns: 0, revisions: 0, syncMain: 0, ciFix: {}, recoveries: 0 });
+export const newBinding = (issue, now = Date.now()) => ({
+  v: 1, issue, pr: null, agent: null, provider: null, model: null, thinking: null, worktree: null, worktreeKey: null,
+  since: new Date(now).toISOString(), lastHandoverHead: null, handovers: 0,
+  inbox: [], turn: null, counts: emptyCounts(), stall: null, seen: [], history: [],
+});
+
+// Edits a binding under its mutex: fn(binding) returns the next binding, or null to write nothing. A missing binding is
+// created only when fn returns one. Returns the binding as stored.
+export function editBinding(dir, issue, fn, now = Date.now()) {
+  return locked(dir, mutex(issue), () => {
+    const cur = readBinding(dir, issue);
+    const next = fn(structuredClone(cur ?? newBinding(issue, now)), cur);
+    if (!next) return cur;
+    fs.mkdirSync(path.join(dir, IMPLEMENTERS), { recursive: true });
+    writeJson(fileOf(dir, issue), next);
+    return next;
+  });
+}
+
+const remember = (b, what, now, extra = {}) => {
+  b.history = [...(b.history || []), { at: new Date(now).toISOString(), what, ...extra }].slice(-HISTORY_MAX);
+};
+
+// Adds an event to the issue's inbox (creating the binding when the issue has none yet). An event already waiting or
+// already handled (same key) is not added twice. A maintainer's event lifts a stall and starts the budgets over: the
+// maintainer has handled it. Returns { added, binding }.
+export function postEvent(dir, issue, event, now = Date.now()) {
+  let added = false;
+  const binding = editBinding(dir, issue, (b) => {
+    const key = event.key ?? `${event.kind}:${event.head ?? "-"}:${now}`;
+    if (b.inbox.some((e) => e.key === key) || (b.seen || []).includes(key) || b.turn?.events?.some((e) => e.key === key)) return null;
+    if (!TURN_KINDS.includes(event.kind)) throw new Error(`implementer event kind is one of ${TURN_KINDS.join(", ")}`);
+    added = true;
+    b.inbox.push({ key, kind: event.kind, head: event.head ?? null, source: event.source ?? "engine", text: event.text ?? "", at: new Date(now).toISOString() });
+    if (event.pr && !b.pr) b.pr = event.pr;
+    if (event.source === "maintainer" && b.stall) {
+      remember(b, "unstall", now, { by: "maintainer", reason: b.stall.reason });
+      b.stall = null;
+      b.counts = emptyCounts();
+      clearStall(dir, stallKey(issue), now, "maintainer event");
+    }
+    return b;
+  }, now);
+  if (added) appendEvent(dir, { kind: "implementer.event", issue, event: event.kind, key: binding.inbox.at(-1)?.key ?? null, source: event.source ?? "engine", head: event.head ?? null }, now);
+  return { added, binding };
+}
+
+// The source an implementer job's cause names: a maintainer signal, a verifier run, or the engine.
+const sourceOf = (job) => job.source ?? (String(job.cause ?? "").startsWith("signal:") || String(job.cause ?? "").startsWith("start") ? "maintainer" : "engine");
+
+// An implementer job made by routing, a maintainer signal or `apm-flow start` as an inbox event.
+export function eventFromJob(job) {
+  const kind = TURN_KINDS.includes(job.phase) ? job.phase : job.pr ? "revise" : "implement";
+  const source = sourceOf(job);
+  const text = job.text ?? (source === "maintainer"
+    ? (job.pr ? `The maintainer commented on PR #${job.pr}: address every open maintainer comment.` : `The maintainer answered on issue #${job.issue}: continue with that answer.`)
+    : `${kind} requested by ${job.cause ?? "the engine"}.`);
+  return { key: job.cause ? `${kind}:${job.cause}` : null, kind, head: job.head ?? null, source, text, pr: job.pr ?? null };
+}
+
+// The next turn from a binding's inbox against the PR's current head: { events, stale, kind } (events empty: nothing to
+// send). An event about another head is stale and dropped.
+export function planTurn(b, head) {
+  const stale = b.inbox.filter((e) => e.head && head && e.head !== head);
+  const events = b.inbox.filter((e) => !stale.includes(e));
+  const kind = PRIORITY.find((k) => events.some((e) => e.kind === k)) ?? null;
+  return { events, stale, kind };
+}
+
+// The budget a turn would overrun, or null (LIMITS).
+export function overBudget(b, { events, head }) {
+  const c = { ...emptyCounts(), ...(b.counts || {}) };
+  if (c.turns + 1 > LIMITS.turns) return `turn budget spent (${LIMITS.turns} turns on this issue)`;
+  if (events.some((e) => e.kind === "revise" && e.source === "verifier") && c.revisions + 1 > LIMITS.revisions) return `revision budget spent (${LIMITS.revisions} revisions after a verifier fail)`;
+  if (events.some((e) => e.kind === "ci-fix") && (c.ciFix[head ?? "-"] ?? 0) + 1 > LIMITS.ciFixPerHead) return `CI fix budget spent (${LIMITS.ciFixPerHead} fixes for head ${String(head).slice(0, 12)})`;
+  if (events.some((e) => e.kind === "sync-main") && c.syncMain + 1 > LIMITS.syncMain) return `merge sync budget spent (${LIMITS.syncMain} syncs with the default branch)`;
+  return null;
+}
+
+// Drops stale events from the inbox (they are remembered as seen, so a repeated signal does not bring them back).
+export function dropStale(dir, issue, keys, now = Date.now()) {
+  if (!keys.length) return null;
+  appendEvent(dir, { kind: "implementer.drop", issue, keys }, now);
+  return editBinding(dir, issue, (b) => {
+    b.inbox = b.inbox.filter((e) => !keys.includes(e.key));
+    b.seen = [...(b.seen || []), ...keys].slice(-SEEN_MAX);
+    return b;
+  }, now);
+}
+
+// The budgets a turn's events use (sign 1), or give back (sign -1: the turn is sent again, so it counts once).
+function countTurn(counts, events, head, sign) {
+  const c = { ...emptyCounts(), ...(counts || {}) };
+  const at = head ?? "-";
+  c.turns = Math.max(0, c.turns + sign);
+  if (events.some((e) => e.kind === "revise" && e.source === "verifier")) c.revisions = Math.max(0, c.revisions + sign);
+  if (events.some((e) => e.kind === "ci-fix")) c.ciFix = { ...c.ciFix, [at]: Math.max(0, (c.ciFix[at] ?? 0) + sign) };
+  if (events.some((e) => e.kind === "sync-main")) c.syncMain = Math.max(0, c.syncMain + sign);
+  return c;
+}
+
+// Records the intent of a turn before anything is sent: the run, its kind, head and events leave the inbox, and the
+// budgets count it. A turn that fails before its report goes back to the inbox (requeueTurn).
+export function beginTurn(dir, issue, { run, kind, head = null, events = [], pr = null }, now = Date.now()) {
+  return editBinding(dir, issue, (b) => {
+    const keys = events.map((e) => e.key);
+    b.inbox = b.inbox.filter((e) => !keys.includes(e.key));
+    b.seen = [...(b.seen || []), ...keys].slice(-SEEN_MAX);
+    if (pr && !b.pr) b.pr = pr;
+    b.counts = countTurn(b.counts, events, head, 1);
+    delete b.split;
+    b.turn = { run, kind, head, events, previousHandoverHead: b.lastHandoverHead ?? null, ...(b.handoverPending ? { handoverPending: true } : {}), at: new Date(now).toISOString() };
+    remember(b, "turn", now, { run, kind, head });
+    return b;
+  }, now);
+}
+
+// Ends the binding's turn when `run` is it. outcome: the run's report status or end state.
+export function endTurn(dir, issue, run, outcome, now = Date.now()) {
+  return editBinding(dir, issue, (b, cur) => {
+    if (!cur || b.turn?.run !== run) return null;
+    b.turn = null;
+    if (!["lost", "failed", "cancelled"].includes(outcome)) b.counts = { ...emptyCounts(), ...b.counts, recoveries: 0 };
+    remember(b, "turn.end", now, { run, outcome });
+    return b;
+  }, now);
+}
+
+// The turn of `run` could not finish (its session was lost, or it could not start): its events go back to the front of
+// the inbox, with the budgets they used, so the next turn sends them again through the recovery order and counts them
+// once. Past LIMITS.recoveries in a row, a stall.
+// A run that was not the binding's turn (an adopted or hand-made run) leaves an event of its phase instead.
+export function requeueTurn(dir, run, reason, now = Date.now()) {
+  const issue = run.ref?.issue;
+  if (!issue) return null;
+  let stalled = null;
+  const b = editBinding(dir, issue, (b) => {
+    const own = b.turn?.run === run.run;
+    // The turn's events are sent again: they give back the budgets they used, so a recovered turn counts once.
+    if (own) b.counts = countTurn(b.counts, b.turn.events, b.turn.head, -1);
+    const events = own ? b.turn.events : [{ key: `retry:${run.run}`, kind: TURN_KINDS.includes(run.phase) ? run.phase : run.ref?.pr ? "revise" : "implement", head: null, source: "engine", text: `Continue the ${run.phase ?? "implement"} work of run ${run.run}.`, at: new Date(now).toISOString() }];
+    const keys = events.map((e) => e.key);
+    b.inbox = [...events, ...b.inbox.filter((e) => !keys.includes(e.key))];
+    b.seen = (b.seen || []).filter((k) => !keys.includes(k));
+    if (own) b.turn = null;
+    if (run.ref?.pr && !b.pr) b.pr = run.ref.pr;
+    b.counts = { ...emptyCounts(), ...b.counts, recoveries: (b.counts?.recoveries ?? 0) + 1 };
+    remember(b, "turn.requeue", now, { run: run.run, reason });
+    if (b.counts.recoveries > LIMITS.recoveries && !b.stall) {
+      stalled = `the session could not be recovered ${b.counts.recoveries} times in a row (${reason})`;
+      b.stall = { reason: stalled, at: new Date(now).toISOString() };
+    }
+    return b;
+  }, now);
+  if (stalled) recordStall(dir, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, provider: b.provider ?? null, model: b.model ?? null, reason: stalled }, now);
+  return b;
+}
+
+// Binds a (new) session to the issue: the agent (with the provider and model it runs on), and on the first binding the
+// pinned provider, model and thinking. how: "create" (the first session), "fork" (a replacement carrying the
+// conversation) or "github" (a replacement that reads its context from GitHub).
+export function bindAgent(dir, issue, { agent, provider, model, thinking, worktree = null, worktreeKey = null, pr = null }, how, now = Date.now()) {
+  return editBinding(dir, issue, (b) => {
+    b.agent = { ...agent, provider: provider ?? null, model: model ?? null };
+    if (!b.provider) Object.assign(b, { provider: provider ?? null, model: model ?? null, thinking: thinking ?? null });
+    // A re-pin that named only the provider takes the model its first session resolved.
+    else if (b.provider === provider && b.model == null) Object.assign(b, { model: model ?? null, thinking: thinking ?? null });
+    if (worktree) b.worktree = worktree;
+    if (worktreeKey) b.worktreeKey = worktreeKey;
+    if (pr && !b.pr) b.pr = pr;
+    delete b.freshSession;
+    delete b.replaceApproved;
+    remember(b, "bind", now, { how, agentId: agent?.agentId ?? null });
+    return b;
+  }, now);
+}
+
+// The head the implementer handed over to the verifier: the start of the next incremental self-review. It comes from
+// the implementer's report (`head`); a report without one leaves the handover pending until the verifier reports the
+// head it checked (settleHandover), never a head guessed from an older snapshot.
+export function recordHandover(dir, issue, head, now = Date.now()) {
+  return editBinding(dir, issue, (b, cur) => {
+    if (!cur) return null;
+    if (head) b.lastHandoverHead = head;
+    b.handoverPending = !head;
+    b.handovers = (b.handovers ?? 0) + 1;
+    remember(b, "handover", now, { head: head ?? null });
+    return b;
+  }, now);
+}
+
+// The range the verifier checks the incremental self-review against: the latest handover head and the one before it
+// (null on the first handover, when the self-review covers the whole change).
+export function handoverRange(b) {
+  const heads = (b?.history || []).filter((h) => (h.what === "handover" || h.what === "handover.settled") && h.head).map((h) => h.head);
+  const current = b?.lastHandoverHead ?? heads.at(-1) ?? null;
+  const previous = [...heads].reverse().find((h) => h !== current) ?? null;
+  return { current, previous, handovers: b?.handovers ?? 0 };
+}
+
+// A verifier's report about the issue's PR: the head it checked settles a pending handover.
+export function settleHandover(dir, issue, head, now = Date.now()) {
+  if (!head || !readBinding(dir, issue)?.handoverPending) return null;
+  return editBinding(dir, issue, (b, cur) => {
+    if (!cur || !b.handoverPending) return null;
+    b.lastHandoverHead = head;
+    b.handoverPending = false;
+    remember(b, "handover.settled", now, { head });
+    return b;
+  }, now);
+}
+
+// Changes the issue's pinned provider, model and thinking: only on the maintainer's answer to an implementer-handoff
+// decision (recovery step 4, tick.mjs handoffDecision). The next turn goes to a replacement on the new model, carrying
+// the old conversation where the backend can fork it; without a model, the replacement's resolved model is pinned.
+export function repinBinding(dir, issue, { provider, model = null, thinking = null }, by, now = Date.now()) {
+  if (!provider) throw new Error("a re-pin names the provider");
+  const b = editBinding(dir, issue, (b, cur) => {
+    if (!cur) return null;
+    remember(b, "repin", now, { by, from: { provider: b.provider, model: b.model }, to: { provider, model } });
+    return Object.assign(b, { provider, model, thinking });
+  }, now);
+  if (b) appendEvent(dir, { kind: "implementer.repin", issue, by, provider, model }, now);
+  return b;
+}
+
+// The maintainer asked for a fresh session on the same model (a `fresh` answer): the next turn starts a new session that
+// reads the issue's state from GitHub instead of the bound conversation; the old agent is archived once the new one is
+// bound (bindAgent clears the flag). The stall is lifted and the budgets start over, as for a retry.
+export function freshSession(dir, issue, by, now = Date.now()) {
+  const b = editBinding(dir, issue, (b, cur) => {
+    if (!cur) return null;
+    b.freshSession = { by, at: new Date(now).toISOString() };
+    remember(b, "fresh", now, { by });
+    return b;
+  }, now);
+  if (b) unstallBinding(dir, issue, by, now);
+  return b;
+}
+
+// Moves the issue's implementer to `target`, on the maintainer's word only (an implementer-handoff answer, or Hand off
+// on a turn waiting for quota): a turn still waiting on quota gives way and its events go back to the inbox, the binding
+// is re-pinned, and the next turn goes to a session on `target` (carrying the old conversation where the backend can
+// fork it, else reading the issue's state on GitHub). Returns the binding, or null when the issue has none.
+export function moveImplementer(dir, issue, target, { by, why, pr = null }, now = Date.now()) {
+  const b = readBinding(dir, issue);
+  if (!b) return null;
+  const turn = b.turn ? readRun(dir, b.turn.run) : null;
+  if (turn?.state === "suspended") {
+    transition(dir, turn.run, "cancelled", { note: `moved to ${target}: ${why}`, routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
+    requeueTurn(dir, turn, `moved to ${target} by ${by}`, now);
+  }
+  repinBinding(dir, issue, { provider: target }, by, now);
+  approveReplacement(dir, issue, by, now);
+  postEvent(dir, issue, {
+    key: `move:${issue}@${new Date(now).toISOString()}`, kind: (pr ?? b.pr) ? "revise" : "implement", source: "maintainer", pr: pr ?? b.pr ?? null,
+    text: `The maintainer moved #${issue} to ${target}: continue the work from its current GitHub state.`,
+  }, now);
+  return readBinding(dir, issue);
+}
+
+// The implementer split the issue (report `split`): the parent becomes a tracker and gets no more turns, so the binding
+// is released (its session archived, stopClosedWork) once the issue has no open PR; a new turn before that keeps it.
+export function markSplit(dir, issue, pr = null, now = Date.now()) {
+  return editBinding(dir, issue, (b, cur) => {
+    if (!cur) return null;
+    b.split = { at: new Date(now).toISOString() };
+    if (pr && !b.pr) b.pr = pr;
+    remember(b, "split", now, { pr: pr ?? null });
+    return b;
+  }, now);
+}
+
+// Stalls the binding (no turn is sent until the maintainer's next event) and records the fact in stalls.json.
+// `ask: "implementer-handoff"`: only a model change ends this stall (stalled.mjs asks for one).
+export function stallBinding(dir, issue, reason, now = Date.now(), { ask = null, sessionGone = false } = {}) {
+  const b = editBinding(dir, issue, (b) => {
+    b.stall = { reason, at: new Date(now).toISOString() };
+    remember(b, "stall", now, { reason });
+    return b;
+  }, now);
+  recordStall(dir, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, provider: b.provider ?? null, model: b.model ?? null, reason, ask, ...(sessionGone ? { sessionGone: true } : {}) }, now);
+  return b;
+}
+
+// The maintainer approved a replacement session (a `retry` of a stall whose session is gone, or Hand off): the next
+// turn may start a new agent when the bound one cannot take it. bindAgent clears the approval.
+export function approveReplacement(dir, issue, by, now = Date.now()) {
+  return editBinding(dir, issue, (b, cur) => {
+    if (!cur) return null;
+    b.replaceApproved = { by, at: new Date(now).toISOString() };
+    remember(b, "replace.approved", now, { by });
+    return b;
+  }, now);
+}
+
+// Lifts the binding's stall on a `retry` answer to its stalled decision (stalled.mjs): the budgets start over, as on a
+// maintainer's event. Returns the binding, or null when it was not stalled.
+export function unstallBinding(dir, issue, by, now = Date.now()) {
+  const b = editBinding(dir, issue, (b, cur) => {
+    if (!cur || !b.stall) return null;
+    remember(b, "unstall", now, { by, reason: b.stall.reason });
+    b.stall = null;
+    b.counts = emptyCounts();
+    return b;
+  }, now);
+  clearStall(dir, stallKey(issue), now, `retry by ${by}`);
+  return b;
+}
+
+// Removes the binding of a merged or closed issue (its agent is archived by the caller).
+export function unbind(dir, issue, now = Date.now(), why = null) {
+  locked(dir, mutex(issue), () => fs.rmSync(fileOf(dir, issue), { force: true }));
+  clearStall(dir, stallKey(issue), now, why);
+  appendEvent(dir, { kind: "implementer.unbind", issue, ...(why ? { why } : {}) }, now);
+}
+
+const short = (sha) => (sha ? String(sha).slice(0, 12) : null);
+
+// What a turn's message says (the launcher puts it in the prompt): the current head, what to handle, and the head of the
+// previous handover, where the next incremental self-review starts.
+export function turnText(turn) {
+  if (!turn) return [];
+  const prev = turn.handoverPending
+    ? "not recorded (the head of your last apm:awaiting-approval)"
+    : turn.previousHandoverHead ?? "none (the first handover reviews the whole PR)";
+  return [
+    `## This turn: ${turn.kind}`,
+    "",
+    `Current head: ${turn.head ?? "no PR yet"}. Previous handover head: ${prev}.`,
+    "Start by reading the current GitHub state, even if you remember it: the plan, every open maintainer comment, the latest reviewer and verifier reports, CI, and the PR head. Another session may have worked on this issue before you.",
+    "",
+    "Handle:",
+    ...(turn.events || []).map((e) => `- [${e.source}${e.head ? `, head ${short(e.head)}` : ""}] ${e.text || e.kind}`),
+    "",
+    "When you hand back `awaiting-approval`, set `head` in your report to the full SHA of the PR head you handed over: the engine records it as this issue's handover head.",
+  ];
+}

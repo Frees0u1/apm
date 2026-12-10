@@ -18,10 +18,12 @@ export function memoryBackend({ kind = "memory" } = {}) {
     create(spec) {
       const existing = spec.idempotencyKey ? [...agents.values()].find((a) => a.idempotencyKey === spec.idempotencyKey) : null;
       if (existing) return existing.handle;
+      // The create() contract: confine the worktree before the agent starts, so its first turn is already confined.
+      if (typeof spec.preConfine === "function") spec.preConfine(spec.cwd ?? null);
       const agentId = `mem-${++seq}`;
       // One workspace per worktree key, as the Paseo backend reuses it.
       const handle = { kind, agentId, ...(spec.worktreeKey ? { workspaceId: `ws-${spec.worktreeKey}` } : {}) };
-      agents.set(agentId, { handle, spec, labels: { ...spec.labels }, idempotencyKey: spec.idempotencyKey ?? null, status: "running", pendingPermissions: 0, requests: [], archived: false, turns: [] });
+      agents.set(agentId, { handle, spec, labels: { ...spec.labels }, idempotencyKey: spec.idempotencyKey ?? null, status: "running", pendingPermissions: 0, requests: [], archived: false, turns: [], modeId: spec.mode ?? null });
       return handle;
     },
     list({ labels = {} } = {}) {
@@ -58,6 +60,15 @@ export function memoryBackend({ kind = "memory" } = {}) {
     archive(h) {
       const a = get(h);
       if (a) a.archived = true;
+    },
+    // The mode id for an APM permission mode: the memory backend uses the mode name itself.
+    sessionModeId(target, mode) {
+      return mode ?? null;
+    },
+    setMode(h, modeId) {
+      const a = get(h);
+      if (a) a.modeId = modeId;
+      return a ? view(a) : null;
     },
     forkContext(h) {
       const a = get(h);

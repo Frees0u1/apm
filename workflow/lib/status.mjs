@@ -48,7 +48,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
   const isManualIssue = (n) => manualIssues.has(n) || manualPrIssues.has(n);
   let defaultBranch;
   const prs = rawPrs
-    // A PR still labeled Working is the agent's (e.g. waiting for its CI gate), not yet the maintainer's to review.
+    // A PR still labeled Working is the agent's (e.g. being revised), not yet the maintainer's to review.
     .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, headBranch: pr.headRefName, baseBranch: pr.baseRefName, crossRepository: pr.isCrossRepository, reviewDecision: pr.reviewDecision, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working"), manual: hasManualLabel(pr) }))
     .filter((pr) => !pr.manual && !(pr.issue != null && manualIssues.has(pr.issue)))
     .filter((pr) => pr.issue || (pr.crossRepository === false && !pr.isDraft && !pr.working &&
@@ -60,7 +60,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
       const headAt = isMaintainer(pr.author, config.maintainers) ? gh.headAt(pr.number) : null;
       return { ...pr, signal: prSignal(items, { ...pr, headAt }, opts) };
     })
-    .filter((pr) => pr.issue || pr.signal?.action === "land");
+    .filter((pr) => pr.issue || pr.signal?.action === "approve");
   const prByIssue = new Map(prs.filter((p) => p.issue).map((p) => [p.issue, p]));
   const blocked = issues
     .filter((i) => names(i).includes("Blocked") && !isManualIssue(i.number))

@@ -23,13 +23,18 @@ test("broker: inside the policy approves, clearly forbidden denies with the rule
   assert.equal(view.decision, "pending");
   assert.equal(view.response, null);
   assert.equal(ask("implementer", bash("git push origin HEAD:agent/issue-1")).decision, "approve");
-  assert.equal(ask("implementer", bash("npm test -- --grep x")).rule, "rule:test");
+  // The implementer runs the local checks in its worktree; a reviewer or verifier is denied them, with the rule named.
+  for (const cmd of ["npm test", "npm test -- --grep x", "npm run typecheck", "node --test test/workflow-broker.test.mjs",
+    "node --experimental-strip-types --import ./test/setup.mjs --test test/*.test.ts test/*.test.mjs"]) assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  assert.deepEqual([ask("verifier", bash("npm test")).decision, ask("verifier", bash("npm test")).rule], ["deny", "policy:review/no-test"]);
+  assert.equal(ask("reviewer", bash("npm run typecheck")).decision, "deny");
   // A verifier editing files, an implementer merging: denied, with the rule and a deny response for Paseo.
   const v = ask("verifier", edit("/r/.worktrees/issue-1/a.js"));
   assert.deepEqual([v.decision, v.rule], ["deny", "rule:write worktree"]);
   assert.equal(v.response.behavior, "deny");
   assert.match(v.response.message, /rule rule:write worktree/);
-  assert.deepEqual([ask("implementer", bash("gh pr merge 5 --squash")).decision, ask("lander", bash("gh pr merge 5 --squash")).decision], ["deny", "approve"]);
+  // No role merges: only the engine process does (Tier 0).
+  for (const role of ["implementer", "verifier", "overseer", "setup"]) assert.deepEqual([ask(role, bash("gh pr merge 5 --squash")).decision, ask(role, bash("gh pr merge 5 --squash")).rule], ["deny", "invariant:merge-engine-only"], role);
   // An edit outside the worktree (the primary checkout, /etc) is denied by the kit rule.
   assert.deepEqual([ask("implementer", edit("/r/README.md")).decision, ask("implementer", edit("/r/README.md")).rule], ["deny", "rule:write outside-worktree"]);
   assert.equal(ask("implementer", edit("/etc/hosts")).decision, "deny");
@@ -40,18 +45,20 @@ test("broker: inside the policy approves, clearly forbidden denies with the rule
   assert.equal(ask("verifier", bash("gh api -X POST repos/{owner}/{repo}/issues/5/comments -f body=x")).decision, "deny");
   // Joined or hidden commands are never classified by their first command.
   assert.equal(ask("implementer", bash("git status && gh pr merge 5")).decision, "deny");
-  assert.equal(ask("lander", bash("git status && gh pr merge 5")).decision, "approve");
   assert.equal(ask("verifier", bash("git log | sh")).decision, "pending");
   // Questions and plan approvals are always left for the maintainer.
-  assert.equal(ask("lander", { id: "q", name: "AskUserQuestion", kind: "question", title: "Which?" }).decision, "pending");
+  assert.equal(ask("implementer", { id: "q", name: "AskUserQuestion", kind: "question", title: "Which?" }).decision, "pending");
 });
 
 test("broker: apm-flow commands follow the command manifest", () => {
-  assert.deepEqual(apmFlowCommand("apm-flow merge-lock acquire --pr 5"), ["merge-lock", "acquire"]);
+  assert.deepEqual(apmFlowCommand("apm-flow memory collect --pr 5"), ["memory", "collect"]);
   assert.deepEqual(apmFlowCommand("node bin/apm-flow.mjs pr-label 5 Working"), ["pr-label", null]);
   assert.equal(apmFlowCommand("npm test"), null);
-  assert.deepEqual([ask("lander", bash("apm-flow merge-lock acquire --pr 5")).decision, ask("lander", bash("apm-flow merge-lock acquire --pr 5")).rule], ["approve", "manifest:merge-lock acquire"]);
-  assert.deepEqual([ask("implementer", bash("apm-flow merge-lock acquire --pr 5")).decision, ask("implementer", bash("apm-flow merge-lock acquire --pr 5")).rule], ["deny", "manifest:merge-lock acquire"]);
+  assert.deepEqual([ask("overseer", bash("apm-flow memory collect --pr 5")).decision, ask("overseer", bash("apm-flow memory collect --pr 5")).rule], ["approve", "manifest:memory collect"]);
+  assert.deepEqual([ask("implementer", bash("apm-flow memory collect --pr 5")).decision, ask("implementer", bash("apm-flow memory collect --pr 5")).rule], ["deny", "manifest:memory collect"]);
+  // `apm-flow merge` is the engine's merge by hand: the maintainer's, never an agent's (Tier 0).
+  for (const role of ["implementer", "overseer"]) assert.equal(ask(role, bash("apm-flow merge 5")).rule, "invariant:merge-engine-only", role);
+  assert.equal(ask("overseer", bash("node bin/apm-flow.mjs merge 5")).rule, "invariant:merge-engine-only");
   assert.equal(ask("verifier", bash("apm-flow status --json")).decision, "approve");
   assert.equal(ask("overseer", bash("apm-flow profile use frugal")).decision, "deny");
   assert.equal(ask("verifier", bash("apm-flow frobnicate")).decision, "pending");
@@ -65,8 +72,8 @@ test("broker: a grant approves what it covers, for its role (or *) and provider;
   const d = ask("implementer", bash("npm view puppeteer version"), grants);
   assert.deepEqual([d.decision, d.rule, d.grant], ["approve", "grant:grant-1", "grant-1"]);
   assert.equal(ask("verifier", bash("npm view puppeteer version"), grants).decision, "pending");
-  // Merging is a Tier 0 invariant: no grant gives it to a role but the lander, whatever the provider.
-  assert.equal(ask("implementer", bash("gh pr merge 5"), grants).rule, "invariant:merge-lander-only");
+  // Merging is a Tier 0 invariant: no grant gives it to any role, whatever the provider.
+  assert.equal(ask("implementer", bash("gh pr merge 5"), grants).rule, "invariant:merge-engine-only");
   assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants, request: bash("gh pr merge 5"), ctx }).decision, "deny");
   const g3 = [{ id: "grant-3", role: "*", pattern: "npm publish *", by: "alice", at: "T", provider: "claude" }];
   assert.equal(ask("implementer", bash("npm publish x"), g3).decision, "pending");
@@ -232,16 +239,19 @@ test("broker: ~ is the home directory, and the repository's checks are tests (li
   assert.equal(d("implementer", "cat ~/.codebuddy/skills/apm-polish-pr/SKILL.md"), "approve");
   assert.equal(d("implementer", "cat ~/.config/apm/key.pem"), "deny");
   assert.equal(d("implementer", "cat ~root/.ssh/id_rsa"), "pending");
-  for (const cmd of ["npm run typecheck", "npm test", "npm run lint:skills", "npm run build"]) assert.equal(d("lander", cmd), "approve", cmd);
-  for (const cmd of ["npm run release", "npm run deploy", "npm publish"]) assert.notEqual(d("lander", cmd), "approve", cmd);
-  assert.equal(d("planner", "npm run typecheck"), "pending");
+  for (const cmd of ["npm run typecheck", "npm test", "npm run lint:skills", "npm run build"]) assert.equal(d("verifier", cmd), "deny", cmd);
+  for (const cmd of ["npm run release", "npm run deploy", "npm publish"]) assert.notEqual(d("implementer", cmd), "approve", cmd);
+  assert.equal(d("planner", "npm run typecheck"), "deny");
 });
 
 test("broker: a POSIX-aware parser judges each part of a line; quotes protect operators (design 7.2)", () => {
-  assert.equal(ask("lander", bash('apm-flow merge-lock acquire --pr 207; echo "exit=$?"')).decision, "approve");
-  const ok = ["npm run typecheck 2>&1 | tail -5", 'rg "a|b" src/', "GIT_EDITOR=true git rebase --continue",
+  assert.equal(ask("implementer", bash('apm-flow pr-label 207 Working; echo "exit=$?"')).decision, "approve");
+  const ok = ['rg "a|b" src/', "GIT_EDITOR=true git rebase --continue",
     "git -C /r/.worktrees/issue-1 status", "git --no-pager log -1", "gh pr comment 5 --body 'see `/approve` | x; $y'", "gh pr view 5 --json body | head -3 && git status"];
   for (const cmd of ok) assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  // A check piped into a read is the implementer's; for a role without test it poisons the whole line, however joined.
+  assert.equal(ask("implementer", bash("npm run typecheck 2>&1 | tail -5")).decision, "approve");
+  assert.equal(ask("verifier", bash("git status && npm run typecheck 2>&1 | tail -5")).decision, "deny");
   const no = ["git log | sh", "NODE_OPTIONS=--require=x npm test", "LD_PRELOAD=x git status", "git -c core.fsmonitor=x status", "git -C /etc status", "echo $(id)", "echo 'x", "(ls)", "cat {a,/etc/passwd}", "cat <<EOF\n$(id)\nEOF"];
   for (const cmd of no) assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
   // Strictest part wins: a deny beats a wait.
@@ -268,13 +278,64 @@ test("broker: every Paseo tool kind normalizes, and grants match them all (desig
 
 test("broker: Tier 0 invariants hold over grants and rules; configured rules sit above the kit's (design 7.1)", () => {
   const any = [{ id: "g", role: "*", pattern: "git push *", by: "a", at: "T" }, { id: "h", role: "*", pattern: "gh pr merge *", by: "a", at: "T" }];
-  for (const cmd of ["git push origin main", "git push origin HEAD:main", "git push --mirror", "git push origin +master", "git push origin --delete main"]) assert.equal(ask("lander", bash(cmd), any).rule, "invariant:push-default-branch", cmd);
-  assert.equal(ask("lander", bash("git push origin HEAD:agent/issue-1"), any).decision, "approve");
-  assert.equal(ask("implementer", bash("gh pr merge 5"), any).rule, "invariant:merge-lander-only");
+  for (const cmd of ["git push origin main", "git push origin HEAD:main", "git push --mirror", "git push origin +master", "git push origin --delete main"]) assert.equal(ask("implementer", bash(cmd), any).rule, "invariant:push-default-branch", cmd);
+  assert.equal(ask("implementer", bash("git push origin HEAD:agent/issue-1"), any).decision, "approve");
+  assert.equal(ask("implementer", bash("gh pr merge 5"), any).rule, "invariant:merge-engine-only");
+  assert.equal(ask("implementer", bash("gh api -X PUT repos/o/r/pulls/5/merge"), any).rule, "invariant:merge-engine-only");
   assert.equal(ask("planner", bash("cat .git/hooks/pre-commit")).rule, "invariant:credentials");
   const paseo = (tool) => ({ id: "m", name: `mcp_paseo_${tool}`, kind: "tool", input: {} });
   assert.equal(ask("implementer", paseo("respond_to_permission")).rule, "invariant:paseo-control");
-  assert.equal(ask("overseer", paseo("respond_to_permission")).decision, "pending");
+  assert.equal(ask("overseer", paseo("respond_to_permission")).rule, "invariant:paseo-control");
+  assert.equal(ask("overseer", paseo("create_agent")).rule, "invariant:paseo-control");
+  assert.equal(ask("overseer", bash("paseo agent list")).rule, "invariant:paseo-control");
+  assert.equal(ask("implementer", bash("cat ~/.paseo/config.json")).rule, "invariant:credentials");
+  assert.equal(ask("overseer", bash("apm-flow runtime allow foo")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("overseer", bash("apm-flow decide d-1 model-1")).rule, "invariant:maintainer-only-decision");
+  assert.equal(ask("overseer", bash("apm-flow decide d-1 wait")).rule, "invariant:maintainer-only-decision");
+  assert.notEqual(ask("overseer", bash("apm-flow decide d-1 retry")).rule, "invariant:maintainer-only-decision", "a stalled decision is the overseer's to answer");
+  assert.notEqual(ask("overseer", bash("apm-flow decide recommend d-1 model-1 --why quota")).rule, "invariant:maintainer-only-decision", "a recommendation answers nothing");
+  assert.equal(ask("implementer", bash("gh api -X DELETE repos/a/b/releases/1")).rule, "invariant:gh-admin-api");
+  // The engine closes a merged PR's issue; a draft becomes ready only by the maintainer.
+  for (const role of ["implementer", "planner", "overseer"]) assert.equal(ask(role, bash("gh issue close 12")).rule, "invariant:issue-close-engine-only", role);
+  for (const role of ["implementer", "planner"]) assert.equal(ask(role, bash("gh pr ready 5")).rule, "invariant:pr-ready-maintainer-only", role);
+  // Tier 0 sees through full paths: a pathed gh, paseo, apm-flow or git cannot merge, escalate, self-approve,
+  // or push to the default branch.
+  assert.equal(ask("implementer", bash("/usr/bin/gh pr merge 5")).rule, "invariant:merge-engine-only");
+  assert.equal(ask("overseer", bash("./bin/apm-flow.mjs decide d-1 model-2")).rule, "invariant:maintainer-only-decision");
+  assert.equal(ask("overseer", bash("/usr/local/bin/paseo agent create")).rule, "invariant:paseo-control");
+  assert.equal(ask("implementer", bash("/usr/bin/git push origin main")).rule, "invariant:push-default-branch");
+  // Mutating gh api cannot write secrets, trigger workflows, merge, or touch environments, deployments or keys.
+  for (const cmd of [
+    "gh api --method PUT repos/a/b/actions/secrets/TOKEN -f encrypted_value=x",
+    "gh api -X POST repos/a/b/merges -f base=main -f head=feature",
+    "gh api -X POST repos/a/b/actions/workflows/ci.yml/dispatches -f ref=main",
+    "gh api -X PUT repos/a/b/environments/prod -f wait_timer=5",
+    "gh api -X POST repos/a/b/deployments -f ref=main",
+    "gh api -X POST repos/a/b/keys -f key=ssh-rsa",
+  ]) assert.equal(ask("implementer", bash(cmd)).rule, "invariant:gh-admin-api", cmd);
+  assert.equal(ask("overseer", bash("apm-flow override add dispatch.maxImplementers 5")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("overseer", bash("apm-flow resume")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("overseer", bash("apm-flow engine cancel r1")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("overseer", bash("apm-flow permissions run g1")).rule, "invariant:privilege-escalation");
+  assert.notEqual(ask("overseer", bash("apm-flow override ls")).rule, "invariant:privilege-escalation");
+  assert.notEqual(ask("overseer", bash("apm-flow override list")).rule, "invariant:privilege-escalation");
+  // sub_agent and nested provider CLI spawn-agent: ask for implementer/setup, deny for others, exempt from unattended-allow.
+  const sub = { id: "s1", name: "Agent", kind: "tool", input: { description: "review" } };
+  assert.equal(ask("implementer", sub).decision, "pending");
+  assert.equal(ask("verifier", sub).decision, "deny");
+  assert.equal(ask("implementer", bash("claude -p hi")).decision, "pending");
+  assert.equal(ask("overseer", bash("codex exec hi")).decision, "deny");
+  assert.equal(ask("implementer", bash("muse exec hi")).decision, "pending");
+  assert.equal(ask("verifier", bash("muse exec hi")).decision, "deny");
+  assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: sub, ctx: { ...ctx, unattended: true } }).decision, "pending");
+  assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash("claude -p hi"), ctx: { ...ctx, unattended: true } }).decision, "pending");
+  // Package-runner spawns are still spawns: asked for a role that may, denied for one that may not, and never
+  // auto-approved while unattended-allow is on.
+  for (const cmd of ["bunx claude -p hi", "pnpm dlx claude -p hi", "yarn dlx claude -p hi", "npx -y claude -p hi", "pnpm dlx -y codex exec hi"]) {
+    assert.equal(ask("implementer", bash(cmd)).decision, "pending", cmd);
+    assert.equal(ask("verifier", bash(cmd)).decision, "deny", cmd);
+    assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(cmd), ctx: { ...ctx, unattended: true } }).decision, "pending", cmd);
+  }
   // A configured rule widens (npm view) or tightens (git-push) a kit rule without dropping the rest.
   const withRules = (role, rules, cmd) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...ctx, rules } });
   assert.equal(withRules("implementer", [{ match: "command npm view *", decision: "allow" }], "npm view react version").decision, "approve");
@@ -284,8 +345,10 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   // The verifier pins the PR head; the implementer's fetch is still a plain git command.
   for (const cmd of ["git fetch origin", "git checkout --detach 1a2b3c4"]) assert.equal(ask("verifier", bash(cmd)).rule, "rule:git-pin-head", cmd);
   assert.equal(ask("verifier", bash("git checkout main")).decision, "deny");
-  // Single-file test runs, and scratch media under <worktree>/.apm/tmp.
+  // Single-file test runs are checks like the suite (the implementer's, never a reviewer's); scratch media under
+  // <worktree>/.apm/tmp stays free.
   assert.equal(ask("implementer", bash("node --test test/workflow-broker.test.mjs")).decision, "approve");
+  assert.equal(ask("reviewer", bash("node --test test/workflow-broker.test.mjs")).decision, "deny");
   assert.notEqual(ask("implementer", bash("node -e 'process.exit()'")).decision, "approve");
   for (const cmd of ["mkdir -p .apm/tmp/shots", "cp a.png .apm/tmp/a.png", "rm -rf .apm/tmp/shots"]) assert.equal(ask("implementer", bash(cmd)).rule, "rule:scratch-media", cmd);
   assert.notEqual(ask("implementer", bash("rm -rf src")).decision, "approve");
@@ -344,7 +407,9 @@ test("confine: a run's compiled policy lands in its worktree as the provider's l
   const s = JSON.parse(fs.readFileSync(r.file, "utf8"));
   assert.equal(s.theme, "x");
   // Other keys stay; the allow list is the role's own, so a rule left by a previous run does not survive.
-  assert.ok(s.permissions.allow.includes("Bash(npm test:*)") && !s.permissions.allow.includes("Bash(ls:*)"));
+  // The implement policy includes test, so the suite and the typecheck are in the compiled allow list.
+  assert.ok(s.permissions.allow.includes("Bash(npm test:*)") && s.permissions.allow.includes("Bash(npm run typecheck:*)") && !s.permissions.allow.includes("Bash(ls:*)"));
+  assert.ok(s.permissions.allow.includes("Bash(git push:*)"));
   // Tier 0 and the role's missing capabilities are deny rules of the provider itself.
   for (const rule of ["Bash(git push origin main:*)", "Bash(git push --mirror:*)", "Bash(gh pr merge:*)", "Read(~/.config/apm/**)"]) assert.ok(s.permissions.deny.includes(rule), rule);
   assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }), "");
@@ -368,7 +433,7 @@ test("permissions explain and replay: the same decision as the broker, tier and 
   assert.deepEqual([rg.decision, rg.tier, rg.rule], ["allow", "tier-2 (kit default)", "rule:read-search"]);
   assert.match(formatExplain(rg), /^decision: {3}allow\ntier: {7}tier-2/);
   const merge = explain({ ...base, role: "verifier", command: "gh pr merge 137 --squash" });
-  assert.deepEqual([merge.decision, merge.tier, merge.rule], ["deny", "tier-0 (hard invariant)", "invariant:merge-lander-only"]);
+  assert.deepEqual([merge.decision, merge.tier, merge.rule], ["deny", "tier-0 (hard invariant)", "invariant:merge-engine-only"]);
   const view = explain({ ...base, command: "npm view puppeteer version" });
   assert.deepEqual([view.decision, view.rule], ["ask", "unknown"]);
   assert.match(view.hint, /command npm view \*/);
@@ -415,9 +480,32 @@ test("scratch: .apm/ (tmp and outbox) is free to write, sips reads image propert
 test("Tier 0 sees through path spelling and wrappers: //, globs, env/command/sh -c, gh -R", () => {
   for (const cmd of ["cat ~/.config//apm/key", "cat ~/.config/./apm/key", "cat .git//hooks/x", "cat ~/.config/ap*/key", "head -c 9 ~/.paseo/local-cred*", "cat ~/.config/a?m/key"]) assert.equal(ask("implementer", bash(cmd)).rule, "invariant:credentials", cmd);
   for (const cmd of ["env git push origin main", "command git push origin main", "sh -c 'git push origin main'", "env FOO=1 git push origin HEAD:main"]) assert.equal(ask("implementer", bash(cmd)).rule, "invariant:push-default-branch", cmd);
-  assert.equal(ask("implementer", bash("gh -R o/r pr merge 5")).rule, "invariant:merge-lander-only");
+  assert.equal(ask("implementer", bash("gh -R o/r pr merge 5")).rule, "invariant:merge-engine-only");
   assert.equal(ask("implementer", bash("ls src/*.mjs")).decision, "approve");
   assert.equal(ask("implementer", bash("env git push origin HEAD")).decision !== "deny", true);
+});
+
+test("Tier 0 sees through ignoring wrappers: timeout/nice/eval/xargs cannot hide control, escalation or a spawn", () => {
+  for (const cmd of [
+    "timeout 10 paseo agent list",
+    "nice apm-flow permissions grant --role implementer --pattern *",
+    "eval apm-flow runtime allow foo",
+    "$(which apm-flow) permissions grant --role implementer --pattern *",
+    "nice apm-flow engine cancel r1",
+    "eval apm-flow permissions run g1",
+    "$(which apm-flow) override add dispatch.maxImplementers 5",
+    "xargs apm-flow decide d-1 approve-create-agent",
+    "timeout 10 gh api -X DELETE /repos/o/r/releases/1",
+  ]) assert.equal(ask("implementer", bash(cmd)).decision, "deny", cmd);
+  // A wrapped provider CLI is still a spawn: asked for a role that may, denied for one that may not, and never
+  // auto-approved when nobody is watching.
+  for (const cmd of ["timeout 10 claude -p hi", "nice -n 10 codex exec hi", "eval claude -p hi", "xargs -0 claude -p hi"]) {
+    assert.equal(ask("implementer", bash(cmd)).decision, "pending", cmd);
+    assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(cmd), ctx: { ...ctx, unattended: true } }).decision, "pending", cmd);
+    assert.equal(ask("verifier", bash(cmd)).decision, "deny", cmd);
+  }
+  // A substitution names the provider only inside an unreadable line; a role that denies spawning still denies it.
+  assert.equal(ask("verifier", bash("$(which claude) -p hi")).decision, "deny");
 });
 
 test("round-two fixes: &> writes a file, the repo's own default branch, unreadable lines, the provider settings file", () => {
@@ -433,5 +521,5 @@ test("round-two fixes: &> writes a file, the repo's own default branch, unreadab
 });
 
 test("Tier 0 text scan is for unreadable and wrapped lines only: a PR body that mentions a merge is not a merge", () => {
-  for (const cmd of ['gh pr create --title x --body "lander-only: gh pr merge. never git push origin main $(date)"', 'echo "run gh pr merge later" > .apm/tmp/note.txt', 'git commit -m "$(echo fix) push main"']) assert.notEqual(ask("implementer", bash(cmd)).decision, "deny", cmd);
+  for (const cmd of ['gh pr create --title x --body "engine-only: gh pr merge. never git push origin main $(date)"', 'echo "run gh pr merge later" > .apm/tmp/note.txt', 'git commit -m "$(echo fix) push main"']) assert.notEqual(ask("implementer", bash(cmd)).decision, "deny", cmd);
 });

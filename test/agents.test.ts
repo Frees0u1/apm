@@ -7,7 +7,7 @@ import {
   ADJECTIVES, AGENT_COLORS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, issueCardAgents, itemAgents, namesFor, profileAction, runsLedger, providerOf, rowLabel, SURNAMES, visibleAgents,
   type PaseoAgentInfo,
 } from "../shared/agents.ts";
-import { agentsOf, mergeLocksOf, overseerAgent, repoAgents, stateDirOf } from "../server/agents.ts";
+import { agentsOf, engineRecordsOf, overseerAgent, repoAgents, stateDirOf } from "../server/agents.ts";
 
 test("names: 64 x 64 Docker-style words, stable for an id, _2 on a clash", () => {
   assert.equal(ADJECTIVES.length, 64);
@@ -28,7 +28,7 @@ test("providers: pools are cut at the colon, anything else is other", () => {
   assert.equal(providerOf("agy:gemini"), "agy");
   assert.equal(providerOf("agy:claude-gpt"), "agy");
   assert.equal(providerOf("Codex"), "codex");
-  for (const p of ["codebuddy", "opencode", "gemini"]) assert.equal(providerOf(p), p);
+  for (const p of ["codebuddy", "opencode", "gemini", "muse"]) assert.equal(providerOf(p), p);
   assert.equal(providerOf("cursor"), "other");
   assert.equal(providerOf(null), "other");
 });
@@ -50,7 +50,7 @@ const run = (issue: number | null, role: string, agentId: string | null, state: 
 const RUNS = [
   run(28, "implementer", "a1", "recorded", "2026-12-04T10:00:00Z", "agy:gemini"),
   run(28, "verifier", "v1", "running", "2026-12-04T12:00:00Z", "claude", 30),
-  run(28, "reviewer", "r1", "recorded", "2026-12-04T12:00:00Z"), // not a board role
+  run(28, "lander", "r1", "recorded", "2026-12-04T12:00:00Z"), // not a board role (v2's lander)
   run(null, "verifier", "v9", "published", "2026-12-04T12:00:00Z", null, 30), // a PR without an issue
   run(null, "setup", "s1", "recorded", "2026-12-04T12:00:00Z"),
   run(29, "planner", "p1", "waiting", "2026-12-04T09:00:00Z"),
@@ -93,7 +93,7 @@ test("card: Paseo snapshots win, labelled agents join, rings first, overseer as 
     ["pl", snap("pl", { requiresAttention: true, attentionReason: "permission", labels: { "apm.repo": "acme/widgets", "apm.issue": "28", "apm.role": "planner" } })],
     ["other", snap("other", { labels: { "apm.repo": "acme/widgets", "apm.issue": "29", "apm.role": "lander" } })],
     // The same number in another repository is not this card's.
-    ["elsewhere", snap("elsewhere", { labels: { "apm.repo": "acme/api", "apm.issue": "28", "apm.role": "lander" } })],
+    ["elsewhere", snap("elsewhere", { labels: { "apm.repo": "acme/api", "apm.issue": "28", "apm.role": "merger" } })],
     ["ov", snap("ov")],
   ]);
   const list = cardAgents({ repo: "Acme/Widgets", number: 28, ledger, snapshots, overseer: "ov" });
@@ -138,7 +138,7 @@ test("card: a clash suffix stays with its agent when statuses change; an errored
   const nameOf = (list: ReturnType<typeof at>, id: string) => list.find((a) => a.id === id)!.name;
   assert.equal(nameOf(at("idle", "running"), x), nameOf(at("running", "idle"), x));
   assert.notEqual(nameOf(at("idle", "running"), x), nameOf(at("idle", "running"), y));
-  const err = cardAgents({ repo: "a/b", number: 1, overseer: null, ledger: [{ id: "e", role: "lander", status: "idle", since: null, provider: null }], snapshots: new Map([["e", snap("e", { status: "error" })]]) });
+  const err = cardAgents({ repo: "a/b", number: 1, overseer: null, ledger: [{ id: "e", role: "reviewer", status: "idle", since: null, provider: null }], snapshots: new Map([["e", snap("e", { status: "error" })]]) });
   assert.equal(err[0].status, "attention");
 });
 
@@ -249,18 +249,23 @@ test("profileAction: own conversation, the overseer's, or nothing", () => {
   assert.equal(profileAction({ open: "self" }, false).kind, "none");
 });
 
-test("mergeLocksOf reads the repository's merge-lock.json (one lock per base) from its state directory", () => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-lock-"));
+test("engineRecordsOf reads the implementer bindings, reviewer records and stalls from the state directory", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-records-"));
   try {
-    assert.deepEqual(mergeLocksOf("acme/widgets", base), []);
-    fs.mkdirSync(path.join(base, "acme-widgets"));
-    assert.deepEqual(mergeLocksOf("acme/widgets", base), []);
-    const lock = { pr: 5, base: "main", host: "h", since: "T", seen: "T" };
-    fs.writeFileSync(path.join(base, "acme-widgets", "merge-lock.json"), JSON.stringify({ v: 2, locks: { main: lock } }));
-    assert.deepEqual(mergeLocksOf("Acme/Widgets", base), [lock]);
-    fs.writeFileSync(path.join(base, "acme-widgets", "merge-lock.json"), "{");
-    assert.deepEqual(mergeLocksOf("acme/widgets", base), []);
+    assert.deepEqual(engineRecordsOf("acme/widgets", base), { bindings: new Map(), reviews: new Map(), stalls: [] });
+    const dir = path.join(base, "acme-widgets");
+    fs.mkdirSync(path.join(dir, "implementers"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "reviews"));
+    fs.writeFileSync(path.join(dir, "implementers", "12.json"), JSON.stringify({ v: 1, issue: 12, handovers: 1 }));
+    fs.writeFileSync(path.join(dir, "implementers", "13.json"), "{");
+    fs.writeFileSync(path.join(dir, "reviews", "pr-30.json"), JSON.stringify({ v: 1, pr: 30, planned: 1, slots: [] }));
+    fs.writeFileSync(path.join(dir, "stalls.json"), JSON.stringify({ v: 1, stalls: [{ key: "implementer:12", issue: 12, reason: "r" }] }));
+    const r = engineRecordsOf("Acme/Widgets", base);
+    assert.deepEqual([...r.bindings.keys()], [12]);
+    assert.deepEqual([...r.reviews.keys()], [30]);
+    assert.equal(r.stalls.length, 1);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+

@@ -15,10 +15,11 @@ export const LOCAL_SETTINGS = { claude: ".claude/settings.local.json", codebuddy
 // does not compile. Never throws: a worktree that cannot be written costs only the first layer.
 export function confineWorktree(config, r, cwd) {
   const rel = LOCAL_SETTINGS[r.provider];
-  if (!rel || !cwd) return null;
+  if (!rel || !cwd || !fs.existsSync(path.join(cwd, ".git"))) return null;
   try {
     const out = compile(config, r.role, r.provider, placeholderValues(config, cwd));
-    if (!out.settings) return { file: null, problems: out.problems };
+    if (out.problems?.length) return { file: null, problems: out.problems };
+    if (!out.settings) return { file: null, problems: [`${r.provider} produced no local settings`] };
     const file = path.join(cwd, rel);
     let cur = {};
     try {
@@ -28,7 +29,7 @@ export function confineWorktree(config, r, cwd) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
     return { file, problems: out.problems };
-  } catch {
-    return null;
+  } catch (e) {
+    return { file: null, problems: [String(e?.message || e)] };
   }
 }

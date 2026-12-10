@@ -53,7 +53,7 @@ In the repository's primary checkout:
    - **maintainers:** the logins whose comments count as decisions; `gh api repos/{owner}/{repo}/collaborators --jq '.[].login'` gives candidates.
    - **commands.test:** from `package.json` scripts, `Makefile`, CI workflows.
    - **commands.setup:** what a fresh worktree needs, e.g. `npm ci`.
-   - **commands.deploy:** ask; empty is fine. Landing never runs it: it is for a separate flow that follows merges.
+   - **commands.deploy:** ask; empty is fine. The engine's merge never runs it: it is for a separate flow that follows merges.
    - **designSkills:** recommended design skills for `Design` work, one primary and up to two secondary. The kit recommends only `oil-ui`; put the repository's recommendation in `.github/apm.example.yml`, and each developer may choose their own in their local profile. Nothing requires them; offer to install the named ones for the maintainer's provider.
    - **branchPrefix:** keep the default unless existing agent branches use another prefix.
    - **dispatch.provider and models** (local profile): which agent CLI the engine starts workers on.
@@ -69,7 +69,7 @@ The verifier reads `verifierMemory` (default `.github/apm/verifier-memory.md`) b
 1. Read `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, any known-issues document, the test, build and deploy commands (scripts, CI workflows) and release rules.
 2. Keep only what a reviewer can check on a diff. Write one line per rule with its source, under:
    - **Invariants:** what must always hold (single sources of truth, forbidden patterns, contracts);
-   - **Always check:** commands beyond `commands.test` (typecheck, lint, build, asset or version bumps);
+   - **Always check:** checks CI runs beyond `commands.test` (typecheck, lint, build, asset or version bumps);
    - **Recurring pitfalls:** known mistakes and known issues that a change can reintroduce;
    - **Intentional (not bugs):** things that look wrong but are deliberate.
 3. Do not copy whole documents or style preferences that tools already enforce. Stay well under the limit, then run `apm-flow memory check`.

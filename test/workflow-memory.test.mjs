@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { parseConfig } from "../workflow/lib/config.mjs";
-import { cliCopiesCheck, memoryCheck } from "../workflow/lib/doctor.mjs";
+import { cliCopiesCheck, memoryCheck, probeRun } from "../workflow/lib/doctor.mjs";
 import { addEntry, checkMemory, extractProposals, MAX_LINES, TEMPLATE } from "../workflow/lib/memory.mjs";
 
 test("memory: the template is valid and entries land dated under their section", () => {
@@ -65,4 +68,23 @@ test("doctor: more than one apm-flow on PATH is a warning, symlinks to one copy 
     return real[f];
   });
   assert.match(dangling.detail, /\/gone\/apm-flow/);
+});
+
+test("doctor: probes run in a scratch home so agent sandboxes cannot fail them on log writes", () => {
+  const blocked = fs.mkdtempSync(path.join(os.tmpdir(), "apm-blocked-"));
+  fs.chmodSync(blocked, 0o555);
+  const prev = process.env.XDG_DATA_HOME;
+  process.env.XDG_DATA_HOME = blocked;
+  try {
+    const r = probeRun("sh", ["-c", 'mkdir -p "$XDG_DATA_HOME/probe" && echo probed']);
+    assert.equal(r.ok, true);
+    assert.equal(r.out, "probed");
+    // A binary that really fails still fails: the scratch home does not skip the check.
+    assert.equal(probeRun("sh", ["-c", "exit 3"]).ok, false);
+  } finally {
+    if (prev === undefined) delete process.env.XDG_DATA_HOME;
+    else process.env.XDG_DATA_HOME = prev;
+    fs.chmodSync(blocked, 0o755);
+    fs.rmSync(blocked, { recursive: true, force: true });
+  }
 });

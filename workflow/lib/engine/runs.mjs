@@ -22,7 +22,8 @@ export const ACTIVE_STATES = ["queued", "starting", "running", "waiting"];
 export const TERMINAL_STATES = ["recorded", "failed", "lost", "no_report", "cancelled"];
 // States whose report still has to reach routing (the engine collects, publishes and routes them).
 export const OPEN_STATES = ["suspended", "ended", "reported", "published"];
-export const ownsTarget = (r) => isActive(r) || r?.state === "suspended";
+export const OWNING_STATES = [...ACTIVE_STATES, "suspended"];
+export const ownsTarget = (r) => OWNING_STATES.includes(r?.state);
 
 // from -> allowed next states. Every state may be cancelled until terminal; lost is reachable from any live state.
 export const TRANSITIONS = {
@@ -34,15 +35,15 @@ export const TRANSITIONS = {
   ended: ["reported", "no_report", "running", "suspended", "cancelled"],
   suspended: ["starting", "running", "lost", "cancelled"],
   reported: ["published", "recorded", "cancelled"],
-  published: ["recorded"],
+  published: ["recorded", "cancelled"],
   recorded: [],
-  failed: [],
+  failed: ["suspended"],
   lost: [],
-  no_report: [],
+  no_report: ["suspended"],
   cancelled: [],
 };
 
-export const ROLE_PHASE = { implementer: "implement", lander: "land", verifier: "verify", planner: "plan", reviewer: "review", setup: "setup" };
+export const ROLE_PHASE = { implementer: "implement", verifier: "verify", planner: "plan", reviewer: "review", setup: "setup" };
 export const RUN_ROLES = Object.keys(ROLE_PHASE);
 const TIME_OF = { queued: "admitted", starting: "starting", running: "started", ended: "ended", reported: "reported", published: "published", recorded: "recorded", failed: "ended", lost: "ended", no_report: "ended", cancelled: "ended" };
 const RUN_ID = /^[\w.:-]{1,64}$/;
@@ -73,7 +74,6 @@ export function newRun(fields, now = Date.now()) {
     role,
     phase: fields.phase ?? ROLE_PHASE[role],
     attempt: fields.attempt ?? 1,
-    ...(fields.escalated ? { escalated: true } : {}),
     state: "queued",
     startedBy: fields.startedBy ?? { kind: "engine" },
     backend: fields.backend ?? null,

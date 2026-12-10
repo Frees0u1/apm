@@ -4,6 +4,9 @@ import { branchFor, issueFromBranch, marker, pickIssue, PR_STATES, STATES, tickC
 import { backlogOf } from "./status.mjs";
 import { syncVerdict } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
+import { quotaRejection, strictQuotaRejection } from "./engine/recovery.mjs";
+import { listRuns } from "./engine/runs.mjs";
+import { appendEvent } from "./engine/store.mjs";
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
@@ -82,9 +85,78 @@ export function syncNativeStatus(config, gh, issues) {
   return out;
 }
 
-// Tick tracking checklists, report trackers whose children are all closed, report label problems, sync Status.
-export function audit(config, gh, { dryRun = false } = {}) {
+// The engine wrote Blocked only for a published failed/needs-user report of these roles; a label a person added has no
+// such run, and is left alone.
+const BLOCKING_ROLES = new Set(["implementer", "planner"]);
+const blockingTime = (r) => Date.parse(r.times?.published ?? r.times?.ended ?? r.times?.updated ?? "") || 0;
+
+// The runs that blocked an issue, judged from the start of the current Blocked period: the latest run that
+// published Blocked. A later non-quota failure is the reason the issue is still blocked, so the whole window
+// from that point on must be quota-caused for a restore — a real failure first and a quota failure later still
+// leaves a real reason behind. Returns the latest blocking run in the window, or null.
+function blockCause(issueRuns, now) {
+  const blocking = issueRuns
+    .filter((r) => BLOCKING_ROLES.has(r.role) && ["failed", "needs-user"].includes(r.result?.status))
+    .sort((a, b) => blockingTime(a) - blockingTime(b));
+  const blockedAt = blocking.filter((r) => r.delivery?.published?.state === "Blocked").map(blockingTime);
+  if (!blockedAt.length) return null;
+  const since = Math.max(...blockedAt);
+  const window = blocking.filter((r) => blockingTime(r) >= since);
+  if (!window.length || window.some((r) => !quotaCaused(r, now))) return null;
+  return window.at(-1);
+}
+
+// Whether a run was stopped by a quota wall: reconciled, suspended, a structured backend failure, or an anchored
+// provider banner in its report. Never the broad phrases a report might quote from prose or a test.
+function quotaCaused(run, now) {
+  if (!run) return false;
+  if (run.quotaReconciledAt) return true;
+  if (run.state === "suspended" && run.suspension?.pool) return true;
+  const at = run.times?.ended ?? run.times?.updated ?? now;
+  return Boolean(
+    quotaRejection(run.provider, run.delivery?.backendFailure, at, now, run.quotaRecoveries) ||
+    quotaRejection(run.provider, run.delivery?.backendError, at, now, run.quotaRecoveries) ||
+    strictQuotaRejection(run.provider, run.result?.summary, at, now, run.quotaRecoveries),
+  );
+}
+
+// Restores open Blocked issues whose Blocked transition came solely from a confirmed quota-wall run. `issues`/`prs`
+// let the engine pass its snapshot after a quota probe resumes a run, instead of listing GitHub again.
+export function reconcileQuotaBlockedIssues(config, gh, dir, { dryRun = false, fix = true, now = Date.now(), issues = null, prs = null, runs = null } = {}) {
+  if (!dir || !gh) return [];
   const out = [];
+  const allRuns = runs ?? listRuns(dir);
+  const open = issues ?? gh.openIssues?.() ?? [];
+  const openPrs = prs ?? gh.openPrs?.() ?? [];
+  for (const i of open) {
+    if (!names(i).includes("Blocked")) continue;
+    const issueRuns = allRuns.filter((r) => r.ref?.issue === i.number);
+    const cause = blockCause(issueRuns, now);
+    if (!cause || !quotaCaused(cause, now)) continue;
+    const items = typeof gh.issueItems === "function" ? gh.issueItems(i.number) : [];
+    // A maintainer's blocked-marker comment keeps Blocked; the engine's own marker comment (posted when it set
+    // Blocked, with a second `apm:engine-blocked` line) does not — it is the label this restore is undoing.
+    if (items.some((c) => /<!--\s*apm:blocked\s*-->/.test(c.body || "") && !/<!--\s*apm:engine-blocked\s*-->/.test(c.body || ""))) continue;
+    const linkedPr = openPrs.find((p) => issueFromBranch(config.branchPrefix, p.headRefName) === i.number);
+    const targetState = linkedPr ? (linkedPr.isDraft ? "PendingDesign" : "PendingReview") : "Working";
+    if (!dryRun && fix) {
+      gh.setState(i.number, STATES, targetState);
+      appendEvent(dir, { kind: "issue.quota_unblocked", issue: i.number, to: targetState }, now);
+    }
+    out.push({ issue: i.number, to: targetState, applied: !dryRun && fix });
+  }
+  return out;
+}
+
+// Tick tracking checklists, report trackers whose children are all closed, report label problems, sync Status.
+// Writes (checklist ticks, Status sync, Blocked restores) need --fix; without it audit only reports what it would do.
+export function audit(config, gh, { dryRun = false, fix = false, dir = null } = {}) {
+  const out = [];
+  if (dir) {
+    for (const r of reconcileQuotaBlockedIssues(config, gh, dir, { dryRun, fix })) {
+      out.push(`issue #${r.issue}: quota-only Blocked (${r.applied ? `restored to ${r.to}` : dryRun ? `would restore to ${r.to}; dry run` : `would restore to ${r.to}; pass --fix`})`);
+    }
+  }
   const open = gh.openIssues();
   const cache = new Map();
   const isClosed = (n) => {
@@ -95,18 +167,21 @@ export function audit(config, gh, { dryRun = false } = {}) {
     const { body, children } = tickChecklist(i.body || "", isClosed);
     if (!children.length) continue;
     if (body !== (i.body || "")) {
-      if (!dryRun) gh.gh("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${i.number}`, "-f", `body=${body}`);
-      out.push(`issue #${i.number}: checklist ticked from child issues`);
+      const applied = !dryRun && fix;
+      if (applied) gh.gh("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${i.number}`, "-f", `body=${body}`);
+      out.push(`issue #${i.number}: checklist ${applied ? "ticked" : dryRun ? "would tick; dry run" : "would tick; pass --fix"} from child issues`);
     }
     if (children.every(isClosed)) out.push(`issue #${i.number}: every child (${children.map((n) => `#${n}`).join(" ")}) is closed; the tracker can close: ${i.title}`);
   }
   out.push(...labelsCheck(config, gh).problems.map((p) => `labels: ${p}`));
-  if (config.nativeStatus && !dryRun) {
+  if (config.nativeStatus && !dryRun && fix) {
     try {
       syncNativeStatus(config, gh, open);
     } catch (e) {
       out.push(`native Status sync failed: ${e.message.split("\n")[0]}`);
     }
+  } else if (config.nativeStatus && !dryRun) {
+    out.push("native Status would sync; pass --fix");
   }
   return out;
 }

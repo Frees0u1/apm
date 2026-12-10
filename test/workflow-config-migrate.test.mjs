@@ -171,7 +171,7 @@ test("migrate: the retired landing hooks (preMerge, postMerge) in apm.yml are dr
   fs.writeFileSync(path.join(root, ".github", "apm.yml"), `${PERSONAL}preMerge: .github/apm/pre-merge.md\npostMerge: docs/post-merge.md\n`);
   const plan = planMigration(store);
   assert.doesNotMatch(plan.profile.text, /pre-merge|post-merge/);
-  assert.match(plan.notes.join("\n"), /preMerge, postMerge dropped: landing in v2 only merges and cleans up/);
+  assert.match(plan.notes.join("\n"), /preMerge, postMerge dropped: the merge only merges and cleans up/);
 });
 
 test("migrate: a v1 scheduled dispatcher (dispatch in schedule.jobs, its timeout and cooldown) is dropped, so the profile is valid", () => {

@@ -10,9 +10,9 @@
 // or `prepend` (the later layer's items come first, for ordered rules where the first match wins).
 
 export const LAYERS = ["kit", "repo", "profile", "runtime"];
-export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "gemini"];
-export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "lander", "setup"];
-export const MODEL_ROLES = ["verifier", "reviewer", "planner", "lander", "setup"];
+export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "gemini", "muse"];
+export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "setup"];
+export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
 export const SCHEDULE_JOBS = ["report", "audit"];
@@ -22,9 +22,9 @@ export const MANUAL_LABEL_DEF = { name: MANUAL_LABEL, group: "mode", color: "531
 export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule", "unattended-allow"];
 // Permission policies and capabilities (03 section 3.6; the kit's lists and the compiler: workflow/lib/policy.mjs).
 export const RULE_DECISIONS = ["allow", "ask", "deny"];
-export const RULE_ROLES = ["implementer", "setup", "verifier", "lander", "reviewer", "planner", "overseer"];
-export const POLICY_NAMES = ["read", "review", "implement", "land", "overseer"];
-export const CAPABILITY_NAMES = ["read", "test", "write", "git", "push", "gh-read", "gh-write", "merge", "state", "primary", "install", "paseo-plugin", "admin"];
+export const RULE_ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "overseer"];
+export const POLICY_NAMES = ["read", "review", "implement", "setup", "overseer"];
+export const CAPABILITY_NAMES = ["read", "test", "write", "git", "push", "gh-read", "gh-write", "state", "primary", "install", "paseo-plugin", "admin"];
 
 // Review slices by domain; the first domain whose globs match a file takes it (workflow/lib/review.mjs).
 export const DEFAULT_DOMAINS = [
@@ -32,6 +32,9 @@ export const DEFAULT_DOMAINS = [
   { name: "backend", paths: ["server/**", "src/**", "lib/**", "api/**", "bin/**", "scripts/**", "workflow/lib/**", "**/*.{js,mjs,cjs,ts,py,go,rs,java,rb,sh}"], focus: "correctness, error handling, security at trust boundaries, data loss, concurrency, performance" },
   { name: "docs", paths: ["docs/**", "**/*.md", "**/*.{yml,yaml,json,toml}"], focus: "accuracy against the code, commands and links that work, config that parses" },
 ];
+
+// A plan whose likely paths touch one of these needs at least one reviewer (workflow/lib/plan.mjs).
+export const DEFAULT_CRITICAL_PATHS = ["workflow/lib/engine/**", "workflow/lib/permissions.mjs", "workflow/lib/rules.mjs", "shared/config-schema.mjs"];
 
 const node = (t, o = {}) => ({ t, ...o });
 const str = (o) => node("string", o);
@@ -81,6 +84,7 @@ export const SCHEMA = obj({
       providers: list(str({ min: 1 }), { default: [], scope: "policy" }),
       maxReviewers: int({ default: 2, min: 1, scope: "policy" }),
       domains: list(obj({ name: str({ min: 1 }), paths: list(str(), { min: 1 }), focus: str() }, { required: ["name", "paths"] }), { default: DEFAULT_DOMAINS, scope: "repo" }),
+      criticalPaths: list(str({ min: 1 }), { default: DEFAULT_CRITICAL_PATHS, scope: "repo", doc: "globs whose change needs at least one reviewer in the plan" }),
     },
     { scope: "any" },
   ),
@@ -95,6 +99,7 @@ export const SCHEMA = obj({
       roles: map(strOrList, { keys: DISPATCH_ROLES, default: {} }),
       permissionMode: oneOf(PERMISSION_MODES, { default: "accept-edits" }),
       maxImplementers: int({ default: 5, min: 1 }),
+      maxOpenIssues: union([int({ min: 1 }), node("null")], { default: null, doc: "issues that may hold a bound implementer (running or standby) at once; null means twice the implementer cap" }),
       capacity: map(int({ min: 0 }), { keys: DISPATCH_ROLES, doc: "running agents allowed per role" }),
       backlog: obj({
         enabled: bool({ default: true }),
@@ -125,7 +130,8 @@ export const SCHEMA = obj({
       rules: map(list(obj({ match: str({ min: 1 }), decision: oneOf(RULE_DECISIONS) }, { required: ["match", "decision"] }), { prepend: true }), { keys: RULE_ROLES, default: {}, doc: "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (docs/architecture-v2/07-permissions-design.md)" }),
       askTimeout: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "5m", doc: "notify once when a permission request has waited this long for the maintainer (30s, 5m, 1h; null = never)" }),
       askTimeoutFatal: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "60m", doc: "fail a run whose permission request waited this long, so a stalled run does not hold its slot overnight (null = wait for ever)" }),
-      policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }) },
+      policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }),
+    },
     { scope: "policy" },
   ),
   labels: list(
@@ -390,6 +396,10 @@ export const RUNTIME_ENTRY = obj({
   value: any(),
   provider: str(),
   drain: bool(),
+  noNew: bool(),
+  autoResumeOnQuota: bool(),
+  quotaArmed: bool(),
+  quotaTargets: list(str()),
   hard: bool(),
   stopped: list(STOPPED_RUN),
   issue: int({ min: 1 }),

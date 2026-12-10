@@ -4,7 +4,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { MergeLock } from "./logic";
 import { itemAgents, runsLedger, type LedgerAgent } from "../shared/agents.ts";
 
 export const stateBase = (env: NodeJS.ProcessEnv = process.env) =>
@@ -56,19 +55,53 @@ export function repoAgents(repo: string, base = stateBase()): RepoAgents {
   return { ledger: runsLedger(names.map((n) => json(path.join(dir, "runs", n)))), overseer: overseerAgent(json(path.join(dir, "overseer.json"))) };
 }
 
-// The merge locks `apm-flow merge-lock` holds for this repository on this host, one per base branch; [] when none
-// or unreadable.
-export function mergeLocksOf(repo: string, base = stateBase()): MergeLock[] {
+// The engine's v3 records for this repository on this host, for the cards' progress line: the implementer bindings
+// (implementers/<issue>.json), the reviewer records (reviews/pr-<n>.json) and the stalls (stalls.json). Empty maps when
+// there is no state directory or a file is unreadable.
+export type EngineRecords = { bindings: Map<number, any>; reviews: Map<number, any>; stalls: any[] };
+export function engineRecordsOf(repo: string, base = stateBase()): EngineRecords {
+  const out: EngineRecords = { bindings: new Map(), reviews: new Map(), stalls: [] };
   const dir = stateDirOf(repo, base);
-  if (!dir) return [];
-  try {
-    const l = JSON.parse(read(path.join(dir, "merge-lock.json")) ?? "null");
-    if (l?.v !== 2 || !l.locks || typeof l.locks !== "object") return [];
-    return Object.values(l.locks).filter((x): x is MergeLock => !!x && typeof x === "object" && typeof (x as MergeLock).pr === "number");
-  } catch {
-    return [];
-  }
+  if (!dir) return out;
+  const records = (sub: string) => {
+    try {
+      return fs.readdirSync(path.join(dir, sub)).filter((n) => n.endsWith(".json")).map((n) => json(path.join(dir, sub, n)) as any).filter(Boolean);
+    } catch {
+      return [];
+    }
+  };
+  for (const b of records("implementers")) if (typeof b.issue === "number") out.bindings.set(b.issue, b);
+  for (const r of records("reviews")) if (typeof r.pr === "number") out.reviews.set(r.pr, r);
+  out.stalls = (json(path.join(dir, "stalls.json")) as any)?.stalls ?? [];
+  return out;
 }
 
 export const agentsOf = (r: RepoAgents, numbers: number | number[]) =>
   itemAgents(r.ledger, Array.isArray(numbers) ? numbers : [numbers]).map((a) => ({ id: a.id!, role: a.role, status: a.status, since: a.since, provider: a.provider }));
+
+export type CachedSnapshotItem = { body: string; at: string; login: string; bot: boolean; url?: string };
+export type CachedSnapshotIssue = {
+  number: number; title: string; body: string; labels: { name: string }[];
+  type?: { name: string } | null; updated_at: string; items: CachedSnapshotItem[]; complete?: boolean;
+};
+export type CachedSnapshotPr = {
+  number: number; title: string; body?: string; isDraft: boolean; headRefName?: string; headRefOid: string; baseRefName?: string;
+  author: { login: string }; labels: { name: string }[]; updated_at: string; headAt?: string | null;
+  statusCheckRollup?: { __typename?: string; name?: string; status?: string; conclusion?: string; context?: string; state?: string }[];
+  comments: CachedSnapshotItem[];
+  reviewItems: (CachedSnapshotItem & { approved?: boolean; changes?: boolean; commit?: string | null })[];
+  complete?: boolean;
+};
+export type CachedSnapshot = { v: number; repo: string; at: string; issues: CachedSnapshotIssue[]; prs: CachedSnapshotPr[] };
+
+// Reads the engine's cached snapshot.json when present and younger than maxAgeMs (default 15 min, matching the
+// webhook-backed 10 min cache with margin); null when missing, stale, or unreadable.
+export function repoSnapshot(repo: string, maxAgeMs = 15 * 60_000, base = stateBase(), now = Date.now()): CachedSnapshot | null {
+  const dir = stateDirOf(repo, base);
+  if (!dir) return null;
+  const s = json(path.join(dir, "snapshot.json")) as CachedSnapshot | null;
+  if (!s || s.v !== 1 || !Array.isArray(s.issues) || !Array.isArray(s.prs)) return null;
+  if (typeof s.repo !== "string" || s.repo.toLowerCase() !== repo.toLowerCase()) return null;
+  const age = now - Date.parse(s.at);
+  return age >= 0 && age <= maxAgeMs ? s : null;
+}

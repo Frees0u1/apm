@@ -22,7 +22,7 @@ const panel = (over: Partial<Panel> = {}): Panel => ({
   overseer: { id: "o1", host: "mira", since: iso(3600_000), seen: iso(60_000), agentId: "agent-o", online: true },
   preflight: { at: iso(0), failed: [] }, profile: { name: "codebuddy-only", overrides: 2 }, runtime: [], runtimeError: null,
   decisions: [], permissions: [], noVerdict: [], toApprove: [], runs: [run()], attention: 0,
-  capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, signals: 0, promotions: [], ...over,
+  capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, signals: 0, promotions: [], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [], ...over,
 });
 
 function fakes(over: Partial<ApmDeps> = {}) {
@@ -99,8 +99,8 @@ test("apm server: a subscription pushes its part now, after a write, and stops w
   assert.equal(f.calls.filter((c) => c.args[1] === "panel").length, 1, "both parts share one read");
   const s = pushed[0] as EngineStatus;
   assert.deepEqual([s.panel?.profile.name, s.counts.runs, s.counts.waits], ["codebuddy-only", 1, 0]);
-  f.outputs["engine panel --json"] = panel({ decisions: [{ id: "d-1", question: "Retry?", options: [{ id: "A", label: "retry" }, { id: "B", label: "drop" }], ref: { pr: 137 }, run: null, at: iso(0) }] });
-  await apm.decide("acme/widgets", "d-0", "A");
+  f.outputs["engine panel --json"] = panel({ decisions: [{ id: "d-1", kind: "stalled", question: "Retry?", facts: null, options: [{ id: "retry", label: "Retry", effect: "runs again" }, { id: "hold", label: "Hold", effect: "holds" }], ref: { pr: 137 }, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
+  await apm.decide("acme/widgets", "d-0", "retry");
   await new Promise((r) => setTimeout(r, 10));
   assert.equal((pushed.at(-1) as EngineStatus).counts.waits, 1);
   assert.equal(inboxPushed.length, 2);
@@ -139,6 +139,10 @@ test("panel view: the header's states (running, draining, paused, off, error, ov
   assert.deepEqual(engineHeader(status({ runtime: [pause] }), NOW), { state: "draining", line: "draining: 1 run left · by alice" });
   assert.equal(engineHeader(status({ runs: [], runtime: [pause] }), NOW).state, "stopped");
   assert.match(engineHeader(status({ runs: [], runtime: [{ ...pause, reason: "before release" }] }), NOW).line, /off since .* by alice · before release/);
+  // No-new-work drain shows no-new state whether runs are active or 0.
+  const noNew = { id: "pause-0", kind: "pause" as const, at: iso(0), by: "alice", drain: false, noNew: true, reason: "wind down" };
+  assert.deepEqual(engineHeader(status({ runtime: [noNew] }), NOW), { state: "no-new", line: "no new work: finishing in-flight · 1 run active · by alice · wind down" });
+  assert.deepEqual(engineHeader(status({ runs: [], runtime: [noNew] }), NOW), { state: "no-new", line: "no new work: finishing in-flight · by alice · wind down" });
   // Hard off shows off immediately with stopped-run count.
   const hard = { id: "pause-2", kind: "pause" as const, at: iso(0), by: "alice", drain: false, hard: true, reason: "freeze", stopped: [{ run: "r1", role: "implementer", issue: 12 }] };
   assert.equal(engineHeader(status({ runs: [], runtime: [hard] }), NOW).state, "stopped");
@@ -146,7 +150,7 @@ test("panel view: the header's states (running, draining, paused, off, error, ov
   assert.equal(engineHeader(status({ runs: [], runtime: [{ ...pause, until: iso(-3600_000) }] }), NOW).state, "paused");
   const quota = status({ providers: [{ name: "claude", allowed: true, running: [], pause: { ...pause, provider: "claude", until: iso(-60_000), reason: "5h 92%" }, quota: null }] });
   assert.equal(engineHeader(quota, NOW).state, "paused");
-  const missing = status({ overseer: null, decisions: [{ id: "d-1", question: "q", options: [], ref: null, run: null, at: iso(0) }, { id: "d-2", question: "q", options: [], ref: null, run: null, at: iso(0) }] });
+  const missing = status({ overseer: null, decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }, { id: "d-2", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
   assert.deepEqual(engineHeader(missing, NOW), { state: "overseer-missing", line: "no overseer agent · 2 decisions wait" });
 });
 
@@ -154,11 +158,13 @@ test("apm server: pause supports drain, stop now (--now), and resume with restar
   const f = fakes();
   const apm = createApm(f.deps);
   await apm.pause("acme/widgets", { pause: true, reason: "before release" });
+  await apm.pause("acme/widgets", { pause: true, noNew: true, reason: "wind down" });
   await apm.pause("acme/widgets", { pause: true, now: true, reason: "freeze" });
   await apm.pause("acme/widgets", { pause: false, restartStopped: true, dropRuns: ["r2"] });
   await apm.pause("acme/widgets", { pause: false, restartStopped: false });
   assert.deepEqual(f.calls.map((c) => c.args), [
     ["pause", "--reason", "before release", "--by", "alice"],
+    ["pause", "--no-new", "--reason", "wind down", "--by", "alice"],
     ["pause", "--now", "--reason", "freeze", "--by", "alice"],
     ["resume", "--restart-stopped", "--drop", "r2", "--by", "alice"],
     ["resume", "--drop-stopped", "--by", "alice"],
@@ -201,7 +207,7 @@ test("panel view: started by you, the capacity override marker, and only a worki
 
 test("panel view: inbox order, run filters and pills", () => {
   const ask = { run: "r1", request: "q1", role: "implementer", provider: "codebuddy", model: null, ref: { issue: 98 }, agentId: "a1", subject: "npm view x", rule: "unclassified", pattern: "npm view *", at: iso(0) };
-  const items = inboxItems({ decisions: [{ id: "d-1", question: "q", options: [], ref: null, run: null, at: iso(0) }], permissions: [ask], noVerdict: [{ pr: 144, issue: null, title: null, since: null }], toApprove: [{ pr: 166, title: "x", head: "a3f9c1e" }] });
+  const items = inboxItems({ decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }], permissions: [ask], noVerdict: [{ pr: 144, issue: null, title: null, since: null }], toApprove: [{ pr: 166, title: "x", head: "a3f9c1e" }] });
   assert.deepEqual(items.map((i) => i.kind), ["permission", "decision", "noVerdict", "review"]);
   const runs = [run(), run({ run: "r2", state: "lost" }), run({ run: "r3", state: "recorded" }), run({ run: "r4", state: "lost", routed: { next: "retry" } })];
   assert.deepEqual(filterRuns(runs, "active").map((r) => r.run), ["r1", "r2"]);

@@ -105,7 +105,6 @@ test("config validation: dispatch.providers, dispatch.roles, permissionMode, eff
   assert.deepEqual(ok.errors, []);
   assert.deepEqual(roleProviders(ok.config, "planner"), ["claude", "agy"]);
   assert.deepEqual(roleProviders(ok.config, "implementer"), ["agy", "claude"]);
-  assert.deepEqual(roleProviders(ok.config, "lander"), ["agy", "claude"]);
   assert.deepEqual(roleProviders(ok.config, "reviewer"), ["claude"]);
   assert.deepEqual(reviewProviders(ok.config), ["claude"]);
   assert.deepEqual(allParticipatingProviders(ok.config), ["agy", "claude"]);
@@ -179,15 +178,7 @@ test("cli: quota set edits the active local profile; model --json reports effort
   assert.equal(gemSetup.status, 0, gemSetup.stderr);
   assert.equal(JSON.parse(gemSetup.stdout).effort, "low");
 
-  const claudeLander = run("model", "lander", "--provider", "claude", "--json");
-  assert.equal(claudeLander.status, 0, claudeLander.stderr);
-  assert.equal(JSON.parse(claudeLander.stdout).model, "haiku");
-  assert.equal(JSON.parse(claudeLander.stdout).effort, "low");
-
-  const agyLander = run("model", "lander", "--provider", "agy:claude-gpt", "--json");
-  assert.equal(agyLander.status, 0, agyLander.stderr);
-  assert.equal(JSON.parse(agyLander.stdout).model, "claude-sonnet-5-5-low");
-  assert.equal(JSON.parse(agyLander.stdout).effort, "low");
+  assert.notEqual(run("model", "lander", "--provider", "claude", "--json").status, 0, "no lander role: the engine merges");
 
   const rPool = run("quota", "set", "--provider", "agy:gemini", "--pause", "88");
   assert.equal(rPool.status, 0, rPool.stderr);
@@ -244,7 +235,7 @@ test("codebuddy provider: built-in safe defaults, permission mode mapping and mo
   assert.equal(p.tiers.standard, "hy4std");
   assert.deepEqual(p.models.M, ["standard", "deep"]);
   assert.equal(p.roles.verifier, "standard");
-  assert.equal(p.roles.lander, "light");
+  assert.equal(p.roles.lander, undefined);
   assert.equal(p.skillsDir.project, ".codebuddy/skills");
   assert.match(p.command[0], /^codebuddy$/);
 });
@@ -279,4 +270,22 @@ test("opencode and gemini are built-in adapters with the paths and flags their C
 
   const base = parseConfig(baseYaml).config;
   for (const name of ["opencode", "gemini"]) assert.deepEqual(validateConfig(overlay(base, { dispatch: { provider: name, providers: [name], roles: { verifier: [name] } } })).errors, [], name);
+});
+
+test("muse is a built-in adapter with the paths and flags its CLI uses", () => {
+  assert.ok(discoverableProviders().includes("muse"));
+  const mu = resolveProvider({ providers: {} }, "muse");
+  assert.equal(mu.command[0], "muse");
+  assert.deepEqual(expandCommand(mu.command, { prompt: "go", model: "", effort: "" }), ["muse", "exec", "--disable-approval", "--trust-workspace", "go"]);
+  assert.deepEqual(expandCommand(mu.command, { prompt: "go", model: "muse-spark-1.3", effort: "medium" }), ["muse", "exec", "--model=muse-spark-1.3", "--effort=medium", "--disable-approval", "--trust-workspace", "go"]);
+  assert.deepEqual([mu.tiers.light, mu.tiers.standard, mu.tiers.deep], ["muse-ember-1.0", "muse-spark-1.3", "muse-wonder-1.0"]);
+  assert.deepEqual(mu.models.M, ["standard", "deep"], "unsized work runs as M, never the deepest setting alone");
+  assert.equal(mu.skillsDir.project, ".agents/skills");
+  assert.match(mu.skillsDir.user(), /agents[\\/]skills$/);
+  assert.equal(mu.agentsDir, undefined, "the verifier agent installs as a skill");
+  assert.equal(mu.permissionModes, undefined, "dispatch.permissionMode does not rewrite the muse command");
+  assert.match(mu.review.command.at(-1), /Read only/, "review is a read-only prompt without a skill");
+  assert.ok(isUnsandboxed(["muse", "exec", "--yolo"]), "the opt-in bypass flag is flagged");
+  const base = parseConfig(baseYaml).config;
+  assert.deepEqual(validateConfig(overlay(base, { dispatch: { provider: "muse", providers: ["muse"], roles: { verifier: ["muse"] } } })).errors, [], "muse");
 });

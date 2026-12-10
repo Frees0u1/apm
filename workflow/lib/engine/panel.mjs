@@ -9,7 +9,10 @@ import { PREFLIGHT } from "../preflight.mjs";
 import { VERDICT_LABELS } from "../protocol.mjs";
 import { allParticipatingTargets, parseTarget } from "../providers.mjs";
 import { capacityFor } from "./admit.mjs";
+import { handoffTargets } from "./control.mjs";
 import { openDecisions } from "./decisions.mjs";
+import { readStalls } from "./stalls.mjs";
+import { readNarrative, readWatch, reportRates } from "./watch.mjs";
 import { pendingReviewJobs } from "./delivery.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, isActive, listRuns, ownsTarget } from "./runs.mjs";
@@ -25,16 +28,19 @@ export const RECENT_MS = 24 * 3600_000;
 // Expired runtime entries stay this long, struck through, then drop (06 section 6.3).
 export const EXPIRED_SHOWN_MS = 10 * 60_000;
 // The roles the Capacity line always shows; others only while one runs.
-const CAPACITY_ROLES = ["implementer", "verifier", "lander", "reviewer"];
+const CAPACITY_ROLES = ["implementer", "verifier", "reviewer"];
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
-const slimRun = (r) => ({
+// A run waiting for quota lists where the maintainer could hand it off (the run sheet's Hand off).
+const slimRun = (r, engine) => ({
   run: r.run, role: r.role, phase: r.phase, ref: r.ref, state: r.state, attempt: r.attempt ?? 1, provider: r.provider, model: r.model,
   startedBy: r.startedBy ?? null, times: r.times, note: r.note ?? null, agentId: r.backend?.agentId ?? null,
   result: r.result ? { status: r.result.status ?? null, summary: r.result.summary ?? null } : null,
-  delivery: r.delivery ? { source: r.delivery.source ?? null, checked: r.delivery.checked ?? null, lastError: r.delivery.lastError ?? null, publishError: r.delivery.publishError ?? null } : null,
+  delivery: r.delivery ? { source: r.delivery.source ?? null, checked: r.delivery.checked ?? null, lastError: r.delivery.lastError ?? null, publishError: r.delivery.publishError ?? null, evidence: r.delivery.evidence ?? null } : null,
   routed: r.routed ?? null,
   bypass: r.bypass ?? null,
+  queueReason: r.queueReason ?? null,
+  handoff: r.state === "suspended" && engine ? handoffTargets(engine, r, engine.now()) : null,
 });
 
 function runtimeEntries(store, now) {
@@ -101,8 +107,9 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
   const queued = readQueue(dir);
 
   const decisions = openDecisions(dir).map((d) => ({
-    id: d.id, question: d.question, options: d.options, ref: d.ref, run: d.run, at: d.at,
+    id: d.id, kind: d.kind, question: d.question, facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
     agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
+    maintainerOnly: Boolean(d.maintainerOnly), recommendation: d.recommendation ?? null,
   }));
 
   const permissions = runs.filter(isActive).flatMap((r) =>
@@ -141,11 +148,17 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },
     runtime: runtime.entries,
     runtimeError: runtime.error,
+    // The standby overseer's last status for the maintainer (apm-flow overseer say), the engine's watch facts and the
+    // per role x provider x model report rates (watch.mjs).
+    narrative: readNarrative(dir),
+    watch: readWatch(dir),
+    stalls: readStalls(dir),
+    models: reportRates(runs, now),
     decisions,
     permissions,
     noVerdict,
     toApprove,
-    runs: recent.reverse().map(slimRun),
+    runs: recent.reverse().map((r) => slimRun(r, { config, dir, now: () => now })),
     attention: attentionRuns(runs).length,
     capacity,
     providers: providers(config, dir, runs, live.filter((e) => e.kind === "pause"), now),

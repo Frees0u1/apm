@@ -22,6 +22,7 @@ import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
 import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, stageOf } from "./format";
+import { progressDetail, progressParts } from "../shared/progress";
 import { ApmBrandMark, ApmLockup } from "./brand";
 import { boardFamilies, cachedTone, columnFamily, MANUAL_FAMILY, stateFamily, type Family, type Tone } from "./tint";
 
@@ -1034,6 +1035,7 @@ function PrCardBody({ pr }: { pr: Pr }) {
   const check = CHECKS[pr.checks];
   const stale = mut.error && isStale(mut.error);
   const stage = stageOf(pr);
+  const progress = pr.progress ? { line: progressParts(pr.progress, { checks: pr.checks, verdict: pr.verdict }).join(" · "), detail: progressDetail(pr.progress) } : null;
   const verb = design ? "Accept" : "Approve";
   // The state pill is left out where the column already says it: PendingReview or PendingDesign in To review, and
   // Pending merge. A PR in To review on a passing verdict while still labeled Working shows that label, and a PR in
@@ -1071,6 +1073,12 @@ function PrCardBody({ pr }: { pr: Pr }) {
             </View>
           ) : null}
         </View>
+      ) : null}
+      {progress ? (
+        // @ts-expect-error title is react-native-web's hover tooltip (as in Agents.tsx)
+        <Text accessibilityLabel={`Progress: ${progress.line}`} title={progress.detail || undefined} numberOfLines={2} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted }}>
+          {progress.line}
+        </Text>
       ) : null}
       {pr.blocked ? (
         <Text numberOfLines={2} style={{ fontSize: 13, lineHeight: 18, color: pr.blocker ? c.foreground : c.foregroundMuted }}>

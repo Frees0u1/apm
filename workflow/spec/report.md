@@ -1,13 +1,13 @@
 # Agent reports and routing
 
-Every worker the engine starts (implementer, verifier, lander, planner, setup) ends its run with the same report envelope. The engine reads only the envelope and acts by the routing table below ([engine.md](engine.md)). Nothing judges a result by opening an agent's transcript, log or diff: a doubt about quality goes to the verifier. Why: [docs/research/orchestrator-discipline.md](../../docs/research/orchestrator-discipline.md).
+Every worker the engine starts (implementer, verifier, planner, setup) ends its run with the same report envelope. The engine reads only the envelope and acts by the routing table below ([engine.md](engine.md)). Nothing judges a result by opening an agent's transcript, log or diff: a doubt about quality goes to the verifier. Why: [docs/research/orchestrator-discipline.md](../../docs/research/orchestrator-discipline.md).
 
 ## Envelope
 
 The agent's final message ends with exactly one fenced block. Readers take the **last** `apm-report` block in the text, so a block quoted earlier (an example, a transcript) is ignored, and so is provider output after it (Codex prints usage lines after the final message). CRLF line ends are accepted.
 
 ````
-<details for the GitHub trail: findings, fixes, test results, blocking items>
+<details for the GitHub trail: findings, fixes, check status, blocking items>
 
 ```apm-report
 {"v":1,"role":"implementer","issue":12,"pr":34,"status":"awaiting-approval","next":"verify","needs":null,"summary":"Export button on the report page"}
@@ -17,16 +17,16 @@ The agent's final message ends with exactly one fenced block. Readers take the *
 | Key | Value |
 |---|---|
 | `v` | `1` |
-| `role` | `implementer`, `verifier`, `lander`, `planner`, `setup` |
+| `role` | `implementer`, `verifier`, `planner`, `setup` |
 | `issue`, `pr` | positive integers or `null`; at least one is set except for `setup` |
 | `status` | closed list per role (table below) |
 | `next` | fixed by `role` and `status` (table below); a mismatch is invalid |
 | `needs` | the question for the maintainer when `status` is `needs-user`, otherwise `null` |
 | `summary` | one line, at most 120 characters |
 | `run` | the id of the run that wrote the report (1-64 characters of letters, digits, `.`, `:`, `_`, `-`), from the worker's prompt. The publisher puts it into the posted block. A block that names another run does not count for this one. Reports without it, posted before run ids existed, stay valid to read |
-| `head` | the verifier only: the full SHA (40 lowercase hex characters) of the PR head commit it checked. Required on its `pass` and `fail`, optional on its other statuses, and not allowed for other roles |
+| `head` | the full SHA (40 lowercase hex characters) of a PR head commit. The verifier: the head it checked, required on its `pass` and `fail`, optional on its other statuses. The implementer: the head it handed over, optional (set it on `awaiting-approval`; the engine records it as the issue's handover head). Not allowed for other roles |
 
-No other keys. A verifier gets the head from `gh pr view <pr> --json headRefOid`; its verdict label is set for that commit only (below). `apm-flow report template --role <role> --status <status> --issue <n>` (or `--pr <n>`, and `--head <sha>` for a verifier) prints a valid block to fill in; without `--head`, a verifier's `pass` or `fail` gets a placeholder to replace. The JSON Schema is [report.schema.json](report.schema.json), generated from the table in `workflow/lib/report.mjs`. Text above the block is for the GitHub trail, not for routing.
+No other keys. A verifier or implementer gets the head from `gh pr view <pr> --json headRefOid`; a verifier's verdict label is set for that commit only (below), and only a verifier's report sets one. `apm-flow report template --role <role> --status <status> --issue <n>` (or `--pr <n>`, and `--head <sha>` for a verifier or implementer) prints a valid block to fill in; without `--head`, a verifier's `pass` or `fail` gets a placeholder to replace. The JSON Schema is [report.schema.json](report.schema.json), generated from the table in `workflow/lib/report.mjs`. Text above the block is for the GitHub trail, not for routing.
 
 ## Delivery and the GitHub trail
 
@@ -61,32 +61,29 @@ The engine applies this table to each collected report once. It is generated fro
 
 | Role | Status | Next | Engine action |
 |---|---|---|---|
-| implementer | `awaiting-approval` | verify | The engine starts a verifier on the PR. |
+| implementer | `awaiting-approval` | verify | The engine records the report's `head` as the issue's handover head (where the next incremental self-review starts; without one, the head the verifier then checks) and starts a verifier on the PR once the head's checks are green (none while they are red or running). |
 | implementer | `design-review` | maintainer | A run signal: the design draft PR waits for the maintainer. |
-| implementer | `split` | dispatch | The child issues are ready work: the engine starts them as capacity allows. |
+| implementer | `split` | dispatch | The child issues are ready work: the engine starts them as capacity allows. The parent is a tracker: once it has no open PR, the engine archives its implementer session and removes the binding. |
 | implementer | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (implementation question); the worker left the issue in Blocked. |
-| implementer | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
-| verifier | `pass` | maintainer | The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval. |
-| verifier | `fail` | implementer | The publisher posts the report on the PR and sets `Verdict:Fail`; the engine starts the implementer's revise run, which fixes every blocking item and nit in that report. |
+| implementer | `failed` | retry | The engine records a stall for the issue: its bound implementer session stays, no agent is created; the maintainer's next comment on the issue or its PR lifts the stall and goes to the same session. |
+| verifier | `pass` | maintainer | The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval. Once the maintainer approves that head and its checks are green, the engine merges it (workflow/spec/merge.md). |
+| verifier | `fail` | implementer | The publisher posts the report on the PR and sets `Verdict:Fail`; the engine sends a revise turn about the checked head to the issue's bound implementer session, which fixes every blocking item and nit in that report. |
 | verifier | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (the verdict needs a decision); the worker left the issue in Blocked. |
-| verifier | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
-| lander | `done` | none | The engine records the `merged` event and archives the issue's agents; the issue is done. |
-| lander | `awaiting-approval` | verify | The lander changed the PR after approval, so the approval no longer counts: the engine starts the verifier again and the maintainer approves anew. |
-| lander | `escalate` | escalate | The light-tier lander hit a large rebase conflict (>5 files): the engine queues an escalated lander on the implementer's model, or opens a decision request if already escalated. |
-| lander | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (landing needs approval or a decision); the worker left the issue in Blocked. |
-| lander | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
-| planner | `planned` | dispatch | The child issues are ready work: the engine starts them as capacity allows. |
+| verifier | `failed` | retry | The target stalls with a `stalled` decision: the engine starts no new agent by itself, and a fresh run of the role is the maintainer's `retry`. |
+| planner | `planned` | dispatch | The publisher posts the plan on the issue (`<!-- apm:plan -->`) and sets its Size label; the plan gate then lets an implementer start on it. A plan of the largest size is a tracker: its child issues are ready work, and no implementer starts on the parent. |
 | planner | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim (scope decision); the worker left the issue in Blocked. |
-| planner | `failed` | retry | The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request. |
+| planner | `failed` | retry | The target stalls with a `stalled` decision: the engine starts no new agent by itself, and a fresh run of the role is the maintainer's `retry`. |
+| reviewer | `reviewed` | review | The engine records the findings; once every reviewer the plan asked for has reported on the PR's first head (or the maintainer approved the current head), it sends all findings in one review-fix turn to the issue's bound implementer, which addresses every one. Until then no verifier starts. |
+| reviewer | `failed` | review | The review is missing at once: a stall until the maintainer answers `retry` (another attempt on a provider not tried yet) or approves the current head, which skips it. |
 | setup | `ready` | none | Nothing: the engine goes on. |
 | setup | `needs-user` | maintainer | A run signal: the overseer passes `needs` to the maintainer verbatim. |
 | setup | `failed` | maintainer | A run signal: setup failed, with the summary, for the maintainer. |
 | any | missing or invalid block, first time | resend | The engine re-asks the agent for its block (at most twice), naming the outbox file. |
-| any | missing or invalid block, second time | no_report | The run is `no_report`, with the sources checked: retried within the budget, else a decision request. |
+| any | missing or invalid block, second time | no_report | The run is `no_report`, with the sources checked. An implementer's issue stalls (the same session keeps it, never a new agent); another role is retried within the budget, else its target stalls with a `stalled` decision. |
 
-"The worker left the issue in Blocked": when an implementer, planner or lander stopped before moving it (for example before claiming it), the publisher moves the open issue to `Blocked` ([engine.md](engine.md#delivery), the publisher).
+"The worker left the issue in Blocked": when an implementer or planner stopped before moving it (for example before claiming it), the publisher moves the open issue to `Blocked` ([engine.md](engine.md#delivery), the publisher).
 
-Any doubt about the quality of a result is not in the table on purpose: the verifier judges, and its report is routed like any other. A situation no rule settles becomes a decision request for the overseer ([engine.md](engine.md#decision-requests)).
+Any doubt about the quality of a result is not in the table on purpose: the verifier judges, and its report is routed like any other. A stall becomes a decision request for the overseer or the maintainer ([engine.md](engine.md#decision-requests)).
 
 ## The overseer's boundary
 

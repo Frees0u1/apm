@@ -35,12 +35,13 @@ test("doctor: rules.gaps names a gap, provider.confine a native bypass and an un
   const gap = rulesGapsCheck(narrowed, { cwd: base.cwd, state: "/s" });
   assert.equal(gap.ok, false);
   assert.match(gap.detail, /implementer/);
-  // The configured test command is allowed as a test, whatever it is.
+  // Whatever the configured test command is, the gaps check still passes: the implementer is mandated to run it, and
+  // the broker classifies the configured command as test.
   assert.equal(rulesGapsCheck({ ...config, commands: { test: "make check" } }, { cwd: base.cwd, state: "/s" }).ok, true);
   const c = providerConfineCheck({ ...config, dispatch: { provider: "claude" } }, { runs: [{ run: "r1", role: "implementer", ref: { issue: 5 }, bypass: "full-access" }], entries: [{ id: "u1", kind: "unattended-allow", role: "implementer", until: "2026-12-08T00:00:00Z" }] });
   assert.equal(c.ok, false);
   assert.match(c.detail, /run r1 \(implementer #5\) is in native full-access/);
   assert.match(c.detail, /unattended-allow u1 for every implementer/);
-  // OpenCode and Gemini CLI have no compiled profile: the broker alone covers them, and that is no problem to report.
-  for (const provider of ["opencode", "gemini"]) assert.equal(providerConfineCheck({ ...config, dispatch: { provider } }).ok, true, provider);
+  // OpenCode, Gemini CLI and Muse have no compiled profile: the broker alone covers them, and that is no problem to report.
+  for (const provider of ["opencode", "gemini", "muse"]) assert.equal(providerConfineCheck({ ...config, dispatch: { provider } }).ok, true, provider);
 });

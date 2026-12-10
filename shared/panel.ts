@@ -20,11 +20,24 @@ export type StoppedRun = z.infer<typeof stoppedRunSchema>;
 export const runtimeEntrySchema = z.object({
   id: z.string(), kind: z.enum(["override", "pause", "hold", "defer", "rule", "unattended-allow"]), at: z.string(), by: z.string(),
   reason: z.string().optional(), until: untilSchema, scope: z.unknown().optional(), key: z.string().optional(), value: z.unknown().optional(),
-  provider: z.string().optional(), drain: z.boolean().optional(), hard: z.boolean().optional(), stopped: z.array(stoppedRunSchema).optional(),
+  provider: z.string().optional(), drain: z.boolean().optional(), noNew: z.boolean().optional(), autoResumeOnQuota: z.boolean().optional(), quotaArmed: z.boolean().optional(), quotaTargets: z.array(z.string()).optional(), hard: z.boolean().optional(), stopped: z.array(stoppedRunSchema).optional(),
   issue: z.number().optional(), pr: z.number().optional(), text: z.string().optional(), expired: z.boolean().optional(),
   role: z.string().optional(), run: z.string().optional(),
 });
 export type RuntimeEntry = z.infer<typeof runtimeEntrySchema>;
+
+export const queueReasonSchema = z.object({
+  substate: z.string(),
+  kind: z.string(),
+  pool: z.string(),
+  provider: z.string().nullable().optional(),
+  observedAt: z.string().nullable().optional(),
+  retryAt: z.string().nullable().optional(),
+  resetsAt: z.string().nullable().optional(),
+  failures: z.number().optional(),
+  detail: z.string().nullable().optional(),
+});
+export type QueueReason = z.infer<typeof queueReasonSchema>;
 
 export const runRowSchema = z.object({
   run: z.string(), role: z.string(), phase: z.string().nullable().optional(), ref, state: z.string(), attempt: z.number(),
@@ -32,12 +45,27 @@ export const runRowSchema = z.object({
   startedBy: z.object({ kind: z.string(), cause: z.string().nullable().optional(), by: z.string().optional() }).passthrough().nullable(),
   times: z.record(z.string(), z.string().nullable()), note: z.string().nullable(), agentId: z.string().nullable(),
   result: z.object({ status: z.string().nullable(), summary: z.string().nullable() }).nullable(),
-  delivery: z.object({ source: z.string().nullable(), checked: z.unknown().nullable().optional(), lastError: z.string().nullable(), publishError: z.string().nullable() }).nullable(),
+  delivery: z.object({
+    source: z.string().nullable(), checked: z.unknown().nullable().optional(), lastError: z.string().nullable(), publishError: z.string().nullable(),
+    // What each turn that ended without a report left behind (workflow/lib/engine/evidence.mjs).
+    evidence: z.array(z.object({ at: z.string(), seconds: z.number().nullable(), text: z.string().nullable(), error: z.string().nullable() })).nullable().optional(),
+  }).nullable(),
   routed: z.object({ at: z.string().optional(), next: z.string().optional(), by: z.string().optional() }).passthrough().nullable(),
+  queueReason: queueReasonSchema.nullable().optional(),
+  // A run waiting for quota: the other providers of the profile it can be handed off to, with their quota now.
+  handoff: z.array(z.object({ target: z.string(), available: z.boolean(), detail: z.string().nullable() })).nullable().optional(),
 });
 export type RunRow = z.infer<typeof runRowSchema>;
 
-export const decisionSchema = z.object({ id: z.string(), question: z.string(), options: z.array(z.object({ id: z.string(), label: z.string() })), ref, run: z.string().nullable(), agentId: z.string().nullable().optional(), at: z.string() });
+// A decision (docs/architecture-v3 section 10): implementer-handoff (a model change, maintainer-only) or stalled
+// (retry or hold). Its facts and each option's effect are shown on the card; the overseer's recommendation, when it
+// made one, is the primary button.
+export const decisionSchema = z.object({
+  id: z.string(), kind: z.string(), question: z.string(),
+  facts: z.object({ original: z.string().nullable(), proposed: z.string().nullable(), quota: z.string().nullable() }).nullable(),
+  options: z.array(z.object({ id: z.string(), label: z.string(), effect: z.string(), maintainerOnly: z.boolean().optional() })), ref, run: z.string().nullable(), agentId: z.string().nullable().optional(), at: z.string(),
+  maintainerOnly: z.boolean(), recommendation: z.object({ option: z.string(), why: z.string(), by: z.string().nullable(), at: z.string() }).nullable(),
+});
 export const askSchema = z.object({
   run: z.string(), request: z.string(), role: z.string(), provider: z.string().nullable(), model: z.string().nullable(), ref, agentId: z.string().nullable(),
   subject: z.string().nullable(), rule: z.string().nullable(), pattern: z.string().nullable(), at: z.string().nullable(),
@@ -63,10 +91,21 @@ export const promotionSchema = z.object({
 });
 export type Promotion = z.infer<typeof promotionSchema>;
 
+export const narrativeSchema = z.object({ at: z.string(), by: z.string().nullable(), now: z.string(), stuck: z.string(), needs: z.string(), watch: z.string().nullable() });
+export type Narrative = z.infer<typeof narrativeSchema>;
+export const watchFactSchema = z.object({ key: z.string(), kind: z.string(), issue: z.number().nullable(), pr: z.number().nullable(), text: z.string(), since: z.string().nullable() });
+export type WatchFact = z.infer<typeof watchFactSchema>;
+export const watchSchema = z.object({ at: z.string().nullable(), digest: z.string().nullable(), facts: z.array(watchFactSchema) });
+export const modelRateSchema = z.object({ role: z.string(), provider: z.string(), model: z.string().nullable(), runs: z.number(), noReport: z.number(), rate: z.number() });
+
 // `engine panel --json` (workflow/lib/engine/panel.mjs).
 export const panelSchema = z.object({
   at: z.string(),
-  health: z.object({ host: z.string().optional(), lastTick: z.string().optional(), durationMs: z.number().optional(), error: z.string().nullable().optional(), intervalSeconds: z.number().optional() }).passthrough().nullable(),
+  health: z.object({
+    host: z.string().optional(), lastTick: z.string().optional(), durationMs: z.number().optional(), error: z.string().nullable().optional(), intervalSeconds: z.number().optional(),
+    rateLimit: z.object({ limit: z.number(), remaining: z.number(), resetAt: z.string().nullable().optional(), cost: z.number().nullable().optional(), identity: z.string().optional() }).nullable().optional(),
+    rateLimitBackoff: z.object({ attempts: z.number(), until: z.string(), at: z.string().optional() }).nullable().optional(),
+  }).passthrough().nullable(),
   stale: z.boolean().nullable(),
   overseer: z.object({ id: z.string().nullable(), host: z.string().nullable(), since: z.string().nullable(), seen: z.string().nullable(), agentId: z.string().nullable(), online: z.boolean() }).nullable(),
   preflight: z.object({ at: z.string().nullable(), failed: z.array(z.object({ id: z.string(), level: z.string(), detail: z.string(), fix: z.string().nullable() })) }).nullable(),
@@ -84,6 +123,11 @@ export const panelSchema = z.object({
   queue: z.number(),
   signals: z.number(),
   promotions: z.array(promotionSchema).default([]),
+  // The standby overseer's last status (apm-flow overseer say), the engine's watch facts and the report rates per
+  // role x provider x model (workflow/lib/engine/watch.mjs).
+  narrative: narrativeSchema.nullable().default(null),
+  watch: watchSchema.default({ at: null, digest: null, facts: [] }),
+  models: z.array(modelRateSchema).default([]),
 });
 export type Panel = z.infer<typeof panelSchema>;
 
@@ -94,7 +138,7 @@ export type HostState = z.infer<typeof hostSchema>;
 // apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
 export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
-  panel: panelSchema.pick({ health: true, stale: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true }).nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, narrative: true, watch: true, models: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
   openDecisions: z.number(),
@@ -125,10 +169,11 @@ export type ConfigView = z.infer<typeof configViewSchema>;
 
 /* ---------- The engine header (06 section 6.3) ---------- */
 
-export const ENGINE_STATES = ["running", "draining", "paused", "quota", "stopped", "error", "overseer-missing", "unset"] as const;
+export const ENGINE_STATES = ["running", "no-new", "draining", "paused", "quota", "stopped", "error", "overseer-missing", "unset"] as const;
 export type EngineState = (typeof ENGINE_STATES)[number];
 export const ENGINE: Record<EngineState, { icon: string; word: string; color: "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted" }> = {
   running: { icon: "Activity", word: "Running", color: "statusSuccess" },
+  "no-new": { icon: "CirclePause", word: "No new work", color: "statusWarning" },
   draining: { icon: "CirclePause", word: "Draining", color: "statusWarning" },
   paused: { icon: "CirclePause", word: "Paused", color: "statusWarning" },
   quota: { icon: "CirclePause", word: "Paused (quota)", color: "statusWarning" },
@@ -172,6 +217,10 @@ export function engineHeader(s: EngineStatus, now: number): { state: EngineState
   if (all) {
     const reason = all.reason ? ` · ${all.reason}` : "";
     const until = typeof all.until === "string" ? ` · ${untilText(all.until, now)}` : "";
+    if (all.noNew) {
+      const active = s.counts.runs > 0 ? `${s.counts.runs} ${s.counts.runs === 1 ? "run" : "runs"} active · ` : "";
+      return { state: "no-new", line: `no new work: finishing in-flight · ${active}by ${all.by}${until}${reason}` };
+    }
     if (!all.hard && s.counts.runs > 0) {
       return { state: "draining", line: `draining: ${s.counts.runs} ${s.counts.runs === 1 ? "run" : "runs"} left · by ${all.by}${until}${reason}` };
     }
@@ -261,12 +310,12 @@ export function filterRuns(runs: RunRow[], f: RunFilter): RunRow[] {
 // The state pill (06 section 6.3): word plus icon. family: a client/tint.ts state family name; outline: a status token
 // drawn as a 1px outline and text; neither: muted.
 export type Pill = { word: string; icon: string; family?: "working" | "blocked" | "pendingpick"; outline?: "statusDanger" };
-export function runPill(state: string): Pill {
+export function runPill(state: string, run?: Pick<RunRow, "queueReason"> | null): Pill {
   switch (state) {
     case "queued": case "starting": return { word: state, icon: "Clock", family: "pendingpick" };
     case "running": return { word: "running", icon: "Activity", family: "working" };
     case "waiting": return { word: "waiting on you", icon: "Hand", family: "blocked" };
-    case "suspended": return { word: "waiting for quota", icon: "Clock", family: "pendingpick" };
+    case "suspended": return { word: "queued: quota", icon: "Clock", family: "pendingpick" };
     case "lost": return { word: "lost", icon: "CircleDashed", outline: "statusDanger" };
     case "no_report": return { word: "no report", icon: "FileX", outline: "statusDanger" };
     case "failed": return { word: "failed", icon: "CircleX", outline: "statusDanger" };
@@ -280,6 +329,8 @@ export const startedByText = (r: RunRow, me: string | null) =>
   !r.startedBy || r.startedBy.kind === "engine" ? "engine" : r.startedBy.by && r.startedBy.by === me ? "you" : r.startedBy.kind === "overseer" ? `overseer${r.startedBy.by ? ` ${r.startedBy.by}` : ""}` : r.startedBy.by ?? r.startedBy.kind;
 export const canRetry = (r: RunRow) => ["failed", "lost", "no_report", "cancelled"].includes(r.state);
 // Only a run that still works can be cancelled: cancelling an ended or published one would drop its report.
+// Only a run waiting for quota is handed off, and only by the maintainer (the engine waits in place).
+export const canHandOff = (r: RunRow) => r.state === "suspended";
 export const canCancel = (r: RunRow) => ["queued", "starting", "running", "waiting", "suspended"].includes(r.state);
 
 /* ---------- Settings: effective config with sources (06 section 6.4) ---------- */

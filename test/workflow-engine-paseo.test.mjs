@@ -57,6 +57,14 @@ function fakeApi({ agents = [], workspaces = {}, models = { claude: [{ id: "clau
     },
     workspaces: {
       archive: async (id) => (calls.push(["archive-workspace", id]), { workspaceId: id }),
+      create: async (o) => {
+        calls.push(["create-workspace", o]);
+        let n = Object.keys(workspaces).length;
+        while (workspaces[`wks-${++n}`]) { /* first free id */ }
+        const id = `wks-${n}`;
+        workspaces[id] = { id, workspaceDirectory: "/wt/issue-12", archivingAt: null };
+        return { id, directory: workspaces[id].workspaceDirectory, refresh: async () => workspaces[id] };
+      },
       ref: (id) => ({
         setTitle: async (t) => (calls.push(["set-title", id, t]), { title: t }),
         refresh: async () => workspaces[id] ?? null,
@@ -110,12 +118,14 @@ test("paseo: create labels the agent, keys it by run, makes the worktree, never 
   const b = assertBackend(paseoBackend(api));
   const h = await b.create(spec());
   assert.deepEqual(h, { kind: "paseo", agentId: "agent-1", workspaceId: "wks-1", cwd: "/wt/issue-12" }, "the cwd is the worktree Paseo made, where the outbox is read");
-  const [, o] = api.calls.find((c) => c[0] === "create");
+  const wsCall = api.calls.find((c) => c[0] === "create-workspace")[1];
+  assert.deepEqual(wsCall.source, { kind: "worktree", cwd: "/repo", action: "branch-off", branchName: "agent/issue-12" });
+  assert.equal(wsCall.idempotencyKey, "r1:workspace", "a retried create reuses the same pre-made worktree");
+  const [, , o] = api.calls.find((c) => c[0] === "create-in");
   assert.equal(o.idempotencyKey, "r1");
   assert.deepEqual(o.labels, { "apm.repo": "acme/widgets", "apm.role": "implementer", "apm.run": "r1", "apm.issue": "12", "apm.worktree": "issue-12" });
   assert.deepEqual(o.metadata, { "apm.run": "r1" });
-  assert.deepEqual(o.worktree, { mode: "branch-off", newBranch: "agent/issue-12" });
-  assert.equal(o.cwd, "/repo");
+  assert.equal("worktree" in o, false, "the worktree exists before the agent");
   // The catalog's default model, the provider's own mode id, the thinking option.
   assert.deepEqual(o.config, { provider: "claude/claude-sonnet-5-5", modeId: "acceptEdits", thinkingOptionId: "medium" });
   assert.equal("autoArchive" in o, false);
@@ -125,13 +135,13 @@ test("paseo: create labels the agent, keys it by run, makes the worktree, never 
 
   const codex = fakeApi({ models: { codex: [{ id: "gpt-6-luna" }] } });
   await paseoBackend(codex).create(spec({ provider: "codex", model: "gpt-6-luna", mode: "plan", worktreeKey: null }));
-  const [, co] = codex.calls.find((c) => c[0] === "create");
+  const [, , co] = codex.calls.find((c) => c[0] === "create-in");
   assert.deepEqual(co.outputSchema, { type: "object" });
   assert.deepEqual(co.config, { provider: "codex/gpt-6-luna", thinkingOptionId: "medium" }); // no matching mode: the default
 });
 
 test("paseo: a later run of the same issue reuses the live workspace (one worktree per issue, S5)", async () => {
-  const api = fakeApi({ workspaces: { "wks-1": { id: "wks-1", workspaceDirectory: "/wt/issue-12", archivingAt: null } } });
+  const api = fakeApi();
   const b = paseoBackend(api);
   await b.create(spec());
   const h = await b.create(spec({ run: "r2", idempotencyKey: "r2", worktree: { mode: "checkout-pr", prNumber: 30 }, labels: { ...spec().labels, "apm.run": "r2", "apm.role": "verifier" } }));
@@ -146,7 +156,8 @@ test("paseo: a later run of the same issue reuses the live workspace (one worktr
   const g = paseoBackend(gone);
   await g.create(spec());
   await g.create(spec({ run: "r2", idempotencyKey: "r2" }));
-  assert.equal(gone.calls.filter((c) => c[0] === "create").length, 2);
+  assert.equal(gone.calls.filter((c) => c[0] === "create-workspace").length, 1);
+  assert.equal(gone.calls.filter((c) => c[0] === "create-in")[0][1], "wks-2", "the archived workspace is refused, the new one is reused");
 });
 
 test("paseo: list by label (archived included), status, last turn, send, permission answer, archive", async () => {
@@ -209,6 +220,9 @@ test("paseo: helpers for turns, modes and agent views", () => {
   assert.equal(pickMode([{ id: "accept-edits" }], "accept-edits"), "accept-edits");
   assert.equal(pickMode([{ id: "plan" }], "auto"), null);
   assert.equal(pickMode([{ id: "plan" }], null), null);
+  // Muse modes are approval postures, mapped like OpenCode's build (see MODE_ALIASES in paseo.mjs).
+  const museModes = [{ id: "allowAll" }, { id: "promptUnmatched" }, { id: "onRequest" }, { id: "denyUnmatched" }];
+  assert.equal(pickMode(museModes, "promptUnmatched"), "promptUnmatched");
   assert.equal(agentView({ id: "a", status: "idle" }).pendingPermissions, 0);
 });
 
@@ -225,6 +239,20 @@ test("paseo: accept-edits becomes OpenCode's build mode; Gemini CLI stays in its
   const b = paseoBackend(api);
   for (const [provider, mode] of [["gemini", "accept-edits"], ["opencode", "accept-edits"], ["gemini", "plan"]]) await b.create({ provider, mode, prompt: "x", title: "t", labels: {}, metadata: {}, cwd: "/w" }).catch(() => {});
   assert.deepEqual(created.map((c) => c.modeId), [undefined, "build", "plan"]);
+});
+
+test("paseo: muse modes map to its approval postures, so an expected mode exists", async () => {
+  const api = {
+    providers: {
+      listModels: async () => ({ models: [{ id: "muse-spark-1.3", isDefault: true }] }),
+      listModes: async () => ({ modes: [{ id: "allowAll" }, { id: "promptUnmatched" }, { id: "onRequest" }, { id: "denyUnmatched" }] }),
+    },
+    agents: { create: async () => ({ id: "a", cwd: "/w", workspaceId: "w" }), list: async () => ({ entries: [], pageInfo: {} }) },
+    workspaces: { ref: () => ({ refresh: async () => null }) },
+  };
+  const b = paseoBackend(api);
+  assert.equal(await b.sessionModeId("muse", "accept-edits"), "promptUnmatched");
+  assert.equal(await b.sessionModeId("muse", "plan"), "denyUnmatched");
 });
 
 test("paseo connection: the local credential is read on every connect and never required to exist", async (t) => {
@@ -256,7 +284,7 @@ test("paseo connection: the local credential is read on every connect and never 
 });
 
 test("paseo: the workspace is named after the issue on every create, a name that fails costs only the name, and a workspace can be archived (#194)", async () => {
-  const api = fakeApi({ workspaces: { "wks-1": { id: "wks-1", workspaceDirectory: "/wt/issue-12", archivingAt: null } } });
+  const api = fakeApi();
   const b = paseoBackend(api, { log: () => {} });
   await b.create(spec({ workspaceTitle: "#12 Fix it" }));
   assert.deepEqual(api.calls.filter((c) => c[0] === "set-title"), [["set-title", "wks-1", "#12 Fix it"]]);
@@ -291,8 +319,8 @@ test("paseo: forkContext uses client.buildAgentForkContext and create passes att
   assert.equal(await b.forkContext({ kind: "paseo", agentId: "broken" }), null, "errors fall back to null");
   assert.equal(await paseoBackend(api).forkContext({ kind: "paseo", agentId: "agent-0" }), null, "without client returns null");
   await b.create(spec({ attachments: [attachment] }));
-  const created = api.calls.find((c) => c[0] === "create");
-  assert.deepEqual(created[1].attachments, [attachment]);
+  const created = api.calls.find((c) => c[0] === "create-in");
+  assert.deepEqual(created[2].attachments, [attachment]);
 });
 
 test("paseo: markAgentTitle marks Archived/Outdated idempotently and never downgrades Archived", () => {
@@ -353,4 +381,90 @@ test("paseo: archive marks title [Archived] before archiving, create marks earli
   await b2.archive({ agentId: "a-live" });
   assert.equal(api.calls.at(-1)[0], "archive");
   assert.equal(api.calls.at(-1)[1], "a-live");
+});
+
+test("paseo: recovers tail-turn timeline error even when agent status is idle", async () => {
+  const api = fakeApi();
+  const b = paseoBackend(api);
+  const handle = await b.create(spec());
+  api.records[0].status = "idle";
+  api.setTimeline(handle.agentId, [
+    { turnId: "t1", item: { type: "error", message: "old error from t1" }, timestamp: "T1" },
+    { turnId: "t2", item: { type: "error", message: 'request failed: {"statusCode":429,"category":"quota","message":"insufficient_quota"}' }, timestamp: "T2" },
+  ]);
+  const failed = await b.status(handle);
+  assert.match(failed.lastFailure.error, /insufficient_quota/);
+  assert.equal(failed.lastFailure.turnId, "t2");
+});
+
+test("paseo: an idle agent whose snapshot did not change costs one failure-history read", async () => {
+  const api = fakeApi();
+  const b = paseoBackend(api);
+  const handle = await b.create(spec());
+  api.records[0].status = "idle";
+  api.records[0].updatedAt = "2026-12-06T10:00:00Z";
+  api.setTimeline(handle.agentId, [
+    { turnId: "t2", item: { type: "error", message: 'request failed: {"statusCode":429,"category":"quota"}' }, timestamp: "T2" },
+  ]);
+  const reads = () => api.calls.filter((c) => c[0] === "timeline" && c[1] === handle.agentId).length;
+  assert.match((await b.status(handle)).lastFailure.error, /quota/);
+  assert.equal(reads(), 1);
+  await b.status(handle);
+  assert.equal(reads(), 1, "the same snapshot is not read again");
+  api.records[0].updatedAt = "2026-12-06T10:05:00Z";
+  await b.status(handle);
+  assert.equal(reads(), 2, "a new snapshot is read again");
+});
+
+test("paseo: refuses BYPASS_MODES and pre-confines a new worktree before the first agent", async () => {
+  const api = fakeApi({ modes: { claude: [{ id: "bypassPermissions", isDefault: true }] } });
+  const b = paseoBackend(api);
+  await assert.rejects(b.create(spec({ mode: "plan" })), /bypass permission mode/);
+
+  const order = [];
+  const api2 = fakeApi();
+  const origCreateWs = api2.workspaces.create;
+  api2.workspaces.create = async (o) => {
+    order.push("create-workspace");
+    return origCreateWs(o);
+  };
+  const origRef = api2.workspaces.ref;
+  api2.workspaces.ref = (id) => {
+    const ref = origRef(id);
+    const createFn = ref.agents.create;
+    ref.agents.create = async (opts) => {
+      order.push("create-in");
+      return createFn(opts);
+    };
+    return ref;
+  };
+  const b2 = paseoBackend(api2);
+  const confine = (dir) => order.push(`confine:${dir}`);
+  await b2.create(spec({ preConfine: confine }));
+  assert.deepEqual(order, ["create-workspace", "confine:/wt/issue-12", "create-in"], "the worktree exists and is confined before the first turn");
+  order.length = 0;
+  await b2.create(spec({ run: "r2", idempotencyKey: "r2", preConfine: confine }));
+  assert.deepEqual(order, ["confine:/wt/issue-12", "create-in"], "a reused workspace is confined before the next turn");
+});
+
+test("paseo: a closed agent's quota death is still recovered from the timeline after a restart", async () => {
+  // Quota-detection accuracy case, tracked in #255: a quota death ending in a closed session must not be missed
+  // after a daemon restart.
+  const api = fakeApi();
+  const b = paseoBackend(api);
+  const handle = await b.create(spec());
+  api.records[0].status = "closed";
+  api.setTimeline(handle.agentId, [
+    { turnId: "t1", item: { type: "error", message: 'request failed: {"statusCode":429,"category":"quota","message":"insufficient_quota"}' }, timestamp: "T1" },
+  ]);
+  const failed = await b.status(handle);
+  assert.match(failed.lastFailure.error, /insufficient_quota/);
+  assert.equal(failed.lastFailure.turnId, "t1");
+});
+
+test("paseo: a mode list that cannot be read refuses launch instead of guessing the default mode", async () => {
+  const api = fakeApi();
+  api.providers.listModes = async () => { throw new Error("daemon unreachable"); };
+  const b = paseoBackend(api);
+  await assert.rejects(b.create(spec({ mode: "plan" })), /cannot list modes of claude: daemon unreachable/);
 });

@@ -97,12 +97,39 @@ test("cli: overseer start claims and prints the session's facts in one call; che
     assert.equal(other.status, 1, "a second session is refused while the first is online");
     assert.equal(run("overseer", "checkpoint").status, 0);
     const { requestDecision } = await import("../workflow/lib/engine/decisions.mjs");
-    requestDecision(dir, { key: "run:x:lost", question: "Run x was lost twice.", options: [{ id: "A", label: "retry" }, { id: "B", label: "ask the maintainer" }] });
+    requestDecision(dir, { kind: "stalled", key: "stall:x", ref: { pr: 5 }, question: "Run x was lost twice.", options: [{ id: "retry", label: "Run the verifier again", effect: "a fresh run" }, { id: "hold", label: "Hold PR #5", effect: "a runtime hold" }] });
     const c = run("overseer", "checkpoint");
     assert.equal(c.status, 1);
-    assert.match(c.stdout, /1 decision\(s\) unanswered[\s\S]*apm-flow decide d-1 <A\|B>/);
-    assert.equal(run("decide", "d-1", "A").status, 0);
+    assert.match(c.stdout, /1 decision\(s\) unanswered[\s\S]*apm-flow decide d-1 <retry\|hold>/);
+    assert.equal(run("decide", "d-1", "retry").status, 0);
     assert.equal(run("overseer", "checkpoint").status, 0);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("cli: decide answers a maintainer-only decision as a listed maintainer, and refuses anyone else by name", async () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
+  try {
+    spawnSync("git", ["init", "-q"], { cwd: repo });
+    spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/gadgets.git"], { cwd: repo });
+    fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
+    fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]"));
+    useLocalProfile(repo);
+    const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    delete env.PASEO_AGENT_ID;
+    const run = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env });
+    const dir = run("state").stdout.trim();
+    const { requestDecision } = await import("../workflow/lib/engine/decisions.mjs");
+    const ask = (issue) => requestDecision(dir, { kind: "implementer-handoff", key: `handoff:${issue}`, ref: { issue }, question: `Move #${issue}?`, options: [{ id: "model-1", label: `Move #${issue} to codex`, effect: "pinned to codex" }, { id: "wait", label: "Keep claude and wait", effect: "nothing changes" }], maintainerOnly: true });
+    ask(12);
+    const ok = run("decide", "d-1", "model-1", "--by", "alice");
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /d-1: model-1/);
+    ask(13);
+    const refused = run("decide", "d-2", "model-1", "--by", "mallory");
+    assert.equal(refused.status, 2);
+    assert.match(refused.stderr, /not in configured maintainers/);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

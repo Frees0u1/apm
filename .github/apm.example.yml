@@ -42,10 +42,14 @@ intake:
 nativeStatus: false
 
 commands:
+  # The full test command. GitHub CI runs it, and the implementer runs it in its worktree before each handover (with the
+  # typecheck and related tests before each push); every other agent reads the PR's check status instead.
   test: npm test
-  # Run once in a new agent worktree, e.g. npm ci; empty means nothing.
-  setup: npm ci
-  # For a separate deploy flow; landing never runs it (workflow/spec/landing.md). Empty means none.
+  # Run once in a fresh checkout, e.g. npm ci: by a human, CI, or the implementer before its first local test run.
+  # No other agent runs it. Empty means nothing. The cache stays in the (git-ignored) .apm/ of the worktree, because a
+  # provider sandbox refuses writes to ~/.npm.
+  setup: npm ci --cache .apm/npm-cache
+  # For a separate deploy flow; the engine's merge never runs it (workflow/spec/merge.md). Empty means none.
   deploy: ""
 
 # Design skills recommended for Design work: one primary that leads, and up to two secondary ones for a second
@@ -89,14 +93,14 @@ review:
 # Model tiers (suggested; copy what you want into your local profile): `apm-flow model <issue|role>` prints the
 # model an agent starts with. Built in for claude: tiers light/standard/deep = haiku/sonnet/opus, models
 # {S: standard, M: [standard, deep], L: deep, Design: deep, default: M}, efforts {M: medium, ...}, roles
-# {verifier: standard, lander: light}. Size picks the implementer model list, efforts the depth; unsized work runs
+# {verifier: standard}. Size picks the implementer model list, efforts the depth; unsized work runs
 # as M (default: M names that entry), and doctor warns when models.default is deeper than M.
 providers: {}
 #  claude:
 #    tiers: {light: haiku, standard: sonnet, deep: opus}
 #    models: {S: standard, M: standard, Explore: standard, Design: deep, default: M}
 #    efforts: {M: medium}
-#    roles: {verifier: standard, reviewer: standard, planner: deep, lander: light, setup: light}
+#    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
 #    review: {skill: code-review, command: [claude, -p, "--model={model}", "Review {base}...{head}, files {files}, focus {focus}"]}
 #  codex: {}        # list a provider here to make it a reviewer too
 

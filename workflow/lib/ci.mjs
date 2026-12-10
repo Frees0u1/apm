@@ -1,5 +1,5 @@
-// `apm-flow ci <pr>`: the CI gate. Waits for the checks on the PR's current head commit and says pass, fail, none or
-// timeout. Implementers run it before asking for review and before merging; the verifier runs it too.
+// `apm-flow ci <pr>`: wait for the checks on the PR's current head commit and say pass, fail, none or timeout.
+// Maintainers run it by hand; in-flow agents read `gh pr checks` instead and never run it.
 // Read only: it never reruns or changes anything.
 
 // Check-run conclusions that block. neutral and skipped do not.

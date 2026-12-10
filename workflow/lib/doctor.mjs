@@ -2,6 +2,7 @@
 // dispatcher run it first and stop when it fails. Nothing is cached, so a broken setup always shows.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { AGY_SETTINGS_PATH, commandValueWarnings, effectiveSpec, isAgy, renderProblems, settingsSource, wildcardRules } from "./agysettings.mjs";
 import { EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
@@ -99,9 +100,16 @@ export function evaluateSkills(provider, scopes, version, required) {
   return check(`skills.${provider}`, true, `${complete.scope} scope, version ${version}`);
 }
 
-const probeRun = (cmd, args, cwd) => {
-  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: 30_000 });
-  return { ok: r.status === 0, out: `${r.stdout || ""}${r.stderr || ""}`.trim() };
+export const probeRun = (cmd, args, cwd) => {
+  // Some CLIs write a log or cache under the XDG data/cache dirs even for --version; agent sandboxes deny
+  // writes there, so give every probe a scratch home. The real binary still runs and must exit 0.
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "apm-probe-"));
+  try {
+    const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: 30_000, env: { ...process.env, XDG_DATA_HOME: scratch, XDG_CACHE_HOME: scratch } });
+    return { ok: r.status === 0, out: `${r.stdout || ""}${r.stderr || ""}`.trim() };
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 };
 
 // Every apm-flow on PATH, by real path. Agents may run with another PATH than the maintainer's shell (a tool's own
@@ -211,9 +219,9 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   })();
   add(designSkillsCheck(dispatcher, [ds.primary, ...ds.secondary].filter(Boolean), (n) => (n.includes(":") || !dirs.length ? null : dirs.some((d) => p.exists(path.join(d, n, "SKILL.md"))))));
 
-  // Check the actual dispatch and landing targets, including their fallbacks. Review commands stay read-only.
+  // Check the actual dispatch targets, including their fallbacks. Review commands stay read-only.
   const implementerTargets = new Set(roleProviders(config, "implementer"));
-  const workerTargets = new Set([...implementerTargets, ...roleProviders(config, "lander")]);
+  const workerTargets = implementerTargets;
   // Unsized work runs on models.default: warn when that is deeper than the M entry (it once ran everything on the
   // deepest tier).
   for (const target of implementerTargets) {
@@ -387,9 +395,11 @@ export function rulesGapsCheck(config, { grants = [], cwd = config.root, state =
 export function providerConfineCheck(config, { runs = [], entries = [] } = {}) {
   const problems = [];
   const providers = [...new Set(allParticipatingTargets(config).map((t) => parseTarget(t).provider))];
-  // OpenCode and Gemini CLI have no compiled profile; the broker alone answers their requests.
+  // OpenCode and Gemini CLI have no compiled profile; the broker alone answers their requests. Muse compiles
+  // to sandbox flags (policy.mjs), so its roles are checked here like the other compiled providers.
   for (const provider of providers.filter((x) => COMPILED_PROVIDERS.includes(x))) for (const role of POLICY_ROLES) for (const p of compile(config, role, provider, {}).problems.filter((x) => !/empty placeholder/.test(x))) problems.push(`${role} on ${provider}: ${p}`);
   for (const r of runs.filter((x) => x.bypass)) problems.push(`run ${r.run} (${r.role}${r.ref?.issue ? ` #${r.ref.issue}` : ""}) is in native ${r.bypass}: its provider bypasses APM's deny rules; switch it back in Paseo`);
+  for (const r of runs.filter((x) => x.permission?.mode && ["full-access", "bypassPermissions", "danger-full-access", "fullAccess"].includes(x.permission.mode))) problems.push(`run ${r.run} (${r.role}) has bypass mode ${r.permission.mode}`);
   for (const e of entries.filter((x) => x.kind === "unattended-allow")) problems.push(`unattended-allow ${e.id} for ${e.run ? `run ${e.run}` : `every ${e.role}`} until ${e.until}: the broker approves what would wait for you`);
   return check("provider.confine", !problems.length, problems.length ? problems.join("; ") : `${providers.join(", ") || "no provider"}: policies compile, no bypass`, "restore the run's mode in Paseo, or `apm-flow runtime rm <id>` to end an unattended-allow; fix the policy named", "warn");
 }

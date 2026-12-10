@@ -11,13 +11,15 @@ import { reportSchema, ROUTES } from "../report.mjs";
 import { jobProblems } from "./admit.mjs";
 import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
+import { handoverRange, readBinding, turnText } from "./implementers.mjs";
+import { readReview, reviewSummary } from "./reviews.mjs";
 import { readSnapshot } from "./snapshot.mjs";
 import { enqueueJobs, readQueue } from "./tick.mjs";
 
 // The roles `apm-flow start` can ask for, and what its <n> names for each. Only roles with a report envelope (ROUTES):
 // the engine could not collect any other role's report.
-export const START_ROLES = ["implementer", "planner", "verifier", "lander"];
-const ON_PR = ["verifier", "lander"];
+export const START_ROLES = ["implementer", "planner", "verifier", "reviewer"];
+const ON_PR = ["verifier", "reviewer"];
 
 const usage = (message) => Object.assign(new Error(message), { code: "USAGE" });
 const target = (job) => (job.pr ? `PR #${job.pr}${job.issue ? ` (issue #${job.issue})` : ""}` : `issue #${job.issue}`);
@@ -59,7 +61,7 @@ export function queueStart(dir, job, now = Date.now()) {
 
 // The worktree a job runs in, in the backend's terms (Paseo's agents.create `worktree`). One worktree per issue (or per
 // PR without an issue), keyed by `key`: the backend reuses the live workspace of an earlier run with that key, so an
-// implementer, its verifier and its lander share one checkout instead of a new worktree each.
+// implementer and its verifier share one checkout instead of a new worktree each.
 //   a PR:                     { mode: "checkout-pr", prNumber }
 //   the issue branch exists:  { mode: "checkout-branch", branch }
 //   otherwise:                { mode: "branch-off", newBranch }   (a new implementation)
@@ -92,60 +94,52 @@ export function verifierRules(file = path.join(KIT_ROOT, "..", "agents", "apm-ve
   }
 }
 
-// The maintainer's approval of the PR's current head, from the snapshot: { by, sha } or null.
-export function approvalOf(pr, maintainers = []) {
-  if (!pr?.headRefOid) return null;
-  const ok = (pr.reviewItems || []).filter((r) => r.approved && r.commit === pr.headRefOid && (!maintainers.length || maintainers.includes(r.login)));
-  return ok.length ? { by: ok.at(-1).login, sha: pr.headRefOid } : null;
-}
-
-// The lander's whole job, in the prompt: landing only merges and cleans up (05 section 5.4). Deploy is a separate
-// flow.
-function landTask(job, config, snap) {
-  const pr = snap?.prs?.find((p) => p.number === job.pr) ?? null;
-  const branch = pr?.headRefName || (job.issue ? branchFor(config.branchPrefix, job.issue) : "the PR's head branch");
-  const base = pr?.baseRefName || snap?.defaultBranch || "the default branch";
-  const ok = approvalOf(pr, config.maintainers);
-  const lock = `apm-flow merge-lock release --pr ${job.pr}`;
-  const intro = job.escalated
-    ? `You are the escalated lander for ${target(job)}, running on the implementer's model to handle a large rebase. Landing only merges and cleans up; deploying is a separate flow.`
-    : `You are the lander for ${target(job)}. Landing only merges and cleans up; deploying is a separate flow.`;
-  const rebaseStep = job.escalated
-    ? `4. If origin/${base} moved, \`git rebase origin/${base}\`. You are already running on the implementer's model, so you may resolve more than 5 mechanical conflicts where both sides can be kept and nothing else changes (do not hand back \`escalate\` for file count alone); if any conflict needs a behavioral decision, \`git rebase --abort\`, run \`${lock}\`, and hand back \`needs-user\`. Run the tests. A change beyond the rebase is not merged: push it with a lease, post \`<!-- apm:awaiting-approval -->\` listing it, and hand back \`awaiting-approval\`.`
-    : `4. If origin/${base} moved, \`git rebase origin/${base}\`. If more than 5 files conflict, do not resolve them: \`git rebase --abort\`, run \`${lock}\`, and hand back \`escalate\` listing the conflicted file count and paths in your details/summary so the engine automatically starts an escalated lander on the implementer's model. Otherwise resolve a conflict only when both sides can be kept and nothing else changes; if it needs a decision, \`git rebase --abort\`, run \`${lock}\`, and hand back \`needs-user\`. Run the tests. A change beyond the rebase is not merged: push it with a lease, post \`<!-- apm:awaiting-approval -->\` listing it, and hand back \`awaiting-approval\`.`;
-  return [
-    intro,
-    // Said plainly, so a provider's permission check sees who authorized the merge (landing.md).
-    `${ok?.by || "A maintainer"} approved PR #${job.pr}${ok ? ` at ${ok.sha}` : ""}; that approval authorizes you to merge it.`,
-    "",
-    `1. You are in this ${job.issue ? "issue" : "PR"}'s worktree, which may be behind the PR. \`git status --porcelain\` must print nothing. \`git fetch origin\`, then \`git reset --hard origin/${branch}\`.`,
-    `2. Check the approval: origin/${branch} is a commit a maintainer approved (an Approve review on that commit, or a maintainer's \`/approve\` newer than it), and no maintainer asked for a change after it. Otherwise do not merge: hand back \`awaiting-approval\` when the head moved, else \`needs-user\`.`,
-    `3. \`apm-flow merge-lock acquire --pr ${job.pr}\`. Exit 3: hand back \`failed\`. From here on, run \`${lock}\` whenever this run ends, merged or not.`,
-    rebaseStep,
-    `5. If the rebase moved the head, \`git push --force-with-lease=${branch}:<approved commit> origin HEAD:${branch}\`. Pass \`apm-flow ci ${job.pr}\`, then \`gh pr merge ${job.pr} --squash --match-head-commit <head>\` (no \`--delete-branch\`). A pushed rebase that cannot merge: post \`<!-- apm:awaiting-approval -->\` and hand back \`awaiting-approval\`.`,
-    `6. Clean up: \`git push origin --delete ${branch}\` if the branch is still there${job.issue ? `; close issue #${job.issue} if the merge did not, then remove its state label` : ""}. Leave the worktree and the agents to the engine.`,
-    `7. \`${lock}\`, then hand back \`done\`.`,
-  ];
-}
-
 // What the job's role does, in the prompt's first lines.
-function task(job, config, snap) {
+function task(job, config) {
   const branch = job.issue ? branchFor(config.branchPrefix, job.issue) : null;
   switch (job.role) {
     case "implementer":
+      // Every turn but the first implementation is the skill's revise phase; the turn section says what to handle.
       return [
-        `Use the apm-work-issue skill and run its "${job.phase ?? "implement"}" phase for ${target(job)}.`,
+        `Use the apm-work-issue skill and run its "${(job.phase ?? "implement") === "implement" ? "implement" : "revise"}" phase for ${target(job)}.`,
         `You are in this issue's worktree${branch ? ` on branch ${branch}` : ""}. Do not switch the branch of the primary checkout.`,
+        ...(job.turn ? ["", ...turnText(job.turn)] : []),
       ];
-    case "lander":
-      return landTask(job, config, snap);
     case "verifier":
-      return [verifierRules(), "", `Verify ${target(job)}. You are in this ${job.issue ? "issue" : "PR"}'s worktree, which may be behind the PR: pin the head as the rules say (\`git fetch origin\`, then check out the PR head).`];
+      return [verifierRules(), "", `Verify ${target(job)}. You are in this ${job.issue ? "issue" : "PR"}'s worktree, which may be behind the PR: pin the head as the rules say (\`git fetch origin\`, then check out the PR head).`, ...verifyFacts(job.verify)];
     case "planner":
-      return [`Plan issue #${job.issue}: turn it into a tracker of child issues (a checklist of \`- [ ] #n\`, dependencies and acceptance criteria), as the "Planning a large issue" section of the apm-overseer skill describes. Create the child issues; start no worker: the engine starts ready children.`];
+      return [
+        `Use the apm-plan-issue skill to plan issue #${job.issue}: read the issue, every maintainer comment and the code it touches, then end with the plan (goal, scope, non-goals, files and interfaces, risks, the acceptance criteria and the review requirement, closed by one \`\`\`apm-plan block) followed by your report.`,
+        "Read only: change no code, start no worker. The engine posts your plan on the issue and sets its Size label; for a split you create the child issues yourself, as the skill says.",
+      ];
+    case "reviewer": {
+      const r = job.review ?? {};
+      return [
+        `You are an independent reviewer of ${target(job)}. Your focus: ${r.focus ?? "the whole change"}${r.paths?.length ? ` (files: ${r.paths.join(", ")}, and the code they call)` : ""}.`,
+        `Review head ${r.head ?? "the PR's current head"} exactly: \`git fetch origin\`, then check out that commit in this worktree (detached). Read the issue's plan (\`<!-- apm:plan -->\` on the issue) and the diff against the base.`,
+        "Read only: no edits, commits, pushes, GitHub comments or labels; run no tests or builds. You see neither the implementer's self-review nor other reviewers; do not ask for them.",
+        "Report findings only: each with file, line (or null), a concrete scenario that goes wrong, and the smallest suggestion. Do not rank them, do not say whether they must be fixed, no style nits. The implementer addresses every finding, so report only what holds up when you read the code.",
+        `Report \`reviewed\` with \`head\` (the full SHA you reviewed), \`focus\` and \`findings\` (empty when you found nothing); \`failed\` only when you could not review at all.`,
+      ];
+    }
     default:
       throw new Error(`the engine has no report envelope for the ${job.role} role`);
   }
+}
+
+// The engine's facts for the verifier's process checks: the handover range the latest self-review must cover and the
+// reviewers planned for the PR against those that returned.
+function verifyFacts(v) {
+  if (!v) return [];
+  const lines = ["", "Engine facts for the process checks:"];
+  const { current, previous } = v.range ?? {};
+  lines.push(current
+    ? `- Handover head ${current}; ${previous ? `the latest self-review covers ${previous}..${current}` : "this is the first handover, so the self-review covers the whole change"}.`
+    : "- No handover head is recorded; take the range from the PR body's latest self-review entry and check it starts at the previous handover.");
+  const r = v.reviews;
+  if (!r || !r.planned) lines.push("- The plan asks for no independent reviewer.");
+  else lines.push(`- Reviewers: ${r.returned}/${r.planned} returned${r.skipped ? `, ${r.skipped} skipped by a maintainer approval` : ""}${r.missing ? `, ${r.missing} never reported` : ""}; they reviewed ${r.head}. Every finding they posted must be fixed by a commit or rejected with factual evidence.`);
+  return lines;
 }
 
 // The report contract (spike S3, 03 section 3.4): the schema in the prompt for every provider, the run id and the
@@ -184,14 +178,18 @@ export function codexOutputSchema(job, run) {
     needs: nullable("string"),
     summary: { type: "string" },
     run: job.role === "implementer" ? { type: "string" } : { type: "string", enum: [run] },
-    ...(job.role === "verifier" ? { head: nullable("string") } : {}),
+    ...(["verifier", "implementer", "reviewer"].includes(job.role) ? { head: nullable("string") } : {}),
+    ...(job.role === "reviewer" ? {
+      focus: nullable("string"),
+      findings: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["file", "line", "scenario", "suggestion"], properties: { file: { type: "string" }, line: nullable("integer"), scenario: { type: "string" }, suggestion: { type: "string" } } } },
+    } : {}),
   };
   return { type: "object", additionalProperties: false, required: Object.keys(properties), properties };
 }
 
 // The prompt for an admitted job's run.
-export function rolePrompt(job, run, config, snap = null) {
-  return [...task(job, config, snap), "", "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.", "", reportContract(job, run)].join("\n");
+export function rolePrompt(job, run, config) {
+  return [...task(job, config), "", "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.", "", reportContract(job, run)].join("\n");
 }
 
 // The launcher the engine host plugs into the engine: { backend, build(job, decision, run) }. deps: branchExists
@@ -203,8 +201,9 @@ export function createLauncher(config, dir, { backend = "paseo", branchExists = 
       const snap = snapshot();
       const item = (job.pr && snap?.prs?.find((p) => p.number === job.pr)) || (job.issue && snap?.issues?.find((i) => i.number === job.issue)) || null;
       const wt = worktreeFor(job, config, { branchExists });
+      const verify = job.role === "verifier" && job.pr ? { range: handoverRange(readBinding(dir, job.issue)), reviews: reviewSummary(readReview(dir, job.pr)) } : null;
       return {
-        prompt: rolePrompt({ ...job, phase: decision.job?.phase ?? job.phase }, run.run, config, snap),
+        prompt: rolePrompt({ ...job, phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}) }, run.run, config),
         cwd: config.root,
         title: item?.title ?? "",
         workspaceTitle: workspaceTitle({ issue: job.issue, pr: job.pr, title: item?.title ?? "" }),

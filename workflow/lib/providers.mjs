@@ -18,7 +18,7 @@ export const PROVIDERS = {
     // Unsized work (no Size label) runs as M: medium effort, not the deepest setting. Size picks the model list,
     // efforts picks the reasoning depth.
     models: { S: "standard", M: ["standard", "deep"], L: "deep", Design: "deep", default: "M" },
-    roles: { verifier: "standard", lander: "light" },
+    roles: { verifier: "standard" },
     efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
     // Read-only review: the code-review skill inside a session, or headless through the CLI.
     review: {
@@ -54,7 +54,7 @@ export const PROVIDERS = {
     permissionModes: { "accept-edits": "accept-edits", auto: "auto", plan: "plan" },
     tiers: { light: "gemini-4-carbon-low", standard: "gemini-4-neon-medium", deep: "gemini-4-neon-high" },
     models: { S: ["standard"], M: ["standard", "deep"], L: ["gemini-4-neon-xhigh", "deep"], default: "M" },
-    roles: { verifier: "standard", reviewer: "standard", planner: "deep", lander: "light", setup: "light" },
+    roles: { verifier: "standard", reviewer: "standard", planner: "deep", setup: "light" },
     efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
     // agy tracks Gemini and Claude/GPT quotas in separate buckets; address them as agy:gemini and agy:claude-gpt.
     pools: {
@@ -69,7 +69,7 @@ export const PROVIDERS = {
           Design: ["gemini-4-neon-high"],
           default: "M",
         },
-        roles: { verifier: ["gemini-4-neon-medium"], reviewer: ["gemini-4-neon-medium"], planner: ["gemini-4-neon-high"], lander: ["gemini-4-carbon-low"], setup: ["gemini-4-carbon-low"] },
+        roles: { verifier: ["gemini-4-neon-medium"], reviewer: ["gemini-4-neon-medium"], planner: ["gemini-4-neon-high"], setup: ["gemini-4-carbon-low"] },
         efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
       },
       "claude-gpt": {
@@ -83,7 +83,7 @@ export const PROVIDERS = {
           Design: ["claude-opus-5-5-high"],
           default: "M",
         },
-        roles: { verifier: ["claude-sonnet-5-5-high"], reviewer: ["claude-sonnet-5-5-high"], planner: ["claude-opus-5-5-high"], lander: ["claude-sonnet-5-5-low"], setup: ["claude-sonnet-5-5-low"] },
+        roles: { verifier: ["claude-sonnet-5-5-high"], reviewer: ["claude-sonnet-5-5-high"], planner: ["claude-opus-5-5-high"], setup: ["claude-sonnet-5-5-low"] },
         efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
       },
     },
@@ -105,7 +105,7 @@ export const PROVIDERS = {
     // Unsized work (no Size label) runs as M: medium effort, not the deepest setting. Size picks the model list,
     // efforts picks the reasoning depth.
     models: { S: "standard", M: ["standard", "deep"], L: "deep", Design: "deep", default: "M" },
-    roles: { verifier: "standard", lander: "light" },
+    roles: { verifier: "standard" },
     efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
     // Read-only review: the code-review skill inside a session, or headless through the CLI.
     review: {
@@ -138,7 +138,7 @@ export const PROVIDERS = {
     permissionModes: { "accept-edits": "auto_edit", auto: "auto_edit", plan: "plan" },
     tiers: { light: "gemini-3.5-flash-lite", standard: "gemini-3.8-flash", deep: "gemini-4-neon" },
     models: { S: "standard", M: ["standard", "deep"], L: "deep", Design: "deep", default: "M" },
-    roles: { verifier: "standard", lander: "light" },
+    roles: { verifier: "standard" },
     // Gemini CLI has no reasoning-effort setting.
     efforts: {},
     review: {
@@ -146,6 +146,27 @@ export const PROVIDERS = {
       command: ["gemini", "-p", "Review the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done.", "--model={model}", "--approval-mode", "plan"],
     },
     skillsDir: { user: () => path.join(home(), ".gemini", "skills"), project: ".gemini/skills" },
+  },
+  muse: {
+    // Muse Code (`muse exec`): Meta's automation posture — approvals off with the OS sandbox on — and the
+    // workspace trusted, without which project skills are skipped. The role's compiled sandbox flags
+    // (policy.mjs) and the local profile (`apm-flow permissions init muse`) set the sandbox per role; the
+    // sandbox refuses writes outside the worktree, so APM state writes need the profile's disableSandbox
+    // opt-in, and `--yolo` (approval and sandbox off) stays an explicit opt-in, never a default. Tiers mirror Claude's: Ember is priced like Haiku 5.5,
+    // Spark 1.3 is the coding workhorse like Sonnet, Wonder is the flagship like Opus.
+    command: ["muse", "exec", "--model={model}", "--effort={effort}", "--disable-approval", "--trust-workspace", "{prompt}"],
+    tiers: { light: "muse-ember-1.0", standard: "muse-spark-1.3", deep: "muse-wonder-1.0" },
+    // Unsized work (no Size label) runs as M: medium effort, not the deepest setting. Size picks the model list,
+    // efforts picks the reasoning depth.
+    models: { S: "standard", M: ["standard", "deep"], L: "deep", Design: "deep", default: "M" },
+    roles: { verifier: "standard" },
+    efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
+    review: {
+      skill: null,
+      command: ["muse", "exec", "--model={model}", "--effort={effort}", "--disable-approval", "--trust-workspace", "Review the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done."],
+    },
+    // Muse reads skills from .agents/skills (repository) and ~/.agents/skills (user), like Codex.
+    skillsDir: { user: () => path.join(home(), ".agents", "skills"), project: ".agents/skills" },
   },
 };
 
@@ -168,11 +189,6 @@ export function roleProviders(config, role = "implementer") {
   if (Array.isArray(fromRoles) && fromRoles.length) return [...fromRoles];
   if (typeof fromRoles === "string" && fromRoles) return [fromRoles];
   if (role === "reviewer" && config.review?.providers?.length) return [...config.review.providers];
-  if (role === "lander") {
-    const impl = config.dispatch?.roles?.implementer;
-    if (Array.isArray(impl) && impl.length) return [...impl];
-    if (typeof impl === "string" && impl) return [impl];
-  }
   if (config.dispatch?.providers?.length) return [...config.dispatch.providers];
   return [config.dispatch?.provider || "claude"];
 }
@@ -290,5 +306,15 @@ export const HEADLESS_ACCESS = {
     // The section runs up to the next header line; values such as `writable_roots = [...]` may contain brackets.
     const section = /^\[sandbox_workspace_write\][ \t]*(?:#.*)?$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(config)?.[1] ?? "";
     return (local.networkAccess ?? /^\s*network_access\s*=\s*true\b/m.test(section)) ? [] : ["the workspace-write sandbox has no network, so push and gh fail (networkAccess: true in the local profile, or [sandbox_workspace_write] network_access = true in Codex settings)"];
+  },
+  muse(read, root, local = {}) {
+    // Muse's sandbox fails at the OS level, before any approval or broker decision. In-worktree git and gh
+    // work through it, but writes outside the worktree (the APM state directory, the local profiles) are refused,
+    // so an agent-run `apm-flow` command that writes state fails instead of asking the broker.
+    if (local.disableSandbox) return [];
+    return [
+      ...(local.sandboxNetwork === "restricted" ? ["the sandbox network is restricted, so `gh` and `git push` fail (sandboxNetwork: \"enabled\" in the local profile)"] : []),
+      "the sandbox keeps the filesystem outside the worktree read-only, so APM state writes (~/.local/state/apm) and other outside-worktree writes fail (disableSandbox: true in the local profile; never a kit default)",
+    ];
   },
 };

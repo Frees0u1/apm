@@ -33,14 +33,18 @@ function scratch(t) {
   };
   const run = (...args) => runWith(args);
   const dir = run("state").stdout.trim();
-  return { repo, dir, run, runWith, store, slug: `local/${path.basename(repo)}` };
+  return { repo, dir, run, runWith, store, slug: `local/${path.basename(repo)}`, env };
 }
 
 test("cli: admit prints the decision and exits 3 when refused; it writes nothing", (t) => {
   const { dir, run } = scratch(t);
   // A v1 PAUSED_DISPATCH is not read; the runtime layer's pause is.
   fs.writeFileSync(path.join(dir, "PAUSED_DISPATCH"), "maintainer paused");
-  const ok = run("admit", "--role", "implementer", "--issue", "12", "--dry-run");
+  // A new implementer needs the issue's plan (the plan gate); a continuation of work in flight does not.
+  const unplanned = run("admit", "--role", "implementer", "--issue", "12", "--json");
+  assert.equal(unplanned.status, 3);
+  assert.match(JSON.parse(unplanned.stdout).reasons.join("\n"), /^plan: /m);
+  const ok = run("admit", "--role", "implementer", "--issue", "12", "--continue", "--dry-run");
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stdout, /^admit #12 implementer: ok on claude/);
   assert.equal(run("pause", "--reason", "maintainer paused", "--by", "alice").status, 0);
@@ -55,19 +59,65 @@ test("cli: admit prints the decision and exits 3 when refused; it writes nothing
   assert.equal(fs.existsSync(path.join(dir, "runs")), false);
 });
 
-test("cli: decide answers an open decision once; decide list shows them", (t) => {
+const stalled = (dir, key, question, extra = {}) => decisions.requestDecision(dir, {
+  kind: "stalled", key, ref: { pr: 7 }, question,
+  facts: { original: "codex/gpt-5", proposed: "the profile's choice when the run starts", quota: "codex available" },
+  options: [{ id: "retry", label: "Run the verifier again", effect: "a fresh verifier run starts" }, { id: "hold", label: "Hold PR #7", effect: "a runtime hold" }],
+  run: "r1", ...extra,
+});
+
+test("cli: decide answers an open decision once; decide list shows them with facts and effects", (t) => {
   const { dir, run } = scratch(t);
   assert.match(run("decide", "list").stdout, /no open decision requests/);
-  decisions.requestDecision(dir, { key: "run:r1:lost", question: "lander for PR #7 was lost.", options: [{ id: "A", label: "retry" }, { id: "B", label: "ask the maintainer" }], run: "r1" });
-  assert.match(run("decide", "list").stdout, /^Decision d-1: lander for PR #7 was lost\./);
+  stalled(dir, "stall:a", "PR #7 stalled: the verifier was lost twice.");
+  const listed = run("decide", "list").stdout;
+  assert.match(listed, /^Decision d-1 \(stalled, PR #7\): PR #7 stalled: the verifier was lost twice\. Facts: original model codex\/gpt-5; proposed model the profile's choice when the run starts; quota now: codex available\./);
+  assert.match(listed, /retry \(Run the verifier again\): a fresh verifier run starts \| hold \(Hold PR #7\): a runtime hold/);
   const bad = run("decide", "d-1", "Q");
   assert.equal(bad.status, 2);
-  assert.match(bad.stderr, /offers A, B, not Q/);
-  const r = run("decide", "--note", "try once more", "d-1", "a");
+  assert.match(bad.stderr, /offers retry, hold, not Q/);
+  const r = run("decide", "--note", "try once more", "d-1", "RETRY");
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /^d-1: A \(try once more\); the engine applies it on its next tick/);
-  assert.equal(run("decide", "d-1", "B").status, 2);
-  assert.match(run("decide", "list", "--all").stdout, /d-1 answered: A \(try once more\)/);
+  assert.match(r.stdout, /^d-1: retry \(try once more\); the engine applies it on its next tick/);
+  assert.equal(run("decide", "d-1", "hold").status, 2);
+  assert.match(run("decide", "list", "--all").stdout, /d-1 answered: retry \(try once more\)/);
+});
+
+test("cli: decide recommend stores the overseer's recommendation; a newer decision supersedes the older one", (t) => {
+  const { dir, run } = scratch(t);
+  stalled(dir, "stall:a", "PR #7 stalled once.");
+  const r = run("decide", "recommend", "d-1", "hold", "--why", "CI is down today");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^d-1: recommended hold; answer it with apm-flow decide/);
+  assert.equal(run("decide", "recommend", "d-1", "hold").status, 2, "a recommendation needs --why");
+  assert.equal(run("decide", "recommend", "d-1", "nope", "--why", "x").status, 2);
+  assert.match(run("decide", "list").stdout, /The overseer recommends hold: CI is down today\./);
+  assert.equal(decisions.readDecision(dir, "d-1").status, "open", "a recommendation answers nothing");
+  stalled(dir, "stall:b", "PR #7 stalled again.");
+  const all = run("decide", "list", "--all").stdout;
+  assert.match(all, /d-1 superseded by d-2/);
+  assert.equal(decisions.openDecisions(dir).length, 1);
+});
+
+test("cli: decide from an agent session (PASEO_AGENT_ID) cannot answer a maintainer-only decision", (t) => {
+  const { repo, dir, run, env } = scratch(t);
+  const { decision } = decisions.requestDecision(dir, {
+    kind: "implementer-handoff", key: "handoff:7", ref: { issue: 7 }, question: "#7 is pinned to codex, and codex is gone.", maintainerOnly: true,
+    options: [{ id: "model-1", label: "Move #7 to claude", effect: "pinned to claude" }, { id: "wait", label: "Keep codex and wait", effect: "nothing changes" }],
+  });
+  assert.equal(decision.maintainerOnly, true);
+  // The wiring under test: bin/apm-flow.mjs computes fromAgent from PASEO_AGENT_ID and refuses before decide().
+  const agentEnv = { ...env, PASEO_AGENT_ID: "paseo-agent-12345678" };
+  const agent = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "decide", decision.id, "model-1"], { cwd: repo, encoding: "utf8", env: agentEnv });
+  assert.equal(agent.status, 2, agent.stderr);
+  assert.match(agent.stderr, /maintainer-only and cannot be answered from an agent session/);
+  assert.equal(decisions.readDecision(dir, decision.id).status, "open", "the refusal leaves the decision unanswered");
+  // It may recommend instead; the recommendation shows in the brief.
+  const rec = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "decide", "recommend", decision.id, "model-1", "--why", "codex is gone for good"], { cwd: repo, encoding: "utf8", env: agentEnv });
+  assert.equal(rec.status, 0, rec.stderr);
+  assert.match(rec.stdout, /the maintainer confirms it/);
+  assert.equal(decisions.readDecision(dir, decision.id).recommendation.by, "overseer:paseo-ag");
+  assert.match(run("decide", "list").stdout, /Decision d-1 \(implementer-handoff, #7\): .*The overseer recommends model-1: codex is gone for good\. Maintainer only/);
 });
 
 test("cli: engine status, runs, signals and ack read the registry; engine tick without refresh writes engine.json", (t) => {
@@ -107,7 +157,7 @@ test("cli: status reads a fresh snapshot instead of listing GitHub, and lists ru
   runs.transition(dir, "i7", "running", { backend: { kind: "paseo", agentId: "a7" } });
   assert.equal(run("pause", "--provider", "codex", "--for", "1h", "--reason", "rate limited", "--by", "alice").status, 0);
   runs.transition(dir, "i8", "no_report", { note: "no apm-report block" });
-  decisions.requestDecision(dir, { key: "k", question: "planner for #3 failed again.", options: [{ id: "A", label: "retry" }, { id: "C", label: "drop it" }] });
+  decisions.requestDecision(dir, { kind: "stalled", key: "k", ref: { issue: 3 }, question: "planner for #3 failed again.", options: [{ id: "retry", label: "Run the planner again", effect: "a fresh run" }, { id: "hold", label: "Hold #3", effect: "a runtime hold" }] });
   const st = run("status", "--fast");
   assert.equal(st.status, 0, st.stderr);
   assert.match(st.stdout, /Ready {8}1 \(next: issue #4 Ready one\)/);
@@ -116,7 +166,7 @@ test("cli: status reads a fresh snapshot instead of listing GitHub, and lists ru
   assert.match(st.stdout, /Runs needing attention:\n {2}i8 {2}#8 implementer no_report/);
   assert.match(st.stdout, /Paused:\n {2}codex: rate limited until/);
   assert.doesNotMatch(st.stdout, /#3 implementer|No watch|Ledger healed|\[apm\] You orchestrate/);
-  assert.match(st.stdout, /Open decisions:\n {2}Decision d-1: planner for #3 failed again\./);
+  assert.match(st.stdout, /Open decisions:\n {2}Decision d-1 \(stalled, #3\): planner for #3 failed again\./);
   assert.doesNotMatch(st.calls, /issues\?state=open/);
   assert.doesNotMatch(st.calls, /pr list/);
   const js = JSON.parse(run("status", "--fast", "--json").stdout);

@@ -4,7 +4,7 @@ import { allDecisions, describeDecision, openDecisions } from "./decisions.mjs";
 import { ACTIVE_STATES } from "./runs.mjs";
 import { botGh, makePublisher } from "./publisher.mjs";
 import { pendingSignals } from "./signals.mjs";
-import { ghMergedFacts } from "./landing.mjs";
+import { ghMergedFacts } from "./merge.mjs";
 import { createLauncher } from "./launcher.mjs";
 import { freshSnapshot, refreshSnapshot } from "./snapshot.mjs";
 import { readEvents } from "./store.mjs";
@@ -12,20 +12,25 @@ import { DEFAULT_INTERVAL_SECONDS, engineStale, readHealth, readQueue } from "./
 
 // The engine `apm-flow engine tick` runs. Without a backend it starts nothing: admitted work becomes a `ready` signal.
 // With one (`engine tick --paseo`, how the board's engine host runs every tick) the launcher starts admitted work on
-// it. The publisher posts reports with the bot identity (botGh, or `publishGh` when given) and archives agents on the
-// backend. The runtime layer comes from store; the snapshot is refreshed from GitHub unless refresh is false or
+// it, and the engine merges approved PRs with the bot identity (merge.mjs). The publisher posts reports with the bot
+// identity (botGh, or `publishGh` when given) and archives agents on the backend. The runtime layer comes from store; the snapshot is refreshed from GitHub unless refresh is false or
 // snapshotMaxAgeMs > 0 and the cached snapshot.json is still within that age.
-export function cliEngine(config, gh, dir, { store = null, refresh = true, snapshotMaxAgeMs = 0, now = () => Date.now(), backend = null, launcherDeps = {}, publishGh = null } = {}) {
+export function cliEngine(config, gh, dir, { store = null, refresh = true, snapshotMaxAgeMs = 0, readIdentity = null, now = () => Date.now(), backend = null, launcherDeps = {}, publishGh = null } = {}) {
   const backends = backend ? { [backend.kind]: backend } : {};
   const repo = repoSlug(config.root);
+  const identity = readIdentity ?? (config.identity === "app" ? "app" : "user");
   return {
     dir, config, store, repo, now, gh,
     backends,
     launcher: backend ? createLauncher(config, dir, { backend: backend.kind, ...launcherDeps }) : null,
     publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends }),
+    // The gh layer the engine uses for the quota Blocked restore; resolved lazily, only after a run resumes.
+    quotaGh: publishGh ?? (() => botGh(config)),
     promoteGh: backend ? (publishGh ?? (() => botGh(config))) : null,
+    // The engine merges only when it runs work (the engine host's ticks): a bare `engine tick` changes no PR.
+    mergeGh: backend ? (publishGh ?? (() => botGh(config))) : null,
     github: refresh ? {
-      refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now }),
+      refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now, identity }),
     } : null,
     mergedFacts: gh ? ghMergedFacts(gh) : null,
     intervalSeconds: config.engine?.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS,
@@ -41,7 +46,15 @@ const target = (r) => [r.ref?.issue ? `#${r.ref.issue}` : null, r.ref?.pr ? `PR 
 export function formatRun(r, now = Date.now()) {
   const handle = r.backend?.agentId ? `agent ${String(r.backend.agentId).slice(0, 8)}` : r.backend?.kind ?? "-";
   const res = r.result ? ` · ${r.result.status} -> ${r.result.next}` : "";
-  return `${r.run}  ${target(r)} ${r.role} ${r.state}${res} · ${r.provider || "-"} · ${handle} · attempt ${r.attempt ?? 1} · ${age(r.times?.updated || r.times?.admitted, now)} ago${r.note ? ` · ${r.note}` : ""}`;
+  const stateText = r.state === "suspended" && (r.queueReason || r.suspension)
+    ? (() => {
+        const q = r.queueReason ?? r.suspension;
+        const when = q.resetsAt ?? q.retryAt;
+        const clock = when ? `, resets ${new Date(when).toISOString().slice(11, 16)}` : "";
+        return `${q.substate ?? "queued: quota"} (${q.pool}${clock})`;
+      })()
+    : r.state;
+  return `${r.run}  ${target(r)} ${r.role} ${stateText}${res} · ${r.provider || "-"} · ${handle} · attempt ${r.attempt ?? 1} · ${age(r.times?.updated || r.times?.admitted, now)} ago${r.note ? ` · ${r.note}` : ""}`;
 }
 
 // The runs that need someone: lost, no_report and failed runs not yet retried or answered, and waiting ones.
@@ -64,9 +77,21 @@ export function formatEngineStatus(dir, runs, now = Date.now()) {
   const h = readHealth(dir);
   const counts = {};
   for (const r of runs) counts[r.state] = (counts[r.state] || 0) + 1;
+  const rl = h?.rateLimit;
+  const backoff = h?.rateLimitBackoff;
+  const until = (iso) => {
+    const s = Math.max(0, Math.round((Date.parse(iso) - now) / 1000));
+    return s < 120 ? `${s}s` : `${Math.round(s / 60)}m`;
+  };
+  const ghLine = backoff?.until && Date.parse(backoff.until) > now
+    ? `GitHub       rate limited until ${backoff.until} (in ${until(backoff.until)})${rl?.identity ? ` (${rl.identity})` : ""}`
+    : rl
+      ? `GitHub       ${rl.remaining}/${rl.limit} GraphQL${rl.identity ? ` (${rl.identity})` : ""}${rl.resetAt ? ` · resets in ${until(rl.resetAt)}` : ""}`
+      : null;
   const lines = [
     h ? `Engine       last tick ${age(h.lastTick, now)} ago on ${h.host} (${h.durationMs} ms)${engineStale(h, now) ? " · stale: no tick for three intervals" : ""}${h.error ? ` · error: ${h.error}` : ""}` : "Engine       no tick yet (apm-flow engine tick)",
     `Snapshot     ${h?.snapshotAt ? `${age(h.snapshotAt, now)} old` : "none"}`,
+    ...(ghLine ? [ghLine] : []),
     `Runs         ${Object.keys(counts).length ? Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") : "none"}`,
     `Queue        ${readQueue(dir).length} job(s) waiting to start`,
     `Signals      ${pendingSignals(dir).length} pending`,
@@ -80,6 +105,8 @@ export function formatDecisions(dir, { all = false } = {}) {
   if (!ds.length) return all ? "no decision requests" : "no open decision requests";
   return ds.map((d) => (d.status === "open" ? describeDecision(d) : d.status === "dismissed"
     ? `${d.id} dismissed: ${d.dismissed?.reason ?? "resolved"} · ${d.question}`
+    : d.status === "superseded"
+    ? `${d.id} superseded by ${d.supersededBy} · ${d.question}`
     : `${d.id} ${d.status}: ${d.answer?.option}${d.answer?.note ? ` (${d.answer.note})` : ""} by ${d.answer?.by ?? "-"} · ${d.question}`)).join("\n");
 }
 

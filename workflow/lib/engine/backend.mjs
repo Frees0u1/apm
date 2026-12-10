@@ -8,6 +8,12 @@
 //                               engine reads the outbox, delivery.mjs). spec: { run, title, cwd, worktree?,
 //                               worktreeKey?, provider, model, thinking, mode, prompt, attachments?, outputSchema?,
 //                               labels, metadata, idempotencyKey } (idempotencyKey = run id: a retried create returns the same agent)
+//                               preConfine?: a callback the backend MUST invoke with the agent's worktree directory
+//                               BEFORE the agent starts (the engine passes it on every create; a backend that makes
+//                               the worktree calls it with the directory it just created, a backend that does not
+//                               calls it with spec.cwd). The callback writes the role's confinement settings into the
+//                               worktree so the agent's first turn is already confined; a backend that starts the
+//                               agent first leaves the first turn unconfined.
 //   list({ labels, runs })   -> [{ handle, labels, status, pendingPermissions, archived }], every agent carrying the
 //                               labels (Paseo: agents.list by label over the engine's own daemon connection).
 //                               status: "initializing" | "running" | "idle" | "error" | "closed"
@@ -19,6 +25,11 @@
 //   archive(handle)          -> archives the agent (after published; never autoArchive, spike S5)
 //   forkContext?(handle)     -> optional: returns a handoff attachment carrying the agent's conversation context for a
 //                               replacement agent (Paseo: client.buildAgentForkContext), or null when unavailable.
+//   sessionModeId?(target, mode) -> optional: the backend's mode id for an APM permission mode on a provider target
+//                               (compared with an agent's modeId), or null when the provider has none.
+//   setMode?(handle, modeId) -> optional: switches a live agent's permission mode (Paseo: set_agent_mode) and returns
+//                               its view, or null when it cannot. The engine switches a bound implementer whose role
+//                               policy changed, instead of replacing it; never into a bypass mode.
 //
 // The engine always collects the report itself (lastTurn); no backend relies on a worker posting its own report.
 // Spike S1: hook events (agent.turn.after, agent.close.after) are hints only; they are lost while the plugin reloads.
@@ -43,7 +54,7 @@ export function runLabels(run) {
 // An agent's name in Paseo: the role first, as its workspace already names the issue (workspaceTitle): `Verifier`,
 // `Implementer · revise`, `Implementer · attempt 2`. A run with a PR but no issue says which PR. The machine-readable
 // facts are the apm.* labels, never the name.
-const ROLE_NAMES = { implementer: "Implementer", verifier: "Verifier", lander: "Lander", planner: "Planner", reviewer: "Reviewer", setup: "Setup", overseer: "Overseer" };
+const ROLE_NAMES = { implementer: "Implementer", verifier: "Verifier", planner: "Planner", reviewer: "Reviewer", setup: "Setup", overseer: "Overseer" };
 export function runTitle(run) {
   const parts = [ROLE_NAMES[run.role] ?? run.role];
   if (run.role === "implementer" && run.phase === "revise") parts.push("revise");
