@@ -20,13 +20,19 @@ const GUARDED = [[".config", "apm", "*"], [".paseo", "*"], [".git", "hooks", "*"
 // One glob segment as a regular expression: `*`, `?` and a closed `[...]` class match within the segment; every other
 // character, an unclosed `[` or a stray `]` included (`['shared` in a script's text), is literal.
 const segRx = (seg) => new RegExp(`^${seg.replace(/\[[^\]]*\]|[*?]|[.+^${}()|[\]\\]/g, (m) => (m === "*" ? "[^/]*" : m === "?" || m.length > 1 ? "[^/]" : `\\${m}`))}$`);
-const globsGuarded = (word) => {
+// A glob segment that does not start with a literal `.` never matches a name starting with `.` (the shell's default;
+// `**` is `*` without globstar), so `src/**/*.mjs` cannot reach `.paseo/*`. Text that changes that rule (bash dotglob,
+// zsh globdots or a `(D)` qualifier, a glob() call, find -path, include_hidden or dot: true) is judged with every
+// segment free to match a dot name.
+const DOT_GLOBS = /dotglob|globdots|glob_dots|GLOB_DOTS|include_hidden|\bglob(?:Sync)?\b|\([^)\s]*D[^)\s]*\)|\s-i?(?:path|wholename)\b|\bdot\s*:\s*true/;
+const segMatches = (seg, name, dots) => (dots || name[0] !== "." || seg[0] === ".") && segRx(seg).test(name);
+const globsGuarded = (word, dots = true) => {
   if (!/[*?[]/.test(word)) return false;
   const segs = word.split("/").filter(Boolean);
   return GUARDED.some((g) => segs.some((_, j) => {
     if (g[0] === ".paseo" && segs[j + 1] === "worktrees" && !segs.includes("..")) return false; // a run's worktree
     const n = Math.min(g.length, segs.length - j);
-    return n >= 2 && g.slice(0, n).every((part, i) => part === "*" || segRx(segs[j + i]).test(part));
+    return n >= 2 && g.slice(0, n).every((part, i) => part === "*" || segMatches(segs[j + i], part, dots));
   }));
 };
 // Putting an issue in Backlog or PendingPick approves it as work the engine plans and starts: the maintainer's call.
@@ -139,7 +145,7 @@ function pushesDefault(words, ctx) {
 //   unit: { kind, words?, cmd?, path?, paths?, server?, tool? }
 export function invariant(unit, role, ctx = {}) {
   const text = tidy([unit.cmd, unit.path, ...(unit.paths || [])].filter(Boolean).join(" "));
-  if (CREDENTIALS.test(text) || text.split(/\s+/).some(globsGuarded)) return "credentials";
+  if (CREDENTIALS.test(text) || text.split(/\s+/).some((w) => globsGuarded(w, DOT_GLOBS.test(text)))) return "credentials";
   if (unit.kind === "command") {
     // A line the parser could not read (not one that merely has `$(...)` or a redirect: its words are real), or one led by a wrapper or a shell (`env -u X git push`, `bash -lc '...'`, a
     // subshell), is scanned as text: better a deny than a push or a merge slipping through unread.
