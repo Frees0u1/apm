@@ -534,7 +534,7 @@ test("collect: quota detection still suspends with the quota guard off and no us
   }
 });
 
-test("collect: stale turns, blockquotes, fenced code, and prose mentioning quota do not trigger false quota suspension", async (t) => {
+test("collect: stale turns, blockquotes, fenced code, and prose mentioning quota do not trigger false quota suspension", async () => {
   const { assistantQuotaRejection } = await import("../workflow/lib/engine/recovery.mjs");
   const now = Date.parse("2026-12-08T10:00:00Z");
   const run = { delivery: { dispatchedAt: "2026-12-08T09:50:00Z", previousTurn: "t0" } };

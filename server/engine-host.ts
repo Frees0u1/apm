@@ -220,7 +220,7 @@ export function parseTick(stdout: string, stderr = ""): HostTick {
   try {
     const r = JSON.parse(stdout) as HostTick;
     if (r && Array.isArray(r.errors)) return r;
-  } catch {}
+  } catch { /* not a tick result: report the CLI error below */ }
   const line = stderr.trim().split("\n").filter(Boolean).at(-1) ?? "apm-flow engine tick printed no result";
   throw new Error(line.replace(/^apm-flow:\s*/, ""));
 }

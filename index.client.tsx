@@ -42,5 +42,5 @@ export default function contribute(client: PluginClientContext) {
       else if (str(d.requestId)) openScreen({ screenId: ID, params: { requests: nonce() } });
     }),
   ];
-  return () => { for (const off of cleanups) off(); };
+  return () => { for (const off of cleanups) void off(); };
 }

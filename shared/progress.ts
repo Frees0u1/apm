@@ -22,7 +22,7 @@ export const progressSchema = z.object({
 });
 export type Progress = z.infer<typeof progressSchema>;
 
-type Raw = {
+export type Raw = {
   binding?: { lastHandoverHead?: string | null; handovers?: number; turn?: { kind?: string } | null; history?: { what: string; head?: string | null }[] } | null;
   stall?: { reason: string } | null;
   review?: { planned?: number; slots?: { focus?: string | null; provider?: string | null; providers?: string[]; status: string }[] } | null;

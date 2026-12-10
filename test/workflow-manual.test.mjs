@@ -13,7 +13,7 @@ import { pendingReviewJobs } from "../workflow/lib/engine/delivery.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
-import { adoptOrphans, enqueueJobs, fill, githubSignals, maintainerJobs, readQueue, readyFromSnapshot, stopManualWork, tick } from "../workflow/lib/engine/tick.mjs";
+import { adoptOrphans, enqueueJobs, fill, githubSignals, maintainerJobs, readQueue, readyFromSnapshot, tick } from "../workflow/lib/engine/tick.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const repoExample = fs.readFileSync(path.join(KIT_ROOT, "..", ".github", "apm.example.yml"), "utf8");

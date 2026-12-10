@@ -73,7 +73,7 @@ test("ci: exit codes and the summary line", () => {
   assert.deepEqual(["pass", "none", "fail", "timeout"].map(ciExit), [0, 0, 1, 3]);
   const v = { sha: "abc1234def", ...ciVerdict([run(7, "check", "completed", "failure"), run(8, "lint", "completed", "success")]) };
   const out = formatCi(v);
-  assert.match(out, /^fail    check {2}https:\/\/github\.com\/acme\/widgets\/actions\/runs\/7\/job\/1$/m);
+  assert.match(out, /^fail {4}check {2}https:\/\/github\.com\/acme\/widgets\/actions\/runs\/7\/job\/1$/m);
   assert.match(out, /^ci fail on abc1234: 1 failed, 1 passed, 0 still running\. Read a failed run with `gh run view <run id> --log-failed`/m);
   assert.match(formatCi({ sha: "abc1234", ...ciVerdict([]) }), /ci none on abc1234: no checks reported/);
 });

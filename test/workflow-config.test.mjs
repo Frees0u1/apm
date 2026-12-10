@@ -132,7 +132,7 @@ test("labels check: unlisted labels on GitHub and on issues are left alone; unli
 test("config: designSkills recommends one primary and up to two secondary skills, never required", () => {
   assert.deepEqual(parseConfig(template).config.designSkills, { primary: "", secondary: [] });
   assert.equal(parseConfig(repoConfig).config.designSkills.primary, "oil-ui");
-  const errorsFor = (yaml) => parseConfig(template.replace(/^designSkills:\n(  .*\n)+/m, `${yaml}\n`)).errors.join();
+  const errorsFor = (yaml) => parseConfig(template.replace(/^designSkills:\n( {2}.*\n)+/m, `${yaml}\n`)).errors.join();
   assert.equal(errorsFor("designSkills: {primary: oil-ui, secondary: [oil-motion-effect, figma:figma-use]}"), "");
   assert.match(errorsFor("designSkills: {primary: oil-ui, secondary: [a, b, c]}"), /at most two/);
   assert.match(errorsFor("designSkills: {secondary: [a]}"), /set designSkills.primary first/);

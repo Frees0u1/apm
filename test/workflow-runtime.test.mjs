@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { execFileSync } from "node:child_process";
 import { parseConfig, resolveMaintainers } from "../workflow/lib/config.mjs";
 import { atLeast, evaluateSkills, parseVersion } from "../workflow/lib/doctor.mjs";
 import { CLI_COMMANDS, lintAll, lintText } from "../workflow/lib/lint.mjs";
@@ -13,7 +12,7 @@ import { marker } from "../workflow/lib/protocol.mjs";
 import { expandCommand, resolveProvider } from "../workflow/lib/providers.mjs";
 import { jobPath, renderCron, renderLaunchd, renderSystemd, unitName } from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
-import { isBuried, isUnanswered, prSignal, scan, summarize } from "../workflow/lib/status.mjs";
+import { isBuried, isUnanswered, prSignal, summarize } from "../workflow/lib/status.mjs";
 
 const template = fs.readFileSync(path.join(skills.PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
 const config = parseConfig(template.replace("[octocat]", "[alice]")).config;

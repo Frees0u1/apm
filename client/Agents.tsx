@@ -37,7 +37,7 @@ function useSnapshots(wanted: Set<string>): Map<string, PaseoAgentInfo> {
       try {
         const s = JSON.parse(k) as PaseoAgentInfo;
         m.set(s.id, s);
-      } catch {}
+      } catch { /* skip a snapshot that is not valid JSON */ }
     }
     return m;
   }, [keys]);

@@ -127,8 +127,8 @@ test("apm server: Start overseer ticks the engine, which creates the overseer ag
   await assert.rejects(createApm(f.deps).startOverseer("evil/repo"), /not one of the configured repositories/);
 });
 
-const status = (p: Partial<Panel> = {}, over: Partial<EngineStatus> = {}): EngineStatus =>
-  partOf("acme/widgets", "status", { checkout: "/src/widgets", panel: panel(p), error: null }, { checkout: "/src/widgets", running: false, lastTick: NOW, error: null }, NOW) as EngineStatus & typeof over;
+const status = (p: Partial<Panel> = {}): EngineStatus =>
+  partOf("acme/widgets", "status", { checkout: "/src/widgets", panel: panel(p), error: null }, { checkout: "/src/widgets", running: false, lastTick: NOW, error: null }, NOW) as EngineStatus;
 
 test("panel view: the header's states (running, draining, paused, off, error, overseer-missing), first match wins", () => {
   assert.deepEqual(engineHeader(status(), NOW), { state: "running", line: "tick 12 s ago · overseer idle · 0 need attention" });
