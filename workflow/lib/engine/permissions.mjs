@@ -32,7 +32,17 @@ const label = (r) => `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}
 // agents directories, the apm-flow package: kitReadPaths) are readable too).
 // Returns the broker's decision ({ decision, rule, response, ... }); an unknown run is pending ("not an APM run").
 // The broker's decision for run r, with no side effects.
-const decideFor = (engine, r, request, ctx) =>
+// A request the broker cannot judge (an exception) waits for the maintainer with the error as its rule: one bad request
+// never stops the broker pass for the others.
+const decideFor = (engine, r, request, ctx) => {
+  try {
+    return decideOnce(engine, r, request, ctx);
+  } catch (e) {
+    const subject = request?.input?.command ?? request?.input?.file_path ?? request?.name ?? "";
+    return { decision: "pending", rule: `broker-error: ${String(e?.message || e).split("\n")[0]}`, subject, cap: null, grant: null, tier: 3, response: null };
+  }
+};
+const decideOnce = (engine, r, request, ctx) =>
   decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: engine.store ? engine.store.grants() : [], request, ctx: { unattended: unattendedFor(engine, r), commands: engine.config?.commands, rules: engine.config?.permissions?.rules?.[r.role], state: engine.dir, home: os.homedir(), kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], ...ctx } });
 
 export function onPermission(engine, target, request, ctx = {}) {
