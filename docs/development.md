@@ -18,12 +18,13 @@ It opens a **public** issue on this kit's repository (never on the repository yo
 npm ci
 npm run typecheck
 npm test
-node bin/apm-flow.mjs lint  # skills and agents; `npm run lint:skills` runs the same check
+npm run lint                # ESLint over every source directory (eslint.config.mjs)
+node bin/apm-flow.mjs lint  # skills and agents, not ESLint; `npm run lint:skills` runs the same check
 paseo plugin install ./     # the board, from this directory
 paseo plugin reload apm     # after edits
 ```
 
-People working here run the commands above. Of the in-flow APM agents only the implementer does, in its worktree (typecheck and related tests before each push, the full suite before each handover); every other role reads GitHub CI on the PR. `test/setup.mjs` keeps the suite sandbox-safe: temporary files under a fresh `.apm/tmp/test-*` folder, an empty git config of its own, and fresh APM config and state homes ([permissions.md](../workflow/spec/permissions.md) section 1a).
+People working here run the commands above. Of the in-flow APM agents only the implementer does, in its worktree (typecheck, `npm run lint` and related tests before each push, the full suite before each handover); every other role reads GitHub CI on the PR. `test/setup.mjs` keeps the suite sandbox-safe: temporary files under a fresh `.apm/tmp/test-*` folder, an empty git config of its own, and fresh APM config and state homes ([permissions.md](../workflow/spec/permissions.md) section 1a).
 
 Layout:
 
