@@ -34,6 +34,8 @@ export type EngineHostDeps = {
   // How soon a nudge ticks (default 2 s), and how often the repository list is re-read (default 60 s).
   nudgeMs?: number;
   syncMs?: number;
+  // The least time between two forced snapshot refreshes (default FORCED_REFRESH_MIN_MS).
+  refreshMinMs?: number;
 };
 
 export type RepoState = { repo: string; checkout: string | null; running: boolean; lastTick: number | null; error: string | null; nextAt: number | null };
@@ -41,13 +43,18 @@ export type RepoState = { repo: string; checkout: string | null; running: boolea
 export const DEFAULT_INTERVAL_MS = 30_000;
 // While the GitHub webhook listener is up, ticks reuse the cached snapshot for up to 10 min unless a delivery nudges a refresh.
 export const LIVE_SNAPSHOT_MAX_AGE_SEC = 10 * 60;
+// A forced refresh (a webhook delivery, a board action) refetches the snapshot at most this often: a busy repository
+// sends many deliveries a minute (CI check runs above all), and a fresh snapshot costs ~30 GraphQL points, so one per
+// delivery spent the App's 5,000 an hour (#298). Deliveries inside the window share the next refresh; none is lost.
+export const FORCED_REFRESH_MIN_MS = 60_000;
 
 export function createEngineHost(deps: EngineHostDeps) {
   const nudgeMs = deps.nudgeMs ?? 2_000;
   const syncMs = deps.syncMs ?? 60_000;
   const brokerMs = deps.brokerMs ?? 50;
   const brokering = new Map<string, { timer: unknown; again: boolean; running: boolean }>();
-  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; lastLoggedError: string | null; repeatCount: number }>();
+  const refreshMinMs = deps.refreshMinMs ?? FORCED_REFRESH_MIN_MS;
+  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; lastForced: number | null; lastLoggedError: string | null; repeatCount: number }>();
   let syncTimer: unknown = null;
   let stopped = true;
 
@@ -67,8 +74,12 @@ export function createEngineHost(deps: EngineHostDeps) {
       return;
     }
     r.running = true;
-    const forceRefresh = r.refresh;
-    r.refresh = false;
+    // A forced refresh inside the window stays pending: this tick uses the cache, and the tick at the window's end refreshes.
+    const forceRefresh = r.refresh && (r.lastForced === null || deps.now() - r.lastForced >= refreshMinMs);
+    if (forceRefresh) {
+      r.refresh = false;
+      r.lastForced = deps.now();
+    }
     let interval = DEFAULT_INTERVAL_MS;
     try {
       r.checkout = await deps.checkoutOf(repo);
@@ -102,7 +113,8 @@ export function createEngineHost(deps: EngineHostDeps) {
       r.repeatCount = 0;
     }
     if (!repos.has(repo)) return;
-    schedule(r, r.again ? nudgeMs : interval);
+    const pending = r.refresh && r.lastForced !== null ? Math.max(0, r.lastForced + refreshMinMs - deps.now()) : Infinity;
+    schedule(r, Math.min(r.again ? nudgeMs : interval, pending));
     r.again = false;
   }
 
@@ -124,7 +136,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     }
     for (const repo of list) {
       if (repos.has(repo)) continue;
-      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true, lastLoggedError: null as string | null, repeatCount: 0 };
+      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true, lastForced: null as number | null, lastLoggedError: null as string | null, repeatCount: 0 };
       repos.set(repo, r);
       schedule(r, 0);
     }
