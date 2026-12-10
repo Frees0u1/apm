@@ -134,6 +134,8 @@ export const settingsSchema = z.object({
     port: z.number().int("Use a whole number").min(1, "Use a port from 1 to 65535").max(65535, "Use a port from 1 to 65535").default(8787),
     path: z.string().trim().regex(/^\/\S*$/, "Start the path with /").default("/apm/webhook"),
     secret: z.string().trim().default(""),
+    // Push notifications for a PR ready for approval, a merge and an issue entering Blocked; off by default.
+    notify: z.boolean().default(false),
   }).refine((w) => !w.enabled || w.secret.length > 0, { path: ["secret"], message: "Set a secret: GitHub signs each delivery with it" }).prefault({}),
 });
 export type Settings = z.infer<typeof settingsSchema>;

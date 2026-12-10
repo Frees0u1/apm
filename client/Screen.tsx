@@ -1382,6 +1382,9 @@ function WebhookSettings({ value, errors, onChange }: { value: Settings["webhook
         <SettingsInput label="Path" initialValue={value.path} error={errors.path} placeholder="/apm/webhook" onChangeText={(v) => fresh({ path: v })} />
         <SettingsInput label="Secret" initialValue={value.secret} error={errors.secret} secureTextEntry placeholder="The same secret you give GitHub" hint="Stored in Paseo's settings on this host. Every delivery must be signed with it."
           onChangeText={(v) => fresh({ secret: v })} />
+        <SettingsRow label="Notifications" hint="Push a notification when a PR is ready for your approval, a PR is merged, or an issue is blocked. Needs live updates.">
+          <Btn kind={value.notify ? "accent" : "secondary"} label={value.notify ? "On" : "Off"} a11y="Toggle webhook notifications" onPress={() => fresh({ notify: !value.notify })} />
+        </SettingsRow>
         <SettingsRow label="Status"><Text style={{ flexShrink: 1, fontSize: 13, color: s?.error ? c.statusDanger : c.foregroundMuted }}>{state}</Text></SettingsRow>
       </SettingsCard>
     </SettingsSection>

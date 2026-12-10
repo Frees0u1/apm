@@ -1,3 +1,4 @@
+import type { Snapshot } from "./notices";
 import { blockedLabel, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
 import { BLOCKED_STATE, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict } from "./logic";
@@ -413,4 +414,27 @@ export async function setManual(repo: string, kind: "issue" | "pr", number: numb
 export async function listRepos(): Promise<Repo[]> {
   return parseRepos(await gh(["api", "--paginate", "user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member",
     "--jq", ".[] | {name: .full_name, private: .private, pushedAt: .pushed_at}"]));
+}
+
+// One repository's open PRs and blocked issues as the notifier compares them (server/notices.ts): the same reads the
+// board lists use. Ready = waiting on the maintainer with checks and the verifier passing.
+export async function noticeSnapshot(repo: string): Promise<Snapshot> {
+  const { workflow } = await repoWorkflow(repo);
+  const [prs, issues] = await Promise.all([repoPrs(repo, workflow, await whoami()), repoIssues(repo, workflow)]);
+  const blocked = blockedLabel(workflow);
+  return {
+    prs: prs.map((p) => ({ number: p.number, title: p.title, headSha: p.headSha, ready: p.column === "review" && !p.draft && p.checks === "pass" && p.verdict === "pass" })),
+    blocked: issues.filter((i) => blocked && i.state === blocked).map((i) => ({
+      number: i.number, title: i.title, at: i.blocker?.createdAt ?? i.updatedAt,
+      needed: neededLine(i.blocker?.body ?? null),
+    })),
+  };
+}
+
+// The first line under the blocker comment's "Needed" heading, when it has one.
+const neededLine = (body: string | null) => body?.match(/\*\*Needed\*\*\s*\n+\s*([^\n]+)/)?.[1].trim() ?? null;
+
+// Whether a PR that left the open list was merged, as GitHub says (a closed one is not).
+export async function prMerged(repo: string, number: number): Promise<boolean> {
+  return (await gh(["pr", "view", String(number), "-R", repo, "--json", "state", "--jq", ".state"])).trim() === "MERGED";
 }
