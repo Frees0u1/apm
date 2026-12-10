@@ -592,3 +592,12 @@ test("broker: a writer's local commands in its worktree are approved without the
   const narrowed = decide({ run: { role: "implementer", provider: "claude" }, policy: { policy: "implement", caps: ["read", "test"] }, request: bash("cp a.ts b.ts"), ctx: lctx });
   assert.equal(narrowed.decision, "pending");
 });
+
+test("broker: an unclosed [ in a line's text is a literal, not a broken glob that throws (#298)", () => {
+  const lctx = { worktree: "/h/.paseo/worktrees/x/agent-issue-1", repo: "/r", home: "/h", defaultBranch: "main" };
+  const askl = (command) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(command), ctx: lctx });
+  assert.equal(askl("python3 - <<'EOF'\nfiles=['shared/a.ts', 'x]']\nEOF").rule, "rule:local-command");
+  assert.equal(askl("ls src/[ab].ts").decision, "approve");
+  // Closed classes and wildcards still reach guarded paths.
+  for (const c of ["ls ~/.paseo/[a-z]*", "cat ~/.config/apm/*", "cat ~/.config/ap[m]/key"]) assert.equal(askl(c).rule, "invariant:credentials", c);
+});
