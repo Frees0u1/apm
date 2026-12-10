@@ -294,7 +294,7 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 |---|---|---|
 | 往工作区外写临时文件 | 43 个测试文件和 `test/setup.mjs` 使用 `os.tmpdir()` | `setup.mjs` 把 `TMPDIR` 指向 `<worktree>/.apm/tmp/test-<pid>`，测试代码本身不用改 |
 | 依赖全局 git 配置 | 23 个测试会启动 git 子进程 | `setup.mjs` 设置 `GIT_CONFIG_GLOBAL`（指向临时文件）、`GIT_CONFIG_NOSYSTEM`，以及作者相关的环境变量 |
-| 监听本地端口 | `webhook.test.ts` | 改为监听 `127.0.0.1:0`。如果 muse 的受限网络连回环都不允许，就在 implement 策略里明确放行回环，而不是跳过测试 |
+| 监听本地端口 | `webhook.test.ts` | 注入 `createServer`，测试用假服务器，不开真实端口（#279）。规则：测试不碰端口、socket 和网络；做不到隔离就不写这个测试 |
 | 测试被策略禁止 | `policy.mjs:51` | 见上面的"权限改动" |
 
 **验收标准**：每个 implementer provider 在 headless 模式下，于 worktree 内跑完 `npm run typecheck` 和 `npm test`，`events.jsonl` 中没有出现权限请求。

@@ -2,7 +2,7 @@
 // reverse proxy or tunnel the maintainer runs. A delivery is only a hint that something changed: it never carries data
 // the board trusts, it makes the board refetch and the engines tick early. Polling stays as the fallback.
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer as httpServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Settings } from "../shared/contracts.ts";
 
 // Events that can change a card, a column or a PR summary. Everything else is acknowledged and ignored.
@@ -28,12 +28,25 @@ export type WebhookDeps = {
   onChange(repo: string, event: string): void;
   now(): number;
   log(message: string): void;
+  // The HTTP server factory; tests pass a fake so no test opens a real port.
+  createServer?: (handler: (req: IncomingMessage, res: ServerResponse) => void) => Listener;
+};
+
+// The part of node:http's Server the listener uses.
+export type Listener = {
+  readonly listening: boolean;
+  listen(port: number, host: string, done: () => void): Listener;
+  on(event: "error", fn: (e: Error) => void): Listener;
+  once(event: "error", fn: (e: Error) => void): Listener;
+  close(done: () => void): void;
+  closeAllConnections(): void;
 };
 
 const same = (a: WebhookConfig, b: WebhookConfig) => a.enabled === b.enabled && a.host === b.host && a.port === b.port && a.path === b.path && a.secret === b.secret;
 
 export function createWebhook(deps: WebhookDeps) {
-  let server: Server | null = null;
+  const createServer = deps.createServer ?? ((handler) => httpServer(handler));
+  let server: Listener | null = null;
   let running: WebhookConfig | null = null;
   let error: string | null = null;
   let address: string | null = null;

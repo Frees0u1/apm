@@ -11,7 +11,7 @@ npm test                       # board and kit tests
 node bin/apm-flow.mjs lint     # skills and agents; `npm run lint:skills` runs the same check
 ```
 
-People working here run the commands above. Of the in-flow APM agents only the implementer does, in its worktree: the typecheck and the related tests before each push, the full suite before each handover. Every other role reads GitHub CI on the PR. `test/setup.mjs` points temporary files at a fresh `.apm/tmp/test-*` folder and gives git an empty config of its own, so no test writes outside the checkout or depends on the machine's git setup.
+People working here run the commands above. Of the in-flow APM agents only the implementer does, in its worktree: the typecheck and the related tests before each push, the full suite before each handover. Every other role reads GitHub CI on the PR. `test/setup.mjs` points temporary files at a fresh `.apm/tmp/test-*` folder and gives git an empty config of its own, so no test writes outside the checkout or depends on the machine's git setup. No test opens a real port or socket or reaches the network: inject the boundary and fake it (the webhook tests pass a fake `createServer`). What cannot be faked gets no test.
 
 Board: `paseo plugin install ./`, then `paseo plugin reload apm` after edits. Kit: run `node bin/apm-flow.mjs <command>` in any checkout, or `npm install -g .` to get `apm-flow` on your PATH.
 
