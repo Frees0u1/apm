@@ -66,10 +66,11 @@ export async function listIssues() {
   return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels, overseers };
 }
 
-async function repoIssues(repo: string, config: Workflow): Promise<Issue[]> {
+// live: read from GitHub, never from the engine's cached snapshot (the notifier must see the change that just happened).
+async function repoIssues(repo: string, config: Workflow, live = false): Promise<Issue[]> {
   const blocked = blockedLabel(config);
   const marker = markerRegex(config.blocked.markerPattern);
-  const snap = repoSnapshot(repo);
+  const snap = live ? null : repoSnapshot(repo);
   if (snap) {
     const issues = snap.issues.map((i) => toIssue(repo, config, {
       number: i.number, title: i.title, url: `https://github.com/${repo}/issues/${i.number}`,
@@ -179,13 +180,13 @@ export async function listPrs() {
   return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], overseers };
 }
 
-async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]> {
+async function repoPrs(repo: string, config: Workflow, me: string, live = false): Promise<Pr[]> {
   const { stateLabels, selfApprove, maintainers, branchPrefix } = config;
   const blockedState = blockedLabel(config);
   const owner = repo.split("/")[0];
   const people = [me, ...maintainers.map((m) => (m === "@owner" ? owner : m))].map((m) => m.toLowerCase());
   const trusted = (login: string) => people.includes(login.toLowerCase());
-  const snap = repoSnapshot(repo);
+  const snap = live ? null : repoSnapshot(repo);
   const raw: RawPr[] = snap
     ? snap.prs.map((p) => ({
       number: p.number, title: p.title, url: `https://github.com/${repo}/pull/${p.number}`,
@@ -420,7 +421,7 @@ export async function listRepos(): Promise<Repo[]> {
 // board lists use. Ready = waiting on the maintainer with checks and the verifier passing.
 export async function noticeSnapshot(repo: string): Promise<Snapshot> {
   const { workflow } = await repoWorkflow(repo);
-  const [prs, issues] = await Promise.all([repoPrs(repo, workflow, await whoami()), repoIssues(repo, workflow)]);
+  const [prs, issues] = await Promise.all([repoPrs(repo, workflow, await whoami(), true), repoIssues(repo, workflow, true)]);
   const blocked = blockedLabel(workflow);
   return {
     prs: prs.map((p) => ({ number: p.number, title: p.title, headSha: p.headSha, ready: p.column === "review" && !p.draft && p.checks === "pass" && p.verdict === "pass" })),

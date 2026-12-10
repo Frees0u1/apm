@@ -127,8 +127,9 @@ export default function contribute(server: PluginServerContext) {
   const watchers = new Set<(event: BoardChange) => void>();
   let version = 0;
   // Opt-in push notifications (docs/board.md): each burst triggers one fresh read, compared with the last.
+  const notifyOn = async () => webhookLive() && (await readSettings()).webhook.notify;
   const notices = createNotices({
-    enabled: async () => webhookLive() && (await readSettings()).webhook.notify,
+    enabled: notifyOn,
     read: board.noticeSnapshot,
     merged: board.prMerged,
     notify: (n) => server.notifications.send(n),
@@ -149,7 +150,8 @@ export default function contribute(server: PluginServerContext) {
   });
   webhookLive = () => webhook.status().listening;
   void webhook.apply();
-  const stopSettings = settingsStore.subscribe(() => void webhook.apply().then(() => {
+  const stopSettings = settingsStore.subscribe(() => void webhook.apply().then(async () => {
+    if (!(await notifyOn())) notices.clear();
     for (const fn of watchers) fn({ version, live: webhook.status().listening, repo: null, events: [] });
   }));
   // The APM status panel (docs/architecture-v2/06): reads and writes through the bundled apm-flow in the checkout.

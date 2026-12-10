@@ -49,6 +49,8 @@ export function createNotices(deps: NoticeDeps) {
   async function run(repo: string) {
     let next: Snapshot;
     try { next = await deps.read(repo); } catch (e) { deps.log(`notices ${repo}: ${(e as Error).message}`); return; }
+    // Turned off while the read ran: keep nothing, so turning it on again starts from a fresh first read.
+    if (!(await deps.enabled())) { last.delete(repo); return; }
     const prev = last.get(repo);
     last.set(repo, next);
     if (!prev) return;
@@ -76,5 +78,7 @@ export function createNotices(deps: NoticeDeps) {
     running.set(repo, p);
     return p;
   }
-  return { onChange };
+  // Notifications or the listener went off: forget every saved state, so the next read after turning them on only records.
+  const clear = () => last.clear();
+  return { onChange, clear };
 }

@@ -90,3 +90,32 @@ test("calls during one slow read cost at most one more read", async () => {
   await Promise.all(calls);
   assert.equal(h.reads.length, 2);
 });
+
+test("clear forgets the saved state: the next read after turning it on only records", async () => {
+  const h = harness();
+  h.set(snap([pr(1)]));
+  await h.notices.onChange(R);
+  h.notices.clear();
+  h.set(snap([pr(1, "a", true)]));
+  await h.notices.onChange(R);
+  assert.deepEqual(h.sent, []);
+});
+
+test("a read that finishes after notifications went off is not saved", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let slow = false;
+  let s = snap([pr(1)]);
+  const h = harness({ read: async () => { if (slow) await gate; return s; } });
+  await h.notices.onChange(R);
+  slow = true;
+  const p = h.notices.onChange(R);
+  h.enable(false);
+  release();
+  await p;
+  h.enable(true);
+  slow = false;
+  s = snap([pr(1, "a", true)]);
+  await h.notices.onChange(R);
+  assert.deepEqual(h.sent, []);
+});
