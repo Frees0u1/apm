@@ -381,3 +381,34 @@ test("Tier 0 in the providers' own rules: every role denies gh pr merge and apm-
   assert.match(c.problems.join("\n"), /unknown capabilities: merge/);
   assert.ok(!c.settings?.permissions.allow.some((r) => /merge/.test(r) && !/git merge/.test(r)));
 });
+
+test("closeFinishedTracker: the last child merged closes its tracker, boxes ticked; an open sibling or a foreign parent leaves it (#298)", async () => {
+  const { closeFinishedTracker } = await import("../workflow/lib/engine/merge.mjs");
+  const tracker = "Adopt ESLint.\n\n## Children\n\n- [ ] #331 A <!-- apm:child A -->\n- [ ] #332 B <!-- apm:child B -->\n";
+  const fake = (states, parentBody = tracker) => {
+    const calls = [];
+    const issues = { 325: { state: "open", body: parentBody }, 331: { state: states[331], body: "Do A.\n\nPart of #325." }, 332: { state: states[332], body: "Do B.\n\nPart of #325.\n\nDepends on #331" }, 400: { state: "closed", body: "No parent." } };
+    return {
+      calls,
+      json: (...a) => {
+        if (a[1] === "-X") { calls.push(`patch ${a[3]} ${a[5]}`); return {}; }
+        return issues[Number(a[1].split("/").pop())];
+      },
+      gh: (...a) => calls.push(a.join(" ")),
+      comment: (n, text) => calls.push(`comment ${n} ${text.split("\n")[1]}`),
+      setState: (n, _s, v) => calls.push(`state ${n} ${v}`),
+    };
+  };
+  const done = fake({ 331: "closed", 332: "closed" });
+  assert.equal(closeFinishedTracker(done, 332), 325);
+  assert.match(done.calls[0], /^patch repos\/\{owner\}\/\{repo\}\/issues\/325 body=.*- \[x\] #331 A .*- \[x\] #332 B /s);
+  assert.deepEqual(done.calls.slice(1), ["comment 325 Every child issue is closed (#331, #332): the APM engine closes this tracker.", "issue close 325", "state 325 null"]);
+  const open = fake({ 331: "open", 332: "closed" });
+  assert.equal(closeFinishedTracker(open, 332), null);
+  assert.deepEqual(open.calls, []);
+  const none = fake({ 331: "closed", 332: "closed" });
+  assert.equal(closeFinishedTracker(none, 400), null, "no Part of line");
+  const notListed = fake({ 331: "closed", 332: "closed" }, "A tracker someone wrote.\n- [ ] #331 A\n");
+  assert.equal(closeFinishedTracker(notListed, 331), null, "a parent without the engine's child list is not closed");
+  assert.deepEqual(notListed.calls, []);
+});
