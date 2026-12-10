@@ -1,5 +1,5 @@
 // admit(job): every gate a run passes before it starts, in one place. The engine and `apm-flow admit`
-// both call it, so the cap, pauses, holds and provider choice cannot disagree between start paths (root cause R1).
+// both call it, so the cap, pauses, holds and provider choice cannot disagree between start paths.
 //
 // admit() itself is pure: everything it looks at comes in `ctx`, which gatherAdmitContext() reads from the run
 // registry, the config runtime layer (pauses, holds, deferrals) and the effective config (capacity, providers and

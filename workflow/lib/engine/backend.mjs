@@ -1,5 +1,5 @@
 // The launcher backend interface. The engine core never imports Paseo: a backend is an
-// object with these methods. Paseo is the only backend v2 implements (W2); the in-memory fake (backends/memory.mjs)
+// object with these methods. Paseo is the only backend implemented; the in-memory fake (backends/memory.mjs)
 // stands in for it in tests. Any other backend (a detached CLI process, a subagent inside another host) implements
 // this interface and nothing else: the engine does not change for it.
 //

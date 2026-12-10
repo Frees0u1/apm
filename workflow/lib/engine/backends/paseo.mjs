@@ -1,5 +1,5 @@
 // The Paseo backend: the launcher interface (../backend.mjs) over the
-// @getpaseo/client PaseoApi. The only backend v2 implements.
+// @getpaseo/client PaseoApi. The only backend implemented.
 //
 // - Connection: the engine's own daemon connection (connectEngine), authenticated with ~/.paseo/local-credential, read
 //   again on every connect because the daemon rewrites it at start (S1). It does not wait for a hook to hand it an API.

@@ -216,7 +216,7 @@ export async function publish(engine, runs) {
 }
 
 // A Working issue on GitHub that no implementer or planner run of the registry covers (a v1 orphan, such as #88 or
-// #109 when v2 was installed, or a label set by hand) is adopted as one lost implementer run (A12). It is never retried
+// #109 when v2 was installed, or a label set by hand) is adopted as one lost implementer run. It is never retried
 // by itself: routing puts it to the overseer as a decision, because the work may no longer be wanted. Returns the runs.
 export function adoptOrphans(engine, snap, runsList) {
   if (!snap) return [];
@@ -674,7 +674,7 @@ async function createAgent(engine, run, backend, built) {
 const PR_ROLES = ["verifier", "reviewer"];
 // A queued job (a retry, or any job queued before the snapshot) whose issue or PR is still missing from a snapshot taken
 // this long after it was queued is dropped: the work was closed meanwhile (a verifier queued for a PR that has merged), or
-// it is a migrated v1 run of closed work (A12). Until then it waits, so a snapshot that lags behind GitHub drops nothing.
+// it is a migrated v1 run of closed work. Until then it waits, so a snapshot that lags behind GitHub drops nothing.
 export const GONE_GRACE_MS = 2 * 60_000;
 const jobKey = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}:${j.phase ?? "-"}:${j.attempt ?? 1}${j.review ? `:slot-${j.review.slot}` : ""}`;
 export const readQueue = (dir) => readJson(path.join(dir, QUEUE), { v: 1, jobs: [] }).jobs || [];
