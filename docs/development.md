@@ -24,6 +24,8 @@ paseo plugin install ./     # the board, from this directory
 paseo plugin reload apm     # after edits
 ```
 
+`npm run lint` also enforces the repository's own constraints (the last section of `eslint.config.mjs`): every Node built-in import carries the `node:` prefix; `shared/` imports no Node built-in (static, dynamic or `require`), because Paseo bundles it for the client; `client/` imports no `child_process`, `net`, `http`, `https`, `dgram` or `tls`; `test/` imports no `net`, `http`, `https`, `dgram`, `tls` or `http2` as a value (`import type` is fine); library code (`workflow/lib`, `server`, `shared`, `client`, `index.*`) has no `console.log`; and `client/`, `server/`, `shared/` and `index.*` derive no path from `import.meta.dirname`, `.filename` or `.url`, except as the argument of `moduleDir(...)`. Flat config does not merge a rule's options across blocks, so each block there composes its full option list; a new restriction goes into that composition, not into a separate block. The one constraint that stays a test is `test/plugin-boundary.test.ts`: a relative import must not leave `client/`, `server/` or `shared/`, which no core rule can resolve.
+
 People working here run the commands above. Of the in-flow APM agents only the implementer does, in its worktree (typecheck, `npm run lint` and related tests before each push, the full suite before each handover); every other role reads GitHub CI on the PR. `test/setup.mjs` keeps the suite sandbox-safe: temporary files under a fresh `.apm/tmp/test-*` folder, an empty git config of its own, and fresh APM config and state homes ([permissions.md](../workflow/spec/permissions.md) section 1a).
 
 Layout:
