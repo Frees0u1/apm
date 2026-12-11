@@ -109,8 +109,13 @@ export function postEvent(dir, issue, event, now = Date.now()) {
   return { added, binding };
 }
 
-// The source an implementer job's cause names: a maintainer signal, a verifier run, or the engine.
-const sourceOf = (job) => job.source ?? (String(job.cause ?? "").startsWith("signal:") || String(job.cause ?? "").startsWith("start") ? "maintainer" : "engine");
+// The source an implementer job's cause names: a maintainer signal or local start, an agent's start, or the engine.
+export const sourceOf = (job) => {
+  if (job.source) return job.source;
+  const cause = String(job.cause ?? "");
+  if (cause.startsWith("start:agent:")) return "agent";
+  return cause.startsWith("signal:") || cause.startsWith("start") ? "maintainer" : "engine";
+};
 
 // An implementer job made by routing, a maintainer signal or `apm-flow start` as an inbox event.
 export function eventFromJob(job) {

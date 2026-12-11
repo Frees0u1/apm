@@ -50,3 +50,5 @@ process.env.XDG_STATE_HOME ??= path.join(tmp, "state");
 process.env.npm_config_cache = path.join(tmp, "npm-cache");
 process.env.npm_config_logs_dir = path.join(tmp, "npm-logs");
 process.env.npm_config_update_notifier = "false";
+// kitReadPaths would run `npm root -g`: no test spawns npm for that (a test passes the root it wants).
+process.env.APM_GLOBAL_NPM_ROOT ??= "";

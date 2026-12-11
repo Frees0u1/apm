@@ -117,8 +117,8 @@ const GIT_PROGRAM_KEYS = new RegExp(`^(?:core\\.(?:pager|editor|sshcommand|fsmon
   `gpg\\.(?:\\w+\\.)?program|pager\\..+|(?:difftool|mergetool)\\..+\\.cmd|diff\\..+\\.(?:textconv|command)|filter\\..+\\.(?:clean|smudge|process)|merge\\..+\\.driver)$`, "i");
 const FILTER_OPTS = ["--env-filter", "--tree-filter", "--index-filter", "--parent-filter", "--msg-filter", "--commit-filter", "--tag-name-filter", "--setup"];
 // Variables whose value is a program the tool runs. An editor that runs nothing (`GIT_EDITOR=true`) is harmless.
-const PROGRAM_ENV = /^(GIT_EDITOR|GIT_SEQUENCE_EDITOR|EDITOR|VISUAL|GIT_SSH_COMMAND|GIT_SSH|GIT_PAGER|PAGER|GIT_EXTERNAL_DIFF|GIT_ASKPASS|SSH_ASKPASS|GIT_PROXY_COMMAND)$/;
-const HARMLESS_EDITOR = /^(true|:|cat)$/;
+export const PROGRAM_ENV = /^(GIT_EDITOR|GIT_SEQUENCE_EDITOR|EDITOR|VISUAL|GIT_SSH_COMMAND|GIT_SSH|GIT_PAGER|PAGER|GIT_EXTERNAL_DIFF|GIT_ASKPASS|SSH_ASKPASS|GIT_PROXY_COMMAND)$/;
+export const HARMLESS_EDITOR = /^(true|:|cat)$/;
 // What optionCommands returns for a command it cannot read (`gh alias set x -` reads it from stdin).
 export const UNREADABLE_COMMAND = "$UNREADABLE";
 
