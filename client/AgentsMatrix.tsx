@@ -147,7 +147,7 @@ function Grid({ data, groups, fresh }: { data: MatrixData; groups: MatrixGroup[]
           })}
           {quiet.length ? (
             <Press accessibilityRole="button" accessibilityLabel={showQuiet ? "Fold the items without agents" : `Show ${quiet.length} items without agents`} onPress={() => setShowQuiet(!showQuiet)}
-              style={{ width: d.col, height: headH + rows.length * (d.row + 1), borderLeftWidth: shown.length ? 1 : 0, borderColor: c.border, alignItems: "center", justifyContent: "center", gap: 4 }}>
+              style={{ width: d.col, height: headH + rows.length * d.row, borderLeftWidth: shown.length ? 1 : 0, borderColor: c.border, alignItems: "center", justifyContent: "center", gap: 4 }}>
               <Icon name={showQuiet ? "ChevronsLeft" : "ChevronsRight"} size={16} color={c.foregroundMuted} />
               <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{showQuiet ? "Fold" : `+${quiet.length}`}</Text>
               <Text style={{ fontSize: type.caption.fontSize, color: c.foregroundMuted }}>no agent</Text>
@@ -344,7 +344,7 @@ function ReplayBar(p: ReplayProps) {
           })}
           <Animated.View pointerEvents="none" style={{ position: "absolute", left: 0, width: 1, height: 2, backgroundColor: c.foreground, transformOrigin: "0% 50%", transform: [{ scaleX: k.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(1, width)] }) }] }} />
           {p.events.map((e, n) => (
-            <Press key={e.at} accessibilityRole="button" accessibilityLabel={`${e.clock} · ${e.what}`} title={`${e.clock} · ${e.what}`} hover={false} hitSlop={{ top: 12, bottom: 12, left: 4, right: 4 }}
+            <Press key={n} accessibilityRole="button" accessibilityLabel={`${e.clock} · ${e.what}`} title={`${e.clock} · ${e.what}`} hover={false} hitSlop={{ top: 12, bottom: 12, left: 4, right: 4 }}
               onPress={() => p.onScrub(e.at)} style={{ position: "absolute", left: x[n] * width - 4, width: 8, height: 16, alignItems: "center", justifyContent: "center" }}>
               <View style={{ width: 2, height: 10, borderRadius: 1, backgroundColor: n <= i || live ? c.foreground : c.foregroundMuted }} />
             </Press>

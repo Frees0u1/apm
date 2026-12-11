@@ -83,7 +83,7 @@ export function frameAt(i: number): MatrixData {
 // The data each state shows; the replay state opens at 09:42 (the verifier failed PR 230).
 export function agentsFixture(state: AgentsState): { data: MatrixData | null; loading: boolean; error: string | null; at: number } {
   switch (state) {
-    case "replay": return { data: null, loading: false, error: null, at: EVENTS[4].at };
+    case "replay": return { data: live, loading: false, error: null, at: EVENTS[4].at };
     case "crowded": return {
       data: { ...live, cells: [...live.cells.filter((x) => !(x.role === "implementer" && x.column === "p236")),
         cell("implementer", "p236", [agent("run-i236", "implementer", "claude", "running", "opus"), agent("run-i236b", "implementer", "codex", "attention"), agent("run-i236c", "implementer", "agy", "idle"), agent("run-i236d", "implementer", "muse", "idle")])],
