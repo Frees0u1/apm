@@ -432,6 +432,68 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
     assert.notEqual(unattendedDecision("implementer", cmd), "approve", cmd);
     assert.equal(unattendedDecision("verifier", cmd), "deny", cmd);
   }
+  // Git and gh options that run a command are judged by that command. A provider there is a spawn: never
+  // approved (implementer) and denied (verifier), unattended-allow or not.
+  for (const cmd of [
+    `git rebase --exec "claude -p hi" HEAD~1`,
+    `git rebase -x "claude -p hi" HEAD~1`,
+    `git rebase --exec="claude -p hi" HEAD~1`,
+    `git -c alias.x="!claude -p hi" x`,
+    `gh alias set x "!claude -p hi"`,
+    `git -c core.pager="claude -p hi" log -1`,
+    `git -c core.editor="codex exec hi" commit`,
+    `git bisect run claude -p hi`,
+    `git -c core.sshCommand="codex exec hi" fetch`,
+    `git -c sequence.editor="claude -p hi" rebase -i HEAD~2`,
+    `git -c diff.external="claude -p hi" diff`,
+    `git difftool --extcmd "claude -p" HEAD~1`,
+    `git filter-branch --tree-filter "claude -p hi" HEAD`,
+    `gh extension exec claude -p hi`,
+    `GIT_EDITOR="claude -p hi" git commit`,
+    // Abbreviated and grouped options, more variables and config keys, git config, --config-env, stdin, options before the command.
+    `git rebase --exe "claude -p hi" HEAD~1`,
+    `git rebase -fx "claude -p hi" HEAD~1`,
+    `git rebase -xclaude HEAD~1`,
+    `git difftool --extc "claude -p" HEAD~1`,
+    `git fetch --upload-p "claude -p hi"`,
+    `git clone -u "claude -p hi" url`,
+    `GIT_SSH_COMMAND="codex exec hi" git fetch`,
+    `GIT_PAGER="claude -p hi" git log`,
+    `GIT_EXTERNAL_DIFF="claude -p hi" git diff`,
+    `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0='!claude -p hi' git x`,
+    `V='!claude -p hi' git --config-env=alias.x=V x`,
+    `V="claude -p hi" git --config-env core.sshCommand=V fetch`,
+    `git config alias.x '!claude -p hi'`,
+    `git config --global core.sshCommand "codex exec hi"`,
+    `git config set core.editor "claude -p hi"`,
+    `git -c difftool.x.cmd="claude -p hi" difftool -y -t x HEAD~1`,
+    `git -c pager.log="claude -p hi" log`,
+    `git -c credential.helper="!claude -p hi" fetch`,
+    `git -c diff.x.textconv="claude -p hi" diff`,
+    `git -c filter.x.clean="claude -p hi" add .`,
+    `git filter-branch --setup "claude -p hi" HEAD`,
+    `echo '!claude -p hi' | gh alias set x -`,
+    `echo 'x: "!claude -p hi"' | gh alias import -`,
+    `git submodule foreach --recursive 'gemini "summarise"'`,
+    `git bisect run --quiet claude -p hi`,
+  ]) {
+    assert.notEqual(unattendedDecision("implementer", cmd), "approve", cmd);
+    assert.equal(unattendedDecision("verifier", cmd), "deny", cmd);
+    assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  }
+  // A readable command with no provider, and one that expands, is no longer approved by rule:git-worktree.
+  for (const cmd of [`git rebase --exec "npm test" HEAD~1`, `git rebase --exec "$CMD" HEAD~1`, `git -c alias.x="!echo hi" x`, `gh alias set x "!echo hi"`]) {
+    assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  }
+  // Tier 0 reads the commands inside the options.
+  assert.equal(ask("implementer", bash(`git -c alias.x='!git push origin main' x`)).rule, "invariant:push-default-branch");
+  assert.equal(ask("implementer", bash(`GIT_EDITOR="git push origin main" git commit`)).rule, "invariant:push-default-branch");
+  // Plain git work and a provider name in a message keep their decisions.
+  for (const cmd of [`git rebase origin/main`, `git commit -m "fix codex quota"`, `git rebase --continue`, `GIT_EDITOR=true git rebase --continue`, `git rebase -i --empty=drop -Xtheirs origin/main`, `git config --get alias.x`, `git fetch --prune origin`]) {
+    assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  }
+  // A provider name that is only a value (not a command) stays data.
+  assert.equal(unattendedDecision("implementer", `git config user.name "claude bot"`), "approve");
   // Review findings: a program that may run its quoted argument (tmux, screen, watch), and a quote hidden by a `#`
   // comment or a heredoc across lines, keep the raw scan, so a provider there is still a spawn.
   for (const cmd of [
