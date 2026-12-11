@@ -380,7 +380,7 @@ test("Accept: only a design draft, or an accepted design whose label move failed
   assert.match(acceptRefusal(pr({ comments: [{ body: "see <!-- apm:design-review -->" }] }), head)!, /no design draft posted/);
   assert.match(acceptRefusal(pr({ comments: [{ body: "<!-- apm:report -->\ntext\n<!-- apm:design-review -->" }] }), head)!, /no design draft posted/);
   assert.match(acceptRefusal(pr({ comments: [{ body: "```\n<!-- apm:design-review -->\n```" }] }), head)!, /no design draft posted/);
-  // A report that is also a phase change: the marker on the second line counts (issue #122).
+  // A report that is also a phase change: the marker on the second line counts.
   const both = { body: "<!-- apm:report -->\n<!-- apm:design-review -->\n[claude] Revised: x" };
   assert.equal(acceptRefusal(pr({ comments: [marker("plan"), both] }), head), null);
   assert.equal(newestPhase([marker("plan"), both]), "design-review");
@@ -545,7 +545,7 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
   };
   assert.match(startWorkRefusal("acme/widgets", 191, engine({ runs: [liveRun] })) ?? "", /already running: #191 implementer \(run r9\)/);
   assert.equal(startWorkRefusal("acme/widgets", 191, engine({ runs: [{ ...liveRun, state: "recorded" }] })), null);
-  // When the engine snapshot already has a live implementer run, PendingPick shows Open agent directly (#228).
+  // When the engine snapshot already has a live implementer run, PendingPick shows Open agent directly.
   for (const state of ["queued", "starting", "running", "waiting"]) {
     assert.deepEqual(issuePrimaryAction(issue("PendingPick"), K, engine({ runs: [{ ...liveRun, state }] })), { kind: "open-agent", label: "Open agent" });
     assert.equal(activeImplementerRun([{ ...liveRun, state }], 191)?.state, state);
