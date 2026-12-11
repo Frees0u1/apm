@@ -2,7 +2,7 @@
 // A provider missing here can still be used by defining `providers.<name>.command` in .github/apm.yml.
 import os from "node:os";
 import path from "node:path";
-import { providerFor } from "./providers/index.mjs";
+import { PROVIDER_IDS, providerFor } from "./providers/index.mjs";
 
 const home = () => process.env.HOME || os.homedir();
 const codexHome = () => process.env.CODEX_HOME || path.join(home(), ".codex");
@@ -256,59 +256,15 @@ export function expandCommand(template, vars) {
 export const UNSANDBOXED_FLAGS = ["--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox", "--yolo", "--auto"];
 export const isUnsandboxed = (command = []) => command.some((a) => UNSANDBOXED_FLAGS.includes(a));
 
-const allowFrom = (read, file) => {
-  try {
-    const allow = JSON.parse(read(file) || "{}").permissions?.allow;
-    return Array.isArray(allow) ? allow.filter((rule) => typeof rule === "string") : [];
-  } catch {
-    return [];
-  }
-};
-
 // A provider's settings files, user then repository then the compiled local file, from its registry adapter. `home`
 // defaults to the user's home directory.
-export function settingsFiles(id, root, userHome = home()) {
-  const { settingsDir, worktreeFile } = providerFor(id).localProfile;
-  return [path.join(userHome, settingsDir, "settings.json"), path.join(root, settingsDir, "settings.json"), path.join(root, worktreeFile)];
-}
+export const settingsFiles = (id, root, userHome = home()) => providerFor(id).settingsFiles(root, userHome);
 
 // What a headless run with the default (checked or sandboxed) command still cannot do, judged from the provider's own
-// settings files. read(path) -> text | null. Returns the gaps to report; [] when allowed or when the check is unknown.
-// shortcut: a text check of the settings files, not the provider's full permission evaluation; it can miss
-// equivalent rules written differently (wildcards, managed settings), which is why doctor only warns.
-export const HEADLESS_ACCESS = {
-  claude(read, root, local = {}) {
-    const files = settingsFiles("claude", root);
-    const allow = [...files.flatMap((file) => allowFrom(read, file)), ...(local.permissions?.allow || [])];
-    const has = (re) => allow.some((rule) => re.test(rule));
-    return [
-      ...(has(/^Bash\(git push\b/) || has(/^Bash\(git\b[: ]?\*?\)$/) ? [] : ["`git push` is not allowed (permissions.allow: \"Bash(git push:*)\")"]),
-      ...(has(/^Bash\(gh\b/) ? [] : ["`gh` is not allowed (permissions.allow: \"Bash(gh:*)\")"]),
-    ];
-  },
-  codebuddy(read, root, local = {}) {
-    const files = settingsFiles("codebuddy", root);
-    const allow = [...files.flatMap((file) => allowFrom(read, file)), ...(local.permissions?.allow || [])];
-    const has = (re) => allow.some((rule) => re.test(rule));
-    return [
-      ...(has(/^Bash\(git push\b/) || has(/^Bash\(git\b[: ]?\*?\)$/) ? [] : ["`git push` is not allowed (permissions.allow: \"Bash(git push:*)\")"]),
-      ...(has(/^Bash\(gh\b/) ? [] : ["`gh` is not allowed (permissions.allow: \"Bash(gh:*)\")"]),
-    ];
-  },
-  codex(read, root, local = {}) {
-    const config = read(path.join(codexHome(), "config.toml")) || "";
-    // The section runs up to the next header line; values such as `writable_roots = [...]` may contain brackets.
-    const section = /^\[sandbox_workspace_write\][ \t]*(?:#.*)?$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(config)?.[1] ?? "";
-    return (local.networkAccess ?? /^\s*network_access\s*=\s*true\b/m.test(section)) ? [] : ["the workspace-write sandbox has no network, so push and gh fail (networkAccess: true in the local profile, or [sandbox_workspace_write] network_access = true in Codex settings)"];
-  },
-  muse(read, root, local = {}) {
-    // Muse's sandbox fails at the OS level, before any approval or broker decision. In-worktree git and gh
-    // work through it, but writes outside the worktree (the APM state directory, the local profiles) are refused,
-    // so an agent-run `apm-flow` command that writes state fails instead of asking the broker.
-    if (local.disableSandbox) return [];
-    return [
-      ...(local.sandboxNetwork === "restricted" ? ["the sandbox network is restricted, so `gh` and `git push` fail (sandboxNetwork: \"enabled\" in the local profile)"] : []),
-      "the sandbox keeps the filesystem outside the worktree read-only, so APM state writes (~/.local/state/apm) and other outside-worktree writes fail (disableSandbox: true in the local profile; never a kit default)",
-    ];
-  },
-};
+// settings files, by each adapter's `headlessGaps`. read(path) -> text | null. Returns the gaps to report; [] when
+// allowed. Only the providers whose adapter has one are here. It can miss equivalent rules written differently
+// (wildcards, managed settings), which is why doctor only warns.
+export const HEADLESS_ACCESS = Object.fromEntries(
+  PROVIDER_IDS.filter((id) => providerFor(id).headlessGaps).map((id) => [id, (read, root, local) => providerFor(id).headlessGaps(read, root, local, { home: home(), codexHome: codexHome() })]),
+);
+

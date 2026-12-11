@@ -67,7 +67,7 @@ const decideOnce = (engine, r, request, ctx) =>
 export function onPermission(engine, target, request, ctx = {}) {
   const now = engine.now ? engine.now() : Date.now();
   const r = runFor(engine.dir, target);
-  if (!r) return { decision: "pending", rule: "no-run", subject: normalize(request).subject, response: null };
+  if (!r) return { decision: "pending", rule: "no-run", subject: normalize(request, null).subject, response: null };
   const d = decideFor(engine, r, request, ctx);
   appendEvent(engine.dir, { kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: request.id ?? null, decision: d.decision, rule: d.rule, subject: d.subject }, now);
   if (d.decision === "pending") {
@@ -82,7 +82,7 @@ export function alwaysAllow(engine, target, request, { by, reason = null, patter
   const r = runFor(engine.dir, target);
   if (!r) throw new Error("not an APM run");
   if (!engine.store) throw new Error("no config store to write the grant to");
-  return engine.store.addGrant({ role: r.role, pattern: pattern || patternFor(request), by, reason: reason || `always allowed from run ${r.run}` });
+  return engine.store.addGrant({ role: r.role, pattern: pattern || patternFor(request, r.provider), by, reason: reason || `always allowed from run ${r.run}` });
 }
 
 // The requests an agent lists for run `r` (backend list()/status() shape: `requests`, Paseo AgentPermissionRequest
@@ -129,7 +129,7 @@ export async function brokerRequests(engine, r, agent, backend) {
     } else {
       decided[q.id] = "pending";
       // What the maintainer is asked (the board's "Waits on you"), and the grant "Always allow" would write.
-      asked[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q), at: new Date(engine.now()).toISOString() };
+      asked[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q, r.provider), at: new Date(engine.now()).toISOString() };
       left++;
     }
   }

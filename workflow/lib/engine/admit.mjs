@@ -151,7 +151,7 @@ export function admit(job, ctx) {
   }
   // The role's policy (with the profile's override); the mode comes from the policy compiler.
   const rp = rolePolicy(config, role);
-  const permission = { policy: rp.policy, caps: rp.caps, mode: modeFor(provider ? parseTarget(provider).provider : null, rp.caps) };
+  const permission = { policy: rp.policy, caps: rp.caps, mode: modeFor(rp.caps) };
   return { ok: reasons.length === 0, provider, model: model || null, thinking: thinking || null, permission, reasons, notes, paseo, job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
 }
 

@@ -1,8 +1,19 @@
 // Claude Code: tool rules in .claude/settings.local.json; Paseo asks and the broker answers.
+import { compileToolRules, TOOL_NAMES, toolRuleFiles, toolRuleGaps, validateToolRules } from "./tool-rules.mjs";
+
+const localProfile = { init: true, binary: "claude", worktreeFile: ".claude/settings.local.json", settingsDir: ".claude" };
+
 export default {
   id: "claude",
   paseoId: "claude",
   modes: { cli: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" }, flag: "--permission-mode", paseo: {}, bypass: ["bypassPermissions"] },
-  localProfile: { init: true, binary: "claude", worktreeFile: ".claude/settings.local.json", settingsDir: ".claude" },
+  localProfile,
   capabilities: { rules: "supported", paths: "supported", sandbox: "supported", askChannel: "supported", modes: "supported" },
+  protectedPaths: () => [localProfile.worktreeFile],
+  compile: compileToolRules,
+  validateRules: (settings) => validateToolRules("claude", settings),
+  tools: TOOL_NAMES,
+  // The user, repository and local settings files a headless run reads, and what they still leave out.
+  settingsFiles: (root, home) => toolRuleFiles(localProfile, root, home),
+  headlessGaps: (read, root, local, env) => toolRuleGaps(localProfile, read, root, local, env),
 };

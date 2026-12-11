@@ -10,13 +10,9 @@ import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { SAFE_ENV, fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
+import { toolsFor } from "./providers/index.mjs";
 import { DENY_HINTS, KIT_RULES, firstRule, invariant, runs, withoutWrappers } from "./rules.mjs";
 
-const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit", "write_file", "edit_file", "apply_patch"];
-const READ_TOOLS = ["Read", "Grep", "Glob", "LS", "read_file", "view_file", "list_dir", "grep_search", "find_by_name"];
-const FETCH_TOOLS = ["WebFetch", "WebSearch", "search_web", "read_url_content"];
-const SUBAGENT_TOOLS = ["Agent", "Task", "invoke_subagent", "define_subagent", "run_workflow", "swarm", "spawn_agent"];
-const SHELL_TOOLS = ["Bash", "Shell", "shell", "command", "exec_command"];
 // Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
 // joins or hides commands.
 const isPlain = (cmd) => {
@@ -151,8 +147,11 @@ const pathWords = (cmd, words = null) => {
     .filter(Boolean);
 };
 
-// What a request asks for: { kind: "command" | "edit" | "read" | "other", subject, command?, path? }.
-export function normalize(request = {}) {
+// What a request asks for: { kind: "command" | "edit" | "read" | "other", subject, command?, path? }. provider: the run's
+// provider id; its adapter names the tools it sends (providers/). A provider with no list of its own (opencode, muse, one
+// that exists only in a profile, none) is read by the union of every adapter's names.
+export function normalize(request = {}, provider = null) {
+  const tools = toolsFor(provider);
   const tool = String(request.name || "");
   const input = request.input || {};
   if (request.kind && request.kind !== "tool") return { kind: "other", subject: `${request.kind}: ${request.title || tool}` };
@@ -165,13 +164,13 @@ export function normalize(request = {}) {
     return { kind, path: detail.filePath, subject: `${kind === "read" ? "Read" : "Edit"} ${detail.filePath}` };
   }
   const command = typeof input.command === "string" ? input.command : Array.isArray(input.command) ? input.command.join(" ") : null;
-  if (command != null && (SHELL_TOOLS.includes(tool) || !EDIT_TOOLS.includes(tool))) return { kind: "command", command: command.trim(), subject: command.trim() };
+  if (command != null && (tools.shell.includes(tool) || !tools.edit.includes(tool))) return { kind: "command", command: command.trim(), subject: command.trim() };
   const file = input.file_path ?? input.path ?? input.notebook_path ?? null;
-  if (EDIT_TOOLS.includes(tool)) return { kind: "edit", path: file, subject: `${tool} ${file ?? ""}`.trim() };
-  if (READ_TOOLS.includes(tool)) return { kind: "read", path: file, subject: `${tool} ${file ?? input.pattern ?? ""}`.trim() };
-  if (FETCH_TOOLS.includes(tool)) return { kind: "fetch", url: input.url ?? null, query: input.query ?? null, subject: `${tool} ${input.url ?? input.query ?? ""}`.trim() };
+  if (tools.edit.includes(tool)) return { kind: "edit", path: file, subject: `${tool} ${file ?? ""}`.trim() };
+  if (tools.read.includes(tool)) return { kind: "read", path: file, subject: `${tool} ${file ?? input.pattern ?? ""}`.trim() };
+  if (tools.fetch.includes(tool)) return { kind: "fetch", url: input.url ?? null, query: input.query ?? null, subject: `${tool} ${input.url ?? input.query ?? ""}`.trim() };
   if (detail.type === "sub_agent") return { kind: "sub_agent", subAgentType: input.subagent_type ?? input.type ?? detail.subAgentType ?? null, subject: `${tool} ${input.subagent_type ?? input.description ?? detail.subAgentType ?? ""}`.trim() };
-  if (SUBAGENT_TOOLS.includes(tool)) return { kind: "sub_agent", subAgentType: input.subagent_type ?? input.type ?? null, subject: `${tool} ${input.subagent_type ?? input.description ?? ""}`.trim() };
+  if (tools.subagent.includes(tool)) return { kind: "sub_agent", subAgentType: input.subagent_type ?? input.type ?? null, subject: `${tool} ${input.subagent_type ?? input.description ?? ""}`.trim() };
   const mcp = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(tool) || /^mcp_([a-z0-9-]+)_(.+)$/i.exec(tool);
   if (mcp) return { kind: "mcp", server: mcp[1], tool: mcp[2], input, subject: `mcp ${mcp[1]}/${mcp[2]}` };
   return { kind: "other", subject: `${tool}${request.title ? `: ${request.title}` : ""}` };
@@ -385,7 +384,7 @@ export function unitsOf(req, ctx) {
 // The broker does no IO: the caller passes the host facts in ctx (home, defaultBranch, binExists; see hostContext in
 // engine/permissions.mjs).
 export function decide({ run, policy, grants = [], request, ctx = {} }) {
-  const req = normalize(request);
+  const req = normalize(request, run.provider);
   const out = (decision, rule, extra = {}) => ({
     decision, rule, subject: req.subject, cap: null, grant: null, tier: 3, ...extra,
     response: decision === "approve" ? { behavior: "allow", ...actionFor(request, "allow") } : decision === "deny" ? { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). ${DENY_HINTS[rule.replace(/^rule:/, "")] ?? "Say so in your report instead of working around it."}` } : null,
@@ -461,8 +460,8 @@ export const tooSpecific = (command) => /\n/.test(command) || command.length > M
 // A literal command line longer than two words (`grep -n "x" a.ts`, `git push origin agent/issue-1`, `a && b`) never comes
 // back verbatim, so its grant would never match again: it has no pattern either,
 // and "Always allow" is answered once.
-export function patternFor(request) {
-  const req = normalize(request);
+export function patternFor(request, provider = null) {
+  const req = normalize(request, provider);
   if (req.kind !== "command") return req.subject;
   if (tooSpecific(req.command) || !isPlain(req.command)) return null;
   const words = req.command.split(/\s+/);

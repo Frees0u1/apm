@@ -2,7 +2,12 @@
 // providerFor(id) and the exports below. Adapters are leaf modules (they import nothing from engine/, policy.mjs or
 // permissions.mjs). Command, tier and model tables stay in ../providers.mjs.
 //
-// An adapter: { id, paseoId, modes, localProfile, capabilities }
+// An adapter: { id, paseoId, modes, localProfile, capabilities, protectedPaths, compile?, validateRules?, tools?, headlessGaps? }
+//   protectedPaths()  the provider's local settings files in a worktree (Tier 0 denies editing them, git excludes them)
+//   compile(input)    the role's raw rules ({ allow, deny }) or sandbox { args }; policy.mjs fills and checks them
+//   validateRules     the rule grammar check of a compiled settings object
+//   tools             the tool names its requests carry, by shell, edit, read, fetch, subagent (none: the union, TOOL_UNION)
+//   headlessGaps      what doctor's headless check reports, from the settings files (pure: read and env come in as arguments)
 //   modes.cli     APM mode word -> the headless command's mode value (undefined: dispatch.permissionMode does not rewrite it)
 //   modes.flag    the command flag that value goes after (--permission-mode, --mode), or null
 //   modes.paseo   APM mode word -> Paseo mode id where it differs from the word or its camelCase form
@@ -34,7 +39,14 @@ export const paseoModeAlias = (paseoId, mode) => ADAPTERS.find((a) => a.paseoId 
 // The providers `apm-flow permissions init` applies to, and the compiled settings files in a run's worktree.
 export const PROFILE_PROVIDERS = ADAPTERS.filter((a) => a.localProfile.init).map((a) => a.id);
 export const SETTINGS_PROVIDERS = ADAPTERS.filter((a) => a.localProfile.settingsDir).map((a) => a.id);
-export const WORKTREE_SETTINGS = ADAPTERS.filter((a) => a.localProfile.worktreeFile).map((a) => a.localProfile.worktreeFile);
+export const WORKTREE_SETTINGS = ADAPTERS.flatMap((a) => a.protectedPaths());
+
+// The tool names the broker reads a request by, for a provider with no list of its own (muse, opencode, a profile-only
+// provider, none): the union of every adapter's `tools`, plus the shell names Paseo sends for providers without an adapter list.
+const CATEGORIES = ["shell", "edit", "read", "fetch", "subagent"];
+export const TOOL_UNION = Object.fromEntries(CATEGORIES.map((k) => [k, [...new Set([...(k === "shell" ? ["Shell", "shell"] : []), ...ADAPTERS.flatMap((a) => a.tools?.[k] ?? [])])]]));
+// The tool names of a provider's requests; id may be a target ("agy:pool").
+export const toolsFor = (id) => providerFor(String(id ?? "").split(":")[0])?.tools ?? TOOL_UNION;
 
 // The capabilities of a provider that are not "supported": { rules: "broker-only", ... }, {} when none.
 export const capabilityGaps = (id) => Object.fromEntries(Object.entries(providerFor(id)?.capabilities ?? {}).filter(([, v]) => v !== "supported"));

@@ -66,7 +66,7 @@ export function overseerChoice(config, { available } = {}) {
   const model = switched ? "" : (config.overseer?.model || "");
   const effort = switched ? "" : (config.overseer?.effort || "");
   const caps = rolePolicy(config, "overseer").caps;
-  return { provider, model, effort, switched, paseo: toPaseo(provider, model, effort), mode: modeFor(parseTarget(provider).provider, caps) };
+  return { provider, model, effort, switched, paseo: toPaseo(provider, model, effort), mode: modeFor(caps) };
 }
 
 // The choice for a replacement overseer: the provider its predecessor ran on while the profile still lists it (the
@@ -75,7 +75,7 @@ export function pinnedChoice(config, provider) {
   const primary = overseerChoice(config);
   if (!provider || provider === primary.provider || !overseerCandidates(config).includes(provider)) return primary;
   const caps = rolePolicy(config, "overseer").caps;
-  return { provider, model: "", effort: "", switched: true, paseo: toPaseo(provider, "", ""), mode: modeFor(parseTarget(provider).provider, caps) };
+  return { provider, model: "", effort: "", switched: true, paseo: toPaseo(provider, "", ""), mode: modeFor(caps) };
 }
 
 // The maintainer's standing rules (runtime `rule` entries). An unreadable runtime layer gives none here; admission
@@ -195,7 +195,7 @@ export async function brokerOverseer(engine, found, backend) {
     } else {
       seen[q.id] = "pending";
       left++;
-      asks[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q), at: new Date(now).toISOString() };
+      asks[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q, provider), at: new Date(now).toISOString() };
       enqueue(engine.dir, { key: `permission:overseer:${String(q.id).replace(/[^\w#@.:+-]/g, "_")}`.slice(0, 200), kind: "permission", text: `the overseer asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
     }
   }
