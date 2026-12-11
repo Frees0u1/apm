@@ -29,6 +29,8 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
     promoteGh: backend ? (publishGh ?? (() => botGh(config))) : null,
     // The engine merges only when it runs work (the engine host's ticks): a bare `engine tick` changes no PR.
     mergeGh: backend ? (publishGh ?? (() => botGh(config))) : null,
+    // Likewise only the engine host removes the worktrees of closed issues (cleanup.mjs).
+    cleanup: Boolean(backend),
     github: refresh ? {
       refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now, identity }),
     } : null,

@@ -181,9 +181,11 @@ export async function archiveAgents(engine, { issue = null, pr = null }) {
       if (r.backend?.workspaceId) live.add(r.backend.workspaceId);
       continue;
     }
-    if (r.archived || !r.backend?.agentId || ownedAgents.has(r.backend.agentId)) continue;
-    const backend = engine.backends?.[r.backend.kind];
+    const backend = engine.backends?.[r.backend?.kind];
     if (!backend) continue;
+    // A run archived earlier (planner, verifier and reviewer runs are archived when they report) still names a workspace.
+    if (r.archived && r.backend?.workspaceId && !ownedAgents.has(r.backend.agentId)) spaces.set(r.backend.workspaceId, backend);
+    if (r.archived || !r.backend?.agentId || ownedAgents.has(r.backend.agentId)) continue;
     try {
       if (!archivedAgents.has(r.backend.agentId)) await backend.archive(r.backend);
       archivedAgents.add(r.backend.agentId);

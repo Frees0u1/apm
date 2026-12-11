@@ -19,6 +19,8 @@ import { installed, VERSION } from "./skills.mjs";
 import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
+import { issueWorktrees, leftovers } from "./engine/cleanup.mjs";
+import { readSnapshot } from "./engine/snapshot.mjs";
 import { patternFor } from "./broker.mjs";
 import { explain } from "./explain.mjs";
 import { FORBIDDEN, MANDATED } from "./named-commands.mjs";
@@ -334,6 +336,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   } catch (e) {
     add(check("rules.gaps", false, `could not evaluate the rules: ${String(e.message).split("\n")[0]}`, "apm-flow config check", "warn"));
   }
+  if (!offline) add(leftoversCheck(config, dir || stateDir(root), p));
   for (const r of checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) })) add(r);
   // The engine's preflight, run fresh and cached for the engine (preflight.mjs). Its identity line repeats the
   // identity checks above, so doctor leaves it out.
@@ -341,6 +344,30 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   for (const r of pre.results) if (r.id !== "preflight.identity") add(r);
   add(providerCapabilitiesCheck(config));
   return results;
+}
+
+// Worktrees and run agents of issues that are no longer open (per the engine's cached snapshot) still on this machine.
+// The engine host cleans the clean ones after close (cleanup.mjs); a warning stays for the ones it keeps. Without a
+// snapshot nothing is known about which issues are open, so the check passes.
+export function leftoversCheck(config, dir, p) {
+  const snap = readSnapshot(dir);
+  if (!snap) return check("leftovers", true, "no engine snapshot to compare with");
+  const git = (cwd, ...args) => {
+    const r = p.run("git", ["-C", cwd, ...args]);
+    if (!r.ok) throw new Error(r.out);
+    return r.out;
+  };
+  const { trees, agents } = leftovers({
+    worktrees: issueWorktrees(git, config.root, config.branchPrefix),
+    runs: listRuns(dir),
+    openIssues: new Set((snap.issues || []).map((i) => i.number)),
+  });
+  if (!trees.length && !agents.length) return check("leftovers", true, "no worktree or agent of a closed issue is left");
+  const detail = [
+    ...trees.map((t) => `worktree ${t.path} (#${t.issue})`),
+    ...agents.map((r) => `agent ${r.backend.agentId} (#${r.ref.issue}, run ${r.run})`),
+  ].slice(0, 6).join("; ");
+  return check("leftovers", false, detail, "the engine host removes clean ones after the issue closed; review a dirty or unpushed worktree by hand, then `git worktree remove` it", "warn");
 }
 
 // Who agents write to GitHub as: the identity setting, the gh wrappers, the App's keys and installation, and
