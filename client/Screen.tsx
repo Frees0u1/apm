@@ -5,7 +5,7 @@ import {
   TextInput, useToast,
 } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator, Animated, Platform, Pressable, RefreshControl, Text, View,
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
@@ -17,7 +17,7 @@ import {
 import { optimisticAct, prActKey, type PrAct } from "./prAction";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
-import { useAnimatedValue, useReduceMotion } from "./motion";
+import { moveDirection, recordTravel, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, type Entry } from "./motion";
 import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type Ui, Press, Card } from "./kit";
 import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot, type ApmTab } from "./Apm";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
@@ -361,6 +361,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const picking = q.data?.issues.find((i) => keyOf(i) === pickingKey) ?? null;
   // An issue gone from a refresh closes the sheet for good, so it does not reopen when the issue comes back.
   useEffect(() => { if (pickingKey && q.data && !picking) setPicking(null); }, [pickingKey, q.data, picking]);
+  const [reveal, setReveal] = useState<{ col: string } | undefined>();
   const [detail, setDetail] = useState<string | null>(null); // key of the blocked issue whose sheet is open
   const [blocking, setBlocking] = useState<{ repo: string; number: number; from: string | null } | null>(null);
   const [alreadyRunning, setAlreadyRunning] = useState<AlreadyRunningTarget | null>(null);
@@ -398,6 +399,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
     },
     // Roll back only this card, so a second move in flight is not undone with it.
     onError: (e, v) => {
+      recordTravel(keyOf(v), directionOf(v.repo, v.to, v.from)); // the card travels back the way it came
       setState(v, v.from);
       if (!v.inDialog) toast.error(`Couldn't move #${v.number}. Moved back to ${v.from ?? "No state"}. ${msg(e)}`);
     },
@@ -423,6 +425,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
         });
         return;
       }
+      recordTravel(keyOf({ repo: v.repo, number: v.issue }), 1); // Start now moves the card on to Working
       toast.show(r.message || `Queued implementer for #${v.issue}`, { variant: "success" });
     },
     onError: (e, v) => { toast.error(`Couldn't start #${v.issue}. ${msg(e)}`); },
@@ -447,12 +450,19 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const blockedLabels = useMemo(() => q.data?.blockedLabels ?? [], [q.data]);
   const families = useMemo(() => boardFamilies(cols, blockedLabels), [cols, blockedLabels]);
   // Drag and Move offer only the steps the issue's workflow allows from its state (shared/contracts.ts canMove).
+  // Which way a move goes along the columns (null is the No state column).
+  const directionOf = (repo: string, from: string | null, to: string | null) => {
+    const own = q.data?.repoStates[repo] ?? states;
+    const at = (s: string | null) => columns.findIndex(([col]) => col === (s === null ? NONE : columnOf(s, own)));
+    return moveDirection(at(from), at(to));
+  };
   const moveTo = (k: string, to: string) => {
     setDrag(null);
     setHover(null);
     const cur = q.data?.issues.find((i) => keyOf(i) === k);
     if (!cur || !canMoveTo(cur.state, to, statesOf(cur)) || moving.includes(k)) return;
     const v = { repo: cur.repo, number: cur.number, from: cur.state };
+    recordTravel(k, directionOf(cur.repo, cur.state, to)); // where the card is now, so it can travel to its new place
     // Entering the blocked state needs a reason and what is needed, posted as a comment before the move.
     if (to === blocked) setBlocking(v);
     else mut.mutate({ ...v, to });
@@ -462,7 +472,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
     <RepoEnginesProvider repos={repos}>
     <AgentsProvider items={q.data?.issues ?? NO_ISSUES} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
       <Board
-        noun="issues" width={272} query={q} picked={picked} onPick={onPick}
+        noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
         cols={columns.map(([state, items]) => ({
           key: state, title: state === NONE ? "No state" : columnTitle(state), name: state === NONE ? "No state" : state, items, family: families.get(state) ?? null,
           shape: stateShape(state === NONE ? null : state, blockedLabels),
@@ -494,7 +504,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
           {/* Every column in board order; the card's state is checked, and steps the state machine forbids are disabled. */}
           {picking ? cols.map((s) => (
             <PickRow key={s} label={columnTitle(s)} current={picking.state === s} disabled={!canMoveTo(picking.state, s, statesOf(picking))}
-              onPress={() => { const k = keyOf(picking); setPicking(null); moveTo(k, s); }} />
+              onPress={() => { const k = keyOf(picking); setPicking(null); setReveal({ col: s }); moveTo(k, s); }} />
           )) : null}
       </Sheet>
       <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} setState={setState} onClose={() => setDetail(null)} />
@@ -1661,6 +1671,8 @@ const GAP = 16;
 // Compact: one column at a time (pill switcher), split into a section per repository.
 function Board<T extends { repo: string; number: number }>(p: {
   cols: Col<T>[]; width: number; noun: string; query: BoardQuery; picked?: string; onPick(k: string): void; render(t: T): ReactNode;
+  // A Move-sheet move landed in this column (a new object per move): the wide board scrolls to it when it is off screen.
+  reveal?: { col: string };
 }) {
   const ui = useUi();
   const { c, compact } = ui;
@@ -1676,6 +1688,25 @@ function Board<T extends { repo: string; number: number }>(p: {
   const openApm = useContext(OpenApmContext);
   const scrollX = useAnimatedValue(0);
   const single = repos.length === 1;
+  // Nothing moves on the first load: cards animate only once the board has settled once.
+  const [ready, setReady] = useState(false);
+  useEffect(() => { if (!loading) setReady(true); }, [loading]);
+  // Compact shows one column; its cards come and go with presence, and picking another pill starts the list over.
+  const sel = p.cols.find((col) => col.key === p.picked) ?? p.cols[0];
+  const compactCards = usePresence(compact && sel && !loading ? sel.items : NO_CARDS as T[], keyOf, ready, sel?.key ?? "");
+  // The wide board scrolls sideways to a column a Move-sheet move landed in, when that column is off screen.
+  const flowScroll = useFlowScroll(ui.reduceMotion);
+  const wideRef = useRef<NativeScrollView>(null);
+  const [wideView] = useState(() => ({ x: 0, width: 0 })); // a mutable record read in events and effects, never in render
+  const trackX = useCallback((e: unknown) => { wideView.x = (e as { nativeEvent: { contentOffset: { x: number } } }).nativeEvent.contentOffset.x; }, [wideView]);
+  const onWideScroll = useMemo(() => Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], { useNativeDriver: Platform.OS !== "web", listener: trackX }), [scrollX, trackX]);
+  useEffect(() => {
+    if (!p.reveal || compact) return;
+    const i = p.cols.findIndex((col) => col.key === p.reveal!.col);
+    if (i < 0) return;
+    const left = i * (p.width + GAP), { x, width } = wideView;
+    if (width > 0 && (left < x || left + p.width + 32 > x + width)) flowScroll(wideRef.current, Math.max(0, left), x);
+  }, [p.reveal]); // eslint-disable-line react-hooks/exhaustive-deps -- only a new Move-sheet move scrolls
   const repoErrors = q.data?.errors ?? [];
   // Errors of a repository sit in its lane; any other (none expected) stays above the board.
   const stray = repoErrors.filter((e) => !repos.includes(e.repo));
@@ -1703,8 +1734,7 @@ function Board<T extends { repo: string; number: number }>(p: {
   );
 
   if (compact) {
-    const sel = p.cols.find((col) => col.key === p.picked) ?? p.cols[0];
-    type Row = { key: string; head?: string; item?: T; note?: string; errors?: ReactNode[] };
+    type Row = { key: string; head?: string; entry?: Entry<T>; note?: string; errors?: ReactNode[] };
     const rows: Row[] = [];
     for (const repo of repos) {
       const shut = !single && lanes.isCollapsed(repo);
@@ -1717,7 +1747,7 @@ function Board<T extends { repo: string; number: number }>(p: {
       const items = inLane(sel, repo);
       if (!has(sel, repo)) rows.push({ key: `n:${repo}`, note: `Not a state in ${repo}` });
       else if (!items.length) rows.push({ key: `n:${repo}`, note: `No ${p.noun} in ${sel.title}` });
-      else for (const item of items) rows.push({ key: keyOf(item), item });
+      else for (const entry of compactCards.shown) if (entry.item.repo === repo) rows.push({ key: entry.key, entry });
     }
     const heads = rows.flatMap((r, i) => (r.head ? [i] : []));
     return (
@@ -1746,7 +1776,7 @@ function Board<T extends { repo: string; number: number }>(p: {
                 </UiContext.Provider>
               );
             }
-            const body = r.item ? p.render(r.item)
+            const body = r.entry ? <MotionCard entry={r.entry} wide={false} gone={compactCards.gone} render={p.render} />
               : r.errors ? <View style={{ gap: 8 }}>{r.errors}</View>
               : r.note === "" ? <Skeletons />
               : <Text style={{ fontSize: type.body.fontSize, color: muted, paddingVertical: 4 }}>{r.note}</Text>;
@@ -1773,24 +1803,27 @@ function Board<T extends { repo: string; number: number }>(p: {
       <CardScope card={card}>
         <View style={{ gap: space[2] }}>
           {loading ? <Skeletons /> : null}
-          {target ? <Slot color={c.accent} height={40} /> : !loading && !items.length ? <Slot color={muted} height={40} /> : null}
-          {items.map((item) => <View key={keyOf(item)}>{p.render(item)}</View>)}
+          <DropSlot target={target} empty={!loading && !items.length} accent={c.accent} muted={muted} />
+          <CardList items={items} loading={loading} ready={ready} wide render={p.render} />
         </View>
       </CardScope>
     );
-    // The cell sits on the canvas, with no fill of its own. The bleed and the outline are always there, so
-    // highlighting never shifts the layout.
-    const style: ViewStyle = {
-      width: p.width + 8, margin: -4, padding: 3, borderRadius: radius.panel, borderWidth: 1,
-      borderColor: target ? c.accent : "transparent", backgroundColor: target ? step : "transparent",
-    };
-    return <View key={col.key} style={style}>{col.zone ? col.zone(repo, content) : content}</View>;
+    // The cell sits on the canvas, with no fill of its own: the highlight is a layer behind the cards that fades in on
+    // `snap`. The bleed and the transparent border are always there, so highlighting never shifts the layout.
+    const style: ViewStyle = { width: p.width + 8, margin: -4, padding: 3, borderRadius: radius.panel, borderWidth: 1, borderColor: "transparent" };
+    return (
+      <View key={col.key} style={style}>
+        <DropGlow on={target} fill={step} border={c.accent} />
+        {col.zone ? col.zone(repo, content) : content}
+      </View>
+    );
   };
   return (
     <View style={{ flex: 1, backgroundColor: canvas }}>
       {top}
-      <Animated.ScrollView horizontal style={{ flex: 1 }} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 16, alignItems: "stretch" }}
-        onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], { useNativeDriver: Platform.OS !== "web" })}>
+      <Animated.ScrollView ref={wideRef as never} horizontal style={{ flex: 1 }} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 16, alignItems: "stretch" }}
+        onLayout={(e) => { wideView.width = e.nativeEvent.layout.width; }}
+        onScroll={onWideScroll}>
         <ScrollView style={{ width: gridWidth }} stickyHeaderIndices={[0]} contentContainerStyle={{ paddingBottom: 24 }}>
           <View style={{ flexDirection: "row", gap: GAP, paddingTop: 12, paddingBottom: 8, backgroundColor: canvas, borderBottomWidth: 1, borderColor: c.border }}>
             {p.cols.map((col) => (
@@ -1850,14 +1883,20 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
   const { card } = boardSurfaces(base); // an unselected pill is a card on the canvas, so it keeps a shape in a light theme
   const ref = useRef<NativeScrollView>(null);
   const xs = useRef<Record<string, number>>({});
+  const at = useRef(0); // the row's scroll offset now
+  const flowScroll = useFlowScroll(reduceMotion);
+  // The selected pill is brought into view on `flow`; the first layout and a layout shift place it at once.
   const reveal = (animated: boolean) => {
     const x = selected ? xs.current[selected] : undefined;
-    if (x !== undefined) ref.current?.scrollTo({ x: Math.max(0, x - 12), animated: animated && !reduceMotion });
+    if (x === undefined) return;
+    if (animated) flowScroll(ref.current, Math.max(0, x - 12), at.current);
+    else ref.current?.scrollTo({ x: Math.max(0, x - 12), animated: false });
   };
   useEffect(() => reveal(true), [selected]); // eslint-disable-line react-hooks/exhaustive-deps -- reveal only when the selection changes
   return (
     <View style={{ borderBottomWidth: 1, borderColor: c.border }}>
-      <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 12, gap: 8 }}>
+      <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 12, gap: 8 }}
+        scrollEventThrottle={16} onScroll={(e) => { at.current = e.nativeEvent.contentOffset.x; }}>
         {cols.map((col) => {
           const on = col.key === selected;
           // The selected pill is inverted (neutral); every pill carries its state icon, the selected one in the inverted text color.
@@ -1978,6 +2017,43 @@ function Skeletons() {
       <View style={card}><Bar width="90%" /><Bar width="70%" /><Bar width="30%" /></View>
     </View>
   );
+}
+
+// The cards of one wide cell, with presence: a card a refresh removes stays until its exit ends.
+function CardList<T extends { repo: string; number: number }>(p: { items: T[]; loading: boolean; ready: boolean; wide: boolean; render(t: T): ReactNode }) {
+  const { shown, gone } = usePresence(p.loading ? NO_CARDS as T[] : p.items, keyOf, p.ready);
+  return <>{shown.map((e) => <MotionCard key={e.key} entry={e} wide={p.wide} gone={gone} render={p.render} />)}</>;
+}
+const NO_CARDS: { repo: string; number: number }[] = [];
+
+// One card of a board, with its enter, exit and slide (useCardMotion). A leaving card takes no input.
+function MotionCard<T extends { repo: string; number: number }>(p: { entry: Entry<T>; wide: boolean; gone(key: string): void; render(t: T): ReactNode }) {
+  const { reduceMotion } = useUi();
+  const { entry: e } = p;
+  const { bind, onLayout, style } = useCardMotion({ id: e.key, leaving: e.leaving, fresh: e.fresh, order: e.order, wide: p.wide, reduceMotion, onGone: () => p.gone(e.key) });
+  return (
+    <Animated.View ref={bind as never} onLayout={onLayout} style={style} pointerEvents={e.leaving ? "none" : "auto"}>
+      {p.render(e.item)}
+    </Animated.View>
+  );
+}
+
+// The drop highlight of a cell: a layer behind the cards (fill and outline) whose opacity springs on `snap`.
+function DropGlow({ on, fill, border }: { on: boolean; fill: string; border: string }) {
+  const o = useAnimatedValue(0);
+  useEffect(() => { springTo(o, on ? 1 : 0, "snap"); }, [on, o]);
+  return (
+    <Animated.View pointerEvents="none"
+      style={{ position: "absolute", top: -1, left: -1, right: -1, bottom: -1, borderRadius: radius.panel, borderWidth: 1, borderColor: border, backgroundColor: fill, opacity: o }} />
+  );
+}
+
+// The slot where a dragged card will land opens on `glide`; the empty column's own slot shows when no drop is offered.
+function DropSlot({ target, empty, accent, muted }: { target: boolean; empty: boolean; accent: string; muted: string }) {
+  const { reduceMotion } = useUi();
+  const { mounted, style } = useEnter(target, { feel: "glide", reduceMotion });
+  if (mounted) return <Animated.View style={style}><Slot color={accent} height={40} /></Animated.View>;
+  return empty ? <Slot color={muted} height={40} /> : null;
 }
 
 function Bar({ width }: { width: `${number}%` }) {
