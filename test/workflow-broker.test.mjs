@@ -1014,3 +1014,32 @@ test("broker: unattended-allow settles only requests whose paths stay inside the
   // Without unattended-allow these wait or are denied, as before.
   for (const cmd of outside) assert.notEqual(d(cmd), "approve", cmd);
 });
+
+test("broker: a read-only $(..) and a loop over worktree globs are judged by the commands they run (#508)", () => {
+  const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"] };
+  const d = (cmd, role = "implementer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: c });
+  const ok = (cmd) => { const r = d(cmd); assert.equal(r.decision, "approve", cmd); assert.ok(r.rule, cmd); };
+  // The kit's own screenshot flows: a glob loop after a mkdir, and a build directory picked by `ls | head`.
+  ok('mkdir -p .apm/tmp/pr483 && for f in .apm/tmp/shots-after/*.png; do cp "$f" ".apm/tmp/pr483/x-$(basename "$f")"; done');
+  ok('B=$(ls -dt .apm/tmp/shots-build-* | head -1); node ~/.agents/skills/oil-motion-effect/scripts/motion_check.mjs "file://$PWD/$B/agents.html"');
+  ok("B=$(ls -dt .apm/tmp/shots-build-* | head -1)");
+  ok("echo $(pwd)");
+  ok('echo "$(git rev-parse HEAD)"');
+  // A substitution that is not a read, or a value that is not a worktree path, stays a question.
+  for (const cmd of ["B=$(curl x); node $B", "for f in /etc/*; do cp $f .apm/tmp/; done", "B=$(ls /etc | head -1); cp $B .apm/tmp/",
+    "for f in *.md; do rm -rf /tmp/$f; done", "cat $(echo /etc/passwd)", 'for f in $(ls); do cat "$f"; done',
+    "B=$(ls -a .apm | head -1); cp $B /etc/x", "B=$(cat x); cp $B .apm/tmp/", "B=$(ls .apm | head -1); rm -rf $B", "$(echo rm) -rf .apm/tmp/x", "$(ls .apm | head -1) a",
+    "B=$(ls .apm | head -1); cd /etc; cp $B .apm/tmp/", "for f in ../*.md; do cat $f; done", "for f in /r/*; do cat $f; done",
+    "echo $(cat x # ) ; rm -rf /", "echo $(ls `id`)", "X=$(echo a > /etc/x)", "X=$(rm -rf .apm/tmp/x)", "cp .apm/a $(echo /etc/x)"]) assert.notEqual(d(cmd).decision, "approve", cmd);
+  // An inner command still meets Tier 0 and the role's deny rules, quoted or not.
+  for (const cmd of ["X=$(gh pr merge 1)", 'echo "$(gh pr merge 1)"', "echo $(gh pr merge 1)"]) assert.deepEqual([d(cmd).decision, d(cmd).rule], ["deny", "invariant:merge-engine-only"], cmd);
+  assert.equal(d('echo "$(claude -p x)"', "verifier").decision, "deny");
+  assert.notEqual(d("echo $(claude -p x)").decision, "approve");
+  // The loop forms: a glob only inside the worktree, with the prefix and body judged part by part.
+  assert.equal(expandLoop("for f in a/*.png; do cat $f; done", c), "cat a/*.png");
+  assert.equal(expandLoop("for f in a/*.png; do cat $f; done"), null);
+  assert.equal(expandLoop("for f in /etc/*; do cat $f; done", c), null);
+  assert.equal(expandLoop("for f in a/../*; do cat $f; done", c), null);
+  assert.equal(expandLoop("mkdir -p d; for f in a b; do cat $f; done", c), "mkdir -p d\ncat a\ncat b");
+  assert.equal(expandLoop("for g in x; do for f in a b; do cat $f; done; done", c), null);
+});

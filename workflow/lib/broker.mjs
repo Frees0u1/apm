@@ -240,19 +240,108 @@ export function classify(req, ctx = {}) {
     return null;
   }
   if (req.kind !== "command") return null;
-  const tree = parseCommand(expandLoop(req.command) ?? req.command);
-  if (!tree) return null;
-  if (tree.kind !== "simple") {
+  const prep = prepare(req.command, ctx);
+  if (!prep) return null;
+  if (prep.tree.kind !== "simple") {
     // Every part is judged as its own command; the line is as strict as its strictest part (decide combines them).
-    return { parts: simples(tree).map((p) => classifyPart(p, ctx) || { unknown: true }) };
+    return { parts: [...prep.parts, ...prep.extras].map((p) => classifyPart(p, ctx) || { unknown: true }) };
   }
-  return classifyPart(tree, ctx);
+  return classifyPart(prep.parts[0], ctx);
+}
+
+// Command substitutions. `$(..)` whose inner commands all run only reads no longer hides the command around it: each
+// inner command is a unit of its own (so Tier 0, the deny rules and spawn detection see it), and the outer part is judged
+// with the substitution replaced by what it stands for. A value the broker can place in the worktree (`ls` without -a
+// over worktree paths, then head/tail/sort/grep on stdin; basename or dirname of a worktree path) is replaced by that
+// path, and an assignment `B=$(..)` of one lets later parts of the line use `$B`. Any other read is opaque: its marker
+// stays in the word, which still expands, so it is never taken for a path. A substitution with any other inner command
+// (a write, a network read, a spawn, text the parser cannot read) leaves the part as it was: unsafe.
+const MARK = /\$\((\d+)\)/g;
+const isReadPart = (p, ctx) => {
+  const c = classifyPart(p, ctx);
+  return !!c && c.cap === "read" && !c.redirect && !/^(?:cd|pushd|popd)$/.test(p.words[0] ?? "");
+};
+const optionless = (words, re) => words.every((w) => re.test(w));
+const treePath = (w, ctx) => inTree(w, ctx) && !w.split("/").includes("..");
+// What an all-read substitution stands for: { path } or {} (opaque).
+function subValue(inner, ctx) {
+  const [first] = inner.parts;
+  const args = (first?.words ?? []).slice(1);
+  const plain = args.filter((w) => !w.startsWith("-"));
+  if (inner.extras.length || !first || first.redirects.length) return {};
+  if (inner.tree.kind === "simple" && /^(?:basename|dirname)$/.test(first.words[0]) && !args.some((w) => w.startsWith("-"))) {
+    const base = first.words[0] === "basename";
+    if (plain.length < 1 || plain.length > (base ? 2 : 1) || !treePath(plain[0], ctx) || (plain[1] != null && (plain[1].includes("/") || expands(plain[1])))) return {};
+    return { path: base ? path.basename(plain[0], plain[1]) : path.dirname(plain[0]) };
+  }
+  if (inner.tree.kind === "list" || (inner.tree.kind === "pipeline" && inner.tree.ops.some((o) => o !== "|"))) return {};
+  // Only `ls -d` prints the path words themselves; without it the names are relative to the listed directory, and a
+  // later `rm $B` would name something else in the working directory.
+  if (first.words[0] !== "ls" || !plain.length || !args.some((w) => /^-[A-Za-z1]*d/.test(w)) ||!optionless(args.filter((w) => w.startsWith("-")), /^-[A-Za-z1]+$/) || args.some((w) => /^-[A-Za-z]*[aAfR]/.test(w)) || !plain.every((w) => treePath(w, ctx))) return {};
+  for (const p of inner.parts.slice(1)) {
+    const a = p.words.slice(1);
+    const ok = p.redirects.length === 0 && ((/^(?:head|tail|sort)$/.test(p.words[0]) && optionless(a, /^(?:-(?:\d+|[nruV]+)|\d+)$/)) ||
+      (p.words[0] === "grep" && a.filter((w) => w.startsWith("-")).every((w) => /^-[ivEFwxc]+$/.test(w)) && a.filter((w) => !w.startsWith("-")).length === 1));
+    if (!ok) return {};
+  }
+  return { path: plain[0] ?? "." };
+}
+
+// A part with its substitutions and known variables resolved. extras collects the inner commands; scope the variables
+// holding a worktree path.
+function resolve(part, ctx, scope, extras, depth, vars) {
+  let p = part;
+  if (part.subs.length) {
+    const values = part.subs.map(({ text }) => {
+      const inner = depth < 3 ? prepare(text, ctx, scope, depth + 1) : null;
+      if (!inner) { extras.push({ kind: "simple", words: text.split(/\s+/), env: [], redirects: [], hasSubstitution: true, hasBrace: false, subs: [], subsReadable: false }); return null; }
+      extras.push(...inner.parts, ...inner.extras);
+      return [...inner.parts, ...inner.extras].every((x) => isReadPart(x, ctx)) ? subValue(inner, ctx) : null;
+    });
+    const at = (n) => part.subs.findIndex((x) => x.n === Number(n));
+    // A part that stays unsafe shows the substitution's text again, as the shell line wrote it.
+    const text = (s) => s.replace(MARK, (m, n) => `$(${part.subs[at(n)]?.text ?? ""})`);
+    if (part.subsReadable && values.every(Boolean)) {
+      const fill = (s) => s.replace(MARK, (m, n) => values[at(n)]?.path ?? m);
+      p = { ...part, hasSubstitution: false, words: part.words.map(fill), env: part.env.map((e) => ({ ...e, value: fill(e.value) })) };
+    } else p = { ...part, words: part.words.map(text), env: part.env.map((e) => ({ ...e, value: text(e.value) })) };
+  }
+  if (!p.hasSubstitution && !part.subs.length && !scope.size) return p;
+  if (vars && scope.size) {
+    const use = (s) => s.replace(/\$\{(\w+)\}|\$(\w+)(?![A-Za-z0-9_])/g, (m, a, b) => scope.get(a ?? b) ?? m);
+    p = { ...p, words: p.words.map((w, i) => (i ? use(w) : w)), env: p.env.map((e) => ({ ...e, value: use(e.value) })) };
+  }
+  if (!p.words.length && p.env.length && part.subs.length && !p.hasSubstitution && !p.redirects.length && p.env.every((e) => !expands(e.value.replace(MARK, "")))) p = { ...p, assignOnly: true };
+  if (vars) {
+    for (const e of p.env) {
+      if (p.assignOnly && part.subs.length && !/[\s"'`$]/.test(e.value) && e.value) scope.set(e.name, e.value);
+      else scope.delete(e.name);
+    }
+  }
+  return p;
+}
+
+// The parts of a command line (a loop written out, substitutions resolved) and, in `extras`, the inner commands of its
+// substitutions; null when the line cannot be read.
+function prepare(command, ctx, scope = new Map(), depth = 0) {
+  const tree = parseCommand(expandLoop(command, ctx) ?? command);
+  if (!tree) return null;
+  const own = new Map(scope);
+  const extras = [];
+  const top = simples(tree);
+  // A substitution as the program (`$(which apm-flow) grant`, `$(echo rm) -rf x`) is never settled by what it prints: the
+  // line stays one unparsed unit, read whole by Tier 0.
+  if (top.some((p) => (p.words[0] ?? "").includes("$("))) return null;
+  // A `cd` changes what a relative path means: no variable carries a path across it.
+  const vars = !top.some((p) => /^(?:cd|pushd|popd)$/.test(p.words[0]));
+  if (!vars) own.clear();
+  return { tree, parts: top.map((p) => resolve(p, ctx, own, extras, depth, vars)), extras };
 }
 
 // Whether a simple command of a parsed line hides or writes something the broker cannot see: a substitution, a brace
 // expansion, a variable that changes how it runs, a file written or a file read from outside.
 const unsafePart = (part, ctx, { treeWrites = false } = {}) =>
-  part.hasSubstitution || part.hasBrace || part.env.some((e) => !SAFE_ENV.test(e.name) || expands(e.value)) ||
+  part.hasSubstitution || part.hasBrace || (!part.assignOnly && part.env.some((e) => !SAFE_ENV.test(e.name) || expands(e.value))) ||
   (treeWrites ? !writesIntoTree(part, ctx) : fileWrites(part).length > 0) || fileReads(part).some((r) => !readable(r.target, ctx));
 // Whether every file the part writes (its redirects) lies in the run's worktree.
 const writesIntoTree = (part, ctx) => fileWrites(part).length === 0 || (!!ctx.worktree && fileWrites(part).every((r) => !r.target.includes("~") && !expands(r.target) && inside(path.resolve(ctx.worktree, r.target), ctx.worktree)));
@@ -281,6 +370,8 @@ function classifyPart(part, ctx) {
   if (opts.length) return opts.some(spawnsAgent) ? { cap: "spawn-agent" } : null;
   // `codex --version` starts no agent: a read, as long as the part has nothing else (a redirect, a variable, a substitution, a brace).
   if (providerInfoQuery(part.words) && !part.env.length && !part.redirects.length && !part.hasSubstitution && !part.hasBrace) return { cap: "read" };
+  // `B=$(<reads>)` runs only the reads inside it (prepare checked them): a read itself.
+  if (part.assignOnly) return { cap: "read" };
   const writes = fileWrites(part).length > 0;
   if (unsafePart(part, ctx, { treeWrites: true })) return null;
   const git = stripGitGlobals(withoutWrappers(part.words));
@@ -425,16 +516,21 @@ function isLocal(part, all, ctx) {
 // A `for NAME in <literal words>; do <body>; done` line, written out once per word: the body with `$NAME` replaced by the
 // word, so each command is judged as the shell will run it. Null for anything else (a word that expands, a variable left
 // over, more than 40 words), which is then judged as before.
-const LOOP = /^for (\w+) in ((?:[\w./:@=+%,-]+|"[^"$`\\]*"|'[^']*')(?: +(?:[\w./:@=+%,-]+|"[^"$`\\]*"|'[^']*'))*) *; *do\b *([\s\S]*?) *; *done *$/;
-export function expandLoop(command) {
+// The loop may follow a prefix of commands (`mkdir -p d && for ...`, `a; for ...`) that parses on its own and holds no
+// loop. A list word may be a glob (`*`, `?`) that lies inside the worktree (ctx.worktree, no `..`, not absolute): `$NAME`
+// then stands for the glob itself, the representative of every file it matches.
+const LOOP = /^(?:([\s\S]*?) *(?:&&|;) +)?for (\w+) in ((?:[\w./:@=+%,*?-]+|"[^"$`\\]*"|'[^']*')(?: +(?:[\w./:@=+%,*?-]+|"[^"$`\\]*"|'[^']*'))*) *; *do\b *([\s\S]*?) *; *done *$/;
+export function expandLoop(command, ctx = {}) {
   const m = LOOP.exec(String(command ?? "").trim());
   if (!m) return null;
-  const [, name, list, body] = m;
+  const [, prefix, name, list, body] = m;
+  if (prefix && (/\b(?:for|do|done)\b/.test(prefix) || !parseCommand(prefix))) return null;
+  const globOk = (w) => !/[*?]/.test(w) || (!!ctx.worktree && !path.isAbsolute(w) && !w.split("/").includes("..") && inside(path.resolve(ctx.worktree, w), ctx.worktree));
   const words = (list.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^["']|["']$/g, ""));
-  if (!words.length || words.length > 40 || /\bfor\b.*\bdo\b/.test(body)) return null;
+  if (!words.length || words.length > 40 || /\bfor\b.*\bdo\b/.test(body) || !words.every(globOk)) return null;
   const ref = new RegExp(`\\$\\{${name}\\}|\\$${name}(?![A-Za-z0-9_])`, "g");
-  const lines = words.map((w) => body.replace(ref, w));
-  return lines.some((l) => new RegExp(`\\$\\{?${name}\\b`).test(l)) ? null : lines.join("\n");
+  const lines = words.map((w) => body.replace(ref, () => w));
+  return lines.some((l) => new RegExp(`\\$\\{?${name}\\b`).test(l)) ? null : [prefix, ...lines].filter(Boolean).join("\n");
 }
 
 // A path the broker knows lies outside every readable directory: nothing in it expands (`$VAR`, `~user`).
@@ -487,9 +583,9 @@ function escapes(part, ctx) {
 export function unitsOf(req, ctx) {
   const dirs = { worktree: ctx.worktree, scratch: ctx.worktree ? path.join(ctx.worktree, ".apm") : null };
   if (req.kind === "command") {
-    const tree = parseCommand(expandLoop(req.command) ?? req.command);
-    if (!tree) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true, unparsed: true, escapes: true }];
-    const parts = simples(tree);
+    const prep = prepare(req.command, ctx);
+    if (!prep) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true, unparsed: true, escapes: true }];
+    const parts = [...prep.parts, ...prep.extras];
     // A `cd` out of the worktree (to home, `-`, a path outside, one that expands) makes every relative word of the line
     // name something else: no part of it is local or stays inside.
     const leaves = parts.some((p) => {
