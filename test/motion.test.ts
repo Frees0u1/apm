@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BATCH_MS, DRAG_SCALE, EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, STAGGER_MS, dropLeaving, enterStart, exitMs, mergePresence, moveDirection, reduced, settle, slideFrom, spring, staggerDelay, type Feel } from "../client/motion-tokens.ts";
+import { BATCH_MS, DRAG_SCALE, EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, STAGGER_MS, dropLeaving, enterStart, exitMs, meterFraction, meterShouldAnimate, mergePresence, moveDirection, reduced, settle, slideFrom, spring, staggerDelay, type Feel } from "../client/motion-tokens.ts";
 
 const ALL: Feel[] = ["snap", "glide", "flow", "pop"];
 
@@ -99,4 +99,21 @@ test("a card is no longer fresh once its entry started, so a remount shows it at
   const done = settle(list, "b");
   assert.equal(done.find((e) => e.key === "b")?.fresh, false);
   assert.equal(done.find((e) => e.key === "a")?.fresh, false);
+});
+
+test("a meter fraction is clamped to [0, 1] and empty without a value or a max", () => {
+  assert.equal(meterFraction(2, 4), 0.5);
+  assert.equal(meterFraction(9, 4), 1);
+  assert.equal(meterFraction(-1, 4), 0);
+  assert.equal(meterFraction(3, 0), 0);
+  assert.equal(meterFraction(null, 4), 0);
+  assert.equal(meterFraction(undefined), 0);
+  assert.equal(meterFraction(Number.NaN, 4), 0);
+  assert.equal(meterFraction(50, 100), 0.5);
+});
+
+test("a meter animates only when its fraction really changed", () => {
+  assert.equal(meterShouldAnimate(0.5, 0.5), false);
+  assert.equal(meterShouldAnimate(0.5, 0.75), true);
+  assert.equal(meterShouldAnimate(0, 0), false);
 });

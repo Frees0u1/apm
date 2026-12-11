@@ -67,6 +67,8 @@ const CLASSIFIERS = [
   // `cd` to a readable directory (the paths check below), and npm's read-only questions about the installed packages (`npm view` reaches the network and stays a question).
   [/^cd( |$)/, "read"],
   [/^npm (ls|list|explain|why)\b/, "read"],
+  // The repository's own screenshot script (scripts/screenshots): it renders client/ in Chrome and writes PNGs, like a test run.
+  [/^npm run screenshots(?: --(?: --[a-z]+(?: (?![\w,./-]*\.\.)[\w,.][\w,./-]*)?)*)?$/, "test"],
 ];
 // A line that joins commands (`&&`, `||`, `;`, `|`), hides one (`$(..)`, backticks) or writes a file is judged part by
 // part (parse-cmd.mjs); quotes protect an operator, so `rg "a|b"` is one command.

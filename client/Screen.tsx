@@ -5,7 +5,7 @@ import {
   TextInput, useToast,
 } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   ActivityIndicator, Animated, Platform, Pressable, RefreshControl, Text, View,
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
@@ -14,7 +14,7 @@ import {
   acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
-import { optimisticAct, prActKey, type PrAct } from "./prAction";
+import { applied, prActKey, type PrAct, type PrList } from "./prAction";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, type Entry } from "./motion";
@@ -51,7 +51,16 @@ function useIssues() {
 function usePrs(enabled = true, ms?: number) {
   const list = useRpc(boardPrs);
   const every = useRefreshMs();
-  return useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms ?? every, staleTime: LIST_STALE_MS, enabled });
+  // What the user just did is laid over the server's list until the server shows it (client/prAction.ts).
+  const version = useSyncExternalStore(applied.subscribe, applied.version);
+  const select = useCallback((d: PrList) => applied.overlay(d), [version]); // eslint-disable-line react-hooks/exhaustive-deps -- re-selects when a record is added or dropped
+  const q = useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms ?? every, staleTime: LIST_STALE_MS, enabled, select });
+  const qc = useQueryClient();
+  useEffect(() => {
+    const raw = qc.getQueryData<PrList>(["apm", "prs"]);
+    if (raw) applied.settle(raw);
+  }, [qc, q.dataUpdatedAt]);
+  return q;
 }
 
 // One-time import of the pre-0.2.0 settings file. Runs once per host; legacyImported stops it for good.
@@ -172,7 +181,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   }, [highlight]);
   // Screen params from a notification or the command center: issue (+repo), preview, requests, compose.
   const paramKey = JSON.stringify(params ?? {});
+  // A navigation command from outside: showIssue also invalidates a query, which must not run during render, so this stays an effect.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a one-shot navigation command (params) that arrives from outside; it cannot be derived from state
     if (params?.issue && params.repo) showIssue(params.repo, Number(params.issue));
     if (params?.preview) setCompose((x) => ({ ...x, preview: { id: params.preview!, nonce: (x.preview?.nonce ?? 0) + 1 } }));
     else if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));
@@ -310,17 +321,15 @@ function RepoEngineSub({ repo, onUpdate }: { repo: string; onUpdate(repo: string
 function RepoEnginesProvider({ repos, children }: { repos: string[]; children: ReactNode }) {
   const [map, setMap] = useState<Map<string, RepoEngineSnapshot>>(() => new Map());
   const repoKey = repos.map((r) => r.toLowerCase()).join("\0");
-  useEffect(() => {
-    const keep = new Set(repoKey ? repoKey.split("\0") : []);
-    setMap((prev) => {
-      let stale = false;
-      for (const k of prev.keys()) if (!keep.has(k)) { stale = true; break; }
-      if (!stale) return prev;
-      const next = new Map<string, RepoEngineSnapshot>();
-      for (const [k, v] of prev) if (keep.has(k)) next.set(k, v);
-      return next;
-    });
-  }, [repoKey]);
+  // Snapshots of repositories that left the list are dropped (adjusted during render).
+  const keep = new Set(repoKey ? repoKey.split("\0") : []);
+  let stale = false;
+  for (const k of map.keys()) if (!keep.has(k)) { stale = true; break; }
+  if (stale) {
+    const next = new Map<string, RepoEngineSnapshot>();
+    for (const [k, v] of map) if (keep.has(k)) next.set(k, v);
+    setMap(next);
+  }
   const onUpdate = useMemo(() => (repo: string, snap: RepoEngineSnapshot) => {
     const k = repo.toLowerCase();
     setMap((prev) => {
@@ -360,7 +369,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const [pickingKey, setPicking] = useState<string | null>(null);
   const picking = q.data?.issues.find((i) => keyOf(i) === pickingKey) ?? null;
   // An issue gone from a refresh closes the sheet for good, so it does not reopen when the issue comes back.
-  useEffect(() => { if (pickingKey && q.data && !picking) setPicking(null); }, [pickingKey, q.data, picking]);
+  if (pickingKey && q.data && !picking) setPicking(null);
   const [reveal, setReveal] = useState<{ col: string } | undefined>();
   const [detail, setDetail] = useState<string | null>(null); // key of the blocked issue whose sheet is open
   const [blocking, setBlocking] = useState<{ repo: string; number: number; from: string | null } | null>(null);
@@ -542,11 +551,15 @@ function BlockDialog({ target, onClose, submit }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resets, setResets] = useState(0);
-  useEffect(() => {
-    if (number !== null) return;
-    setReason(""); setNeeded(""); setBusy(false); setError(null);
-    setResets((n) => n + 1); // remount the uncontrolled fields empty for the next open
-  }, [number]);
+  // Closing the sheet clears it (adjusted during render when `number` becomes null).
+  const [seenNumber, setSeenNumber] = useState(number);
+  if (seenNumber !== number) {
+    setSeenNumber(number);
+    if (number === null) {
+      setReason(""); setNeeded(""); setBusy(false); setError(null);
+      setResets((n) => n + 1); // remount the uncontrolled fields empty for the next open
+    }
+  }
   const go = () => {
     if (!reason.trim() || !needed.trim()) return setError("Fill in both fields");
     setBusy(true);
@@ -586,11 +599,16 @@ function AlreadyRunningDialog({ target, openAgent, onClose }: {
   const abortRef = useRef<AbortController | null>(null);
   const targetKey = target ? `${target.repo}\0${target.issue}\0${target.run ?? ""}` : null;
 
+  // A new target starts clean (adjusted during render).
+  const [seenTarget, setSeenTarget] = useState(targetKey);
+  if (seenTarget !== targetKey) {
+    setSeenTarget(targetKey);
+    setWaiting(false);
+    setFallbackNote(null);
+  }
   useEffect(() => {
     abortRef.current?.abort();
     abortRef.current = null;
-    setWaiting(false);
-    setFallbackNote(null);
     return () => {
       abortRef.current?.abort();
       abortRef.current = null;
@@ -601,6 +619,7 @@ function AlreadyRunningDialog({ target, openAgent, onClose }: {
     if (!target || !waiting || !resolvedAgentId) return;
     abortRef.current?.abort();
     abortRef.current = null;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reacts to the engine snapshot delivering the agent id: waiting must clear in the same pass that navigates away
     setWaiting(false);
     onClose();
     if (openAgent) openAgent(resolvedAgentId);
@@ -1017,9 +1036,13 @@ function PrCardBody({ pr }: { pr: Pr }) {
   const confirming = canAct && confirmSha !== null;
   const highlight = useContext(HighlightContext);
   const focusPr = useContext(FocusPrContext);
-  useEffect(() => {
-    if (focusPr && focusPr.key === keyOf(pr)) setExpanded(true);
-  }, [focusPr?.nonce, focusPr?.key]); // eslint-disable-line react-hooks/exhaustive-deps -- expand only when the focus request changes
+  // Expand only when a focus request for this PR arrives (adjusted during render when its nonce changes).
+  const focusNonce = focusPr && focusPr.key === keyOf(pr) ? focusPr.nonce : null;
+  const [seenFocus, setSeenFocus] = useState<number | null>(null);
+  if (focusNonce !== seenFocus) {
+    setSeenFocus(focusNonce);
+    if (focusNonce !== null) setExpanded(true);
+  }
   const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), enabled: expanded });
   const agents = usePrAgents(pr.repo, pr.number, expanded);
   const sha = sum.data?.headSha ?? pr.headSha;
@@ -1027,18 +1050,17 @@ function PrCardBody({ pr }: { pr: Pr }) {
   // The action and commit are fixed when confirmed, so Retry repeats exactly that: after the refetch an accepted
   // design is no longer a draft, and Retry must not turn into Approve.
   const actKey = prActKey(pr.repo, pr.number);
-  const optimistic = optimisticAct(qc, pr);
   const mut = useMutation({
     mutationKey: actKey,
     mutationFn: ({ kind, headSha }: PrAct) => ({ accept, own: approveOwn, approve })[kind]({ repo: pr.repo, number: pr.number, headSha }),
-    // The card shows the result at once; a refusal puts this PR back (client/prAction.ts).
-    onMutate: optimistic.onMutate,
+    // The card shows the result at once and keeps showing it until the server does; a refusal drops it (client/prAction.ts).
+    onMutate: ({ kind, headSha }: PrAct) => applied.add({ ...pr, headSha }, kind),
     onSuccess: (_, { kind }) => toast.show(kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`, { variant: "success" }),
-    onError: (e, _v, ctx) => {
-      optimistic.rollback(ctx);
+    onError: (e) => {
+      applied.drop(pr);
       if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
     },
-    // The refetch is the truth: a card left looking approved after a refusal goes back to what GitHub says.
+    // The refetch brings the server's view; the card keeps showing the action until that view has caught up.
     onSettled: () => { setConfirmSha(null); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
   });
   // The failed action's error is read from the mutation cache, not from `mut`: the card moves columns while the action
@@ -1575,10 +1597,13 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
   const [searchKey, setSearchKey] = useState(0); // bumped on close only; while open, clear() keeps focus
   const searchRef = useRef<NativeTextInput>(null);
   const [sel, setSel] = useState<string[]>(selected);
-  useEffect(() => {
+  // Reset only when the sheet opens or closes (adjusted during render).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
     if (open) setSel(selected);
     else { setSearch(""); setSearchKey((n) => n + 1); }
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- reset only when the sheet opens or closes
+  }
   const typed = search.trim();
   const repos = q.data?.repos ?? [];
   const toggle = (name: string) => setSel((s) => (s.includes(name) ? s.filter((x) => x !== name) : [...s, name]));
@@ -1688,12 +1713,9 @@ function Board<T extends { repo: string; number: number }>(p: {
   const openApm = useContext(OpenApmContext);
   const scrollX = useAnimatedValue(0);
   const single = repos.length === 1;
-  // Nothing moves on the first load: cards animate only once the board has settled once.
-  const [ready, setReady] = useState(false);
-  useEffect(() => { if (!loading) setReady(true); }, [loading]);
   // Compact shows one column; its cards come and go with presence, and picking another pill starts the list over.
   const sel = p.cols.find((col) => col.key === p.picked) ?? p.cols[0];
-  const compactCards = usePresence(compact && sel && !loading ? sel.items : NO_CARDS as T[], keyOf, ready, `${compact}:${sel?.key ?? ""}`);
+  const compactCards = usePresence(compact && sel && !loading ? sel.items : NO_CARDS as T[], keyOf, loading || !compact, `${compact}:${sel?.key ?? ""}`);
   // A card removed while its lane is collapsed is never rendered, so nothing would end its exit: drop it now, and it
   // does not reappear when the lane opens.
   const { shown: compactShown, gone: compactGone } = compactCards;
@@ -1817,7 +1839,7 @@ function Board<T extends { repo: string; number: number }>(p: {
       <CardScope card={card}>
         <View style={{ gap: space[2] }}>
           {loading ? <Skeletons /> : null}
-          <CardList items={items} loading={loading} ready={ready} wide render={p.render} target={target} accent={c.accent} muted={muted} onFly={(on) => fly(cellId, on)} />
+          <CardList items={items} loading={loading} wide render={p.render} target={target} accent={c.accent} muted={muted} onFly={(on) => fly(cellId, on)} />
         </View>
       </CardScope>
     );
@@ -2035,10 +2057,10 @@ function Skeletons() {
 // The cards of one wide cell, with presence (a card a refresh removes stays until its exit ends), and the drop slot above
 // them. The slot's own mount state lives here, so the cards render again, and measure their new place, when it opens or closes.
 function CardList<T extends { repo: string; number: number }>(p: {
-  items: T[]; loading: boolean; ready: boolean; wide: boolean; render(t: T): ReactNode; target: boolean; accent: string; muted: string; onFly(on: boolean): void;
+  items: T[]; loading: boolean; wide: boolean; render(t: T): ReactNode; target: boolean; accent: string; muted: string; onFly(on: boolean): void;
 }) {
   const { reduceMotion } = useUi();
-  const { shown, gone, settled } = usePresence(p.loading ? NO_CARDS as T[] : p.items, keyOf, p.ready);
+  const { shown, gone, settled } = usePresence(p.loading ? NO_CARDS as T[] : p.items, keyOf, p.loading);
   // The drop slot opens on `glide`; the empty column's own slot shows when no drop is offered.
   const slot = useEnter(p.target, { feel: "glide", reduceMotion });
   const empty = !p.loading && !p.items.length;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, type LayoutChangeEvent, type View } from "react-native";
-import { EXIT_BEZIER, PRESS_SCALE, dropLeaving, settle, enterStart, exitMs, mergePresence, reduced, slideFrom, spring, staggerDelay, type Entry, type Feel } from "./motion-tokens";
+import { EXIT_BEZIER, PRESS_SCALE, dropLeaving, settle, enterStart, exitMs, meterShouldAnimate, mergePresence, reduced, slideFrom, spring, staggerDelay, type Entry, type Feel } from "./motion-tokens";
 
 export * from "./motion-tokens";
 
@@ -49,9 +49,10 @@ export function useEnter(visible: boolean, opts: { feel?: Feel; distance?: numbe
   const { feel = "glide", distance = 8, reduceMotion = false, appear = false } = opts;
   const progress = useAnimatedValue(enterStart(visible, appear));
   const [mounted, setMounted] = useState(visible);
+  // Becoming visible mounts at once (adjusted during render); the exit callback below unmounts.
+  if (visible && !mounted) setMounted(true);
   useEffect(() => {
     if (visible) {
-      setMounted(true);
       springTo(progress, 1, feel);
     } else exitTo(progress, 0, feel, () => setMounted(false));
     return () => progress.stopAnimation();
@@ -62,6 +63,22 @@ export function useEnter(visible: boolean, opts: { feel?: Feel; distance?: numbe
     [progress, dy],
   );
   return { mounted: mounted || visible, style };
+}
+
+// A meter's fill (0..1) for `scaleX`. It starts at the current fraction, so nothing animates on mount; it springs with
+// `glide` only when the fraction really changes, and sets it at once under reduce motion.
+export function useMeter(fraction: number, reduceMotion = false) {
+  const v = useAnimatedValue(fraction);
+  const last = useRef(fraction);
+  useEffect(() => {
+    if (!meterShouldAnimate(last.current, fraction)) return;
+    last.current = fraction;
+    if (reduced("scale", reduceMotion)) {
+      v.stopAnimation();
+      v.setValue(fraction);
+    } else springTo(v, fraction, "glide");
+  }, [fraction, reduceMotion, v]);
+  return v;
 }
 
 // A count that eases to its new value with `pop` (it may overshoot a little, so the shown number is rounded). The number
@@ -109,16 +126,18 @@ function peekTravel(key: string) {
 }
 
 // The cards of one list with presence: cards a refresh removes stay (leaving) until `gone(key)`, cards it adds are fresh,
-// and nothing animates on the first load (`ready` false until the list has settled once). A new `scope` (another column
+// and nothing animates on the first load (while `loading`, and for the update that brings the first data). A new `scope` (another column
 // shown in the same list) starts the list over without any motion.
-export function usePresence<T>(items: T[], keyOf: (t: T) => string, ready: boolean, scope = "") {
+export function usePresence<T>(items: T[], keyOf: (t: T) => string, loading: boolean, scope = "") {
+  const [loaded, setLoaded] = useState(!loading); // true once data was there before this render
   const [list, setList] = useState<Entry<T>[]>(() => mergePresence([], items, keyOf, false));
   const sig = items.map(keyOf).join("\0");
   const [seen, setSeen] = useState({ scope, sig });
   if (sig !== seen.sig || scope !== seen.scope) {
     setSeen({ scope, sig });
-    setList(mergePresence(scope === seen.scope ? list : [], items, keyOf, ready && scope === seen.scope));
+    setList(mergePresence(scope === seen.scope ? list : [], items, keyOf, loaded && scope === seen.scope));
   }
+  if (loaded === loading) setLoaded(!loading);
   const latest = new Map(items.map((t) => [keyOf(t), t]));
   const shown = list.map((e) => (e.leaving ? e : { ...e, item: latest.get(e.key) ?? e.item }));
   const gone = useCallback((key: string) => setList((l) => dropLeaving(l, key)), []);
