@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
-  overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
+  MERGE_STAGE, mergeMeta, shortSha, type MergeQueue, overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type InboxItem, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
 import { ApmSettingsTab } from "./ApmSettings";
@@ -234,6 +234,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const me = useMe();
   const lost = status.state.status === "error" && !status.data;
   const waits = <WaitsOnYou repo={p.repo} data={box.data} status={status.data} a={a} openAgent={p.openAgent} onOpenReviews={p.onOpenReviews} />;
+  const queue = <MergeQueuePanel repo={p.repo} queue={box.data?.mergeQueue ?? null} />;
   const runsPanel = <Runs data={runs.data?.runs ?? null} me={me} onOpen={setSheet} />;
   const promoted = <Promotions repo={p.repo} items={status.data?.panel?.promotions ?? null} />;
   const engine = <Header repo={p.repo} data={status.data} runs={runs.data?.runs ?? null} a={a} openAgent={p.openAgent} onSettings={p.onSettings} />;
@@ -252,9 +253,9 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
       <View style={{ width: "100%", maxWidth: 1120, alignSelf: "center", gap }}>
         {lost ? <Banner text={`Couldn't read the APM status: ${msg(status.state.status === "error" ? status.state.error : "")}`} /> : null}
         <EngineBanners data={status.data} a={a} />
-        {compact ? <View style={{ gap }}>{waits}{engine}{runsPanel}{promoted}{side}</View> : (
+        {compact ? <View style={{ gap }}>{waits}{engine}{queue}{runsPanel}{promoted}{side}</View> : (
           <View style={{ flexDirection: "row", gap: space[5], alignItems: "flex-start" }}>
-            <View style={{ flex: 1, gap, minWidth: 0 }}>{waits}{runsPanel}{promoted}</View>
+            <View style={{ flex: 1, gap, minWidth: 0 }}>{waits}{queue}{runsPanel}{promoted}</View>
             <View style={{ width: 340, gap, flexShrink: 0 }}>{engine}{side}</View>
           </View>
         )}
@@ -678,6 +679,14 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
         </Row>
       );
     }
+    if (it.kind === "mergeHold") {
+      const e = it.entry;
+      return (
+        <Row key={it.key} first={i === 0} icon="GitMerge" iconColor={c.statusWarning} title={strong(`PR #${e.pr} approved, held: ${e.why}`)}
+          meta={[e.clears ? `clears when ${e.clears}` : null, `head ${shortSha(e.head)}`, e.approvedHead ? `approved ${shortSha(e.approvedHead)}` : null, e.issue ? `#${e.issue}` : null].filter(Boolean).join(" · ")}
+          right={<Btn kind="quiet" label="Open in Reviews" a11y={`Open PR #${e.pr} in Reviews`} onPress={p.onOpenReviews} />} />
+      );
+    }
     if (it.kind === "noVerdict") {
       return (
         <Row key={it.key} first={i === 0} icon="CircleDashed" title={strong(`PR #${it.pr} has no verdict and no verifier`)}
@@ -700,7 +709,7 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
           {shown.map(row)}
           {shown.length < items.length ? (
             <Row onPress={() => setMore(true)} label="Show every item">
-              <Meta text={`${items.length - shown.length} more · ${items.slice(shown.length).map((x) => (x.kind === "noVerdict" ? `PR #${x.pr} no verdict` : x.kind === "review" ? `PR #${x.pr} to approve` : x.kind === "decision" ? x.decision.id : "permission")).join(", ")}`} />
+              <Meta text={`${items.length - shown.length} more · ${items.slice(shown.length).map((x) => (x.kind === "noVerdict" ? `PR #${x.pr} no verdict` : x.kind === "mergeHold" ? `PR #${x.entry.pr} held` : x.kind === "review" ? `PR #${x.pr} to approve` : x.kind === "decision" ? x.decision.id : "permission")).join(", ")}`} />
             </Row>
           ) : null}
         </Group>
@@ -1022,6 +1031,41 @@ function Runtime({ repo, entries, error, a }: { repo: string; entries: RuntimeEn
                     onPress={() => void a.act(e.id, () => release({ repo, id: e.id }))} />
                 </>
               )} />
+          ))}
+        </Group>
+      )}
+    </View>
+  );
+}
+
+// The merge queue (workflow/spec/merge.md section 3a): one row per PR with its stage, the gate's reason, what clears it,
+// the head next to the approved head and the retry count; then the merges of the last 15 minutes. Left out without a record.
+function MergeQueuePanel({ repo, queue }: { repo: string; queue: MergeQueue | null }) {
+  const { c } = useUi();
+  const read = useRpc(webhookStatus);
+  const q = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 30_000 });
+  const now = useNow(1000);
+  if (!queue) return null;
+  // Live updates is on when the listener is up; with no delivery for this repository yet the engine keeps its normal snapshot.
+  const hook = q.data?.listening ? (q.data.repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase())?.lastDelivery ? "Live updates on" : "Live updates on · no delivery yet") : q.data ? "Live updates off" : null;
+  const header = [queue.snapshotAt ? `snapshot ${ago(queue.snapshotAt, now)}` : "no snapshot", hook, queue.paused ? `paused: ${queue.paused}` : null].filter(Boolean).join(" · ");
+  return (
+    <View style={{ gap: space[2] }}>
+      <Title text="Merge queue" count={queue.prs.length} right={<Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{header}</Text>} />
+      {!queue.prs.length && !queue.merged.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : (
+        <Group>
+          {queue.prs.map((e, i) => {
+            const s = MERGE_STAGE[e.stage];
+            const stale = !!e.approvedHead && e.approvedHead !== e.head;
+            return (
+              <Row key={e.pr} first={i === 0} icon={s.icon} iconColor={c[s.color]} onPress={() => open(gh(repo, e.pr, true))} label={`Open PR #${e.pr} on GitHub`}
+                title={<><Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c[s.color] }}>{s.word}</Text><Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{`PR #${e.pr}: ${e.why}`}</Text></>}
+                tag={e.needsYou ? "needs you" : undefined} tagColor={c.statusWarning}
+                meta={[e.clears ? `clears when ${e.clears}` : null, mergeMeta(e, now)].filter(Boolean).join(" · ")} metaColor={stale ? c.statusWarning : undefined} />
+            );
+          })}
+          {queue.merged.map((m, i) => (
+            <Row key={`m${m.pr}-${m.sha ?? i}`} first={!queue.prs.length && i === 0} icon="Check" iconColor={c.statusSuccess} title={`PR #${m.pr} merged`} meta={`${shortSha(m.sha)} · ${ago(m.at, now)}`} />
           ))}
         </Group>
       )}
