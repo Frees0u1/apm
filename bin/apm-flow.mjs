@@ -1547,17 +1547,10 @@ async function main() {
         const job = startJob({
           role: sub, target: rest[0] ?? null, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", null),
           provider: option("--provider", null), model: option("--model", null), effort, force: flag("--force"),
-          by: option("--by", os.userInfo().username), snapshot: readSnapshot(dir),
+          // An agent's start is the agent's own: its cause names the session, so it never lifts a stall.
+          by: fromAgent ? `agent:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : option("--by", os.userInfo().username),
+          snapshot: readSnapshot(dir),
         });
-        if (fromAgent) {
-          const auth = engineTick.authorizeAgentCreation({ config, repo: repoSlug(config.root) }, {
-            role: job.role,
-            ref: { issue: job.issue, pr: job.pr },
-            job,
-            priorRuns: listEngineRuns(dir),
-          });
-          if (!auth.allowed) fail(`cannot start ${job.role}: ${auth.reason} (maintainer approval required)`);
-        }
         const queued = queueStart(dir, job);
         if (flag("--json")) return console.log(JSON.stringify(queued, null, 2));
         return console.log(queued.added

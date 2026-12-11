@@ -234,3 +234,16 @@ test("cli: start queues a job for the engine and starts nothing; usage errors ex
   assert.equal(run("start", "lander").status, 2);
   assert.equal(run("start", "implementer", "12", "--phase", "land").status, 2);
 });
+
+test("cli: start from an agent session queues the job as the agent's own; --force and --model are refused", (t) => {
+  const { repo, dir, env } = scratch(t);
+  writeSnapshot(dir, { v: 1, repo: "acme/widgets", at: new Date().toISOString(), defaultBranch: "main", issues: [], prs: [{ number: 30, headRefName: "agent/issue-12", labels: [] }] });
+  const agent = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "start", ...args], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "paseo-agent-12345678" } });
+  const r = agent("verifier", "30");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^queued verifier for PR #30/);
+  const queue = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs;
+  assert.match(queue[0].job.cause, /^start:agent:paseo-ag@/, "the cause names the agent");
+  assert.equal(agent("implementer", "12", "--pr", "30", "--force").status, 2);
+  assert.equal(agent("implementer", "12", "--pr", "30", "--model", "x").status, 2);
+});
