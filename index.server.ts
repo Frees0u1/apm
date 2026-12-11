@@ -122,7 +122,7 @@ export default function contribute(server: PluginServerContext) {
   void engines.start();
   // GitHub webhooks: a burst of deliveries for a board repository nudges only that repository's engine (forcing a
   // fresh snapshot) and tells every open board to refetch the lists those events can change. While listening, a repository
-  // that has had a verified delivery gets routine 30 s ticks that reuse the cached snapshot up to 10 min.
+  // that has had a verified delivery gets routine 30 s ticks that reuse the cached snapshot up to 2 min.
   type BoardChange = { version: number; live: boolean; repo: string | null; events: string[] };
   const watchers = new Set<(event: BoardChange) => void>();
   let version = 0;
