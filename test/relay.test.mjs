@@ -15,7 +15,8 @@ const snapshot = {
   issues: [{ number: 7 }, { number: 8 }],
   prs: [{ number: 20, headRefName: "agent/issue-7" }, { number: 21, headRefName: "feature/x" }],
 };
-const claim = { id: "c1", paseoAgentId: "overseer-session-1", agent: { agentId: "engine-overseer-2" } };
+const claim = { id: "c1", paseoAgentId: "overseer-session-1", agent: { agentId: "engine-overseer-2" }, seen: "2026-12-12T09:50:00Z" };
+const authorize = (o) => authorizeRelay({ now: T0, ...o });
 
 function tmp(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-relay-"));
@@ -25,25 +26,39 @@ function tmp(t) {
 const say = (dir, over = {}) => relay(dir, { target: 7, text: "use the shared helper", by: "overseer:overseer", origin: "maintainer", snapshot, branchPrefix: "agent/issue-", now: T0, ...over });
 
 test("authorize: the overseer session or the engine's overseer agent", () => {
-  assert.equal(authorizeRelay({ env: { PASEO_AGENT_ID: "overseer-session-1" }, claim, maintainers: ["alice"] }).ok, true);
-  assert.equal(authorizeRelay({ env: { PASEO_AGENT_ID: "engine-overseer-2" }, claim, maintainers: ["alice"] }).ok, true);
+  assert.equal(authorize({ env: { PASEO_AGENT_ID: "overseer-session-1" }, claim, maintainers: ["alice"] }).ok, true);
+  assert.equal(authorize({ env: { PASEO_AGENT_ID: "engine-overseer-2" }, claim, maintainers: ["alice"] }).ok, true);
 });
 
 test("authorize: any other agent session is refused, even with a maintainer's gh login", () => {
   for (const id of ["implementer-3", "overseer-session-"]) {
-    const r = authorizeRelay({ env: { PASEO_AGENT_ID: id }, claim, ghLogin: "alice", maintainers: ["alice"] });
+    const r = authorize({ env: { PASEO_AGENT_ID: id }, claim, ghLogin: "alice", maintainers: ["alice"] });
     assert.equal(r.ok, false, id);
     assert.match(r.reason, /neither/);
   }
-  assert.equal(authorizeRelay({ env: { PASEO_AGENT_ID: "x" }, claim: null, ghLogin: "alice", maintainers: ["alice"] }).ok, false, "no claim");
-  assert.equal(authorizeRelay({ env: { PASEO_AGENT_ID: "x" }, claim: {}, maintainers: ["alice"] }).ok, false, "claim without session ids");
+  assert.equal(authorize({ env: { PASEO_AGENT_ID: "x" }, claim: null, ghLogin: "alice", maintainers: ["alice"] }).ok, false, "no claim");
+  assert.equal(authorize({ env: { PASEO_AGENT_ID: "x" }, claim: {}, maintainers: ["alice"] }).ok, false, "claim without session ids");
 });
 
 test("authorize: without a session only a maintainer's gh login counts", () => {
-  assert.deepEqual(authorizeRelay({ env: {}, claim, ghLogin: "Alice", maintainers: ["alice"] }), { ok: true, by: "maintainer:Alice", origin: "maintainer" });
-  assert.equal(authorizeRelay({ env: {}, claim, ghLogin: "mallory", maintainers: ["alice"] }).ok, false);
-  assert.equal(authorizeRelay({ env: {}, claim, ghLogin: null, maintainers: ["alice"] }).ok, false, "gh not signed in");
-  assert.equal(authorizeRelay({ env: { USER: "alice" }, claim, ghLogin: null, maintainers: ["alice"] }).ok, false, "$USER is a label only");
+  assert.deepEqual(authorize({ env: {}, claim, ghLogin: "Alice", maintainers: ["alice"] }), { ok: true, by: "maintainer:Alice", origin: "maintainer" });
+  assert.equal(authorize({ env: {}, claim, ghLogin: "mallory", maintainers: ["alice"] }).ok, false);
+  assert.equal(authorize({ env: {}, claim, ghLogin: null, maintainers: ["alice"] }).ok, false, "gh not signed in");
+  assert.equal(authorize({ env: { USER: "alice" }, claim, ghLogin: null, maintainers: ["alice"] }).ok, false, "$USER is a label only");
+});
+
+test("authorize: an agent session without a Paseo id never gets the maintainer's gh login", () => {
+  for (const env of [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }, { APM_ROLE: "overseer" }, { APM_IDENTITY: "app" }]) {
+    assert.equal(authorize({ env, claim, ghLogin: "alice", maintainers: ["alice"] }).ok, false, JSON.stringify(env));
+  }
+  assert.equal(authorize({ env: { CLAUDECODE: "1", APM_IDENTITY: "human" }, claim, ghLogin: "alice", maintainers: ["alice"] }).ok, true, "a person's terminal that says so");
+});
+
+test("authorize: the claim's session counts only while the claim is fresh; the engine's overseer agent always", () => {
+  const stale = { ...claim, seen: "2026-12-12T08:00:00Z" };
+  assert.equal(authorize({ env: { PASEO_AGENT_ID: "overseer-session-1" }, claim: stale }).ok, false);
+  assert.equal(authorize({ env: { PASEO_AGENT_ID: "engine-overseer-2" }, claim: stale }).ok, true);
+  assert.equal(authorize({ env: { PASEO_AGENT_ID: "overseer-session-1" }, claim: { ...claim, seen: undefined } }).ok, false, "no seen");
 });
 
 test("target: a PR maps to its issue; other numbers and non-agent PRs are refused", () => {

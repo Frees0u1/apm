@@ -1,6 +1,8 @@
 // `apm-flow say`: the maintainer's instruction, relayed to the implementer bound to an issue through the engine's own
 // state (the binding's inbox). No GitHub comment is ever read as a relay: only a caller that is the overseer, or the
 // maintainer at their own terminal, can write the event, and the record comment it posts is never a signal.
+import { isAgentSession } from "../identity.mjs";
+import { STALE_MS } from "../overseer.mjs";
 import { isMaintainer } from "../protocol.mjs";
 import { issueOfPr } from "./launcher.mjs";
 import { postEvent, readBinding } from "./implementers.mjs";
@@ -8,18 +10,22 @@ import { postEvent, readBinding } from "./implementers.mjs";
 export const RELAY_MARKER = "<!-- apm:relay -->";
 const MAX_TEXT = 4000;
 
-// Who may relay. env: the process environment (PASEO_AGENT_ID is set in every agent session, implementers and
-// verifiers included); claim: overseer.json as written; ghLogin: the local gh login (read only without PASEO_AGENT_ID).
-// An agent session must be exactly the overseer claim's session or the engine's overseer agent. Without a session, the
-// gh login must be a configured maintainer. `--by`, $USER and any comment text carry no authority.
+// Who may relay. env: the process environment (PASEO_AGENT_ID is set in every Paseo agent session, implementers and
+// verifiers included); claim: overseer.json as written; ghLogin: the local gh login (read only outside agent sessions).
+// A Paseo session must be exactly the engine's overseer agent, or the claim's session while the claim is fresh (the
+// engine treats it as the overseer only then). Any other agent session, with or without a Paseo id (Claude Code, Codex,
+// APM_ROLE: isAgentSession), is refused and never gets the maintainer's own gh login. Only a human terminal falls through
+// to the gh login, which must be a configured maintainer. `--by`, $USER and any comment text carry no authority.
 // -> { ok: true, by, origin } | { ok: false, reason }
-export function authorizeRelay({ env = process.env, claim = null, ghLogin = null, maintainers = [] }) {
+export function authorizeRelay({ env = process.env, claim = null, ghLogin = null, maintainers = [], now = Date.now() }) {
   const session = env.PASEO_AGENT_ID || "";
+  const refused = { ok: false, reason: "say is for the overseer or the maintainer; this agent session is neither" };
   if (session) {
-    const overseers = [claim?.paseoAgentId, claim?.agent?.agentId].filter(Boolean);
-    if (overseers.includes(session)) return { ok: true, by: `overseer:${session.slice(0, 8)}`, origin: "overseer" };
-    return { ok: false, reason: "say is for the overseer or the maintainer; this agent session is neither" };
+    const fresh = claim?.seen && now - Date.parse(claim.seen) < STALE_MS;
+    const overseers = [fresh ? claim.paseoAgentId : null, claim?.agent?.agentId].filter(Boolean);
+    return overseers.includes(session) ? { ok: true, by: `overseer:${session.slice(0, 8)}`, origin: "overseer" } : refused;
   }
+  if (isAgentSession(env)) return refused;
   if (isMaintainer(ghLogin, maintainers)) return { ok: true, by: `maintainer:${ghLogin}`, origin: "maintainer" };
   return { ok: false, reason: ghLogin ? `gh is signed in as ${ghLogin}, who is not a configured maintainer` : "no gh login to check: only the overseer or a maintainer may use say" };
 }
@@ -55,7 +61,7 @@ export function relay(dir, { target, text, by, origin, snapshot, branchPrefix, n
 // relay already stands in the engine's state). loginOf() reads the gh login, and only when no agent session is set.
 // -> { ok, message }
 export async function sayCommand(dir, { config, target, text, label = null, claim, snapshot, loginOf, botGh, env = process.env, now = Date.now() }) {
-  const auth = authorizeRelay({ env, claim, ghLogin: env.PASEO_AGENT_ID ? null : loginOf(), maintainers: config.maintainers });
+  const auth = authorizeRelay({ env, claim, ghLogin: isAgentSession(env) ? null : loginOf(), maintainers: config.maintainers, now });
   if (!auth.ok) return { ok: false, message: `say refused: ${auth.reason}` };
   const origin = label || auth.origin;
   const r = relay(dir, { target, text, by: auth.by, origin, snapshot, branchPrefix: config.branchPrefix, now });
