@@ -131,21 +131,23 @@ export function useCollapsed() {
   const saved = store.status === "ready" ? store.values.collapsed : null;
   const [want, setWant] = useState<string[] | null>(null);
   const [settled, setSettled] = useState(0);
+  const [saving, setSaving] = useState(false); // a save is in flight: keep `want`, it may differ from what that save writes
   const busy = useRef(false);
   const tries = useRef(0);
   const revision = store.status === "ready" ? store.revision : null;
-  // Once the saved value matches the wanted one, drop `want` so later changes of the saved value show (adjusted during render).
-  if (want && store.status === "ready" && same(want, store.values.collapsed)) setWant(null);
+  // Once the saved value matches the wanted one and no save is in flight, drop `want` so later changes of the saved value show (adjusted during render).
+  if (want && !saving && store.status === "ready" && same(want, store.values.collapsed)) setWant(null);
   useEffect(() => {
     if (!want || store.status !== "ready" || busy.current) return;
     if (same(want, store.values.collapsed)) return;
     if (tries.current >= 3) return;
     busy.current = true;
     tries.current += 1;
+    setSaving(true);
     void store.save({ collapsed: want }, store.revision)
       .then((ok) => (ok ? undefined : store.reload()))
       .catch(() => undefined)
-      .finally(() => { busy.current = false; setSettled((n) => n + 1); });
+      .finally(() => { busy.current = false; setSaving(false); setSettled((n) => n + 1); });
   }, [want, revision, settled]); // eslint-disable-line react-hooks/exhaustive-deps -- store is read fresh each render
   const collapsed = want ?? saved ?? [];
   const toggle = (repo: string) => {
@@ -571,7 +573,7 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
   const [more, setMore] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
-  const now = useNow();
+  const now = useNow(1000);
   if (!p.data) return <View style={{ gap: 8 }}><Title text="Waits on you" /><Skeleton h={88} /></View>;
   const items = inboxItems(p.data);
   const shown = compact && !more ? items.slice(0, 2) : items;
@@ -733,7 +735,7 @@ const runAge = (r: RunRow, now: number) => ago(r.times.started ?? r.times.admitt
 function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; onOpen(r: RunRow): void }) {
   const { c, compact } = useUi();
   const [filter, setFilter] = useState<RunFilter>("active");
-  const now = useNow();
+  const now = useNow(1000);
   if (!data) return <View style={{ gap: 8 }}><Title text="Runs" /><Skeleton h={132} /></View>;
   const count = (f: RunFilter) => filterRuns(data, f).length;
   const label = (f: RunFilter) => (f === "active" ? `Active ${count(f)}` : f === "attention" ? `Needs attention ${count(f)}` : "All · 24 h");
@@ -821,6 +823,7 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
   if (sureKey !== detailKey) {
     setSureKey(detailKey);
     setSure(false);
+    if (detailKey === null) setDetail(null); // closing drops the detail, so a reopen shows the loading block again
   }
   const shown = detail && detail.key === detailKey ? detail : null;
   useEffect(() => {
@@ -830,7 +833,7 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
     get({ repo: p.repo, run: r.run }).then((d) => live && setDetail({ key, data: d as RunDetail }), (e) => live && setDetail({ key, error: msg(e) }));
     return () => { live = false; };
   }, [r?.run, r?.state]); // eslint-disable-line react-hooks/exhaustive-deps -- refetch when the run changes state
-  const now = useNow();
+  const now = useNow(1000);
   const del = r?.delivery;
   const checked = Array.isArray(del?.checked) ? (del!.checked as unknown[]).map(String).join(" · ") : null;
   return (
@@ -1025,7 +1028,7 @@ function RecentActivity({ repo }: { repo: string }) {
   const read = useRpc(webhookStatus);
   const q = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 30_000 });
   useSubscription(boardChanges, {}, (e) => { if (!e.repo || e.repo.toLowerCase() === repo.toLowerCase()) void q.refetch(); });
-  const now = useNow();
+  const now = useNow(1000);
   if (!q.data?.listening) return null;
   const rows = q.data.recent.filter((r) => r.repo.toLowerCase() === repo.toLowerCase());
   return (
@@ -1051,7 +1054,7 @@ function RecentActivity({ repo }: { repo: string }) {
 // facts the overseer was briefed on). Left out when the overseer said nothing and nothing is stuck.
 function OverseerSays({ narrative, facts }: { narrative: Narrative | null; facts: WatchFact[] }) {
   const { c } = useUi();
-  const now = useNow();
+  const now = useNow(1000);
   if (!narrative && !facts.length) return null;
   const parts = narrative ? [["Now", narrative.now], ["Stuck", narrative.stuck], ["Needs you", narrative.needs]] as const : [];
   return (
@@ -1077,7 +1080,7 @@ function OverseerSays({ narrative, facts }: { narrative: Narrative | null; facts
 // Recent Backlog promotions (24 h): shows why the engine started Backlog work (rank inputs and quota note).
 function Promotions({ repo, items }: { repo: string; items: Promotion[] | null }) {
   const { c } = useUi();
-  const now = useNow();
+  const now = useNow(1000);
   if (!items?.length) return null;
   return (
     <View style={{ gap: 8 }}>
