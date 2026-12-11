@@ -247,8 +247,8 @@ test("setup auto-discovery probes the adapter registry, so a CodeBuddy-only mach
 });
 
 
-test("opencode and gemini are built-in adapters with the paths and flags their CLIs use", () => {
-  assert.ok(discoverableProviders().includes("opencode") && discoverableProviders().includes("gemini"));
+test("opencode is a built-in adapter with the paths and flags their CLIs use", () => {
+  assert.ok(discoverableProviders().includes("opencode"));
   const oc = resolveProvider({ providers: {} }, "opencode");
   assert.deepEqual(expandCommand(oc.command, { prompt: "go", model: "" }), ["opencode", "run", "go"]);
   assert.deepEqual(expandCommand(oc.command, { prompt: "go", model: "google/gemini-4-neon" }), ["opencode", "run", "--model=google/gemini-4-neon", "go"]);
@@ -257,19 +257,27 @@ test("opencode and gemini are built-in adapters with the paths and flags their C
   assert.equal(oc.agentsDir, undefined, "the verifier agent installs as a skill");
   assert.ok(oc.review.command.includes("plan"), "review runs OpenCode's read-only plan agent");
 
-  const gm = resolveProvider({ providers: {} }, "gemini");
-  assert.equal(gm.command[0], "gemini");
-  assert.equal(gm.tiers.standard, "gemini-3.8-flash");
-  assert.equal(gm.skillsDir.project, ".gemini/skills");
-  const mode = (m) => { const c = applyPermissionMode(gm.command, gm, m); return c[c.indexOf("--approval-mode") + 1]; };
-  assert.equal(mode("accept-edits"), "auto_edit");
-  assert.equal(mode("plan"), "plan");
-  assert.equal(gm.review.command[gm.review.command.indexOf("--approval-mode") + 1], "plan");
-  assert.equal(effortForRole(gm, "reviewer"), "", "Gemini CLI takes no effort");
-  assert.ok(isUnsandboxed(["gemini", "--yolo"]) && isUnsandboxed(["opencode", "run", "--auto"]), "the opt-in bypass flags are flagged");
+  assert.ok(isUnsandboxed(["opencode", "run", "--auto"]), "the opt-in bypass flag is flagged");
 
   const base = parseConfig(baseYaml).config;
-  for (const name of ["opencode", "gemini"]) assert.deepEqual(validateConfig(overlay(base, { dispatch: { provider: name, providers: [name], roles: { verifier: [name] } } })).errors, [], name);
+  assert.deepEqual(validateConfig(overlay(base, { dispatch: { provider: "opencode", providers: ["opencode"], roles: { verifier: ["opencode"] } } })).errors, []);
+});
+
+test("gemini is a retired provider: config check names agy, a custom provider of that name still works", () => {
+  const base = parseConfig(baseYaml).config;
+  assert.ok(!discoverableProviders().includes("gemini"));
+  const hint = /gemini: Gemini CLI was removed \(replaced by Antigravity\); use agy or agy:gemini/;
+  const errorsOf = (over) => validateConfig(overlay(base, over)).errors;
+  for (const over of [
+    { dispatch: { provider: "gemini" } },
+    { dispatch: { providers: ["claude", "gemini"] } },
+    { dispatch: { roles: { verifier: ["gemini:x"] } } },
+    { review: { providers: ["gemini"] } },
+    { quota: { providers: { gemini: { enabled: true } } } },
+    { providers: { gemini: { tiers: { light: "m" } } } },
+  ]) assert.ok(errorsOf(over).some((e) => hint.test(e)), JSON.stringify(over));
+  assert.deepEqual(errorsOf({ dispatch: { providers: ["agy:gemini"] } }), [], "agy's gemini pool is untouched");
+  assert.deepEqual(errorsOf({ dispatch: { provider: "gemini", providers: ["gemini"] }, providers: { gemini: { command: ["my-gemini", "{prompt}"] } } }), [], "a custom provider with a command is allowed");
 });
 
 test("muse is a built-in adapter with the paths and flags its CLI uses", () => {

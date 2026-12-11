@@ -42,6 +42,6 @@ test("doctor: rules.gaps names a gap, provider.confine a native bypass and an un
   assert.equal(c.ok, false);
   assert.match(c.detail, /run r1 \(implementer #5\) is in native full-access/);
   assert.match(c.detail, /unattended-allow u1 for every implementer/);
-  // OpenCode, Gemini CLI and Muse have no compiled profile: the broker alone covers them, and that is no problem to report.
-  for (const provider of ["opencode", "gemini", "muse"]) assert.equal(providerConfineCheck({ ...config, dispatch: { provider } }).ok, true, provider);
+  // OpenCode and Muse have no compiled profile: the broker alone covers them, and that is no problem to report.
+  for (const provider of ["opencode", "muse"]) assert.equal(providerConfineCheck({ ...config, dispatch: { provider } }).ok, true, provider);
 });
