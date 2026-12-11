@@ -170,7 +170,10 @@ export function createWebhook(deps: WebhookDeps) {
       }, coalesceMs);
       entry = fresh;
     }
-    if (!entry.events.includes(event)) entry.events.push(event);
+    // The burst names each distinct `event.action` (the bare event when the payload has no action): the board maps it to lists.
+    const action = (payload as { action?: unknown }).action;
+    const key = typeof action === "string" && action ? `${event}.${action}` : event;
+    if (!entry.events.includes(key)) entry.events.push(key);
     reply(res, 202, "OK");
   }
 

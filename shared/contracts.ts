@@ -508,7 +508,8 @@ export const repoFormats = defineRpc({
 export const requestsFeed = defineSubscription({ name: "apm.requests", input: z.object({}), event: z.object({ requests: z.array(requestRowSchema) }) });
 // GitHub webhook deliveries (server/webhook.ts). One event on subscribing (version 0, no repo) and one per coalesced
 // burst for a board repository; the board refetches its lists then. live: the listener is up, so polling can slow
-// down. repo/events name the burst so the client refetches only the lists those events can change (webhookScopes).
+// down. repo/events name the burst, one `event.action` entry per distinct delivery kind (`event` alone when the payload
+// has no action), so the client refetches only the lists those can change (webhookScopes).
 export const boardChanges = defineSubscription({ name: "apm.board.changes", input: z.object({}), event: z.object({ version: z.number(), live: z.boolean(), repo: z.string().nullable(), events: z.array(z.string()) }) });
 // What the settings panel shows under the webhook fields: whether the listener is up, when GitHub last reached it,
 // each board repository's delivery health, and the newest verified deliveries (newest first).
@@ -549,13 +550,41 @@ export function webhookSetupCommand(repo: string, url: string, secret: string): 
   return `gh api -X POST repos/${repo}/hooks ${fields.map((f) => `-f ${shellQuote(f)}`).join(" ")}`;
 }
 
-// Which board lists a burst of webhook events may have changed. Check and status events only move PR cards and their
-// summaries; everything else refreshes both lists: a PR reads its linked issue's labels (Blocked, Manual), so even an
-// `issues` delivery can change a PR card, and a new event type never leaves a list stale.
+// Which board lists a burst of webhook deliveries may have changed. Each entry of `events` is `event.action` (just
+// `event` when the payload has no action). Check and status events only move PR cards and their summaries; a PR reads
+// its linked issue's labels (Blocked, Manual), so an issue's labels, title, body, state or comments move both lists.
+// Deliveries no card field reads (assignments, milestones, locks, a new label definition, inline review comments and
+// threads, auto-merge and merge-queue changes) refetch nothing. An unknown event or action, or an entry with no
+// action, refreshes both lists, so nothing new leaves a list stale.
+type Scope = { issues: boolean; prs: boolean };
+const BOTH: Scope = { issues: true, prs: true };
+const PRS: Scope = { issues: false, prs: true };
+const NONE: Scope = { issues: false, prs: false };
+const ISSUE_SILENT = new Set(["assigned", "unassigned", "milestoned", "demilestoned", "pinned", "unpinned", "locked", "unlocked"]);
+const PR_SILENT = new Set(["assigned", "unassigned", "review_requested", "review_request_removed", "milestoned", "demilestoned", "locked", "unlocked", "auto_merge_enabled", "auto_merge_disabled", "enqueued", "dequeued"]);
 const PR_ONLY_EVENTS = new Set(["check_run", "check_suite", "status", "workflow_run"]);
-export function webhookScopes(events: string[]): { issues: boolean; prs: boolean } {
-  if (events.length > 0 && events.every((event) => PR_ONLY_EVENTS.has(event))) return { issues: false, prs: true };
-  return { issues: true, prs: true };
+function entryScope(entry: string): Scope {
+  const dot = entry.indexOf(".");
+  const event = dot < 0 ? entry : entry.slice(0, dot);
+  const action = dot < 0 ? "" : entry.slice(dot + 1);
+  if (PR_ONLY_EVENTS.has(event)) return PRS;
+  if (!action) return BOTH;
+  if (event === "issues") return ISSUE_SILENT.has(action) ? NONE : BOTH;
+  if (event === "label") return action === "created" ? NONE : BOTH;
+  if (event === "pull_request") return PR_SILENT.has(action) ? NONE : PRS;
+  if (event === "pull_request_review") return PRS;
+  if (event === "pull_request_review_comment" || event === "pull_request_review_thread") return NONE;
+  return BOTH;
+}
+export function webhookScopes(events: string[]): Scope {
+  if (events.length === 0) return { ...BOTH };
+  const out = { issues: false, prs: false };
+  for (const e of events) {
+    const s = entryScope(e);
+    out.issues ||= s.issues;
+    out.prs ||= s.prs;
+  }
+  return out;
 }
 // Merges the scopes of webhook bursts that arrive close together into one refresh (client/Screen.tsx). Scopes are
 // OR-ed, never replaced; the flush runs `quietMs` after the last push but never later than `maxMs` after the first, so
