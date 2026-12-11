@@ -1,4 +1,4 @@
-// The provider registry (workflow/lib/providers/): identity facts defined once, read through providerFor (#432).
+// The provider registry (workflow/lib/providers/): identity facts defined once, read through providerFor.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -59,7 +59,7 @@ test("registry: the bypass modes are the union of every adapter's", () => {
   for (const id of PROVIDER_IDS) for (const m of providerFor(id).modes.bypass) assert.ok(BYPASS_MODES.has(m));
 });
 
-// The bypass union changes two callers (#432): create refuses muse's allowAll, recovery never restores fullAccess.
+// The bypass union changes three callers: tick records muse allowAll, create refuses muse's allowAll, recovery never restores fullAccess.
 test("bypass union: paseo create refuses muse allowAll, which only recovery's list named before", async () => {
   const api = {
     providers: {

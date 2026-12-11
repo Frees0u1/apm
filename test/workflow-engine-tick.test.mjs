@@ -927,10 +927,12 @@ test("unattended-allow settles what would wait, never a deny; a hand-switched fu
   mem.byRun(run).modeId = "accept-edits";
   await brokerPass(eng);
   assert.equal(runs.readRun(dir, run).bypass, null);
-  // fullAccess is a bypass mode too (the tick's own list once missed it, #432).
-  mem.byRun(run).modeId = "fullAccess";
-  await brokerPass(eng);
-  assert.equal(runs.readRun(dir, run).bypass, "fullAccess");
+  // fullAccess is a bypass mode too (the tick's own list once missed it), and so is muse's allowAll.
+  for (const mode of ["fullAccess", "allowAll"]) {
+    mem.byRun(run).modeId = mode;
+    await brokerPass(eng);
+    assert.equal(runs.readRun(dir, run).bypass, mode);
+  }
 });
 
 test("measured asking: waitMs on every resolution, a notification at askTimeout, a second reminder at askTimeoutFatal that keeps the run alive, asks per merged PR (design 7.6)", async (t) => {
