@@ -405,9 +405,15 @@ test("confine: a run's compiled policy lands in its worktree as the provider's l
   const { execFileSync } = await import("node:child_process");
   const { confineWorktree } = await import("../workflow/lib/engine/confine.mjs");
   const { excludeOutbox } = await import("../workflow/lib/engine/delivery.mjs");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-confine-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  execFileSync("git", ["init", "-q"], { cwd: dir });
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-confine-"));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const primary = path.join(base, "primary");
+  fs.mkdirSync(primary);
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: primary, encoding: "utf8" });
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "x");
+  const dir = path.join(base, "wt");
+  git("worktree", "add", "-q", "-b", "agent/issue-1", dir);
   fs.mkdirSync(path.join(dir, ".claude"));
   fs.writeFileSync(path.join(dir, ".claude", "settings.local.json"), JSON.stringify({ theme: "x", permissions: { allow: ["Bash(ls:*)"] } }));
   excludeOutbox(dir);
@@ -425,6 +431,12 @@ test("confine: a run's compiled policy lands in its worktree as the provider's l
   const b = confineWorktree({}, { role: "verifier", provider: "codebuddy" }, dir);
   assert.ok(b.file.endsWith(".codebuddy/settings.local.json"));
   assert.ok(JSON.parse(fs.readFileSync(b.file, "utf8")).permissions.deny.includes("Edit"));
+  // The primary checkout's local settings reach every worktree of the repository, and a deny beats an allow: only the deny
+  // rules every role shares are written there, so the overseer's own (no push, no edits) never block a worker.
+  const o = confineWorktree({}, { role: "overseer", provider: "claude" }, primary);
+  const root = JSON.parse(fs.readFileSync(o.file, "utf8")).permissions.deny;
+  assert.ok(root.includes("Bash(git push --mirror:*)") && root.includes("Bash(gh pr merge:*)"));
+  for (const rule of ["Bash(git push:*)", "Edit", "Write"]) assert.ok(!root.includes(rule), rule);
 });
 
 test("rules: only exact allowed MCP tools are preapproved in Paseo's tool policy", async () => {

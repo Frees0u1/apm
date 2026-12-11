@@ -1608,9 +1608,15 @@ test("memory backend: create() invokes preConfine with the worktree dir before t
 
 test("createAgent: a fresh-worktree build is confined before the agent starts", async (t) => {
   const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
-  const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
-  t.after(() => fs.rmSync(wt, { recursive: true, force: true }));
-  execFileSync("git", ["init", "-q"], { cwd: wt });
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  // A linked worktree (the primary checkout gets only the deny rules every role shares).
+  const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd });
+  fs.mkdirSync(path.join(base, "primary"));
+  git(path.join(base, "primary"), "init", "-q");
+  git(path.join(base, "primary"), "commit", "-q", "--allow-empty", "-m", "x");
+  const wt = path.join(base, "wt");
+  git(path.join(base, "primary"), "worktree", "add", "-q", "-b", "agent/issue-12", wt);
   // A fresh worktree: the engine does not confine before create (the backend makes the worktree), so the
   // backend's preConfine call is the only confinement before the first turn.
   engine.launcher.build = () => ({ prompt: "work", cwd: wt, worktree: { branch: "agent/issue-12" }, worktreeKey: "issue-12", title: "Fix it" });
