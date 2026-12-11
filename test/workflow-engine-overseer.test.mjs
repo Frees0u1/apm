@@ -92,7 +92,10 @@ test("overseer: creating the overseer confines the repo root before its first tu
   assert.ok(fs.existsSync(file), "the overseer confinement settings were written into the repo root");
   const written = JSON.parse(fs.readFileSync(file, "utf8"));
   const expected = compile(engine.config, "overseer", "claude", placeholderValues(engine.config, dir));
-  assert.deepEqual(written.permissions.deny, expected.settings.permissions.deny, "the overseer deny list, before the first turn");
+  // Only the deny rules every role shares: the root's settings reach every worker's worktree, and a deny beats an allow.
+  assert.ok(written.permissions.deny.includes("Bash(gh pr merge:*)") && written.permissions.deny.includes("Bash(git push --mirror:*)"));
+  for (const rule of ["Bash(git push:*)", "Edit", "Write"]) assert.ok(expected.settings.permissions.deny.includes(rule) && !written.permissions.deny.includes(rule), `${rule} stays out of the root`);
+  assert.ok(written.permissions.deny.every((rule) => expected.settings.permissions.deny.includes(rule)));
 });
 
 test("overseer: a claiming session's own agent gets the brief; a gone engine agent is replaced", async (t) => {
