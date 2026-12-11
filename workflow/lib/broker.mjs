@@ -8,10 +8,10 @@
 import path from "node:path";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
-import { SAFE_ENV, fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
+import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
 import { toolsFor } from "./providers/index.mjs";
-import { DENY_HINTS, KIT_RULES, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, runs, withoutWrappers } from "./rules.mjs";
+import { DENY_HINTS, HARMLESS_EDITOR, KIT_RULES, PROGRAM_ENV, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, runs, withoutWrappers } from "./rules.mjs";
 
 // Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
 // joins or hides commands.
@@ -249,10 +249,25 @@ export function classify(req, ctx = {}) {
   return classifyPart(tree, ctx);
 }
 
+// Variables that change how code is loaded or which program runs: a `NAME=value` in front of a command never keeps the
+// command's own decision (PROGRAM_ENV names are judged apart: only a harmless editor passes).
+const LOADER_ENV = /^(?:PATH|NODE_OPTIONS|LD_.*|DYLD_.*|BASH_ENV|ENV|BASH_FUNC_.*|IFS|CDPATH|PROMPT_COMMAND|PS4|HOME|SHELL|XDG_.*|GNUPGHOME|PYTHON.*|PERL5.*|PERLLIB|RUBY.*|GEM_.*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|GOFLAGS|RUSTC_WRAPPER|RUSTFLAGS|GIT_.*)$|^npm_config_/i;
+// `$PWD` is the worktree while no part of the line changes directory (ctx.staysPut, from unitsOf).
+const withPwd = (v, ctx) => (ctx.staysPut && ctx.worktree ? v.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, ctx.worktree) : v);
+// Whether a `NAME=value` in front of a command only sets data. A harmless editor (`GIT_EDITOR=true`) is data. NODE_PATH
+// is data when every `:`-separated entry is a readable directory. Any other value may not expand, except `$PWD`.
+const dataEnv = (e, ctx) => {
+  if (PROGRAM_ENV.test(e.name)) return HARMLESS_EDITOR.test(e.value.trim());
+  if (LOADER_ENV.test(e.name)) return false;
+  const value = withPwd(e.value, ctx);
+  if (e.name === "NODE_PATH") return value.split(":").every((d) => d !== "" && readable(d, ctx));
+  return !expands(value);
+};
+
 // Whether a simple command of a parsed line hides or writes something the broker cannot see: a substitution, a brace
 // expansion, a variable that changes how it runs, a file written or a file read from outside.
 const unsafePart = (part, ctx, { treeWrites = false } = {}) =>
-  part.hasSubstitution || part.hasBrace || part.env.some((e) => !SAFE_ENV.test(e.name) || expands(e.value)) ||
+  part.hasSubstitution || part.hasBrace || part.env.some((e) => !dataEnv(e, ctx)) ||
   (treeWrites ? !writesIntoTree(part, ctx) : fileWrites(part).length > 0) || fileReads(part).some((r) => !readable(r.target, ctx));
 // Whether every file the part writes (its redirects) lies in the run's worktree.
 const writesIntoTree = (part, ctx) => fileWrites(part).length === 0 || (!!ctx.worktree && fileWrites(part).every((r) => !r.target.includes("~") && !expands(r.target) && inside(path.resolve(ctx.worktree, r.target), ctx.worktree)));
@@ -398,7 +413,7 @@ function isLocal(part, all, ctx) {
   if (!ctx.worktree || !all.length || part.hasSubstitution || part.hasBrace) return false;
   // After a `cd` out of the worktree a relative word no longer names a worktree path (ctx.leaves, from unitsOf).
   if (ctx.leaves) return false;
-  if (part.env.some((e) => !SAFE_ENV.test(e.name) || expands(e.value))) return false;
+  if (part.env.some((e) => !dataEnv(e, ctx))) return false;
   let words = localProgram(all, ctx);
   if (!words) return false;
   // `cd`, `cd -`, `cd -P` and `popd` leave for a directory the broker cannot see (home, the previous one).

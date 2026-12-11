@@ -1,6 +1,7 @@
 // Installs the kit's skills and agents for a provider. One set of sources serves every provider: installing binds
 // the `[<agent>]` placeholder, stamps `metadata.version` with the CLI version (doctor compares them), and translates
 // agents into the provider's format (Markdown for Claude Code, TOML for Codex, a skill where there is none).
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { ignore } from "../../shared/ignore.mjs";
 import path from "node:path";
@@ -67,8 +68,27 @@ function dirs(config, providerName, scope, root) {
 // What an agent of this provider may read of the kit: its user skills and agents directories (instructions, no
 // secrets; agents look for their skills there; for agy also the shared `~/.agents/skills`) and the apm-flow package itself (skills, specs, templates). Paths only;
 // nothing is read. A provider without a known skills directory contributes only the package.
-export function kitReadPaths(config, providerName) {
+// The global npm root (`npm root -g`): globally installed packages (the paseo CLI, apm-flow) are code an agent reads to
+// understand its tools. Resolved once per process without a shell; null when npm fails or prints nothing.
+// APM_GLOBAL_NPM_ROOT overrides it (empty: none); the test setup sets it empty so no test spawns npm.
+let npmRootCache;
+export function globalNpmRoot() {
+  if (npmRootCache !== undefined) return npmRootCache;
+  const fromEnv = process.env.APM_GLOBAL_NPM_ROOT;
+  if (fromEnv !== undefined) return fromEnv ? path.resolve(fromEnv) : null;
+  try {
+    const out = execFileSync("npm", ["root", "-g"], { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    npmRootCache = out && path.isAbsolute(out) ? out : null;
+  } catch (e) {
+    ignore("npm root -g failed: the global npm root is not readable", e);
+    npmRootCache = null;
+  }
+  return npmRootCache;
+}
+
+export function kitReadPaths(config, providerName, npmRoot = globalNpmRoot()) {
   const out = [PACKAGE_ROOT];
+  if (npmRoot) out.push(npmRoot);
   try {
     const d = dirs(config, providerName, "user", PACKAGE_ROOT);
     out.push(d.skills);
