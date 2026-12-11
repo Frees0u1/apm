@@ -1,5 +1,5 @@
 // The APM status panel (docs/design.md section 9): the engine chip in each lane header, the
-// APM view with its Status and Settings tabs, and the Status tab. Settings is in ApmSettings.tsx. Every read is a
+// APM view (the Status page). Its settings are the APM pane of Settings, in ApmSettings.tsx. Every read is a
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
 import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
@@ -8,18 +8,16 @@ import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
-  overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
+  holdMeta, holdTitle, MERGE_STAGE, mergeMeta, shortSha, overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type InboxItem, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
-import { ApmSettingsTab } from "./ApmSettings";
 import { RunningRing } from "./Agents";
-import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, usePresenceList } from "./motion";
-import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
+import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, useRowMotion } from "./motion";
+import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton, Empty } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
 import { useNow } from "./useNow";
 import { radius, space, type } from "./tokens";
 
-export type ApmTab = "status" | "settings";
 const gh = (repo: string, n: number, pr: boolean) => `https://github.com/${repo}/${pr ? "pull" : "issues"}/${n}`;
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
@@ -80,7 +78,7 @@ function useMe(): string | null {
 /* ---------- Lane chip (9.1) ---------- */
 
 // [icon] State · profile | N runs · M wait. Compact drops the profile; the panel has it.
-export function EngineChip({ repo, onOpen }: { repo: string; onOpen(): void }) {
+export function EngineChip({ repo, onOpen, dotOnly }: { repo: string; onOpen(): void; dotOnly?: boolean }) {
   const { c, compact, touch } = useUi();
   const { data, state } = useEngineStatus(repo);
   const height = compact ? 32 : 28;
@@ -88,14 +86,14 @@ export function EngineChip({ repo, onOpen }: { repo: string; onOpen(): void }) {
   if (!data) {
     if (state.status === "error") {
       return (
-        <Pressable accessibilityRole="button" accessibilityLabel={`APM status of ${repo} unavailable. Open the APM panel`} onPress={onOpen}
-          style={{ height, paddingHorizontal: 8, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <Press accessibilityRole="button" accessibilityLabel={`APM status of ${repo} unavailable. Open the APM panel`} onPress={onOpen} hitSlop={touch ? 8 : 2}
+          style={{ height, paddingHorizontal: 10, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Icon name="AlertCircle" size={14} color={c.foregroundMuted} />
-          <Text style={{ fontSize: 12, fontWeight: "600", color: c.foregroundMuted }}>Status unavailable</Text>
-        </Pressable>
+          {dotOnly ? null : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>Status unavailable</Text>}
+        </Press>
       );
     }
-    return <View accessibilityLabel={`Loading the APM status of ${repo}`} aria-busy style={{ width: 160, height, borderRadius: 6, backgroundColor: c.surface2 }} />;
+    return <View accessibilityLabel={`Loading the APM status of ${repo}`} aria-busy style={{ width: dotOnly ? height : 120, height, borderRadius: radius.pill, backgroundColor: c.surface2 }} />;
   }
   const h = engineHeader(data, now);
   const s = ENGINE[h.state];
@@ -105,21 +103,25 @@ export function EngineChip({ repo, onOpen }: { repo: string; onOpen(): void }) {
     <Press accessibilityRole="button" onPress={onOpen} hitSlop={touch ? 8 : 2}
       accessibilityLabel={`APM engine of ${repo}: ${word}${profile ? `, profile ${profile}` : ""}, ${plural(data.counts.runs, "run")}, ${data.counts.waits} waiting on you. Open the APM panel`}
       style={(st) => ({
-        height, paddingHorizontal: 8, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
+        height, paddingHorizontal: 10, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
         backgroundColor: st.hovered || st.pressed ? c.surface2 : c.surface0,
       })}>
-      <Icon name={s.icon} size={14} color={c[s.color]} />
-      <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "600", color: c[s.color] }}>{word}</Text>
-      {profile ? <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>· {profile}</Text> : null}
-      <View style={{ width: 1, height: 14, backgroundColor: c.border }} />
-      <Text style={{ fontSize: 12, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{data.counts.runs}</Text>
-      <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, marginLeft: -2 }}>{data.counts.runs === 1 ? "run" : "runs"}</Text>
-      {data.counts.waits ? (
+      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c[s.color] }} />
+      {dotOnly ? null : (
         <>
-          <Text style={{ fontSize: 12, fontWeight: "600", color: c.statusDanger, fontVariant: TABULAR }}>· {data.counts.waits}</Text>
-          <Text style={{ fontSize: 12, fontWeight: "500", color: c.statusDanger, marginLeft: -2 }}>wait</Text>
+          <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c[s.color] }}>{word}</Text>
+          {profile ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>· {profile}</Text> : null}
+          <View style={{ width: 1, height: 14, backgroundColor: c.border }} />
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{data.counts.runs}</Text>
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, marginLeft: -2 }}>{data.counts.runs === 1 ? "run" : "runs"}</Text>
+          {data.counts.waits ? (
+            <>
+              <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusDanger, fontVariant: TABULAR }}>· {data.counts.waits}</Text>
+              <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusDanger, marginLeft: -2 }}>wait</Text>
+            </>
+          ) : null}
         </>
-      ) : null}
+      )}
     </Press>
   );
 }
@@ -165,42 +167,23 @@ export function useCollapsed() {
 
 /* ---------- The APM view (9.2) ---------- */
 
-export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): void; tab: ApmTab; onTab(t: ApmTab): void; openAgent?: (agentId: string) => void; onOpenReviews(): void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void }) {
+export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): void; onSettings(repo: string): void; openAgent?: (agentId: string) => void; onOpenReviews(): void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void }) {
   const { c, compact } = useUi();
   const toast = useToast();
   const [picking, setPicking] = useState(false);
   const repo = p.repos.includes(p.repo) ? p.repo : p.repos[0];
-  const tabs = (
-    <View accessibilityRole="tablist" style={{ flexDirection: "row", backgroundColor: c.surface2, borderRadius: 8, padding: 2 }}>
-      {(["status", "settings"] as const).map((t) => {
-        const on = p.tab === t;
-        return (
-          <Press key={t} accessibilityRole="tab" aria-selected={on} onPress={() => p.onTab(t)} hitSlop={compact ? 6 : { top: 4, bottom: 4 }}
-            style={{ height: compact ? 32 : 28, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, justifyContent: "center",
-              borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent" }}>
-            <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{t === "status" ? "Status" : "Settings"}</Text>
-          </Press>
-        );
-      })}
-    </View>
-  );
-  const picker = (
-    <Press accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)} disabled={p.repos.length < 2}
-      style={{ minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6 }}>
-      <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{repo}</Text>
-      {p.repos.length > 1 ? <Icon name="ChevronDown" size={14} color={c.foregroundMuted} /> : null}
-    </Press>
-  );
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: compact ? 12 : 24, paddingTop: compact ? 12 : 16, paddingBottom: compact ? 4 : 8, width: "100%", maxWidth: 1120 + 48, alignSelf: "center" }}>
-        {compact ? picker : tabs}
-        <View style={{ flex: 1 }} />
-        {compact ? tabs : picker}
-      </View>
-      {p.tab === "status"
-        ? <StatusTab key={repo} repo={repo} toast={toast} openAgent={p.openAgent} onSettings={() => p.onTab("settings")} onOpenReviews={p.onOpenReviews} openRun={p.openRun} onConsumeOpenRun={p.onConsumeOpenRun} />
-        : <ApmSettingsTab key={repo} repo={repo} toast={toast} />}
+      {p.repos.length > 1 ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: compact ? 12 : 24, paddingTop: compact ? 12 : 16, paddingBottom: compact ? 4 : 8, width: "100%", maxWidth: 1120 + 48, alignSelf: "center" }}>
+          <Press accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)}
+            style={{ minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{repo}</Text>
+            <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+          </Press>
+        </View>
+      ) : null}
+      <StatusTab key={repo} repo={repo} toast={toast} openAgent={p.openAgent} onSettings={() => p.onSettings(repo)} onOpenReviews={p.onOpenReviews} openRun={p.openRun} onConsumeOpenRun={p.onConsumeOpenRun} />
       <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: 8 }}>
         {p.repos.map((r) => <PickRow key={r} label={r} current={r === repo} onPress={() => { setPicking(false); p.onRepo(r); }} />)}
       </Sheet>
@@ -231,6 +214,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const me = useMe();
   const lost = status.state.status === "error" && !status.data;
   const waits = <WaitsOnYou repo={p.repo} data={box.data} status={status.data} a={a} openAgent={p.openAgent} onOpenReviews={p.onOpenReviews} />;
+  const queue = <MergeQueuePanel repo={p.repo} inbox={box.data} />;
   const runsPanel = <Runs data={runs.data?.runs ?? null} me={me} onOpen={setSheet} />;
   const promoted = <Promotions repo={p.repo} items={status.data?.panel?.promotions ?? null} />;
   const engine = <Header repo={p.repo} data={status.data} runs={runs.data?.runs ?? null} a={a} openAgent={p.openAgent} onSettings={p.onSettings} />;
@@ -249,9 +233,9 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
       <View style={{ width: "100%", maxWidth: 1120, alignSelf: "center", gap }}>
         {lost ? <Banner text={`Couldn't read the APM status: ${msg(status.state.status === "error" ? status.state.error : "")}`} /> : null}
         <EngineBanners data={status.data} a={a} />
-        {compact ? <View style={{ gap }}>{waits}{engine}{runsPanel}{promoted}{side}</View> : (
+        {compact ? <View style={{ gap }}>{waits}{engine}{queue}{runsPanel}{promoted}{side}</View> : (
           <View style={{ flexDirection: "row", gap: space[5], alignItems: "flex-start" }}>
-            <View style={{ flex: 1, gap, minWidth: 0 }}>{waits}{runsPanel}{promoted}</View>
+            <View style={{ flex: 1, gap, minWidth: 0 }}>{waits}{queue}{runsPanel}{promoted}</View>
             <View style={{ width: 340, gap, flexShrink: 0 }}>{engine}{side}</View>
           </View>
         )}
@@ -623,7 +607,7 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
           {actions(<>
             <Btn kind="danger" label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
             <Btn kind="secondary" label="Allow once" a11y={`Allow once: ${q.subject}`} disabled={!!busy} onPress={() => void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "once" }), "Allowed once")} />
-            {/* A script-like command has no pattern worth remembering: only Deny and Allow once (#356). */}
+            {/* A script-like command has no pattern worth remembering: only Deny and Allow once. */}
             {q.pattern === null ? null : (
               <Btn kind={always ? "accent" : "secondary"} label={always ? `Allow ${q.pattern ?? q.subject} in all profiles` : "Always allow"} a11y={always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`} disabled={!!busy}
                 onPress={() => {
@@ -675,6 +659,13 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
         </Row>
       );
     }
+    if (it.kind === "mergeHold") {
+      const e = it.entry;
+      return (
+        <Row key={it.key} first={i === 0} icon="GitMerge" iconColor={c.statusWarning} title={strong(holdTitle(e))} meta={holdMeta(e)}
+          right={<Btn kind="quiet" label="Open in Reviews" a11y={`Open PR #${e.pr} in Reviews`} onPress={p.onOpenReviews} />} />
+      );
+    }
     if (it.kind === "noVerdict") {
       return (
         <Row key={it.key} first={i === 0} icon="CircleDashed" title={strong(`PR #${it.pr} has no verdict and no verifier`)}
@@ -692,12 +683,12 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
     <View style={{ gap: space[2] }}>
       <Title text="Waits on you" count={items.length} />
       {p.data.error ? <InlineError text={`Couldn't read what waits: ${p.data.error}`} /> : null}
-      {!items.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Nothing waits on you.</Text> : (
+      {!items.length ? <Empty title="All clear" icon="Check" iconColor={c.statusSuccess} /> : (
         <Group>
           {shown.map(row)}
           {shown.length < items.length ? (
             <Row onPress={() => setMore(true)} label="Show every item">
-              <Meta text={`${items.length - shown.length} more · ${items.slice(shown.length).map((x) => (x.kind === "noVerdict" ? `PR #${x.pr} no verdict` : x.kind === "review" ? `PR #${x.pr} to approve` : x.kind === "decision" ? x.decision.id : "permission")).join(", ")}`} />
+              <Meta text={`${items.length - shown.length} more · ${items.slice(shown.length).map((x) => (x.kind === "noVerdict" ? `PR #${x.pr} no verdict` : x.kind === "mergeHold" ? `PR #${x.entry.pr} held` : x.kind === "review" ? `PR #${x.pr} to approve` : x.kind === "decision" ? x.decision.id : "permission")).join(", ")}`} />
             </Row>
           ) : null}
         </Group>
@@ -764,7 +755,7 @@ export function StatePill({ state, run }: { state: string; run?: RunRow | null }
 function RunAvatar({ r }: { r: RunRow }) {
   const { c } = useUi();
   const name = (r.provider ?? "?").split(":")[0];
-  const initials = name === "codebuddy" ? "CB" : name === "claude" ? "CL" : name === "agy" ? "AG" : name === "codex" ? "CX" : name === "opencode" ? "OC" : name === "gemini" ? "GM" : name === "muse" ? "MU" : name.slice(0, 2).toUpperCase();
+  const initials = name === "codebuddy" ? "CB" : name === "claude" ? "CL" : name === "agy" ? "AG" : name === "codex" ? "CX" : name === "opencode" ? "OC" : name === "muse" ? "MU" : name.slice(0, 2).toUpperCase();
   const pill = runPill(r.state);
   const color = pill.outline ? c[pill.outline] : pill.family === "blocked" ? c.statusDanger : pill.family === "working" ? c.statusSuccess : c.border;
   return (
@@ -783,9 +774,9 @@ const runAge = (r: RunRow, now: number) => ago(r.times.started ?? r.times.admitt
 
 // One run row inside the presence list: it glides in when the feed adds the run and fades out on the exit curve when the feed
 // drops it; a leaving row cannot be pressed.
-function RunPresence({ leaving, entering, onGone, children }: { leaving: boolean; entering: boolean; onGone(): void; children: ReactNode }) {
+function RunPresence({ leaving, fresh, onGone, onSettled, children }: { leaving: boolean; fresh: boolean; onGone(): void; onSettled(): void; children: ReactNode }) {
   const { reduceMotion } = useUi();
-  const style = usePresence(leaving, entering, reduceMotion, onGone);
+  const style = useRowMotion({ leaving, fresh, reduceMotion, onGone, onSettled });
   return <Animated.View pointerEvents={leaving ? "none" : "auto"} accessibilityElementsHidden={leaving} style={style}>{children}</Animated.View>;
 }
 
@@ -795,7 +786,7 @@ function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; 
   const [filter, setFilter] = useState<RunFilter>("active");
   const now = useNow(1000);
   const shown = useMemo(() => (data ? filterRuns(data, filter) : []), [data, filter]);
-  const { rows, remove } = usePresenceList(shown, (r) => r.run, data ? filter : "loading");
+  const { shown: rows, gone, settled } = usePresence(shown, (r) => r.run, !data, filter);
   if (!data) return <View style={{ gap: space[2] }}><Title text="Runs" /><Skeleton h={132} r={radius.panel} /></View>;
   const count = (f: RunFilter) => filterRuns(data, f).length;
   const label = (f: RunFilter) => (f === "active" ? `Active ${count(f)}` : f === "attention" ? `${compact ? "Attention" : "Needs attention"} ${count(f)}` : compact ? "All" : "All · 24 h");
@@ -815,7 +806,7 @@ function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; 
           {rows.map((e, i) => {
             const r = e.item;
             return (
-              <RunPresence key={e.key} leaving={e.leaving} entering={e.entering} onGone={() => remove(e.key)}>
+              <RunPresence key={e.key} leaving={e.leaving} fresh={e.fresh} onGone={() => gone(e.key)} onSettled={() => settled(e.key)}>
                 <Row first={compact && i === 0} onPress={e.leaving ? undefined : () => onOpen(r)} label={`${runTitle(r)}, ${runPill(r.state, r).word}. Open details`}>
                   {compact ? (
                     <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
@@ -898,7 +889,7 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
             <StatePill state={r.state} run={r} />
           </View>
           <View style={{ gap: space[1] }}>
-            {shown?.error ? <InlineError text={`Couldn't read the run: ${shown.error}`} /> : !shown?.data ? <View style={{ height: 48, borderRadius: radius.control, backgroundColor: c.surface2 }} /> :
+            {shown?.error ? <InlineError text={`Couldn't read the run: ${shown.error}`} /> : !shown?.data ? <Skeleton h={56} /> :
               shown.data.events.filter((e) => e.kind !== "run.update").map((e, i) => (
                 <View key={i} style={{ flexDirection: "row", gap: space[3] }}>
                   <Text style={{ width: 44, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{e.at ? clock(e.at, now) : ""}</Text>
@@ -1063,6 +1054,44 @@ function Runtime({ repo, entries, error, a }: { repo: string; entries: RuntimeEn
                     onPress={() => void a.act(e.id, () => release({ repo, id: e.id }))} />
                 </>
               )} />
+          ))}
+        </Group>
+      )}
+    </View>
+  );
+}
+
+// The merge queue (workflow/spec/merge.md section 3a): one row per PR with its stage, the gate's reason, what clears it,
+// the head next to the approved head and the retry count; then the merges of the last 15 minutes. Left out without a record.
+function MergeQueuePanel({ repo, inbox: box }: { repo: string; inbox: Inbox | null }) {
+  const { c } = useUi();
+  const read = useRpc(webhookStatus);
+  const q = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 30_000 });
+  const now = useNow(1000);
+  // Loading and a failed read show; only a successful read without a record leaves the section out.
+  if (!box) return <View style={{ gap: space[2] }}><Title text="Merge queue" /><Skeleton h={88} r={radius.panel} /></View>;
+  const queue = box.mergeQueue;
+  if (!queue) return box.error ? <View style={{ gap: space[2] }}><Title text="Merge queue" /><InlineError text={`Couldn't read the merge queue: ${box.error}`} /></View> : null;
+  // Live updates is on when the listener is up; with no delivery for this repository yet the engine keeps its normal snapshot.
+  const hook = q.data?.listening ? (q.data.repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase())?.lastDelivery ? "Live updates on" : "Live updates on · no delivery yet") : q.data ? "Live updates off" : null;
+  const header = [queue.snapshotAt ? `snapshot ${ago(queue.snapshotAt, now)}` : "no snapshot", hook, queue.paused ? `paused: ${queue.paused}` : null].filter(Boolean).join(" · ");
+  return (
+    <View style={{ gap: space[2] }}>
+      <Title text="Merge queue" count={queue.prs.length} right={<Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{header}</Text>} />
+      {!queue.prs.length && !queue.merged.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : (
+        <Group>
+          {queue.prs.map((e, i) => {
+            const s = MERGE_STAGE[e.stage];
+            const stale = !!e.approvedHead && e.approvedHead !== e.head;
+            return (
+              <Row key={e.pr} first={i === 0} icon={s.icon} iconColor={c[s.color]} onPress={() => open(gh(repo, e.pr, true))} label={`Open PR #${e.pr} on GitHub`}
+                title={<><Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c[s.color] }}>{s.word}</Text><Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{`PR #${e.pr}: ${e.why}`}</Text></>}
+                tag={e.needsYou ? "needs you" : undefined} tagColor={c.statusWarning}
+                meta={[e.clears ? `clears when ${e.clears}` : null, mergeMeta(e, now)].filter(Boolean).join(" · ")} metaColor={stale ? c.statusWarning : undefined} />
+            );
+          })}
+          {queue.merged.map((m, i) => (
+            <Row key={`m${m.pr}-${m.sha ?? i}`} first={!queue.prs.length && i === 0} icon="Check" iconColor={c.statusSuccess} title={`PR #${m.pr} merged`} meta={`${shortSha(m.sha)} · ${ago(m.at, now)}`} />
           ))}
         </Group>
       )}

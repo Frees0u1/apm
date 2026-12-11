@@ -18,9 +18,10 @@ import { installed, VERSION } from "./skills.mjs";
 import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
+import { patternFor } from "./broker.mjs";
 import { explain } from "./explain.mjs";
 import { FORBIDDEN, MANDATED } from "./named-commands.mjs";
-import { COMPILED_PROVIDERS, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
+import { COMPILED_PROVIDERS, checkCommands, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
 import { preflight } from "./preflight.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
 
@@ -44,7 +45,7 @@ export function memoryCheck(rel, text) {
   return check("memory", !problems.length, problems.length ? `${rel}: ${problems.join("; ")}` : `${rel} within limits`, `prune or fix ${rel} (rules: the kit's workflow/spec/memory.md)`, oversize ? "warn" : "error");
 }
 
-// agy's permission rules for headless runs (issue #58). text: the file's content; source: "repository" (additions to
+// agy's permission rules for headless runs. text: the file's content; source: "repository" (additions to
 // the kit's rules) or "kit". A file that does not parse or is not usable stops every agy run, so it fails; a bare
 // wildcard or a command value agy cannot match only warns.
 // rendered: problems rendering every role with this machine's values (renderProblems), [] when none.
@@ -311,7 +312,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
         "quota",
         !unknown.length,
         `guard (${summary || "no provider"})${unknown.length ? `; no fresh Paseo usage for ${unknown.join(", ")}, so admission counts it available` : ""}`,
-        "keep Paseo running with the APM plugin: the engine reads provider usage every tick (paseo usage ls shows it); CodeBuddy, OpenCode and Gemini CLI have no usage source",
+        "keep Paseo running with the APM plugin: the engine reads provider usage every tick (paseo usage ls shows it); CodeBuddy and OpenCode have no usage source",
         "warn",
       ),
     );
@@ -320,6 +321,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   try {
     const store = new ConfigStore({ root, slug });
     add(rulesGapsCheck(config, { grants: store.grants(), cwd: root, state: dir || stateDir(root) }));
+    add(grantsCheck(store.grants()));
     add(providerConfineCheck(config, { runs: listRuns(dir || stateDir(root)).filter((r) => ACTIVE_STATES.includes(r.state)), entries: store.runtime() }));
   } catch (e) {
     add(check("rules.gaps", false, `could not evaluate the rules: ${String(e.message).split("\n")[0]}`, "apm-flow config check", "warn"));
@@ -331,7 +333,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   return results;
 }
 
-// Who agents write to GitHub as (#119): the identity setting, the gh wrappers, the App's keys and installation, and
+// Who agents write to GitHub as: the identity setting, the gh wrappers, the App's keys and installation, and
 // the gh sign-in. One list, used by doctor, `apm-flow identity check` and the preflight.
 export function identityChecks(config, p, { offline = false, root = config.root, slug = repoSlug(root) } = {}) {
   const results = [];
@@ -379,7 +381,7 @@ export function identityChecks(config, p, { offline = false, root = config.root,
 // setup commands included, or one no role may run that would not be denied. Both are holes in the rules (design 7.5).
 export function rulesGapsCheck(config, { grants = [], cwd = config.root, state = null } = {}) {
   const gaps = [];
-  const mandated = Object.fromEntries(Object.entries(MANDATED).map(([role, cmds]) => [role, [...cmds, ...(rolePolicy(config, role).caps.includes("test") ? ["test", "setup"].map((k) => config.commands?.[k]).filter(Boolean) : [])]]));
+  const mandated = Object.fromEntries(Object.entries(MANDATED).map(([role, cmds]) => [role, [...cmds, ...(rolePolicy(config, role).caps.includes("test") ? [...["test", "setup"].map((k) => config.commands?.[k]), ...checkCommands(config)].filter(Boolean) : [])]]));
   for (const [role, commands] of Object.entries(mandated))
     for (const command of new Set(commands)) {
       const e = explain({ config, grants, role, command, cwd, state });
@@ -390,12 +392,29 @@ export function rulesGapsCheck(config, { grants = [], cwd = config.root, state =
   return check("rules.gaps", !gaps.length, gaps.length ? `${gaps.length} gap(s): ${gaps.slice(0, 3).join("; ")}${gaps.length > 3 ? "; ..." : ""}` : "every command the workflow mandates is allowed, every forbidden one denied", "apm-flow permissions explain <role> '<command>' shows the rule; add one under permissions.rules.<role> in your local profile, or fix the rule that allows too much", "warn");
 }
 
+// permissions.grants: grants that can no longer do anything: a literal command line "Always allow" would not record
+// today (it never comes back verbatim), a Paseo control tool Tier 0 denies whatever the grant says, and a path under
+// /tmp or /var/folders (scratch files live in the worktree's .apm/tmp since v3).
+export function grantsCheck(grants = []) {
+  const stale = [];
+  for (const g of grants) {
+    const p = String(g.pattern ?? "");
+    const why =
+      /^(?:mcp_paseo_|mcp__paseo__|mcp paseo\/)(?:respond_to_permission|cancel_agent|archive_agent|create_agent|fork_agent|reload_agent|update_agent|delete_agent|create_workspace|archive_workspace)\b/.test(p) ? "Tier 0 denies it"
+      : /(?:^|[\s=])\/(?:tmp|var\/folders|private\/tmp)\//.test(p) ? "scratch path outside the worktree"
+      : !/^(?:Read|Edit|Write|MultiEdit|NotebookEdit) /.test(p) && !/^\S+: /.test(p) && !p.includes("*") && patternFor({ name: "Bash", kind: "tool", input: { command: p } }) === null ? "one-off command line"
+      : null;
+    if (why) stale.push(`${g.id} (${why})`);
+  }
+  return check("permissions.grants", !stale.length, stale.length ? `${stale.length} grant(s) that never match or no longer apply: ${stale.slice(0, 4).join(", ")}${stale.length > 4 ? ", ..." : ""}` : `${grants.length} grant(s), none stale`, "apm-flow permissions ls; the maintainer removes each with apm-flow permissions revoke <id>", "warn");
+}
+
 // provider.confine: a provider whose compiled policy has a problem, a run switched to native full-access in Paseo (the
 // provider then never asks, so no APM rule is consulted), and unattended-allow entries in force.
 export function providerConfineCheck(config, { runs = [], entries = [] } = {}) {
   const problems = [];
   const providers = [...new Set(allParticipatingTargets(config).map((t) => parseTarget(t).provider))];
-  // OpenCode and Gemini CLI have no compiled profile; the broker alone answers their requests. Muse compiles
+  // OpenCode has no compiled profile; the broker alone answers their requests. Muse compiles
   // to sandbox flags (policy.mjs), so its roles are checked here like the other compiled providers.
   for (const provider of providers.filter((x) => COMPILED_PROVIDERS.includes(x))) for (const role of POLICY_ROLES) for (const p of compile(config, role, provider, {}).problems.filter((x) => !/empty placeholder/.test(x))) problems.push(`${role} on ${provider}: ${p}`);
   for (const r of runs.filter((x) => x.bypass)) problems.push(`run ${r.run} (${r.role}${r.ref?.issue ? ` #${r.ref.issue}` : ""}) is in native ${r.bypass}: its provider bypasses APM's deny rules; switch it back in Paseo`);

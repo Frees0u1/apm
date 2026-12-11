@@ -10,6 +10,9 @@ maintainers: ["@owner"]           # "@owner" is the repository owner
 commands:
   test: npm test
   setup: npm ci
+checks:                           # your own check commands, one plain command each; pre-allowed for the implementer
+  typecheck: npm run typecheck    # a Go repository: go vet ./...
+  lint: npm run lint
 labels:                           # apm-flow init writes the full default list
   - {name: PendingPick, group: state, color: "0E8A16", description: Ready for an agent}
   # ...
@@ -82,7 +85,7 @@ When resuming an implementation that stopped before opening a PR, `apm-flow admi
 
 ## Other configuration
 
-**Permissions.** `permissions.rules.<role>` adds allow, ask or deny rules for a role, `permissions.askTimeout` (default `5m`) notifies you once about a request nobody has answered, and `permissions.askTimeoutFatal` (default `60m`) ends the stalled run. Put them in your profile or in the repository's `.github/apm.yml`. How the rules are judged: [Headless permissions](headless-permissions.md).
+**Permissions.** `permissions.rules.<role>` adds allow, ask or deny rules for a role, `permissions.askTimeout` (default `5m`) notifies you once about a request nobody has answered, and `permissions.askTimeoutFatal` (default `60m`) notifies you a second time (the run keeps waiting). Put them in your profile or in the repository's `.github/apm.yml`. How the rules are judged: [Headless permissions](headless-permissions.md).
 
 **Repository discovery (`apm-flow repos`).** `apm-flow init` and `apm-flow setup` record the repository's slug, canonical primary checkout path and last-seen timestamp in `${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repositories.json` (storing no secrets), and repo-scoped CLI commands refresh the entry on use. Linked worktrees normalize to their primary checkout path. Run `apm-flow repos [list] [--json] [--scan <dir>]...` from any directory to enumerate every APM repository on the machine: it combines the registry with an optional read-only scan of one or more root directories (repeat `--scan <dir>` for multiple roots) for checkouts containing `.github/apm.example.yml` or `.github/apm.yml`, de-duplicated by slug (registry wins over scan). Missing, moved, non-git, or unconfigured checkouts are reported as skipped rather than failing the command, and discovered repositories are never modified.
 
@@ -125,7 +128,6 @@ providers:
 | Antigravity CLI (`agy`) | `agy -p --settings <rules>` | `agy -p --mode plan --settings <rules>` | `~/.gemini/config/skills` | installed as a skill |
 | Codex (`codex`) | `codex exec` | `codex exec review` | `~/.agents/skills` | `~/.codex/agents/apm-verifier.toml` |
 | OpenCode (`opencode`) | `opencode run` | `opencode run --agent plan` | `~/.config/opencode/skills` | installed as a skill |
-| Gemini CLI (`gemini`) | `gemini -p --approval-mode auto_edit` | `gemini -p --approval-mode plan` | `~/.gemini/skills` | installed as a skill |
 | Muse (`muse`) | `muse exec --disable-approval --trust-workspace` | `muse exec` read-only prompt | `~/.agents/skills` | installed as a skill |
 | other | `providers.<name>.command` | `providers.<name>.review` | `providers.<name>.skillsDir` | installed as a skill |
 
@@ -139,4 +141,4 @@ providers:
     agentsDir: {user: ~/.acme/agents, project: .acme/agents, format: md}
 ```
 
-**Quota from Paseo, fallback and recovery.** Usage comes from Paseo (`paseo usage ls`); APM starts no provider CLI to read it. Every tick the engine caches it in `usage.json`; with the guard on, a provider (or pool, by its `quotaGroup`) whose window reaches its `pausePercent` gets a provider pause until the window resets, and admission falls back down the role's ordered list (`dispatch.roles.<role>`, else `dispatch.providers`, else `[dispatch.provider]`), switching model, effort and permissions with it and never launching an unlisted provider. Once usage is under the threshold the engine lifts its own pause; a pause you wrote (`apm-flow pause --provider <p>`) stays until you lift it (`apm-flow resume --provider <p>`). Usage Paseo cannot read (CodeBuddy, OpenCode, Gemini CLI, Muse), or a report older than an hour, counts as unknown: the provider stays available and `apm-flow doctor` warns. No GitHub comment is posted about quota; `apm-flow quota`, `apm-flow status` and `apm-flow overseer start` show it. `apm-flow admit --force` ignores quota for one start, never a pause.
+**Quota from Paseo, fallback and recovery.** Usage comes from Paseo (`paseo usage ls`); APM starts no provider CLI to read it. Every tick the engine caches it in `usage.json`; with the guard on, a provider (or pool, by its `quotaGroup`) whose window reaches its `pausePercent` gets a provider pause until the window resets, and admission falls back down the role's ordered list (`dispatch.roles.<role>`, else `dispatch.providers`, else `[dispatch.provider]`), switching model, effort and permissions with it and never launching an unlisted provider. Once usage is under the threshold the engine lifts its own pause; a pause you wrote (`apm-flow pause --provider <p>`) stays until you lift it (`apm-flow resume --provider <p>`). Usage Paseo cannot read (CodeBuddy, OpenCode, Muse), or a report older than an hour, counts as unknown: the provider stays available and `apm-flow doctor` warns. No GitHub comment is posted about quota; `apm-flow quota`, `apm-flow status` and `apm-flow overseer start` show it. `apm-flow admit --force` ignores quota for one start, never a pause.

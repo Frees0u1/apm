@@ -929,7 +929,7 @@ test("unattended-allow settles what would wait, never a deny; a hand-switched fu
   assert.equal(runs.readRun(dir, run).bypass, null);
 });
 
-test("measured asking: waitMs on every resolution, a notification at askTimeout, a lost run at askTimeoutFatal, asks per merged PR (design 7.6)", async (t) => {
+test("measured asking: waitMs on every resolution, a notification at askTimeout, a second reminder at askTimeoutFatal that keeps the run alive, asks per merged PR (design 7.6)", async (t) => {
   const { askTimeouts, askStats } = await import("../workflow/lib/engine/asktimeout.mjs");
   const notified = [];
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
@@ -938,24 +938,24 @@ test("measured asking: waitMs on every resolution, a notification at askTimeout,
   const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
   mem.ask(run, bash("p1", "npm view left-pad version"));
   await brokerPass(eng);
-  assert.deepEqual(await askTimeouts(eng, { backend: mem }), { notified: [], failed: [] });
+  assert.deepEqual(await askTimeouts(eng), { notified: [], escalated: [] });
   advance(6 * 60_000);
-  const soft = await askTimeouts(eng, { backend: mem });
+  const soft = await askTimeouts(eng);
   assert.deepEqual(soft.notified.map((n) => [n.request, n.waitMs]), [["p1", 6 * 60_000]]);
-  assert.deepEqual((await askTimeouts(eng, { backend: mem })).notified, [], "notified once");
+  assert.deepEqual((await askTimeouts(eng)).notified, [], "notified once");
   assert.ok(readEvents(dir, { kind: "permission.notify" }).length === 1);
   // The maintainer answers in Paseo: the resolution carries how long the request waited.
   mem.answer(run, "p1");
   await brokerPass(eng);
   assert.deepEqual(readEvents(dir, { kind: "permission.resolved" }).map((e) => [e.resolution, e.waitMs]), [["paseo", 6 * 60_000]]);
-  // A request nobody answers for an hour ends the run as lost, with the subject in its note.
+  // A request nobody answers for an hour reminds the maintainer once more; the run keeps waiting, its agent untouched.
   mem.ask(run, bash("p2", "npm view react version"));
   await brokerPass(eng);
   advance(61 * 60_000);
-  const hard = await askTimeouts(eng, { backend: mem });
-  assert.equal(hard.failed.length, 1);
-  assert.equal(runs.readRun(dir, run).state, "lost");
-  assert.match(runs.readRun(dir, run).note, /permission ask timed out after 60m: npm view react version/);
+  const hard = await askTimeouts(eng);
+  assert.equal(hard.escalated.length, 1);
+  assert.notEqual(runs.readRun(dir, run).state, "lost");
+  assert.equal((await askTimeouts(eng)).escalated.length, 0, "escalated once");
   const rows = askStats(dir);
   assert.equal(rows[0].asks, 2);
   assert.equal(rows[0].waitTotalMs, 6 * 60_000 + 61 * 60_000);
@@ -1809,4 +1809,47 @@ test("resume: one run's backend error does not stall its siblings, and a failed 
   assert.equal(runs.readRun(dir, d.run).suspension.intent, null, "a failed send leaves no phantom probe");
   assert.equal(runs.readRun(dir, e.run).state, "running");
   mem.send = realSend;
+});
+
+test("tick: the merge queue record is written on every path (normal, rate limited, paused) and never on a dry run (#409)", async (t) => {
+  const H = "a".repeat(40);
+  const pr = { ...bare(30, 12), headRefOid: H, labels: [{ name: "PendingReview" }], reviewItems: [{ login: "alice", approved: true, changes: false, commit: H, at: "2026-12-06T09:00:00Z", bot: false }] };
+  const file = (dir) => path.join(dir, "merge-queue.json");
+  const read = (dir) => JSON.parse(fs.readFileSync(file(dir), "utf8"));
+  // Normal pass: the PR waits for its verdict/checks; its entry is there with the snapshot's date.
+  const a = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [pr] });
+  await tick(a.engine);
+  assert.deepEqual(read(a.dir).prs.map((e) => [e.pr, e.approvedBy]), [[30, "alice"]]);
+  assert.equal(read(a.dir).snapshotAt, a.snapshot.at);
+  // Rate limited: the merge step is skipped, the record is still written from the snapshot on disk, and says why.
+  const b = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [pr] });
+  b.engine.github = { refresh: () => { throw new Error("API rate limit exceeded"); } };
+  await tick(b.engine);
+  assert.match(read(b.dir).paused, /^GitHub rate limited until /);
+  assert.equal(read(b.dir).prs.length, 1);
+  // A dry run writes nothing.
+  const c = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [pr] });
+  c.engine.dryRun = true;
+  await tick(c.engine);
+  assert.equal(fs.existsSync(file(c.dir)), false);
+  // No snapshot at all: an empty record with no snapshot date.
+  const d = setup(t);
+  fs.rmSync(path.join(d.dir, "snapshot.json"));
+  d.engine.github = null;
+  await tick(d.engine);
+  assert.deepEqual([read(d.dir).prs, read(d.dir).snapshotAt], [[], null]);
+});
+
+test("tick: under a dispatch-wide pause the merge queue still records, and says why nothing merges (#409)", async (t) => {
+  const H = "a".repeat(40);
+  const pr = { ...bare(30, 12), headRefOid: H, labels: [{ name: "PendingReview" }], reviewItems: [{ login: "alice", approved: true, changes: false, commit: H, at: "2026-12-06T09:00:00Z", bot: false }], statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" }] };
+  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [pr] });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-mq-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  engine.store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  pauseCmd(engine.store, { by: "alice", reason: "freeze", now: true });
+  await tick(engine);
+  const q = JSON.parse(fs.readFileSync(path.join(dir, "merge-queue.json"), "utf8"));
+  assert.ok(q.paused);
+  assert.deepEqual(q.prs.map((e) => [e.pr, e.stage, e.needsYou]), [[30, "held", false]]);
 });

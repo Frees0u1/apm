@@ -60,7 +60,7 @@ export function verdictOf(labels: string[]): "pass" | "fail" | null {
 export const cardVerdict = (repoLabels: { group: string }[], labels: string[]) =>
   repoLabels.some((l) => l.group === "verdict") ? verdictOf(labels) ?? "none" : null;
 
-// The Reviews column (issues #27, #64). `states` are the PR's state labels; empty in a repository whose workflow does
+// The Reviews column. `states` are the PR's state labels; empty in a repository whose workflow does
 // not use the kit's PendingReview label (the caller decides), so its PRs are placed as outside the workflow.
 // Pending merge: approved at the head commit, by my Approve review or, on my own PR, my approve comment (selfOk). An
 // approval covers the commit it was given on (workflow/spec/states.md §3.1): once the head moves, the PR waits on
@@ -73,6 +73,10 @@ export const cardVerdict = (repoLabels: { group: string }[], labels: string[]) =
 // verdict does not hold a PR labeled PendingReview back: the label says when it waits again. Otherwise it waits on
 // the author until new commits arrive. Other labels (Blocked, PendingDesign after Accept) keep their meaning:
 // Working.
+// A PR placed to review while its implementer runs a turn on it (a ci-fix, a review fix, a sync) is not ready for the
+// maintainer: it is being revised. Only the review column changes; a PR to merge stays where it is.
+export const columnWhileTurn = (column: Pr["column"], turnActive: boolean): Pr["column"] => (column === "review" && turnActive ? "revise" : column);
+
 export function prColumn(
   p: { isDraft: boolean; reviews: Review[]; headRefOid?: string; states?: string[] },
   me: string, selfOk = false, verdict: "pass" | "fail" | null = null,

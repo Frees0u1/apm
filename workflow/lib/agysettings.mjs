@@ -1,4 +1,4 @@
-// Permission rules for headless Antigravity CLI (agy) runs (issue #58).
+// Permission rules for headless Antigravity CLI (agy) runs.
 // `agy -p` cannot prompt, so every tool that needs a permission is denied unless a rule allows it. The rules are the
 // kit's, generated from the role policies and the command manifest (policy.mjs agyKitSpec); a repository's
 // .github/apm/agy-settings.json only adds to them: its own groups (for example its test commands) and the groups each

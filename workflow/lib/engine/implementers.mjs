@@ -42,7 +42,7 @@ export const stallKey = (issue) => `implementer:${issue}`;
 export const readBinding = (dir, issue) => (issue ? readJson(fileOf(dir, issue), null) : null);
 export const listBindings = (dir) => readRecords(dir, IMPLEMENTERS).filter((b) => b.v === 1 && b.issue).sort((a, b) => a.issue - b.issue);
 
-// The active queue of bindings, which dispatch.maxOpenIssues counts (#298). A binding waits, and takes no slot, while
+// The active queue of bindings, which dispatch.maxOpenIssues counts. A binding waits, and takes no slot, while
 // it is stalled, while its turn is suspended for quota, or while it has no turn and nothing in its inbox after a turn
 // that ended needing the maintainer or failing (or it never ran one in this engine). It is active again as soon as
 // it has work: an inbox event (the maintainer's reply) or a turn that starts. A standby session after a handover

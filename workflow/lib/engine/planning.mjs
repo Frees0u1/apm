@@ -11,7 +11,7 @@
 // run admitted after the issue's last relevant change covers it: its report (or its failure, which routing turns into
 // a decision) is awaited instead of starting another planner.
 import { conditionMet } from "../config/runtime.mjs";
-import { backlogCandidates, hasManualLabel, issueFromBranch, pickIssue, STATES } from "../protocol.mjs";
+import { backlogCandidates, hasManualLabel, issueFromBranch, pickIssue, STATES, typeOf } from "../protocol.mjs";
 import { issueSize, planState, sizeLabel, sizesOf } from "../plan.mjs";
 import { capacityFor, dependenciesOf, runtimeGates } from "./admit.mjs";
 import { listBindings } from "./implementers.mjs";
@@ -58,7 +58,7 @@ export function planJobs(engine, snap, runsList = listRuns(engine.dir), queued =
     if (st.ok) continue;
     const since = st.since ? Date.parse(st.since) : -Infinity;
     if (runsList.some((r) => r.role === "planner" && r.ref?.issue === i.number && !(Date.parse(r.times?.admitted) < since))) continue;
-    jobs.push({ role: "planner", issue: i.number, phase: "plan", cause: `plan:${st.state}@${st.since ?? "-"}` });
+    jobs.push({ role: "planner", issue: i.number, phase: "plan", issueType: typeOf(i), cause: `plan:${st.state}@${st.since ?? "-"}` });
     room--;
   }
   return jobs;

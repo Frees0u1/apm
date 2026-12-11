@@ -199,8 +199,8 @@ export function bundledCli(from: string): string | null {
 }
 
 // This module's directory, or null. Paseo bundles the plugin server and evaluates it from memory, where
-// import.meta.url is undefined (fileURLToPath(undefined) threw "The \"path\" argument must be of type string",
-// issue #50); it is set only when the file runs unbundled (tests, development).
+// import.meta.url is undefined (fileURLToPath(undefined) threw "The \"path\" argument must be of type string");
+// it is set only when the file runs unbundled (tests, development).
 export function moduleDir(url: unknown): string | null {
   try {
     return typeof url === "string" || url instanceof URL ? dirname(fileURLToPath(url)) : null;

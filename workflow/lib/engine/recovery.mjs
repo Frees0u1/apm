@@ -180,7 +180,8 @@ export async function readyToSend(backend, handle, view, expectedSession = null)
   const current = view.status === "error" && backend.reload ? await backend.reload(handle) : view;
   // A provider quota rejection can leave the agent marked `error` even though its conversation is intact.
   // Preserve Resume as a user-authorized attempt; only a missing/replaced/archived session proves it is unusable.
-  if (!current || current.archived || current.status === "closed" ||
+  // `closed` is Paseo's resting state for an agent that is not running: a message wakes it with its conversation.
+  if (!current || current.archived ||
       current.pendingPermissions || current.activeTurn || current.status === "running" || current.status === "initializing") return false;
   const original = expectedSession ?? view.sessionKey;
   // A status that omits the persisted session id is unknown, not changed: the conversation may still be the original.
@@ -456,8 +457,8 @@ export function sessionPolicy(config, decision, role) {
   });
 }
 
-// The bound implementer session of binding `b` when it can take the next turn: its agent still exists (not archived or
-// closed), its provider conversation is the one bound, it runs on the pinned provider and model (a maintainer re-pin
+// The bound implementer session of binding `b` when it can take the next turn: its agent still exists (not archived; Paseo reports an
+// agent that is not running as `closed`, and a message wakes it with its conversation), its provider conversation is the one bound, it runs on the pinned provider and model (a maintainer re-pin
 // changes them), and (Paseo) its workspace still has the issue's branch. The permission mode is checked by the caller
 // (launchTurn); busyness and quota wait when the turn is sent (dispatchContinuation). Null otherwise: the recovery order
 // goes on with a replacement. Throws when the backend cannot tell (status failed: a daemon disconnect or a timeout):
@@ -465,11 +466,11 @@ export function sessionPolicy(config, decision, role) {
 // Whether the bound session can take a turn: { agent } when it can, else { why } in plain words for the maintainer.
 export async function liveSession(engine, b, backend) {
   const agent = await backend.status(b.agent);
-  if (!agent || agent.archived || agent.status === "closed") return { why: `its agent no longer exists${agent?.archived ? " (archived)" : ""}` };
+  if (!agent || agent.archived) return { why: `its agent no longer exists${agent?.archived ? " (archived)" : ""}` };
   if (b.agent.sessionKey && agent.sessionKey && agent.sessionKey !== b.agent.sessionKey) return { why: "its agent now holds a different conversation" };
   if (b.agent.provider && (b.agent.provider !== b.provider || (b.agent.model ?? null) !== (b.model ?? null))) return { why: `its agent runs ${b.agent.provider}${b.agent.model ? `/${b.agent.model}` : ""}, but the issue is pinned to ${b.provider}${b.model ? `/${b.model}` : ""}` };
   // A Paseo workspace can be switched in its UI. Confirm it still has the issue's branch before sending. Worktrees
-  // Paseo made before v3 name the branch with dashes (agent-issue-218 for agent/issue-218): the same branch (#298).
+  // Paseo made before v3 name the branch with dashes (agent-issue-218 for agent/issue-218): the same branch.
   if (backend.kind === "paseo" && b.worktree) {
     const want = `${engine.config.branchPrefix}${b.issue}`;
     let branch = null;
@@ -498,7 +499,7 @@ export async function dispatchContinuation(engine, run, backend) {
   const now = engine.now();
   const session = run.session;
   const agent = await backend.status(run.backend);
-  if (!agent || agent.archived || agent.status === "closed") {
+  if (!agent || agent.archived) {
     return transition(engine.dir, run.run, "lost", { note: "continuation: original agent no longer exists" }, now);
   }
   if (!await sessionModeMatches(backend, run, agent) && !await alignMode(engine, backend, run)) {

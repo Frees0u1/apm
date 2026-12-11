@@ -155,8 +155,8 @@ export function admit(job, ctx) {
 }
 
 // The runtime layer as admit() reads it: { paused: {all, providers}, held: [{issue, pr, reason}], deferred: Map issue ->
-// reason }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts
-// (#139). An unreadable runtime.json refuses everything: a pause written there must never be skipped.
+// reason }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts.
+// An unreadable runtime.json refuses everything: a pause written there must never be skipped.
 export function runtimeGates(store, { issue = null } = {}) {
   const out = { paused: { all: null, noNew: null, providers: {} }, held: [], deferred: new Map() };
   if (!store) return out;

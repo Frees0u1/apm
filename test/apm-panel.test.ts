@@ -2,11 +2,11 @@
 // the bundled apm-flow (server/apm.ts, with fakes), and the pure view steps the client draws from (shared/panel.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createApm, partOf, type ApmDeps } from "../server/apm.ts";
+import { createApm, inboxCount, partOf, type ApmDeps } from "../server/apm.ts";
 import { configExplain, profileDiff, startWork } from "../shared/contracts.ts";
 import {
   canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
-  type EngineStatus, type Panel, type RunRow,
+  holdMeta, holdTitle, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -21,7 +21,7 @@ const panel = (over: Partial<Panel> = {}): Panel => ({
   at: iso(0), health: { host: "mira", lastTick: iso(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
   overseer: { id: "o1", host: "mira", since: iso(3600_000), seen: iso(60_000), agentId: "agent-o", online: true },
   preflight: { at: iso(0), failed: [] }, profile: { name: "codebuddy-only", overrides: 2 }, runtime: [], runtimeError: null,
-  decisions: [], permissions: [], noVerdict: [], toApprove: [], runs: [run()], attention: 0,
+  decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: null, runs: [run()], attention: 0,
   capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, signals: 0, promotions: [], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [], ...over,
 });
 
@@ -214,6 +214,56 @@ test("panel view: inbox order, run filters and pills", () => {
   assert.deepEqual(filterRuns(runs, "attention").map((r) => r.run), ["r2"]);
   assert.equal(filterRuns(runs, "all").length, 4);
   assert.deepEqual([runPill("waiting").family, runPill("running").family, runPill("lost").outline, runPill("no_report").word], ["blocked", "working", "statusDanger", "no report"]);
+});
+
+const entry = (over: Partial<MergeEntry> = {}): MergeEntry => ({
+  pr: 7, issue: 70, title: "Fix it", head: "aaaaaaa1111", approvedHead: "aaaaaaa1111", approvedBy: "maint", stage: "next", why: "ready", clears: null, needsYou: false, attempts: null, until: null, ...over,
+});
+const queue = (prs: MergeEntry[], over: Partial<MergeQueue> = {}): MergeQueue => ({ v: 1, at: iso(0), snapshotAt: iso(40_000), paused: null, prs, merged: [], ...over });
+
+test("merge queue: a needsYou entry is one mergeHold card that replaces the PR's other items and counts once in the badge", () => {
+  const held = entry({ pr: 9, stage: "held", why: "the verifier needs you", clears: "the maintainer answers the verifier", needsYou: true });
+  const mergeQueue = queue([held, entry({ pr: 10, stage: "waiting", why: "checks pending" })]);
+  const base = { decisions: [], permissions: [], noVerdict: [{ pr: 9, issue: 90, title: null, since: null }, { pr: 11, issue: null, title: null, since: null }], toApprove: [{ pr: 9, title: "x", head: "a" }], mergeQueue };
+  const items = inboxItems(base);
+  assert.deepEqual(items.map((i) => i.key), ["m:9", "n:11"]);
+  assert.equal(inboxCount(base), 2);
+  const p = panel({ ...base, mergeQueue });
+  const inboxPart = partOf("acme/widgets", "inbox", { checkout: "/src/widgets", panel: p, error: null }, null, NOW) as Inbox;
+  assert.equal(inboxPart.mergeQueue?.prs.length, 2);
+  assert.equal(status(p).counts.waits, 2);
+  assert.deepEqual(inboxItems({ ...base, mergeQueue: null }).map((i) => i.key), ["n:9", "n:11", "r:9"]);
+});
+
+test("merge queue: the schemas accept every stage, partial and merged, and a panel without the key", () => {
+  const prs = MERGE_STAGES.map((stage, i) => entry({ pr: 100 + i, stage, partial: stage === "unknown" ? true : undefined, attempts: stage === "backing-off" ? 2 : null, until: stage === "backing-off" ? iso(-60_000) : null }));
+  const raw = { ...panel(), mergeQueue: { v: 1, at: iso(0), snapshotAt: null, paused: "GitHub rate limited until 10:05", prs, merged: [{ pr: 5, issue: null, sha: "abc1234", at: iso(120_000) }] } };
+  assert.equal(panelSchema.parse(raw).mergeQueue?.prs.length, MERGE_STAGES.length);
+  assert.equal(inboxSchema.parse({ repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: raw.mergeQueue, error: null }).mergeQueue?.merged.length, 1);
+  const { mergeQueue: _drop, ...older } = panel();
+  assert.equal(panelSchema.parse(older).mergeQueue, null);
+  assert.equal(inboxSchema.parse({ repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], toApprove: [], error: null }).mergeQueue, null);
+  assert.equal(panelSchema.parse({ ...older, mergeQueue: { snapshotAt: null, prs: [] } }).mergeQueue?.merged.length, 0);
+});
+
+test("merge queue: the row meta shows head against approved head, a stale approval, attempts out of 5 and partial", () => {
+  assert.equal(mergeMeta(entry(), NOW), "Fix it · head aaaaaaa · approved aaaaaaa by maint");
+  assert.match(mergeMeta(entry({ approvedHead: "bbbbbbb2222" }), NOW), /approved bbbbbbb by maint \(stale\)/);
+  assert.match(mergeMeta(entry({ approvedHead: null, stage: "awaiting-approval" }), NOW), /not approved/);
+  assert.match(mergeMeta(entry({ stage: "backing-off", attempts: 2, until: iso(-60_000) }), NOW), /attempt 2 of 5 · until \d\d:\d\d/);
+  assert.match(mergeMeta(entry({ stage: "unknown", partial: true }), NOW), /partial/);
+  assert.deepEqual(Object.keys(MERGE_STAGE).sort(), [...MERGE_STAGES].sort());
+});
+
+test("merge queue: the hold card says approved only when the approval covers the current head", () => {
+  const e = entry({ stage: "held", why: "blocked", needsYou: true });
+  assert.equal(holdTitle(e), "PR #7 approved, held: blocked");
+  const stale = entry({ stage: "held", why: "blocked", needsYou: true, approvedHead: "bbbbbbb2222" });
+  assert.equal(holdTitle(stale), "PR #7 held: blocked");
+  assert.match(holdMeta(stale), /approved bbbbbbb \(stale\)/);
+  const none = entry({ stage: "held", why: "blocked", needsYou: true, approvedHead: null, approvedBy: null });
+  assert.equal(holdTitle(none), "PR #7 held: blocked");
+  assert.match(holdMeta(none), /not approved/);
 });
 
 test("panel view: config rows are grouped, badges name their source, values parse and validate by the schema", () => {

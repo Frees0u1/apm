@@ -39,33 +39,69 @@ export const meterShouldAnimate = (from: number, to: number) => from !== to;
 // Where an enter animation starts on mount: shown already, unless `appear` asks for the entry to play on mount too.
 export const enterStart = (visible: boolean, appear: boolean) => (visible && !appear ? 1 : 0);
 
-// A list whose rows enter and exit (docs/design.md section 3). `presenceDiff` compares two lists of keys: `entering` are the keys
-// new in `next`, `leaving` the keys gone from it with the index each had in `prev`, `kept` the rest in `next` order.
-export function presenceDiff(prev: readonly string[], next: readonly string[]) {
-  const was = new Set(prev);
-  const is = new Set(next);
-  return {
-    kept: next.filter((k) => was.has(k)),
-    entering: next.filter((k) => !was.has(k)),
-    leaving: prev.flatMap((key, index) => (is.has(key) ? [] : [{ key, index }])),
-  };
+// Which way a view enters: +1 when the chosen tab is to the right of the one left (it comes in from the right), -1 from
+// the left, 0 when nothing moved or a view is not in the order (the settings page).
+export const viewDirection = <T>(order: readonly T[], from: T | null, to: T | null): -1 | 0 | 1 => {
+  const a = from === null ? -1 : order.indexOf(from);
+  const b = to === null ? -1 : order.indexOf(to);
+  return a < 0 || b < 0 || a === b ? 0 : b > a ? 1 : -1;
+};
+
+// A count badge pops only when its number changes while it is shown: not on mount (prev is null), not when it appears
+// from or drops to 0, and never under reduce motion.
+export const countPops = (prev: number | null, next: number, reduceMotion: boolean) =>
+  !reduceMotion && prev !== null && prev > 0 && next > 0 && prev !== next;
+
+// How far a view slides in from the side of the chosen tab.
+export const VIEW_SHIFT = 16;
+
+// A batch of cards that enter or leave together is staggered 60 ms apart (inside the 40-80 ms band), and the whole
+// batch, its last entry included, finishes within 800 ms: the delay is capped so delay + entry time stays under it.
+export const STAGGER_MS = 60;
+export const BATCH_MS = 800;
+export const staggerDelay = (index: number, feel: Feel = "glide") => Math.min(Math.max(0, index) * STAGGER_MS, BATCH_MS - FEELS[feel].ms);
+
+// Which way a card moves between columns: 1 towards a later column, -1 towards an earlier one, 0 when unknown.
+export const moveDirection = (from: number, to: number) => (from < 0 || to < 0 ? 0 : Math.sign(to - from));
+
+// A card whose layout y jumped from `oldY` to `newY` is drawn where it was and springs to 0. `current` is the offset still
+// running when it moves again, so a second change mid-animation continues from the card's drawn place instead of jumping.
+export const slideFrom = (current: number, oldY: number, newY: number) => current + (oldY - newY);
+
+// The cards a list shows: the current ones in order, and the ones a refresh removed, kept (leaving) until their exit ends.
+// One entry per key, so a card that is moved and refetched is never shown twice, and a card that comes back stops leaving.
+// fresh: the card plays its entry when it mounts; order: its place in the batch that added or removed it, for the stagger.
+export type Entry<T> = { key: string; item: T; leaving: boolean; fresh: boolean; order: number };
+
+export function mergePresence<T>(prev: Entry<T>[], items: T[], keyOf: (t: T) => string, animate: boolean): Entry<T>[] {
+  const old = new Map(prev.map((e) => [e.key, e]));
+  let added = 0;
+  const out: Entry<T>[] = items.map((item) => {
+    const key = keyOf(item);
+    const e = old.get(key);
+    return e ? { ...e, item, leaving: false } : { key, item, leaving: false, fresh: animate, order: added++ };
+  });
+  const present = new Set(out.map((e) => e.key));
+  let removed = 0;
+  prev.forEach((e, i) => {
+    if (present.has(e.key)) return;
+    const entry = e.leaving ? e : { ...e, leaving: true, order: removed++ };
+    // Keep it where it was: after the nearest earlier card that is still shown, else first.
+    let at = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      const k = out.findIndex((x) => x.key === prev[j].key);
+      if (k >= 0) { at = k + 1; break; }
+    }
+    out.splice(at, 0, entry);
+  });
+  return out;
 }
 
-export type PresenceEntry<T> = { key: string; item: T; leaving: boolean; entering: boolean };
+// The entry started: the card is no longer fresh, so a remount (a collapsed lane opened, a row scrolled back) shows it at once.
+export const settle = <T>(list: Entry<T>[], key: string) => list.map((e) => (e.key === key && e.fresh ? { ...e, fresh: false } : e));
 
-// The rows to render after a feed update: every row of `next` in order (a row that was leaving and is back is revived under its one
-// key), plus each row that just left (or is still leaving), kept at its old position until its exit ends. `prev` null is the first
-// mount: nothing enters.
-export function presenceMerge<T>(prev: readonly PresenceEntry<T>[] | null, next: readonly T[], keyOf: (t: T) => string): PresenceEntry<T>[] {
-  const rows: PresenceEntry<T>[] = next.map((item) => ({ key: keyOf(item), item, leaving: false, entering: prev !== null }));
-  if (!prev) return rows;
-  const { entering, leaving } = presenceDiff(prev.map((e) => e.key), rows.map((e) => e.key));
-  const fresh = new Set(entering);
-  for (const r of rows) r.entering = fresh.has(r.key);
-  // Leaving rows go back at their old index, lowest first, so each insert lands after the ones before it.
-  for (const { key, index } of leaving) {
-    const old = prev.find((e) => e.key === key)!;
-    rows.splice(Math.min(index, rows.length), 0, { key, item: old.item, leaving: true, entering: false });
-  }
-  return rows;
-}
+// The exit finished: drop the card, unless it came back meanwhile.
+export const dropLeaving = <T>(list: Entry<T>[], key: string) => list.filter((e) => !(e.key === key && e.leaving));
+
+// The picked-up card's scale in the drag image.
+export const DRAG_SCALE = 1.02;

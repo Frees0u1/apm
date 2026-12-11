@@ -1,8 +1,7 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import {
-  copyText, FlatList, Icon, Loading, Markdown, ScrollView, SettingsCard, SettingsInput, SettingsRow, SettingsSection,
-  TextInput, useToast,
+  copyText, FlatList, Icon, Loading, Markdown, ScrollView, TextInput, useToast,
 } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -11,26 +10,30 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
+  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { applied, prActKey, type PrAct, type PrList } from "./prAction";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
-import { useAnimatedValue, useReduceMotion } from "./motion";
-import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type Ui, Press, Card } from "./kit";
-import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot, type ApmTab } from "./Apm";
+import { moveDirection, recordTravel, reduced, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, useViewEnter, type Entry } from "./motion";
+import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
+import { ApmSettingsTab } from "./ApmSettings";
+import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot } from "./Apm";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
+
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
-import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, stageOf } from "./format";
+import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewSections, stageOf } from "./format";
 import { progressDetail, progressParts } from "../shared/progress";
 import { ApmBrandMark, ApmLockup } from "./brand";
-import { boardFamilies, cachedTone, columnFamily, hoverStep, isDarkSurface, MANUAL_FAMILY, mutedOn, parse, stateFamily, type Family, type Tone } from "./tint";
+import { boardFamilies, cachedTone, hoverStep, isDarkSurface, MANUAL_FAMILY, mutedOn, parse, stateFamily, type Family, type Tone } from "./tint";
 import { columnTitle, stateIcon, stateShape, type StateShape } from "./state-icon";
 import { boardSurfaces, radius, space, type } from "./tokens";
 
 type BoardView = "tasks" | "reviews" | "stats" | "apm";
+// The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
+const VIEW_ORDER: readonly string[] = ["reviews", "tasks", "stats", "apm"];
 // Plugin settings as loaded, the gh login, and a save that throws so mutations can show why it failed.
 type ConfigData = { settings: Settings; user: string | null; error: string | null; save(next: Settings): Promise<void> };
 
@@ -84,10 +87,11 @@ function useLegacyImport(state: ReturnType<typeof useSettings<typeof settingsSch
 const HighlightContext = createContext<string | null>(null);
 // The repositories in Settings order: one lane each on the boards (docs/design.md section 7).
 const ReposContext = createContext<string[]>([]);
-// Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2, issue #191).
+// Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2).
 const OpenApmContext = createContext<(repo: string, runId?: string) => void>(() => {});
 // Opens the Reviews view focused on a PR (expanding its summary) from a Tasks card's Review / Review design button.
-const FocusPrContext = createContext<{ key: string; nonce: number } | null>(null);
+// consume clears the request once the Reviews list has opened it.
+const FocusPrContext = createContext<{ focus: { key: string; nonce: number } | null; consume(): void }>({ focus: null, consume: () => {} });
 
 export function ApmScreen({ theme, layout, params, navigation }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
@@ -108,30 +112,33 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   );
   const c = ui.c;
   const [view, setView] = useState<BoardView>("reviews");
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // Settings is one view with two panes (docs/design.md 9.1): null when closed. apmRepo is the repository the APM pane shows.
+  const [panel, setPanel] = useState<{ pane: SettingsPane; apmRepo: string } | null>(null);
+  const settingsOpen = panel !== null;
+  const closeSettings = () => setPanel(null);
+  const openSettings = (pane: SettingsPane, repo?: string) => setPanel({ pane, apmRepo: repo ?? panel?.apmRepo ?? "" });
   // The compact column picked per board, kept across board switches.
   const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined, stats: undefined, apm: undefined });
   // The Stats view's window and repository, kept across view switches (docs/design.md 8.2).
   const [statsWindow, setStatsWindow] = useState<StatsWindow>(DEFAULT_WINDOW);
   const [statsRepo, setStatsRepo] = useState("");
-  // The APM panel's repository, tab and optional run to open (docs/design.md 9, issue #191), kept across view switches.
+  // The APM panel's repository, tab and optional run to open (docs/design.md 9), kept across view switches.
   const [apmRepo, setApmRepo] = useState("");
-  const [apmTab, setApmTab] = useState<ApmTab>("status");
   const [apmRun, setApmRun] = useState<{ run: string; nonce: number } | null>(null);
   const [focusPr, setFocusPr] = useState<{ key: string; nonce: number } | null>(null);
+  const focusValue = useMemo(() => ({ focus: focusPr, consume: () => setFocusPr(null) }), [focusPr]);
   const openApm = (repo: string, runId?: string) => {
     setApmRepo(repo);
-    setApmTab("status");
     setApmRun((prev) => (runId ? { run: runId, nonce: (prev?.nonce ?? 0) + 1 } : null));
     setView("apm");
-    setSettingsOpen(false);
+    closeSettings();
   };
+  const enter = useViewEnter(settingsOpen ? "settings" : view, VIEW_ORDER, reduceMotion);
   const openReview = (pr: Pr | null) => {
     setView("reviews");
-    setSettingsOpen(false);
+    closeSettings();
     if (pr) {
       const k = keyOf(pr);
-      setPicked((p) => ({ ...p, reviews: pr.column }));
       setHighlight(k);
       setFocusPr((prev) => ({ key: k, nonce: (prev?.nonce ?? 0) + 1 }));
     }
@@ -170,7 +177,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // Show a filed issue: the Tasks board, the card outlined, the list fetched again so the card is there.
   const showIssue = (repo: string, number: number) => {
     setView("tasks");
-    setSettingsOpen(false);
+    closeSettings();
     setHighlight(`${repo}#${number}`);
     void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
   };
@@ -209,18 +216,20 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         openAgent={openAgent}
         onFiled={(row) => { if (row.number) showIssue(row.repo, row.number); }}>
         <OpenRequests signal={compose} />
-        <Toolbar view={settingsOpen ? null : view} repos={repos} toReview={toReview} settings={settingsOpen} live={live}
-          onView={(v) => { setView(v); setSettingsOpen(false); }} onSettings={() => setSettingsOpen(!settingsOpen)} />
+        <Toolbar view={settingsOpen ? null : view} repos={repos} toReview={toReview} settings={settingsOpen} live={live} onOpenApm={openApm}
+          onView={(v) => { setView(v); closeSettings(); }} onSettings={() => (settingsOpen ? closeSettings() : openSettings("board", apmRepo))} />
         <HighlightContext.Provider value={highlight}>
           <LiveContext.Provider value={live}>
           <ReposContext.Provider value={repos}>
           <OpenApmContext.Provider value={openApm}>
-          <FocusPrContext.Provider value={focusPr}>
-          {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
+          <FocusPrContext.Provider value={focusValue}>
+          <Animated.View style={[{ flex: 1 }, enter]}>
+          {panel ? <SettingsView data={data} onRetry={retry} pane={panel.pane} onPane={(pane) => openSettings(pane)} apmRepo={repos.includes(panel.apmRepo) ? panel.apmRepo : repos.includes(apmRepo) ? apmRepo : repos[0]} onApmRepo={(r) => setPanel({ pane: "apm", apmRepo: r })} />
             : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
-            : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => setSettingsOpen(true)} />
-            : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} tab={apmTab} onTab={setApmTab} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} onOpenReviews={() => setView("reviews")} />
-            : <ReviewBoard q={prs} picked={picked.reviews} onPick={pick} openAgent={openAgent} />}
+            : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => openSettings("board")} />
+            : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} onSettings={(r) => openSettings("apm", r)} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} onOpenReviews={() => setView("reviews")} />
+            : <ReviewBoard q={prs} openAgent={openAgent} />}
+          </Animated.View>
           </FocusPrContext.Provider>
           </OpenApmContext.Provider>
           </ReposContext.Provider>
@@ -246,57 +255,45 @@ function OpenRequests({ signal }: { signal: { open: number; list: number; previe
   return null;
 }
 
-/* ---------- Toolbar: Reviews | Tasks | Stats on the left; requests, repo, refresh and settings on the right ---------- */
+/* ---------- Toolbar: brand and repository, then the engine, requests and settings; the view tabs on a row under it ---------- */
 
-function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number; settings: boolean; live: boolean; onView(v: BoardView): void; onSettings(): void }) {
+function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number; settings: boolean; live: boolean; onView(v: BoardView): void; onSettings(): void; onOpenApm(repo: string): void }) {
   const { c, compact } = useUi();
   const qc = useQueryClient();
   const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : "prs"];
   const fetching = useIsFetching({ queryKey: key }) > 0;
-  const segment = (v: BoardView, label: string, count?: number) => {
-    const active = p.view === v;
-    return (
-      <Press key={v} accessibilityRole="tab" aria-selected={active} onPress={() => p.onView(v)} hitSlop={compact ? 4 : { top: 4, bottom: 4 }}
-        style={{
-          height: compact ? 36 : 28, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 6,
-          borderColor: active ? c.border : "transparent", backgroundColor: active ? c.surface0 : "transparent",
-        }}>
-        <Text style={{ fontSize: 13, fontWeight: active ? "600" : "500", color: active ? c.foreground : c.foregroundMuted }}>{label}</Text>
-        {count ? <Text style={{ fontSize: 13, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{count}</Text> : null}
-      </Press>
-    );
-  };
+  const one = p.repos.length === 1 ? p.repos[0] : null;
   return (
-    <View style={{ height: compact ? 52 : 48, paddingHorizontal: compact ? 12 : 16, flexDirection: "row", alignItems: "center", gap: 8, borderBottomWidth: 1, borderColor: c.border }}>
-      <ApmBrandMark size={compact ? 26 : 28} />
-      {compact ? null : <View style={{ width: 1, height: 18, backgroundColor: c.border }} />}
-      <View accessibilityRole="tablist" style={{ flexDirection: "row", backgroundColor: c.surface2, borderRadius: 8, padding: 2 }}>
-        {segment("reviews", "Reviews", p.toReview)}
-        {segment("tasks", "Tasks")}
-        {segment("stats", "Stats")}
-        {segment("apm", "APM")}
+    <View style={{ paddingHorizontal: compact ? space[3] : space[4], borderBottomWidth: 1, borderColor: c.border }}>
+      <View style={{ minHeight: compact ? 52 : 56, flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <ApmBrandMark size={compact ? 26 : 28} />
+        {one ? (
+          <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{one}</Text>
+        ) : p.repos.length > 1 ? (
+          <Text accessibilityLabel={p.repos.join(", ")} style={{ fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{p.repos.length} repos</Text>
+        ) : null}
+        <View style={{ flex: 1 }} />
+        {p.live ? (
+          <View accessible accessibilityLabel="Live updates on" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.statusSuccess }} />
+            {compact ? null : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Live</Text>}
+          </View>
+        ) : null}
+        {/* With one repository the engine shows here, not in its lane header; several keep a chip in each lane header. */}
+        {one ? <EngineChip repo={one} dotOnly={compact} onOpen={() => p.onOpenApm(one)} /> : null}
+        <RequestsIndicator />
+        {compact ? null : <NewRequestButton />}
+        {compact ? null : (
+          <IconButton icon="RefreshCw" label="Refresh" busy={fetching} onPress={() => {
+            // Stats asks the server for a fresh read too, past its 2-minute cache.
+            if (p.view === "stats" && !p.settings) return void refreshStats(qc);
+            void qc.invalidateQueries({ queryKey: key });
+          }} />
+        )}
+        <IconButton icon="Settings" label="Settings" pressed={p.settings} onPress={p.onSettings} />
       </View>
-      <View style={{ flex: 1 }} />
-      {p.live ? (
-        <View accessible accessibilityLabel="Live updates on" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.statusSuccess }} />
-          {compact ? null : <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Live</Text>}
-        </View>
-      ) : null}
-      <RequestsIndicator />
-      {compact ? null : <NewRequestButton />}
-      {/* One repository's link sits in its lane header; several are named there, so the toolbar only counts them. */}
-      {compact || p.repos.length < 2 ? null : (
-        <Text accessibilityLabel={p.repos.join(", ")} style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{p.repos.length} repos</Text>
-      )}
-      {compact ? null : (
-        <IconButton icon="RefreshCw" label="Refresh" busy={fetching} onPress={() => {
-          // Stats asks the server for a fresh read too, past its 2-minute cache.
-          if (p.view === "stats" && !p.settings) return void refreshStats(qc);
-          void qc.invalidateQueries({ queryKey: key });
-        }} />
-      )}
-      <IconButton icon="Settings" label="Board settings" pressed={p.settings} onPress={p.onSettings} />
+      <Tabs a11y="Views" value={p.view} onChange={p.onView}
+        options={[{ value: "reviews", label: "Reviews", count: p.toReview }, { value: "tasks", label: "Tasks" }, { value: "stats", label: "Stats" }, { value: "apm", label: "APM" }]} />
     </View>
   );
 }
@@ -355,7 +352,8 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const key = ["apm", "issues"];
   const q = useIssues();
   // Columns and the blocked label come from the repositories' own workflow files, through the server.
-  const states = useMemo(() => q.data?.states ?? [], [q.data]);
+  // Until they load, the default states give the board its column headers and loading blocks.
+  const states = useMemo(() => q.data?.states ?? DEFAULT_STATES, [q.data]);
   // An issue's own repository's states fold its column and decide its moves; the union stands in until they load.
   const statesOf = (i: { repo: string }) => q.data?.repoStates[i.repo] ?? states;
   const blocked = q.data?.blocked ?? null;
@@ -370,6 +368,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const picking = q.data?.issues.find((i) => keyOf(i) === pickingKey) ?? null;
   // An issue gone from a refresh closes the sheet for good, so it does not reopen when the issue comes back.
   if (pickingKey && q.data && !picking) setPicking(null);
+  const [reveal, setReveal] = useState<{ col: string } | undefined>();
   const [detail, setDetail] = useState<string | null>(null); // key of the blocked issue whose sheet is open
   const [blocking, setBlocking] = useState<{ repo: string; number: number; from: string | null } | null>(null);
   const [alreadyRunning, setAlreadyRunning] = useState<AlreadyRunningTarget | null>(null);
@@ -407,6 +406,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
     },
     // Roll back only this card, so a second move in flight is not undone with it.
     onError: (e, v) => {
+      recordTravel(keyOf(v), directionOf(v.repo, v.to, v.from)); // the card travels back the way it came
       setState(v, v.from);
       if (!v.inDialog) toast.error(`Couldn't move #${v.number}. Moved back to ${v.from ?? "No state"}. ${msg(e)}`);
     },
@@ -432,6 +432,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
         });
         return;
       }
+      recordTravel(keyOf({ repo: v.repo, number: v.issue }), 1); // Start now moves the card on to Working
       toast.show(r.message || `Queued implementer for #${v.issue}`, { variant: "success" });
     },
     onError: (e, v) => { toast.error(`Couldn't start #${v.issue}. ${msg(e)}`); },
@@ -456,12 +457,19 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const blockedLabels = useMemo(() => q.data?.blockedLabels ?? [], [q.data]);
   const families = useMemo(() => boardFamilies(cols, blockedLabels), [cols, blockedLabels]);
   // Drag and Move offer only the steps the issue's workflow allows from its state (shared/contracts.ts canMove).
+  // Which way a move goes along the columns (null is the No state column).
+  const directionOf = (repo: string, from: string | null, to: string | null) => {
+    const own = q.data?.repoStates[repo] ?? states;
+    const at = (s: string | null) => columns.findIndex(([col]) => col === (s === null ? NONE : columnOf(s, own)));
+    return moveDirection(at(from), at(to));
+  };
   const moveTo = (k: string, to: string) => {
     setDrag(null);
     setHover(null);
     const cur = q.data?.issues.find((i) => keyOf(i) === k);
     if (!cur || !canMoveTo(cur.state, to, statesOf(cur)) || moving.includes(k)) return;
     const v = { repo: cur.repo, number: cur.number, from: cur.state };
+    recordTravel(k, directionOf(cur.repo, cur.state, to)); // where the card is now, so it can travel to its new place
     // Entering the blocked state needs a reason and what is needed, posted as a comment before the move.
     if (to === blocked) setBlocking(v);
     else mut.mutate({ ...v, to });
@@ -471,7 +479,8 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
     <RepoEnginesProvider repos={repos}>
     <AgentsProvider items={q.data?.issues ?? NO_ISSUES} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
       <Board
-        noun="issues" width={272} query={q} picked={picked} onPick={onPick}
+        noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
+        empty={<Empty title="No open issues"><NewRequestButton /></Empty>}
         cols={columns.map(([state, items]) => ({
           key: state, title: state === NONE ? "No state" : columnTitle(state), name: state === NONE ? "No state" : state, items, family: families.get(state) ?? null,
           shape: stateShape(state === NONE ? null : state, blockedLabels),
@@ -503,7 +512,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
           {/* Every column in board order; the card's state is checked, and steps the state machine forbids are disabled. */}
           {picking ? cols.map((s) => (
             <PickRow key={s} label={columnTitle(s)} current={picking.state === s} disabled={!canMoveTo(picking.state, s, statesOf(picking))}
-              onPress={() => { const k = keyOf(picking); setPicking(null); moveTo(k, s); }} />
+              onPress={() => { const k = keyOf(picking); setPicking(null); setReveal({ col: s }); moveTo(k, s); }} />
           )) : null}
       </Sheet>
       <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} setState={setState} onClose={() => setDetail(null)} />
@@ -569,7 +578,7 @@ function BlockDialog({ target, onClose, submit }: {
   );
 }
 
-// Shown when "Start now" finds an implementer run is already active for the issue (issue #228).
+// Shown when "Start now" finds an implementer run is already active for the issue.
 // Offers to jump directly to its Paseo conversation, waiting briefly if the run is still queued or starting.
 function AlreadyRunningDialog({ target, openAgent, onClose }: {
   target: AlreadyRunningTarget | null; openAgent?: (agentId: string) => void; onClose(): void;
@@ -955,42 +964,229 @@ function BlockedSheet({ issue, onClose, setState }: {
   );
 }
 
-/* ---------- Reviews: to review, revise, working, pending merge (server/logic.ts prColumn) ---------- */
+/* ---------- Reviews: a list in sections, one row per PR, and a review sheet (docs/design.md 2.3, server/logic.ts prColumn) ---------- */
 
-const PR_SHAPES: Record<Pr["column"], StateShape> = { review: "threeQuarter", revise: "dashed", working: "half", merge: "ring" };
-const PR_TITLES: Record<Pr["column"], string> = { review: "To review", revise: "Revise", working: "Working", merge: "Pending merge" };
-// The verifier's verdict on the head (its Verdict:* label), shown on code reviews in To review and Revise: a shield
-// in the status color, named for screen readers and on hover. None in a repository without verdict labels.
+// The verifier's verdict on the head (its Verdict:* label), shown on code reviews: an icon and a word in the status
+// color, so it never reads from color alone. None in a repository without verdict labels.
 const VERDICTS = {
-  pass: { icon: "ShieldCheck", color: "statusSuccess", label: "Verification passed" },
-  fail: { icon: "ShieldX", color: "statusDanger", label: "Verification failed" },
-  none: { icon: "Shield", color: "foregroundMuted", label: "No verdict" },
+  pass: { icon: "ShieldCheck", color: "statusSuccess", text: "Pass", label: "Verification passed" },
+  fail: { icon: "ShieldX", color: "statusDanger", text: "Fail", label: "Verification failed" },
+  none: { icon: "Shield", color: "foregroundMuted", text: "None", label: "No verdict" },
 } as const;
 // Code reviews only: a design review (a draft, or an accepted design still labeled PendingDesign) has no verdict.
 const verdictShown = (pr: Pr) => !pr.draft && pr.state !== "PendingDesign" && (pr.column === "review" || pr.column === "revise");
-function ReviewBoard({ q, picked, onPick, openAgent }: { q: ReturnType<typeof usePrs>; picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void }) {
+// The maintainer can act on it: any design review, and code reviews except their own PRs in a repository that does not approve them with a comment.
+const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || !!pr.selfApprove);
+
+// Wide rows: the grid the header and every row share. Compact rows drop Agent and Updated.
+const COL = { agent: 168, checks: 112, verdict: 96, updated: 52, action: 96 } as const;
+
+function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent?: (agentId: string) => void }) {
+  const { c, compact } = useUi();
   const prs = q.data?.prs ?? NO_PRS;
+  const { focus: focusPr, consume } = useContext(FocusPrContext);
+  const [sel, setSel] = useState<{ key: string; snapshot: Pr } | null>(null);
+  // The row the sheet is on, as the list has it now; the last copy seen stands in when the PR leaves the list
+  // (merged, or its repository failed to load). Then the sheet offers no action: the copy may be a stale head.
+  const listed = sel ? prs.find((p) => keyOf(p) === sel.key) ?? null : null;
+  const live = sel ? listed ?? sel.snapshot : null;
+  // Keep the last copy seen (adjusted during render, as the list changes).
+  if (listed && sel && listed !== sel.snapshot) setSel({ key: sel.key, snapshot: listed });
+  // A focus request (Review on a Tasks card) opens its PR as soon as the list has it, then is consumed so coming
+  // back to Reviews later does not open it again.
+  const target = focusPr ? prs.find((p) => keyOf(p) === focusPr.key) ?? null : null;
+  if (target && sel?.key !== keyOf(target)) setSel({ key: keyOf(target), snapshot: target });
+  useEffect(() => {
+    if (target) consume();
+  }, [target, consume]);
+  const sections = reviewSections(prs);
+  const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
+  const pad = compact ? 12 : 16;
+  let body: ReactNode;
+  if (q.isLoading) body = <View style={{ padding: pad, gap: 8 }}><Skeleton /><Skeleton h={56} /><Skeleton h={56} /></View>;
+  else if (!q.data) body = null;
+  else if (!sections.length) {
+    body = <Empty title="No pull requests" />;
+  } else {
+    body = (
+      <>
+        {compact ? null : <ReviewHeader />}
+        {sections.map((s) => <ReviewSection key={s.key} title={s.title} items={s.items} onOpen={open} openAgent={openAgent} />)}
+      </>
+    );
+  }
+  const errors = q.data?.errors ?? [];
   return (
     <AgentsProvider items={prs} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
-      <Board noun="pull requests" width={304} query={q} picked={picked} onPick={onPick}
-        cols={(Object.keys(PR_TITLES) as Pr["column"][]).map((col) => ({ key: col, title: PR_TITLES[col], family: columnFamily(col), shape: PR_SHAPES[col], items: prs.filter((p) => p.column === col) }))}
-        render={(p: Pr) => <PrCard pr={p} />} />
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: 8, paddingBottom: 24, gap: 4 }}
+        refreshControl={compact ? <RefreshControl refreshing={q.isRefetching && !q.isLoading} onRefresh={() => void q.refetch()} tintColor={c.foregroundMuted} /> : undefined}>
+        {q.error ? <LoadError what="pull requests" error={q.error} onRetry={() => void q.refetch()} /> : null}
+        {errors.map((e) => <Banner key={e.repo} text={`Couldn't load pull requests from ${e.repo}`} detail={e.message} onRetry={() => void q.refetch()} />)}
+        {body}
+      </ScrollView>
+      {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}
     </AgentsProvider>
   );
 }
 
-// To review holds the card's one action, in two steps and pinned to the head commit: Approve on a code review, or
-// Accept on a design review (marks the draft Ready for review). On your own PRs (GitHub forbids self-approval)
-// Approve posts the repository's approve comment instead.
-// A blocked PR takes the Blocked state's colors, whatever column it sits in.
-function PrCard({ pr }: { pr: Pr }) {
-  const toneFor = useTone();
-  return <ToneScope t={pr.blocked ? toneFor(stateFamily(pr.state, pr.state)) : null}><PrCardBody pr={pr} /></ToneScope>;
+function ReviewHeader() {
+  const { c } = useUi();
+  const head = (label: string, width?: number) => (
+    <Text style={{ width, flex: width ? undefined : 1, fontSize: type.caption.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{label}</Text>
+  );
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: space[3], paddingVertical: space[2], borderBottomWidth: 1, borderColor: c.border }}>
+      <View style={{ width: 16 }} />
+      {head("Pull request")}
+      {head("Agent", COL.agent)}
+      {head("Checks", COL.checks)}
+      {head("Verifier", COL.verdict)}
+      {head("Updated", COL.updated)}
+      <View style={{ width: COL.action }} />
+    </View>
+  );
 }
 
-function PrCardBody({ pr }: { pr: Pr }) {
+// A section folds on `glide` (opacity and a small slide, no height animation); its header names it with a count.
+function ReviewSection({ title, items, onOpen, openAgent }: { title: string; items: Pr[]; onOpen(pr: Pr): void; openAgent?: (agentId: string) => void }) {
+  const { c, reduceMotion } = useUi();
+  const [open, setOpen] = useState(true);
+  const enter = useEnter(open, { reduceMotion });
+  const turn = useAnimatedValue(open ? 1 : 0);
+  useEffect(() => {
+    if (reduced("translate", reduceMotion)) turn.setValue(open ? 1 : 0);
+    else springTo(turn, open ? 1 : 0, "snap");
+  }, [open, reduceMotion, turn]);
+  return (
+    <View style={{ gap: 0 }}>
+      <Press accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }} accessibilityLabel={`${open ? "Collapse" : "Expand"} ${title}, ${items.length}`}
+        onPress={() => setOpen(!open)} hitSlop={4}
+        style={{ minHeight: 40, paddingHorizontal: space[3], marginTop: space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <Animated.View style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["-90deg", "0deg"] }) }] }}>
+          <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+        </Animated.View>
+        <Text accessibilityRole="header" style={{ fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{title}</Text>
+        <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{items.length}</Text>
+      </Press>
+      {enter.mounted ? (
+        <Animated.View style={enter.style}>
+          {items.map((pr) => <ReviewRow key={keyOf(pr)} pr={pr} onOpen={() => onOpen(pr)} openAgent={openAgent} />)}
+        </Animated.View>
+      ) : null}
+    </View>
+  );
+}
+
+const CHECK_WORD = { pass: "Passed", fail: "Failed", pending: "Running" } as const;
+
+function ChecksChip({ pr }: { pr: Pr }) {
+  const { c } = useUi();
+  const check = CHECKS[pr.checks];
+  if (!check) return null;
+  return <Chip icon={check.icon} tone={c[check.color]} label={CHECK_WORD[pr.checks as keyof typeof CHECK_WORD]} />;
+}
+
+function VerdictChip({ pr }: { pr: Pr }) {
+  const { c } = useUi();
+  const v = pr.verdict && verdictShown(pr) ? VERDICTS[pr.verdict] : null;
+  if (!v) return null;
+  return <Chip icon={v.icon} tone={c[v.color]} label={v.text} />;
+}
+
+// One PR: state icon, #n and title, agent, checks, verifier, age and one action. Pressing the title opens the review sheet.
+// A blocked PR takes the Blocked state's colors, whatever section it sits in.
+function ReviewRow({ pr, onOpen, openAgent }: { pr: Pr; onOpen(): void; openAgent?: (agentId: string) => void }) {
+  const toneFor = useTone();
+  return <ToneScope t={pr.blocked ? toneFor(stateFamily(pr.state, pr.state)) : null}><ReviewRowBody pr={pr} onOpen={onOpen} openAgent={openAgent} /></ToneScope>;
+}
+
+function ReviewRowBody({ pr, onOpen, openAgent }: { pr: Pr; onOpen(): void; openAgent?: (agentId: string) => void }) {
+  const { c, compact, multi, reduceMotion } = useUi();
+  const enter = useEnter(true, { appear: true, reduceMotion });
+  const highlight = useContext(HighlightContext);
+  const liveAgentId = useLiveAgentId(pr);
+  const ref = refOf(pr, multi);
+  const stage = stageOf(pr);
+  const acting = canActOn(pr);
+  const agentOpen = !acting && pr.column !== "merge" && liveAgentId && openAgent ? () => openAgent(liveAgentId) : null;
+  const progress = pr.progress ? { line: progressParts(pr.progress, { checks: pr.checks, verdict: pr.verdict }).join(" · "), detail: progressDetail(pr.progress) } : null;
+  const icon = pr.blocked ? { name: "OctagonAlert", color: c.statusDanger }
+    : pr.column === "review" ? { name: "CircleDot", color: c.statusSuccess }
+    : pr.column === "merge" ? { name: "GitMerge", color: c.foregroundMuted }
+    : { name: "CircleDashed", color: c.statusWarning };
+  const action = acting ? (
+    <Btn kind={pr.verdict === "pass" ? "primary" : "secondary"} label="Review" a11y={`Review PR ${ref}`} onPress={onOpen} />
+  ) : agentOpen ? (
+    <Btn kind="quiet" label="Open agent" a11y={`Open the agent on PR ${ref}`} onPress={agentOpen} />
+  ) : (
+    <Btn kind="quiet" label="Open" a11y={`Open PR ${ref}`} onPress={onOpen} />
+  );
+  const flags = (
+    <>
+      {pr.manual ? <ManualBadge /> : null}
+      {stage ? <StageChip label={stage} /> : null}
+      {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
+      {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
+    </>
+  );
+  const titleBlock = (
+    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+      <Press accessibilityRole="button" accessibilityLabel={`Open review of PR ${ref}: ${pr.title}`} onPress={onOpen} hover={false}
+        title={progress?.detail || undefined}>
+        <Text numberOfLines={compact ? 2 : 1} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: type.title.fontWeight, color: c.foreground }}>
+          <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>{ref}  </Text>{pr.title}
+        </Text>
+      </Press>
+      {pr.blocked ? (
+        <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: pr.blocker ? c.foreground : c.foregroundMuted }}>{pr.blocker ? neededPreview(pr.blocker) : "No reason given"}</Text>
+      ) : progress ? (
+        <Text accessibilityLabel={`Progress: ${progress.line}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{progress.line}</Text>
+      ) : null}
+      {(pr.manual || stage || pr.mine || pr.changes) && compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{flags}</View> : null}
+    </View>
+  );
+  return (
+    <Animated.View style={[enter.style, {
+      borderBottomWidth: 1, borderColor: c.border, paddingHorizontal: space[3], paddingVertical: space[2], minHeight: compact ? 64 : 52,
+      boxShadow: highlight === keyOf(pr) ? `inset 0 0 0 2px ${c.accent}` : undefined,
+    }]}>
+      {compact ? (
+        <View style={{ gap: space[2] }}>
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2] }}>
+            <View style={{ paddingTop: 2 }}><Icon name={icon.name} size={16} color={icon.color} /></View>
+            {titleBlock}
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 24 }}>
+            <AgentRow item={pr} refText={ref} />
+            <ChecksChip pr={pr} />
+            <VerdictChip pr={pr} />
+            <View style={{ marginLeft: "auto" }}>{action}</View>
+          </View>
+        </View>
+      ) : (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+          <Icon name={icon.name} size={16} color={icon.color} />
+          <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[2] }}>
+            {titleBlock}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>{flags}</View>
+          </View>
+          <View style={{ width: COL.agent }}><AgentRow item={pr} refText={ref} /></View>
+          <View style={{ width: COL.checks, flexDirection: "row" }}><ChecksChip pr={pr} /></View>
+          <View style={{ width: COL.verdict, flexDirection: "row" }}><VerdictChip pr={pr} /></View>
+          <Text accessibilityLabel={`Updated ${age(pr.updatedAt)} ago`} style={{ width: COL.updated, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{age(pr.updatedAt)}</Text>
+          <View style={{ width: COL.action, alignItems: "flex-end" }}>{action}</View>
+        </View>
+      )}
+    </Animated.View>
+  );
+}
+
+// The review sheet holds the one action, in two steps and pinned to the head commit: Approve on a code review, or
+// Accept on a design review (marks the draft Ready for review). On your own PRs (GitHub forbids self-approval)
+// Approve posts the repository's approve comment instead. Hooks stay out here, in the component that renders the Sheet.
+function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose(): void }) {
   const selfApprove = pr.selfApprove ?? "";
-  const { c, multi } = useUi();
+  const { c, multi, reduceMotion } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
   const summarize = useRpc(prSummary);
@@ -1020,21 +1216,12 @@ function PrCardBody({ pr }: { pr: Pr }) {
   });
   const own = pr.mine;
   const design = pr.draft;
-  const [expanded, setExpanded] = useState(false);
   const [confirmSha, setConfirmSha] = useState<string | null>(null);
-  const canAct = pr.column === "review" && (design || !own || !!selfApprove);
-  const confirming = canAct && confirmSha !== null;
-  const highlight = useContext(HighlightContext);
-  const focusPr = useContext(FocusPrContext);
-  // Expand only when a focus request for this PR arrives (adjusted during render when its nonce changes).
-  const focusNonce = focusPr && focusPr.key === keyOf(pr) ? focusPr.nonce : null;
-  const [seenFocus, setSeenFocus] = useState<number | null>(null);
-  if (focusNonce !== seenFocus) {
-    setSeenFocus(focusNonce);
-    if (focusNonce !== null) setExpanded(true);
-  }
-  const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), enabled: expanded });
-  const agents = usePrAgents(pr.repo, pr.number, expanded);
+  // Set once the action went through: the sheet shows a settled check for a moment, then closes.
+  const [done, setDone] = useState<string | null>(null);
+  // A PR that dropped out of the list is shown as last seen, without an action: its head may have moved or it may be merged.
+  const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }) });
+  const agents = usePrAgents(pr.repo, pr.number, true);
   const sha = sum.data?.headSha ?? pr.headSha;
   const activeSha = confirmSha ?? sha;
   // The action and commit are fixed when confirmed, so Retry repeats exactly that: after the refetch an accepted
@@ -1043,14 +1230,18 @@ function PrCardBody({ pr }: { pr: Pr }) {
   const mut = useMutation({
     mutationKey: actKey,
     mutationFn: ({ kind, headSha }: PrAct) => ({ accept, own: approveOwn, approve })[kind]({ repo: pr.repo, number: pr.number, headSha }),
-    // The card shows the result at once and keeps showing it until the server does; a refusal drops it (client/prAction.ts).
+    // The list shows the result at once and keeps showing it until the server does; a refusal drops it (client/prAction.ts).
     onMutate: ({ kind, headSha }: PrAct) => applied.add({ ...pr, headSha }, kind),
-    onSuccess: (_, { kind }) => toast.show(kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`, { variant: "success" }),
+    onSuccess: (_, { kind }) => {
+      const text = kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`;
+      toast.show(text, { variant: "success" });
+      setDone(text);
+    },
     onError: (e) => {
       applied.drop(pr);
       if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
     },
-    // The refetch brings the server's view; the card keeps showing the action until that view has caught up.
+    // The refetch brings the server's view; the list keeps showing the action until that view has caught up.
     onSettled: () => { setConfirmSha(null); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
   });
   // The failed action's error is read from the mutation cache, not from `mut`: the card moves columns while the action
@@ -1065,109 +1256,117 @@ function PrCardBody({ pr }: { pr: Pr }) {
   const pending = last?.status === "pending";
   // A card no longer in To review cannot retry: the refetch already moved it, so the error is not offered there.
   const failed = pr.column === "review" && last?.status === "error" && last.error && last.variables && (isStale(last.error) || last.variables.headSha === pr.headSha) ? { error: last.error, variables: last.variables } : null;
+  // While the action runs the list already shows the PR as merging or ready, so the button stays for the "…ing" label.
+  const canAct = (canActOn(pr) || pending) && listed;
+  const confirming = canAct && confirmSha !== null;
   const confirm = approvalConfirmation(pr, activeSha);
   useEffect(() => {
     if (!confirming || confirm.warning || pending) return;
     const t = setTimeout(() => setConfirmSha(null), 5000);
     return () => clearTimeout(t);
   }, [confirming, confirm.warning, pending]);
-  const check = CHECKS[pr.checks];
   const stale = failed && isStale(failed.error);
-  const stage = stageOf(pr);
-  const progress = pr.progress ? { line: progressParts(pr.progress, { checks: pr.checks, verdict: pr.verdict }).join(" · "), detail: progressDetail(pr.progress) } : null;
   const verb = design ? "Accept" : "Approve";
-  // The state pill is left out where the column already says it: PendingReview or PendingDesign in To review, and
-  // Pending merge. A PR in To review on a passing verdict while still labeled Working shows that label, and a PR in
-  // Revise shows whether it still waits on review or an agent is already revising it.
+  // The state pill is left out where the section already says it: PendingReview or PendingDesign in Waits on you, and
+  // Merging. A PR in Waits on you on a passing verdict while still labeled Working shows that label, and a PR in
+  // Agents revising shows whether it still waits on review or an agent is already revising it.
   const pill = pr.column === "working" || pr.column === "revise" || (pr.column === "review" && pr.state !== "PendingReview" && pr.state !== "PendingDesign") ? pr.state : null;
-  // The pill takes its own state's tone, not the column's: a revised PR in To review still reads as Working.
+  // The pill takes its own state's tone, not the section's: a revised PR in Waits on you still reads as Working.
   const pillTone = toneFor(stateFamily(pill, pr.blocked ? pill : null));
-  const verdict = pr.verdict && verdictShown(pr) ? VERDICTS[pr.verdict] : null;
+  const stage = stageOf(pr);
+  // The confirm grows from the pressed button on `glide`: its notice enters with it, and the sheet settles on a check after success.
+  const noticeShown = confirming && confirm.warning;
+  const notice = useEnter(noticeShown, { reduceMotion });
+  const settle = useAnimatedValue(0);
+  useEffect(() => {
+    if (done === null) return;
+    if (reduced("scale", reduceMotion)) settle.setValue(1);
+    else springTo(settle, 1, "pop");
+    const t = setTimeout(onClose, reduceMotion ? 300 : 800);
+    return () => clearTimeout(t);
+  }, [done]); // eslint-disable-line react-hooks/exhaustive-deps -- runs once, when the action succeeded
+  const facts: { label: string; value: ReactNode }[] = [
+    { label: "Checks", value: <ChecksChip pr={pr} /> },
+    ...(verdictShown(pr) ? [{ label: "Verifier", value: <VerdictChip pr={pr} /> }] : []),
+    ...(sum.data ? [{ label: "Changes", value: <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{sum.data.stats}</Text> }] : []),
+  ];
 
   return (
-    <Card board outlined={highlight === keyOf(pr)}>
-      <TitleLink title={pr.title} url={pr.url} label={`Open PR ${refOf(pr, multi)}`} />
-      <Meta label={`${refOf(pr, multi)} by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>#{pr.number} · {pr.author} · {age(pr.updatedAt)}</Meta>
-      {pr.manual || stage || verdict || pr.mine || pill || check ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          {pr.manual ? <ManualBadge /> : null}
-          {stage ? <StageChip label={stage} /> : null}
-          {verdict ? (
-            // @ts-expect-error title is react-native-web's hover tooltip (as in Agents.tsx)
-            <View accessibilityRole="image" accessibilityLabel={verdict.label} title={verdict.label}>
-              <Icon name={verdict.icon} size={16} color={c[verdict.color]} />
-            </View>
-          ) : null}
-          {pr.mine ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
-          {pr.column === "review" && pr.changes ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
-          {pill ? (
-            <View style={{ backgroundColor: pillTone?.chip ?? c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
-              <Text style={{ fontSize: 12, fontWeight: "500", lineHeight: 20, color: pillTone?.muted ?? c.foregroundMuted }}>{pill}</Text>
-            </View>
-          ) : null}
-          {check ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <Icon name={check.icon} size={14} color={c[check.color]} />
-              <Text style={{ fontSize: 12, fontWeight: "500", color: c[check.color] }}>{check.text}</Text>
-            </View>
-          ) : null}
+    <Sheet title={`${pr.title} ${refOf(pr, multi)}`} open onOpenChange={(o) => { if (!o && !pending) onClose(); }} contentContainerStyle={{ gap: space[4] }}>
+      {done !== null ? (
+        <View accessibilityRole="alert" style={{ alignItems: "center", gap: space[2], paddingVertical: space[6] }}>
+          <Animated.View style={{ transform: [{ scale: settle }], opacity: settle }}>
+            <Icon name="CircleCheck" size={40} color={c.statusSuccess} />
+          </Animated.View>
+          <Text style={{ fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: c.foreground }}>{done}</Text>
         </View>
-      ) : null}
-      {progress ? (
-        // @ts-expect-error title is react-native-web's hover tooltip (as in Agents.tsx)
-        <Text accessibilityLabel={`Progress: ${progress.line}`} title={progress.detail || undefined} numberOfLines={2} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted }}>
-          {progress.line}
-        </Text>
-      ) : null}
-      {pr.blocked ? (
-        <Text numberOfLines={2} style={{ fontSize: 13, lineHeight: 18, color: pr.blocker ? c.foreground : c.foregroundMuted }}>
-          {pr.blocker ? neededPreview(pr.blocker) : "No reason given"}
-        </Text>
-      ) : null}
-      {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale ? undefined : () => mut.mutate(failed.variables)} /> : null}
-      {confirming && confirm.warning ? (
-        <View accessibilityRole="alert" style={{ backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
-            <Text style={{ flex: 1, fontSize: 12, fontWeight: "600", color: c.statusWarning }}>{confirm.notice}</Text>
+      ) : (
+        <>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
+            <AgentRow item={pr} refText={refOf(pr, multi)} />
+            <Meta label={`by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>{pr.author} · {age(pr.updatedAt)}</Meta>
+            {pr.manual ? <ManualBadge /> : null}
+            {stage ? <StageChip label={stage} /> : null}
+            {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
+            {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
+            {pill ? (
+              <View style={{ backgroundColor: pillTone?.chip ?? c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
+                <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", lineHeight: 20, color: pillTone?.muted ?? c.foregroundMuted }}>{pill}</Text>
+              </View>
+            ) : null}
           </View>
-          <Text style={{ fontSize: 12, color: c.foregroundMuted }}>
-            {confirm.comment ? <>Comments <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.comment}</Text> on commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>
-              : <>Commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>}
-          </Text>
-        </View>
-      ) : null}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-        <AgentRow item={pr} refText={refOf(pr, multi)} />
-        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 8, marginLeft: "auto" }}>
-          {pending || confirming ? null : (
-            <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
-              label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
-              a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
-              onPress={() => manualMut.mutate(!pr.manual)} />
-          )}
-          {pending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
-            : <Btn kind="quiet" label="Summary" a11y={`Summary of PR #${pr.number}`} iconRight={expanded ? "ChevronUp" : "ChevronDown"} expanded={expanded} onPress={() => setExpanded(!expanded)} />}
-          {canAct ? (
-            <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending}
-              a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
-              label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[last!.variables!.kind]
-                : confirming ? (confirm.warning ? confirm.confirmLabel
-                  : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
-                  : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
-                : verb}
-              onPress={() => { if (confirmSha !== null) mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); else { clearActErrors(qc, actKey); setConfirmSha(sha); } }} />
+          {pr.blocked ? (
+            <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: pr.blocker ? c.foreground : c.foregroundMuted }}>
+              {pr.blocker ? neededPreview(pr.blocker) : "No reason given"}
+            </Text>
           ) : null}
-        </View>
-      </View>
-      {expanded ? (
-        <View style={{ borderTopWidth: 1, borderColor: c.border, paddingTop: 12, gap: 12 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4], padding: space[3], borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
+            {facts.map((f) => (
+              <View key={f.label} style={{ gap: 4, alignItems: "flex-start" }}>
+                <Text style={{ fontSize: type.caption.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{f.label}</Text>
+                {f.value}
+              </View>
+            ))}
+          </View>
           {sum.data ? <Summary pr={pr} data={sum.data} agents={<PrAgents data={agents.data} />} />
             : sum.error ? <InlineError text="Couldn't load summary" onRetry={() => void sum.refetch()} />
-            : <View style={{ gap: 8 }}><Bar width="60%" /><Bar width="85%" /></View>}
-        </View>
-      ) : null}
-    </Card>
+            : <View style={{ gap: 8 }}><Skeleton h={56} /><Skeleton h={56} /></View>}
+          {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale ? undefined : () => mut.mutate(failed.variables)} /> : null}
+          {notice.mounted && confirm.warning ? (
+            <Animated.View accessibilityRole="alert" style={[notice.style, { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.control, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }]}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
+                <Text style={{ flex: 1, fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusWarning }}>{confirm.notice}</Text>
+              </View>
+              <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>
+                {confirm.comment ? <>Comments <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.comment}</Text> on commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>
+                  : <>Commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>}
+              </Text>
+            </Animated.View>
+          ) : null}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: space[2] }}>
+            {pending || confirming ? null : (
+              <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
+                label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
+                a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
+                onPress={() => manualMut.mutate(!pr.manual)} />
+            )}
+            {pending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
+              : <Btn kind="secondary" icon="ExternalLink" label="Open on GitHub" a11y={`Open PR #${pr.number} on GitHub`} onPress={() => open(pr.url)} />}
+            {canAct ? (
+              <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending}
+                a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
+                label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[last!.variables!.kind]
+                  : confirming ? (confirm.warning ? confirm.confirmLabel
+                    : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
+                    : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
+                  : verb}
+                onPress={() => { if (confirmSha !== null) mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); else { clearActErrors(qc, actKey); setConfirmSha(sha); } }} />
+            ) : null}
+          </View>
+        </>
+      )}
+    </Sheet>
   );
 }
 
@@ -1213,10 +1412,6 @@ function Summary({ pr, data, agents }: { pr: Pr; data: SummaryData; agents?: Rea
         </Section>
       ) : null}
       {agents}
-      <Pressable accessibilityRole="link" onPress={() => open(pr.url)} style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: 24 }}>
-        <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Open on GitHub</Text>
-        <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
-      </Pressable>
     </>
   );
 }
@@ -1255,8 +1450,14 @@ function useSaveSettings(data: ConfigData) {
   };
 }
 
+// The entrance plays on the first visit of an app session only.
+let onboardingSeen = false;
+
 function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
-  const { c, compact } = useUi();
+  const { c, compact, reduceMotion } = useUi();
+  const [first] = useState(() => !onboardingSeen);
+  useEffect(() => { onboardingSeen = true; }, []);
+  const enter = useEnter(true, { appear: first, reduceMotion });
   const toast = useToast();
   const qc = useQueryClient();
   const save = useSaveSettings(data);
@@ -1276,7 +1477,7 @@ function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
   };
   return (
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: compact ? 48 : 96, paddingHorizontal: 16, paddingBottom: 24 }}>
-      <View style={{ width: "100%", maxWidth: 420, alignSelf: "center", gap: 16 }}>
+      <Animated.View style={[enter.style, { width: "100%", maxWidth: 420, alignSelf: "center", gap: 16 }]}>
         <ApmLockup width={168} />
         <Text accessibilityRole="header" style={{ fontSize: 20, fontWeight: "600", color: c.foreground }}>Choose a repository</Text>
         <View style={{ gap: 8 }}>
@@ -1286,8 +1487,8 @@ function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
         <Btn kind="accent" label={mut.isPending ? "Connecting…" : "Connect"} a11y="Connect repository" full disabled={!data.user || mut.isPending} onPress={connect} />
         {data.user ? <Identity user={data.user} />
           : data.error ? <Banner text={data.error} onRetry={onRetry} />
-          : <GhBanner toast={toast} />}
-      </View>
+          : <GhBanner toast={toast} onRetry={onRetry} />}
+      </Animated.View>
     </ScrollView>
   );
 }
@@ -1308,22 +1509,64 @@ const CHECKOUT_ERROR = "Check the checkout paths under Agent statistics";
 type Field = (typeof FIELDS)[number];
 type WebhookField = (typeof WEBHOOK_FIELDS)[number];
 type WebhookErrors = Partial<Record<WebhookField, string>>;
+type SettingsPane = "board" | "apm";
+
+// Settings (docs/design.md 9.1): one view, two panes. Board is the plugin's own settings, saved together; APM is the run
+// settings of one repository, saved per profile (ApmSettingsTab).
+function SettingsView({ data, onRetry, pane, onPane, apmRepo, onApmRepo }: { data: ConfigData; onRetry(): void; pane: SettingsPane; onPane(p: SettingsPane): void; apmRepo: string; onApmRepo(r: string): void }) {
+  const { c, compact } = useUi();
+  const toast = useToast();
+  const [picking, setPicking] = useState(false);
+  const repos = data.settings.repos;
+  const pad = compact ? space[3] : space[6];
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={{ width: "100%", maxWidth: 760 + pad * 2, alignSelf: "center", paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[2], gap: space[3] }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+          <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>Settings</Text>
+          <View style={{ width: compact ? 180 : 200 }}>
+            <Segmented a11y="Settings pane" value={pane} onChange={onPane} options={[{ value: "board", label: "Board" }, { value: "apm", label: "APM" }]} />
+          </View>
+        </View>
+        {pane === "apm" && repos.length > 1 ? (
+          <Press accessibilityRole="button" accessibilityLabel={`Repository: ${apmRepo}. Change`} onPress={() => setPicking(true)}
+            style={{ alignSelf: "flex-start", minHeight: compact ? 44 : 32, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text numberOfLines={1} style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{apmRepo}</Text>
+            <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+          </Press>
+        ) : null}
+      </View>
+      {/* Both panes stay mounted: switching panes must not drop an unsaved draft. */}
+      <View style={{ flex: 1, display: pane === "board" ? "flex" : "none" }}><BoardSettings data={data} onRetry={onRetry} pad={pad} /></View>
+      <View style={{ flex: 1, display: pane === "apm" ? "flex" : "none" }}><ApmSettingsTab key={apmRepo} repo={apmRepo} toast={toast} /></View>
+      <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: 8 }}>
+        {repos.map((r) => <PickRow key={r} label={r} current={r === apmRepo} onPress={() => { setPicking(false); onApmRepo(r); }} />)}
+      </Sheet>
+    </View>
+  );
+}
 
 // Plugin settings only. Workflow rules are each repository's shared .github/apm.example.yml, shown read-only below them.
-function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): void; onDone(): void }) {
-  const { c, compact } = useUi();
+// Save is off until something differs from what is saved; it shows Saving, then Saved, and the pane stays open.
+function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): void; pad: number }) {
+  const { c } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
   const save = useSaveSettings(data);
-  const form = useRef({ ghUser: data.settings.ghUser, ghPath: data.settings.ghPath });
+  const [ghUser, setGhUser] = useState(data.settings.ghUser);
+  const [ghPath, setGhPath] = useState(data.settings.ghPath);
   const [repos, setRepos] = useState(data.settings.repos);
   const [requests, setRequests] = useState(data.settings.requests);
   const [webhook, setWebhook] = useState(data.settings.webhook);
   const [checkouts, setCheckouts] = useState(data.settings.statsCheckouts);
+  // Bumped by Discard: the text fields are uncontrolled, so a new key shows the saved values again.
+  const [gen, setGen] = useState(0);
   const [checkoutErrors, setCheckoutErrors] = useState<Record<string, string>>({});
   const checkPaths = useRpc(checkCheckouts);
   const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>({});
   const [webhookErrors, setWebhookErrors] = useState<WebhookErrors>({});
+  const draft = { repos, ghUser, ghPath, requests, webhook, statsCheckouts: checkouts };
+  const dirty = boardSettingsDirty(data.settings, draft);
   const mut = useMutation({
     // Checkout paths for agent statistics are checked first, like repositories (docs/design.md 8.6).
     mutationFn: async (next: Settings) => {
@@ -1333,18 +1576,27 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
       await save(next);
     },
     onSuccess: async (_, saved) => {
+      // Saving normalizes (trimmed webhook text, no checkout paths of removed repositories, no duplicate repositories): show
+      // what was stored, so the form is clean again and Save reads Saved.
+      setGhUser(saved.ghUser);
+      setGhPath(saved.ghPath);
+      setRepos(saved.repos);
+      setRequests(saved.requests);
+      setWebhook(saved.webhook);
+      setCheckouts(saved.statsCheckouts);
+      setGen((g) => g + 1);
       // A new repository must not show the old one's cards while it loads: reset boards to their loading state.
       if (saved.repos.join() !== data.settings.repos.join()) {
         await Promise.all(["issues", "prs", "summary", "workflows", "stats"].map((k) => qc.resetQueries({ queryKey: ["apm", k] })));
       }
       await qc.invalidateQueries({ queryKey: ["apm"] });
       toast.show("Settings saved", { variant: "success" });
-      onDone();
     },
     onError: (e) => setErrors(msg(e).includes("Repository not found") ? { repos: msg(e) } : { other: msg(e) }),
   });
+  const saved = mut.isSuccess && !dirty;
   const submit = () => {
-    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ...form.current, requests, webhook, statsCheckouts: cleanCheckouts(checkouts, repos) });
+    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ghUser, ghPath, requests, webhook, statsCheckouts: cleanCheckouts(checkouts, repos) });
     if (!parsed.success) {
       const next: typeof errors = {};
       const nextWebhook: WebhookErrors = {};
@@ -1365,50 +1617,63 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
     setWebhookErrors({});
     mut.mutate(parsed.data);
   };
-  const input = (k: "ghUser" | "ghPath", label: string, placeholder: string) => (
-    <SettingsInput label={label} initialValue={data.settings[k]} error={errors[k]} placeholder={placeholder}
-      onChangeText={(v) => { form.current = { ...form.current, [k]: v }; }} />
-  );
+  const discard = () => {
+    setGhUser(data.settings.ghUser);
+    setGhPath(data.settings.ghPath);
+    setRepos(data.settings.repos);
+    setRequests(data.settings.requests);
+    setWebhook(data.settings.webhook);
+    setCheckouts(data.settings.statsCheckouts);
+    setCheckoutErrors({});
+    setErrors({});
+    setWebhookErrors({});
+    setGen((g) => g + 1);
+    mut.reset();
+  };
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: compact ? 12 : 16, paddingBottom: 24 }}>
-      <View style={{ width: "100%", maxWidth: 600, alignSelf: "center", gap: 24 }}>
-        {data.error ? <Banner text={data.error} onRetry={onRetry} /> : !data.user ? <GhBanner toast={toast} /> : null}
-        <SettingsSection title="GitHub">
-          <SettingsCard>
-            <SettingsRow label="Repositories" error={errors.repos}>
+    <View style={{ flex: 1 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
+        <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
+          {data.error ? <Banner text={data.error} onRetry={onRetry} /> : !data.user ? <GhBanner toast={toast} onRetry={onRetry} /> : null}
+          <SettingGroup title="GitHub">
+            <SettingRow label="Repositories" error={errors.repos}>
               <RepoField value={repos} invalid={!!errors.repos} onChange={setRepos} />
-            </SettingsRow>
-            <SettingsRow label="Signed in as">
+            </SettingRow>
+            <SettingRow label="Signed in as">
               {data.user ? (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
                   <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.statusSuccess }} />
-                  <Text style={{ fontSize: 13, color: c.foreground }}>{data.user}</Text>
+                  <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{data.user}</Text>
                 </View>
-              ) : <Text style={{ fontSize: 13, color: c.foregroundMuted }}>Not signed in</Text>}
-            </SettingsRow>
-            {input("ghUser", "Account", "Active gh account")}
-            {input("ghPath", "gh path", "gh")}
-          </SettingsCard>
-        </SettingsSection>
-        <RequestSettings value={requests} onChange={setRequests} />
-        <WebhookSettings value={webhook} saved={data.settings.webhook} repos={data.settings.repos} errors={webhookErrors} onChange={setWebhook} />
-        <StatsSettings repos={repos} value={checkouts} errors={checkoutErrors} onChange={(v) => { setCheckouts(v); setCheckoutErrors({}); }} />
-        <View style={{ gap: 8 }}>
-          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-            <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={onDone} />
-            <Btn kind="accent" label={mut.isPending ? "Saving…" : "Save"} a11y="Save settings" disabled={mut.isPending} onPress={submit} />
-          </View>
-          {errors.other ? <InlineError text={errors.other} /> : null}
+              ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Not signed in</Text>}
+            </SettingRow>
+            <SettingRow label="Account" error={errors.ghUser}>
+              <SettingInput label="Account" value={ghUser} resetKey={gen} placeholder="Active gh account" invalid={!!errors.ghUser} onChangeText={setGhUser} />
+            </SettingRow>
+            <SettingRow label="gh path" error={errors.ghPath}>
+              <SettingInput label="gh path" value={ghPath} resetKey={gen} placeholder="gh" invalid={!!errors.ghPath} onChangeText={setGhPath} />
+            </SettingRow>
+          </SettingGroup>
+          <RequestSettings value={requests} onChange={setRequests} />
+          <WebhookSettings value={webhook} saved={data.settings.webhook} repos={data.settings.repos} errors={webhookErrors} gen={gen} onChange={setWebhook} />
+          <StatsSettings repos={repos} value={checkouts} errors={checkoutErrors} gen={gen} onChange={(v) => { setCheckouts(v); setCheckoutErrors({}); }} />
+          <Workflows />
         </View>
-        <Workflows />
+      </ScrollView>
+      <View style={{ borderTopWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: pad, paddingVertical: space[3] }}>
+        <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: space[2] }}>
+          <View style={{ flex: 1, minWidth: 0 }}>{errors.other ? <InlineError text={errors.other} /> : null}</View>
+          <Btn kind="quiet" label="Discard" a11y="Discard the changes" disabled={!dirty || mut.isPending} onPress={discard} />
+          <Btn kind="accent" label={mut.isPending ? "Saving" : saved ? "Saved" : "Save"} icon={mut.isPending ? undefined : saved ? "Check" : undefined} a11y="Save settings" disabled={!dirty || mut.isPending} onPress={submit} />
+        </View>
       </View>
-    </ScrollView>
+    </View>
   );
 }
 
 // GitHub webhooks: where the listener on this host binds, the signing secret, and whether GitHub has reached it.
-function WebhookSettings({ value, saved, repos, errors, onChange }: {
-  value: Settings["webhook"]; saved: Settings["webhook"]; repos: string[]; errors: WebhookErrors; onChange(v: Settings["webhook"]): void;
+function WebhookSettings({ value, saved, repos, errors, gen, onChange }: {
+  value: Settings["webhook"]; saved: Settings["webhook"]; repos: string[]; errors: WebhookErrors; gen: number; onChange(v: Settings["webhook"]): void;
 }) {
   const { c } = useUi();
   const toast = useToast();
@@ -1418,55 +1683,67 @@ function WebhookSettings({ value, saved, repos, errors, onChange }: {
   const s = q.data;
   // Bumped by Generate: the inputs are uncontrolled, so a new key remounts the Secret field with the new value.
   const [nonce, setNonce] = useState(0);
+  // Replacing a saved secret breaks the GitHub webhook that still signs with the old one (its deliveries get 401): ask once, in place.
+  const [sure, setSure] = useState(false);
   const fresh = (patch: Partial<Settings["webhook"]>) => onChange({ ...value, ...patch });
   const copy = (text: string) => void copyText(text).then(() => toast.show("Copied"), () => toast.error("Couldn't copy"));
   const generate = useMutation({
     mutationFn: () => newSecret({}),
-    onSuccess: ({ secret }) => { fresh({ secret }); setNonce((n) => n + 1); },
+    onSuccess: ({ secret }) => { fresh({ secret }); setNonce((n) => n + 1); setSure(false); },
     onError: (e) => toast.error(`Couldn't generate a secret. ${msg(e)}`),
   });
   const dirty = webhookDirty(saved, value);
   const state = !s ? "…" : s.error ? s.error : s.listening ? `Listening on ${s.address}` : "Not listening";
   const noSetup = !saved.publicUrl ? "Set and save the public URL first" : !saved.secret ? "Set and save a secret first" : dirty ? "Save your changes first" : null;
+  const key = `${gen}:${nonce}`;
+  const note = (t: string) => <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{t}</Text>;
   return (
-    <SettingsSection title="Webhook">
-      <SettingsCard>
-        <SettingsRow label="Live updates" hint="Listens on this host for GitHub webhooks, so the boards refresh at once instead of every minute. Point GitHub (or your reverse proxy) at the address below; polling stays as a fallback. Saved settings apply within seconds.">
-          <Btn kind={value.enabled ? "accent" : "secondary"} label={value.enabled ? "On" : "Off"} a11y="Toggle the webhook listener" onPress={() => fresh({ enabled: !value.enabled })} />
-        </SettingsRow>
-        <SettingsInput label="Listen address" initialValue={value.host} error={errors.host} placeholder="127.0.0.1" hint="127.0.0.1 accepts this machine only. Use this machine's private network address or 0.0.0.0 when a proxy on another machine forwards here."
-          onChangeText={(v) => fresh({ host: v })} />
-        <SettingsInput label="Port" initialValue={String(value.port)} error={errors.port} placeholder="8787" onChangeText={(v) => fresh({ port: Number(v) || 0 })} />
-        <SettingsInput label="Path" initialValue={value.path} error={errors.path} placeholder="/apm/webhook" onChangeText={(v) => fresh({ path: v })} />
-        <SettingsInput label="Public URL" initialValue={value.publicUrl} error={errors.publicUrl} placeholder="https://proxy.example.com/apm/webhook" hint="The address GitHub posts to (your reverse proxy or tunnel). Only used to build the setup command below."
-          onChangeText={(v) => fresh({ publicUrl: v })} />
-        <SettingsInput key={nonce} label="Secret" initialValue={value.secret} error={errors.secret} secureTextEntry placeholder="The same secret you give GitHub" hint="Stored in Paseo's settings on this host. Every delivery must be signed with it."
-          onChangeText={(v) => fresh({ secret: v })} />
-        <SettingsRow label="Secret actions" hint={saved.secret ? "A new secret replaces the saved one: change the secret of the existing GitHub webhook too, or its deliveries get 401." : undefined}>
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <Btn kind="secondary" label={generate.isPending ? "Generating…" : "Generate"} a11y="Generate a new secret" disabled={generate.isPending} onPress={() => generate.mutate()} />
-            <Btn kind="secondary" label="Copy" a11y="Copy the secret" disabled={!value.secret} onPress={() => copy(value.secret)} />
-          </View>
-        </SettingsRow>
-        <SettingsRow label="Notifications" hint="Push a notification when a PR is ready for your approval, a PR is merged, or an issue is blocked. Needs live updates.">
-          <Btn kind={value.notify ? "accent" : "secondary"} label={value.notify ? "On" : "Off"} a11y="Toggle webhook notifications" onPress={() => fresh({ notify: !value.notify })} />
-        </SettingsRow>
-        <SettingsRow label="Status"><Text style={{ flexShrink: 1, fontSize: 13, color: s?.error ? c.statusDanger : c.foregroundMuted }}>{state}</Text></SettingsRow>
-        {dirty ? <SettingsRow label="Unsaved changes"><Text style={{ flexShrink: 1, fontSize: 13, color: c.foregroundMuted }}>Unsaved changes — tap Save below to apply</Text></SettingsRow> : null}
-        {s?.listening ? repos.map((repo) => {
-          const last = s.repos.find((r) => r.repo === repo)?.lastDelivery ?? null;
-          return (
-            <SettingsRow key={repo} label={repo} hint={noSetup ?? "The command contains the secret."}>
-              <View style={{ flexShrink: 1, alignItems: "flex-end", gap: 6 }}>
-                <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{last ? `Live · last delivery ${age(new Date(last).toISOString())} ago` : "No delivery yet"}</Text>
-                <Btn kind="secondary" label="Copy setup command" a11y={`Copy the GitHub webhook setup command for ${repo}`} disabled={!!noSetup}
-                  onPress={() => copy(webhookSetupCommand(repo, saved.publicUrl, saved.secret))} />
-              </View>
-            </SettingsRow>
-          );
-        }) : null}
-      </SettingsCard>
-    </SettingsSection>
+    <SettingGroup title="Live updates">
+      <SettingRow label="Live updates" inline>
+        <Switch label="Live updates" value={value.enabled} onValueChange={(v) => fresh({ enabled: v })} />
+      </SettingRow>
+      <SettingRow label="Listen address" error={errors.host}>
+        <SettingInput label="Listen address" value={value.host} resetKey={gen} placeholder="127.0.0.1" invalid={!!errors.host} onChangeText={(v) => fresh({ host: v })} />
+      </SettingRow>
+      <SettingRow label="Port" error={errors.port}>
+        <SettingInput label="Port" value={String(value.port)} resetKey={gen} placeholder="8787" invalid={!!errors.port} onChangeText={(v) => fresh({ port: Number(v) || 0 })} />
+      </SettingRow>
+      <SettingRow label="Path" error={errors.path}>
+        <SettingInput label="Path" value={value.path} resetKey={gen} placeholder="/apm/webhook" invalid={!!errors.path} onChangeText={(v) => fresh({ path: v })} />
+      </SettingRow>
+      <SettingRow label="Public URL" error={errors.publicUrl}>
+        <SettingInput label="Public URL" value={value.publicUrl} resetKey={gen} placeholder="https://proxy.example.com/apm/webhook" invalid={!!errors.publicUrl} onChangeText={(v) => fresh({ publicUrl: v })} />
+      </SettingRow>
+      <SettingRow label="Secret" error={errors.secret}>
+        <SettingInput label="Secret" value={value.secret} resetKey={key} secure placeholder="The same secret you give GitHub" invalid={!!errors.secret} onChangeText={(v) => fresh({ secret: v })} />
+      </SettingRow>
+      <SettingRow label="Secret actions" note={sure ? note("Change the secret of the existing GitHub webhook too, or its deliveries get 401.") : null}>
+        <View style={{ flexDirection: "row", gap: space[2] }}>
+          <Btn kind={sure ? "warning" : "secondary"} label={generate.isPending ? "Generating…" : sure ? "Replace secret" : "Generate"} a11y={sure ? "Replace the saved secret with a new one" : "Generate a new secret"} disabled={generate.isPending}
+            onPress={() => { if (saved.secret && !sure) return setSure(true); generate.mutate(); }} />
+          {sure ? <Btn kind="quiet" label="Cancel" a11y="Keep the saved secret" onPress={() => setSure(false)} /> : null}
+          <Btn kind="secondary" label="Copy" a11y="Copy the secret" disabled={!value.secret} onPress={() => copy(value.secret)} />
+        </View>
+      </SettingRow>
+      <SettingRow label="Notifications" inline>
+        <Switch label="Webhook notifications" value={value.notify} onValueChange={(v) => fresh({ notify: v })} />
+      </SettingRow>
+      <SettingRow label="Status">
+        <Text style={{ flexShrink: 1, fontSize: type.body.fontSize, color: s?.error ? c.statusDanger : c.foregroundMuted }}>{state}</Text>
+      </SettingRow>
+      {s?.listening ? repos.map((repo) => {
+        const last = s.repos.find((r) => r.repo === repo)?.lastDelivery ?? null;
+        return (
+          <SettingRow key={repo} label={repo} note={noSetup ? note(noSetup) : null}>
+            <View style={{ alignItems: "flex-start", gap: 6 }}>
+              <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{last ? `Live · last delivery ${age(new Date(last).toISOString())} ago` : "No delivery yet"}</Text>
+              <Btn kind="secondary" label="Copy setup command" a11y={`Copy the GitHub webhook setup command for ${repo}`} disabled={!!noSetup}
+                onPress={() => copy(webhookSetupCommand(repo, saved.publicUrl, saved.secret))} />
+            </View>
+          </SettingRow>
+        );
+      }) : null}
+    </SettingGroup>
   );
 }
 
@@ -1480,18 +1757,17 @@ function RequestSettings({ value, onChange }: { value: Settings["requests"]; onC
   const shown = value.provider || q.data?.current || "";
   const label = (id: string) => providers.find((x) => x.id === id)?.label ?? id;
   const modelLabel = value.model ? q.data?.models.find((m) => m.id === value.model)?.label ?? value.model : "Provider default";
-  const text = (t: string, muted?: boolean) => <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, color: muted ? c.foregroundMuted : c.foreground }}>{t}</Text>;
+  const text = (t: string, muted?: boolean) => <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.body.fontSize, color: muted ? c.foregroundMuted : c.foreground }}>{t}</Text>;
   return (
-    <SettingsSection title="Requests">
-      <SettingsCard>
-        {q.error ? <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}><InlineError text={`Couldn't list the host's agents: ${msg(q.error)}`} onRetry={() => void q.refetch()} /></View> : null}
-        <SettingsRow label="Drafting agent" hint="Runs on this host in Plan Mode, in an empty folder. It sees only your request and the repository's forms and labels; the board files the issue as you.">
+    <>
+      <SettingGroup title="Requests">
+        <SettingRow label="Drafting agent" error={q.error ? `Couldn't list the host's agents: ${msg(q.error)}` : null}>
           <Btn kind="secondary" label={q.isLoading ? "…" : shown ? label(shown) : "None available"} iconRight="ChevronDown" a11y="Choose the drafting agent" onPress={() => setPicking("provider")} />
-        </SettingsRow>
-        <SettingsRow label="Model">
+        </SettingRow>
+        <SettingRow label="Model">
           <Btn kind="secondary" label={modelLabel} iconRight="ChevronDown" a11y="Choose the drafting model" disabled={!shown} onPress={() => setPicking("model")} />
-        </SettingsRow>
-      </SettingsCard>
+        </SettingRow>
+      </SettingGroup>
       <Sheet title={picking === "model" ? "Model" : "Drafting agent"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: 8 }}>
         {picking === "provider" ? providers.map((x) => (
           <PickRow key={x.id} label={x.label} current={x.id === shown} disabled={!x.available || !x.mode}
@@ -1504,7 +1780,7 @@ function RequestSettings({ value, onChange }: { value: Settings["requests"]; onC
           )),
         ]}
       </Sheet>
-    </SettingsSection>
+    </>
   );
 }
 
@@ -1515,44 +1791,42 @@ function Workflows() {
   const fetchFormats = useRpc(repoFormats);
   const q = useQuery({ queryKey: ["apm", "workflows"], queryFn: () => fetch({}) });
   const formats = useQuery({ queryKey: ["apm", "workflows", "formats"], queryFn: () => fetchFormats({}) });
-  const value = (text: string) => <Text selectable style={{ flexShrink: 1, fontSize: 13, color: c.foreground, fontFamily: MONO }}>{text}</Text>;
+  const value = (text: string) => <Text selectable style={{ flexShrink: 1, fontSize: type.body.fontSize, color: c.foreground, fontFamily: MONO }}>{text}</Text>;
+  const note = (t: string) => <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{t}</Text>;
+  if (q.isLoading) return <Skeleton h={56} />;
+  if (!q.data) return <LoadError what="the workflow files" error={q.error} onRetry={() => void q.refetch()} />;
   return (
-    <SettingsSection title="Workflow">
-      {q.isLoading ? <Skeletons />
-        : !q.data ? <LoadError what="the workflow files" error={q.error} onRetry={() => void q.refetch()} />
-        : q.data.workflows.map((w) => (
-          <SettingsCard key={w.repo}>
-            <SettingsRow label={w.repo} hint={w.file ?? "Not configured, using defaults"}>
-              {w.file ? <Btn kind="secondary" label="Open" a11y={`Open ${w.file} of ${w.repo}`} onPress={() => open(w.url)} /> : null}
-            </SettingsRow>
-            {w.error ? <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}><InlineError text={w.error} /></View> : null}
-            <SettingsRow label="States">{value(w.workflow.stateLabels.join(", "))}</SettingsRow>
-            <SettingsRow label="Unblock to">{value(unblockTarget(w.workflow) ?? "None")}</SettingsRow>
-            <SettingsRow label="Approve own PRs with">{value(w.workflow.selfApprove || "Off")}</SettingsRow>
-            <SettingsRow label="Verdict pattern">{value(w.workflow.verdictPattern)}</SettingsRow>
-            {(() => {
-              const f = formats.data?.formats.find((x) => x.repo === w.repo);
-              const source = f ? (f.source === "repository" ? ".github/ISSUE_TEMPLATE" : "the kit's forms") : undefined;
-              return (
-                <SettingsRow label="Issue formats" hint={f?.error ?? (source ? `From ${source}` : undefined)}>
-                  {value(f ? f.names.join(", ") || "None" : formats.isLoading ? "…" : "Unknown")}
-                </SettingsRow>
-              );
-            })()}
-            <SettingsRow label="New requests land in" hint={w.workflow.intake.state === "Backlog" ? "Agents may pick these up without a review" : undefined}>
+    <>
+      {q.data.workflows.map((w) => {
+        const f = formats.data?.formats.find((x) => x.repo === w.repo);
+        const source = f ? (f.source === "repository" ? ".github/ISSUE_TEMPLATE" : "the kit's forms") : undefined;
+        return (
+          <SettingGroup key={w.repo} title={q.data.workflows.length > 1 ? `Workflow · ${w.repo}` : "Workflow"}>
+            <SettingRow label="File" error={w.error} trailing={w.file ? <Btn kind="secondary" label="Open" a11y={`Open ${w.file} of ${w.repo}`} onPress={() => open(w.url)} /> : null}>
+              {value(w.file ?? "Not configured, using defaults")}
+            </SettingRow>
+            <SettingRow label="States">{value(w.workflow.stateLabels.join(", "))}</SettingRow>
+            <SettingRow label="Unblock to">{value(unblockTarget(w.workflow) ?? "None")}</SettingRow>
+            <SettingRow label="Approve own PRs with">{value(w.workflow.selfApprove || "Off")}</SettingRow>
+            <SettingRow label="Verdict pattern">{value(w.workflow.verdictPattern)}</SettingRow>
+            <SettingRow label="Issue formats" error={f?.error} note={source ? note(`From ${source}`) : null}>
+              {value(f ? f.names.join(", ") || "None" : formats.isLoading ? "…" : "Unknown")}
+            </SettingRow>
+            <SettingRow label="New requests land in" note={w.workflow.intake.state === "Backlog" ? note("Agents may pick these up without a review") : null}>
               {value(w.workflow.intake.state)}
-            </SettingsRow>
-            <SettingsRow label="Issue language">{value(w.workflow.intake.language || "Same as the request")}</SettingsRow>
-          </SettingsCard>
-        ))}
-    </SettingsSection>
+            </SettingRow>
+            <SettingRow label="Issue language">{value(w.workflow.intake.language || "Same as the request")}</SettingRow>
+          </SettingGroup>
+        );
+      })}
+    </>
   );
 }
 
 /* ---------- Repository picker: a field that opens a searchable host Modal list ---------- */
 
 function RepoField({ value, invalid, tall, onChange }: { value: string[]; invalid?: boolean; tall?: boolean; onChange(repos: string[]): void }) {
-  const { c, touch } = useUi();
+  const { c, compact, touch } = useUi();
   const [open, setOpen] = useState(false);
   const text = value.length === 0 ? "owner/name" : value.length === 1 ? value[0] : `${value.length} repositories`;
   return (
@@ -1561,7 +1835,7 @@ function RepoField({ value, invalid, tall, onChange }: { value: string[]; invali
         style={{
           minHeight: tall || touch ? 44 : 36, paddingHorizontal: 12,
           // Full width on the first-run screen; in a settings row it may shrink so a 320px screen never scrolls sideways.
-          ...(tall ? { alignSelf: "stretch" as const } : { width: 240, flexShrink: 1, maxWidth: "100%" as const }),
+          ...(tall || compact ? { alignSelf: "stretch" as const } : { width: 240, flexShrink: 1, maxWidth: "100%" as const }),
           borderRadius: 6, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 8,
           borderColor: invalid ? c.statusDanger : c.border, backgroundColor: c.surface0,
         }}>
@@ -1626,7 +1900,7 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
       {manual ? <PickRow label={`Add ${typed}`} current={false} onPress={() => add(typed)} /> : null}
       {extra.map((n) => <CheckRow key={n} label={n} checked onPress={() => toggle(n)} />)}
       {q.isLoading ? (
-        <View style={{ padding: 16, gap: 12 }}><Bar width="60%" /><Bar width="85%" /><Bar width="70%" /></View>
+        <View style={{ padding: 16, gap: 8 }}><Skeleton h={56} /><Skeleton h={56} /></View>
       ) : q.error ? (
         <View style={{ padding: 8 }}>
           {signedOut(q.error) ? <GhBanner toast={toast} /> : <InlineError text="Couldn't load repositories" onRetry={() => void q.refetch()} />}
@@ -1655,10 +1929,10 @@ function CheckRow({ label, checked, onPress, detail }: { label: string; checked:
   return (
     <Press accessibilityRole="checkbox" aria-checked={checked} accessibilityLabel={label} onPress={onPress}
       style={{
-        minHeight: compact ? 48 : 44, paddingHorizontal: 16, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 12,
+        minHeight: compact ? 52 : 44, paddingHorizontal: space[4], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[3],
       }}>
       <Icon name={checked ? "SquareCheck" : "Square"} size={18} color={checked ? c.foreground : c.foregroundMuted} />
-      <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, fontWeight: "500", color: c.foreground }}>{label}</Text>
+      <Text numberOfLines={1} style={{ flex: 1, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground }}>{label}</Text>
       {detail}
     </Press>
   );
@@ -1686,6 +1960,10 @@ const GAP = 16;
 // Compact: one column at a time (pill switcher), split into a section per repository.
 function Board<T extends { repo: string; number: number }>(p: {
   cols: Col<T>[]; width: number; noun: string; query: BoardQuery; picked?: string; onPick(k: string): void; render(t: T): ReactNode;
+  // Shown instead of the columns when the read succeeded and no repository has an item.
+  empty?: ReactNode;
+  // A Move-sheet move landed in this column (a new object per move): the wide board scrolls to it when it is off screen.
+  reveal?: { col: string };
 }) {
   const ui = useUi();
   const { c, compact } = ui;
@@ -1701,23 +1979,54 @@ function Board<T extends { repo: string; number: number }>(p: {
   const openApm = useContext(OpenApmContext);
   const scrollX = useAnimatedValue(0);
   const single = repos.length === 1;
+  // Compact shows one column; its cards come and go with presence, and picking another pill starts the list over.
+  const sel = p.cols.find((col) => col.key === p.picked) ?? p.cols[0];
+  const compactCards = usePresence(compact && sel && !loading ? sel.items : NO_CARDS as T[], keyOf, loading || !compact, `${compact}:${sel?.key ?? ""}`);
+  // A card removed while its lane is collapsed is never rendered, so nothing would end its exit: drop it now, and it
+  // does not reappear when the lane opens.
+  const { shown: compactShown, gone: compactGone } = compactCards;
+  useEffect(() => {
+    for (const e of compactShown) if (e.leaving && repos.length > 1 && lanes.isCollapsed(e.item.repo)) compactGone(e.key);
+  }, [compactShown, compactGone, lanes, repos.length]);
+  // Cells that have a card travelling through them are raised, so the card is not painted under the columns it crosses.
+  const [flying, setFlying] = useState<Record<string, number>>({});
+  const fly = useCallback((cell: string, on: boolean) => setFlying((f) => ({ ...f, [cell]: Math.max(0, (f[cell] ?? 0) + (on ? 1 : -1)) })), []);
+  // The wide board scrolls sideways to a column a Move-sheet move landed in, when that column is off screen.
+  const { scrollTo: flowScroll, notify: flowNotify } = useFlowScroll(ui.reduceMotion);
+  const wideRef = useRef<NativeScrollView>(null);
+  const [wideView] = useState(() => ({ x: 0, width: 0 })); // a mutable record read in events and effects, never in render
+  const trackX = useCallback((e: unknown) => {
+    wideView.x = (e as { nativeEvent: { contentOffset: { x: number } } }).nativeEvent.contentOffset.x;
+    flowNotify(wideView.x);
+  }, [wideView, flowNotify]);
+  const onWideScroll = useMemo(() => Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], { useNativeDriver: Platform.OS !== "web", listener: trackX }), [scrollX, trackX]);
+  useEffect(() => {
+    if (!p.reveal || compact) return;
+    const i = p.cols.findIndex((col) => col.key === p.reveal!.col);
+    if (i < 0) return;
+    const left = i * (p.width + GAP), { x, width } = wideView;
+    if (width > 0 && (left < x || left + p.width + 32 > x + width)) flowScroll(wideRef.current, Math.max(0, left), x);
+  }, [p.reveal]); // eslint-disable-line react-hooks/exhaustive-deps -- only a new Move-sheet move scrolls
   const repoErrors = q.data?.errors ?? [];
   // Errors of a repository sit in its lane; any other (none expected) stays above the board.
   const stray = repoErrors.filter((e) => !repos.includes(e.repo));
   const top = q.error || stray.length ? (
     <View style={{ padding: compact ? 12 : 16, paddingBottom: 0, gap: 8 }}>
       {q.error ? <LoadError what={p.noun} error={q.error} onRetry={() => void q.refetch()} /> : null}
-      {stray.map((e) => <Banner key={e.repo} text={`Couldn't load ${p.noun} from ${e.repo}: ${e.message}`} onRetry={() => void q.refetch()} />)}
+      {stray.map((e) => <Banner key={e.repo} text={`Couldn't load ${p.noun} from ${e.repo}`} detail={e.message} onRetry={() => void q.refetch()} />)}
     </View>
   ) : null;
   if (!q.data && !loading) return top;
+  if (p.empty && q.data && !q.error && !repoErrors.length && p.cols.every((col) => !col.items.length)) {
+    return <View style={{ flex: 1, backgroundColor: canvas }}><ScrollView contentContainerStyle={{ padding: compact ? 12 : 16 }}>{p.empty}</ScrollView></View>;
+  }
   const count = (col: Col<T>) => (loading ? "–" : String(col.items.length));
   const inLane = (col: Col<T>, repo: string) => col.items.filter((t) => t.repo === repo);
   const has = (col: Col<T>, repo: string) => col.has?.(repo) ?? true;
   const laneTotal = (repo: string) => p.cols.reduce((n, col) => n + inLane(col, repo).length, 0);
-  const chip = (repo: string) => <EngineChip repo={repo} onOpen={() => openApm(repo)} />;
+  const chip = (repo: string) => (single ? null : <EngineChip repo={repo} onOpen={() => openApm(repo)} />);
   const errorsOf = (repo: string) => repoErrors.filter((e) => e.repo === repo).map((e, i) => (
-    <Banner key={i} text={`Couldn't load ${p.noun} from ${repo}: ${e.message}`} onRetry={() => void q.refetch()} />
+    <Banner key={i} text={`Couldn't load ${p.noun} from ${repo}`} detail={e.message} onRetry={() => void q.refetch()} />
   ));
   const toggle = (repo: string, shut: boolean, size: number) => single ? null : (
     <Press accessibilityRole="button" aria-expanded={!shut} accessibilityState={{ expanded: !shut }} accessibilityLabel={`${shut ? "Expand" : "Collapse"} ${repo}`} onPress={() => lanes.toggle(repo)}
@@ -1728,8 +2037,7 @@ function Board<T extends { repo: string; number: number }>(p: {
   );
 
   if (compact) {
-    const sel = p.cols.find((col) => col.key === p.picked) ?? p.cols[0];
-    type Row = { key: string; head?: string; item?: T; note?: string; errors?: ReactNode[] };
+    type Row = { key: string; head?: string; entry?: Entry<T>; note?: string; errors?: ReactNode[] };
     const rows: Row[] = [];
     for (const repo of repos) {
       const shut = !single && lanes.isCollapsed(repo);
@@ -1740,9 +2048,10 @@ function Board<T extends { repo: string; number: number }>(p: {
       if (loading) { rows.push({ key: `s:${repo}`, note: "" }); continue; }
       if (!sel) continue;
       const items = inLane(sel, repo);
+      const shownHere = compactCards.shown.filter((e) => e.item.repo === repo);
       if (!has(sel, repo)) rows.push({ key: `n:${repo}`, note: `Not a state in ${repo}` });
-      else if (!items.length) rows.push({ key: `n:${repo}`, note: `No ${p.noun} in ${sel.title}` });
-      else for (const item of items) rows.push({ key: keyOf(item), item });
+      else if (!items.length && !shownHere.length) rows.push({ key: `n:${repo}`, note: `No ${p.noun} in ${sel.title}` });
+      else for (const entry of shownHere) rows.push({ key: entry.key, entry });
     }
     const heads = rows.flatMap((r, i) => (r.head ? [i] : []));
     return (
@@ -1771,9 +2080,9 @@ function Board<T extends { repo: string; number: number }>(p: {
                 </UiContext.Provider>
               );
             }
-            const body = r.item ? p.render(r.item)
+            const body = r.entry ? <MotionCard entry={r.entry} wide={false} gone={compactCards.gone} settled={compactCards.settled} onFly={NOOP} render={p.render} />
               : r.errors ? <View style={{ gap: 8 }}>{r.errors}</View>
-              : r.note === "" ? <Skeletons />
+              : r.note === "" ? <View style={{ gap: space[2] }}><Skeleton /><Skeleton h={56} /></View>
               : <Text style={{ fontSize: type.body.fontSize, color: muted, paddingVertical: 4 }}>{r.note}</Text>;
             return <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}>{body}</View>;
           }}
@@ -1794,28 +2103,31 @@ function Board<T extends { repo: string; number: number }>(p: {
     }
     const items = inLane(col, repo);
     const target = !!col.target?.(repo);
+    const cellId = `${repo}\0${col.key}`;
     const content = (
       <CardScope card={card}>
         <View style={{ gap: space[2] }}>
-          {loading ? <Skeletons /> : null}
-          {target ? <Slot color={c.accent} height={40} /> : !loading && !items.length ? <Slot color={muted} height={40} /> : null}
-          {items.map((item) => <View key={keyOf(item)}>{p.render(item)}</View>)}
+          {loading ? <><Skeleton /><Skeleton h={56} /></> : null}
+          <CardList items={items} loading={loading} wide render={p.render} target={target} accent={c.accent} muted={muted} onFly={(on) => fly(cellId, on)} />
         </View>
       </CardScope>
     );
-    // The cell sits on the canvas, with no fill of its own. The bleed and the outline are always there, so
-    // highlighting never shifts the layout.
-    const style: ViewStyle = {
-      width: p.width + 8, margin: -4, padding: 3, borderRadius: radius.panel, borderWidth: 1,
-      borderColor: target ? c.accent : "transparent", backgroundColor: target ? step : "transparent",
-    };
-    return <View key={col.key} style={style}>{col.zone ? col.zone(repo, content) : content}</View>;
+    // The cell sits on the canvas, with no fill of its own: the highlight is a layer behind the cards that fades in on
+    // `snap`. The bleed and the transparent border are always there, so highlighting never shifts the layout.
+    const style: ViewStyle = { width: p.width + 8, margin: -4, padding: 3, borderRadius: radius.panel, borderWidth: 1, borderColor: "transparent", zIndex: flying[cellId] ? 20 : 0 };
+    return (
+      <View key={col.key} style={style}>
+        <DropGlow on={target} fill={step} border={c.accent} />
+        {col.zone ? col.zone(repo, content) : content}
+      </View>
+    );
   };
   return (
     <View style={{ flex: 1, backgroundColor: canvas }}>
       {top}
-      <Animated.ScrollView horizontal style={{ flex: 1 }} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 16, alignItems: "stretch" }}
-        onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], { useNativeDriver: Platform.OS !== "web" })}>
+      <Animated.ScrollView ref={wideRef as never} horizontal style={{ flex: 1 }} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 16, alignItems: "stretch" }}
+        onLayout={(e) => { wideView.width = e.nativeEvent.layout.width; }}
+        onScroll={onWideScroll}>
         <ScrollView style={{ width: gridWidth }} stickyHeaderIndices={[0]} contentContainerStyle={{ paddingBottom: 24 }}>
           <View style={{ flexDirection: "row", gap: GAP, paddingTop: 12, paddingBottom: 8, backgroundColor: canvas, borderBottomWidth: 1, borderColor: c.border }}>
             {p.cols.map((col) => (
@@ -1858,7 +2170,7 @@ function Board<T extends { repo: string; number: number }>(p: {
                   </View>
                 ) : (
                   <View style={{ flexDirection: "row", gap: GAP, alignItems: "flex-start", paddingHorizontal: 4 }}>
-                    {p.cols.map((col) => <View key={col.key} style={{ width: p.width }}>{cell(col, repo)}</View>)}
+                    {p.cols.map((col) => <View key={col.key} style={{ width: p.width, zIndex: flying[`${repo}\0${col.key}`] ? 20 : 0 }}>{cell(col, repo)}</View>)}
                   </View>
                 )}
               </View>
@@ -1875,14 +2187,20 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
   const { card } = boardSurfaces(base); // an unselected pill is a card on the canvas, so it keeps a shape in a light theme
   const ref = useRef<NativeScrollView>(null);
   const xs = useRef<Record<string, number>>({});
+  const at = useRef(0); // the row's scroll offset now
+  const { scrollTo: flowScroll, notify: flowNotify } = useFlowScroll(reduceMotion);
+  // The selected pill is brought into view on `flow`; the first layout and a layout shift place it at once.
   const reveal = (animated: boolean) => {
     const x = selected ? xs.current[selected] : undefined;
-    if (x !== undefined) ref.current?.scrollTo({ x: Math.max(0, x - 12), animated: animated && !reduceMotion });
+    if (x === undefined) return;
+    if (animated) flowScroll(ref.current, Math.max(0, x - 12), at.current);
+    else ref.current?.scrollTo({ x: Math.max(0, x - 12), animated: false });
   };
   useEffect(() => reveal(true), [selected]); // eslint-disable-line react-hooks/exhaustive-deps -- reveal only when the selection changes
   return (
     <View style={{ borderBottomWidth: 1, borderColor: c.border }}>
-      <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 12, gap: 8 }}>
+      <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 12, gap: 8 }}
+        scrollEventThrottle={16} onScroll={(e) => { at.current = e.nativeEvent.contentOffset.x; flowNotify(at.current); }}>
         {cols.map((col) => {
           const on = col.key === selected;
           // The selected pill is inverted (neutral); every pill carries its state icon, the selected one in the inverted text color.
@@ -1905,7 +2223,7 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
   );
 }
 
-/* ---------- State tones (issue #39, client/tint.ts) ---------- */
+/* ---------- State tones (client/tint.ts) ---------- */
 
 // The tone of a family on the host theme; the same object per theme and family, so ToneScope's context stays stable.
 function useTone(): (f: Family | null) => Tone | null {
@@ -1990,27 +2308,48 @@ const refOf = (x: { repo: string; number: number }, multi: boolean) => (multi ? 
 
 function LoadError({ what, error, onRetry }: { what: string; error: unknown; onRetry(): void }) {
   const toast = useToast();
-  return signedOut(error) ? <GhBanner toast={toast} /> : <Banner text={`Couldn't load ${what}: ${msg(error)}`} onRetry={onRetry} />;
+  return signedOut(error) ? <GhBanner toast={toast} onRetry={onRetry} /> : <Banner text={`Couldn't load ${what}`} detail={msg(error)} onRetry={onRetry} />;
 }
 
-// Two cards on their way: card surface and border, grey bars inside. A kit Skeleton block would vanish on a light canvas (both surface2).
-function Skeletons() {
-  const { c } = useUi();
-  const card = { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: 1, borderColor: c.border, padding: space[3], gap: space[2] } as const;
+// The cards of one wide cell, with presence (a card a refresh removes stays until its exit ends), and the drop slot above
+// them. The slot's own mount state lives here, so the cards render again, and measure their new place, when it opens or closes.
+function CardList<T extends { repo: string; number: number }>(p: {
+  items: T[]; loading: boolean; wide: boolean; render(t: T): ReactNode; target: boolean; accent: string; muted: string; onFly(on: boolean): void;
+}) {
+  const { reduceMotion } = useUi();
+  const { shown, gone, settled } = usePresence(p.loading ? NO_CARDS as T[] : p.items, keyOf, p.loading);
+  // The drop slot opens on `glide`; the empty column's own slot shows when no drop is offered.
+  const slot = useEnter(p.target, { feel: "glide", reduceMotion });
+  const empty = !p.loading && !p.items.length;
   return (
-    <View aria-busy style={{ gap: space[2] }}>
-      <View style={card}><Bar width="80%" /><Bar width="40%" /></View>
-      <View style={card}><Bar width="90%" /><Bar width="70%" /><Bar width="30%" /></View>
-    </View>
+    <>
+      {slot.mounted ? <Animated.View style={slot.style}><Slot color={p.accent} height={40} /></Animated.View> : empty ? <Slot color={p.muted} height={40} /> : null}
+      {shown.map((e) => <MotionCard key={e.key} entry={e} wide={p.wide} gone={gone} settled={settled} onFly={p.onFly} render={p.render} />)}
+    </>
+  );
+}
+const NOOP = () => {};
+const NO_CARDS: { repo: string; number: number }[] = [];
+
+// One card of a board, with its enter, exit and slide (useCardMotion). A leaving card takes no input.
+function MotionCard<T extends { repo: string; number: number }>(p: { entry: Entry<T>; wide: boolean; gone(key: string): void; settled(key: string): void; onFly(on: boolean): void; render(t: T): ReactNode }) {
+  const { reduceMotion } = useUi();
+  const { entry: e } = p;
+  const { bind, onLayout, style } = useCardMotion({ id: e.key, leaving: e.leaving, fresh: e.fresh, order: e.order, wide: p.wide, reduceMotion, onGone: () => p.gone(e.key), onSettled: () => p.settled(e.key), onFly: p.onFly });
+  return (
+    <Animated.View ref={bind as never} onLayout={onLayout} style={style} pointerEvents={e.leaving ? "none" : "auto"}>
+      {p.render(e.item)}
+    </Animated.View>
   );
 }
 
-function Bar({ width }: { width: `${number}%` }) {
-  const { c } = useUi();
-  return <View style={{ height: 12, width, borderRadius: 4, backgroundColor: c.surface2 }} />;
+// The drop highlight of a cell: a layer behind the cards (fill and outline) whose opacity springs on `snap`.
+function DropGlow({ on, fill, border }: { on: boolean; fill: string; border: string }) {
+  const o = useAnimatedValue(0);
+  useEffect(() => { springTo(o, on ? 1 : 0, "snap"); }, [on, o]);
+  return (
+    <Animated.View pointerEvents="none"
+      style={{ position: "absolute", top: -1, left: -1, right: -1, bottom: -1, borderRadius: radius.panel, borderWidth: 1, borderColor: border, backgroundColor: fill, opacity: o }} />
+  );
 }
 
-// The empty column slot and the drop slot: a dashed outline, no text.
-function Slot({ color, height = 64 }: { color: string; height?: number }) {
-  return <View style={{ height, borderRadius: radius.card, borderWidth: 1, borderStyle: "dashed", borderColor: color }} />;
-}

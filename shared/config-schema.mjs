@@ -10,7 +10,7 @@
 // or `prepend` (the later layer's items come first, for ordered rules where the first match wins).
 
 export const LAYERS = ["kit", "repo", "profile", "runtime"];
-export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "gemini", "muse"];
+export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "muse"];
 export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "setup"];
 export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
@@ -76,6 +76,7 @@ export const SCHEMA = obj({
   intake: obj({ state: str({ default: "Triage" }), language: str({ default: "" }), guidance: str({ default: "" }) }, { scope: "repo" }),
   nativeStatus: bool({ scope: "repo", default: false }),
   commands: obj({ test: str({ default: "npm test" }), setup: str({ default: "" }), deploy: str({ default: "" }) }, { scope: "repo" }),
+  checks: map(str({ min: 1 }), { scope: "repo", default: {}, keyPattern: "^[a-z][a-z0-9-]*$", doc: "the repository's own checks, name to one plain command (for example typecheck: go vet ./...); the implementer runs them and its policy pre-allows them" }),
   designSkills: obj({ primary: str({ default: "" }), secondary: list(str(), { default: [], max: 2 }) }, { scope: "any" }),
   schedule: obj({ jobs: list(oneOf(SCHEDULE_JOBS), { default: [] }), intervalMinutes: int({ default: 10, min: 1 }) }, { scope: "policy" }),
   review: obj(
@@ -128,7 +129,7 @@ export const SCHEMA = obj({
     {
       rules: map(list(obj({ match: str({ min: 1 }), decision: oneOf(RULE_DECISIONS) }, { required: ["match", "decision"] }), { prepend: true }), { keys: RULE_ROLES, default: {}, doc: "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (workflow/spec/permissions.md)" }),
       askTimeout: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "5m", doc: "notify once when a permission request has waited this long for the maintainer (30s, 5m, 1h; null = never)" }),
-      askTimeoutFatal: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "60m", doc: "fail a run whose permission request waited this long, so a stalled run does not hold its slot overnight (null = wait for ever)" }),
+      askTimeoutFatal: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "60m", doc: "notify a second time about a permission request that waited this long; the run keeps waiting (null = no second notification)" }),
       policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }),
     },
     { scope: "policy" },
@@ -257,6 +258,7 @@ export function validateValue(value, n = SCHEMA, at = []) {
             const s = suggest(k, n.keys);
             errors.push(`${joinKey([...at, k])}: "${k}" is not one of ${n.keys.join(", ")}${s ? ` (did you mean ${s}?)` : ""}`);
           }
+          if (n.keyPattern && !new RegExp(n.keyPattern).test(k)) errors.push(`${joinKey([...at, k])}: the name "${k}" must match ${n.keyPattern}`);
           check(v, n.values, [...at, k]);
         }
       break;
@@ -316,6 +318,12 @@ export function coherence(config) {
         if (parseOnly.has(base(t))) errors.push(`dispatch.roles.${role}: "${t}" is parseOnly and never receives work`);
         else if (Array.isArray(d.providers) && d.providers.length && !inAllowed(t)) errors.push(`dispatch.roles.${role}: "${t}" is not in dispatch.providers (${d.providers.join(", ")})`);
       }
+  // A check becomes a pre-allowed command prefix: it must be one plain command (the pattern of agysettings.mjs commandValueWarnings).
+  if (config?.checks !== undefined && !isObj(config.checks)) errors.push("checks: must be a mapping of name to command");
+  else if (isObj(config?.checks))
+    for (const [name, cmd] of Object.entries(config.checks))
+      if (typeof cmd !== "string" || !cmd.trim()) errors.push(`checks.${name}: must be a non-empty command`);
+      else if (/[&;|`<>()\n]|\$\(/.test(cmd)) errors.push(`checks.${name}: "${cmd}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
   const rp = config?.review?.providers;
   if (Array.isArray(rp))
     for (const t of rp) {
@@ -358,7 +366,7 @@ export function toJsonSchema(n = SCHEMA, top = true) {
       out = { type: "object", properties: Object.fromEntries(Object.entries(n.fields).map(([k, f]) => [k, toJsonSchema(f, false)])), ...(n.required ? { required: n.required } : {}) };
       break;
     case "map":
-      out = { type: "object", additionalProperties: toJsonSchema(n.values, false), ...(n.keys ? { propertyNames: { enum: n.keys } } : {}) };
+      out = { type: "object", additionalProperties: toJsonSchema(n.values, false), ...(n.keys ? { propertyNames: { enum: n.keys } } : n.keyPattern ? { propertyNames: { pattern: n.keyPattern } } : {}) };
       break;
     case "union":
       out = { anyOf: n.variants.map((v) => toJsonSchema(v, false)) };

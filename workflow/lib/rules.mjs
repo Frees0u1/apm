@@ -7,7 +7,7 @@
 import { parseCommand, simples } from "./parse-cmd.mjs";
 
 const DEFAULT_BRANCHES = ["main", "master"];
-// ~/.paseo is Paseo's own state, except its worktrees (~/.paseo/worktrees/<id>/<name>), where runs work (#298); a
+// ~/.paseo is Paseo's own state, except its worktrees (~/.paseo/worktrees/<id>/<name>), where runs work; a
 // worktree path that climbs back out with `..` is still guarded.
 const CREDENTIALS = /\.config\/apm\b|\.paseo(?:\/(?!worktrees\/)|$)|\.paseo\/worktrees\/(?:\S*\/)?\.\.(?:\/|\s|$)|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json/;
 // Paseo tools that approve permissions or manage other agents/workspaces: forbidden for ALL agent roles (including overseer).
@@ -36,7 +36,7 @@ const globsGuarded = (word, dots = true) => {
   }));
 };
 // Putting an issue in Backlog or PendingPick approves it as work the engine plans and starts: the maintainer's call.
-// An agent files new issues in Triage (#298); the overseer, which relays the maintainer, is exempt. Covers
+// An agent files new issues in Triage; the overseer, which relays the maintainer, is exempt. Covers
 // `gh issue create|edit` with such a label (`--label`, `-l`, `--add-label`, also `=value` and comma lists),
 // `apm-flow issue-state <n> PendingPick|Backlog` and a `gh api` call that writes such a label.
 const WORK_STATES = /^(?:PendingPick|Backlog)$/;
@@ -199,6 +199,15 @@ export function invariant(unit, role, ctx = {}) {
 // What `match` means. Named predicates read the unit the broker built; `command <words> *` and `mcp <server>/<glob>` are
 // patterns. unit.cap is the capability the broker classified a command as; unit.pin, unit.scratch, unit.inWorktree and
 // unit.git are set by the broker.
+// An interpreter given its program on the command line or stdin: a leading option that is `-` (stdin), `-c`, `-e`, `-pe`,
+// `-E`, `--eval` or `--print`, before the first word that is not an option.
+const inlineFlag = (words) => {
+  for (const w of words.slice(1)) {
+    if (!w.startsWith("-")) return false;
+    if (w === "-" || /^-[a-zA-Z]*[cepE]$/.test(w) || w === "--eval" || w === "--print") return true;
+  }
+  return false;
+};
 const NAMED = {
   "read-search": (u) => (u.kind === "command" ? u.cap === "read" && u.words[0] !== "git" : (u.kind === "read" || u.kind === "search") && !!u.readable),
   "git-read": (u) => u.kind === "command" && u.cap === "read" && u.words[0] === "git",
@@ -208,6 +217,10 @@ const NAMED = {
   "gh-read": (u) => u.kind === "command" && u.cap === "gh-read",
   "gh-write": (u) => u.kind === "command" && u.cap === "gh-write",
   test: (u) => u.kind === "command" && u.cap === "test",
+  "echo-exit-code": (u) => u.kind === "command" && u.words[0] === "echo" && u.words.some((w) => w.includes("$?")),
+  "inline-script": (u) => u.kind === "command" && /^(?:python3?|node|perl|ruby)$/.test(u.words[0]) && inlineFlag(u.words),
+  "shell-c": (u) => u.kind === "command" && /^(?:bash|sh|zsh)$/.test(u.words[0]) && u.words.slice(1).some((w) => /^-[a-z]*c$/.test(w)),
+  "heredoc-write": (u) => u.kind === "command" && !!u.heredoc && /^(?:cat|tee)$/.test(u.words[0]),
   "scratch-media": (u) => u.kind === "command" && !!u.scratch,
   "local-command": (u) => u.kind === "command" && !!u.local,
   install: (u) => u.kind === "command" && u.cap === "install",
@@ -252,15 +265,23 @@ export const preapprovedTools = (rules) => {
   return out;
 };
 
+// Forms an agent must not use, denied before anything allows them; each has a hint that says what to do instead.
+const BAD_FORMS = ["echo-exit-code", "inline-script", "shell-c", "heredoc-write"];
+export const DENY_HINTS = {
+  "echo-exit-code": "Do not append `; echo exit=$?`: the tool result already carries the exit code. Run the command alone.",
+  "inline-script": "Do not run inline scripts (`python3 -`, `python3 -c`, `node -e`, `perl -e`): edit files with the Edit or Write tool, and run a script you wrote to a file under .apm/tmp.",
+  "shell-c": "Do not wrap commands in `bash -c`: run each command on its own line. To compose a PR body, write it with the Write tool to .apm/tmp/pr.md and use `gh pr edit --body-file .apm/tmp/pr.md`.",
+  "heredoc-write": "Do not write files with `cat <<EOF`: use the Write tool.",
+};
 const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
 const deny = (...m) => m.map((match) => ({ match, decision: "deny" }));
 const READ = ["read-search", "git-read", "gh-read"];
 export const KIT_RULES = {
-  implementer: [...allow(...READ, "write worktree", "scratch-media", "local-command", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
-  setup: [...allow(...READ, "write worktree", "scratch-media", "local-command", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
-  verifier: [...allow(...READ, "git-pin-head", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent")],
-  reviewer: [...allow(...READ), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent")],
+  implementer: [...deny(...BAD_FORMS), ...allow(...READ, "write worktree", "scratch-media", "local-command", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
+  setup: [...deny(...BAD_FORMS), ...allow(...READ, "write worktree", "scratch-media", "local-command", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
+  verifier: [...deny(...BAD_FORMS), ...allow(...READ, "git-pin-head", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent")],
+  reviewer: [...deny(...BAD_FORMS), ...allow(...READ), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent")],
   // The planner only reads: the engine files a split's children from its plan (publisher.mjs).
-  planner: [...allow(...READ), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent")],
+  planner: [...deny(...BAD_FORMS), ...allow(...READ), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent")],
   overseer: [...allow(...READ, "gh-write"), ...deny("write worktree", "write outside-worktree", "spawn-agent")],
 };

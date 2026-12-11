@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { invariant } from "../workflow/lib/rules.mjs";
 import { apmFlowCommand, classify, decide, expandLoop, normalize, patternFor, tooSpecific } from "../workflow/lib/broker.mjs";
+import { grantsCheck } from "../workflow/lib/doctor.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { alwaysAllow, onPermission } from "../workflow/lib/engine/permissions.mjs";
 import { createRun, newRun, readRun, transition } from "../workflow/lib/engine/runs.mjs";
@@ -13,7 +14,7 @@ import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { rolePolicy } from "../workflow/lib/policy.mjs";
 
-const ctx = { worktree: "/r/.worktrees/issue-1", repo: "/r", commands: { test: "npm test", setup: "npm ci" } };
+const ctx = { worktree: "/r/.worktrees/issue-1", repo: "/r", commands: { test: "npm test", setup: "npm ci" }, checks: { typecheck: "npm run typecheck", "lint-skills": "npm run lint:skills" } };
 const bash = (command, id = "p1") => ({ id, provider: "codebuddy", name: "Bash", kind: "tool", input: { command } });
 const edit = (file) => ({ id: "p2", provider: "claude", name: "Edit", kind: "tool", input: { file_path: file } });
 const ask = (role, request, grants = []) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants, request, ctx });
@@ -84,10 +85,9 @@ test("broker: a grant approves what it covers, for its role (or *) and provider;
 test("broker: the pattern Always allow records, and how requests are read", () => {
   assert.equal(patternFor(bash("npm view puppeteer version")), "npm view *");
   assert.equal(patternFor(bash("make")), "make");
-  assert.equal(patternFor(bash("a && b")), "a && b");
-  // Never wider than the request when the second word is an option or the command has a known capability.
-  assert.equal(patternFor(bash("rm -rf /tmp/x")), "rm -rf /tmp/x");
-  assert.equal(patternFor(bash("git push origin x")), "git push origin x");
+  assert.equal(patternFor(bash("paseo --help")), "paseo --help");
+  // Never wider than the request; a literal line that will not come back verbatim records nothing (#394).
+  for (const c of ["a && b", "rm -rf /tmp/x", "git push origin x", 'grep -n "engineTick" bin/apm-flow.mjs']) assert.equal(patternFor(bash(c)), null, c);
   assert.equal(patternFor(edit("/r/x")), "Edit /r/x");
   assert.deepEqual(normalize({ name: "exec_command", kind: "tool", input: { command: ["git", "status"] } }), { kind: "command", command: "git status", subject: "git status" });
   assert.deepEqual(classify({ kind: "read", path: "/r/x" }, ctx), { cap: "read" });
@@ -187,6 +187,8 @@ test("broker: commands the maintainer was asked about and the broker can read (#
     "npm ls typescript-eslint eslint-plugin-react-hooks", "npm explain yaml",
     // A loop over literal words is judged as the commands it runs; `cd` into the worktree is a read.
     'for f in a.ts b.ts; do sed -n 1,3p "$f"; done', "for s in 1 2 3; do echo $s; done", "cd client; sed -n 1,3p Apm.tsx",
+    // The repository's screenshot script is a local run like the tests (#374).
+    "npm run screenshots", "npm run screenshots -- --ref origin/main --out .apm/tmp/before --views settings", "npm run screenshots -- --out .apm/tmp/before --views tasks --sizes phone",
     // Pure arithmetic expansion runs nothing (#367).
     'for l in 10 20; do sed -n "$((l-6)),$((l+1))p" Apm.tsx; done',
   ];
@@ -197,6 +199,7 @@ test("broker: commands the maintainer was asked about and the broker can read (#
     "for f in a b; do rm -rf /tmp/$f; done", "npm view react version", "npm install left-pad", "bash .apm/tmp/probe.sh",
     "cd /etc; cat passwd", 'grep -rn "x" /etc',
     // Only arithmetic is let through: a substitution inside it, or one that is not closed as arithmetic, still asks.
+    "npm run screenshots; rm -rf /", "npm run screenshots -- --out /etc", "npm run screenshots -- --out ../../x", "npm run screenshots -- --out a/../../x", "npm run screenshots -- $(id)",
     'sed -n "$(($(id)+1))p" Apm.tsx', 'sed -n "$((1; id))p" Apm.tsx', 'sed -n "$(( $(id) ))p" Apm.tsx', 'sed -n "$((1)" Apm.tsx', 'sed -n -f /etc/passwd Apm.tsx', 'sed -nf /etc/passwd Apm.tsx',
   ];
   for (const cmd of stay) assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
@@ -269,8 +272,7 @@ test("broker: an agent may read the APM kit it follows, and nothing else outside
   const kit = kitReadPaths({ providers: {} }, "codebuddy");
   assert.ok(kit.includes(PACKAGE_ROOT));
   assert.ok(kit.includes(`${home}/.codebuddy/skills`));
-  assert.ok(!kit.includes(`${home}/.agents/skills`));
-  for (const p of ["agy", "agy:gemini"]) assert.ok(kitReadPaths({ providers: {} }, p).includes(`${home}/.agents/skills`), p);
+  assert.ok(kit.includes(`${home}/.agents/skills`), "the shared skills directory (oil-motion-effect and others) is readable for every provider");
   const ctx = { worktree: "/w/apm/.worktrees/issue-1", repo: "/w/apm", kit };
   const read = (file) => decide({ run: { role: "implementer", provider: "codebuddy" }, policy: { policy: "implement", caps: ["read"] }, request: { name: "execute", kind: "tool", detail: { type: "read", filePath: file } }, ctx }).decision;
   assert.equal(read(`${home}/.codebuddy/skills/apm-polish-pr/SKILL.md`), "approve");
@@ -280,7 +282,8 @@ test("broker: an agent may read the APM kit it follows, and nothing else outside
 
 test("broker: ~ is the home directory, and the repository's checks are tests (live acceptance)", async () => {
   const { kitReadPaths } = await import("../workflow/lib/skills.mjs");
-  const ctx = { worktree: "/w/apm/.worktrees/issue-1", repo: "/w/apm", home: "/h", kit: kitReadPaths({ providers: { codebuddy: { skillsDir: { user: "/h/.codebuddy/skills", project: ".codebuddy/skills" } } } }, "codebuddy") };
+  const checks = { typecheck: "npm run typecheck", "lint-skills": "npm run lint:skills", build: "npm run build" };
+  const ctx = { worktree: "/w/apm/.worktrees/issue-1", repo: "/w/apm", home: "/h", checks, commands: { test: "npm test" }, kit: kitReadPaths({ providers: { codebuddy: { skillsDir: { user: "/h/.codebuddy/skills", project: ".codebuddy/skills" } } } }, "codebuddy") };
   const d = (role, cmd) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), request: bash(cmd), ctx }).decision;
   assert.equal(d("implementer", "ls -la ~/.codebuddy/skills"), "approve");
   assert.equal(d("implementer", "cat ~/.codebuddy/skills/apm-polish-pr/SKILL.md"), "approve");
@@ -289,10 +292,22 @@ test("broker: ~ is the home directory, and the repository's checks are tests (li
   for (const cmd of ["npm run typecheck", "npm test", "npm run lint:skills", "npm run build"]) assert.equal(d("verifier", cmd), "deny", cmd);
   for (const cmd of ["npm run release", "npm run deploy", "npm publish"]) assert.notEqual(d("implementer", cmd), "approve", cmd);
   assert.equal(d("planner", "npm run typecheck"), "deny");
+  // Only what the config lists is a check (#419): another script, or the same one with no `checks`, is not classified.
+  assert.equal(d("implementer", "npm run typecheck -- --pretty"), "approve");
+  assert.equal(d("implementer", "npm run typecheck:all"), "pending");
+  assert.equal(d("implementer", "npm run lint"), "pending");
+  assert.equal(decide({ run: { role: "implementer", provider: "codebuddy" }, policy: rolePolicy({}, "implementer"), request: bash("npm run typecheck"), ctx: { ...ctx, checks: {} } }).decision, "pending");
+  // A check of another stack is a test the same way.
+  const go = { ...ctx, checks: { vet: "go vet ./..." }, commands: { test: "go test ./..." } };
+  const goAsk = (role, cmd) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: go }).decision;
+  assert.equal(goAsk("implementer", "go vet ./..."), "approve");
+  assert.equal(goAsk("implementer", "go vet ./... -x"), "approve");
+  assert.equal(goAsk("verifier", "go vet ./..."), "deny");
 });
 
 test("broker: a POSIX-aware parser judges each part of a line; quotes protect operators (design 7.2)", () => {
-  assert.equal(ask("implementer", bash('apm-flow pr-label 207 Working; echo "exit=$?"')).decision, "approve");
+  assert.equal(ask("implementer", bash('apm-flow pr-label 207 Working; echo "exit=$?"')).rule, "rule:echo-exit-code");
+  assert.equal(ask("implementer", bash('apm-flow pr-label 207 Working; echo done')).decision, "approve");
   const ok = ['rg "a|b" src/', "GIT_EDITOR=true git rebase --continue",
     "git -C /r/.worktrees/issue-1 status", "git --no-pager log -1", "gh pr comment 5 --body 'see `/approve` | x; $y'", "gh pr view 5 --json body | head -3 && git status"];
   for (const cmd of ok) assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
@@ -374,6 +389,9 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   assert.equal(ask("overseer", bash("codex exec hi")).decision, "deny");
   assert.equal(ask("implementer", bash("muse exec hi")).decision, "pending");
   assert.equal(ask("verifier", bash("muse exec hi")).decision, "deny");
+  // Gemini CLI is no longer a provider, but a copy installed on the machine is still a nested agent with its own approval bypass.
+  assert.equal(ask("implementer", bash("gemini -p hi --yolo")).decision, "pending");
+  assert.equal(ask("verifier", bash("gemini -p hi --yolo")).decision, "deny");
   assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: sub, ctx: { ...ctx, unattended: true } }).decision, "pending");
   assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash("claude -p hi"), ctx: { ...ctx, unattended: true } }).decision, "pending");
   // Package-runner spawns are still spawns: asked for a role that may, denied for one that may not, and never
@@ -396,7 +414,7 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   // <worktree>/.apm/tmp stays free.
   assert.equal(ask("implementer", bash("node --test test/workflow-broker.test.mjs")).decision, "approve");
   assert.equal(ask("reviewer", bash("node --test test/workflow-broker.test.mjs")).decision, "deny");
-  assert.equal(ask("implementer", bash("node -e 'process.exit()'")).rule, "rule:local-command");
+  assert.equal(ask("implementer", bash("node -e 'process.exit()'")).rule, "rule:inline-script");
   assert.notEqual(ask("reviewer", bash("node -e 'process.exit()'")).decision, "approve");
   for (const cmd of ["mkdir -p .apm/tmp/shots", "cp a.png .apm/tmp/a.png", "rm -rf .apm/tmp/shots"]) assert.equal(ask("implementer", bash(cmd)).rule, "rule:scratch-media", cmd);
   assert.equal(ask("implementer", bash("rm -rf src")).rule, "rule:local-command");
@@ -458,7 +476,7 @@ test("confine: a run's compiled policy lands in its worktree as the provider's l
   fs.mkdirSync(path.join(dir, ".claude"));
   fs.writeFileSync(path.join(dir, ".claude", "settings.local.json"), JSON.stringify({ theme: "x", permissions: { allow: ["Bash(ls:*)"] } }));
   excludeOutbox(dir);
-  const r = confineWorktree({ commands: { test: "npm test" } }, { role: "implementer", provider: "claude" }, dir);
+  const r = confineWorktree({ commands: { test: "npm test" }, checks: { typecheck: "npm run typecheck" } }, { role: "implementer", provider: "claude" }, dir);
   const s = JSON.parse(fs.readFileSync(r.file, "utf8"));
   assert.equal(s.theme, "x");
   // Other keys stay; the allow list is the role's own, so a rule left by a previous run does not survive.
@@ -582,7 +600,7 @@ test("round-two fixes: &> writes a file, the repo's own default branch, unreadab
   assert.equal(onDevelop("git push origin HEAD").decision, "approve");
   // Lines the parser cannot or does not unwrap are denied by Tier 0, so unattended-allow never reaches them.
   for (const cmd of ["(git push origin main)", "env -u X git push origin main", "gh --repo=o/r pr merge 5", "bash -lc 'git push origin main'", "git -c core.x=1 push origin main"]) assert.equal(ask("implementer", bash(cmd)).decision, "deny", cmd);
-  assert.equal(ask("implementer", bash("bash -lc 'npm test'")).decision, "pending");
+  assert.equal(ask("implementer", bash("bash -lc 'npm test'")).rule, "rule:shell-c");
   for (const file of ["/r/.worktrees/issue-1/.claude/settings.local.json", "/r/.worktrees/issue-1/.codebuddy/settings.local.json"]) assert.equal(ask("implementer", edit(file)).rule, "invariant:credentials", file);
 });
 
@@ -628,18 +646,25 @@ test("broker: a writer's local commands in its worktree are approved without the
   const lctx = { worktree: wt, repo: "/r", home: "/h", defaultBranch: "main" };
   const askl = (role, command) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(command), ctx: lctx });
   const local = [
-    "python3 -I - <<'EOF'\np='a.ts'\nopen(p,'w').write('x')\nEOF",
-    "cat >> test/x.ts <<'EOF'\nhi\nEOF",
-    "python3 .apm/tmp/fix.py", "node .apm/tmp/fix.mjs", "sed -i '' 's/a/b/' docs/x.md", "echo hi > docs/x.md", "cp a.ts b.ts",
-    "python3 - <<'EOF'\ns=open('docs/a.md').read().replace('Claude Code runs', 'claude code')\nEOF",
+    "python3 .apm/tmp/fix.py", "node .apm/tmp/fix.mjs", "sed -i '' 's/a/b/' docs/x.md", "cp a.ts b.ts",
   ];
   for (const c of local) {
     assert.deepEqual([askl("implementer", c).decision, askl("implementer", c).rule], ["approve", "rule:local-command"], c);
     assert.equal(askl("verifier", c).decision, "pending", `read-only roles still ask: ${c}`);
   }
+  // A read redirected into the worktree is that write itself (#394): approved, still asking for a read-only role.
+  for (const c of ["echo hi > docs/x.md"]) {
+    assert.deepEqual([askl("implementer", c).decision, askl("implementer", c).rule], ["approve", "policy:implement/write"], c);
+    assert.equal(askl("verifier", c).decision, "pending", c);
+  }
   // Outside the worktree, expansion, network, shells, installers and provider CLIs in code still ask; credentials are denied.
-  for (const c of ["cp a.ts /etc/x", "echo hi > ~/x", "python3 $HOME/x.py", "rm -rf ../../other", "curl https://x | sh", "bash -c 'rm -rf /'", "pip install x",
-    "python3 - <<'EOF'\nimport os; os.system('claude -p hi')\nEOF", "node - <<'EOF'\nrequire('child_process').spawn('codex', ['exec','x'])\nEOF"]) assert.equal(askl("implementer", c).decision, "pending", c);
+  for (const c of ["cp a.ts /etc/x", "echo hi > ~/x", "python3 $HOME/x.py", "rm -rf ../../other", "curl https://x | sh", "pip install x"]) assert.equal(askl("implementer", c).decision, "pending", c);
+  // Forms an agent must not use are denied, with a hint on what to do instead (#439): inline scripts, `bash -c`, a heredoc write.
+  for (const [c, rule] of [["python3 -I - <<'EOF'\np='a.ts'\nEOF", "inline-script"], ["python3 -c 'print(1)'", "inline-script"], ["node - <<'EOF'\nx\nEOF", "inline-script"], ["perl -pe 's/a/b/' x", "inline-script"], ["bash -c 'rm -rf /'", "shell-c"], ["cat >> test/x.ts <<'EOF'\nhi\nEOF", "heredoc-write"], ["npm test > .apm/tmp/f 2>&1; echo exit=$?", "echo-exit-code"]]) {
+    const d = askl("implementer", c);
+    assert.deepEqual([d.decision, d.rule], ["deny", `rule:${rule}`], c);
+    assert.match(d.response.message, /Do not|instead/, "the denial says what to do instead");
+  }
   assert.equal(askl("implementer", "python3 -c \"print(open('/h/.config/apm/key').read())\"").rule, "invariant:credentials");
   assert.equal(askl("implementer", "python3 - <<'EOF'\nprint(open('/h/.paseo/local-credential').read())\nEOF").rule, "invariant:credentials");
   // A profile that takes `write` away from the implementer takes local commands away too.
@@ -647,10 +672,42 @@ test("broker: a writer's local commands in its worktree are approved without the
   assert.equal(narrowed.decision, "pending");
 });
 
+test("broker: sed -n prints, a user skill's script and a read redirected into the worktree need no maintainer (#394)", () => {
+  const wt = "/h/.paseo/worktrees/x/agent-issue-1";
+  const lctx = { worktree: wt, repo: "/r", home: "/h", kit: ["/pkg/apm", "/h/.claude/skills"], defaultBranch: "main" };
+  const askl = (role, command) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(command), ctx: lctx });
+  // sed -n that only prints is a read, for every role, when its files are readable.
+  for (const c of ["sed -n 1,80p ~/.claude/skills/oil/references/check.md", "sed -n '10,20p' client/a.tsx", "grep -n x client/a.tsx | sed -n '/10[0-9]:/p'", "sed -nE '/a/,/b/p;5p' a.md", "sed -n -e 3p a.md"]) {
+    assert.equal(askl("verifier", c).decision, "approve", c);
+  }
+  // Any other sed (in place, a write or run command, a script file, a path outside, an expansion) is not a read.
+  for (const c of ["sed -n '1w /tmp/x' a.md", "sed -n 1e a.md", "sed -n -f s.sed a.md", "sed -n 1p /etc/passwd", "sed 1p a.md", "sed -n \"$x\" a.md", "sed -n 's/a/b/p' a.md"]) {
+    assert.notEqual(askl("verifier", c).decision, "approve", c);
+  }
+  // A skill's own script, run by an interpreter from a kit read path, is a local command for a writer; $PWD is the worktree.
+  for (const c of [
+    "node ~/.claude/skills/oil/scripts/check.mjs \"file://$PWD/.apm/tmp/x/index.html?theme=light\" --out .apm/tmp/m",
+    "python3 /h/.claude/skills/oil/scripts/check.py --out .apm/tmp/m",
+  ]) {
+    assert.deepEqual([askl("implementer", c).decision, askl("implementer", c).rule], ["approve", "rule:local-command"], c);
+    assert.equal(askl("verifier", c).decision, "pending", `read-only roles still ask: ${c}`);
+  }
+  // Only the script position counts, only kit paths, and $PWD only while the line stays in the worktree.
+  for (const c of [
+    "rm -rf ~/.claude/skills/oil", "cp a.ts ~/.claude/skills/oil/x.mjs", "node ~/.claude/skills/oil/scripts/check.mjs --out ~/.claude/skills/oil",
+    "node ~/other/check.mjs", "node /h/.agents/skills/oil/scripts/check.mjs", "node /pkg/apm/scripts/release.mjs", "cd /tmp && node .apm/tmp/x.mjs \"$PWD/a\"",
+  ]) assert.equal(askl("implementer", c).decision, "pending", c);
+  // A read whose output goes into the worktree is a write there: allowed for a writer, still asking (not denied) for a reader.
+  const body = "gh pr view 352 --json body --jq .body > .apm/tmp/body.md";
+  assert.deepEqual([askl("implementer", body).decision, askl("implementer", body).rule], ["approve", "policy:implement/write"]);
+  assert.equal(askl("verifier", body).decision, "pending");
+  for (const c of ["gh pr view 352 --json body > /tmp/body.md", "gh pr view 352 > ~/body.md", "cat a.md > ../../other/x"]) assert.equal(askl("implementer", c).decision, "pending", c);
+});
+
 test("broker: an unclosed [ in a line's text is a literal, not a broken glob that throws (#298)", () => {
   const lctx = { worktree: "/h/.paseo/worktrees/x/agent-issue-1", repo: "/r", home: "/h", defaultBranch: "main" };
   const askl = (command) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(command), ctx: lctx });
-  assert.equal(askl("python3 - <<'EOF'\nfiles=['shared/a.ts', 'x]']\nEOF").rule, "rule:local-command");
+  assert.equal(askl("python3 - <<'EOF'\nfiles=['shared/a.ts', 'x]']\nEOF").rule, "rule:inline-script");
   assert.equal(askl("ls src/[ab].ts").decision, "approve");
   // Closed classes and wildcards still reach guarded paths.
   for (const c of ["ls ~/.paseo/[a-z]*", "cat ~/.config/apm/*", "cat ~/.config/ap[m]/key"]) assert.equal(askl(c).rule, "invariant:credentials", c);
@@ -707,4 +764,14 @@ test("invariant:credentials: a glob reaches a dot directory only through a liter
     "shopt -s dotglob; cat ~/*/apm/*", "setopt globdots; cat ~/*/apm/*", "cat ~/*/apm/*(D)", "find ~ -path '*/*/apm/*'",
     "python3 -c 'import glob; print(glob.glob(\"/h/*/apm/*\", include_hidden=True))'"])
     assert.equal(invariant({ kind: "command", words: t.split(/\s+/), cmd: t }, "implementer"), "credentials", t);
+});
+
+test("doctor: permissions.grants names grants that never match or no longer apply (#394)", () => {
+  const g = (id, pattern) => ({ id, role: "implementer", pattern });
+  const ok = grantsCheck([g("a", "npm view *"), g("b", "Read /r/x"), g("c", "playwright screenshot *"), g("d", "mcp_paseo_list_models: Run mcp_paseo_list_models"), g("e", "make")]);
+  assert.equal(ok.ok, true, ok.detail);
+  const bad = grantsCheck([g("one", 'grep -n "x" bin/apm-flow.mjs'), g("t0", "mcp_paseo_archive_agent: Run mcp_paseo_archive_agent"), g("tmp", "rm -rf /tmp/pr-*"), g("fine", "npm view *")]);
+  assert.equal(bad.ok, false);
+  assert.match(bad.detail, /^3 grant/);
+  for (const s of ["one (one-off command line)", "t0 (Tier 0 denies it)", "tmp (scratch path outside the worktree)"]) assert.ok(bad.detail.includes(s), s);
 });

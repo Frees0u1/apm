@@ -92,12 +92,28 @@ export function pickMode(modes = [], wanted) {
 }
 
 // Mode ids that differ from the APM word or its camelCase form: OpenCode's editing agent is `build` (it has no
-// accept-edits mode). Gemini CLI's `autoEdit` is deliberately not used: Gemini refuses it in an untrusted folder, which
-// every worktree is, so accept-edits runs in its default mode and the permission broker answers the requests.
+// accept-edits mode).
 // Muse's modes are approval postures: a writer asks when no rule covers the action (the broker answers), a
 // read-only role denies what no rule covers. Without this mapping the expected mode resolved to null, which
 // sessionModeMatches then compared against the agent's live `onRequest` and resume could never pass.
 const MODE_ALIASES = { opencode: { "accept-edits": "build" }, muse: { "accept-edits": "promptUnmatched", plan: "denyUnmatched" } };
+
+// Paseo's usage reports ({ reports: [{ sourceId, fetchedAt, successfulAt, report, lastSuccessful }] }) in the shape of the
+// provider list (quota.mjs normalizeUsage): one entry per source, the newest successful report of its accounts; a source
+// with no successful report is unavailable.
+export function usageFromReports(payload) {
+  const best = new Map();
+  for (const r of payload?.reports || []) {
+    const ok = r.report?.status === "available" ? { at: r.successfulAt ?? r.fetchedAt, report: r.report } : r.lastSuccessful ? { at: r.lastSuccessful.fetchedAt, report: r.lastSuccessful.report } : null;
+    const cur = best.get(r.sourceId);
+    if (!cur || (ok && (!cur.ok || Date.parse(ok.at) > Date.parse(cur.ok.at)))) best.set(r.sourceId, { ok, entry: r });
+  }
+  const providers = [...best].map(([providerId, { ok, entry }]) => ok
+    ? { providerId, status: "available", fetchedAt: ok.at, windows: ok.report.windows || [], error: null }
+    : { providerId, status: entry.report?.status ?? "unavailable", fetchedAt: entry.fetchedAt, windows: [], error: null });
+  return { fetchedAt: new Date().toISOString(), providers };
+}
+
 
 export function paseoBackend(api, { client = null, log = () => {} } = {}) {
   const models = new Map();
@@ -373,7 +389,16 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     },
     // The provider usage report Paseo caches (`paseo usage ls`): the engine's quota source (quota.mjs). A daemon
     // without the usage RPC (older than v0.1.98, "Update the host to list provider usage.") reports nothing: null.
+    // The per-account reports (`client.listUsageReports`) carry each account's own fetchedAt; the legacy list stamps every
+    // provider with the oldest source's time, which made a current 98% read as stale. The legacy list stays the fallback.
     async usage() {
+      if (client && typeof client.listUsageReports === "function") {
+        try {
+          return usageFromReports(await client.listUsageReports({}));
+        } catch (e) {
+          log(`usage reports: ${e.message}; using the provider list`);
+        }
+      }
       try {
         return await api.providers.listUsage();
       } catch (e) {

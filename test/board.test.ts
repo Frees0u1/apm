@@ -25,6 +25,13 @@ test("prLinkedIssues extracts issue numbers from branch prefix and same-repo clo
   assert.deepEqual(prLinkedIssues("acme/widgets", "custom/5", "", "custom/"), [5]);
 });
 
+test("Reviews columns: a PR to review while its implementer runs a turn is being revised; other columns stay (#450)", async () => {
+  const { columnWhileTurn } = await import("../server/logic.ts");
+  assert.equal(columnWhileTurn("review", true), "revise");
+  assert.equal(columnWhileTurn("review", false), "review");
+  for (const c of ["revise", "working", "merge"] as const) assert.equal(columnWhileTurn(c, true), c);
+});
+
 test("Reviews columns: to review by state label and draft, working otherwise, pending merge once approved", () => {
   const r = (login: string, state: string) => ({ author: { login }, state });
   const col = (isDraft: boolean, state: string | null, reviews: { author: { login: string } | null; state: string }[] = [], selfOk = false) =>
@@ -475,7 +482,7 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
     counts: { runs: 0, waits: 0 },
     ...over,
   });
-  const emptyInbox: Inbox = { repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], toApprove: [], error: null };
+  const emptyInbox: Inbox = { repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: null, error: null };
   const engine = (over: Partial<RepoEngineSnapshot> = {}): RepoEngineSnapshot => ({
     status: baseStatus(),
     inbox: emptyInbox,

@@ -97,6 +97,19 @@
       },
       "x-apm-scope": "repo"
     },
+    "checks": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      },
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]*$"
+      },
+      "x-apm-scope": "repo",
+      "description": "the repository's own checks, name to one plain command (for example typecheck: go vet ./...); the implementer runs them and its policy pre-allows them",
+      "default": {}
+    },
     "designSkills": {
       "type": "object",
       "properties": {
@@ -845,7 +858,7 @@
               "type": "null"
             }
           ],
-          "description": "fail a run whose permission request waited this long, so a stalled run does not hold its slot overnight (null = wait for ever)",
+          "description": "notify a second time about a permission request that waited this long; the run keeps waiting (null = no second notification)",
           "default": "60m"
         },
         "policies": {

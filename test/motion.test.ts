@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, enterStart, exitMs, meterFraction, meterShouldAnimate, presenceDiff, presenceMerge, reduced, spring, type Feel } from "../client/motion-tokens.ts";
+import { BATCH_MS, DRAG_SCALE, EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, STAGGER_MS, VIEW_SHIFT, countPops, dropLeaving, enterStart, exitMs, meterFraction, meterShouldAnimate, mergePresence, moveDirection, reduced, settle, slideFrom, spring, staggerDelay, viewDirection, type Feel } from "../client/motion-tokens.ts";
 
 const ALL: Feel[] = ["snap", "glide", "flow", "pop"];
 
@@ -39,6 +39,87 @@ test("an enter that appears starts hidden on mount; without it a visible element
   assert.equal(enterStart(false, false), 0);
 });
 
+test("a view enters from the side of the chosen tab; the settings page and a repeat have no side", () => {
+  const order = ["reviews", "tasks", "stats", "apm"];
+  assert.equal(viewDirection(order, "reviews", "stats"), 1);
+  assert.equal(viewDirection(order, "apm", "tasks"), -1);
+  assert.equal(viewDirection(order, "tasks", "tasks"), 0);
+  assert.equal(viewDirection(order, "settings", "tasks"), 0);
+  assert.equal(viewDirection(order, "tasks", null), 0);
+  assert.ok(VIEW_SHIFT > 0);
+});
+
+test("a count badge pops only when its shown number changes, never under reduce motion", () => {
+  assert.equal(countPops(null, 3, false), false);
+  assert.equal(countPops(3, 3, false), false);
+  assert.equal(countPops(3, 4, false), true);
+  assert.equal(countPops(0, 2, false), false);
+  assert.equal(countPops(2, 0, false), false);
+  assert.equal(countPops(3, 4, true), false);
+});
+
+test("a batch is staggered 40-80 ms per card and ends inside 800 ms", () => {
+  assert.ok(STAGGER_MS >= 40 && STAGGER_MS <= 80);
+  assert.equal(staggerDelay(0), 0);
+  assert.equal(staggerDelay(1), STAGGER_MS);
+  for (const f of ALL) for (let i = 0; i < 40; i++) assert.ok(staggerDelay(i, f) + FEELS[f].ms <= BATCH_MS, `${f} ${i}`);
+  assert.equal(staggerDelay(40), BATCH_MS - FEELS.glide.ms);
+});
+
+test("the drag image is lifted to 1.02 and a move has a direction", () => {
+  assert.equal(DRAG_SCALE, 1.02);
+  assert.equal(moveDirection(1, 3), 1);
+  assert.equal(moveDirection(3, 1), -1);
+  assert.equal(moveDirection(2, 2), 0);
+  assert.equal(moveDirection(-1, 2), 0);
+});
+
+test("a slide continues from the offset still running", () => {
+  assert.equal(slideFrom(0, 100, 148), -48);
+  assert.equal(slideFrom(-48, 148, 100), 0); // moved back before the first slide ended: drawn where it already is
+  assert.equal(slideFrom(-20, 100, 148), -68);
+});
+
+const k = (s: string) => s;
+test("presence keeps one entry per key, keeps removed cards while they leave, and a returning card stops leaving", () => {
+  const first = mergePresence([], ["a", "b", "c"], k, false);
+  assert.deepEqual(first.map((e) => [e.key, e.fresh, e.leaving]), [["a", false, false], ["b", false, false], ["c", false, false]]);
+  const next = mergePresence(first, ["a", "c", "d"], k, true);
+  assert.deepEqual(next.map((e) => [e.key, e.leaving, e.fresh]), [["a", false, false], ["b", true, false], ["c", false, false], ["d", false, true]]);
+  const back = mergePresence(next, ["a", "b", "c"], k, true);
+  assert.deepEqual(back.map((e) => [e.key, e.leaving]), [["a", false], ["b", false], ["c", false], ["d", true]]);
+  assert.equal(new Set(back.map((e) => e.key)).size, back.length);
+});
+
+test("a removed first card stays first, and the exit batch is ordered for the stagger", () => {
+  const first = mergePresence([], ["a", "b", "c"], k, false);
+  const next = mergePresence(first, ["c"], k, true);
+  assert.deepEqual(next.map((e) => [e.key, e.leaving, e.order]), [["a", true, 0], ["b", true, 1], ["c", false, 2]]);
+  // A second refresh while they leave keeps them leaving and does not renumber them.
+  assert.deepEqual(mergePresence(next, ["c"], k, true).map((e) => e.order), [0, 1, 2]);
+});
+
+test("new cards in one refresh are numbered in order; the first load animates nothing", () => {
+  const next = mergePresence(mergePresence([], ["a"], k, false), ["a", "b", "c"], k, true);
+  assert.deepEqual(next.filter((e) => e.fresh).map((e) => e.order), [0, 1]);
+  assert.equal(mergePresence([], ["x", "y"], k, false).some((e) => e.fresh), false);
+});
+
+test("dropping a card after its exit never removes one that came back", () => {
+  const list = mergePresence(mergePresence([], ["a", "b"], k, false), ["a"], k, true);
+  assert.deepEqual(dropLeaving(list, "b").map((e) => e.key), ["a"]);
+  const back = mergePresence(list, ["a", "b"], k, true);
+  assert.deepEqual(dropLeaving(back, "b").map((e) => e.key), ["a", "b"]);
+});
+
+test("a card is no longer fresh once its entry started, so a remount shows it at once", () => {
+  const list = mergePresence(mergePresence([], ["a"], k, false), ["a", "b"], k, true);
+  assert.equal(list.find((e) => e.key === "b")?.fresh, true);
+  const done = settle(list, "b");
+  assert.equal(done.find((e) => e.key === "b")?.fresh, false);
+  assert.equal(done.find((e) => e.key === "a")?.fresh, false);
+});
+
 test("a meter fraction is clamped to [0, 1] and empty without a value or a max", () => {
   assert.equal(meterFraction(2, 4), 0.5);
   assert.equal(meterFraction(9, 4), 1);
@@ -54,47 +135,4 @@ test("a meter animates only when its fraction really changed", () => {
   assert.equal(meterShouldAnimate(0.5, 0.5), false);
   assert.equal(meterShouldAnimate(0.5, 0.75), true);
   assert.equal(meterShouldAnimate(0, 0), false);
-});
-
-test("a presence diff lists entering keys, leaving keys with their old index, and the kept ones", () => {
-  const d = presenceDiff(["a", "b", "c"], ["b", "d", "a"]);
-  assert.deepEqual(d.entering, ["d"]);
-  assert.deepEqual(d.leaving, [{ key: "c", index: 2 }]);
-  assert.deepEqual(d.kept, ["b", "a"]);
-});
-
-test("an unchanged list, or a reorder, enters and leaves nothing", () => {
-  for (const next of [["a", "b"], ["b", "a"]]) {
-    const d = presenceDiff(["a", "b"], next);
-    assert.deepEqual(d.entering, []);
-    assert.deepEqual(d.leaving, []);
-  }
-  assert.deepEqual(presenceDiff([], []), { kept: [], entering: [], leaving: [] });
-});
-
-const key = (s: string) => s;
-test("the first mount animates nothing", () => {
-  const rows = presenceMerge(null, ["a", "b"], key);
-  assert.deepEqual(rows.map((r) => [r.key, r.entering, r.leaving]), [["a", false, false], ["b", false, false]]);
-});
-
-test("a refresh with the same keys enters and leaves nothing", () => {
-  const first = presenceMerge(null, ["a", "b"], key);
-  const again = presenceMerge(first, ["a", "b"], key);
-  assert.deepEqual(again.map((r) => [r.key, r.entering, r.leaving]), [["a", false, false], ["b", false, false]]);
-});
-
-test("a removed row stays at its old position, leaving, and an added row is entering", () => {
-  const first = presenceMerge(null, ["a", "b", "c"], key);
-  const next = presenceMerge(first, ["a", "c", "d"], key);
-  assert.deepEqual(next.map((r) => [r.key, r.entering, r.leaving]), [["a", false, false], ["b", false, true], ["c", false, false], ["d", true, false]]);
-});
-
-test("a row that is still leaving keeps leaving through the next refresh; one that comes back is revived under its one key", () => {
-  const first = presenceMerge(null, ["a", "b"], key);
-  const gone = presenceMerge(first, ["a"], key);
-  const still = presenceMerge(gone, ["a"], key);
-  assert.deepEqual(still.map((r) => [r.key, r.leaving]), [["a", false], ["b", true]]);
-  const back = presenceMerge(gone, ["a", "b"], key);
-  assert.deepEqual(back.map((r) => [r.key, r.leaving]), [["a", false], ["b", false]]);
 });
