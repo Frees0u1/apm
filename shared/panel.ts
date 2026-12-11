@@ -108,6 +108,10 @@ export const mergeEntrySchema = z.object({
   head: z.string().nullable(), approvedHead: z.string().nullable(), approvedBy: z.string().nullable().optional(),
   stage: z.enum(MERGE_STAGES), why: z.string(), clears: z.string().nullable().optional(), needsYou: z.boolean(),
   attempts: z.number().nullable().optional(), until: z.string().nullable().optional(), partial: z.boolean().optional(),
+  // A PR whose branch maps to no issue (no implementer), the issue its closing reference links it to (a verifier runs
+  // for it), and the open PRs on the same issue family.
+  outside: z.boolean().optional(), linkedBy: z.string().nullable().optional(), linkedIssue: z.number().nullable().optional(),
+  duplicateOf: z.array(z.number()).optional(),
 });
 export type MergeEntry = z.infer<typeof mergeEntrySchema>;
 export const mergeQueueSchema = z.object({

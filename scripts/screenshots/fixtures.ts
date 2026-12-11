@@ -78,6 +78,8 @@ const entry = (pr: number, stage: string, why: string, over: object = {}) =>
 const mergeQueue = {
   v: 1, at: ago(5_000), snapshotAt: ago(40_000), paused: null,
   prs: [
+    entry(70, "refused", "conflicts with main: outside APM, so nobody syncs it; update the branch yourself or close it", { issue: null, outside: true, needsYou: true, duplicateOf: [71], clears: "the branch is updated and the new head approved" }),
+    entry(71, "waiting", "no verifier verdict yet (outside APM)", { issue: null, outside: true, linkedBy: "closes", linkedIssue: 710, duplicateOf: [70], clears: "the verifier is started and reports on this head" }),
     entry(61, "merging", "merging now"),
     entry(62, "next", "every gate passes; merges when its turn comes", { clears: "its turn comes (one merge per tick)" }),
     entry(63, "backing-off", "the last merge attempt failed: base branch moved", { clears: "the back-off ends", attempts: 2, until: new Date(Date.now() + 3 * minute).toISOString() }),

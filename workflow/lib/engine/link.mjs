@@ -1,0 +1,40 @@
+// How the engine ties a PR to an issue beyond its branch name (workflow/spec/merge.md, "A PR outside the agent branch
+// scheme"). The branch is the only link that binds an implementer; a closing reference is a weaker, read-only link that
+// gives the PR a verifier and a verdict gate but never an implementer, a sync-main or a push.
+
+import { issueFromBranch } from "../protocol.mjs";
+
+// { issue, via: "branch" | "closes" | null } for one PR of the snapshot.
+//   branch: the branch is `<branchPrefix><n>` (the issue need not be open or in the snapshot);
+//   closes: the branch maps to no issue, and the PR closes exactly one open issue that no other open PR links (by its
+//           branch or by a closing reference of its own);
+//   null:   neither.
+export function prLink(pr, snap, config) {
+  const n = config?.branchPrefix ? issueFromBranch(config.branchPrefix, pr?.headRefName) : null;
+  if (n) return { issue: n, via: "branch" };
+  const open = new Set((snap?.issues || []).map((i) => i.number));
+  const closes = [...new Set(pr?.closes || [])].filter((c) => open.has(c));
+  if (closes.length !== 1) return { issue: null, via: null };
+  const [issue] = closes;
+  const taken = (snap?.prs || []).some((o) => o.number !== pr.number && (
+    (config?.branchPrefix && issueFromBranch(config.branchPrefix, o.headRefName) === issue) || (o.closes || []).includes(issue)));
+  return taken ? { issue: null, via: null } : { issue, via: "closes" };
+}
+
+// Open, non-draft PRs that work on the same issue family: Map(pr number -> the other PRs' numbers, ascending). A PR's
+// family keys are the issues it is linked to (its branch's and every closing reference), each replaced by its parent when
+// the snapshot shows one, so a PR on a parent and a PR on its child share a key.
+export function duplicateOf(snap, config) {
+  const parentOf = new Map((snap?.issues || []).map((i) => [i.number, i.parent ?? null]));
+  const keysOf = (pr) => {
+    const n = config?.branchPrefix ? issueFromBranch(config.branchPrefix, pr.headRefName) : null;
+    return new Set([n, ...(pr.closes || [])].filter(Boolean).map((i) => parentOf.get(i) ?? i));
+  };
+  const prs = (snap?.prs || []).filter((p) => !p.isDraft).map((p) => ({ number: p.number, keys: keysOf(p) }));
+  const out = new Map();
+  for (const a of prs) {
+    const others = prs.filter((b) => b.number !== a.number && [...a.keys].some((k) => b.keys.has(k))).map((b) => b.number).sort((x, y) => x - y);
+    if (others.length) out.set(a.number, others);
+  }
+  return out;
+}

@@ -10,6 +10,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { decide, readDecision } from "../workflow/lib/engine/decisions.mjs";
+import { duplicateOf, prLink } from "../workflow/lib/engine/link.mjs";
 import { approvalOf, formatMergeQueue, HOLDS, latestApproval, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeQueue, mergeStep, readMergeQueue, readMerge, readMerges, recentMerges, recordMergeQueue } from "../workflow/lib/engine/merge.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
@@ -418,7 +419,7 @@ test("merge queue: one entry per reviewable PR with the gate's hold code, what c
   const queue = (prs, snap = snapOf(prs), opts = {}) => mergeQueue(engine, snap, opts);
   const only = (pr, opts) => queue([pr], undefined, opts).prs[0];
   // Passes the gate and nothing holds it: next. Drafts and Manual PRs have no entry; an unapproved PendingReview PR does.
-  assert.deepEqual(only(prOf()), { pr: 30, issue: 12, title: "Add export", head: H, approvedHead: H, approvedBy: "alice", stage: "next", why: "ready: merges when its turn comes", clears: null, needsYou: false, attempts: null, until: null });
+  assert.deepEqual(only(prOf()), { pr: 30, issue: 12, title: "Add export", head: H, approvedHead: H, approvedBy: "alice", stage: "next", why: "ready: merges when its turn comes", clears: null, needsYou: false, attempts: null, until: null, outside: false, linkedBy: null, linkedIssue: null, duplicateOf: [] });
   assert.deepEqual(queue([prOf({ isDraft: true }), prOf({ number: 31, labels: [{ name: "Manual" }] })]).prs, []);
   assert.equal(only(prOf({ reviewItems: [] })).stage, "awaiting-approval");
   assert.deepEqual(queue([prOf({ labels: [], reviewItems: [] })], snapOf([prOf({ labels: [], reviewItems: [] })], [{ number: 12, labels: [] }])).prs, [], "no approval and not in PendingReview: no entry");
@@ -553,4 +554,69 @@ test("merge queue: an unapproved PR waits on the first hold someone else clears;
   assert.deepEqual([asked.clears, asked.needsYou], [HOLDS["verifier-needs-user"].clears, true]);
   // An approved PR keeps the gate's own codes.
   assert.equal(mergeQueue(engine, snapOf([prOf({ comments: [report("fail")] })])).prs[0].clears, HOLDS["verifier-fail"].clears);
+});
+
+// A PR outside the agent branch scheme: its closing reference is a read-only link (a verifier, a verdict gate),
+// never an implementer.
+const outsidePr = (extra = {}) => prOf({ number: 523, headRefName: "fix/relay-say", labels: [], closes: [518], comments: [], ...extra });
+const issues518 = [{ number: 518, labels: [], parent: null }];
+
+test("link: a branch links an issue; a PR outside the scheme links its single open closing issue unless another open PR has it", () => {
+  const snap = (prs, issues = issues518) => ({ issues, prs });
+  assert.deepEqual(prLink(prOf(), snap([prOf()]), config), { issue: 12, via: "branch" });
+  assert.deepEqual(prLink(outsidePr(), snap([outsidePr()]), config), { issue: 518, via: "closes" });
+  assert.deepEqual(prLink(outsidePr({ closes: [] }), snap([outsidePr({ closes: [] })]), config), { issue: null, via: null });
+  const two = outsidePr({ closes: [518, 519] });
+  assert.deepEqual(prLink(two, snap([two], [...issues518, { number: 519, labels: [] }]), config), { issue: null, via: null }, "two issues: no link");
+  const closed = outsidePr({ closes: [999] });
+  assert.deepEqual(prLink(closed, snap([closed]), config), { issue: null, via: null }, "a closed issue: no link");
+  const other = outsidePr({ number: 524, headRefName: "fix/other" });
+  assert.deepEqual(prLink(outsidePr(), snap([outsidePr(), other]), config), { issue: null, via: null }, "another open PR closes it too");
+  const byBranch = prOf({ number: 525, headRefName: "agent/issue-518", closes: [] });
+  assert.deepEqual(prLink(outsidePr(), snap([outsidePr(), byBranch]), config), { issue: null, via: null }, "another open PR is on its branch");
+});
+
+test("duplicates: open PRs on the same issue, or a parent and its child, name each other", () => {
+  const issues = [{ number: 518, parent: 500 }, { number: 501, parent: 500 }, { number: 500, parent: null }, { number: 12, parent: null }];
+  const a = outsidePr();
+  const b = prOf({ number: 522, headRefName: "agent/issue-518", closes: [518] });
+  const c = prOf({ number: 600, headRefName: "agent/issue-12", closes: [] });
+  const d = prOf({ number: 601, headRefName: "agent/issue-501", closes: [] });
+  const draft = prOf({ number: 602, headRefName: "agent/issue-518", isDraft: true });
+  const dup = duplicateOf({ issues, prs: [a, b, c, d, draft] }, config);
+  assert.deepEqual([...dup.entries()], [[523, [522, 601]], [522, [523, 601]], [601, [522, 523]]]);
+});
+
+test("merge gate: a PR linked only by its closing reference needs a verdict; a branch-linked agent PR still merges on approval", () => {
+  const NOW = Date.parse("2026-12-06T10:05:00Z");
+  const gate = (p) => mergeGate(p, { config, snap: snapOf([p], issues518), items: p.comments, now: NOW });
+  const held = gate(outsidePr());
+  assert.deepEqual([held.ok, held.wait, held.code], [false, true, "no-verdict"]);
+  assert.equal(gate(outsidePr({ comments: [report("pass")] })).verdict, "pass");
+  assert.equal(gate(outsidePr({ closes: [] })).verdict, "approved without a verdict", "not linked: the approval alone merges, as before");
+  assert.equal(gate(prOf({ comments: [] })).verdict, "approved without a verdict");
+});
+
+test("merge queue: an outside PR is marked, a refusal names the cause and who acts, status prints it, duplicates name each other", async (t) => {
+  const g = fakeGh({ fail: "Pull Request is not mergeable: merge conflict" });
+  const { dir, engine } = engineFor(t, g);
+  const a = outsidePr({ comments: [report("pass")] });
+  const b = prOf({ number: 522, headRefName: "agent/issue-518", closes: [518] });
+  const q = mergeQueue(engine, snapOf([a, b], [{ number: 518, labels: [{ name: "PendingReview" }], parent: null }]));
+  const ea = q.prs.find((e) => e.pr === 523);
+  assert.deepEqual([ea.outside, ea.linkedBy, ea.linkedIssue, ea.duplicateOf], [true, null, null, [522]], "another open PR is on #518: no closing link");
+  assert.deepEqual(q.prs.find((e) => e.pr === 522).duplicateOf, [523]);
+  const solo = mergeQueue(engine, snapOf([a], issues518)).prs[0];
+  assert.deepEqual([solo.outside, solo.linkedBy, solo.linkedIssue, solo.duplicateOf], [true, "closes", 518, []]);
+  assert.match(formatMergeQueue({ ...q, merged: [] }), /PR #523 .*\[outside APM: no implementer, no verifier\] \[duplicate of PR #522\]/);
+  assert.match(formatMergeQueue({ v: 1, prs: [solo], merged: [] }), /\[outside APM: verifier via #518\]/);
+  // GitHub refuses the merge: nobody is bound, so the PR goes to Blocked with who acts, and no sync-main is posted.
+  const [o] = await mergeStep(engine, snapOf([a], issues518));
+  assert.deepEqual([o.state, o.routed], ["refused", "blocked"]);
+  assert.match(g.comments[0][1], /outside APM[\s\S]*nobody updates it for you/);
+  assert.deepEqual(impl.listBindings(dir), []);
+  assert.deepEqual(readEvents(dir, { kind: "sync-main" }), []);
+  const refused = mergeQueue(engine, snapOf([a], issues518)).prs[0];
+  assert.deepEqual([refused.stage, refused.needsYou], ["refused", true]);
+  assert.equal(refused.why, "conflicts with main: outside APM, so nobody syncs it; update the branch yourself or close it");
 });
