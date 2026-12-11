@@ -14,7 +14,7 @@ const pr = (number: number, title: string, column: string, over: object = {}) =>
   });
 
 // ?scenario= picks a non-happy state: loading (board reads never answer), empty (no issues, no PRs), error (board reads fail),
-// onboarding (no repository), signedout (onboarding with gh signed out).
+// quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
 export const settings = settingsSchema.parse({ repos: scenario === "onboarding" || scenario === "signedout" ? [] : [REPO] });
 const out = {
@@ -119,4 +119,4 @@ export const fixtureFor = (method: string): unknown => {
   return out[method];
 };
 // What a subscription pushes once on subscribing; undefined for the ones the screenshots leave quiet.
-export const eventFor = (name: string): unknown => apmEvents[name];
+export const eventFor = (name: string): unknown => (scenario === "quiet" && name === "apm.inbox" ? { ...(apmEvents[name] as object), noVerdict: [], toApprove: [], mergeQueue: null } : apmEvents[name]);

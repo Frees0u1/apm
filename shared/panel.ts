@@ -295,7 +295,7 @@ export function capacityOverride(role: string, overrides: RuntimeEntry[], now: n
   return e ? `override → ${showValue(e.value)}${e.until ? ` ${untilText(e.until, now)}` : ""}` : null;
 }
 
-/* ---------- Waits on you ---------- */
+/* ---------- Needs you ---------- */
 
 export type InboxItem =
   | { kind: "permission"; key: string; ask: Ask }

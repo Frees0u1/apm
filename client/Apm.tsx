@@ -12,7 +12,7 @@ import {
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type InboxItem, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
 import { useAnimatedNumber, useMeter, meterFraction } from "./motion";
-import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, Press, Skeleton, Empty } from "./kit";
+import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
 import { useNow } from "./useNow";
 import { radius, space, type } from "./tokens";
@@ -77,7 +77,8 @@ function useMe(): string | null {
 /* ---------- Lane chip (9.1) ---------- */
 
 // [icon] State · profile | N runs · M wait. Compact drops the profile; the panel has it.
-export function EngineChip({ repo, onOpen, dotOnly }: { repo: string; onOpen(): void; dotOnly?: boolean }) {
+// With cards waiting, the chip opens them (Reviews, at Needs you); otherwise the APM panel.
+export function EngineChip({ repo, onOpen, onOpenNeeds, dotOnly }: { repo: string; onOpen(): void; onOpenNeeds?(): void; dotOnly?: boolean }) {
   const { c, compact, touch } = useUi();
   const { data, state } = useEngineStatus(repo);
   const height = compact ? 32 : 28;
@@ -98,9 +99,10 @@ export function EngineChip({ repo, onOpen, dotOnly }: { repo: string; onOpen(): 
   const s = ENGINE[h.state];
   const word = h.state === "draining" ? `Draining (${data.counts.runs} left)` : s.word;
   const profile = compact ? null : data.panel?.profile.name;
+  const needs = data.counts.waits > 0 && !!onOpenNeeds;
   return (
-    <Press accessibilityRole="button" onPress={onOpen} hitSlop={touch ? 8 : 2}
-      accessibilityLabel={`APM engine of ${repo}: ${word}${profile ? `, profile ${profile}` : ""}, ${plural(data.counts.runs, "run")}, ${data.counts.waits} waiting on you. Open the APM panel`}
+    <Press accessibilityRole="button" onPress={needs ? onOpenNeeds : onOpen} hitSlop={touch ? 8 : 2}
+      accessibilityLabel={`APM engine of ${repo}: ${word}${profile ? `, profile ${profile}` : ""}, ${plural(data.counts.runs, "run")}, ${data.counts.waits} waiting on you. ${needs ? "Open what waits on you in Reviews" : "Open the APM panel"}`}
       style={(st) => ({
         height, paddingHorizontal: 10, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
         backgroundColor: st.hovered || st.pressed ? c.surface2 : c.surface0,
@@ -166,7 +168,7 @@ export function useCollapsed() {
 
 /* ---------- The APM view (9.2) ---------- */
 
-export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): void; onSettings(repo: string): void; openAgent?: (agentId: string) => void; onOpenReviews(): void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void }) {
+export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): void; onSettings(repo: string): void; openAgent?: (agentId: string) => void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void }) {
   const { c, compact } = useUi();
   const toast = useToast();
   const [picking, setPicking] = useState(false);
@@ -182,7 +184,7 @@ export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): v
           </Press>
         </View>
       ) : null}
-      <StatusTab key={repo} repo={repo} toast={toast} openAgent={p.openAgent} onSettings={() => p.onSettings(repo)} onOpenReviews={p.onOpenReviews} openRun={p.openRun} onConsumeOpenRun={p.onConsumeOpenRun} />
+      <StatusTab key={repo} repo={repo} toast={toast} openAgent={p.openAgent} onSettings={() => p.onSettings(repo)} openRun={p.openRun} onConsumeOpenRun={p.onConsumeOpenRun} />
       <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: 8 }}>
         {p.repos.map((r) => <PickRow key={r} label={r} current={r === repo} onPress={() => { setPicking(false); p.onRepo(r); }} />)}
       </Sheet>
@@ -192,7 +194,7 @@ export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): v
 
 /* ---------- Status tab (9.3) ---------- */
 
-function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: string) => void; onSettings(): void; onOpenReviews(): void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void }) {
+function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: string) => void; onSettings(): void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void }) {
   const { compact } = useUi();
   const status = useEngineStatus(p.repo);
   const box = useFeed<Inbox>(inbox as never, p.repo);
@@ -212,7 +214,6 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   }, [p.openRun, openedNonce, p.onConsumeOpenRun]); // eslint-disable-line react-hooks/exhaustive-deps -- p itself changes every render; its used fields are listed
   const me = useMe();
   const lost = status.state.status === "error" && !status.data;
-  const waits = <WaitsOnYou repo={p.repo} data={box.data} status={status.data} a={a} openAgent={p.openAgent} onOpenReviews={p.onOpenReviews} />;
   const queue = <MergeQueuePanel repo={p.repo} inbox={box.data} />;
   const runsPanel = <Runs data={runs.data?.runs ?? null} me={me} onOpen={setSheet} />;
   const promoted = <Promotions repo={p.repo} items={status.data?.panel?.promotions ?? null} />;
@@ -232,9 +233,9 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
       <View style={{ width: "100%", maxWidth: 1120, alignSelf: "center", gap }}>
         {lost ? <Banner text={`Couldn't read the APM status: ${msg(status.state.status === "error" ? status.state.error : "")}`} /> : null}
         <EngineBanners data={status.data} a={a} />
-        {compact ? <View style={{ gap }}>{waits}{engine}{queue}{runsPanel}{promoted}{side}</View> : (
+        {compact ? <View style={{ gap }}>{engine}{queue}{runsPanel}{promoted}{side}</View> : (
           <View style={{ flexDirection: "row", gap: space[5], alignItems: "flex-start" }}>
-            <View style={{ flex: 1, gap, minWidth: 0 }}>{waits}{queue}{runsPanel}{promoted}</View>
+            <View style={{ flex: 1, gap, minWidth: 0 }}>{queue}{runsPanel}{promoted}</View>
             <View style={{ width: 340, gap, flexShrink: 0 }}>{engine}{side}</View>
           </View>
         )}
@@ -575,9 +576,16 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
 // Card titles per decision kind; the question stays as the body sentence.
 const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled" };
 
-// Waits on you (9.3.1): the lead element. Every row has an icon, one sentence and its action.
-function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus | null; a: Act; openAgent?: (agentId: string) => void; onOpenReviews(): void }) {
+// One repository's inbox and engine status, as the Reviews tab hands them to Needs you.
+export type NeedsSource = { repo: string; inbox: Inbox | null; status: EngineStatus | null };
+type NeedsCard = { src: NeedsSource; it: InboxItem };
+
+// Needs you (9.3.1): the cards at the top of the Reviews tab, across every repository. Every row has an icon, one
+// sentence and its action. Nothing to show (no cards, no error, nothing loading) renders nothing.
+export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: string) => void; canOpenReview(repo: string, pr: number): boolean; onOpenReview(repo: string, pr: number): void }) {
   const { c, compact } = useUi();
+  const toast = useToast();
+  const a = useAct(toast);
   const decide = useRpc(decideRpc);
   const respond = useRpc(permissionRespond);
   const tick = useRpc(engineTickNow);
@@ -586,33 +594,42 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
   const now = useNow(1000);
-  if (!p.data) return <View style={{ gap: space[2] }}><Title text="Waits on you" /><Skeleton h={88} r={radius.panel} /></View>;
-  const items = inboxItems(p.data);
+  const multi = p.sources.length > 1;
+  const items: NeedsCard[] = p.sources.flatMap((src) => (src.inbox ? inboxItems(src.inbox) : []).map((it) => ({ src, it })));
+  const errors = p.sources.filter((s) => s.inbox?.error);
+  if (!items.length && !errors.length && p.sources.every((s) => s.inbox)) return null;
+  if (!items.length && !errors.length) return <View style={{ gap: space[2] }}><Title text="Needs you" /><Skeleton h={88} r={radius.panel} /></View>;
   const shown = compact && !more ? items.slice(0, 2) : items;
-  const verifier = p.status?.panel?.capacity.find((x) => x.role === "verifier");
-  const full = !!verifier && verifier.active >= verifier.max;
-  const busy = p.a.busy;
+  const busy = a.busy;
   const strong = (t: string) => <Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{t}</Text>;
   const actions = (children: ReactNode) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], paddingLeft: space[7] - space[1] }}>{children}</View>;
-  const row = (it: InboxItem, i: number) => {
+  const row = ({ src, it }: NeedsCard, i: number) => {
+    const repo = src.repo;
+    const key = `${repo}:${it.key}`;
+    // A card names its repository when the board lists several; every action passes its own repository explicitly.
+    const tagged = (meta: string) => (multi ? [repo, meta].filter(Boolean).join(" · ") : meta);
+    const pr = it.kind === "mergeHold" ? it.entry.pr : "pr" in it ? it.pr : 0;
+    const open = <Btn kind="quiet" label="Open in Reviews" a11y={`Open PR #${pr} in Reviews`} disabled={!p.canOpenReview(repo, pr)} onPress={() => p.onOpenReview(repo, pr)} />;
+    const verifier = src.status?.panel?.capacity.find((x) => x.role === "verifier");
+    const full = !!verifier && verifier.active >= verifier.max;
     if (it.kind === "permission") {
       const q = it.ask;
       const who = `${refText(q.ref, q.role)} ${q.role}`;
-      const always = confirm === it.key;
+      const always = confirm === key;
       return (
-        <Row key={it.key} first={i === 0} icon="ShieldQuestion" iconColor={c.statusDanger}
+        <Row key={key} first={i === 0} icon="ShieldQuestion" iconColor={c.statusDanger}
           title={<>{strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: 4, paddingHorizontal: 4 }}>{q.subject}</Text> : null}</>}
-          meta={[q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null, q.rule ? `rule ${q.rule}` : null].filter(Boolean).join(" · ")}>
+          meta={tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null, q.rule ? `rule ${q.rule}` : null].filter(Boolean).join(" · "))}>
           {actions(<>
-            <Btn kind="danger" label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
-            <Btn kind="secondary" label="Allow once" a11y={`Allow once: ${q.subject}`} disabled={!!busy} onPress={() => void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "once" }), "Allowed once")} />
+            <Btn kind="danger" label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void a.act(key, () => respond({ repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
+            <Btn kind="secondary" label="Allow once" a11y={`Allow once: ${q.subject}`} disabled={!!busy} onPress={() => void a.act(key, () => respond({ repo, run: q.run, request: q.request, answer: "once" }), "Allowed once")} />
             {/* A script-like command has no pattern worth remembering: only Deny and Allow once. */}
             {q.pattern === null ? null : (
               <Btn kind={always ? "accent" : "secondary"} label={always ? `Allow ${q.pattern ?? q.subject} in all profiles` : "Always allow"} a11y={always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`} disabled={!!busy}
                 onPress={() => {
-                  if (!always) return setConfirm(it.key);
+                  if (!always) return setConfirm(key);
                   setConfirm(null);
-                  void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "always" }), `Allowed for ${q.role} in all profiles`);
+                  void a.act(key, () => respond({ repo, run: q.run, request: q.request, answer: "always" }), `Allowed for ${q.role} in all profiles`);
                 }} />
             )}
             {always ? <Btn kind="quiet" label="Cancel" a11y="Cancel" onPress={() => setConfirm(null)} /> : null}
@@ -629,11 +646,11 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
       // Giving the work up is never the one-click answer: it sits under Other actions and asks to confirm.
       const primary = (rec && rec.option !== "drop" && d.options.find((o) => o.id === rec.option)) || d.options[0];
       const rest = d.options.filter((o) => o !== primary);
-      const menuOpen = openMenu === it.key;
+      const menuOpen = openMenu === key;
       return (
-        <Row key={it.key} first={i === 0} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground}
+        <Row key={key} first={i === 0} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground}
           title={strong(KIND_TITLES[d.kind] ?? "Decision")}
-          meta={[`decision ${d.id}`, d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · ")}>
+          meta={tagged([`decision ${d.id}`, d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · "))}>
           <View style={{ paddingLeft: space[7] - space[1], gap: 2 }}>
             <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{d.question}</Text>
             {facts ? <Meta text={facts} /> : null}
@@ -642,8 +659,8 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
           </View>
           {actions(<>
             {primary ? <Btn kind="accent" label={primary.label} a11y={`Answer ${d.id}: ${primary.label}`} disabled={!!busy}
-              onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: primary.id }), `${d.id}: ${primary.label}`)} /> : null}
-            {rest.length ? <Btn kind="secondary" label={menuOpen ? "Close" : "Other actions"} a11y={`Other actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : it.key)} /> : null}
+              onPress={() => void a.act(key, () => decide({ repo, id: d.id, option: primary.id }), `${d.id}: ${primary.label}`)} /> : null}
+            {rest.length ? <Btn kind="secondary" label={menuOpen ? "Close" : "Other actions"} a11y={`Other actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : key)} /> : null}
             {d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
           </>)}
           {menuOpen ? actions(<>
@@ -651,9 +668,9 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
               ? <Btn key={o.id} kind="quiet" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy} onPress={() => setConfirmDrop(d.id)} />
               : o.id === "drop"
                 ? <Btn key={o.id} kind="danger" label={`${o.label}: close and release everything`} a11y={`Confirm ${d.id}: ${o.label}`} disabled={!!busy}
-                  onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />
+                  onPress={() => void a.act(key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />
                 : <Btn key={o.id} kind="secondary" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy}
-                  onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />)}
+                  onPress={() => void a.act(key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />)}
           </>) : null}
         </Row>
       );
@@ -661,37 +678,35 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
     if (it.kind === "mergeHold") {
       const e = it.entry;
       return (
-        <Row key={it.key} first={i === 0} icon="GitMerge" iconColor={c.statusWarning} title={strong(holdTitle(e))} meta={holdMeta(e)}
-          right={<Btn kind="quiet" label="Open in Reviews" a11y={`Open PR #${e.pr} in Reviews`} onPress={p.onOpenReviews} />} />
+        <Row key={key} first={i === 0} icon="GitMerge" iconColor={c.statusWarning} title={strong(holdTitle(e))} meta={tagged(holdMeta(e))} right={open} />
       );
     }
     if (it.kind === "noVerdict") {
       return (
-        <Row key={it.key} first={i === 0} icon="CircleDashed" title={strong(`PR #${it.pr} has no verdict and no verifier`)}
-          meta={[it.waiting ? `Verifier queued: ${it.waiting}` : "The engine starts one at the next free slot", verifier ? `verifier ${verifier.active}/${verifier.max} busy` : null, it.since ? ago(it.since, now) : null].filter(Boolean).join(" · ")}
+        <Row key={key} first={i === 0} icon="CircleDashed" title={strong(`PR #${it.pr} has no verdict and no verifier`)}
+          meta={tagged([it.waiting ? `Verifier queued: ${it.waiting}` : "The engine starts one at the next free slot", verifier ? `verifier ${verifier.active}/${verifier.max} busy` : null, it.since ? ago(it.since, now) : null].filter(Boolean).join(" · "))}
           right={<Btn kind="secondary" label="Start now" a11y={full ? "Every verifier slot is busy; the engine starts it at the next free slot" : `Start a verifier for PR #${it.pr} now`} disabled={!!busy || full}
-            onPress={() => void p.a.act(it.key, () => tick({ repo: p.repo }), `The engine starts a verifier for PR #${it.pr} at its next tick`)} />} />
+            onPress={() => void a.act(key, () => tick({ repo }), `The engine starts a verifier for PR #${it.pr} at its next tick`)} />} />
       );
     }
     return (
-      <Row key={it.key} first={i === 0} icon="Eye" title={strong(`PR #${it.pr} Verdict:Pass${it.head ? ` at ${it.head}` : ""}`)} meta={`${it.title ? `${it.title} · ` : ""}waits for your approval`}
-        right={<Btn kind="quiet" label="Open in Reviews" a11y={`Open PR #${it.pr} in Reviews`} onPress={p.onOpenReviews} />} />
+      <Row key={key} first={i === 0} icon="Eye" title={strong(`PR #${it.pr} Verdict:Pass${it.head ? ` at ${it.head}` : ""}`)} meta={tagged(`${it.title ? `${it.title} · ` : ""}waits for your approval`)} right={open} />
     );
   };
   return (
     <View style={{ gap: space[2] }}>
-      <Title text="Waits on you" count={items.length} />
-      {p.data.error ? <InlineError text={`Couldn't read what waits: ${p.data.error}`} /> : null}
-      {!items.length ? <Empty title="All clear" icon="Check" iconColor={c.statusSuccess} /> : (
+      <Title text="Needs you" count={items.length} />
+      {errors.map((s) => <InlineError key={s.repo} text={`Couldn't read what waits${multi ? ` in ${s.repo}` : ""}: ${s.inbox!.error}`} />)}
+      {items.length ? (
         <Group>
           {shown.map(row)}
           {shown.length < items.length ? (
             <Row onPress={() => setMore(true)} label="Show every item">
-              <Meta text={`${items.length - shown.length} more · ${items.slice(shown.length).map((x) => (x.kind === "noVerdict" ? `PR #${x.pr} no verdict` : x.kind === "mergeHold" ? `PR #${x.entry.pr} held` : x.kind === "review" ? `PR #${x.pr} to approve` : x.kind === "decision" ? x.decision.id : "permission")).join(", ")}`} />
+              <Meta text={`${items.length - shown.length} more · ${items.slice(shown.length).map(({ it: x }) => (x.kind === "noVerdict" ? `PR #${x.pr} no verdict` : x.kind === "mergeHold" ? `PR #${x.entry.pr} held` : x.kind === "review" ? `PR #${x.pr} to approve` : x.kind === "decision" ? x.decision.id : "permission")).join(", ")}`} />
             </Row>
           ) : null}
         </Group>
-      )}
+      ) : null}
     </View>
   );
 }
