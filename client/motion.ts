@@ -48,9 +48,10 @@ export function useEnter(visible: boolean, opts: { feel?: Feel; distance?: numbe
   const { feel = "glide", distance = 8, reduceMotion = false } = opts;
   const progress = useAnimatedValue(visible ? 1 : 0);
   const [mounted, setMounted] = useState(visible);
+  // Becoming visible mounts at once (adjusted during render); the exit callback below unmounts.
+  if (visible && !mounted) setMounted(true);
   useEffect(() => {
     if (visible) {
-      setMounted(true);
       springTo(progress, 1, feel);
     } else exitTo(progress, 0, feel, () => setMounted(false));
     return () => progress.stopAnimation();

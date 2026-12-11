@@ -14,6 +14,7 @@ import {
 import { ApmSettingsTab } from "./ApmSettings";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, type PressState } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
+import { useNow } from "./useNow";
 
 export type ApmTab = "status" | "settings";
 const gh = (repo: string, n: number, pr: boolean) => `https://github.com/${repo}/${pr ? "pull" : "issues"}/${n}`;
@@ -80,7 +81,7 @@ export function EngineChip({ repo, onOpen }: { repo: string; onOpen(): void }) {
   const { c, compact, touch } = useUi();
   const { data, state } = useEngineStatus(repo);
   const height = compact ? 32 : 28;
-  const now = Date.now();
+  const now = useNow();
   if (!data) {
     if (state.status === "error") {
       return (
@@ -133,9 +134,11 @@ export function useCollapsed() {
   const busy = useRef(false);
   const tries = useRef(0);
   const revision = store.status === "ready" ? store.revision : null;
+  // Once the saved value matches the wanted one, drop `want` so later changes of the saved value show (adjusted during render).
+  if (want && store.status === "ready" && same(want, store.values.collapsed)) setWant(null);
   useEffect(() => {
     if (!want || store.status !== "ready" || busy.current) return;
-    if (same(want, store.values.collapsed)) { setWant(null); return; }
+    if (same(want, store.values.collapsed)) return;
     if (tries.current >= 3) return;
     busy.current = true;
     tries.current += 1;
@@ -210,16 +213,16 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, p.repo);
   const a = useAct(p.toast);
   const [sheet, setSheet] = useState<RunRow | null>(null);
-  const openedRun = useRef<number>(0);
+  // An open-run request (a nonce) opens its run's sheet once the run is in the list, then tells the parent it was consumed.
+  const [openedNonce, setOpenedNonce] = useState(0);
+  const wanted = p.openRun && p.openRun.nonce !== openedNonce ? runs.data?.runs.find((r) => r.run === p.openRun!.run) : undefined;
+  if (wanted && p.openRun) {
+    setOpenedNonce(p.openRun.nonce);
+    setSheet(wanted);
+  }
   useEffect(() => {
-    if (!p.openRun || p.openRun.nonce === openedRun.current) return;
-    const hit = runs.data?.runs.find((r) => r.run === p.openRun!.run);
-    if (hit) {
-      openedRun.current = p.openRun.nonce;
-      setSheet(hit);
-      p.onConsumeOpenRun?.();
-    }
-  }, [p.openRun, runs.data, p.onConsumeOpenRun]); // eslint-disable-line react-hooks/exhaustive-deps -- p itself changes every render; its used fields are listed
+    if (p.openRun && p.openRun.nonce === openedNonce) p.onConsumeOpenRun?.();
+  }, [p.openRun, openedNonce, p.onConsumeOpenRun]); // eslint-disable-line react-hooks/exhaustive-deps -- p itself changes every render; its used fields are listed
   const me = useMe();
   const lost = status.state.status === "error" && !status.data;
   const left = (
@@ -299,8 +302,8 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   const [reason, setReason] = useState("");
   const [autoResumeOnQuota, setAutoResumeOnQuota] = useState(true);
   const [dropped, setDropped] = useState<Record<string, boolean>>({});
+  const now = useNow(1000);
   if (!p.data) return <Skeleton h={72} />;
-  const now = Date.now();
   const h = engineHeader(p.data, now);
   const s = ENGINE[h.state];
   const prof = p.data.panel?.profile;
@@ -340,7 +343,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   const host = p.data.panel?.health?.host;
   const rl = p.data.panel?.health?.rateLimit;
   const rlBackoff = p.data.panel?.health?.rateLimitBackoff;
-  const rlLimited = Boolean(rlBackoff?.until && Date.parse(rlBackoff.until) > Date.now());
+  const rlLimited = Boolean(rlBackoff?.until && Date.parse(rlBackoff.until) > now);
   const rlText = rlLimited
     ? `GitHub rate limited until ${new Date(rlBackoff!.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
     : rl
@@ -568,10 +571,10 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
   const [more, setMore] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
+  const now = useNow();
   if (!p.data) return <View style={{ gap: 8 }}><Title text="Waits on you" /><Skeleton h={88} /></View>;
   const items = inboxItems(p.data);
   const shown = compact && !more ? items.slice(0, 2) : items;
-  const now = Date.now();
   const verifier = p.status?.panel?.capacity.find((x) => x.role === "verifier");
   const full = !!verifier && verifier.active >= verifier.max;
   const busy = p.a.busy;
@@ -730,8 +733,8 @@ const runAge = (r: RunRow, now: number) => ago(r.times.started ?? r.times.admitt
 function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; onOpen(r: RunRow): void }) {
   const { c, compact } = useUi();
   const [filter, setFilter] = useState<RunFilter>("active");
+  const now = useNow();
   if (!data) return <View style={{ gap: 8 }}><Title text="Runs" /><Skeleton h={132} /></View>;
-  const now = Date.now();
   const count = (f: RunFilter) => filterRuns(data, f).length;
   const label = (f: RunFilter) => (f === "active" ? `Active ${count(f)}` : f === "attention" ? `Needs attention ${count(f)}` : "All · 24 h");
   const shown = filterRuns(data, filter);
@@ -812,15 +815,22 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
   const [detail, setDetail] = useState<{ key: string; data?: RunDetail; error?: string } | null>(null);
   const [sure, setSure] = useState(false);
   const r = p.run;
-  useEffect(() => {
+  // The detail belongs to one run in one state; a change of either shows the loading block again and clears "sure".
+  const detailKey = r ? `${r.run}:${r.state}` : null;
+  const [sureKey, setSureKey] = useState(detailKey);
+  if (sureKey !== detailKey) {
+    setSureKey(detailKey);
     setSure(false);
+  }
+  const shown = detail && detail.key === detailKey ? detail : null;
+  useEffect(() => {
     if (!r) return;
     let live = true;
-    setDetail({ key: r.run });
-    get({ repo: p.repo, run: r.run }).then((d) => live && setDetail({ key: r.run, data: d as RunDetail }), (e) => live && setDetail({ key: r.run, error: msg(e) }));
+    const key = `${r.run}:${r.state}`;
+    get({ repo: p.repo, run: r.run }).then((d) => live && setDetail({ key, data: d as RunDetail }), (e) => live && setDetail({ key, error: msg(e) }));
     return () => { live = false; };
   }, [r?.run, r?.state]); // eslint-disable-line react-hooks/exhaustive-deps -- refetch when the run changes state
-  const now = Date.now();
+  const now = useNow();
   const del = r?.delivery;
   const checked = Array.isArray(del?.checked) ? (del!.checked as unknown[]).map(String).join(" · ") : null;
   return (
@@ -833,8 +843,8 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
             <StatePill state={r.state} run={r} />
           </View>
           <View style={{ gap: 4 }}>
-            {detail?.error ? <InlineError text={`Couldn't read the run: ${detail.error}`} /> : !detail?.data ? <View style={{ height: 48, borderRadius: 8, backgroundColor: c.surface2 }} /> :
-              detail.data.events.filter((e) => e.kind !== "run.update").map((e, i) => (
+            {shown?.error ? <InlineError text={`Couldn't read the run: ${shown.error}`} /> : !shown?.data ? <View style={{ height: 48, borderRadius: 8, backgroundColor: c.surface2 }} /> :
+              shown.data.events.filter((e) => e.kind !== "run.update").map((e, i) => (
                 <View key={i} style={{ flexDirection: "row", gap: 12 }}>
                   <Text style={{ width: 44, fontFamily: MONO, fontSize: 12, color: c.foregroundMuted }}>{e.at ? clock(e.at, now) : ""}</Text>
                   <Text selectable style={{ flex: 1, fontSize: 13, color: e.to && ["lost", "no_report", "failed"].includes(e.to) ? c.statusDanger : c.foreground }}>{eventText(e)}</Text>
@@ -890,8 +900,8 @@ const pct = (w: { usedPercent: number | null }) => (w.usedPercent == null ? "–
 function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string; a: Act }) {
   const { c } = useUi();
   const pause = useRpc(providerPause);
+  const now = useNow();
   if (!data?.panel) return data ? null : <View style={{ gap: 8 }}><Title text="Providers" /><Skeleton h={96} /></View>;
-  const now = Date.now();
   const list = data.panel.providers;
   const word = (x: ProviderBlock) => {
     const w = providerWord(x);
@@ -948,8 +958,8 @@ function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string;
 // Capacity (9.3.5): busy and allowed slots per role, with a live override marked; Change opens Settings.
 function Capacity({ data, onSettings }: { data: EngineStatus | null; onSettings(): void }) {
   const { c } = useUi();
+  const now = useNow();
   if (!data?.panel) return null;
-  const now = Date.now();
   return (
     <View style={{ gap: 8 }}>
       <Title text="Capacity" right={<Btn kind="quiet" label="Change" a11y="Change capacity in Settings" onPress={onSettings} />} />
@@ -977,8 +987,8 @@ function Runtime({ repo, entries, error, a }: { repo: string; entries: RuntimeEn
   const { c } = useUi();
   const release = useRpc(runtimeRelease);
   const extend = useRpc(runtimeExtend);
+  const now = useNow();
   if (!entries) return <View style={{ gap: 8 }}><Title text="Runtime" /><Skeleton h={88} /></View>;
-  const now = Date.now();
   return (
     <View style={{ gap: 8 }}>
       <Title text="Runtime" count={entries.filter((e) => !e.expired).length} />
@@ -1015,8 +1025,8 @@ function RecentActivity({ repo }: { repo: string }) {
   const read = useRpc(webhookStatus);
   const q = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 30_000 });
   useSubscription(boardChanges, {}, (e) => { if (!e.repo || e.repo.toLowerCase() === repo.toLowerCase()) void q.refetch(); });
+  const now = useNow();
   if (!q.data?.listening) return null;
-  const now = Date.now();
   const rows = q.data.recent.filter((r) => r.repo.toLowerCase() === repo.toLowerCase());
   return (
     <View style={{ gap: 8 }}>
@@ -1041,8 +1051,8 @@ function RecentActivity({ repo }: { repo: string }) {
 // facts the overseer was briefed on). Left out when the overseer said nothing and nothing is stuck.
 function OverseerSays({ narrative, facts }: { narrative: Narrative | null; facts: WatchFact[] }) {
   const { c } = useUi();
+  const now = useNow();
   if (!narrative && !facts.length) return null;
-  const now = Date.now();
   const parts = narrative ? [["Now", narrative.now], ["Stuck", narrative.stuck], ["Needs you", narrative.needs]] as const : [];
   return (
     <View style={{ gap: 8 }}>
@@ -1067,8 +1077,8 @@ function OverseerSays({ narrative, facts }: { narrative: Narrative | null; facts
 // Recent Backlog promotions (24 h): shows why the engine started Backlog work (rank inputs and quota note).
 function Promotions({ repo, items }: { repo: string; items: Promotion[] | null }) {
   const { c } = useUi();
+  const now = useNow();
   if (!items?.length) return null;
-  const now = Date.now();
   return (
     <View style={{ gap: 8 }}>
       <Title text="Promoted from Backlog" count={items.length} />

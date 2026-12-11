@@ -76,13 +76,10 @@ const configs = [
     rules: {
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
-      // refs is on (#346). purity and set-state-in-effect, the other React-Compiler
-      // rules of plugin v7's recommended set, can only be satisfied by
-      // restructuring components, which changes behaviour; they stay off and
-      // are tracked in #347.
+      // The React-Compiler rules of plugin v7's recommended set (#346, #347).
       "react-hooks/refs": "error",
-      "react-hooks/purity": "off",
-      "react-hooks/set-state-in-effect": "off",
+      "react-hooks/purity": "error",
+      "react-hooks/set-state-in-effect": "error",
     },
   },
   {
