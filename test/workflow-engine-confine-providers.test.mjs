@@ -98,7 +98,7 @@ test("delivered worktree files are listed in WORKTREE_SETTINGS and git-excluded;
   for (const f of WORKTREE_SETTINGS) assert.ok(exclude.includes(f), `${f} is git-excluded`);
 });
 
-test("a turn sent to a bound codex session delivers the role's launch options again; a policy that does not compile fails it", async (t) => {
+test("a turn sent to a bound codex session is confined again before it is sent, and a policy that does not compile is a confinement problem", async (t) => {
   const { dir, mem, engine, wt, advance } = setup(t, "codex");
   const first = (await tick(engine)).started[0].run;
   const agentId = mem.byRun(first).handle.agentId;
