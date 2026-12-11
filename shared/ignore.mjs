@@ -1,4 +1,4 @@
-// Deliberately ignore an error. An empty `catch {}` is a lint error (#424): when
+// Deliberately ignore an error. An empty `catch {}` is a lint error: when
 // swallowing a failure really is right, say why with `ignore("why", e)`.
 // Pure and bundle-safe: shared/ loads in the client, so `process` is read through
 // globalThis and no Node module is imported. Silent unless APM_DEBUG is set, then
