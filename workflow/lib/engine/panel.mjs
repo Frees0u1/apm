@@ -133,11 +133,19 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     const q = queued.find((e) => e.job.role === "verifier" && e.job.pr === j.pr);
     return { pr: j.pr, issue: j.issue ?? null, title: pr?.title ?? null, since: pr?.updated_at ?? null, waiting: q?.reasons?.[0] ?? null };
   });
+  const queue = readMergeQueue(dir);
+  // The PRs only the maintainer's approval holds back (the merge queue's own stage); without a record, the passed ones.
+  // An entry for another head, or an `unknown` one (cut comments), judged nothing: the earlier rule applies to that PR.
+  const entries = new Map((queue?.prs || []).map((e) => [e.pr, e]));
   const toApprove = (snap?.prs || [])
-    .filter((p) => !p.isDraft && names(p).includes(VERDICT_LABELS.pass) && p.reviewDecision !== "APPROVED")
+    .filter((p) => {
+      if (p.isDraft) return false;
+      const e = entries.get(p.number);
+      if (e && e.stage !== "unknown" && e.head === p.headRefOid) return ["awaiting-approval", "stale-approval"].includes(e.stage);
+      return names(p).includes(VERDICT_LABELS.pass) && p.reviewDecision !== "APPROVED";
+    })
     .map((p) => ({ pr: p.number, title: p.title ?? null, head: p.headRefOid ? p.headRefOid.slice(0, 7) : null }));
 
-  const queue = readMergeQueue(dir);
   const active = activeByRole(runs);
   const capacity = [...new Set([...CAPACITY_ROLES, ...Object.keys(active)])].map((role) => ({ role, active: active[role] || 0, max: capacityFor(config, role) }));
   const recent = runs.filter((r) => ownsTarget(r) || attentionRuns([r]).length || now - Date.parse(r.times?.updated || r.times?.admitted) < RECENT_MS);
