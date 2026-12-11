@@ -235,6 +235,18 @@ test("paseo: a missing SDK says so instead of blaming the daemon", async () => {
 test("paseo: helpers for turns, modes and agent views", () => {
   assert.equal(finalTurn([]), null);
   assert.equal(finalTurn([{ item: { type: "user_message", text: "x" } }]), null);
+  // The delivered text starts at the last message holding the block; a block-only message keeps the details before it.
+  const say = (...texts) => texts.map((text, i) => ({ turnId: "t", timestamp: String(i), item: { type: "assistant_message", text } }));
+  const blk = "```apm-report\n{}\n```";
+  const details = "Findings: ".padEnd(300, "x");
+  assert.equal(finalTurn(say("progress line", `${details}\n\n${blk}`)).text, `${details}\n\n${blk}`);
+  assert.equal(finalTurn(say("progress line", "more progress", details, blk)).text, `${details}\n\n${blk}`);
+  // A short lead-in with the block keeps the details before it.
+  assert.equal(finalTurn(say("progress line", details, `Done, verdict below.\n\n${blk}`)).text, `${details}\n\nDone, verdict below.\n\n${blk}`);
+  // A plan and its block, in an earlier message than the report, stay.
+  const plan = "```apm-plan\n{}\n```";
+  assert.equal(finalTurn(say("progress", `The plan.\n\n${plan}`, "tool note", `Nothing changed.\n\n${blk}`)).text, `The plan.\n\n${plan}\n\ntool note\n\nNothing changed.\n\n${blk}`);
+  assert.equal(finalTurn(say("one", "two")).text, "one\n\ntwo");
   assert.equal(pickMode([{ id: "accept-edits" }], "accept-edits"), "accept-edits");
   assert.equal(pickMode([{ id: "plan" }], "auto"), null);
   assert.equal(pickMode([{ id: "plan" }], null), null);
@@ -466,7 +478,7 @@ test("paseo: refuses BYPASS_MODES and pre-confines a new worktree before the fir
 });
 
 test("paseo: a closed agent's quota death is still recovered from the timeline after a restart", async () => {
-  // Quota-detection accuracy case, tracked in #255: a quota death ending in a closed session must not be missed
+  // Quota-detection accuracy case: a quota death ending in a closed session must not be missed
   // after a daemon restart.
   const api = fakeApi();
   const b = paseoBackend(api);

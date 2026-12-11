@@ -271,28 +271,10 @@ const syntax = (...parts) => ["error", ...parts.flat()];
 for (const block of [
   {
     // One rule ID per rule merges across blocks, so a single block covers every linted file.
-    name: "apm: disable needs reason, no silent catch",
+    name: "apm: no issue refs, disable needs reason, no silent catch",
     files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
     plugins: { apm },
-    rules: { "apm/disable-needs-reason": "error", "apm/no-silent-catch": "error" },
-  },
-  {
-    // Extend `files` as more directories are cleaned.
-    name: "apm: no issue refs (workflow, bin, scripts, root, server, shared, client)",
-    files: [
-      "workflow/**/*.mjs",
-      "bin/**/*.mjs",
-      "scripts/**/*.mjs",
-      "eslint/**/*.mjs",
-      "*.mjs",
-      "server/**/*.{ts,mts,mjs}",
-      "shared/**/*.{ts,mts,mjs}",
-      "client/**/*.{ts,tsx}",
-      "index.server.ts",
-      "index.client.tsx",
-    ],
-    plugins: { apm },
-    rules: { "apm/no-issue-refs": "error" },
+    rules: { "apm/no-issue-refs": "error", "apm/disable-needs-reason": "error", "apm/no-silent-catch": "error" },
   },
   {
     name: "constraints: node: prefix everywhere",

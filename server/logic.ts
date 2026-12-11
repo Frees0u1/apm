@@ -1,4 +1,4 @@
-import { phaseOf } from "../shared/markers.mjs";
+import { hasMarker, phaseOf, reportBlockOf } from "../shared/markers.mjs";
 import { type Pr, type Repo, STALE_DESIGN, VERDICT_LABELS } from "../shared/contracts.ts";
 
 // Pure functions with no gh dependency, so they are testable.
@@ -53,6 +53,34 @@ export const changesRequested = (reviews: Review[], me: string) => myVerdict(rev
 export function verdictOf(labels: string[]): "pass" | "fail" | null {
   if (labels.includes(VERDICT_LABELS.fail)) return "fail";
   return labels.includes(VERDICT_LABELS.pass) ? "pass" : null;
+}
+
+// Who may author a report the board shows: the signed-in user, the maintainers and, with `identity: app`, the App's bot
+// (its login with or without the `[bot]` suffix). Lower case. Same rule as isTrustedActor in workflow/lib/protocol.mjs.
+export const trustedLogins = (people: string[], appSlug = "") =>
+  [...people, ...(appSlug ? [appSlug, `${appSlug}[bot]`] : [])].map((p) => p.toLowerCase());
+
+// The comment the quick summary shows as the latest verdict. A trusted author's verifier apm:report on the PR's current
+// head, pass or fail, whose status agrees with the PR's Verdict label (the engine sets the label from trusted reports,
+// so a stale or disagreeing report is skipped); the newest wins. A trusted verifier needs-user posted after it wins over
+// it (the engine cleared the label). Only when the head has no such report, the newest comment that is not an apm:report
+// and whose whole body matches the repository's verdictPattern: reports always match it, so they stay out of the fallback.
+export function verdictComment(
+  comments: { body: string; author?: { login: string } | null }[], headRefOid: string, labels: string[], re: RegExp, trusted: string[],
+): string | null {
+  const label = verdictOf(labels);
+  const reports = comments.flatMap((c) => {
+    if (!hasMarker(c.body, "report") || !trusted.includes((c.author?.login ?? "").toLowerCase())) return [];
+    const r = reportBlockOf(c.body);
+    return r?.role === "verifier" ? [{ c, status: r.status, head: r.head }] : [];
+  });
+  const decided = reports.filter((r) => (r.status === "pass" || r.status === "fail") && r.head === headRefOid && (!label || r.status === label));
+  const newest = decided.at(-1);
+  if (newest) {
+    const asked = reports.slice(reports.indexOf(newest) + 1).filter((r) => r.status === "needs-user").at(-1);
+    return (asked ?? newest).c.body;
+  }
+  return comments.filter((c) => !hasMarker(c.body, "report") && re.test(c.body)).at(-1)?.body ?? null;
 }
 
 // A card's verdict (Pr.verdict): null when the repository lists no verdict label, which turns verdicts off

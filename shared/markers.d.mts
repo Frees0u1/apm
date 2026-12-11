@@ -2,4 +2,5 @@
 export const PHASES: string[];
 export function leadingMarkers(body?: string): string[];
 export function hasMarker(body: string | undefined, name: string): boolean;
+export function reportBlockOf(body?: string): Record<string, unknown> | null;
 export function phaseOf(body?: string): string | null;
